@@ -6896,6 +6896,11 @@ absl::Status Configurator::gather_stitching_videos(
     }
     const auto cameras = camera_playlists(videos);
     sources_read = stitching::BindSourceChapters(game_dir, cameras);
+    // Read before anything is begun on a thread, like the save above: a map
+    // that cannot be read ends the start with nothing of the cameras read.
+    stitching::CameraFrameFlips flips;
+    HM_ASSIGN_OR_RETURN(
+        flips, stitching::ReadCameraFrameFlips(get_node(config_, "stitching.input_cameras").value_or(YAML::Node())));
     // Only a pair of cameras can be given roles, and only a pair is read
     // ahead of them: a folder of any other number of recordings fails at the
     // inference, and nothing more of it is read than the inference reads.
@@ -6927,9 +6932,6 @@ absl::Status Configurator::gather_stitching_videos(
           (void)stitching::ReadCameraTrackFormat(chapter);
       });
     }
-    stitching::CameraFrameFlips flips;
-    HM_ASSIGN_OR_RETURN(
-        flips, stitching::ReadCameraFrameFlips(get_node(config_, "stitching.input_cameras").value_or(YAML::Node())));
     HM_RETURN_IF_ERROR(
         create_rink_inference_for_test_
             ? stitching::configure_game_orientation(

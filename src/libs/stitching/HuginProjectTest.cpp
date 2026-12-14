@@ -25,6 +25,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -807,6 +808,14 @@ std::optional<hm::stitching::StitchArtifactContentIdentity> published_identity(c
   return bound.ok() ? *bound : std::nullopt;
 }
 
+// A value each of the four diagnostic switches of an in-process render refuses.
+constexpr std::array<std::pair<const char*, const char*>, 4> kUnknownRenderSwitches{{
+    {"HM_STITCH_ARTIFACT_FORMAT", "tiny"},
+    {"HM_STITCH_VALIDATE_STAGED_FILES", "true"},
+    {"HM_STITCH_HANDOFF", "true"},
+    {"HM_STITCH_VERIFY_HANDOFF", "true"},
+}};
+
 // The same Configure with the native renderer. The fake Hugin tools author the project, a fake
 // pano_trafo is its geometry, and nona and enblend stay out of it until the renderer declines.
 bool test_native_renderer(
@@ -984,7 +993,7 @@ bool test_native_renderer(
   }
 
   // HM_STITCH_ARTIFACT_FORMAT=classic is the diagnostic switch back to the files a render wrote
-  // before the compact form, and any other value is an error before anything is rendered.
+  // before the compact form.
   ::setenv("HM_STITCH_ARTIFACT_FORMAT", "classic", 1);
   {
     const fs::path classic_game = root / "native-classic-form-game";
@@ -1002,38 +1011,46 @@ bool test_native_renderer(
         classic.ok() && !fs::exists(forbidden_ran) && tagged && samples == 4 && compression == COMPRESSION_NONE,
         "the classic form must publish each camera's uncompressed RGBA remap");
   }
-  ::setenv("HM_STITCH_ARTIFACT_FORMAT", "tiny", 1);
-  {
-    const fs::path unknown_game = root / "native-unknown-form-game";
-    fs::create_directories(unknown_game);
-    const auto unknown = HuginProject::Configure(unknown_game, left, right, matches, options);
-    ok &= expect(
-        absl::IsInvalidArgument(unknown) &&
-            unknown.message().find("HM_STITCH_ARTIFACT_FORMAT") != std::string_view::npos &&
-            !fs::exists(forbidden_ran) && !fs::exists(saved_state(unknown_game) / "mapping_0000.tif"),
-        "an unknown artifact form must fail the calibration instead of handing it to nona");
-  }
   ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
 
-  // The three switches that act on what follows a native render are 0 or 1. Any other value
-  // fails the calibration before it renders, where it used to be read as unset and let a run
-  // that was meant to compare pass without comparing. Every tool is the forbidden one here: a
-  // render that began would have run pano_trafo.
-  ::setenv("HM_PANO_TRAFO", forbidden.c_str(), 1);
-  for (const char* name : {"HM_STITCH_VALIDATE_STAGED_FILES", "HM_STITCH_HANDOFF", "HM_STITCH_VERIFY_HANDOFF"}) {
-    ::setenv(name, "true", 1);
-    const fs::path refused_game = root / (std::string("native-refused-") + name);
-    fs::create_directories(refused_game);
-    const auto refused = configure_asking(refused_game, options);
-    ::unsetenv(name);
-    const std::string message =
-        std::string("a value of ") + name + " that is neither 0 nor 1 must fail the calibration before it renders";
-    ok &= expect(
-        absl::IsInvalidArgument(refused) && refused.message().find(name) != std::string_view::npos &&
-            !fs::exists(forbidden_ran) && !fs::exists(saved_state(refused_game) / "mapping_0000.tif"),
-        message.c_str());
+  // The form has two values, and the three switches that act on what follows a native render
+  // are 0 or 1. Any other value of one of the four is refused where a solve begins: read as
+  // unset, or as a failed render that nona finishes, it would let a run that was meant to
+  // compare pass without comparing, and found at the render it would cost the solve and the
+  // operator's dialogs first. Every tool is the forbidden one here, pto_gen included, which a
+  // solve asks first. An Auto Crop solve is refused as a plain one is, although nona and
+  // enblend render it.
+  {
+    const std::string working_pto_gen = std::getenv("HM_PTO_GEN");
+    ::setenv("HM_PTO_GEN", forbidden.c_str(), 1);
+    ::setenv("HM_PANO_TRAFO", forbidden.c_str(), 1);
+    for (const auto& [name, value] : kUnknownRenderSwitches) {
+      for (const bool auto_crop : {false, true}) {
+        HuginProject::Options refusing = options;
+        refusing.projection_framing.auto_crop = auto_crop;
+        const fs::path refused_game =
+            root / (std::string("native-refused-") + name + (auto_crop ? "-auto-crop" : "-plain"));
+        fs::create_directories(refused_game);
+        ::setenv(name, value, 1);
+        const auto refused = configure_asking(refused_game, refusing);
+        ::unsetenv(name);
+        // No staging directory either: nothing of the game was touched.
+        bool staged = false;
+        std::error_code listing;
+        for (fs::directory_iterator entry(saved_state(refused_game), listing), end; !listing && entry != end;
+             entry.increment(listing))
+          staged = staged || entry->path().filename().string().rfind("hstream-stitch-", 0) == 0;
+        const std::string message = std::string("an unknown value of ") + name + " must fail " +
+            (auto_crop ? "an Auto Crop solve" : "a solve") + " before pto_gen is asked: " + refused.ToString();
+        ok &= expect(
+            absl::IsInvalidArgument(refused) && refused.message().find(name) != std::string_view::npos &&
+                !fs::exists(forbidden_ran) && !staged && !fs::exists(saved_state(refused_game) / "mapping_0000.tif"),
+            message.c_str());
+      }
+    }
+    ::setenv("HM_PTO_GEN", working_pto_gen.c_str(), 1);
+    ::setenv("HM_PANO_TRAFO", pano_trafo.c_str(), 1);
   }
-  ::setenv("HM_PANO_TRAFO", pano_trafo.c_str(), 1);
   // The switch itself: the caller's default when unset or empty, 0 and 1, and nothing else.
   {
     const char* const name = "HM_STITCH_TEST_SWITCH";
@@ -1422,6 +1439,24 @@ bool test_native_renderer(
         "choosing nona and enblend must render with them without asking the native renderer");
   }
   ::unsetenv("HM_PANO_TRAFO");
+  // A solve whose renderer is nona and enblend never reads the in-process render's switches:
+  // values that render refuses stop nothing here.
+  {
+    for (const auto& [name, value] : kUnknownRenderSwitches)
+      ::setenv(name, value, 1);
+    const fs::path hugin_game = root / "hugin-renderer-unread-switches-game";
+    fs::create_directories(hugin_game);
+    HuginProject::Options chosen = hugin_options;
+    chosen.canvas_renderer = hm::stitching::CanvasRenderer::kHugin;
+    const auto published = HuginProject::Configure(hugin_game, left, right, matches, chosen);
+    for (const auto& [name, value] : kUnknownRenderSwitches)
+      ::unsetenv(name);
+    if (!published.ok())
+      std::cerr << published << '\n';
+    ok &= expect(
+        published.ok() && fs::exists(saved_state(hugin_game) / "mapping_0000.tif"),
+        "a solve that renders with nona and enblend must not read the native render's switches");
+  }
   return ok;
 }
 
@@ -1744,6 +1779,17 @@ bool test_reframe_publication(const std::filesystem::path& root) {
   ok &= expect(
       absl::IsCancelled(HuginProject::Reframe(game, cancelled_review)) && review_order == 2 && unchanged(),
       "Cancelling crop after edited leveling must preserve promoted maps, config and retained review");
+  // This request's renderer is nona and enblend, so the reframe never reads the native render's
+  // switches: with values that render refuses it still reaches the crop dialog.
+  for (const auto& [name, value] : kUnknownRenderSwitches)
+    ::setenv(name, value, 1);
+  review_order = 0;
+  const auto unread = HuginProject::Reframe(game, cancelled_review);
+  for (const auto& [name, value] : kUnknownRenderSwitches)
+    ::unsetenv(name);
+  ok &= expect(
+      absl::IsCancelled(unread) && review_order == 2 && unchanged(),
+      "a reframe that renders with nona and enblend must not read the native render's switches");
   auto rejected = request;
   rejected.projection_framing.auto_canvas = false;
   ok &= expect(
@@ -1901,6 +1947,38 @@ bool test_native_reframe(const std::filesystem::path& root) {
     return "hstream_ui:\n  stitching_calibration:\n    invalidation_id: reframe-fixture\n    status: complete\n"
            "    rink_mask_status: pending\n";
   };
+  // An unknown value of one of the four switches is refused where a reframe begins: before the
+  // source is validated, before pano_modify is asked, which a reframe asks first, and before a
+  // dialog opens.
+  {
+    ::setenv("HM_PANO_MODIFY", forbidden.c_str(), 1);
+    ::setenv("HM_PANO_TRAFO", forbidden.c_str(), 1);
+    int validations = 0, dialogs = 0;
+    auto refusing = request;
+    refusing.validate_source = [&validations] {
+      ++validations;
+      return absl::OkStatus();
+    };
+    refusing.select_leveling = [&dialogs](const fs::path&, const hm::stitching::StitchProjectionFraming&)
+        -> absl::StatusOr<std::optional<std::array<double, 3>>> {
+      ++dialogs;
+      return std::optional<std::array<double, 3>>();
+    };
+    for (const auto& [name, value] : kUnknownRenderSwitches) {
+      ::setenv(name, value, 1);
+      const auto refused = HuginProject::Reframe(game, refusing);
+      ::unsetenv(name);
+      const std::string message = std::string("an unknown value of ") + name +
+          " must fail a reframe before its source is read and a tool is asked: " + refused.ToString();
+      ok &= expect(
+          absl::IsInvalidArgument(refused) && refused.message().find(name) != std::string_view::npos &&
+              !fs::exists(forbidden_ran) && validations == 0 && dialogs == 0,
+          message.c_str());
+    }
+    ::setenv("HM_PANO_MODIFY", pano_modify.c_str(), 1);
+    ::setenv("HM_PANO_TRAFO", pano_trafo.c_str(), 1);
+  }
+
   // Reframed as the stitcher reframes: asking for the images of the render it publishes.
   const auto reframed = [&] {
     const HuginProject::RenderedImagesRequest asking;

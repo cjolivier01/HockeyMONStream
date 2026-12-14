@@ -11,14 +11,18 @@
 // published state directory: copy the project and the two stills to a
 // directory of their own.
 //
-// With --held-stills the tool decodes the two stills itself, to the frames
-// they were encoded from, and hands those to the render, as a solve that
-// still holds its frames does. The eight files are then the same byte for
-// byte, and the render's time is its time without the decode.
+// With --held-stills the tool decodes the stills itself, to the frames they
+// were encoded from, and hands the render those a solve that still holds its
+// frames hands it: 8-bit BGR or BGRA and 16-bit BGR. A still of any other
+// kind, and one that does not decode, is left to the render, as a solve leaves
+// it. For the stills calibration writes, the eight files and the exit status
+// are the same with the option and without it, and the render of a still that
+// was handed over takes its time without the decode.
 
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <utility>
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -45,12 +49,13 @@ int main(int argc, char** argv) {
   hm::stitching::PanoramaArtifactOptions options;
   options.transform = hm::stitching::PanoTrafoTransform(*pano_trafo, directory / "autooptimiser_out.pto");
   if (held_stills) {
-    // What a frame reader returned for each still: 8-bit BGR or BGRA, or 16-bit BGR.
-    options.stills[0] = cv::imread((directory / "left.png").string(), cv::IMREAD_UNCHANGED);
-    options.stills[1] = cv::imread((directory / "right.png").string(), cv::IMREAD_UNCHANGED);
-    if (options.stills[0].empty() || options.stills[1].empty()) {
-      std::cerr << "left.png and right.png cannot be decoded\n";
-      return 1;
+    // What a frame reader returned for a still, where that is a frame a solve hands over: 8-bit
+    // BGR or BGRA, or 16-bit BGR. The render takes no other kind from memory.
+    const char* const names[] = {"left.png", "right.png"};
+    for (size_t camera = 0; camera < options.stills.size(); ++camera) {
+      cv::Mat frame = cv::imread((directory / names[camera]).string(), cv::IMREAD_UNCHANGED);
+      if (!frame.empty() && (frame.type() == CV_8UC3 || frame.type() == CV_8UC4 || frame.type() == CV_16UC3))
+        options.stills[camera] = std::move(frame);
     }
   }
   const absl::Status status = hm::stitching::RenderPanoramaArtifacts(directory, options);

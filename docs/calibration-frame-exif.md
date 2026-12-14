@@ -5,18 +5,22 @@ GoPro GPMF or Insta360 metadata. This applies to both one-pass and
 configure-only calibration. The selected calibration pair keeps its EXIF when
 published to the game directory as `left.png` and `right.png`.
 
-The stills a Hugin attempt reads are tagged: the pair that ends up published,
-and any pair an earlier, rejected attempt read. With a selected-frame plan or
-match inspection every still is tagged before it is retained or published. Any
+The stills of a pair a Hugin attempt is given are tagged: the pair that ends
+up published, and the pair of any earlier attempt that was turned down. With a
+selected-frame plan or match inspection every still is tagged before it is
+retained or published. Any
 other still stays untagged. A frame that came through an image reader is then
 never a file (`docs/calibration-wall-time.md`); a still a writer made, as for
 an end-relative sample, stays in the scratch directory without EXIF and is
 deleted with it. Calibration used to tag every sampled still.
 
 A solve that matched its frames from memory encodes and tags the pair an
-attempt reads while that attempt runs, on other threads, and the attempt
+attempt is given while that attempt runs, on other threads, and the attempt
 starts with two stand-ins for them ([Stand-ins](#stand-ins)). The stills are
-complete, with their EXIF, before anything opens one. A still that a writer
+complete, with their EXIF, before anything opens one. Nothing opens the
+stills of an attempt that the optimizer turns down on its stand-ins: they are
+written and tagged all the same, and the solve waits for them before its next
+attempt. A still that a writer
 made, and the stills a plan or an inspection keeps, are files before the first
 attempt and are tagged before it reads them, as before.
 
@@ -253,8 +257,8 @@ a frame of the reference game, in 0.18 s where the 88 MB still takes 0.37 s.
 For that pair `pto_gen` writes the same project, byte for byte, from the two
 stand-ins of 497 bytes and from the two stills.
 
-A solve from memory makes the two stand-ins of the pair an attempt reads in
-its scratch directory, as `<still>.stand-in.png`, while two threads encode
+A solve from memory makes the two stand-ins of the pair an attempt is given
+in its scratch directory, as `<still>.stand-in.png`, while two threads encode
 the stills, and tags them before a third thread tags the stills.
 `HuginProject::Configure` then gets the frames, the stand-ins and a function
 that waits for the stills (`Options::image_pixels`, `image_stand_ins`,
@@ -283,7 +287,8 @@ and compares the project with the one the stand-ins gave:
 - A still that could not be encoded ends the solve with the encoder's
   failure, whatever the attempt made of the stand-ins meanwhile, and nothing
   is published. An exception out of an encoder or the tagger is such a
-  failure, `Unable to write the camera stills: ...`.
+  failure, `Unable to write the camera stills: ...`. Either way the solve
+  hears of it only once both encoders are over.
 
 A still is published with the modification time of its stand-in. The check
 that a calibration's files are in order reads a still newer than
@@ -332,8 +337,15 @@ and its file keeps both names until that process lets go. Nothing should
 hold a still's scratch name at that point of a solve: its encoder has closed
 it, and the ExifTool and Hugin processes that were started while it was open
 have ended. A solve of GoPro chapters on the NFS home had both stills at one
-link when it released the lock (`docs/calibration-wall-time.md`). A solve
-whose chapters ExifTool has to read was not run there.
+link when it released the lock (`docs/calibration-wall-time.md`). So had a
+solve of the same game with its two chapters left to ExifTool
+(`HSTREAM_FRAME_EXIF_READER=exiftool`), which reads them ahead: the two reads
+took 9.7 s each and ended 7.3 s after the stills were encoded, the attempt
+then started on its stand-ins, and a second process that had queued on the
+stitch lock for 3.9 s got it with both stills at one link and saw no change in
+the two seconds after. The thirteen files it published are the native
+reader's byte for byte. Chapters that are read when a still is tagged, as the
+frames of more than two chapters are, were not run on NFS.
 
 Where the file system makes no hard link the still is copied as before, and
 so is every retained input, from a selected-frame bundle or a match set:
@@ -365,7 +377,9 @@ publication still gets the files' own generation; every reader, which has to
 find the complete stills (a `nona` that was asked for the maps, one that
 takes over from a renderer that declined, one that renders Auto Crop's
 preview, an OpenCV mapping backend, and the two prompts); the three ways a
-stand-in does not serve; a still that cannot be encoded; a solve that goes on
+stand-in does not serve; a still that cannot be encoded; an encoder that
+throws, where the solve must not hear of it, nor the attempt's staging
+directory go, before the other still is written; a solve that goes on
 to another pair; an attempt that is turned down while its stills are being
 tagged, whose staging directory has to outlive the taggers; 16-bit frames
 with alpha; a plan carried to publication from its captured frames, whose
@@ -373,13 +387,22 @@ render decodes nothing, and from its retained bundle, whose stills keep
 their one name; a reader that queues on the stitch lock while an attempt
 publishes, and from the moment it gets the lock has to find each still with
 one name and the change time it keeps; and a cancellation at each point.
-Where `hugin-tools` is installed it also asks the real `pto_gen` and
-`autooptimiser`: a solve with the real `pto_gen` must not start again, for
-16-bit frames and for 8-bit frames with alpha, and `autooptimiser` must give
-one answer with the stand-ins and with the stills, in the `-a` mode a solve
-runs for a game without per-camera optics whose lens fit is automatic and in
-the `-p` mode it runs for any other. Without the tools it prints `SKIP:` and
-says in its last line that they were not asked. `hugin_project_test` hands
+OpenCV's encoder throws for no frame the matcher takes, so for the encoder
+that throws the test binary defines `cv::imwrite` itself: the dynamic linker
+hands that definition to calibration's encoders, and it passes every image
+on to OpenCV's except the stills of that one case.
+Where `hugin-tools` is installed it also asks the four real tools a solve
+runs while its images are stand-ins: a solve with the real `pto_gen` must not
+start again, for 16-bit frames and for 8-bit frames with alpha;
+`autooptimiser` must give one answer with the stand-ins and with the stills,
+in the `-a` mode a solve runs for a game without per-camera optics whose lens
+fit is automatic and in the `-p` mode it runs for any other; and so must
+`pano_modify`, given the arguments a solve gives it for the game's projection
+and framing, and `pano_trafo`, asked as the renderer asks it about the
+project `pano_modify` wrote. Nothing compares those two at run time, so a
+later version of either that read an image would otherwise go unnoticed.
+Without the tools it prints `SKIP:` and names in its last line the ones that
+were not asked. `hugin_project_test` hands
 `Configure` stand-ins without frames: the renderer then has to wait for the
 stills and show their pixels, not the stand-ins'. Handed the wait without
 stand-ins, it has to wait before it asks `pto_gen`, and cancelled as it
@@ -390,6 +413,26 @@ reports the canvas complete, with the stitch lock still held; a copy of any
 other image; and a copy of a scratch file on another file system than the
 game, which stays the caller's. In `calibration_stills_test` the dialog of a
 prompt finds both stills under the scratch stills' own file numbers.
+
+### Nothing decodes a still before it is published
+
+A solve from memory that renders in process and shows no prompt publishes
+its two stills without anything having decoded them. The encoder writes a
+still, ExifTool rewrites it with `-fast`, which copies each chunk without
+checking its CRC, `pto_gen` walks its chunk headers, and the checks of the
+staged files read its header for the size. The generation's identity binds
+the projects, the maps, the seam and the provenance, and neither still. So a
+still whose bytes are damaged between its encode and its publication is
+published, the solve reports success, and the first thing that decodes the
+still finds the damage: the leveling or the crop dialog, a reframe after a
+saved edit, the rink-map editor, or a render with `nona`.
+
+Before the renderer took the frames, it decoded both stills from their files.
+A damaged still made it decline, `nona` then failed on the same file, and the
+solve ended with an error. That decode was not there to check the stills, and
+it is gone for the solves that hand the frames over. A solve that announces a
+leveling or a crop prompt, renders with `nona`, crops automatically or maps
+with an OpenCV backend still has both stills decoded before it publishes.
 
 ## Native GoPro reader
 

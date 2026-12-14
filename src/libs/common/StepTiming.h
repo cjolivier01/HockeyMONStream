@@ -24,7 +24,12 @@ namespace hm {
 // (stitching/CalibrationFailure); a new reader that filters on text has to do
 // the same. `scripts/configurator_guard.py` compares the records of two
 // launches with only `ms=` left out, so a detail says what the step worked on
-// and never holds a time.
+// and never holds a time. It compares them in order, which is the same from
+// one launch to the next for steps that run one after the other. Steps that
+// run side by side print their records as each ends: a start that infers the
+// roles of two cameras prints roles-model, roles-decode, sync-audio and
+// source-format-ahead in an order that differs between launches, so the
+// guard's fixture has to be one whose start keeps its roles.
 void ReportStepTiming(
     std::string_view scope,
     std::string_view step,

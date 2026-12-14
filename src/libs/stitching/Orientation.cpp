@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <map>
@@ -24,32 +25,52 @@
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
+// Whether OpenCV can be told how many threads FFmpeg's decoder gets
+// (cv::CAP_PROP_N_THREADS). It can from 4.7. An older one, Ubuntu 24.04's 4.6
+// among them, gives every decoder a thread for each processor, however many
+// the host has.
+#define HM_OPENCV_SETS_DECODER_THREADS (CV_VERSION_MAJOR > 4 || (CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7))
+
 namespace hm {
 namespace stitching {
 
 // For convenience.
 namespace fs = std::filesystem;
 
+namespace {
+
+// How configure_game_orientation reads the frames of a pair of cameras ahead
+// of the session: each on a thread of its own, or, where this is true, one
+// after the other on one thread. It is true where the decoder's thread count
+// cannot be set. Each decoder thread holds a frame, so two decoders with a
+// thread for each processor would hold twice what the frames ever held at
+// once when they were read one after the other, before they were read ahead.
+constexpr bool kPairFramesInTurn = !HM_OPENCV_SETS_DECODER_THREADS;
+
+} // namespace
+
 absl::StatusOr<cv::Mat> orientation_internal::read_orientation_frame(
     const std::string& file,
     double start_seconds,
     media::DisplayTransform display) {
   // One frame is returned, while the rink model's session is being created.
-  // OpenCV gives FFmpeg's decoder a thread for each processor unless it is
-  // told a count, each on a frame of its own. Where the frame is the file's
-  // first, they decode that many frames to return it, and one thread returns
-  // it sooner. A camera start is reached by decoding forward from a keyframe
-  // before it, dozens of frames in these recordings: there one thread is the
-  // slowest choice, and the default is slower than a few beside the other
-  // camera's read and the session. Six is what serves both hosts it was
-  // measured on: on eight cores a start with six is within 0.3 s of one with
-  // four, either way, and on the Jetson's twelve the frame comes seconds
-  // sooner (docs/calibration-wall-time.md has the figures). The frame is the
-  // same whatever the count. The setting is for FFmpeg's backend; a file that
-  // backend does not open is opened as before. OpenCV has the setting from
-  // 4.7: an older one, Ubuntu 24.04's 4.6 among them, reads with that
-  // default.
-#if CV_VERSION_MAJOR > 4 || (CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7)
+  // Left to itself OpenCV gives FFmpeg's decoder a thread for each processor,
+  // sixteen at most from 4.7 and as many as there are before, each on a frame
+  // of its own. Where the frame is the file's first, they decode that many
+  // frames to return it, and one thread returns it sooner. A camera start is
+  // reached by decoding forward from a keyframe before it, dozens of frames
+  // in these recordings: there one thread is the slowest choice, and sixteen
+  // are slower than a few beside the other camera's read and the session. Six
+  // is what serves both hosts it was measured on: on eight cores a start with
+  // six is within 0.3 s of one with four, either way, and on the Jetson's
+  // twelve the frame comes seconds sooner (docs/calibration-wall-time.md has
+  // the figures). The frame is the same whatever the count. The setting is
+  // for FFmpeg's backend; a file that backend does not open is opened as
+  // before. OpenCV has the setting from 4.7, and from there on the count is
+  // set for every read. An older one, Ubuntu 24.04's 4.6 among them, opens
+  // the file as before, with a decoder thread for each processor: there a
+  // pair's frames are read one after the other (kPairFramesInTurn).
+#if HM_OPENCV_SETS_DECODER_THREADS
   const int decoder_threads = start_seconds > 0 ? 6 : 1;
   cv::VideoCapture capture(file, cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, decoder_threads});
   if (!capture.isOpened())
@@ -200,11 +221,12 @@ absl::Status configure_game_orientation(
     const CameraFrameFlips& flips,
     const YAML::Node* effective_config) {
   const fs::path game_dir(game_dir_string);
-  // Each camera's frame. Those of a game with two cameras are read on threads
-  // of their own while this thread creates the session; their futures wait
-  // for the work when they go, so no return leaves a thread behind. Any other
-  // number of cameras cannot be given sides, and each of them is read only
-  // when its turn asks for its frame.
+  // Each camera's frame. Those of a game with two cameras are read while this
+  // thread creates the session: each on a thread of its own, or one after the
+  // other on one thread where the decoder's thread count cannot be set. Their
+  // futures wait for the work when they go, so no return leaves a thread
+  // behind. Any other number of cameras cannot be given sides, and each of
+  // them is read only when its turn asks for its frame.
   std::map<std::string, std::future<absl::StatusOr<cv::Mat>>> frames;
   // What ends the function before its first inference, if anything does. The
   // session used to exist before any of this was looked at, so it is still
@@ -229,6 +251,10 @@ absl::Status configure_game_orientation(
     // A game folder can hold any number of recordings, and the inferences end
     // at the third camera at the latest: only a pair is read ahead of them.
     const bool read_ahead = first_chapters.size() == 2;
+    // The pair's cameras and reads where they go one after the other, in
+    // camera order.
+    std::vector<std::string> in_turn;
+    std::vector<std::function<absl::StatusOr<cv::Mat>()>> reads_in_turn;
     // A frame's work keeps its own copy of the camera: the discovered ones
     // go before the futures do.
     for (const auto& [camera, chapters] : *videos) {
@@ -237,7 +263,18 @@ absl::Status configure_game_orientation(
       auto read = [&game_dir, &source_starts, &flips, camera = camera, chapters = chapters] {
         return read_camera_orientation_frame(game_dir, camera, chapters, source_starts, flips);
       };
-      frames[camera] = read_ahead ? hm::RunAhead(std::move(read)) : std::async(std::launch::deferred, std::move(read));
+      if (read_ahead && kPairFramesInTurn) {
+        in_turn.push_back(camera);
+        reads_in_turn.emplace_back(std::move(read));
+      } else {
+        frames[camera] =
+            read_ahead ? hm::RunAhead(std::move(read)) : std::async(std::launch::deferred, std::move(read));
+      }
+    }
+    if (!reads_in_turn.empty()) {
+      auto begun = hm::RunAheadInTurn(std::move(reads_in_turn));
+      for (size_t camera = 0; camera < in_turn.size(); ++camera)
+        frames[in_turn[camera]] = std::move(begun[camera]);
     }
   }
   RinkOrientationInference infer_rink;

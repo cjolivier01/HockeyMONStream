@@ -147,9 +147,10 @@ with the offsets, in the desktop and in the browser, so the next start infers
 and synchronizes again. With a retained selection both stay. A cleanup that
 Play itself requests, for a changed reference time or frame count, still
 removes the offsets; the record stays, so synchronization runs again and the
-roles are kept. `hstream-cli --clean` is that cleanup, also when it is run by
-hand: without a retained frame selection it removes the offsets and leaves
-the record.
+roles are kept. That cleanup is the stitching library's
+(`clean_stitching_artifacts`): the desktop calls it in its own process, and
+`hstream-cli --clean` runs it from the command line. Without a retained frame
+selection it removes the offsets and leaves the record.
 
 Browser staging takes a cleaned source only if Clean would change nothing
 more in its config. The record is left out of that comparison. A source
@@ -186,9 +187,10 @@ its side taken, the third at the latest, or a single one has no partner.
 
 The frame is the one at the camera's source start. A camera without a start
 is read from its file's first frame with one decoder thread. By default OpenCV
-gives FFmpeg's decoder a thread for each processor, each working on a frame of
-its own, so they decode that many frames to return the first; one thread
-returns it sooner and leaves the cores to the session. A camera with a start
+gives FFmpeg's decoder a thread for each processor, sixteen at most from 4.7,
+each working on a frame of its own, so they decode that many frames to return
+the first; one thread returns it sooner and leaves the cores to the session.
+A camera with a start
 is another matter: OpenCV reaches the start by decoding forward from a
 keyframe before it, dozens of frames of a recording that has a keyframe every
 second, and one thread is then the slowest way there. Such a read uses six
@@ -198,8 +200,12 @@ The frame's bytes are the same whatever the count.
 [calibration-wall-time.md](calibration-wall-time.md) has the figures.
 
 The count is a setting OpenCV has from 4.7. A build against an older one,
-Ubuntu 24.04's 4.6 among them, has no way to set it: every frame is then read
-with that default count, still on a thread of its own beside the session.
+Ubuntu 24.04's 4.6 among them, has no way to set it, and 4.6 gives a decoder a
+thread for each processor however many there are. Two such decoders at once
+would hold a frame for every one of their threads, twice what the frames held
+when they were read one after the other. Such a build therefore reads the
+pair's two frames one after the other, in camera order, on one thread, still
+beside the session.
 
 The start returns and saves what doing these in turn gave: the session, each
 camera's frame and its inference before the next camera's, then Left's audio
@@ -218,7 +224,9 @@ them is interrupted, and no thread outlives the start. A start whose session
 cannot be created therefore says so once the frames are read: a quarter of a
 second later than it did without a camera start, and over two seconds later
 with starts of 5 s. `common/RunAhead` starts each of them and its future waits
-for it. The session is created and used on the thread that called. hstream-cli
+for it; the two frames read on one thread are begun with `RunAheadInTurn`,
+whose last future waits for both. The session is created and used on the
+thread that called. hstream-cli
 installs its interrupt handler when its first pipeline exists, so a Stop or a
 signal during a first start ends the process and its threads at once. What it
 leaves is what a start interrupted there always left: no roles before they are

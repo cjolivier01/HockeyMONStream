@@ -1,6 +1,7 @@
 #include "hstream/src/libs/stitching/ControlMaskImages.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -217,6 +219,98 @@ bool views_are_copied(const fs::path& root) {
   return ok;
 }
 
+// OpenCV's allocator, except that it cannot give the first 16-bit image asked of it on the
+// calling thread, or on any other one: a map's copy, when the maps are views.
+class FailingMapAllocator : public cv::MatAllocator {
+ public:
+  explicit FailingMapAllocator(bool on_calling_thread)
+      : on_calling_thread_(on_calling_thread), caller_(std::this_thread::get_id()) {}
+  cv::UMatData* allocate(
+      int dims,
+      const int* sizes,
+      int type,
+      void* data,
+      size_t* step,
+      cv::AccessFlag flags,
+      cv::UMatUsageFlags usage) const override {
+    if (data == nullptr && type == CV_16UC1 && (std::this_thread::get_id() == caller_) == on_calling_thread_ &&
+        !failed_.exchange(true))
+      throw cv::Exception(cv::Error::StsNoMem, "no memory for a map's copy", "allocate", __FILE__, __LINE__);
+    return cv::Mat::getStdAllocator()->allocate(dims, sizes, type, data, step, flags, usage);
+  }
+  bool allocate(cv::UMatData* data, cv::AccessFlag flags, cv::UMatUsageFlags usage) const override {
+    return cv::Mat::getStdAllocator()->allocate(data, flags, usage);
+  }
+  void deallocate(cv::UMatData* data) const override {
+    cv::Mat::getStdAllocator()->deallocate(data);
+  }
+  bool failed() const {
+    return failed_.load();
+  }
+
+ private:
+  const bool on_calling_thread_;
+  const std::thread::id caller_;
+  mutable std::atomic<bool> failed_{false};
+};
+
+// A copy that cannot be allocated is images that cannot be used, not the end of the process:
+// the copies run on threads of their own, where an exception that leaves the thread's function
+// ends the program, and one on the calling thread would leave with those threads still running.
+bool copies_that_fail(const fs::path& root) {
+  stitching::PanoramaRendered rendered;
+  if (!expect(
+          render(flat_scene("copies", {0, 0}), root / "copies", stitching::PanoramaArtifactFormat::kCompact, &rendered),
+          "the scene must render"))
+    return false;
+  // Maps that are views, as a renderer's are, so that each is copied.
+  stitching::PanoramaRendered padded = rendered;
+  std::array<cv::Mat, 4> areas;
+  for (size_t camera = 0; camera < 2; ++camera) {
+    auto& map = padded.maps.cameras[camera];
+    cv::Mat* const maps[2] = {&map.x, &map.y};
+    for (size_t axis = 0; axis < 2; ++axis) {
+      cv::Mat& area = areas[2 * camera + axis];
+      area = cv::Mat(map.rectangle.height + 5, map.rectangle.width + 7, CV_16UC1, cv::Scalar(4321));
+      const cv::Rect inside(3, 2, map.rectangle.width, map.rectangle.height);
+      maps[axis]->copyTo(area(inside));
+      *maps[axis] = area(inside);
+    }
+  }
+  bool ok = true;
+  cv::MatAllocator* const standard = cv::Mat::getDefaultAllocator();
+  for (const bool on_calling_thread : {false, true}) {
+    const std::string where = on_calling_thread ? "on the calling thread" : "on a thread of its own";
+    hm::pano::ControlMasks masks;
+    FailingMapAllocator failing(on_calling_thread);
+    cv::Mat::setDefaultAllocator(&failing);
+    const bool filled = stitching::FillControlMasks(padded, 0, &masks);
+    cv::Mat::setDefaultAllocator(standard);
+    ok &= expect(failing.failed(), "a map's copy must have been asked for " + where);
+    ok &= expect(
+        !filled && !masks.is_valid() && masks.positions.empty(),
+        "a copy that cannot be allocated " + where + " must leave the masks unfilled");
+    // LoadControlMasks answers as for images it cannot use. Nothing else can be loaded here:
+    // this directory is no game, so the second load, from the files, finds nothing to lock.
+    stitching::LockedStitchingArtifacts artifacts;
+    artifacts.rendered = std::make_shared<stitching::PanoramaRendered>(padded);
+    FailingMapAllocator failing_again(on_calling_thread);
+    cv::Mat::setDefaultAllocator(&failing_again);
+    bool loaded_again = true;
+    const absl::Status status =
+        stitching::LoadControlMasks(&artifacts, (root / "copies-game").string(), 0, &masks, nullptr, &loaded_again);
+    cv::Mat::setDefaultAllocator(standard);
+    ok &= expect(
+        absl::IsNotFound(status) && failing_again.failed() && artifacts.rendered == nullptr && !masks.is_valid() &&
+            !loaded_again,
+        "images whose copy cannot be allocated " + where + " must be reported as not found: " + status.ToString());
+  }
+  // The images themselves are sound.
+  hm::pano::ControlMasks masks;
+  ok &= expect(stitching::FillControlMasks(padded, 0, &masks), "the same images must fill the masks with memory");
+  return ok;
+}
+
 // Images hm-cupano's loader would not have taken from files are not taken from memory either.
 bool refusals(const fs::path& root) {
   bool ok = true;
@@ -276,17 +370,18 @@ bool load_control_masks(const fs::path& root) {
     return false;
   ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
 
-  // No images: the files of the directory the lock would have loaded from. Without a snapshot
-  // that is the directory the caller names, as it was before.
+  // Neither images nor a snapshot of the files, which the stitcher's lock never returns: the
+  // call is refused. The directory it is given is the game's root, where no artifact is, and
+  // the artifacts under it are not loaded on the caller's word. configure_stitching_test has
+  // the loads from a lock's snapshot.
   stitching::LockedStitchingArtifacts artifacts;
-  hm::pano::ControlMasks masks;
+  hm::pano::ControlMasks masks = from_files;
   // Whether a call compared the images with the published files, which only the switch asks for.
   bool cross_checked = true;
-  absl::Status status = stitching::LoadControlMasks(&artifacts, state.string(), 0, &masks, &cross_checked);
-  ok &=
-      expect(status.ok() && same_masks(masks, from_files) && !cross_checked, "without images the files must be loaded");
-  status = stitching::LoadControlMasks(&artifacts, (root / "missing").string(), 0, &masks);
-  ok &= expect(absl::IsNotFound(status), "files that cannot be loaded must be reported as not found");
+  absl::Status status = stitching::LoadControlMasks(&artifacts, game.string(), 0, &masks, &cross_checked);
+  ok &= expect(
+      absl::IsFailedPrecondition(status) && same_masks(masks, from_files) && !cross_checked,
+      "without images and without a snapshot the call must be refused and leave the masks: " + status.ToString());
 
   // Images: no file is needed, and the images are released.
   artifacts.rendered = rendered;
@@ -328,7 +423,8 @@ bool load_control_masks(const fs::path& root) {
   ok &= expect(status.ok() && !cross_checked, "without the cross-check the published files are not read");
 
   // The switch is 0 or 1. 0 is the default spelled out. Any other value is refused before the
-  // images are taken, where it used to be read as unset; a load from the files never reads it.
+  // images are taken, where it used to be read as unset. A load from the files never reads it,
+  // which configure_stitching_test holds.
   ::setenv("HM_STITCH_VERIFY_HANDOFF", "0", 1);
   artifacts.rendered = rendered;
   cross_checked = true;
@@ -342,8 +438,6 @@ bool load_control_masks(const fs::path& root) {
           artifacts.rendered == rendered && !cross_checked,
       "the cross-check switch must refuse a value that is neither 0 nor 1 and leave the images: " + status.ToString());
   artifacts.rendered.reset();
-  status = stitching::LoadControlMasks(&artifacts, state.string(), 0, &masks, &cross_checked);
-  ok &= expect(status.ok(), "a load from the files must not read the cross-check switch");
   ::unsetenv("HM_STITCH_VERIFY_HANDOFF");
   return ok;
 }
@@ -414,6 +508,7 @@ int main() {
   ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
   bool ok = fill_equals_load(root);
   ok &= views_are_copied(root);
+  ok &= copies_that_fail(root);
   ok &= refusals(root);
   ok &= load_control_masks(root);
   std::error_code ignored;

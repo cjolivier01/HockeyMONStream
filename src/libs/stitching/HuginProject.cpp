@@ -1643,10 +1643,15 @@ bool rendered_matches_staged(
 
 // Validates a staged generation before it is published. `rendered`, when it holds the images an
 // in-process render encoded the staged maps and seam from, is what the coordinate pairs and the
-// seam labels are read from: the files are then checked by their headers and tags alone, unless
-// HM_STITCH_VALIDATE_STAGED_FILES asks for their decode as well. Every rule and status is the
-// one the decoded files get. `rendered` is reset when the staged files turn out not to be those
-// images' files, and such a generation is validated from its files.
+// seam labels are read from. The files are then checked by their headers and tags, and each
+// placement file by its first row and last strip as well: no strip of a coordinate map is
+// decoded, unless HM_STITCH_VALIDATE_STAGED_FILES asks for the files' decode too. Every rule
+// and status is the one the decoded files get. `rendered` is reset when the staged files turn
+// out not to be those images' files. Images that do not describe the staged placement are
+// dropped before the maps are checked, and such a generation is validated from its files. A
+// staged seam that does not fill the canvas is validated from its file and the images are
+// dropped then, after the coordinate pairs were checked on them; a render's own seam always
+// fills its canvas.
 absl::Status validate_staged_artifacts(
     const fs::path& directory,
     const std::optional<size_t>& maximum_dimension,
@@ -2539,6 +2544,10 @@ absl::Status render_staged_project(
     const StitchProjectionFraming& effective_projection_framing,
     std::optional<PanoramaRendered>* rendered_images,
     const std::function<absl::Status()>& stage_images = {});
+
+// Refuses an unknown value of the four diagnostic switches of an in-process render, where a
+// solve or a reframe with this mapping backend and this renderer begins.
+absl::Status refuse_unknown_render_switches(MappingBackend mapping_backend, CanvasRenderer canvas_renderer);
 
 absl::Status publish_artifacts(
     const fs::path& staging,
@@ -3564,6 +3573,9 @@ absl::Status HuginProject::ConfigureOnce(
         "The NONA mapping backend requires stitching.run_autooptimizer=true; choose opencv-magsac or "
         "opencv-affine-ransac to calibrate without Hugin autooptimization");
   }
+  // Before the project is made and the operator is asked anything. Configure still waits for
+  // images that are being written before it returns this status, as for any pass that ends here.
+  HM_RETURN_IF_ERROR(refuse_unknown_render_switches(options.mapping_backend, options.canvas_renderer));
   StitchProjectionFraming effective_projection_framing = options.projection_framing;
   std::optional<StitchingBackendChoices> effective_expected_backend_choices = options.expected_backend_choices;
   // Images that are still being written have two small files standing in for them until
@@ -4045,6 +4057,30 @@ absl::Status apply_panorama_content_crop(const fs::path& staging, const HuginPro
   return write_file(staging / "autooptimiser_out.pto", *cropped);
 }
 
+// HM_STITCH_ARTIFACT_FORMAT, HM_STITCH_VALIDATE_STAGED_FILES, HM_STITCH_HANDOFF and
+// HM_STITCH_VERIFY_HANDOFF act on an in-process render and on what follows it: the form of its
+// files, the validation of what it staged, and the hand-over to the stitcher's first load. An
+// unknown value of one is an error, not a default: read as unset, or taken for a failed render
+// that nona finishes, it would let a run that was meant to compare pass without comparing.
+//
+// ConfigureOnce and Reframe call this where they begin, before anything is solved and before the
+// operator's dialogs. Every NONA solve and reframe whose renderer is the in-process one is
+// refused on such a value, an Auto Crop solve included, although nona and enblend render it:
+// what a project renders with is not settled where it begins, and a refusal there costs neither
+// a solve nor an answered dialog. A solve or a reframe whose renderer is nona and enblend, and a
+// solve with an OpenCV mapping backend, never read the four.
+//
+// The renderer is the one render_staged_project takes: the options' in a solve, the request's in
+// a reframe.
+absl::Status refuse_unknown_render_switches(MappingBackend mapping_backend, CanvasRenderer canvas_renderer) {
+  if (mapping_backend != MappingBackend::kNona || canvas_renderer != CanvasRenderer::kNative)
+    return absl::OkStatus();
+  HM_RETURN_IF_ERROR(PanoramaArtifactFormatFromEnvironment().status());
+  for (const char* name : {"HM_STITCH_VALIDATE_STAGED_FILES", "HM_STITCH_HANDOFF", "HM_STITCH_VERIFY_HANDOFF"})
+    HM_RETURN_IF_ERROR(HuginProject::DiagnosticSwitch(name, false).status());
+  return absl::OkStatus();
+}
+
 // A status message as one log line: an OpenCV error brings its own line breaks.
 std::string one_line(std::string text) {
   for (char& character : text)
@@ -4190,15 +4226,10 @@ absl::Status render_staged_project(
     // stitching.canvas_renderer, resolved by the caller: the in-process renderer, or nona and
     // enblend, the reference it is checked against, which are then the only ones tried.
     bool native = options.canvas_renderer == CanvasRenderer::kNative;
-    // The renderer asks the environment for the form of its files. An unknown form is an error
-    // here, where it would otherwise look like a failed render and hand the project to nona.
-    // So is an unknown value of a switch that acts on what follows a native render: read as
-    // unset, it would let a run that was meant to compare pass without comparing.
-    if (native) {
-      HM_RETURN_IF_ERROR(PanoramaArtifactFormatFromEnvironment().status());
-      for (const char* name : {"HM_STITCH_VALIDATE_STAGED_FILES", "HM_STITCH_HANDOFF", "HM_STITCH_VERIFY_HANDOFF"})
-        HM_RETURN_IF_ERROR(HuginProject::DiagnosticSwitch(name, false).status());
-    }
+    // The renderer asks the environment for the form of its files, and what follows a native
+    // render reads three switches. ConfigureOnce and Reframe refused an unknown value of any of
+    // the four where they began (refuse_unknown_render_switches): an unknown form would
+    // otherwise look like a failed render here and hand the project to nona.
     // A content crop pads its canvas with margins no camera covers and can leave a camera out.
     // nona and enblend keep that case.
     native = native && !content_crop;
@@ -4565,7 +4596,7 @@ void HuginProject::OfferRenderedImages(
     const std::string& fingerprint,
     PanoramaRendered images) {
   withdraw_rendered_images();
-  // Configure and Reframe have refused an unknown value before they rendered. Here it keeps
+  // Configure and Reframe have refused an unknown value where they began. Here it keeps
   // nothing, so that the load reads the files.
   if (generation_id.empty() || fingerprint.empty() || !DiagnosticSwitch("HM_STITCH_HANDOFF", true).value_or(false))
     return;
@@ -4655,6 +4686,9 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   HM_RETURN_IF_ERROR(ValidateStitchProjectionFraming(request.projection, parameters, request.projection_framing));
   if (request.is_cancelled && request.is_cancelled())
     return absl::CancelledError("Reframing cancelled before source validation");
+  // A reframe is a NONA render. Before the source is locked or read and the operator is asked
+  // anything, as for a solve.
+  HM_RETURN_IF_ERROR(refuse_unknown_render_switches(MappingBackend::kNona, request.canvas_renderer));
   auto artifact_lock = RecoverAndLock(game_dir);
   if (!artifact_lock.ok())
     return artifact_lock.status();

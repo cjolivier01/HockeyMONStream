@@ -332,10 +332,14 @@ class HuginProject {
   // publish it, exposed for its contract tests. With `rendered` holding what an
   // in-process render encoded the staged maps and seam from, the coordinate
   // pairs and the seam labels are checked on those images and the staged files
-  // by their headers and tags; HM_STITCH_VALIDATE_STAGED_FILES=1 also decodes
-  // the files, which then have to equal the images. Without it, or once it has
-  // been reset because the staged files are not those images' files, every
-  // check decodes the files. The rules and their statuses are the same.
+  // by their headers and tags, the two placement files by their first row and
+  // last strip as well; HM_STITCH_VALIDATE_STAGED_FILES=1 also decodes the
+  // files, which then have to equal the images. Without the images, or once
+  // they have been reset because they do not describe the staged placement,
+  // every check decodes the files. They are also reset when the staged seam
+  // does not fill the canvas, which a render's own always does: that seam is
+  // decoded from its file, after the coordinate pairs were checked on the
+  // images. The rules and their statuses are the same.
   static absl::Status ValidateStagedRender(
       const std::filesystem::path& staging,
       std::optional<PanoramaRendered>* rendered,
@@ -347,8 +351,12 @@ class HuginProject {
   // is an InvalidArgument error that names the variable, so that a comparison
   // run with a mistyped value fails instead of passing without having
   // compared anything. Configure and Reframe refuse such a value of any of
-  // the three before a native render, as they refuse an unknown
-  // HM_STITCH_ARTIFACT_FORMAT.
+  // the three, and an unknown HM_STITCH_ARTIFACT_FORMAT, where they begin:
+  // before anything is solved and before the operator's dialogs, for every
+  // NONA solve and reframe whose renderer is the in-process one. An Auto Crop
+  // solve is refused too, although nona and enblend render it. A solve or a
+  // reframe whose renderer is nona and enblend, and a solve with an OpenCV
+  // mapping backend, never read the four.
   static absl::StatusOr<bool> DiagnosticSwitch(const char* name, bool unset);
 
   // Asks Configure and Reframe, called on this thread while the object lives,
