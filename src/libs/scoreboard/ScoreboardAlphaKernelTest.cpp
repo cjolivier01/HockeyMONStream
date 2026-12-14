@@ -1,4 +1,5 @@
 #include "ScoreboardCuda.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <array>
 #include <cstddef>
@@ -82,7 +83,8 @@ int main() {
 
   void* memory = nullptr;
   cudaStream_t stream = nullptr;
-  bool okay = check(cudaMalloc(&memory, kPitch * kHeight), "allocation") && check(cudaStreamCreate(&stream), "stream");
+  bool okay = check(hm::gpu::AllocateDeviceReady(&memory, kPitch * kHeight), "allocation") &&
+      check(cudaStreamCreate(&stream), "stream");
   auto* device = static_cast<uchar4*>(memory);
 
   // Every pixel becomes opaque, and no colour changes.
@@ -144,6 +146,6 @@ int main() {
   if (stream)
     cudaStreamDestroy(stream);
   if (memory)
-    cudaFree(memory);
+    hm::gpu::FreeDeviceReady(memory);
   return okay ? 0 : 1;
 }

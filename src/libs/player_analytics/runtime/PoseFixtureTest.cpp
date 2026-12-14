@@ -1,3 +1,4 @@
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/player_analytics/runtime/NativeEngine.h"
 #include "hstream/src/libs/player_analytics/runtime/PoseGpu.h"
 
@@ -30,11 +31,11 @@ void Cleanup(cudaError_t result) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t size) {
-    Cuda(cudaMalloc(&data, size));
+    Cuda(hm::gpu::AllocateDeviceReady(&data, size));
   }
   ~Buffer() {
     if (data)
-      Cleanup(cudaFree(data));
+      Cleanup(hm::gpu::FreeDeviceReady(data));
   }
   template <class T>
   T* as() {
@@ -109,14 +110,15 @@ int main(int argc, char** argv) {
     Cuda(pa::PreprocessPose(view, affines.as<pa::PoseAffine>(), 1, engine->input(), stream.stream));
     const auto status = engine->Enqueue(1, stream.stream);
     Check(status.ok(), status.ToString());
-    Cuda(pa::DecodePose(
-        engine->output(0),
-        engine->output(1),
-        affines.as<pa::PoseAffine>(),
-        1,
-        results.as<pa::Pose>(),
-        stream.stream,
-        joints));
+    Cuda(
+        pa::DecodePose(
+            engine->output(0),
+            engine->output(1),
+            affines.as<pa::PoseAffine>(),
+            1,
+            results.as<pa::Pose>(),
+            stream.stream,
+            joints));
     // Validation-only readback of pixels/distributions; production copies only compact Pose.
     Cuda(cudaMemcpyAsync(
         actual_input.data(),

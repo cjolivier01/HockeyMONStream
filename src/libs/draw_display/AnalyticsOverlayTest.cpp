@@ -1,4 +1,5 @@
 #include "hstream/src/libs/draw_display/AnalyticsOverlay.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -54,7 +55,7 @@ struct Image {
   Image(unsigned width, unsigned height, a::PixelFormat format) {
     view = {nullptr, size_t(width + 19) * 4, width, height, format};
     original.resize(view.pitch * height + 512, 0xa5);
-    Cuda(cudaMalloc(reinterpret_cast<void**>(&allocation), original.size()));
+    Cuda(hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&allocation), original.size()));
     view.data = allocation + 256;
     for (unsigned y = 0; y < height; ++y) {
       for (unsigned x = 0; x < width; ++x) {
@@ -66,7 +67,7 @@ struct Image {
     }
   }
   ~Image() {
-    cudaFree(allocation);
+    hm::gpu::FreeDeviceReady(allocation);
   }
   void Reset(cudaStream_t stream) {
     Cuda(cudaMemcpyAsync(allocation, original.data(), original.size(), cudaMemcpyHostToDevice, stream));
@@ -271,7 +272,7 @@ void EncoderFormatTests() {
         }
       }
     uint8_t* device = nullptr;
-    Cuda(cudaMalloc(reinterpret_cast<void**>(&device), bytes));
+    Cuda(hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&device), bytes));
     Cuda(cudaMemcpyAsync(device, original.data(), bytes, cudaMemcpyHostToDevice, stream.value));
     a::ImageView image{device, y_pitch, width, height, format};
     image.chroma = device + y_bytes;
@@ -296,7 +297,7 @@ void EncoderFormatTests() {
     std::vector<uint8_t> actual(bytes);
     Cuda(cudaMemcpyAsync(actual.data(), device, bytes, cudaMemcpyDeviceToHost, stream.value));
     Cuda(cudaStreamSynchronize(stream.value));
-    cudaFree(device);
+    hm::gpu::FreeDeviceReady(device);
     Check(actual[0] == original[0], "encoder watermark modified a pixel outside its rectangle");
     Check(
         actual[4 * y_pitch + 4 * (ten_bit ? 2U : 1U)] != original[4 * y_pitch + 4 * (ten_bit ? 2U : 1U)],
@@ -340,7 +341,7 @@ void ExplicitYuvTests() {
   constexpr unsigned width = 16, height = 16, pitch = 40;
   constexpr size_t bytes = pitch * height * 3 / 2;
   uint8_t* device = nullptr;
-  Cuda(cudaMalloc(reinterpret_cast<void**>(&device), bytes));
+  Cuda(hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&device), bytes));
   a::ImageView image{device, pitch, width, height, a::PixelFormat::kP010};
   image.chroma = device + pitch * height;
   image.chroma_pitch = pitch;
@@ -411,7 +412,7 @@ void ExplicitYuvTests() {
       compositor.Render(image, commands, stream.value).status == a::RenderStatus::kInvalidArgument,
       "invalid explicit colorimetry accepted");
   Cuda(cudaStreamSynchronize(stream.value));
-  Cuda(cudaFree(device));
+  Cuda(hm::gpu::FreeDeviceReady(device));
 }
 
 void CapacityAndText() {

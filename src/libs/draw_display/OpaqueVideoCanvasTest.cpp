@@ -1,4 +1,5 @@
 #include "hstream/src/libs/draw_display/OpaqueVideoCanvas.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <cstring>
 #include <iostream>
@@ -31,7 +32,7 @@ void Pixels() {
   void* device{};
   cudaStream_t stream{};
   Gpu(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-  Gpu(cudaMalloc(&device, original.size()));
+  Gpu(hm::gpu::AllocateDeviceReady(&device, original.size()));
   Gpu(cudaMemcpyAsync(device, original.data(), original.size(), cudaMemcpyHostToDevice, stream));
   const d::analytics::ImageView image{device, pitch, width, height};
   Gpu(d::FinishOpaqueVideoCanvas(image, video, stream));
@@ -66,14 +67,14 @@ void Pixels() {
   Check(
       actual[offset] >= 105 && actual[offset] <= 106 && actual[offset + 3] == 255,
       "Transparent video corner changed Qt overlay opacity");
-  Gpu(cudaFree(device));
+  Gpu(hm::gpu::FreeDeviceReady(device));
   Gpu(cudaStreamDestroy(stream));
 }
 void Measure() {
   constexpr unsigned width = 1920, height = 1080, frames = 100;
   void* device{};
   cudaEvent_t begin{}, end{};
-  Gpu(cudaMalloc(&device, size_t(width) * height * 4));
+  Gpu(hm::gpu::AllocateDeviceReady(&device, size_t(width) * height * 4));
   Gpu(cudaMemset(device, 0, size_t(width) * height * 4));
   Gpu(cudaEventCreate(&begin));
   Gpu(cudaEventCreate(&end));
@@ -89,7 +90,7 @@ void Measure() {
   std::cout << "Opaque canvas 1080p GPU milliseconds/frame=" << elapsed / frames << '\n';
   Gpu(cudaEventDestroy(begin));
   Gpu(cudaEventDestroy(end));
-  Gpu(cudaFree(device));
+  Gpu(hm::gpu::FreeDeviceReady(device));
 }
 } // namespace
 int main() {

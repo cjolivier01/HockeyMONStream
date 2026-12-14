@@ -1,8 +1,13 @@
 #include "hstream/src/gst-plugins/gst-videoprep/stitcher/stitcher.h"
-#include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/ForcePipelineEos.h"
+#include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
 
+#include "absl/status/status.h"
+#include "absl/strings/str_format.h"
+#include "cupano/cuda/cudaStatus.h"
+#include "cupano/pano/cudaMat.h"
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/CudaStreamCompletionFence.h"
 #include "hstream/src/gst-plugins/gst-videoprep/stitcher/cudaHighBitStitch.h"
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
@@ -19,10 +24,6 @@
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
-#include "absl/status/status.h"
-#include "absl/strings/str_format.h"
-#include "cupano/cuda/cudaStatus.h"
-#include "cupano/pano/cudaMat.h"
 
 // #include "deepstream/sources/includes/nvbufsurface.h"
 #include "nvbufsurface.h"
@@ -30,10 +31,10 @@
 #ifdef HSTREAM_USE_HIP
 #include "hstream/src/libs/gpu/Resample.h"
 #else
-#include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/preputils.h"
 #include <cuda.h>
 #include <cuda_runtime.h>
 #include <npp.h>
+#include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/preputils.h"
 #endif
 #include <gst/base/gstbasetransform.h>
 #include <gst/gst.h>
@@ -278,7 +279,10 @@ void StitcherPriv::Shutdown() {
   mask_input_limits_.reset();
   field_mask_authority_monitor_.reset();
   update_live_output_epoch(std::nullopt, std::string(), std::string());
-  release_rotation_scratch();
+  if (rotation_scratch_data_) {
+    release_rotation_scratch();
+    cudaStreamSynchronize(cuda_stream_);
+  }
 }
 
 bool StitcherPriv::HandleEvent(GstEvent* event) {
@@ -1897,7 +1901,7 @@ bool StitcherPriv::SetProperty(const Property& prop) {
 
 void StitcherPriv::release_rotation_scratch() {
   if (rotation_scratch_data_) {
-    cudaFree(rotation_scratch_data_);
+    cudaFreeAsync(rotation_scratch_data_, cuda_stream_);
   }
   rotation_scratch_data_ = nullptr;
   rotation_scratch_pitch_ = 0;
@@ -1922,7 +1926,8 @@ absl::Status StitcherPriv::ensure_rotation_scratch(const hm::surface::Surface& s
   rotation_scratch_width_ = width;
   rotation_scratch_height_ = height;
   rotation_scratch_pitch_ = surface.pitch();
-  XCUDA_RETURN_IF_ERROR(cudaMalloc(&rotation_scratch_data_, rotation_scratch_pitch_ * rotation_scratch_height_));
+  XCUDA_RETURN_IF_ERROR(
+      cudaMallocAsync(&rotation_scratch_data_, rotation_scratch_pitch_ * rotation_scratch_height_, cuda_stream_));
 
   std::memset(&rotation_scratch_params_, 0, sizeof(rotation_scratch_params_));
   rotation_scratch_params_.pitch = rotation_scratch_pitch_;
@@ -1947,6 +1952,7 @@ absl::Status StitcherPriv::apply_post_stitch_rotation(
     size_t height,
     double post_stitch_rotate_degrees) {
   if (std::abs(post_stitch_rotate_degrees) < 1e-6) {
+    release_rotation_scratch();
     return absl::OkStatus();
   }
   HM_RETURN_IF_ERROR(ensure_rotation_scratch(surface, width, height));
@@ -2461,10 +2467,12 @@ absl::Status StitcherPriv::GenerateOutput(
 
     {
       absl::MutexLock lk(&stitcher_mu_);
-      HM_RETURN_IF_ERROR(stitching::CheckStitchSourceSizes(
-          source_sizes_,
-          {{{static_cast<int>(incoming_surface_left.width()), static_cast<int>(incoming_surface_left.height())},
-            {static_cast<int>(incoming_surface_right.width()), static_cast<int>(incoming_surface_right.height())}}}));
+      HM_RETURN_IF_ERROR(
+          stitching::CheckStitchSourceSizes(
+              source_sizes_,
+              {{{static_cast<int>(incoming_surface_left.width()), static_cast<int>(incoming_surface_left.height())},
+                {static_cast<int>(incoming_surface_right.width()),
+                 static_cast<int>(incoming_surface_right.height())}}}));
     }
     if (canvas_width_hint_ && canvas_height_hint_) {
       if (canvas_width_hint_ > outgoing_surface.width() || canvas_height_hint_ > outgoing_surface.height()) {

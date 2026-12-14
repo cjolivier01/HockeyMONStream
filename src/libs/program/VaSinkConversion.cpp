@@ -1,4 +1,5 @@
 #include "hstream/src/libs/program/VaSinkConversion.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -338,7 +339,7 @@ absl::Status VaPreviewLayers::Draw(
 
 VaPreviewRinkMask::~VaPreviewRinkMask() {
   if (device_)
-    (void)hipFree(device_);
+    (void)hm::gpu::FreeDeviceReady(device_);
 }
 
 absl::Status VaPreviewRinkMask::Draw(
@@ -374,12 +375,12 @@ absl::Status VaPreviewRinkMask::Draw(
     if (now < retry_after_)
       return absl::OkStatus();
     const auto bytes = mask_->alpha.size();
-    auto status = seams_.allocate ? seams_.allocate(&device_, bytes) : hipMalloc(&device_, bytes);
+    auto status = seams_.allocate ? seams_.allocate(&device_, bytes) : hm::gpu::AllocateDeviceReady(&device_, bytes);
     if (status == hipSuccess)
       status = hipMemcpy(device_, mask_->alpha.data(), bytes, hipMemcpyHostToDevice);
     if (status != hipSuccess) {
       if (device_)
-        (void)hipFree(device_);
+        (void)hm::gpu::FreeDeviceReady(device_);
       device_ = nullptr;
       // The runtime keeps a failed call's error for this thread until it is
       // asked for, and the next kernel's launch would report it as its own.

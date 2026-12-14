@@ -587,7 +587,7 @@ cc_library(
     hdrs = ["Surface.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         ":status",
         "//src/libs/dsbase:deepstream",
         "@glib",

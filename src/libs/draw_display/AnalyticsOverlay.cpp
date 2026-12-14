@@ -1,5 +1,6 @@
 #include "hstream/src/libs/draw_display/AnalyticsOverlayAtlas.h"
 #include "hstream/src/libs/draw_display/AnalyticsOverlayInternal.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -279,12 +280,12 @@ struct Compositor::State {
       if (slot.complete)
         cudaEventDestroy(slot.complete);
       if (slot.device)
-        cudaFree(slot.device);
+        hm::gpu::FreeDeviceReady(slot.device);
       if (slot.host)
         cudaFreeHost(slot.host);
     }
     if (atlas_device)
-      cudaFree(atlas_device);
+      hm::gpu::FreeDeviceReady(atlas_device);
     if (atlas_host)
       cudaFreeHost(atlas_host);
   }
@@ -482,7 +483,7 @@ RenderResult Compositor::RenderMapped(
       counters_.pinned_host_bytes += kSlotBytes;
     }
     if (!slot->device) {
-      error = cudaMalloc(reinterpret_cast<void**>(&slot->device), kSlotBytes);
+      error = cudaMallocAsync(reinterpret_cast<void**>(&slot->device), kSlotBytes, stream);
       if (error != cudaSuccess)
         return cuda_failure(error);
       ++counters_.device_allocations;
@@ -515,7 +516,7 @@ RenderResult Compositor::RenderMapped(
         state.atlas_built = true;
       }
       if (!state.atlas_device) {
-        error = cudaMalloc(reinterpret_cast<void**>(&state.atlas_device), detail::kAtlasBytes);
+        error = cudaMallocAsync(reinterpret_cast<void**>(&state.atlas_device), detail::kAtlasBytes, stream);
         if (error != cudaSuccess)
           return cuda_failure(error);
         ++counters_.device_allocations;

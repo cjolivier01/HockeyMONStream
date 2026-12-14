@@ -24,7 +24,7 @@ cc_test(
     name = "opaque_video_canvas_test",
     srcs = ["OpaqueVideoCanvasTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":opaque_video_canvas", ":opaque_video_canvas_headers", ":analytics_overlay"],
+    deps = ["//src/libs/gpu:runtime"] + [":opaque_video_canvas", ":opaque_video_canvas_headers", ":analytics_overlay"],
 )
 
 cc_library(
@@ -144,7 +144,7 @@ cc_library(
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = select({
+    deps = ["//src/libs/gpu:runtime"] + select({
         "//:use_hip": [
             ":draw_text_headers",
             ":draw_display_cuda_lib",
@@ -201,7 +201,7 @@ cc_test(
     name = "draw_text_kernel_test",
     srcs = ["DrawTextKernelTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":draw_display_cuda_lib", ":draw_text_headers"],
+    deps = ["//src/libs/gpu:runtime"] + [":draw_display_cuda_lib", ":draw_text_headers"],
 )
 
 cc_library(
@@ -245,7 +245,7 @@ cc_library(
     name = "analytics_overlay",
     srcs = ["AnalyticsOverlay.cpp"],
     visibility = ["//visibility:public"],
-    deps = [":analytics_overlay_headers", ":analytics_overlay_atlas", ":analytics_overlay_cuda"],
+    deps = ["//src/libs/gpu:runtime"] + [":analytics_overlay_headers", ":analytics_overlay_atlas", ":analytics_overlay_cuda"],
 )
 
 cc_library(
@@ -267,14 +267,14 @@ cc_test(
     name = "alpha_mask_overlay_test",
     srcs = ["AlphaMaskOverlayTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":alpha_mask_overlay", ":alpha_mask_overlay_headers"],
+    deps = ["//src/libs/gpu:runtime"] + [":alpha_mask_overlay", ":alpha_mask_overlay_headers"],
 )
 
 cc_test(
     name = "analytics_overlay_test",
     srcs = ["AnalyticsOverlayTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":analytics_overlay"],
+    deps = ["//src/libs/gpu:runtime"] + [":analytics_overlay"],
 )
 
 cc_library(
@@ -306,7 +306,7 @@ cc_test(
     name = "gpu_gl_surface_test",
     srcs = ["GpuGlSurfaceTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":gpu_gl_surface", ":analytics_overlay"],
+    deps = ["//src/libs/gpu:runtime"] + [":gpu_gl_surface", ":analytics_overlay"],
 )
 
 cc_test(
@@ -318,7 +318,7 @@ cc_test(
         "@platforms//cpu:x86_64": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
-    deps = [":analytics_overlay_gl", ":watermark", ":alpha_mask_overlay", ":alpha_mask_overlay_headers"],
+    deps = ["//src/libs/gpu:runtime"] + [":analytics_overlay_gl", ":watermark", ":alpha_mask_overlay", ":alpha_mask_overlay_headers"],
 )
 
 cc_library(

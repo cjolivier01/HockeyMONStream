@@ -1,4 +1,5 @@
 #include "PreviewOverlayPainter.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include "PreviewOverlayGlPaths.h"
 #include "hstream/src/libs/draw_display/GpuGlSurface.h"
@@ -80,7 +81,7 @@ struct PreviewOverlayPainter::State {
   cudaStream_t stream{nullptr};
   ~State() {
     if (mask_device)
-      cudaFree(mask_device);
+      hm::gpu::FreeDeviceReady(mask_device);
   }
 };
 
@@ -201,12 +202,12 @@ PreviewPaintResult PreviewOverlayPainter::Paint(
     } else {
       if (state.uploaded_mask != state.mask) {
         if (state.mask_device) {
-          error = cudaFree(state.mask_device);
+          error = cudaFreeAsync(state.mask_device, stream);
           state.mask_device = nullptr;
           if (error != cudaSuccess)
             return gpu_error(error);
         }
-        error = cudaMalloc(reinterpret_cast<void**>(&state.mask_device), state.mask->alpha.size());
+        error = cudaMallocAsync(reinterpret_cast<void**>(&state.mask_device), state.mask->alpha.size(), stream);
         if (error != cudaSuccess)
           return gpu_error(error);
         // Retained immutable host image owns this infrequent H2D upload until

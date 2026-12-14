@@ -276,7 +276,7 @@ http_archive(
 ################################ HockeyMON Sub-Modules ################################
 git_repository(
     name = "hm-cupano",
-    commit = "d9cea2a6e23a23de8d181ff39a944f35d0086c22",
+    commit = "dbd59cbaae85ede0cf15ca79f0ef78b34abbe1ad",
     patch_args = ["-p1"],
     patches = ["//third_party/patches:hm_cupano_cuda_boundary.patch"],
     remote = "ssh://git@github.com/cjolivier01/hm-cupano",
@@ -284,7 +284,7 @@ git_repository(
 
 git_repository(
     name = "jetson-utils",
-    commit = "c0754dd37535a50f423a3cb4aa601e36ddf77242",
+    commit = "ee8b2fb976ec60c79e5c9e33dd01e19359587769",
     patch_args = ["-p1"],
     patches = [
         "//third_party/patches:jetson_utils_libsoup3.patch",

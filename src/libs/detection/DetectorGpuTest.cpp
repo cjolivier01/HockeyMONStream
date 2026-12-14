@@ -1,5 +1,6 @@
 #include "hstream/src/libs/detection/DetectorGpu.h"
 #include "hstream/src/libs/detection/DetectionPostprocess.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,10 +24,10 @@ void Gpu(cudaError_t status) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t size) {
-    Gpu(cudaMalloc(&data, size));
+    Gpu(hm::gpu::AllocateDeviceReady(&data, size));
   }
   ~Buffer() {
-    (void)cudaFree(data);
+    (void)hm::gpu::FreeDeviceReady(data);
   }
 };
 void TestImage(PixelFormat format, cudaStream_t stream, bool cropped, bool odd = false) {

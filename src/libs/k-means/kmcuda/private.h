@@ -1,6 +1,7 @@
 #ifndef KMCUDA_PRIVATE_H
 #define KMCUDA_PRIVATE_H
 
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "kmcuda.h"
 #include <cinttypes>
 #include <tuple>
@@ -130,7 +131,7 @@ FOR_EACH_DEV(CUCH(cudaDeviceSynchronize(), kmcudaRuntimeError)); \
   void *__ptr; \
   size_t __size = (size) * \
       sizeof(typename std::remove_reference<decltype(dest)>::type::value_type::element_type); \
-  CUCH(cudaMalloc(&__ptr, __size), kmcudaMemoryAllocationFailure, \
+  CUCH(hm::gpu::AllocateDeviceReady(&__ptr, __size), kmcudaMemoryAllocationFailure, \
        INFO("failed to allocate %zu bytes for " name "\n", __size)); \
   (dest).emplace_back(reinterpret_cast<typename std::remove_reference<decltype(dest)> \
       ::type::value_type::element_type *>(__ptr)); \

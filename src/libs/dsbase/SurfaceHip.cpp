@@ -33,7 +33,9 @@ class DeviceScope {
     if (restore_ && selected_)
       (void)cudaSetDevice(previous_);
   }
-  bool ok() const { return selected_; }
+  bool ok() const {
+    return selected_;
+  }
 
  private:
   int previous_{0};
@@ -77,7 +79,7 @@ int Release(const Allocation& allocation) {
   int status = 0;
   const DeviceScope device(allocation.device);
   for (void* memory : allocation.memory)
-    if (cudaFree(memory) != cudaSuccess)
+    if (hm::gpu::FreeDeviceReady(memory) != cudaSuccess)
       status = -1;
   std::free(allocation.entries);
   return status;
@@ -145,7 +147,7 @@ extern "C" int NvBufSurfaceCreate(NvBufSurface** surf, uint32_t batchSize, NvBuf
       entry.planeParams.psize[plane] = layout.plane[plane].size;
       entry.planeParams.bytesPerPix[plane] = layout.plane[plane].bytes_per_pixel;
     }
-    if (cudaMalloc(&entry.dataPtr, layout.size) != cudaSuccess) {
+    if (hm::gpu::AllocateDeviceReady(&entry.dataPtr, layout.size) != cudaSuccess) {
       entry.dataPtr = nullptr;
       return fail();
     }
@@ -200,7 +202,8 @@ extern "C" int NvBufSurfaceDestroy(NvBufSurface* surf) {
 // completed when this returns: a device-to-device copy is only queued when
 // the runtime's call returns, so this waits for it, after a failure too.
 extern "C" int NvBufSurfaceCopy(NvBufSurface* srcSurf, NvBufSurface* dstSurf) {
-  if (!srcSurf || !dstSurf || !srcSurf->surfaceList || !dstSurf->surfaceList || srcSurf->batchSize != dstSurf->batchSize)
+  if (!srcSurf || !dstSurf || !srcSurf->surfaceList || !dstSurf->surfaceList ||
+      srcSurf->batchSize != dstSurf->batchSize)
     return -1;
   for (uint32_t index = 0; index < srcSurf->batchSize; ++index) {
     const NvBufSurfaceParams& source = srcSurf->surfaceList[index];
