@@ -35,10 +35,11 @@ HEADLINE = re.compile(r"Simultaneous decode: \S+ FPS \(slowest camera: (.+)\)")
 TIMING = re.compile(r"Timing: .+")
 # After the benchmark exits, a helper that inherited its pipes can hold them open.
 DRAIN_SECONDS = 5
-# One run of the benchmark, in wall seconds from the start of decoding, and the
-# part of it at the start that the rates leave out.
+# The longest run the native benchmark takes: a week.
+LONGEST_SECONDS = 604800
+# One run of the benchmark, in wall seconds from the start of decoding. The native
+# benchmark leaves the first quarter of a timed run out of its rates, as warmup.
 SECONDS = 60
-WARMUP = 20
 
 
 def stages(backend, cameras=0):
@@ -84,9 +85,9 @@ def detach_dead_streams():
 class Display:
     """Show the native benchmark's lines as a live table, then as its results."""
 
-    def __init__(self, console, title, limit=None, seconds=0, warmup=0, backend="nvidia"):
+    def __init__(self, console, title, limit=None, seconds=0, backend="nvidia"):
         self.console, self.title, self.limit = console.console, title, limit
-        self.seconds, self.warmup, self.backend = seconds, warmup, backend
+        self.seconds, self.backend = seconds, backend
         self.cameras = {}
         self.total = self.headline = self.live = self.timed_from = None
         self.started = time.monotonic()
@@ -112,7 +113,8 @@ class Display:
             self.camera(match[1])["chapters"] = match[2]
             self.show(text)  # The only record that names the recording's files.
         elif match := PROGRESS.fullmatch(text):
-            state = "warming up" if match[4] else "measuring" if self.warmup else "decoding"
+            # A timed run has a warmup, and what follows it is what the result counts.
+            state = "warming up" if match[4] else "measuring" if self.seconds else "decoding"
             self.camera(match[1]).update(frames=int(match[2]), fps=match[3], state=state, last=text)
         elif match := RESULT.fullmatch(text):
             self.camera(match[1]).update(
@@ -153,8 +155,8 @@ class Display:
             parts.append(progress)
         elif self.seconds and self.timed_from is not None:
             # The display's own clock against the time the benchmark was given; it measures nothing.
-            done = min(self.seconds, int(time.monotonic() - self.timed_from))
-            progress.add_task("Time", total=self.seconds, completed=done, detail=f"{done}/{self.seconds} s")
+            done = min(self.seconds, time.monotonic() - self.timed_from)
+            progress.add_task("Time", total=self.seconds, completed=done, detail=f"{int(done)}/{self.seconds:g} s")
             parts.append(progress)
         table = Table(box=box.SIMPLE, expand=True, padding=(0, 1))
         for title, justify in (("Camera", "left"), ("Chapters", "right"), ("Frames", "right"),
@@ -269,12 +271,11 @@ def supervise(command, display, capture_stderr):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game-id", required=True)
-    parser.add_argument("--seconds", type=int,
-                        help=f"wall seconds of decoding per run (default: {SECONDS}; 0 decodes the complete playlists)")
-    parser.add_argument("--warmup", type=int,
-                        help=f"wall seconds at the start of the run that the rates leave out "
-                             f"(default: {WARMUP}, or 0 with --frames)")
-    parser.add_argument("--frames", type=int, help="decoded frames per camera, in place of --seconds")
+    parser.add_argument("--seconds", type=float,
+                        help=f"wall seconds of decoding per run, of which the first quarter is warmup and is not "
+                             f"counted (default: {SECONDS}; 0 decodes the complete playlists and counts all of them)")
+    parser.add_argument("--frames", type=int,
+                        help="decoded frames per camera, in place of --seconds; all of them are counted")
     parser.add_argument("--build", action="store_true")
     parser.add_argument("--runner", type=Path, help="run.sh beside an existing build's bazel-bin")
     parser.add_argument("--bazel", default=os.environ.get("BAZEL", "bazelisk"))
@@ -285,13 +286,10 @@ def main():
         parser.error("--frames must be positive")
     if args.frames is not None and args.seconds is not None:
         parser.error("Use either --frames or --seconds")
-    # A frame count is a run of its own length, measured whole unless a warmup is asked for.
+    # A frame count is a run of its own length, measured whole.
     seconds = 0 if args.frames is not None else SECONDS if args.seconds is None else args.seconds
-    warmup = (0 if args.frames is not None else WARMUP) if args.warmup is None else args.warmup
-    if seconds < 0 or warmup < 0:
-        parser.error("--seconds and --warmup cannot be negative")
-    if seconds and warmup >= seconds:
-        parser.error(f"--warmup ({warmup}) must be shorter than --seconds ({seconds})")
+    if not 0 <= seconds <= LONGEST_SECONDS:
+        parser.error(f"--seconds must be 0, for the complete playlists, or up to {LONGEST_SECONDS}")
     if args.build and args.runner:
         parser.error("Use either --build or --runner")
     args.gpu_type = bench.gpu_type(os.environ.get("GPU_TYPE"))
@@ -304,13 +302,11 @@ def main():
         if args.frames is not None:
             command.append(f"--frames={args.frames}")
         elif seconds:
-            command.append(f"--seconds={seconds}")
-        if warmup:
-            command.append(f"--warmup={warmup}")
+            # Written without an exponent, as the benchmark reads it: 60, 7.5, 0.25.
+            command.append("--seconds=" + f"{seconds:.6f}".rstrip("0").rstrip("."))
         if terminal_display():
             title = f"Hardware decode benchmark · {args.game_id} · {args.gpu_type} · {platform.node()}"
-            # After a warmup the benchmark counts from its end, so its counts no longer run up to --frames.
-            display = Display(bench.CONSOLE, title, None if warmup else args.frames, seconds, warmup, args.gpu_type)
+            display = Display(bench.CONSOLE, title, args.frames, seconds, args.gpu_type)
             # The child's stderr would be drawn over the table when it is a terminal; sent
             # anywhere else it stays the child's own. Python has no sys.stderr for a closed descriptor.
             status = supervise(command, display, sys.stderr is not None and sys.stderr.isatty())

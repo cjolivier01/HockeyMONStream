@@ -165,14 +165,8 @@ void Run(const DecodeOptions& options) {
   std::vector<YAML::Node> configs;
   for (size_t i = 0; i < cameras.size(); ++i)
     configs.push_back(YAML::Clone(settings.values));
-  if (options.seconds || options.warmup) {
-    std::string timing = options.seconds ? std::to_string(options.seconds) + " s per camera"
-        : limit                          ? std::to_string(limit) + " frames per camera"
-                                         : "complete playlists";
-    if (options.warmup)
-      timing += ", the first " + std::to_string(options.warmup) + " s not counted (warmup)";
-    g_print("Timing: %s\n", timing.c_str());
-  }
+  if (options.seconds > 0)
+    g_print("%s\n", DecodeTimingLine(options).c_str());
   std::atomic<bool> stop{false};
   std::vector<std::future<void>> workers;
   const auto start = Clock::now();
@@ -217,11 +211,10 @@ void Run(const DecodeOptions& options) {
           }
           if (expired)
             camera.active.reset(); // The run's time is up: this camera stops where it is.
-          // Its video ended inside the warmup, or the run's time ended before its first frame.
+          // Its video ended inside the warmup, or it decoded nothing in what the run counts.
           if (!stop && (!window.open() || !window.frames())) {
-            const std::string when = options.warmup ? " after the " + std::to_string(options.warmup) + " s warmup"
-                : options.seconds                   ? " in " + std::to_string(options.seconds) + " s"
-                                                    : "";
+            const std::string when =
+                options.seconds > 0 ? " after the " + DecodeSeconds(options.warmup()) + " s warmup" : "";
             throw std::runtime_error("Camera " + camera.name + ": nothing decoded" + when);
           }
         } catch (...) {

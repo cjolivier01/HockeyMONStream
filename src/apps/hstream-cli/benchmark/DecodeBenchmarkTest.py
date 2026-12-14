@@ -14,8 +14,8 @@ PROGRESS = re.compile(r"^Camera (\w+): decoded (\d+) frames, ([\d.]+) FPS( \(war
 
 
 def check_timed_runs(cli, root, env):
-    """--seconds ends every camera by the clock and --warmup leaves the start of the run out of the result."""
-    # Enough video that no decoder reaches its end within a few seconds: as many chapters of one
+    """--seconds ends every camera by the clock and leaves the first quarter of the run out of the result."""
+    # Enough video that no decoder reaches its end within ten seconds: as many chapters of one
     # file as a camera's two-digit chapter number allows. A desktop GPU decodes 13,000 of these
     # frames a second per camera.
     subprocess.run([
@@ -36,11 +36,11 @@ def check_timed_runs(cli, root, env):
                                 stderr=subprocess.STDOUT, text=True, timeout=120)
         return result, time.monotonic() - began
 
-    # Six seconds, of which the first three do not count.
-    result, elapsed = run("--seconds=6", "--warmup=3")
+    # Ten seconds, of which the first quarter does not count.
+    result, elapsed = run("--seconds=10")
     assert result.returncode == 0, result.stdout
-    assert "Timing: 6 s per camera, the first 3 s not counted (warmup)\n" in result.stdout, result.stdout
-    assert 5.5 < elapsed < 30, (elapsed, result.stdout)
+    assert "Timing: 10 s per camera, the first 2.5 s not counted (warmup)\n" in result.stdout, result.stdout
+    assert 9.5 < elapsed < 40, (elapsed, result.stdout)
     results = {name: (int(frames), float(seconds), float(rate)) for name, frames, seconds, rate
                in RESULT.findall(result.stdout)}
     assert results.keys() == {"cam1", "cam2"}, result.stdout
@@ -48,16 +48,16 @@ def check_timed_runs(cli, root, env):
     for name, frames, rate, warming in PROGRESS.findall(result.stdout):
         progress.setdefault((name, bool(warming)), []).append(int(frames))
     for name, (frames, seconds, rate) in results.items():
-        # The window is the three seconds after the warmup, as each end was really observed.
-        assert 2.6 < seconds < 3.6, result.stdout
+        # The window is the seven and a half seconds after the warmup, as each end was really observed.
+        assert 7.1 < seconds < 8.1, result.stdout
         assert 0 < frames < available, f"The generated chapters are too short for this decoder\n{result.stdout}"
         assert abs(frames / seconds - rate) <= 0.006 * rate + 0.01, result.stdout
         # Two seconds in, the record counts the run so far and says it is warmup. Two seconds after
         # the warmup the count has started again from its end: it holds those two seconds of frames,
-        # where a count of the whole run would hold three seconds more than the warmup record did.
+        # where a count of the whole run would hold two and a half seconds more than the warmup record did.
         warming, counted = progress.get((name, True)), progress.get((name, False))
         assert warming and counted, result.stdout
-        assert counted[0] < warming[-1] + 2.5 * rate, result.stdout
+        assert counted[0] < warming[-1] + 1.5 * rate, result.stdout
         assert counted[0] < frames, result.stdout
     total = re.search(r"^Total: 2 cameras, (\d+) frames in ([\d.]+) s$", result.stdout, re.M)
     assert total and int(total[1]) == sum(frames for frames, _, _ in results.values()), result.stdout
@@ -65,30 +65,23 @@ def check_timed_runs(cli, root, env):
     headline = re.search(r"^Simultaneous decode: ([\d.]+) FPS \(slowest camera: (\w+)\)$", result.stdout, re.M)
     assert headline and float(headline[1]) == results[headline[2]][2] == min(r for _, _, r in results.values())
 
-    # A timed run without a warmup counts from the shared start and has no warmup records.
-    result, elapsed = run("--seconds=2")
-    assert result.returncode == 0 and "Timing: 2 s per camera\n" in result.stdout, result.stdout
-    assert "(warmup)" not in result.stdout and 1.8 < elapsed < 30, (elapsed, result.stdout)
-    for name, frames, seconds, rate in RESULT.findall(result.stdout):
-        assert 1.9 < float(seconds) < 2.6 and 0 < int(frames) < available, result.stdout
+    # A run's length need not be a whole number of seconds, and its quarter follows it.
+    result, elapsed = run("--seconds=1.6")
+    assert result.returncode == 0, result.stdout
+    assert "Timing: 1.6 s per camera, the first 0.4 s not counted (warmup)\n" in result.stdout, result.stdout
+    assert 1.5 < elapsed < 30, (elapsed, result.stdout)
+    counted = RESULT.findall(result.stdout)
+    assert {name for name, _, _, _ in counted} == {"cam1", "cam2"}, result.stdout
+    for name, frames, seconds, rate in counted:
+        assert 1.1 < float(seconds) < 1.5 and 0 < int(frames) < available, result.stdout
 
-    # A warmup also applies to complete playlists and to a frame count: about six seconds of
-    # video at the rate just measured, of which the first two do not count.
-    chapters = min(99, max(1, round(min(rate for _, _, rate in results.values()) * 6 / 3000)))
-    sized = root / "sized"
-    for camera in (1, 2):
-        (sized / f"cam{camera}").mkdir(parents=True)
-        for part in range(1, chapters + 1):
-            (sized / f"cam{camera}" / f"GX{part:02}{camera:04}.MP4").symlink_to(root / "long.mp4")
-    for options, timing in (((), "complete playlists"), ((f"--frames={chapters * 3000}",),
-                                                         f"{chapters * 3000} frames per camera")):
-        result = subprocess.run([cli, "--benchmark-decode", sized.name, *options, "--warmup=2"], env=env,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+    # Complete playlists and a frame count have no warmup: every frame counts, and nothing says otherwise.
+    for options, frames in (((), {"cam1": 30, "cam2": 19}), (("--frames=15",), {"cam1": 15, "cam2": 15})):
+        result = subprocess.run([cli, "--benchmark-decode", "n2", *options], env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, timeout=120)
         assert result.returncode == 0, result.stdout
-        assert f"Timing: {timing}, the first 2 s not counted (warmup)\n" in result.stdout, result.stdout
-        counted = {name: int(frames) for name, frames, _, _ in RESULT.findall(result.stdout)}
-        assert counted.keys() == {"cam1", "cam2"}, result.stdout
-        assert all(0 < frames < chapters * 3000 for frames in counted.values()), result.stdout
+        assert "Timing:" not in result.stdout and "(warmup)" not in result.stdout, result.stdout
+        assert {name: int(count) for name, count, _, _ in RESULT.findall(result.stdout)} == frames, result.stdout
 
     def refused(*options):
         result = subprocess.run([cli, "--benchmark-decode", "n2", *options], env=env, capture_output=True,
@@ -98,24 +91,25 @@ def check_timed_runs(cli, root, env):
 
     # A camera whose video ends inside the warmup has nothing to report, and the run says which.
     # The cameras of n2 have 30 and 19 frames: they are done long before, and the run ends with them.
-    for options in (("--warmup=30",), ("--seconds=60", "--warmup=30"), ("--frames=15", "--warmup=30")):
-        errors = refused(*options)
-        assert re.search(r"Decode benchmark: Camera cam[12]: nothing decoded after the 30 s warmup\n", errors), errors
-    # A time limit past the end of the video is no limit: the playlists are decoded whole.
-    result = subprocess.run([cli, "--benchmark-decode", "n2", "--seconds=30"], env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, timeout=120)
-    assert result.returncode == 0 and "Timing: 30 s per camera\n" in result.stdout, result.stdout
-    assert {name: int(frames) for name, frames, _, _ in RESULT.findall(result.stdout)} == {"cam1": 30, "cam2": 19}
+    for seconds, warmup in (("60", "15"), ("120", "30"), ("7.5", "1.875")):
+        errors = refused(f"--seconds={seconds}")
+        assert re.search(rf"Decode benchmark: Camera cam[12]: nothing decoded after the {re.escape(warmup)} s warmup\n",
+                         errors), errors
 
-    usage = "Decode benchmark: Usage: hstream-cli --benchmark-decode GAME_ID [--frames=N | --seconds=N] [--warmup=N]\n"
+    usage = "Decode benchmark: Usage: hstream-cli --benchmark-decode GAME_ID [--frames=N | --seconds=S]\n"
+    number = "Decode benchmark: --seconds requires a number of seconds above 0 and no more than 604800\n"
     for options, expected in [
-        (["--seconds=0"], "Decode benchmark: --seconds requires a positive integer\n"),
-        (["--warmup=-1"], "Decode benchmark: --warmup requires a whole number of seconds\n"),
+        (["--seconds=0"], number),
+        (["--seconds=-1"], number),
+        (["--seconds=1e1"], number),
+        (["--seconds=604801"], number),
         (["--frames=0"], "Decode benchmark: --frames requires a positive integer per camera\n"),
         (["--frames=5", "--seconds=5"], "Decode benchmark: Use --frames or --seconds, not both\n"),
-        (["--seconds=3", "--warmup=3"], "Decode benchmark: --warmup must be shorter than --seconds\n"),
         (["--seconds=3", "--seconds=4"], usage),
         (["--minutes=1"], usage),
+        # The warmup is a quarter of the run; nobody chooses another.
+        (["--warmup=1"], usage),
+        (["--seconds=3", "--warmup=1"], usage),
     ]:
         errors = refused(*options)
         assert errors.endswith(expected), errors

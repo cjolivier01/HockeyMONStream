@@ -28,7 +28,7 @@ RESULTS = ['Camera left: 100 frames in 2.500 s, 40.00 FPS',
            'Simultaneous decode: 40.00 FPS (slowest camera: left)']
 # A timed run: what the benchmark says as its decoders start, a camera inside its warmup
 # and one past it, whose count has started again from the end of the warmup.
-TIMING = 'Timing: 60 s per camera, the first 20 s not counted (warmup)'
+TIMING = 'Timing: 60 s per camera, the first 15 s not counted (warmup)'
 WARMING = 'Camera left: decoded 4000 frames, 200.00 FPS (warmup)'
 MEASURING = 'Camera right: decoded 450 frames, 225.00 FPS'
 # The header the script puts above a run: its GPU stages, with the one under test in brackets.
@@ -262,7 +262,7 @@ class DecodeDisplayTest(unittest.TestCase):
 
     def test_warmup_records_show_a_camera_warming_up_then_measuring(self):
         stream = Terminal()
-        display = self.display(stream, limit=None, seconds=60, warmup=20)
+        display = self.display(stream, limit=None, seconds=60)
         display.start()
         for line in PLAYLISTS + [TIMING, WARMING, MEASURING]:
             display.line(line)
@@ -285,19 +285,20 @@ class DecodeDisplayTest(unittest.TestCase):
             display.line(line)
         display.stop(True)
         self.assertIn('Hardware decode results', kept(stream.getvalue()))
-        # Without a warmup there is nothing to tell apart: a camera is decoding.
+        # A run that is not timed has no warmup, and nothing to tell apart: a camera is decoding.
         stream = Terminal()
-        display = self.display(stream, limit=None, seconds=60)
+        display = self.display(stream, limit=None)
         display.start()
-        for line in PLAYLISTS[:1] + ['Timing: 60 s per camera', PROGRESS[0]]:
+        for line in PLAYLISTS[:1] + PROGRESS[:1]:
             display.line(line)
         display.tick(force=True)
         display.stop(False)
         self.assertRegex(plain(stream.getvalue()), r'left +2 +40 +40\.00 +decoding')
+        self.assertNotIn('Time ━', plain(stream.getvalue()))
 
     def test_time_bar_counts_from_the_timing_record_on_the_display_s_clock(self):
         stream = Terminal()
-        display = self.display(stream, limit=None, seconds=60, warmup=20)
+        display = self.display(stream, limit=None, seconds=60)
         display.start()
         display.line(PLAYLISTS[0])
         display.tick(force=True)
@@ -305,6 +306,17 @@ class DecodeDisplayTest(unittest.TestCase):
         with mock.patch.object(decode.time, 'monotonic', return_value=1000.0):
             display.line(TIMING)
         for now, shown in ((1023.7, '23/60 s'), (1059.9, '59/60 s'), (1100.0, '60/60 s')):
+            with mock.patch.object(decode.time, 'monotonic', return_value=now):
+                display.tick(force=True)
+            self.assertIn(shown, plain(kept_live(stream.getvalue())))
+        display.stop(False)
+        # A run's length need not be a whole number of seconds.
+        stream = Terminal()
+        display = self.display(stream, limit=None, seconds=7.5)
+        display.start()
+        with mock.patch.object(decode.time, 'monotonic', return_value=1000.0):
+            display.line('Timing: 7.5 s per camera, the first 1.875 s not counted (warmup)')
+        for now, shown in ((1003.2, '3/7.5 s'), (1009.0, '7/7.5 s')):
             with mock.patch.object(decode.time, 'monotonic', return_value=now):
                 display.tick(force=True)
             self.assertIn(shown, plain(kept_live(stream.getvalue())))
@@ -540,15 +552,12 @@ class DecodeDisplayTest(unittest.TestCase):
                     decode.main()
                 command, display, capture_stderr = supervise.call_args.args
                 self.assertEqual(command[1:], ARGUMENTS)
-                self.assertEqual((display.limit, display.seconds, display.warmup, display.backend),
-                                 (100, 0, 0, 'nvidia'))
+                self.assertEqual((display.limit, display.seconds, display.backend), (100, 0, 'nvidia'))
                 self.assertIs(capture_stderr, captured)
 
     def test_display_is_told_how_the_run_is_timed(self):
-        for options, expected in (((), (None, 60, 20)), (('--seconds=30', '--warmup=5'), (None, 30, 5)),
-                                  (('--seconds=0',), (None, 0, 20)), (('--frames=100',), (100, 0, 0)),
-                                  # After a warmup the benchmark's counts no longer run up to the frame limit.
-                                  (('--frames=100', '--warmup=2'), (None, 0, 2))):
+        for options, expected in (((), (None, 60)), (('--seconds=30',), (None, 30)), (('--seconds=7.5',), (None, 7.5)),
+                                  (('--seconds=0',), (None, 0)), (('--frames=100',), (100, 0))):
             with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 fixture(root, COMPLETE)
@@ -559,8 +568,9 @@ class DecodeDisplayTest(unittest.TestCase):
                      mock.patch.object(decode, 'supervise', return_value=0) as supervise:
                     decode.main()
                 display = supervise.call_args.args[1]
-                self.assertEqual((display.limit, display.seconds, display.warmup), expected)
+                self.assertEqual((display.limit, display.seconds), expected)
                 self.assertEqual(display.backend, 'amd')
+                self.assertFalse(hasattr(display, 'warmup'))  # The benchmark's quarter, not the display's.
 
     def test_a_dead_stream_cannot_change_the_exit_status(self):
         read, write = os.pipe()
@@ -613,7 +623,7 @@ class DecodeScriptTest(unittest.TestCase):
                     self.assertEqual(sorted(text.replace('\r\n', '\n').splitlines()),
                                      sorted(lines[:1] + header + native + ['driver note on stderr']))
 
-    def test_a_run_is_a_minute_with_a_warmup_unless_told_otherwise(self):
+    def test_a_run_is_a_minute_unless_told_otherwise_and_its_warmup_is_not_an_option(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             fixture(root, 'print(" ".join(sys.argv[1:]))')
@@ -625,26 +635,29 @@ class DecodeScriptTest(unittest.TestCase):
                                      capture_output=True, text=True, timeout=30)
                 return run.stdout.splitlines()[-1] if run.returncode == 0 else (run.returncode, run.stderr)
 
-            self.assertEqual(launched(), '--benchmark-decode example --seconds=60 --warmup=20')
-            self.assertEqual(launched('--seconds=30', '--warmup=5'),
-                             '--benchmark-decode example --seconds=30 --warmup=5')
-            self.assertEqual(launched('--seconds=90'), '--benchmark-decode example --seconds=90 --warmup=20')
-            self.assertEqual(launched('--seconds=30', '--warmup=0'), '--benchmark-decode example --seconds=30')
-            # No time limit is the complete playlists, still without their first seconds.
-            self.assertEqual(launched('--seconds=0'), '--benchmark-decode example --warmup=20')
-            self.assertEqual(launched('--seconds=0', '--warmup=0'), '--benchmark-decode example')
-            # A frame count is measured whole, as before, unless a warmup is asked for.
+            # The benchmark is given the run's length and nothing else: the warmup is its first quarter.
+            self.assertEqual(launched(), '--benchmark-decode example --seconds=60')
+            self.assertEqual(launched('--seconds=30'), '--benchmark-decode example --seconds=30')
+            self.assertEqual(launched('--seconds=90'), '--benchmark-decode example --seconds=90')
+            # The length is written as the benchmark reads it: plainly, without an exponent.
+            self.assertEqual(launched('--seconds=7.5'), '--benchmark-decode example --seconds=7.5')
+            self.assertEqual(launched('--seconds=0.25'), '--benchmark-decode example --seconds=0.25')
+            self.assertEqual(launched('--seconds=6e1'), '--benchmark-decode example --seconds=60')
+            self.assertEqual(launched('--seconds=604800'), '--benchmark-decode example --seconds=604800')
+            # No time limit is the complete playlists, and a frame count is that many frames: both whole.
+            self.assertEqual(launched('--seconds=0'), '--benchmark-decode example')
             self.assertEqual(launched('--frames=100'), '--benchmark-decode example --frames=100')
-            self.assertEqual(launched('--frames=100', '--warmup=2'),
-                             '--benchmark-decode example --frames=100 --warmup=2')
             for options, problem in ((('--frames=100', '--seconds=30'), 'Use either --frames or --seconds'),
                                      (('--frames=100', '--seconds=0'), 'Use either --frames or --seconds'),
                                      (('--frames=0',), '--frames must be positive'),
-                                     (('--seconds=10',), '--warmup (20) must be shorter than --seconds (10)'),
-                                     (('--seconds=10', '--warmup=10'), '--warmup (10) must be shorter than'),
-                                     (('--seconds=-1',), 'cannot be negative'),
-                                     (('--warmup=-1',), 'cannot be negative'),
-                                     (('--seconds=1.5',), 'invalid int value')):
+                                     (('--seconds=-1',), '--seconds must be 0, for the complete playlists, or up to'),
+                                     (('--seconds=604801',), 'or up to 604800'),
+                                     (('--seconds=nan',), '--seconds must be 0'),
+                                     (('--seconds=inf',), '--seconds must be 0'),
+                                     (('--seconds=soon',), 'invalid float value'),
+                                     # Nobody chooses a warmup: it is a quarter of the run.
+                                     (('--warmup=5',), 'unrecognized arguments: --warmup=5'),
+                                     (('--seconds=30', '--warmup=0'), 'unrecognized arguments: --warmup=0')):
                 with self.subTest(options=options):
                     status, errors = launched(*options)
                     self.assertEqual(status, 2)
@@ -661,7 +674,7 @@ class DecodeScriptTest(unittest.TestCase):
                 for line in {RESULTS!r}:
                     print(line, flush=True)
             ''')
-            status, text = ScriptRun(root, options=('--seconds=60', '--warmup=20')).finish()
+            status, text = ScriptRun(root, options=('--seconds=60',)).finish()
         self.assertEqual(status, 0, text)
         shown = plain(text)
         for label in HEADER + [TIMING, 'warming up', 'measuring', 'Time ━', '/60 s', 'DEC ×2']:
