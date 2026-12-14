@@ -123,7 +123,9 @@ synchronized the cameras. It writes none when it kept saved offsets and so
 did not synchronize, when the rink model is named by hand, when a recording
 changed while it was read, or when the record cannot be computed, which it
 then logs. Either way no record of an earlier inference is left beside the
-roles of a later one.
+roles of a later one. The record is removed before the inference runs, so a
+start that fails or is stopped during it leaves the saved roles without a
+record, and the next start infers again.
 
 The record names the files as they are when it is written, after the frames
 and the audio have been read. So a start takes every chapter's size and
@@ -180,6 +182,16 @@ not read `game.stitching.source_identity`. Its
 selected audio camera uses that camera's effective start for initial playback
 and later seeks. Fresh AMD calibration remains subject to the existing gaps in
 [amd-gpu.md](amd-gpu.md); this change does not claim to close them.
+
+`hstream-cli --benchmark-decode` does not read the record either, and it
+never writes a game's configuration. It selects recordings through the same
+`stitching/VideoDiscovery` functions as a start. Where generated roles would
+expire, in a `camN` game or a root pair that is stale from its input, it does
+not use the saved Left and Right: it lists the cameras as discovery finds
+them, `cam1` and `cam2` or the pair's recording numbers. A record that still
+holds says those cameras are exactly the two saved playlists, so the benchmark
+decodes the chapters a start would, under those names
+([decode-benchmark.md](decode-benchmark.md)).
 
 Qt/browser persistence, source retirement, native adapter and experiment
 validation are covered by the corresponding UI, web and stitching tests.
