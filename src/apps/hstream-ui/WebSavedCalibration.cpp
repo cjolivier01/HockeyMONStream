@@ -669,16 +669,24 @@ QJsonObject RunSavedCalibration(const Request& request, QJsonArray& artifacts, c
     bool reframe = false;
     const auto owner = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     size_t width = 0;
-    // This process renders the edited view itself, so it resolves the renderer as the stitcher's
-    // caller does elsewhere: from the saved calibration's configuration over the baseline. A
+    // This process renders the edited view itself, so the service names the renderer with the
+    // operation: the operator's choice at this save, which the cloned calibration's own
+    // configuration, written at its last launch, need not be. A request without one, from a
+    // service older than the setting, gets that configuration over the baseline. Either way a
     // value that names no renderer fails here, before the view is marked pending.
     std::optional<rink::CanvasRenderer> renderer;
+    if (request.payload.contains("canvas_renderer")) {
+      const auto named = request.payload.value("canvas_renderer");
+      require(named.isString(), "stitching.canvas_renderer must be \"native\" or \"hugin\"");
+      renderer = take(rink::ParseCanvasRenderer(named.toString().toStdString()));
+    }
     {
       auto lock = take(rink::lock_canvas_constraint_artifacts(request.game));
       auto config_lock = take(rink::GameConfigTransactionLock::Acquire(request.game));
       const auto current = snapshot_locked(request);
       require(current.identity == source.identity, "Saved calibration changed while selecting its view");
-      renderer = take(rink::read_canvas_renderer(current.effective));
+      if (!renderer.has_value())
+        renderer = take(rink::read_canvas_renderer(current.effective));
       auto desired = YAML::Clone(current.config);
       rink::write_stitch_projection_framing(desired, selected);
       auto effective = YAML::Clone(current.effective);
