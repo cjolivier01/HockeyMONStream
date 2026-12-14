@@ -276,7 +276,7 @@ http_archive(
 ################################ HockeyMON Sub-Modules ################################
 git_repository(
     name = "hm-cupano",
-    commit = "dd2c89cabdef8d47da55586723030e3da91dc66a",
+    commit = "ae4ba07fb1998985ccb88784db3e9a5f7d282bd0",
     patch_args = ["-p1"],
     patches = ["//third_party/patches:hm_cupano_cuda_boundary.patch"],
     remote = "ssh://git@github.com/cjolivier01/hm-cupano",
@@ -299,7 +299,7 @@ local_cuda_sdk_repository(
 
 git_repository(
     name = "hm",
-    commit = "c3c792ca4fb1b3d7347fdf1505160f3c80ecfc55",
+    commit = "69bcc75e72b17443c1beb386b4c4fe7ac96a6766",
     remote = "ssh://git@github.com/cjolivier01/HockeyMON",
 )
 

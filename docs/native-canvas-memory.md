@@ -101,3 +101,41 @@ python3 scripts/test_uri_playlist_memory.py \
 Choose a start and duration that cross both cameras' physical chapter boundaries. Cases run sequentially with isolated inputs/configuration/output and preserved calibration timestamps. The script records the actual input codec/dimensions/frame rate and GPU, rejects incomplete handoffs, checks video packet counts and continuity, and verifies audio from the first packet through the video endpoint. `--native-render` also exercises the display; the default replaces render video with a fake sink while retaining the render audio route. `--profiles` and `--options` allow additional profile, pool and detector-batch permutations. GPU-memory measurements belong to the CLI process.
 
 All six local 8K/Main10 cases passed with Program 4K output and audio. Zero, one and two extra surfaces peaked at 5,574, 5,766 and 5,958 MiB respectively. Output contained 906–908 consecutive frames; the small overshoot follows the existing timed-stop scheduling. No surface-count increase is needed for this workload. Archive-checker tests reject missing audio prefixes/tails, missing/duplicate/overlapping packets, invalid timestamps and failed runners; delaying the audio of a completed archive by 500 ms also failed the checker.
+
+## Full-canvas gathered-blend storage
+
+The gathered Laplacian path reads camera frames through their maps. In compact mode,
+it now keeps just the first full-resolution remap image for level-0 blending and
+borrowed output. After the optional lookup table succeeds, the remaining images are
+released once during construction. A remap-first fallback restores them on demand;
+ordinary gathered frames add no allocations or frees. The two-, three- and N-camera
+implementations share this behavior on CUDA and HIP.
+
+For `blackhawks-p3` at 14935 × 4760 with FP16 RGBA compute, releasing the second
+image saves 542.4 MiB. The gathered path's four-byte lookup table occupies 271.2 MiB.
+Before the release, low-memory Play could exhaust VRAM while activating the
+stitch-output converter pool, even though the selected memory profile was correct.
+Lowering preview resolution alone did not fix that startup failure.
+
+Low-memory Program also caps each desktop preview route at the baseline's
+`desktop_preview.low_memory_max_gpu_bytes` (32 MiB). The cap covers preview conversion
+and renderer storage, not the producer's full-resolution surfaces. Processing and
+exports retain their dimensions. See [preview rendering](preview-rendering.md).
+
+The December 2026 check used two 7680 × 4320 HEVC Main10 sources and the cached
+medium roles FP16 detector on an 8 GiB Quadro RTX 4000. Embedded Program Play
+presented 307 frames and exited normally at 5,310 MiB peak process VRAM. Previews
+resolved to 2218 × 1248 (Program), 2938 × 936 (Stitched) and 2220 × 1248 (cameras),
+while the panorama remained 14935 × 4760. A 15-second run across both first chapter
+boundaries exported 906 continuous frames with complete audio at 3838 × 2160, the
+aspect-preserving even-sized half of the 7678 × 4320 Program crop; it peaked at
+5,504 MiB. The stock archive test expects exactly 3840 × 2160, so this fixture used
+its unchanged continuity/audio checks with the expected width set to 3838.
+
+On Meshy's RTX 5090, three alternating 3,000-frame stitch-only runs per revision
+measured median 341.70 FPS before and 341.78 FPS after, with identical canvas
+hashes and the same 11-level RGB10A2→FP16 compact blend. Sampled process memory
+fell from 3,074 to 2,546 MiB. Three isolated allocator traces timed the setup free
+at 0.278–0.315 ms. These are stitch-only throughput measurements, not complete
+Program FPS. Physical 6 GiB hardware has not been tested; memory used by other
+applications and the driver still contributes to whether a recording fits.

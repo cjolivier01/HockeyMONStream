@@ -49,6 +49,7 @@
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/GpuMemoryProfile.h"
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/UserConfig.h"
@@ -772,6 +773,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     g_print(
         "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n", frames, tracks);
   };
+  // The game layer cannot select a machine memory profile. The launch layer
+  // carries the desktop's session choice and explicit CLI overrides.
+  const auto& memory_layers = launch.configuration.layers;
+  const auto memory_profile =
+      Take(hm::inference::ReadGpuMemoryProfile({memory_layers.at(0), memory_layers.at(1), memory_layers.at(3)}));
+  const auto gpu_memory = hm::inference::GpuTotalMemoryBytes(launch.amd.gpu_id);
+  const bool low_memory = memory_profile == "low" ||
+      (memory_profile == "auto" && gpu_memory.ok() && hm::inference::UseLowMemoryProfile(*gpu_memory));
   const auto render_node = RenderNode(launch.amd.gpu_id);
   Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
   // Before any sink, and destroyed after them all.
@@ -888,7 +897,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             std::move(channels),
             args.preview_active,
             preview_rink_map};
-        preview->resolution = Take(hm::preview::ReadDesktopResolution(launch.configuration.values));
+        preview->resolution = Take(hm::preview::ReadDesktopResolution(launch.configuration.values, low_memory));
         const auto reference = Take(hm::preview::ReadPreviewReferenceGeometry(launch.configuration.values));
         preview->overlay_reference = std::make_pair(reference.program_width, reference.program_height);
       }
@@ -1212,7 +1221,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                            : hm::program::VaProgramSinkKind::kDiscard;
     auto settings = archives.count(name) ? archives.at(name).output : output_config;
     if (kind == hm::program::VaProgramSinkKind::kPreview) {
-      const auto limits = Take(hm::preview::ReadDesktopResolution(launch.configuration.values));
+      const auto limits = Take(hm::preview::ReadDesktopResolution(launch.configuration.values, low_memory));
       const auto size =
           Take(hm::preview::NativePreviewSize(limits, settings.width, settings.height, launch.amd.output_pool_frames));
       settings.width = size.first;

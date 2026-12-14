@@ -97,7 +97,13 @@ cc_library(
     hdrs = ["GpuMemoryProfile.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = ["//src/libs/gpu:runtime", "@com_google_absl//absl/status:statusor"],
+    deps = ["//src/libs/gpu:runtime", "@yaml-cpp", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_test(
+    name = "gpu_memory_profile_test",
+    srcs = ["GpuMemoryProfileTest.cpp"],
+    deps = [":gpu_memory_profile"],
 )
 
 cc_library(

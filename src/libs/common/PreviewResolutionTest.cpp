@@ -19,6 +19,16 @@ int main() {
   Check(limits.ok(), "Missing native desktop preview policy");
   const auto native = hm::preview::NativePreviewSize(*limits, 7680, 4320, 2);
   Check(native.ok() && *native == std::make_pair(7680U, 4320U), "8K desktop preview lost original pixels");
+  const auto low = hm::preview::ReadDesktopResolution(baseline->values, true);
+  Check(low.ok() && low->max_gpu_bytes == 32ULL * 1024 * 1024, "Missing low-memory preview budget");
+  for (unsigned pool : {1U, 2U, 8U}) {
+    for (const auto source : {std::make_pair(7680U, 4320U), std::make_pair(14935U, 4760U)}) {
+      const auto size = hm::preview::NativePreviewSize(*low, source.first, source.second, pool);
+      Check(
+          size.ok() && hm::preview::PreviewStorageBytes(size->first, size->second, pool) <= low->max_gpu_bytes,
+          "Low-memory preview exceeded the route budget");
+    }
+  }
   const auto small = hm::preview::NativePreviewSize(*limits, 640, 360, 2);
   Check(small.ok() && *small == std::make_pair(640U, 360U), "Small source was upscaled");
   const auto wide = hm::preview::NativePreviewSize(*limits, 12000, 4320, 2);
@@ -57,5 +67,11 @@ int main() {
   missing = YAML::Clone(baseline->values);
   missing["desktop_preview"]["max_width"] = -2;
   Check(!hm::preview::ReadDesktopResolution(missing).ok(), "Negative limit admitted");
+  configured["desktop_preview"]["max_gpu_bytes"] = 8 * 1024 * 1024;
+  const auto smaller = hm::preview::ReadDesktopResolution(configured, true);
+  Check(smaller.ok() && smaller->max_gpu_bytes == 8ULL * 1024 * 1024, "Low-memory profile increased a stricter budget");
+  missing = YAML::Clone(baseline->values);
+  missing["desktop_preview"].remove("low_memory_max_gpu_bytes");
+  Check(!hm::preview::ReadDesktopResolution(missing, true).ok(), "Missing low-memory budget silently defaulted");
   return 0;
 }
