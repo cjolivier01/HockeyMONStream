@@ -538,10 +538,11 @@ static absl::StatusOr<VideosDict> discover_videos(
   return videos_dict;
 }
 
-absl::StatusOr<VideosDict> get_available_videos(
+static absl::StatusOr<VideosDict> discover_camera_recordings(
     const std::string& directory,
     bool prune,
-    const YAML::Node* effective_config) {
+    const YAML::Node* effective_config,
+    const std::vector<std::string>& assigned_files) {
   try {
     const auto baseline = baseline_config::load();
     if (!baseline.ok())
@@ -565,16 +566,21 @@ absl::StatusOr<VideosDict> get_available_videos(
     // Disabling the overlay does not turn its configured recordings into
     // game cameras. Clearing the file selection releases that separate role.
     std::set<fs::path> excluded;
-    for (const auto& file : camera["files"]) {
-      auto path = fs::path(file.as<std::string>());
-      if (path.is_relative())
-        path = fs::path(directory) / path;
-      excluded.insert(fs::weakly_canonical(path));
-    }
+    for (const auto& path : assigned_files)
+      excluded.insert(fs::weakly_canonical(fs::path(directory) / path));
+    for (const auto& file : camera["files"])
+      excluded.insert(fs::weakly_canonical(fs::path(directory) / file.as<std::string>()));
     return discover_videos(directory, prune, excluded);
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Cannot resolve scoreboard-only camera recordings: ") + error.what());
   }
+}
+
+absl::StatusOr<VideosDict> get_available_videos(
+    const std::string& directory,
+    bool prune,
+    const YAML::Node* effective_config) {
+  return discover_camera_recordings(directory, prune, effective_config, {});
 }
 
 namespace {
@@ -605,6 +611,32 @@ std::string explicit_file_chapter_key(const std::string& file) {
   return {};
 }
 
+bool normalize_playlist(const std::vector<std::string>& files, std::vector<std::string>& normalized) {
+  std::map<std::string, std::string> indexed;
+  std::set<std::string> schemes;
+  std::set<std::string> unique_paths;
+  for (const std::string& file : files) {
+    if (!unique_paths.insert(file).second) {
+      return false;
+    }
+    const std::string chapter = explicit_file_chapter_key(file);
+    if (!chapter.empty() && !indexed.emplace(chapter, file).second) {
+      return false;
+    }
+    if (!chapter.empty()) {
+      schemes.insert(chapter.substr(0, chapter.find(':')));
+    }
+  }
+  if (indexed.size() == files.size() && schemes.size() == 1) {
+    for (const auto& [_, file] : indexed) {
+      normalized.emplace_back(file);
+    }
+  } else {
+    normalized = files;
+  }
+  return true;
+}
+
 } // namespace
 
 bool refresh_generated_camera_roles(
@@ -631,31 +663,6 @@ ExplicitStitchingVideoSelection select_explicit_stitching_videos(const YAML::Nod
   const std::vector<std::string> ui_right = sequence_path_values(config, "hstream_ui.video_roles.right");
   selection.ui_roles_are_authoritative = !ui_left.empty() || !ui_right.empty();
 
-  auto normalize_playlist = [](const std::vector<std::string>& files, std::vector<std::string>& normalized) {
-    std::map<std::string, std::string> indexed;
-    std::set<std::string> schemes;
-    std::set<std::string> unique_paths;
-    for (const std::string& file : files) {
-      if (!unique_paths.insert(file).second) {
-        return false;
-      }
-      const std::string chapter = explicit_file_chapter_key(file);
-      if (!chapter.empty() && !indexed.emplace(chapter, file).second) {
-        return false;
-      }
-      if (!chapter.empty()) {
-        schemes.insert(chapter.substr(0, chapter.find(':')));
-      }
-    }
-    if (indexed.size() == files.size() && schemes.size() == 1) {
-      for (const auto& [_, file] : indexed) {
-        normalized.emplace_back(file);
-      }
-    } else {
-      normalized = files;
-    }
-    return true;
-  };
   if ((!ui_left.empty() && !normalize_playlist(ui_left, selection.left)) ||
       (!ui_right.empty() && !normalize_playlist(ui_right, selection.right))) {
     selection.error = "Explicit UI Left/Right roles have incompatible or duplicate chapter names";
@@ -706,18 +713,28 @@ absl::Status validate_mixed_explicit_auto_playlists(
 }
 
 absl::StatusOr<VideosDict> SelectDecodePlaylists(const std::string& game, const YAML::Node& config) {
-  VideosDict found;
-  HM_ASSIGN_OR_RETURN(found, get_available_videos(game, false, &config));
   const auto roles = select_explicit_stitching_videos(config, false);
   if (!roles.error.empty())
     return absl::InvalidArgumentError(roles.error);
+  // Center can stand alone or accompany the pair. UI imports live outside
+  // discovery, but a saved role can also point at an ordinary camera chapter.
+  std::vector<std::string> center;
+  if (!normalize_playlist(sequence_path_values(config, "hstream_ui.video_roles.center"), center))
+    return absl::InvalidArgumentError("Explicit Center playlist has duplicate chapters");
+  VideosDict found;
+  HM_ASSIGN_OR_RETURN(found, discover_camera_recordings(game, false, &config, center));
   const bool refresh = refresh_generated_camera_roles(config, roles, found);
   found.erase("stitched");
+  VideosDict selected;
+  auto add_files = [&](const std::string& name, const std::vector<std::string>& files) {
+    int chapter = 0;
+    for (const auto& file : files)
+      selected[name][++chapter] = (fs::path(game) / file).string();
+  };
   if (!refresh && (roles.left_is_explicit || roles.right_is_explicit)) {
     auto count = [&](const char* name) { return found.count(name) ? found.at(name).size() : 0; };
     HM_RETURN_IF_ERROR(validate_mixed_explicit_auto_playlists(
         roles.left_is_explicit, roles.right_is_explicit, count("left"), count("right")));
-    VideosDict selected;
     for (const std::string name : {"left", "right"}) {
       const auto& files = name == "left" ? roles.left : roles.right;
       if (files.empty()) {
@@ -738,18 +755,18 @@ absl::StatusOr<VideosDict> SelectDecodePlaylists(const std::string& game, const 
           }
         }
       } else {
-        int chapter = 0;
-        for (const auto& file : files)
-          selected[name][++chapter] = (fs::path(game) / file).string();
+        add_files(name, files);
       }
     }
-    return selected;
+  } else if (found.count("left") && found.count("right")) {
+    selected = {{"left", found.at("left")}, {"right", found.at("right")}};
+  } else {
+    selected = std::move(found);
   }
-  if (found.count("left") && found.count("right"))
-    return VideosDict{{"left", found.at("left")}, {"right", found.at("right")}};
-  if (found.empty())
+  add_files("center", center);
+  if (selected.empty())
     return absl::NotFoundError("No camera recordings selected in " + game);
-  return found;
+  return selected;
 }
 
 } // namespace hm::stitching

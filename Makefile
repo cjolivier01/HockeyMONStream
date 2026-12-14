@@ -173,6 +173,8 @@ hstream-cli:
 export GAME_ID GPU_TYPE BAZEL BAZEL_JOBS
 BENCHMARK_ARGS ?=
 .PHONY: benchmark-stitching benchmark-decode
+benchmark-stitching benchmark-decode: export ROCM_PATH := $(ROCM_PATH)
+benchmark-stitching benchmark-decode: export MIGRAPHX_PATH := $(MIGRAPHX_PATH)
 benchmark-decode:
 	@test -n "$$GAME_ID" || { echo 'Usage: make benchmark-decode GAME_ID=<game> [GPU_TYPE=amd|nvidia]' >&2; exit 2; }
 	@python3 scripts/benchmark_decode.py --build --game-id "$$GAME_ID" $(BENCHMARK_ARGS)

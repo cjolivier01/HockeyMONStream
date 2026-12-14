@@ -42,6 +42,22 @@ def main(cli, configs):
                 assert run.returncode == 0 and counts == want, run.stdout
                 assert f"{sum(want.values())} frames in " in run.stdout.split("Total: ")[-1], run.stdout
             assert not (game / "_hockeymon").exists()
+        game = root / "roles"
+        state = game / "_hockeymon"
+        for roles in (["center"], ["left", "center", "right"]):
+            config = "hstream_ui:\n  video_roles:\n"
+            for role in roles:
+                chapter = Path("_hockeymon/hstream-ui") / role / "camera.mp4"
+                (game / chapter).parent.mkdir(parents=True, exist_ok=True)
+                if not (game / chapter).exists():
+                    (game / chapter).symlink_to(root / "11.mp4")
+                config += f"    {role}: [{chapter}]\n"
+            (state / "config.yaml").write_text(config)
+            run = subprocess.run([cli, "--benchmark-decode", game.name], env=env, capture_output=True,
+                                 text=True, timeout=60)
+            assert run.returncode == 0, run.stderr
+            assert f"Total: {len(roles)} cameras, {11 * len(roles)} frames" in run.stdout, run.stdout
+            assert (state / "config.yaml").read_text() == config
         # The second chapter fails after a healthy chapter has already been counted.
         bad = root / "n4/cam1/GX020001.MP4"
         bad.unlink()

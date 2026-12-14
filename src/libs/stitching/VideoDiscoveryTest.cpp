@@ -146,6 +146,19 @@ int main() {
     std::ofstream(single_root / "other.mp4").put('x');
     roles = YAML::Load("hstream_ui: {video_roles: {left: [other.mp4]}}");
     Check(!hm::stitching::SelectDecodePlaylists(single_root, roles).ok(), "Do not silently drop an unknown Auto camera");
+    roles = YAML::Load("hstream_ui: {video_roles: {center: [cam1/game.mp4]}}");
+    chosen = hm::stitching::SelectDecodePlaylists(single_root, roles);
+    Check(chosen.ok() && chosen->size() == 1 && chosen->count("center"), "Count a discovered Center recording once");
+    roles = YAML::Load("hstream_ui: {video_roles: {center: [_hockeymon/hstream-ui/center/panorama.mp4]}}");
+    std::filesystem::create_directories(single_root / "_hockeymon/hstream-ui/center");
+    std::ofstream(single_root / "_hockeymon/hstream-ui/center/panorama.mp4").put('x');
+    std::filesystem::remove_all(single_root / "cam1");
+    chosen = hm::stitching::SelectDecodePlaylists(single_root, roles);
+    Check(chosen.ok() && chosen->size() == 1 && chosen->count("center"), "Retain a single Center recording");
+    roles["hstream_ui"]["video_roles"]["left"].push_back("left.mp4");
+    roles["hstream_ui"]["video_roles"]["right"].push_back("right.mp4");
+    chosen = hm::stitching::SelectDecodePlaylists(single_root, roles);
+    Check(chosen.ok() && chosen->size() == 3 && chosen->count("center"), "Retain Left, Center and Right imports");
     auto root_pair = hm::stitching::SelectDecodePlaylists(selected_root, empty_config);
     Check(
         root_pair.ok() && root_pair->size() == 2 && root_pair->count("left") && root_pair->count("right"),

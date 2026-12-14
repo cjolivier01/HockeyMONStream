@@ -254,7 +254,7 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
   const auto launch = Take(
       hm::program::LoadProgramLaunchConfig(
           args.game,
-          root / "ds_hockey_app_config.yaml",
+          args.application.empty() ? root / "ds_hockey_app_config.yaml" : std::filesystem::path(args.application),
           args.options,
           args.settings_overlay,
           hm::program::LaunchStages::kStitching));
@@ -270,7 +270,9 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
           {{Reader(launch, 0, node), Reader(launch, 1, node)}, launch.chapters, launch.frame_offsets}, {}));
   Require(start < source->duration(), "Benchmark starts past the end of the camera pair");
   Status(source->Seek(start));
-  const auto stop = start + std::min(*args.limit, source->duration() - start);
+  const auto end = std::min(source->duration(), args.clip_end.value_or(source->duration()));
+  Require(start < end, "Benchmark clip must end after its start");
+  const auto stop = start + std::min(*args.limit, end - start);
   std::unique_ptr<hm::program::AmdStitcher> stitcher;
   if (cfg["stitching"]["enabled"].as<bool>()) {
     stitcher = Take(
@@ -310,9 +312,11 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
     const auto now = Clock::now();
     if (now - last >= std::chrono::seconds(interval)) {
       g_print(
-          "**PERF: %.3f (%.3f)\n",
+          "**PERF: %.3f (%.3f) | pairs=%" G_GUINT64_FORMAT " interval-ns=%" G_GINT64_FORMAT "\n",
           (frames - previous) / std::chrono::duration<double>(now - last).count(),
-          frames / std::chrono::duration<double>(now - begin).count());
+          frames / std::chrono::duration<double>(now - begin).count(),
+          frames - previous,
+          gint64(std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count()));
       previous = frames;
       last = now;
     }

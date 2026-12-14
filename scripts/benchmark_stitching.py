@@ -652,6 +652,19 @@ def parse_perf(line):
     return [float(match[0]) for match in PERF.findall(line.split("|", 1)[0])]
 
 
+def perf_sample(line, elapsed, backend):
+    fps = parse_perf(line)
+    if not fps:
+        return None
+    sample = {"elapsed": elapsed, "fps": fps}
+    if backend == "amd":
+        timing = re.search(r"\| pairs=(\d+) interval-ns=(\d+)$", line)
+        if not timing:
+            raise ValueError("AMD FPS record is missing native pair count or elapsed time")
+        sample.update(pairs=int(timing[1]), interval_ns=int(timing[2]))
+    return sample
+
+
 def steady_samples(samples, warmup):
     first = next((i for i, r in enumerate(samples) if r["fps"] and all(v > 0 for v in r["fps"])), None)
     if first is None:
@@ -663,13 +676,17 @@ def steady_samples(samples, warmup):
     return [r for r in samples[first:-1] if r["elapsed"] >= start]
 
 
-def measured_rates(steady, columns, interval):
+def measured_rates(steady, columns, interval, backend="nvidia"):
     if len(steady) < 3:
         raise ValueError("Fewer than three steady FPS samples; use a longer clip or reduce --warmup")
     if any(len(r["fps"]) != columns for r in steady):
         raise ValueError(f"Expected {columns} FPS columns")
     if any(not math.isfinite(v) or v <= 0 for r in steady for v in r["fps"]):
         raise ValueError("Stalled FPS window: native rates span the gap and cannot be averaged; inspect the log or increase --perf-interval")
+    if backend == "amd":
+        if any(r["pairs"] <= 0 or not 0 < r["interval_ns"] <= 2 * interval * 10**9 for r in steady):
+            raise ValueError("Sampling gap in native AMD throughput window")
+        return [sum(r["pairs"] for r in steady) * 10**9 / sum(r["interval_ns"] for r in steady)]
     if any(b["elapsed"] - a["elapsed"] > 2 * interval for a, b in zip(steady, steady[1:])):
         raise ValueError("Sampling gap in FPS window; inspect CPU/I/O contention before comparing throughput")
     return [statistics.mean(r["fps"][i] for r in steady) for i in range(columns)]
@@ -957,10 +974,10 @@ def run_case(args, case, repetition, env, overlay, calibration):
                                 if device:
                                     result["gpu_name"] = device[1]
                                     telemetry.amd_device = Path("/sys/class/drm") / Path(device[2]).resolve().name / "device"
-                            fps = parse_perf(line)
-                            if fps:
-                                result["samples"].append({"elapsed": elapsed, "fps": fps})
-                                CONSOLE.sample(fps, line, elapsed)
+                            sample = perf_sample(line, elapsed, args.gpu_type)
+                            if sample:
+                                result["samples"].append(sample)
+                                CONSOLE.sample(sample["fps"], line, elapsed)
                         log.flush()
                         events.flush()
             result["returncode"] = process.wait(timeout=30)
@@ -972,7 +989,7 @@ def run_case(args, case, repetition, env, overlay, calibration):
         steady = steady_samples(result["samples"], args.warmup)
         columns = 2 if case.mode == "decode" and args.gpu_type == "nvidia" else 1
         result["steady_samples"] = steady
-        rates = measured_rates(steady, columns, args.perf_interval)
+        rates = measured_rates(steady, columns, args.perf_interval, args.gpu_type)
         result["fps"] = min(rates)
         if args.gpu_type == "amd":
             result["fps_per_pair"] = rates[0]

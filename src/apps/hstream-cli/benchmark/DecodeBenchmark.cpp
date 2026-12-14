@@ -1,12 +1,11 @@
 #include "DecodeBenchmark.h"
 #include "DecodeSource.h"
 
-#include <poll.h>
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
 #include <charconv>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -61,13 +60,14 @@ struct Chapter {
 
 struct Camera {
   std::string name;
+  size_t source_index;
   std::vector<fs::path> files;
   std::unique_ptr<Chapter> active;
   size_t next = 0;
   uint64_t frames = 0;
   double elapsed = 0;
 
-  void Open(const YAML::Node& config, size_t index, int limit) {
+  void Open(const YAML::Node& config, int limit) {
     active = std::make_unique<Chapter>();
     active->sink = gst_element_factory_make("fakesink", nullptr);
     if (!active->sink)
@@ -92,7 +92,7 @@ struct Camera {
         limit ? int(limit - frames) : -1,
         nullptr);
     const auto& path = files.at(next++);
-    const auto status = LinkDecodeSource(active->pipeline, active->sink, path, config, index);
+    const auto status = LinkDecodeSource(active->pipeline, active->sink, path, config, source_index);
     if (!status.ok())
       throw std::runtime_error(path.string() + ": " + status.ToString());
   }
@@ -101,8 +101,8 @@ struct Camera {
       throw std::runtime_error("Cannot start decoder for " + files[next - 1].string());
   }
   bool Finished() {
-    auto* msg = gst_bus_pop_filtered(
-        active->bus, GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR | GST_MESSAGE_APPLICATION));
+    auto* msg = gst_bus_timed_pop_filtered(
+        active->bus, 250 * GST_MSECOND, GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR | GST_MESSAGE_APPLICATION));
     if (!msg)
       return false;
     if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_ERROR) {
@@ -144,51 +144,60 @@ void Run(const fs::path& id, int limit) {
           {}));
   std::vector<Camera> cameras;
   for (const auto& [name, chapters] : Take(stitching::SelectDecodePlaylists(game.string(), settings.values))) {
-    Camera camera{name};
+    Camera camera{name, cameras.size()};
+    if (name == "left")
+      camera.source_index = 0;
+    if (name == "right")
+      camera.source_index = 1;
+    if (name == "center")
+      camera.source_index = 2;
     for (const auto& [number, path] : chapters)
       camera.files.push_back(path);
-    camera.Open(settings.values, cameras.size(), limit);
-    g_print("Camera %s: %zu chapter(s), starting at %s\n", name.c_str(), chapters.size(), camera.files[0].c_str());
+    g_print("Camera %s: %zu chapter(s), starting at %s\n", name.c_str(), chapters.size(), camera.files.front().c_str());
     cameras.push_back(std::move(camera));
   }
+  // yaml-cpp nodes share mutable book-keeping. Give each worker its own
+  // configuration before any streaming/probing starts.
+  std::vector<YAML::Node> configs;
+  for (size_t i = 0; i < cameras.size(); ++i)
+    configs.push_back(YAML::Clone(settings.values));
+  std::atomic<bool> stop{false};
+  std::vector<std::future<void>> workers;
   const auto start = Clock::now();
-  for (auto& camera : cameras)
-    camera.Play();
-  auto last = start;
-  size_t remaining = cameras.size();
-  while (remaining) {
-    std::vector<pollfd> polls;
-    for (const auto& camera : cameras) {
-      GPollFD desc{};
-      if (camera.active)
-        gst_bus_get_pollfd(camera.active->bus, &desc);
-      polls.push_back({camera.active ? desc.fd : -1, POLLIN, 0});
-    }
-    if (poll(polls.data(), polls.size(), 1000) < 0 && errno != EINTR)
-      throw std::runtime_error("Cannot poll decoder buses");
+  try {
     for (size_t i = 0; i < cameras.size(); ++i) {
-      auto& camera = cameras[i];
-      if (!polls[i].revents || !camera.Finished())
-        continue;
-      if (camera.next < camera.files.size() && (!limit || camera.frames < uint64_t(limit))) {
-        camera.Open(settings.values, i, limit);
-        camera.Play();
-      } else {
-        camera.elapsed = std::chrono::duration<double>(Clock::now() - start).count();
-        --remaining;
-      }
+      workers.push_back(std::async(std::launch::async, [&, i] {
+        auto& camera = cameras[i];
+        try {
+          auto last = start;
+          while (!stop && camera.next < camera.files.size() && (!limit || camera.frames < uint64_t(limit))) {
+            camera.Open(configs[i], limit);
+            camera.Play();
+            while (!stop && !camera.Finished()) {
+              const auto now = Clock::now();
+              if (now - last >= std::chrono::seconds(2)) {
+                const auto count = camera.frames + camera.active->frames();
+                g_print(
+                    "Camera %s: decoded %" G_GUINT64_FORMAT " frames, %.2f FPS\n",
+                    camera.name.c_str(),
+                    count,
+                    count / std::chrono::duration<double>(now - start).count());
+                last = now;
+              }
+            }
+          }
+          camera.elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+        } catch (...) {
+          stop = true;
+          throw;
+        }
+      }));
     }
-    const auto now = Clock::now();
-    if (remaining && now - last >= std::chrono::seconds(2)) {
-      uint64_t frames = 0;
-      for (const auto& camera : cameras)
-        frames += camera.frames + (camera.active ? camera.active->frames() : 0);
-      g_print(
-          "Decoded %" G_GUINT64_FORMAT " frames (%.2f aggregate FPS)\n",
-          frames,
-          frames / std::chrono::duration<double>(now - start).count());
-      last = now;
-    }
+    for (auto& worker : workers)
+      worker.get();
+  } catch (...) {
+    stop = true;
+    throw; // The remaining futures join before the cameras are destroyed.
   }
   double elapsed = 0;
   uint64_t total = 0;

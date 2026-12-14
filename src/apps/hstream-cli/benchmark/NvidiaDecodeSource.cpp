@@ -49,12 +49,15 @@ absl::Status LinkDecodeSource(
     size_t camera) {
   auto state = std::make_unique<Source>();
   // Read decoder properties through the CLI source parser. Never enable frame skipping.
-  auto sources = config["pipeline"];
-  auto section = sources["source" + std::to_string(camera)];
-  if (!section.IsDefined() || camera >= 2)
-    section.reset(sources["source0"]);
+  const auto sources = config["pipeline"];
+  const auto source = sources["source" + std::to_string(camera)];
+  // In the stock graph source2 is audio. Additional file cameras inherit the
+  // first URI reader unless their own section describes a URI video source.
+  const auto type = source.IsDefined() ? source["type"].as<int>(0) : 0;
+  const auto section = type == NV_DS_SOURCE_URI || type == NV_DS_SOURCE_URI_MULTIPLE ? source : sources["source0"];
   YAML::Node properties(YAML::NodeType::Map);
-  for (const auto* key : {"gpu-id", "num-extra-surfaces", "cuda-memory-type", "low-latency-mode"}) {
+  for (const auto* key :
+       {"gpu-id", "num-decode-surfaces", "num-extra-surfaces", "cuda-memory-type", "low-latency-mode"}) {
     if (section[key])
       properties[key] = section[key];
   }

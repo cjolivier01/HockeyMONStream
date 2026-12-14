@@ -81,6 +81,14 @@ class BenchmarkTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Sampling gap'):
             bench.measured_rates([{'elapsed': i, 'fps': [60]} for i in (1, 2, 6, 7)], 1, 1)
 
+    def test_amd_throughput_uses_measured_pair_counts_and_wall_time(self):
+        samples = [bench.perf_sample(f"**PERF: {fps:.3f} (50.000) | pairs={pairs} interval-ns={ns}", i, "amd")
+                   for i, (fps, pairs, ns) in enumerate([(100, 100, 10**9), (10, 19, 1900000000), (100, 100, 10**9)])]
+        self.assertAlmostEqual(bench.measured_rates(samples, 1, 1, "amd")[0], 219 / 3.9)
+        samples[1]["interval_ns"] = 2100000000
+        with self.assertRaisesRegex(ValueError, "Sampling gap"):
+            bench.measured_rates(samples, 1, 1, "amd")
+
     def test_rotated_and_reflected_source_geometry(self):
         fmt = {'width': 3840, 'height': 2160, 'r_frame_rate': '30/1', 'side_data_list': [{'rotation': -90}]}
         self.assertEqual(bench.display_size(fmt), (2160, 3840))
