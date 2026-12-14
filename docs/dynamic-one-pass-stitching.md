@@ -264,10 +264,11 @@ control masks, and the next render may be hours away.
 This changes what the first load proves. A load from the files decodes the bytes whose hash is in the sidecar; this
 one uses the images those bytes were encoded from and never decodes them. What still looks at the published files:
 the checks above before the images are taken, and after the masks are filled the same `verify()` every load ends
-with, which compares the sidecar and every artifact's binding with what they were when the load began and, where
-metadata is not trusted (NFS, SMB, FUSE), hashes the published files against the sidecar's fingerprint. A file that
-was replaced or rewritten is therefore still found; a published file that is intact and does not decode to what was
-rendered is not, which is what the encoder tests and the two cross-checks are for.
+with. Where metadata is trusted it compares the sidecar and every artifact's binding with what they were when the load
+began, and reads no contents. Where it is not (NFS, SMB, FUSE) it hashes the published files and compares that hash
+and the sidecar's id with the load's, and reads no binding. A file that was replaced or rewritten is therefore still
+found, on untrusted metadata unless it has the same bytes; a published file that is intact and does not decode to
+what was rendered is not, which is what the encoder tests and the two cross-checks are for.
 
 That hash is the one reading such a load makes of the published bytes, and a load from the files does not believe one
 reading: it makes its copy a second time before it concludes anything from a hash that does not match

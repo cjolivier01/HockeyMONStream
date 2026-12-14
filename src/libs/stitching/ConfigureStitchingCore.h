@@ -201,7 +201,8 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_load(
 // published files that do not decode them still run. The images are what the
 // published bytes were encoded from, not a decode of those bytes; what was
 // published is checked again by verify(), which compares the sidecar and the
-// bindings and, where metadata is untrusted, hashes the published files. A
+// bindings where metadata is trusted and, where it is not, hashes the
+// published files and compares that hash and the sidecar's id instead. A
 // stitcher stage calls it through VerifyLoadedControlMasks
 // (ControlMaskImages.h), which loads once more, from the files, when that
 // hash does not match. One load gets the images; a later one, another
