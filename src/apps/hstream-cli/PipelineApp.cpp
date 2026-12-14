@@ -20,6 +20,7 @@
 #include "src/libs/common/Status.h"
 /* clang-format on */
 
+#include "InputPoll.h"
 #include "PipelineApp.h"
 #include "PipelineAssetOptions.h"
 #include "PipelineRuntimeEnvironment.h"
@@ -58,7 +59,6 @@
 #include <opencv2/imgproc.hpp>
 #include <signal.h>
 #include <string.h>
-#include <sys/select.h>
 #include <sys/stat.h>
 #if defined(__linux__)
 #include <sys/prctl.h>
@@ -1270,6 +1270,10 @@ PipelineApplication::PipelineApplication()
 //------------------------------------------------------------------------------
 // PipelineApplication destructor.
 PipelineApplication::~PipelineApplication() {
+  // exit() still runs after this object is gone, and a Stop can arrive then.
+  // From here SIGINT finds no application, and a handler that is already in
+  // handle_intr on another thread has left it before any member goes.
+  interrupt_route_.Close();
   if (web_rotation_) {
     const auto status = web_rotation_->Shutdown();
     if (!status.ok())
@@ -4613,9 +4617,8 @@ void PipelineApplication::all_bbox_generated(AppCtx* app_ctx, GstBuffer* buf, Nv
   }
 }
 
-void PipelineApplication::_intr_handler(int signum) {
-  if (instance_)
-    instance_->handle_intr(signum);
+void PipelineApplication::_intr_handler(void* application, int signum) {
+  static_cast<PipelineApplication*>(application)->handle_intr(signum);
 }
 
 void PipelineApplication::handle_intr(int signum) {
@@ -4631,10 +4634,7 @@ void PipelineApplication::handle_intr(int signum) {
 }
 
 void PipelineApplication::_intr_setup() {
-  struct sigaction action;
-  memset(&action, 0, sizeof(action));
-  action.sa_handler = _intr_handler;
-  sigaction(SIGINT, &action, nullptr);
+  interrupt_route_.Open();
 }
 
 void PipelineApplication::perf_cb_static(gpointer context, NvDsAppPerfStruct* str) {
@@ -5202,17 +5202,6 @@ gboolean PipelineApplication::check_for_interrupt() {
   return TRUE;
 }
 
-gboolean PipelineApplication::kbhit() {
-  struct timeval tv;
-  fd_set rdfs;
-  tv.tv_sec = 0;
-  tv.tv_usec = 0;
-  FD_ZERO(&rdfs);
-  FD_SET(STDIN_FILENO, &rdfs);
-  select(STDIN_FILENO + 1, &rdfs, nullptr, nullptr, &tv);
-  return FD_ISSET(STDIN_FILENO, &rdfs);
-}
-
 void PipelineApplication::changemode(int dir) {
   static struct termios oldt, newt;
   if (dir == 1) {
@@ -5264,16 +5253,9 @@ void PipelineApplication::print_runtime_commands() const {
 }
 
 bool PipelineApplication::read_stdin_char(char* out) const {
-  if (!out || !kbhit()) {
-    return false;
-  }
-  char c = 0;
-  const ssize_t bytes = ::read(STDIN_FILENO, &c, 1);
-  if (bytes != 1) {
-    return false;
-  }
-  *out = c;
-  return true;
+  // This runs on the main loop's timer. A Stop that is handled during the poll
+  // must find the loop still turning: check_for_interrupt acts on it from there.
+  return hm::TakeReadyByte(STDIN_FILENO, out);
 }
 
 bool PipelineApplication::read_runtime_command_line(std::string* line) {
