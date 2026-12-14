@@ -273,7 +273,8 @@ call. It then stays as it is when the streaming runner becomes the ROCm CLI.
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
-(`stitching/PanoramaRender`, which builds for both backends) does not apply.
+(`stitching/PanoramaRender`, which builds for both backends) does not apply
+or `stitching.canvas_renderer: hugin` asks for them.
 rocky has `hugin-tools` 2025.0.1 and `enblend` 4.2 since December 7; ripper
 already had them.
 

@@ -340,7 +340,7 @@ what their processes take: see "Starting a tool".
   coordinate maps. The remapped RGBA pixels, two thirds of the bytes, are read
   by `enblend` only: the stitcher reads the placement tags, the maps and the
   seam. A calibration now runs `nona` and `enblend` only where the in-process
-  renderer does not apply.
+  renderer does not apply or `stitching.canvas_renderer: hugin` asks for them.
 - **`enblend`, 10 to 30 s.** Nearly all of it is OpenMP threads spinning
   while they wait, and how long that takes depends on what else wants the
   cores. Calibration now starts it with `OMP_WAIT_POLICY=passive`, unless the
