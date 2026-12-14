@@ -276,8 +276,10 @@ positions. The stitcher's `load-masks` record then reads `rendered images and fi
 These three switches are `0` or `1`, and unset or empty is the default: `HM_STITCH_VALIDATE_STAGED_FILES` and
 `HM_STITCH_VERIFY_HANDOFF` off, `HM_STITCH_HANDOFF` on. Any other value fails a calibration or a reframe before it
 renders in process, as an unknown `HM_STITCH_ARTIFACT_FORMAT` does: read as unset, a mistyped comparison run would
-pass without having compared anything. A process that renders with `nona` and `enblend`, and a load from the files,
-never read them.
+pass without having compared anything. A render that `stitching.canvas_renderer: hugin` gives to `nona` and `enblend`,
+and a load from the files, never read them; a render the setting gives to the in-process renderer reads them first, so
+an unknown value fails it even where Auto Crop leaves the work to the two tools, and a declined or failed render has
+passed that check before they run.
 
 A render that fails without declining takes the same path, after `Native stitch render failed (code: message); rendering
 with nona and enblend`. The code is the status code's name in lower case, because this render ended nothing and the
