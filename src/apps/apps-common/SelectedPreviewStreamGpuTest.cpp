@@ -225,7 +225,7 @@ int main(int argc, char** argv) {
   config.name = "web-preview";
   config.stream_id = "gpu-fixture";
   config.eof_channel = "program";
-  config.surface = {640, 360, 30, 1, 8, 0};
+  config.surface = {640, 360, 30, 1, 8, 0, 3};
   config.conversion_pool_frames = 8;
   config.bitrate = 1000000;
   config.idr_interval = 10;

@@ -1,4 +1,5 @@
 #include "src/apps/hstream-ui/HighlightsArchivePlayer.h"
+#include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 
@@ -10,11 +11,6 @@
 
 namespace hm::ui {
 namespace {
-
-// The renderer letterboxes into the preview widget, so there is nothing to be
-// gained from pushing native 4K or 8K frames at it.
-constexpr int kPreviewMaximumWidth = 1280;
-constexpr int kPreviewMaximumHeight = 720;
 
 bool fail(QString* error, const QString& message) {
   if (error)
@@ -28,20 +24,6 @@ GstCaps* preview_caps(int width, int height) {
     gst_caps_set_simple(caps, "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, nullptr);
   gst_caps_set_features(caps, 0, gst_caps_features_new("memory:NVMM", nullptr));
   return caps;
-}
-
-void scaled_preview_size(int width, int height, int* out_width, int* out_height) {
-  *out_width = 0;
-  *out_height = 0;
-  if (width <= 0 || height <= 0)
-    return;
-  const double scale = std::min(
-      1.0,
-      std::min(
-          static_cast<double>(kPreviewMaximumWidth) / width, static_cast<double>(kPreviewMaximumHeight) / height));
-  // NVMM RGBA conversion wants even dimensions.
-  *out_width = std::max(2, static_cast<int>(std::lround(width * scale)) & ~1);
-  *out_height = std::max(2, static_cast<int>(std::lround(height * scale)) & ~1);
 }
 
 gint64 to_nanoseconds(qint64 milliseconds) {
@@ -164,7 +146,11 @@ bool HighlightsArchivePlayer::Open(
 
   auto& s = *impl_;
   s.window_id = window_id;
-  scaled_preview_size(width, height, &s.preview_width, &s.preview_height);
+  const auto limits = hm::preview::LoadDesktopResolution();
+  if (!limits.ok())
+    return fail(error, QString::fromStdString(limits.status().ToString()));
+  s.preview_width = width;
+  s.preview_height = height;
 
   s.graph = gst_pipeline_new("highlights-archive");
   s.decoder = gst_element_factory_make("uridecodebin", "archive-decoder");
@@ -208,10 +194,14 @@ bool HighlightsArchivePlayer::Open(
   g_signal_connect(s.decoder, "pad-added", G_CALLBACK(Impl::pad_added), &s);
   g_signal_connect(s.decoder, "autoplug-select", G_CALLBACK(Impl::autoplug_select), &s);
 
-  g_object_set(s.video_convert, "output-buffers", 4, nullptr);
-  GstCaps* caps = preview_caps(s.preview_width, s.preview_height);
+  g_object_set(s.video_convert, "compute-hw", 1, "nvbuf-memory-type", 2, nullptr);
+  GstCaps* caps = preview_caps(0, 0);
   g_object_set(video_caps, "caps", caps, nullptr);
   gst_caps_unref(caps);
+  if (!hm::preview::ConfigureNativePreviewResolution(s.video_convert, video_caps, *limits, 2)) {
+    s.clear_graph();
+    return fail(error, "Could not configure native archive preview resolution.");
+  }
   g_object_set(
       s.sink,
       "window-id",

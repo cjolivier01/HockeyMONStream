@@ -146,6 +146,7 @@ int main(int argc, char** argv) {
   QApplication application(argc, argv);
   app = &application;
   QTemporaryDir dir;
+  qputenv("HOME", dir.path().toLocal8Bit());
   const QString archive = dir.filePath("source.mp4"), output = dir.filePath("reel.mp4");
   // Independent source and decoding oracle; production pipeline never launches FFmpeg.
   if (!run(

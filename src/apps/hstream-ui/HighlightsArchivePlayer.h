@@ -33,9 +33,9 @@ class HighlightsArchivePlayer {
   // True when this build and display can host the GPU renderer at all.
   static bool Available();
 
-  // width and height are the archive's native size; they only decide how far
-  // the preview is scaled down before it reaches the renderer. Pass 0 to send
-  // frames through unscaled.
+  // width and height describe the original picture's aspect ratio. Decoder
+  // caps choose native texture dimensions within the desktop GPU budget; zero
+  // leaves aspect discovery to those caps.
   bool Open(const QString& archive_path, quint64 window_id, int width, int height, QString* error);
   bool Play(const QVector<Segment>& segments, bool loop, QString* error);
   void Stop();

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -21,8 +22,14 @@ inline constexpr char kLoadSnapshotInGameVariable[] = "HSTREAM_STITCH_LOAD_SNAPS
 // there can wait on the server. On local disk the copy costs one read of the
 // source and its hash comes from memory.
 //
-// The directory is `hstream-stitch-load-<uid>/snapshot-XXXXXX` under the first
-// candidate that qualifies:
+// The directory is `hstream-stitch-load-<uid>-<host>/snapshot-XXXXXX` under the
+// first candidate that qualifies. `<host>` is the key that also names a
+// launch's library staging, 16 hexadecimal digits of the SHA-256 of the host's
+// name (docs/user-storage.md). A snapshot counts as abandoned when its flock
+// can be taken, and on a filesystem that several nodes mount with locks that
+// are local to each node, another node could take the lock of a snapshot that
+// is in use. With the host in the name, a node only ever looks at directories
+// it made itself. The candidates:
 //   1. $HSTREAM_RUNTIME_CACHE_DIR, the launch's runtime cache: the directory a
 //      supervisor gave the run, or the one the desktop or the NVIDIA
 //      hstream-cli chose for the launch and exported
@@ -48,8 +55,13 @@ inline constexpr char kLoadSnapshotInGameVariable[] = "HSTREAM_STITCH_LOAD_SNAPS
 // rounds to whole seconds (ext3, ext4 with 128-byte inodes) a project would
 // look older than a still written earlier in the same second.
 //
-// Nothing is synced: the copy needs no durability, and a snapshot that is
-// removed within seconds normally never reaches the disk.
+// Nothing is synced, and a copy is not truncated once it exists: ext4 takes a
+// truncate to nothing followed by writes for a file being replaced, and at
+// close() writes it out. The copy needs no durability. Its pages stay dirty in
+// memory and are dropped unwritten when the snapshot is removed a few seconds
+// later, except for what the kernel's background writeback has reached by
+// then, which close() does not wait for. docs/calibration-wall-time.md has
+// what was measured.
 //
 // Each directory holds an exclusive flock on itself until its owner releases
 // it or dies. Creating one first removes every sibling whose lock can be
@@ -59,15 +71,31 @@ inline constexpr char kLoadSnapshotInGameVariable[] = "HSTREAM_STITCH_LOAD_SNAPS
 // is held: the siblings' locks and the new directory's are only tried. It is
 // itself waited for one second at most, and a candidate whose lock cannot be
 // had in that time is passed over.
+//
+// Before a candidate is chosen, the same cleanup runs in the per-user
+// directory of every candidate that has one, so that a copy left under
+// /var/tmp is not kept by later loads that all find room under TMPDIR. There
+// the per-user directory's lock is only tried, never waited for, and no
+// directory is created. A managed run looks at its runtime directory alone.
 class LoadSnapshotScratch {
  public:
   static std::vector<std::filesystem::path> Candidates();
 
+  // The name of this user's directory on this host under a candidate:
+  // `hstream-stitch-load-<uid>-<host>`. Empty when the host's name cannot be
+  // hashed, and then there is no scratch.
+  static std::string UserDirectoryName();
+
   // Null when no candidate qualifies; the caller keeps its copy in the game.
-  // `bytes` is the size of what the caller is about to copy.
+  // `bytes` is the size of what the caller is about to copy. `refusal` is
+  // written only with a null result and then says why, one clause for each
+  // candidate in the order they were tried:
+  // "/var/tmp/hstream-stitch-load-1000-0123456789abcdef belongs to another
+  // user". The words are for a log line and name no status code.
   static std::unique_ptr<LoadSnapshotScratch> Create(
       uint64_t bytes,
-      const std::vector<std::filesystem::path>& candidates = Candidates());
+      const std::vector<std::filesystem::path>& candidates = Candidates(),
+      std::string* refusal = nullptr);
 
   // The `bytes` of this process's latest Create call. Tests only: nothing else
   // shows that a load asks for the size of what it copies.

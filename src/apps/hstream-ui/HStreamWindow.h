@@ -581,6 +581,8 @@ class HStreamWindow : public QMainWindow {
   // Invalidates the game's stitching calibration in this process, through the
   // library the CLI's own cleanup and the web adapter call. An empty owner is
   // the operator's Clean Stitching, which also cancels a pending view edit.
+  // Under an admission the window already held, it deletes nothing once that
+  // admission's owner has been asked to stop.
   bool runStitchingClean(bool from_control_points, const QString& expected_invalidation_id);
   bool saveStitchingCalibrationState(
       const QString& game_id,

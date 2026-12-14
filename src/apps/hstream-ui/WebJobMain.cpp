@@ -388,7 +388,7 @@ QJsonObject highlights(const Request& request, QJsonArray& artifacts) {
         {"generation", 1},
         {"presentation", descriptor}};
     if (job.inspect_game_ms >= 0) {
-      const auto size = hm::ui::HighlightReelPipeline::PreviewSize(job.media);
+      const auto size = hm::ui::HighlightReelPipeline::PreviewSize(job.media, o.width, o.height);
       session.insert(
           "inspection",
           QJsonObject{{"game_ms", job.inspect_game_ms}, {"width", size.width()}, {"height", size.height()}});

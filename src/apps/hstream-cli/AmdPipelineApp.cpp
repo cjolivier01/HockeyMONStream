@@ -1,7 +1,9 @@
-// These two come before Xlib.h, which defines Status, Bool, None and Success
+// These come before Xlib.h, which defines Status, Bool, None and Success
 // as macros. Keep the blank line: .clang-format ranks <*.h> first, so without
 // a block break a whole-file format hoists Xlib above them, past the #undef.
+#include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "hstream/src/libs/common/OutputLabel.h"
+#include "hstream/src/libs/common/PreviewResolution.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
 
 #include <X11/Xlib.h>
@@ -55,6 +57,7 @@
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/media/AudioPlaylist.h"
 #include "hstream/src/libs/program/AmdProgramAdmission.h"
+#include "hstream/src/libs/program/AmdVideoStages.h"
 #include "hstream/src/libs/program/HipDetectorConfig.h"
 #include "hstream/src/libs/program/PreviewOverlayConfig.h"
 #include "hstream/src/libs/program/ProgramArchiveConfig.h"
@@ -220,6 +223,110 @@ hm::gpu::VaVideoReaderConfig Reader(
 #endif
   return reader;
 }
+std::filesystem::path RenderNode(int gpu_id) {
+  char pci[32]{};
+  const auto device = hipDeviceGetPCIBusId(pci, sizeof(pci), gpu_id);
+  Require(device == hipSuccess, std::string("Cannot select AMD GPU: ") + hipGetErrorString(device));
+  return std::filesystem::path(std::string("/dev/dri/by-path/pci-") + pci + "-render");
+}
+
+hm::pano::BlendSettings StitchBlend(const hm::program::ProgramLaunchConfig& launch) {
+  auto blend = hm::pano::BlendSettings::HardSeam();
+  switch (Take(hm::stitching::ParseBlendMode(launch.blend.mode))) {
+    case hm::stitching::BlendMode::kLaplacian:
+      blend =
+          hm::pano::BlendSettings::Laplacian(launch.configuration.values["stitching"]["max_blend_levels"].as<int>());
+      break;
+    case hm::stitching::BlendMode::kAlpha:
+      blend = hm::pano::BlendSettings::Alpha(launch.blend.feather_fraction);
+      break;
+    case hm::stitching::BlendMode::kHardSeam:
+      break;
+  }
+  return blend;
+}
+
+void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
+  Require(
+      args.sinks == std::set<std::string>{"FAKE"} && (args.limit || args.clip_end) && !args.realtime,
+      "Stitching benchmark requires FAKE output and a finite video duration");
+  const auto root = Take(hm::baseline_config::resolve_root());
+  const auto launch = Take(
+      hm::program::LoadProgramLaunchConfig(
+          args.game,
+          args.application.empty() ? root / "ds_hockey_app_config.yaml" : std::filesystem::path(args.application),
+          args.options,
+          args.settings_overlay,
+          hm::program::LaunchStages::kStitching));
+  const auto& cfg = launch.configuration.values;
+  const auto start =
+      args.start ? *args.start : hm::hhmmss_to_nanoseconds(cfg["playback"]["start_seconds"].as<std::string>());
+  if (args.clip_end)
+    Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, args.limit.value_or(0)));
+  const int interval = cfg["pipeline"]["application"]["perf-measurement-interval-sec"].as<int>();
+  Require(interval > 0, "Benchmark FPS interval must be positive");
+  const auto node = RenderNode(launch.amd.gpu_id);
+  Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
+  const auto source = Take(
+      hm::gpu::VaStereoVideo::Create(
+          {{Reader(launch, 0, node), Reader(launch, 1, node)}, launch.chapters, launch.frame_offsets}, {}));
+  Require(start < source->duration(), "Benchmark starts past the end of the camera pair");
+  Status(source->Seek(start));
+  std::unique_ptr<hm::program::AmdStitcher> stitcher;
+  if (cfg["stitching"]["enabled"].as<bool>()) {
+    stitcher = Take(
+        hm::program::AmdStitcher::Create(
+            {launch.game,
+             launch.amd.gpu_id,
+             StitchBlend(launch),
+             launch.minimize_blend,
+             launch.amd.compact_stitch_workspace,
+             launch.flips,
+             {args.saved_stitch_time, args.expected_invalidation}},
+            1,
+            false));
+    g_print("Stitched canvas size: %d x %d\nhmstitcher: using HIP FP16\n", stitcher->width(), stitcher->height());
+  }
+  hipDeviceProp_t properties{};
+  Require(hipGetDeviceProperties(&properties, launch.amd.gpu_id) == hipSuccess, "Cannot identify benchmark GPU");
+  g_print("HSTREAM_BENCHMARK_DEVICE name=%s node=%s\n", properties.name, node.c_str());
+  // Each released pair (and its completed GPU panorama, when enabled) is the discard sink.
+  g_print(
+      "HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=%s minimize=%d sink=discard\n",
+      stitcher ? launch.blend.mode.c_str() : "decode",
+      stitcher && launch.minimize_blend);
+  using Clock = std::chrono::steady_clock;
+  const auto begin = Clock::now();
+  auto last = begin;
+  uint64_t frames = 0, previous = 0, first_pts = 0;
+  while (auto pair = Take(source->Read())) {
+    if (!frames)
+      first_pts = pair->time; // Seek can land after the requested start.
+    if (stitcher) {
+      const auto& a = pair->cameras[0];
+      const auto& b = pair->cameras[1];
+      Take(stitcher->Process(a.sample.get(), b.sample.get(), {a.display, b.display}));
+    }
+    ++frames;
+    const auto now = Clock::now();
+    if (now - last >= std::chrono::seconds(interval)) {
+      g_print(
+          "**PERF: %.3f (%.3f) | pairs=%" G_GUINT64_FORMAT " interval-ns=%" G_GINT64_FORMAT "\n",
+          (frames - previous) / std::chrono::duration<double>(now - last).count(),
+          frames / std::chrono::duration<double>(now - begin).count(),
+          frames - previous,
+          gint64(std::chrono::duration_cast<std::chrono::nanoseconds>(now - last).count()));
+      previous = frames;
+      last = now;
+    }
+    // Match Program's inclusive absolute endpoint or its completed video duration.
+    if (args.clip_end ? pair->time >= *args.clip_end : pair->time - first_pts + pair->duration >= *args.limit)
+      break;
+  }
+  Require(frames != 0, "No frames in the benchmark interval");
+  g_print("HSTREAM_STITCH_BENCHMARK_COMPLETE frames=%" G_GUINT64_FORMAT "\n", frames);
+}
+
 // Prints one frame's playback record. Where the launch asked for the terminal
 // screen, the record's numbers are shown there too.
 void ReportProgress(
@@ -665,12 +772,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     g_print(
         "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n", frames, tracks);
   };
-  char pci[32]{};
-  const auto device = hipDeviceGetPCIBusId(pci, sizeof(pci), launch.amd.gpu_id);
-  Require(device == hipSuccess, std::string("Cannot select AMD GPU: ") + hipGetErrorString(device));
-  // Before any reader, renderer or overlay imports a VA surface.
+  const auto render_node = RenderNode(launch.amd.gpu_id);
   Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
-  const auto render_node = std::filesystem::path(std::string("/dev/dri/by-path/pci-") + pci + "-render");
   // Before any sink, and destroyed after them all.
   std::unique_ptr<hm::program::VaOffscreenDisplay> offscreen;
   if (args.sinks.count("RENDER") && PreviewOffscreen())
@@ -785,28 +888,36 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             std::move(channels),
             args.preview_active,
             preview_rink_map};
+        preview->resolution = Take(hm::preview::ReadDesktopResolution(launch.configuration.values));
+        const auto reference = Take(hm::preview::ReadPreviewReferenceGeometry(launch.configuration.values));
+        preview->overlay_reference = std::make_pair(reference.program_width, reference.program_height);
       }
+      const auto dimensions = name == "RENDER"
+          ? Take(
+                hm::preview::NativePreviewSize(
+                    *preview->resolution, output_config.width, output_config.height, launch.amd.output_pool_frames))
+          : std::make_pair(unsigned(output_config.width), unsigned(output_config.height));
       outputs.push_back(
           {name,
            name == "RENDER" ? hm::program::VaProgramSinkKind::kPreview : hm::program::VaProgramSinkKind::kDiscard,
-           output_config.width,
-           output_config.height,
+           int(dimensions.first),
+           int(dimensions.second),
            0,
            0,
            -1,
            std::nullopt});
       if (name == "RENDER" && args.preview_windows.count("stitched")) {
-        // The desktop's Stitched channel shows the saved panorama, fitted
-        // inside the Program picture's size.
+        // The desktop retains the panorama's original pixels within its own
+        // GPU budget; Program/archive dimensions do not cap this branch.
         const auto canvas = Take(hm::stitching::stitching_canvas_size(launch.game.string()));
         const auto fit = Take(
-            hm::program::FittedPreviewSize(
-                int(canvas.width), int(canvas.height), output_config.width, output_config.height));
+            hm::preview::NativePreviewSize(
+                *preview->resolution, canvas.width, canvas.height, launch.amd.output_pool_frames));
         outputs.push_back(
             {"RENDER:stitched",
              hm::program::VaProgramSinkKind::kPreview,
-             fit.first,
-             fit.second,
+             int(fit.first),
+             int(fit.second),
              0,
              0,
              -1,
@@ -822,13 +933,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           continue;
         const auto& track = source->video_info(camera);
         const auto fit = Take(
-            hm::program::FittedPreviewSize(
-                track.displayWidth(), track.displayHeight(), output_config.width, output_config.height));
+            hm::preview::NativePreviewSize(
+                *preview->resolution, track.displayWidth(), track.displayHeight(), launch.amd.output_pool_frames));
         outputs.push_back(
             {"RENDER:" + channel,
              hm::program::VaProgramSinkKind::kPreview,
-             fit.first,
-             fit.second,
+             int(fit.first),
+             int(fit.second),
              0,
              0,
              -1,
@@ -1049,18 +1160,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     detector_config = hm::program::MakeHipDetectorConfig(
         detector, launch.amd.gpu_id, launch.amd.maximum_inference_io_bytes, launch.amd.model_cache, launch.tiling);
   }
-  auto blend = hm::pano::BlendSettings::HardSeam();
-  switch (Take(hm::stitching::ParseBlendMode(launch.blend.mode))) {
-    case hm::stitching::BlendMode::kLaplacian:
-      blend =
-          hm::pano::BlendSettings::Laplacian(launch.configuration.values["stitching"]["max_blend_levels"].as<int>());
-      break;
-    case hm::stitching::BlendMode::kAlpha:
-      blend = hm::pano::BlendSettings::Alpha(launch.blend.feather_fraction);
-      break;
-    case hm::stitching::BlendMode::kHardSeam:
-      break;
-  }
+  const auto blend = StitchBlend(launch);
   auto processor = Take(
       hm::program::AmdProgramGraph::Create(
           {launch.game,
@@ -1111,6 +1211,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         : name == "RENDER" ? hm::program::VaProgramSinkKind::kPreview
                            : hm::program::VaProgramSinkKind::kDiscard;
     auto settings = archives.count(name) ? archives.at(name).output : output_config;
+    if (kind == hm::program::VaProgramSinkKind::kPreview) {
+      const auto limits = Take(hm::preview::ReadDesktopResolution(launch.configuration.values));
+      const auto size =
+          Take(hm::preview::NativePreviewSize(limits, settings.width, settings.height, launch.amd.output_pool_frames));
+      settings.width = size.first;
+      settings.height = size.second;
+    }
     auto info = output_info;
     Require(
         gst_video_info_set_format(
@@ -1526,6 +1633,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
 } // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string(argv[1]) == "--benchmark-backend") {
+    std::cout << "amd\n";
+    return 0;
+  }
   const auto child_proof = hm::game_operation::EnableIsolatedChildProof();
   if (!child_proof.ok()) {
     std::cerr << "hstream-cli cannot establish descendant cleanup proof: " << child_proof << '\n';
@@ -1590,6 +1701,15 @@ int main(int argc, char** argv) {
     g_printerr("AMD runtime: %s. `make perf-rocm` prepares the private builds.\n", note.c_str());
   if (va_driver)
     g_printerr("AMD session: %s.\n", va_driver->c_str());
+  if (argc >= 2 && std::string(argv[1]) == "--benchmark-decode") {
+    gst_init(nullptr, nullptr);
+    const auto va = hm::gpu::RequireAmdGstPlugin("va", selected_va_plugin);
+    if (!va.ok())
+      std::cerr << va << '\n';
+    const int code = va.ok() ? hm::benchmark::Decode(argc, argv) : 1;
+    hm::diagnostics::Finish(code);
+    return code;
+  }
   int result = 0;
   std::filesystem::path owned_game;
   std::string owned_token;
@@ -1631,7 +1751,10 @@ int main(int argc, char** argv) {
       Status(hm::gpu::RequireAmdGstPlugin(name));
     if (args.sinks.count("RENDER"))
       Status(hm::gpu::RequireAmdGstPlugin("opengl"));
-    Run(args, owned_game, owned_token);
+    if (args.benchmark_stitching)
+      RunStitchingBenchmark(args);
+    else
+      Run(args, owned_game, owned_token);
   } catch (const std::exception& error) {
     hm::diagnostics::Log("amd-error", error.what());
     std::cerr << "hstream-cli: " << error.what() << '\n';

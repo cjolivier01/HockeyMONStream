@@ -2548,17 +2548,24 @@ absl::StatusOr<std::string> HuginProject::ReadProject(const fs::path& path) {
 }
 
 std::optional<StitchSourceSizes> HuginProject::ReadSourceImageSizes(const fs::path& directory) {
+  const int left = ::open((directory / "left.png").c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  const int right = ::open((directory / "right.png").c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  auto sizes = ReadSourceImageSizes(left, right);
+  if (left >= 0)
+    ::close(left);
+  if (right >= 0)
+    ::close(right);
+  return sizes;
+}
+
+std::optional<StitchSourceSizes> HuginProject::ReadSourceImageSizes(int left_descriptor, int right_descriptor) {
   StitchSourceSizes sizes{};
   for (size_t i = 0; i < sizes.size(); ++i) {
-    const auto path = directory / (i ? "right.png" : "left.png");
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0)
-      return std::nullopt;
+    const int fd = i ? right_descriptor : left_descriptor;
     std::array<unsigned char, 33> header{};
     struct stat info {};
-    const bool read = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
+    const bool read = fd >= 0 && ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
         ::pread(fd, header.data(), header.size(), 0) == static_cast<ssize_t>(header.size());
-    ::close(fd);
     constexpr unsigned char signature[] = {137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
     const auto integer = [&](size_t pos) -> uint32_t {
       return (uint32_t(header[pos]) << 24) | (uint32_t(header[pos + 1]) << 16) | (uint32_t(header[pos + 2]) << 8) |
@@ -3806,7 +3813,7 @@ absl::StatusOr<bool> native_stitch_renderer() {
   return absl::InvalidArgumentError("HM_STITCH_RENDERER must be \"native\" or \"hugin\"");
 }
 
-// A status as one log line: an OpenCV error brings its own line breaks.
+// A status message as one log line: an OpenCV error brings its own line breaks.
 std::string one_line(std::string text) {
   for (char& character : text)
     if (character == '\n' || character == '\r')
@@ -3814,6 +3821,19 @@ std::string one_line(std::string text) {
   while (!text.empty() && text.back() == ' ')
     text.pop_back();
   return text;
+}
+
+// The status of a render the calibration recovered from, for its log line: the code's name in
+// lower case and the message. The readers of the log take a line with a status code in upper case
+// for what ended a calibration, and this status ended nothing. They are the failure synthesis
+// (stitching/CalibrationFailure), the Stitching Experiments dialog's scan of a failed candidate's
+// output (candidate_process_error) and the browser's calibration progress dialog. All three match
+// case.
+std::string recovered_status(const absl::Status& status) {
+  std::string code = absl::StatusCodeToString(status.code());
+  for (char& character : code)
+    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+  return code + ": " + one_line(std::string(status.message()));
 }
 
 // Maps, their RGBA remaps, the seam and the panorama in one pass. A declined project is left
@@ -3947,13 +3967,14 @@ absl::Status render_staged_project(
         } else if (absl::IsCancelled(status)) {
           return status;
         } else if (IsPanoramaRenderDeclined(status)) {
-          std::clog << "Native stitch render declined (" << status.message() << "); rendering with nona and enblend\n";
+          std::clog << "Native stitch render declined (" << one_line(std::string(status.message()))
+                    << "); rendering with nona and enblend\n";
           native = false;
         } else {
           // The renderer is new, and nona and enblend are the reference: an error inside it must
           // not stop a calibration they can finish. Stills that cannot be read and a staging
           // directory that cannot be written fail that path as well, with its own message.
-          std::clog << "Native stitch render failed (" << one_line(status.ToString())
+          std::clog << "Native stitch render failed (" << recovered_status(status)
                     << "); rendering with nona and enblend\n";
           // A render that fails removes its files; a failure after it would leave these two.
           for (const char* name : {"seam_file.png", "panorama.tif"})

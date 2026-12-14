@@ -1,6 +1,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
+#include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #include "hstream/src/apps/apps-common/ProgramWatchPlayout.h"
 #include "hstream/src/apps/apps-common/deepstream_common.h"
 #include "hstream/src/apps/apps-common/deepstream_config.h"
@@ -867,8 +868,6 @@ gboolean create_hmstitcher_bin(
       HMGST_ELEMENT_MAKE_BINADD(bin->preview_caps_filter, NVDS_ELEM_CAPS_FILTER, "hmstitcher_preview_caps");
       HMGST_ELEMENT_MAKE_BINADD(bin->preview_sink, "hmgpupreviewsink", "hmstitcher_preview_sink");
 
-      constexpr gint kStitchedPreviewWidth = 1600;
-      constexpr gint kStitchedPreviewHeight = 900;
       g_object_set(
           G_OBJECT(bin->preview_queue),
           "leaky",
@@ -892,21 +891,13 @@ gboolean create_hmstitcher_bin(
 #if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
       g_object_set(G_OBJECT(bin->preview_converter), "compute-hw", 1, NULL);
 #endif
-      GstCaps* preview_caps = gst_caps_new_simple(
-          "video/x-raw",
-          "format",
-          G_TYPE_STRING,
-          "RGBA",
-          "width",
-          G_TYPE_INT,
-          kStitchedPreviewWidth,
-          "height",
-          G_TYPE_INT,
-          kStitchedPreviewHeight,
-          NULL);
-      gst_caps_set_features(preview_caps, 0, gst_caps_features_new(MEMORY_FEATURES, NULL));
-      g_object_set(G_OBJECT(bin->preview_caps_filter), "caps", preview_caps, NULL);
-      gst_caps_unref(preview_caps);
+      const auto preview_limits = hm::preview::LoadDesktopResolution();
+      if (!preview_limits.ok() ||
+          !hm::preview::ConfigureNativePreviewResolution(
+              bin->preview_converter, bin->preview_caps_filter, *preview_limits, 1)) {
+        NVGSTDS_ERR_MSG_V("Could not configure native stitching preview dimensions");
+        goto done;
+      }
       g_object_set(G_OBJECT(bin->preview_ingress_isolation), "channel", "stitched", "active", FALSE, NULL);
       g_object_set(G_OBJECT(bin->preview_isolation), "channel", "stitched", "active", FALSE, NULL);
       g_object_set(

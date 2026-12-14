@@ -250,8 +250,16 @@ def build_phases(events):
 
 
 def collect_steps(events):
+    """Each timed step with where it began and ended, in seconds after the run's first line.
+
+    A record's line is the end of its step, with one exception. hstream-cli keeps `startup/process` until its
+    options have parsed and prints it just ahead of `startup/runtime-init`, the stage that began where the
+    process record's time ends. So that record ends where the `runtime-init` after it begins. One with no
+    `runtime-init` after it is placed by its own line.
+    """
     start = events[0][0] if events else 0.0
     steps = []
+    process = None  # a startup/process record that the next runtime-init places
     for seconds, text in events:
         match = TIMING.search(text)
         if not match:
@@ -260,6 +268,12 @@ def collect_steps(events):
         duration = float(milliseconds) / 1000.0
         steps.append({"scope": scope, "step": step, "detail": detail or "", "seconds": duration,
                       "start": seconds - start - duration, "end": seconds - start})
+        if (scope, step) == ("startup", "process"):
+            process = steps[-1]
+        elif (scope, step) == ("startup", "runtime-init") and process is not None:
+            process["end"] = steps[-1]["start"]
+            process["start"] = process["end"] - process["seconds"]
+            process = None
     return steps
 
 

@@ -470,7 +470,8 @@ struct VaProgramBridge::Impl {
         changed.notify_all();
       }
       if (panorama)
-        watermark.emplace();
+        watermark.emplace(
+            nullptr, config.kind == VaProgramSinkKind::kPreview ? config.overlay_reference : std::nullopt);
       if (rink_config)
         rink_map.emplace(
             rink_config->map, rink_config->options, rink_config->preview_run, rink_config->preview_channel);

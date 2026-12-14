@@ -68,7 +68,8 @@ std::unique_ptr<HighlightWebPreview> HighlightWebPreview::Create(
   target.name = "highlight_browser_preview";
   target.stream_id = config.run + ":highlight:1";
   target.eof_channel = "program";
-  target.surface = {o.width, o.height, o.rate_numerator, o.rate_denominator, o.surface_pool_frames, 0};
+  target.surface = {
+      o.width, o.height, o.rate_numerator, o.rate_denominator, o.surface_pool_frames, 0, int(o.interpolation)};
   target.conversion_pool_frames = o.conversion_pool_frames;
   target.bitrate = o.bitrate;
   target.idr_interval = o.idr_interval;

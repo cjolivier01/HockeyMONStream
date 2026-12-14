@@ -33,6 +33,9 @@ class HuginProject {
   // Legacy remaps address pixels of their representative PNGs. Inspect only
   // the 33-byte PNG headers so this also works during saved-preview admission.
   static std::optional<StitchSourceSizes> ReadSourceImageSizes(const std::filesystem::path& artifact_directory);
+  // The same from descriptors of the two stills, for a caller that has pinned
+  // them. The descriptors stay open and their offsets do not move.
+  static std::optional<StitchSourceSizes> ReadSourceImageSizes(int left_descriptor, int right_descriptor);
 
   static absl::Status CheckSavedRecordingGeometry(const std::filesystem::path& game, const YAML::Node& config);
   static absl::Status CheckSavedRecordingGeometry(

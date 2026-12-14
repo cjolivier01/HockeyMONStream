@@ -301,7 +301,8 @@ absl::StatusOr<std::unique_ptr<WebPreviewSession>> WebPreviewSession::Prepare(
       options->rate_numerator,
       options->rate_denominator,
       options->surface_pool_frames,
-      app.config.hmsticher_config.gpu_id};
+      app.config.hmsticher_config.gpu_id,
+      int(options->interpolation)};
   target.conversion_pool_frames = options->conversion_pool_frames;
   target.bitrate = options->bitrate;
   target.idr_interval = options->idr_interval;

@@ -15,9 +15,9 @@ desktop runs of an installed package. Games are two GoPro cameras, 7680x4320
 HEVC 10-bit at 59.94 fps, seven chapters each, on an NFS 4.2 home over a
 20 Gbit link (1.0 GB/s sequential write). Each timeline is one run, taken
 while other jobs used some of the CPU. The stitcher load was changed after
-those runs and timed again the same day on master `e443e2b70`: the last row
-of timeline 3, "The stitcher load on NFS" and the load row of the target are
-from those runs.
+those runs and timed again on master `e443e2b70`, that day and the next: the
+last row of timeline 3, "The stitcher load on NFS" and the load row of the
+target are from those runs.
 
 The three timelines were taken before the maps, the seam and the panorama
 were rendered in process. Their `nona` and `enblend` rows are what
@@ -210,6 +210,12 @@ Clean click:
 | 95.34 | 0.29 | `calibration/completion` |
 | 95.63 | 3.19 | `calibration/restart` rebuild: `restart-pause` 0.01, `restart-destroy` 1.04, `restart-create` 2.00, `restart-preroll` 0.14 |
 
+The CLI start row is that run's. Since then a start whose sources are
+unchanged keeps the saved camera roles and offsets, so a Play that follows a
+Clean no longer loads the rink model or synchronizes: from its start to the
+retained frames the CLI took 2.0 s in a later run of this flow, and 6.0 and
+7.1 s in two runs of master beside it ("The start of the process").
+
 ### 3. Inside one solve
 
 A new game with `hstream-cli --stitching-calibration-only --enable-sinks=FAKE`,
@@ -226,7 +232,7 @@ are the `HSTREAM_TIMING` records described below. At `2d24e2302`:
 | 52.3 s | 32.2 s | `nona` |
 | 84.4 s | 22.8 s | `enblend` |
 | 107.8 s | 1.5 s | Validate the staged maps, hash, publish |
-| 109.4 s | 3.9 s | Load the stitcher: snapshot on local scratch 1.8 s, its checks and hash 0.9 s, masks 0.5 s, verification 0.6 s, GPU 0.1 s |
+| 109.4 s | 3.7 s | Load the stitcher: checks on the published files 0.1 s, snapshot on local scratch 1.5 s, its checks and hash 0.9 s, masks 0.5 s, verification 0.6 s, GPU 0.1 s |
 
 The same run on local disk loads the stitcher in 0.9 s; everything else is
 within a few seconds of the NFS figures. `enblend` took between 10 and 30 s
@@ -294,7 +300,8 @@ in 0.9 s; everything else is within a few seconds of the NFS figures.
 - **ExifTool's PNG rewrite, 0.6 s.** It took 5 to 6 s a still because ExifTool
   checked every chunk's CRC in Perl. With `-fast` it writes the same bytes in
   0.25 s run by hand and in 0.4 to 1.0 s inside calibration, on local disk as
-  on NFS.
+  on NFS. `calibration_frame_exif_test` holds the two rewrites to the same
+  bytes for PNGs laid out like the stills.
 - **Stills are written when something reads them.** The four pairs are
   consecutive frames, 50 ms of video: nothing sets
   `calibration-sample-span-ns`. The matcher, which shrinks a frame to 1920
@@ -305,14 +312,27 @@ in 0.9 s; everything else is within a few seconds of the NFS figures.
   tagged two at a time, and the matcher takes the frames that were downloaded
   for them. A larger set is matched from its stills, decoded four pairs at a
   time, as retained and writer-made stills are.
-- **Host memory, 2.2 GiB above the idle pipeline while pairs are matched.**
-  At most eight frames are in memory: 1.6 GB of 16-bit frames, or 1.1 GB of
-  8-bit frames with their alpha channel and 0.8 GB of the matcher's copies
-  without it. The four matchers that run beside each other allocate on top of
-  that. `hstream-cli`'s resident size went from 4.1 GiB with the frames
-  captured to 6.3 GiB during matching; the whole run peaked at 5.25 GiB
-  before. In the CPU harness the peak was 2.8 GiB above the process before
+- **Host memory, 0.4 to 1.7 GiB more at the peak of a plain run.** At most
+  eight frames are in memory: 1.6 GB of 16-bit frames, or 1.1 GB of 8-bit
+  frames with their alpha channel and 0.8 GB of the matcher's copies without
+  it. The four matchers that run beside each other allocate on top of that.
+  `hstream-cli`'s resident size went from 4.1 GiB with the frames captured to
+  6.3 GiB during matching. Its peak over a whole run, from the process
+  sampler: 5.25 and 5.81 GiB in two runs before the change; after it 6.22,
+  6.27, 6.31 and 6.90 GiB in four plain runs, 6.31 and 7.12 GiB
+  end-relative, whose file-backed pairs are now decoded four at a time where
+  it was one, and 6.84 and 6.85 GiB with both chapters forced through
+  ExifTool. In the CPU harness the peak was 2.8 GiB above the process before
   calibration for a plain solve and 3.0 GiB with every still kept or retained.
+  The bound is the same on every host. `runtime.gpu_memory_profile` does not
+  lower it: the CLI's configurator resolves the profile and hands the
+  stitcher the settings it implies (buffer counts, the compact workspace),
+  and `create_control_points`, three calls below the stitcher, is given
+  neither the profile nor any of them. A small unified-memory device, which
+  resolves the profile to `low`, therefore takes the same eight frames and
+  four matchers. No calibration of 8K sources was run on one: the Jetson
+  these changes were built and tested on is an AGX Orin with 61 GB, and its
+  tests use small frames.
 - **Retaining a plan's stills, 6 to 20 s.** `PublishPlayerFrameInputs` copies,
   hashes, decodes for a thumbnail and syncs the eight stills one after
   another. In the CPU harness that took 6 s on local disk and 20 s on NFS,
@@ -349,19 +369,22 @@ in 0.9 s; everything else is within a few seconds of the NFS figures.
   ([The mask pass](#the-mask-pass)). The rink model's session is created
   again, beside the capture.
 - **NFS, about 4 s for the stitcher load after a solve, down from 8 to 11 s.**
+- **NFS, 3.5 to 3.7 s for the stitcher load after a solve, down from 8 to 11 s.**
   A game on NFS never takes the bindings fast path, so each identity check
   hashes the generation again (1.32 GB on the uncropped canvas, 624 MB on the
   cropped one), and a load decodes a private copy of the artifacts. What is
   left is one read of the generation from the server, two hashes from memory,
   one seam decode by the checks, and hm-cupano's own decode of the seam and
   the maps; see "The stitcher load on NFS" below. The work needed is about
-  0.5 s. A calibration loads two or three times, 2.5 s each after the first,
-  and every later Play loads once. Those figures hold while the kernel
-  reclaims no pages during the load: the published files and the copy, about
-  2.6 GB for this generation, have to stay in the page cache until the
-  verification. With other jobs making this host reclaim memory, loads of 6
-  to 19 s were recorded. A managed run on shared storage keeps its copy in
-  the game and takes 5.2 to 7.4 s.
+  0.5 s. A calibration loads two or three times, 2.2 to 2.3 s each after the
+  first, and every later Play loads once. Two things can still add seconds.
+  When the host has to reclaim memory to make room for the load's own pages,
+  it can give up the published files before the verification, which then
+  reads them from the server again: a load of 7.2 s was recorded that way. In
+  that load and in one of 5.4 s the copy itself also took 2.3 and 2.8 s where
+  it usually takes 1.5 s, while the host reclaimed; what waited there was not
+  traced. And the copy waits when the scratch disk stops taking writes. A managed run on shared
+  storage keeps its copy in the game and takes 5.2 to 7.4 s.
 - **The mask pass, 22 to 28 s.** A second pipeline for one frame. The frame
   is copied to the host a row at a time into a one-row-per-strip Deflate TIFF
   with an `fstat` per row (6 to 24 s in the logs); `s.png` is encoded twice
@@ -504,23 +527,66 @@ host does. In two runs while the host and its NFS home were loaded the
 creation took 8.9 and 13.2 s, and inference waited 2.0 and 6.2 s for what was
 left of it, which `rink-session-wait` reports. What inference allocates on the
 GPU, its 8-bit canvas on the half-float path and the rotation scratch on the
-8-bit one, is still allocated before the session: a GPU without room for all
-of it keeps those and runs the model on the CPU, as it did. The reload after a
-live rotation is as it was, with the session created after the reload: an
-attempt there can end before inference, when a newer rotation owns
-publication.
+8-bit one, is allocated before the attempt starts a session: a GPU without
+room for all of it keeps those and runs the model on the CPU, as it did. That
+order has one gap. An attempt that is superseded before inference releases
+its 8-bit canvas, and if it is tried again while its session is still being
+created, it takes that creation over and allocates the canvas after it. On a
+GPU without room for both, the second attempt fails with "Could not allocate
+the ungraded rink-mask calibration canvas", where creating them in turn, as
+master does, keeps the canvas and runs the model on the CPU. The rotation
+scratch stays allocated between attempts and has no such gap. No run has
+reached this. The reload after a live rotation is as it was, with the session
+created after the reload: an attempt there can end before inference, when a
+newer rotation owns publication.
+
+A session that finds no room on the GPU says so twice: in
+`HSTREAM_ONNX_FALLBACK` on stderr when it happens, and in a progress record,
+"GPU memory exhausted; finding the ice surface on CPU (may take longer)". The
+attempt that takes the session writes that record: as it takes it when the
+session went to the CPU while it was created, and at once when the GPU runs
+out during inference. The thread that creates the session does not write it:
+the desktop and the browser read the last progress record as the state of the
+run, and a creation can meet the GPU's limit after the attempt that asked for
+it has failed. A session nobody takes never writes it. The stderr line still comes
+from the creating thread when it happens, so it can follow the failed record
+of an attempt that gave its session up. The failure synthesis reads that line
+as a recovered out-of-memory condition and drops the allocation evidence and
+the recent diagnostic lines it had collected; the failed stage and its message
+stay.
 
 A Stop does not wait for that session. The stitcher keeps its creation in an
 object that outlives the frame (`RinkModelPrewarm`). A capture or a mask that
 is cancelled or fails gives the session up and returns, the wait for a session
-that is not ready yet ends at a Stop too, and the thread creating the session
-drops it when it has it. Creating a session cannot be interrupted, so the
-process still exits only when that thread has ended, where the stitcher is
-destroyed. That wait is in the disposal of the pipeline, whose watchdog allows
+that is not ready yet ends at a Stop too, and the thread creating the session,
+which is named `rink-session`, drops it when it has it. Creating a session
+cannot be interrupted, so the process still exits only when that thread has
+ended, where the stitcher is destroyed: it prints "Waiting for the rink
+model's session, which is still being created and cannot be interrupted" and
+waits. That wait is in the disposal of the pipeline, whose watchdog allows
 30 s, and no longer in the stop, where a cancellation has 5 s during preroll
-and the graceful stop 13 s. Interrupted Program runs on the 16673x5418 canvas,
-master and this build taking turns, nine runs each for the first Stop and four
-for the second:
+and the graceful stop 13 s. A creation that outlasts the 30 s ends the process
+through that watchdog: status 70 and "FATAL: Pipeline dispose did not finish
+within 30 s; shutdown is wedged", followed by the name of every thread and the
+kernel routine it waits in, the creating thread among them as
+`name=rink-session`. Like any exit through a shutdown watchdog, on master too,
+it leaves the recording's ownership record behind: a run from the command line
+that ended that way left `_hockeymon/game-operation.yaml`, and the next run on
+the game was refused with "Game is owned by pipeline ..." until the ownership
+review of `docs/ownership-recovery.md`; the desktop's supervised launch was not
+tried. On master a Stop during the capture finds no session in progress. The longest creation of the real model in any run is the 13.2 s
+above, so that exit was provoked: with `HM_SHUTDOWN_WATCHDOG_SECONDS=2` and
+the timed-mask lifecycle test's stand-in session, which takes 5 s to create,
+the stopped run printed the line, then "Pipeline dispose did not finish within
+2 s" with `name=rink-session wchan=hrtimer_nanosleep` in its list, and exited
+70. `/proc` showed the thread under that name in each of the seven samples taken
+before the process was gone. With the real model a second thread carries the
+name, and keeps it: ONNX Runtime starts a thread of its own with the first
+session of a process, from the thread that creates that session, and it stays
+until the process ends. A `rink-session` that waits in a futex while no
+session is being created is that one. Interrupted Program runs on the
+16673x5418 canvas, master and this build taking turns, nine runs each for the
+first Stop and four for the second:
 
 | | master `e443e2b70` | Now |
 | --- | ---: | ---: |
@@ -747,7 +813,14 @@ and publishes, not the project's crop. Two such projects at full size:
   same view reached "Playback restarted" in one run: `render-native` 3.8 s,
   8.4 s for "maps, seam, panorama, publication", and 2.4 s for the stitcher
   to load the 21471x11612 canvas. `hstream-cli` peaked at 7.0 GB resident,
-  where a default-framing run beside it peaked at 5.9 GB.
+  where a default-framing run beside it peaked at 5.9 GB. The stitcher of
+  that run took the half-precision path: `hmstitcher` logged `using RGB10A2
+  input with fp16 stitch compute`. A canvas of this size is not shown to
+  stitch in FP32. hm-cupano's still tool, `test_cuda_blend --levels 11
+  --minimize 0`, ends with "an illegal memory access was encountered" on it,
+  with the renderer's 21471x11612 artifacts and with `nona`'s and
+  `enblend`'s 21549x11607 ones alike, on a card with 32 GB. That is
+  hm-cupano's to look at, and this change does not touch it.
 - Stereographic with an automatic canvas asks for 17756x17753 and the cameras
   cover 15867x7863. `panorama-render` took 3.3 s for it in one run and peaked
   at 1.4 GB; 21 and 17 of 50.8 and 50.4 million coordinates differ from
@@ -757,6 +830,21 @@ The same view rolled further, (0, -34, 12), asks for 25032x17168 and its
 cameras cover 21929x13252, more than an image may have, so it is declined by
 size. At a quarter of that size it is declined by its seam, with 770 of 4200
 boundary pixels on an image edge.
+
+A leveling can be declined for its seam well before that. The seam search
+does not draw its path to the crossing of the two cameras' outlines, and a
+render with more than 16 boundary pixels on an image edge is declined: of 86
+rotated views of this pair at full size, most of them rolled by 3 to 10
+degrees, 33 render in process and the others take `nona` and `enblend`. The
+default framing, the baseline rink profiles, the reference leveling and the
+saved calibration render at every canvas size sampled, 203 renders at 38
+sizes from 6% of full size up. The smallest was asked for as 6.25%;
+`pano_modify --canvas=N%` reads a whole percent. The samples are not every
+size. Scaled as a stitched-width cap scales a canvas, the first baseline rink
+profile, (0, -23.8, 4.3), is declined at 5 of the 193 caps from 4096 to 16384
+in steps of 64, in a sweep made in review, and takes `nona` and `enblend`
+there. None of the five is a multiple of 256, the step of the Max stitched
+width control. `docs/dynamic-one-pass-stitching.md` has the counts.
 
 ### Against the live stitcher
 
@@ -795,6 +883,17 @@ There the two differ by a few levels because they weigh the cameras
 differently where the cameras disagree, around near objects most of all. Two
 wider versions of the renderer's blend were tried against the live picture and
 both were further from it, so its reach stays as it is.
+
+Where the camera boundary follows an image edge, `panorama.tif` can be wrong
+in a way of its own. A pixel one camera alone covers on the other camera's
+side of the seam takes the renderer's correction for that side, which the
+live stitcher does not use. In one accepted render found in review, the
+default view rotated by (0, 10, 6) at a quarter of its automatic size, 241
+such pixels of `panorama.tif` are black at a tip of the overlap where their
+camera is not. That rotation is a stress view, and the stitcher's picture of
+it was not made. The seam bounds keep such a stretch short;
+`docs/dynamic-one-pass-stitching.md` describes the case and what is left to
+change.
 
 With `stitching.minimize_blend` on, hm-cupano blends only inside the box around
 the seam's label changes plus 128 pixels, and copies camera pixels everywhere
@@ -850,27 +949,28 @@ leveling of the game.
 
 One load of the uncropped generation from timeline 3's command, game on the
 NFS home: 1.32 GB hashed, 1.49 GB with the two stills. "Before" is unchanged
-master, twice: timeline 3's run, and a run taken two minutes before the one
-in the last column.
+master, twice: timeline 3's run and a second run of the same day. "Now" is a
+run of the day after.
 
 | Part | Record | Before, timeline 3 | Before, second run | Now |
 | --- | --- | ---: | ---: | ---: |
-| Artifact lock and checks on the published files | `load-source-check` | | | 0.06 s |
-| Private snapshot: one read of the generation from the server | `load-snapshot` | | | 1.78 s |
-| The checks again on the snapshot, with the seam's one decode | `load-snapshot-check` | | | 0.37 s |
-| SHA-256 of the snapshot | `load-identity` | | | 0.56 s |
-| The four above | `load-validate` | 5.92 s | 8.90 s | 2.77 s |
-| hm-cupano reads the maps and the seam | `load-masks` | 0.44 s | 0.49 s | 0.45 s |
-| SHA-256 of the published files | `load-verify` | 1.90 s | 1.92 s | 0.56 s |
-| GPU | `load-gpu` | 0.10 s | 0.11 s | 0.10 s |
-| **Load** | | **8.36 s** | **11.43 s** | **3.88 s** |
+| Artifact lock and checks on the published files | `load-source-check` | | | 0.09 s |
+| Private snapshot: one read of the generation from the server | `load-snapshot` | | | 1.53 s |
+| The checks again on the snapshot, with the seam's one decode | `load-snapshot-check` | | | 0.31 s |
+| SHA-256 of the snapshot | `load-identity` | | | 0.57 s |
+| The four above | `load-validate` | 5.92 s | 8.90 s | 2.50 s |
+| hm-cupano reads the maps and the seam | `load-masks` | 0.44 s | 0.49 s | 0.48 s |
+| SHA-256 of the published files | `load-verify` | 1.90 s | 1.92 s | 0.60 s |
+| GPU | `load-gpu` | 0.10 s | 0.11 s | 0.13 s |
+| **Load** | | **8.36 s** | **11.43 s** | **3.71 s** |
 
-The two runs before the change differ by the wait described first below.
-Sixteen more loads that followed a solve took 3.7 to 5.6 s; slower ones,
-recorded while the host reclaimed memory, are further down. What varies is
-the read from the server, 1.7 to 3.2 s for the same 1.32 GB. The first part
-was 0.05 to 0.55 s, once 1.5 s; every other part stayed within 0.1 s of the
-table.
+The two runs before the change differ by the wait described first below. The
+NFS client's counters (`/proc/self/mountstats`) show where the bytes of the
+last column came from: 1.32 GB from the server while the snapshot was made,
+none during either hash or hm-cupano's decode. Five more loads after a solve
+took 3.47, 3.72 and 3.74 s, and 5.39 and 7.17 s while the host reclaimed
+gigabytes of memory during the load; "What a load still depends on" below has
+those two.
 
 A Program-mode run loads three times, once per pipeline. Only the first load
 reads from the server; the published files are then in the page cache and the
@@ -878,14 +978,14 @@ snapshot of the second and third is a copy from memory:
 
 | Load | Before | Now | Of which the snapshot |
 | --- | ---: | ---: | ---: |
-| After the solve | 12.6 s | 3.7 s | 1.72 s |
-| Mask pass | 9.9 s | 2.5 s | 0.54 s |
-| Playback | 14.3 s | 2.5 s | 0.54 s |
+| After the solve | 12.6 s | 3.7 s | 1.52 s |
+| Mask pass | 9.9 s | 2.2 s | 0.20 s |
+| Playback | 14.3 s | 2.3 s | 0.23 s |
 
 The kernel reclaimed no page during that run (`pgsteal` in `/proc/vmstat` did
 not move), and it built no TensorRT engine; the run before the change built
-one in its playback pass. Eight earlier runs of the same loads took 3.9 to
-5.6 s for the first and 2.5 to 3.1 s for each of the others.
+one in its playback pass. The client's counters agree with the table: 1.3 GB
+from the server during the first load, nothing during the other two.
 
 Three things went.
 
@@ -942,45 +1042,105 @@ HSTREAM_TEST_LOAD_PROBE_GENERATION=<a calibrated game>/_hockeymon \
 ```
 
 It fails when a load asks for a reflink, and when the directory it is given,
-which is on the game's filesystem, is taken as snapshot scratch. On a quiet
-host (load average 3 to 6, 45 GB of memory available) eighteen loads of files
-written 0 to 3 s earlier took 3.48 to 3.74 s, 1.54 to 1.81 s of that in the
-snapshot. No probe load recorded for this change waited on the files' age,
-whatever else slowed it: the snapshot took 1.3 to 3.6 s in every one. With
-the snapshot kept in the game and its large files reflinked again, the
+which is on the game's filesystem, is taken as snapshot scratch. Its loads
+are of files written 0 to 3 s earlier, and the second table below is from it.
+With the snapshot kept in the game and its large files reflinked again, the
 probe's first load took 14.1 s, 9.6 s of it in the snapshot.
 
-What the load does depend on is the page cache. From the copy to the
-verification it counts on the kernel keeping the published files and the
-copy, about 2.6 GB for this generation, beside 1.1 GB of decoded maps. With
-the probe confined to 2.5 GB and to 1.5 GB (`systemd-run --user --scope -p
-MemoryMax=...`), eight loads took 4.4 to 6.1 s: the verification fetched the
-published files from the server again (1.2 to 1.8 s instead of 0.56 s), and
-under the tighter limit the hash read the copy back from disk (1.1 to 1.2 s
-instead of 0.57 s). A host that reclaims pages while a load runs does worse.
-The condition is reclaim during those seconds, not how much memory is free:
-25 to 45 GB were available in every slow load recorded. What was recorded,
-none of it a bound:
+### The copy stays in memory
 
-- While another job wrote 270 MB/s to local disk (`sar -B`: 53 thousand
-  pages reclaimed a second over ten minutes), the three loads of a
-  Program-mode run took 10.1, 2.5 and 8.1 s. The first and the third read the
-  generation from the server in 7.9 and 6.0 s; both hashes stayed at 0.55 to
-  0.6 s.
-- In ten minutes at 134 thousand pages a second, ten probe loads took 3.5 to
-  13.3 s, eight of them 7.0 to 9.2 s, and the load after one solve took
-  11.0 s, as long as an unchanged load.
-- In review, loads after a solve took 5.5, 6.2 and 8.1 s at 57 to 147
-  thousand pages a second, and six of forty probe loads took 8.5 to 18.7 s.
+The copy needs no durability, and it is gone a few seconds after it is made.
+So nothing on scratch is synced, and each copy is written once into a file
+that was just created and is never truncated. The second rule is there
+because ext4 takes a truncate to nothing followed by writes for a file that is
+being replaced, and at `close()` allocates its blocks and starts writing them
+out (`auto_da_alloc`). The first version of this change emptied each new file
+with `ftruncate` before it copied into it, and every load sent its whole copy
+to the scratch disk and waited in `close()` for the disk to take it. A copy is
+now truncated only after the filesystem was asked to make it and stopped
+part-way, which does not happen on scratch, and `configure_stitching_test`
+counts the truncations. What background writeback has not reached when the
+snapshot is removed is dropped unwritten.
 
-A busy host alone costs much less: at a load average of 12 to 28 with 38 GB
-and more available, loads took at most 0.6 s longer than in the tables above.
-Hashing the bytes while they are copied would take one of the two hashes out
-of this dependence. No load was timed on a Jetson. On the one used for build
-checks the home is on NFS and `TMPDIR` is unset, so the copy would go to
-`/var/tmp`, which is ext4 on the SD card with 734 GB free and qualifies; the
-copy is not synced, but a load that runs into reclaim there would write it to
-the card.
+A build with the truncate and one without it, in turns, in the probe:
+
+| | With the truncate | Without |
+| --- | ---: | ---: |
+| Loads with no other writer started, ten each | 3.80 to 4.70 s | 3.21 to 3.74 s |
+| While another process wrote 270 MB/s to the scratch disk through the page cache, six each | 3.73 to 21.6 s | 3.21 to 4.05 s |
+| While it wrote to another disk instead, four each, at a load average of 22 to 27 | 3.99 to 15.3 s | 3.85 to 5.26 s |
+| `close()` of the copies, per load, in the sixteen of those traced with `strace` | 0.35 to 17.6 s | 0.03 s at most |
+| Of the copy's 1.32 GB, dropped unwritten with the snapshot, first row | none | 0.96 to 1.32 GB |
+| Allocated on disk 1.5 s after the copy (`filefrag`), two loads each | all of it | none and 0.25 GB |
+
+A single `close()` took up to 10.4 s with the truncate. The loads of the
+"Without" column were timed on a build that removes the truncate and nothing
+else; the last row, and the loads after a solve in the table at the top, are
+of the code as it is. A busy host alone costs little: the loads of the first
+row ran at a load average of 11 to 15.
+
+On the Jetson used for build checks the truncate was most of the load. Its
+home is the same NFS export, which it reads at about 140 MB/s, `TMPDIR` is
+unset, and the copy goes to `/var/tmp`: ext4 on the SD card. With the truncate
+four probe loads took 39.95 to 40.74 s, 35 to 37 s of each in the snapshot:
+1.3 GB written to the card inside `close()` at about 36 MB/s. Without it four
+took 13.16 to 13.41 s, 9.2 s of each in the snapshot, which is the read from
+the server; 0.2 to 0.3 GB reached the card during a load, and 1.5 s after the
+copy `filefrag` found 1.1 to 1.2 GB of it still unallocated where it had found
+none. A second session, while other jobs built and wrote on that Jetson, gave
+45.7 to 56.5 s and 13.3 to 21.5 s.
+
+### What a load still depends on
+
+The page cache, first. Between the copy and the verification a load counts on
+the kernel keeping the published files, 1.32 GB for this generation; when
+they are gone the verification reads them from the server a second time. The
+load can bring that on itself. The published files and the copy are 2.6 GB of
+new pages, and when the host has to reclaim to make room for them, pages that
+were read once and never mapped, as the published files just were, are among
+the first it gives up. It is not a shortage: 34 GB and more were available in
+both slow loads after a solve above. In the 7.17 s one the kernel reclaimed
+1.5 million pages (6.2 GB) while the copy was being made and 0.8 million more
+during the verification, which, by the client's counters, fetched 1.25 GB
+from the server again and took 3.0 s instead of 0.6 s; the copy took 2.3 s
+instead of 1.5 s. The hash of the copy took 0.64 s, close to its usual 0.57 s:
+most of the copy has not been written at that point, and a page that has not
+been written cannot be given up. In the 5.39 s one 1.7 million pages were
+reclaimed, the copy took 2.8 s and the two hashes 0.70 and 0.85 s; that run
+sampled no server counters, so nothing shows a second fetch in it. In both
+loads the copy itself was slower than its usual 1.5 s, and what it waited for
+was not traced: it is a third effect beside the two named here. A load
+during which 0.9 million pages were reclaimed took 3.74 s, as long as loads
+during which none were. With the probe confined to 2.5 GB and to 1.5 GB
+(`systemd-run --user --scope -p MemoryMax=...`), eight loads took 4.4 to
+6.1 s: the verification fetched the published files again (1.2 to 1.8 s
+instead of 0.56 s), and under the tighter limit the hash read the copy back
+from disk (1.1 to 1.2 s instead of 0.57 s). That was measured with the
+truncate, which had put the copy on disk. Hashing the bytes while they are
+copied would take the verification's second pass out of this dependence.
+
+Loads of 6 to 19 s were recorded for this change before the truncate was
+found, and all of them were put down to reclaim. They were both things. The
+logs that were kept hold fourteen such probe loads on an unconfined host. Two
+have the snapshot at 3.9 and 6.5 s with both hashes at 0.6 to 0.7 s, which is
+`close()` waiting for the disk: pages that were lost would have slowed the
+hashes. The Program-mode run that overlapped a job writing 270 MB/s to local
+disk is of that kind too: its first and third loads took 10.1 and 8.1 s with
+the snapshot at 7.9 and 6.0 s and the hashes at 0.55 to 0.6 s. The other
+twelve, eleven of them recorded while other jobs made the host reclaim 57 to
+147 thousand pages a second, have the verification at 1.6 to 3.3 s and the
+hash of the copy at 0.9 to 4.7 s: lost pages, and with the copy written out
+at `close()` the kernel could give up the copy as well.
+
+The scratch disk, second, when it stops taking writes. An `O_DIRECT` writer
+asking 500 MB/s of the scratch disk, a QLC drive, brought it down to 7 to
+90 MB/s twice within a minute. The three loads without the truncate that ran
+in those windows took 6.4, 8.2 and 11.3 s with `close()` at 0.00 s: the writes
+into the copy and the reads of it were slow, and which call waited was not
+traced. The four loads with the truncate in that minute ran while the drive
+kept up and took 3.8 to 5.2 s, so the minute compares nothing. The Jetson's
+second session shows the same on its card: without the truncate a load took
+13.3 s when 0.1 GB reached the card while it ran and 21.5 s when 0.8 GB did.
 
 Without usable scratch the copy stays in the game. That is the case on a host
 that has none, and in a managed run (`HSTREAM_JOB_MANAGED_RUNTIME=1`) whose
@@ -997,6 +1157,161 @@ took 0.87 and 0.90 s against 0.87 and 0.86 s (checks 0.30 to 0.33 s, links
 with the change took 0.84 to 0.90 s. A busy host shows more here: either
 build took 1.0 to 1.2 s at a load average of 20, and 1.4 and 2.1 s were
 recorded when the maps had left the page cache and were read from disk.
+| Rink model session | 1 for camera roles unless the game's source record still vouches for them, 1 in the crop dialog (CPU), 1 for the mask | Never kept |
+
+## The start of the process
+
+Before its first frame a start reads GStreamer's plugin registry, decides
+which camera is Left, synchronizes the two and reads every chapter's format
+and bit depth. Each of these was done again by starts that had nothing new to
+find, and three changes stop that. The figures are from 2026-12-12 and 13 on
+`mini`, on private copies of caha-golden-bears, fourteen chapters. "Before" is
+master `e443e2b70`, built from `fdb78dbda`, which has the same code. "After"
+is the same tree with the changes. Other jobs shared the host throughout. The
+load beside a run is the one-minute average when it began, and several runs
+in a row are listed in order.
+
+**The plugin registry of a managed run.** A desktop run that writes an archive
+or telemetry stages its runtime inside the run. Its registry was created
+there, empty, so the first process of every such run scanned all 312 plugin
+files. The desktop now names the registry directory of its other launches to
+that process ([user-storage.md](user-storage.md#plugin-registries)). "First
+record" runs from the CLI's first line, `HStream diagnostics`, to its first
+startup record. The scanner's columns are how long the plugin scanner lived
+and the CPU time it used.
+
+| Launch | Load | First record | Scanner | Scanner CPU |
+| --- | --- | ---: | ---: | ---: |
+| Managed desktop run, before | 12.7, 11.7, 11.5 | 2.27, 2.02, 1.67 s | 2.2, 2.0, 1.6 s | 2.6, 2.5, 2.3 s |
+| Managed desktop run, after | 18.0, 26.6, 21.3 | 1.75, 0.47, 0.24 s | 1.6, 0.4, 0.1 s | 1.0, 0.4, 0.4 s |
+| The same in turns, before | 10.4, 12.0, 20.7 | 2.72, 1.93, 2.21 s | 2.7, 1.9, 2.2 s | 2.4, 2.3, 2.3 s |
+| The same in turns, after | 9.9, 16.5, 22.9 | 0.70, 0.15, 1.12 s | 0.6, 0.1, 1.0 s | 1.2, 0.1, 0.6 s |
+| CLI alone with a new runtime cache, before | 6.2, 8.1, 7.7 | 1.70, 1.81, 3.32 s | 1.7, 1.8, 3.3 s | 2.3, 2.2, 2.4 s |
+| The same with the directory named, after | 8.9, 7.7, 11.3 | 0.19, 0.18, 0.41 s | 0.1, 0.1, 0.2 s | 0.3, 0.1, 0.3 s |
+
+The kernel starts the process before that first line: exec, dynamic linking
+and the re-exec, which are the same before and after. Counted from there, the
+six runs that took turns reached their first record after 2.94, 2.17 and
+2.53 s before and 1.00, 0.41 and 1.60 s after.
+
+A whole scan is 2.2 to 2.6 CPU-seconds, so its wall time follows the load.
+What a source build has left to scan is the five plugins it stages again for
+each launch, 0.1 to 0.4 CPU-seconds. The first managed run of each "after" row
+used more, 1.0 and 1.2 CPU-seconds. The `vaapi` plugin names `DISPLAY` among
+the things it depends on, and GStreamer scans such a plugin again when the
+variable differs from the last writer's; a probe on a copy of the registry
+showed that. It fits both runs, each the first under its Xvfb display after
+launches under another or none, but what they scanned was not logged. A
+desktop session launches all its runs with one `DISPLAY`, and the runs in
+turns were each given one X display number for that reason. The last of them
+still scanned for 0.6 CPU-seconds, at a load of 23, and what it scanned was
+not looked into: other checkouts on this host launch the same build
+configuration and share the registry file. With GStreamer's plugin loading
+log on, the CLI of a managed run loaded the same sixteen plugin files before
+and after; its scanner loaded 312 files before and the five staged ones
+after.
+
+**Camera roles and offsets.** Clean, then Play, as in timeline 2. A Play that
+followed a Clean loaded the rink model, decoded a frame from each camera and
+synchronized again, whatever the game had saved. With
+`game.stitching.source_identity`
+([camera-source-starts.md](camera-source-starts.md#what-saved-roles-were-inferred-from))
+a start whose sources are unchanged keeps the saved roles and offsets. The
+stage is the time between the CLI's `stitching` and `models` breadcrumbs:
+
+| Start | Load | Roles | Synchronization | Stage |
+| --- | --- | ---: | ---: | ---: |
+| Before | 4.4, 8.6, 3.5, 5.1 | inferred | audio | 3.62, 3.47, 3.52, 4.75 s |
+| After, no record yet | 5.8, 10.2, 23.6, 11.4 | 3.04, 2.69, 4.39, 3.34 s | 0.15, 0.51, 1.10, 0.16 s | 3.38, 3.44, 5.74, 3.67 s |
+| After, the next Clean and Play | 11.5, 6.8, 26.9, 6.5, 6.7 | 18, 20, 66, 35, 26 ms | none | 0.19, 0.30, 0.40, 0.25, 0.18 s |
+
+The last two runs of the first row and the last of each other row are one
+batch: two Clean and Play in a row on master, then two with the change, each
+pair on its own copy. Master inferred and synchronized in both of its runs.
+With the change the first run did and wrote the record, and the second kept
+the roles and the offsets `1.062687` and `0` and left the record as it was.
+`scripts/calibration_timeline.py` puts "start to captured or retained frames"
+at 6.0 and 7.1 s for master's two runs, and at 6.3 and 2.0 s with the change.
+The `roles` figures of the first two runs in the second and third rows leave
+out the search for the game's recordings, which the record counts since.
+
+A new game did the work of the second row once: 2.50, 2.95, 3.83 and 2.76 s
+for the roles and 0.47, 0.14, 0.52 and 0.48 s to synchronize, at loads of 7.4,
+5.9, 6.7 and 6.0. Its parts overlap since; "startup", at the end, has what it
+takes now. A second start of the third of those games kept them in 18 ms. Its
+resolved pipeline configuration is the first start's.
+
+The test's Clean keeps the game's frame selection, so the record stays. A
+Clean with no selection to keep removes it with the offsets, and the next
+start does the work of the second row. The runs that kept their results for
+comparison, three before and eight after, have one hash each for the Hugin
+project, the coordinate maps, both stills and the canvas provenance. The
+remapped images, the seam and the panorama differ between any two runs, two
+of one build included.
+
+**Source bit depth.** With the stitcher's precision on `auto`, every
+configuration pass asked GStreamer's discoverer for each chapter's bit depth,
+and the discoverer builds a decoder to answer. The depth is in the track
+header that `ReadCameraTrackFormat` already reads for the frame size and
+rate, and a chapter's header is now read once per process. Master prints no
+record of this step, so "before" here is the changed tree made to ask the
+discoverer about every chapter, as master does:
+
+| Run | Load | `source-format` | `bit-depth` | Decoders built to decide |
+| --- | --- | ---: | ---: | ---: |
+| New game, one pass, before | 16.5, 10.1, 13.8 | 54, 134, 129 ms | 1331, 1303, 1362 ms | 14 |
+| New game, one pass, after | 10.0, 6.9, 13.2, 5.9, 7.4, 6.7 | 122, 46, 103, 43, 42, 121 ms | 0.1 ms | 0 |
+| One game in turns, before | 14.7, 14.7, 15.5 | 68, 58, 61 ms | 1404, 1407, 1374 ms | 14 |
+| One game in turns, after | 15.8, 14.7, 15.5 | 159, 61, 55 ms | 0.2, 0.1, 0.1 ms | 0 |
+| Program mode, three passes, before | 8.7 | 122 + 360 + 101 ms | 1337 + 2549 + 1357 ms | 42 |
+| Program mode, three passes, after | 4.4 | 139 + 0.1 + 0.1 ms | 0.1 + 0.1 + 0.1 ms | 0 |
+
+The decision line and the resolved pipeline configuration are the same before
+and after. A new game calibrated from the command line reached its frames in
+5.9 s on master, with fourteen decoders opened before the precision was
+decided, and in 4.9 s with the change, with none. A game whose precision is
+saved as on or off never asked: caha-golden-bears as its owner left it is one,
+so the desktop runs above print `detail=forced`. Only the configurator
+changed. Camera Experiments decides the precision of its original-camera
+graph by itself and still asks the discoverer about every chapter.
+
+The header's depth is taken for H.264 and HEVC only, which is what the
+cameras record, and only where FFmpeg has a decoder of its own for the codec.
+Any other recording is put to the discoverer as before. The Jetson's FFmpeg
+has no HEVC or H.264 decoder of its own and its header names a hardware
+wrapper's 8-bit output for a 10-bit chapter, so there the discoverer answers
+every time and nothing is saved.
+
+`configurator_rink_mask_precision_test --compare-source-bit-depth FILE...`
+prints both answers for each file and fails if any differ. It was run over
+every video file under `~/Videos`, 1,463 after links to one file are counted
+once, at loads of 5 to 12. The two agree on 1,401: 1,148 HEVC files, 405 of
+them 10-bit, and 253 H.264 files. All 185 chapters in `camN` directories are
+among them. For 34 files of other codecs the header states no depth and the
+discoverer says 8 bits. Neither reads 27. The one difference is an 8-bit HEVC
+clip, not a camera chapter, for which the discoverer has no answer: it gives
+up at its three-second limit, three times of three when asked again by
+itself.
+
+A source the discoverer gives up on counts as unknown, and one unknown source
+turns the automatic choice off. For a recording the discoverer never reads
+the two now differ: an 8-bit one leaves the choice off either way, as that
+clip does, and a 10-bit one would turn it on where it used to stay off. None
+of the 405 10-bit files is one. The tool's discoverer uses software decoders.
+In an earlier pass over part of the files, 1,061 paths three directories
+deep, at loads of 19 to 59, it gave up on 13 more that it reads on a quieter
+host, five of them 10-bit GoPro chapters, while the header's answers stayed
+the same. The application's discoverer plugs the hardware decoder and was not
+put under that load.
+
+The four steps have records under `scope=startup`. `roles` says where Left
+and Right came from: `inferred`, `reused` for saved roles the start keeps,
+`explicit` for the operator's, or `named` for recordings that name their side.
+It runs from the saved selection to the settled roles, so it holds the search
+for the game's recordings as well as the record's check or the inference.
+`sync` has the method that ran, or `reused`. `source-format` has no detail.
+`bit-depth` has `header`, `probed N` for the chapters the discoverer was asked
+about, or `forced`.
 
 ## Timing records
 
@@ -1025,6 +1340,10 @@ stitcher load (`stitcher/load-validate`, `load-masks`, `load-verify`,
 after the steps it ran beside. Process start to the first frame, pipeline
 teardown and rebuild, the mask pass and the dialogs' own work have phase
 boundaries only.
+name; a new reader that filters on text has to do the same. A reader that
+compares two runs has to leave `ms=` out: `scripts/configurator_guard.py`
+keeps each record's scope, step and detail, in order, and no detail holds a
+time. Timed today: each
 calibration still written (`frame-write`), EXIF tagging (`frame-exif`), each
 pair's reload and match (`feature-load`, `feature-match`), every Hugin tool
 (`tool`), staged-map validation (`canvas-validate`), publication
@@ -1083,12 +1402,23 @@ the same records.
 `load-identity`, `load-masks`, `load-verify`, `load-gpu`). The first four tile
 the call that `load-validate` used to time as one; a game on a filesystem with
 trusted metadata prints the first two of them. The detail of `load-snapshot`
-says where the snapshot is, `copy on local scratch`, `copy in the game` or
-`pinned files`, and nothing else in a log does. A load that finds nothing
+says where the snapshot is: `copy on local scratch`, `pinned files`, or
+`copy in the game: ` followed by why scratch was not used: what is wrong with
+each candidate directory in the order they were tried, or that the copy on
+scratch failed, or that the diagnostic switch kept it in the game. Nothing
+else in a log says either. A load whose copy does not have the fingerprint its
+identity records prints the three records after `load-source-check` twice,
+the second `load-snapshot` with `second copy on local scratch` or `second copy
+in the game` (docs/game-storage.md). A load that finds nothing
 configured prints `load-source-check` alone: every from-scratch log has one
 such record before the solve. Process start to the first frame, pipeline
 teardown and rebuild, the mask pass and the dialogs' own work have phase
 boundaries only.
+(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`), and four
+steps of the start (`startup/roles`, `sync`, `source-format`, `bit-depth`; see
+"The start of the process"). The rest of process start to the first frame,
+pipeline teardown and rebuild, the mask pass and the dialogs' own work have
+phase boundaries only.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
 of each step; `--steps` lists every record in time order. Under a dialog's row
@@ -1102,20 +1432,25 @@ handler, which leaves out most stage records, the dialog records and every
 
 The time around the solve has records too. The NVIDIA hstream-cli prints them
 whether or not the desktop launched it, so a desktop log, a capture of the CLI
-and a browser session hold the same rows. Its four query modes
-(`--program-batch-capabilities`, `--tensorrt-runtime-info`,
-`--resolve-engine-path`, `--int8-sample-verify`) print what their callers
-parse and no record, and neither does a launch it refuses before the
-application starts (exit 78). The ROCm build's hstream-cli is another
-application and prints none of them (`docs/amd-gpu.md`):
+and a browser session hold the same rows. Its five query modes
+(`--benchmark-backend`, `--program-batch-capabilities`,
+`--tensorrt-runtime-info`, `--resolve-engine-path`, `--int8-sample-verify`)
+print what their callers parse and no record, and neither does a launch it
+refuses before the application starts (exit 78). The decode benchmark,
+`--benchmark-decode` (`docs/decode-benchmark.md`), returns before the first
+stage opens as well: it prints its own lines and no record. A launch that ends
+before its first stage has ended prints none either: `--help`, `--version`, an
+option the parser does not know, and the combinations the application refuses
+right after parsing. The ROCm build's hstream-cli is another application and
+prints none of them (`docs/amd-gpu.md`):
 
 | Record | What it times |
 | --- | --- |
-| `startup/process` | From the kernel's start of the process to the application's first line: exec, dynamic linking, the re-exec. The kernel counts the start in 10 ms ticks. |
+| `startup/process` | From the kernel's start of the process to the start of `runtime-init`: exec, dynamic linking, the re-exec. The kernel counts the start in 10 ms ticks. The application holds the record until its options have parsed and prints it just ahead of `runtime-init`'s, so this one line is later than the end of what it times; the tool ends the row where `runtime-init` begins. |
 | `startup/runtime-init`, `assets`, `configuration`, `stitching`, `models`, `pipeline`, `video`, `decoding` | Each startup stage, printed when the next begins. All but `runtime-init`, which the application's own start opens, are the stages `HSTREAM_STARTUP` names for the desktop. `video` holds the PAUSED preroll, so the stitcher's start is inside it. `decoding` ends at the request to play and reads near zero: the wait it announces is `first-batch`. |
 | `startup/first-batch` | From the request to play to the first batch that leaves the sources. |
 | `startup/optics`, `artifacts`, `roles`, `sync`, `source-format`, `bit-depth` | Inside `stitching`. `roles` says where Left and Right came from: `inferred` by the rink model, `named` by recordings that name their side, or `explicit` for lists the configuration already holds, the operator's and the ones an earlier start saved alike; a start that settles neither side leaves the initial `reused`. `sync` says `reused`, or the configured `stitching.sync_method` when the cameras are synchronized again: `audio`, `imu` or `auto`. `auto` tries the gyroscopes and falls back to audio, and the record does not say which of the two ran. |
-| `startup/roles-model`, `roles-decode`, `roles-infer` | When the rink model decides the roles: the session, then each camera's frame and its inference. |
+| `startup/roles-model`, `roles-decode`, `roles-infer` | When the rink model decides the roles: the session, each camera's frame, read on a thread of its own while the session is created, and each camera's inference. The session and the frames overlap, so the records add up to more than `roles`. |
 | `startup/teardown` | From the end of one pass's main loop to the next pass's configuration, where a run builds more than one pipeline: the graceful stop, the destruction of the graph and the reload of the configuration. The last pass of a run prints none. |
 | `calibration/invalidate` | The cleanup of a stale calibration, detail `all` or `control-points`. The desktop writes the same record into its own log for a cleanup it runs itself, with `manual` for Clean Stitching and the number of files removed, also by a cleanup that then failed. |
 | `calibration/retained-frames` | The check of retained stills when the stitcher starts. |
@@ -1406,6 +1741,21 @@ Play would then run on a game that was never cleaned. If Play opens the
 ownership dialog, the case closes it and fails instead of blocking in the
 click.
 
+"The start of the process" uses the same runs. Run the desktop script twice
+on one copy without restoring its state: the first start writes the game's
+source record, and the second prints `HSTREAM_TIMING scope=startup step=roles`
+with `detail=reused`. The CLI's own `breadcrumbs.log`, in its directory under
+`$out/diagnostics`, stamps `process started` and each `startup` stage in epoch
+milliseconds: the first of them after `process started` is the first startup
+record, and `stitching` to `models` is the stage the roles and offsets are
+settled in. A managed run is the same script without the completion and
+clean variables, with `HSTREAM_UI_E2E_OUTPUTS=archive-stitched`,
+`HSTREAM_UI_E2E_RECORD_MS=1500` and `HSTREAM_UI_E2E_VISUAL_VERIFIER` naming
+the built `hstream_ui_visual_verifier`. The header and the discoverer are
+compared by
+`bazel-bin/src/apps/hstream-cli/configurator_rink_mask_precision_test --compare-source-bit-depth FILE...`,
+which only reads.
+
 ## Target
 
 A full stitching calibration as close to 5 s as possible. The interval is the
@@ -1420,6 +1770,8 @@ dialogs. What each step has to become:
 | Stills: download, encode what is kept, tag | 2.3 s | 1.5 s |
 | Match features | 0.7 s | 1.0 s |
 | Hugin project, optimizer, projection | 1.1 s | 0.5 s |
+| `hstream-cli --clean` helper process | 1.0 to 3.2 s | 0, removed |
+| Process start to the captured frames | 2.0 to 13.0 s | 2.0 s |
 | Stills: download, encode what is kept, tag | 39.8 s | 1.5 s |
 | Match features | 6.2 s | 1.0 s |
 | Hugin project, optimizer, projection | 0.4 s | 0.5 s |
@@ -1432,7 +1784,7 @@ dialogs. What each step has to become:
 | Crop dialog's own work | 0.4 s | 0.5 s |
 | Maps, seam, panorama | 55.0 s | 1.5 s |
 | Validate, hash, publish | 1.5 s | 0.3 s |
-| Load the stitcher | 3.9 s (more while the host reclaims memory) | 0.5 s |
+| Load the stitcher | 3.7 s (5.4 and 7.2 s were recorded while the host reclaimed memory during the load) | 0.5 s |
 | Tear down and rebuild after the solve | 3.3 to 14.9 s | 0, no rebuild |
 | Program mode: the timed mask pass | 15 to 17 s | 3.0 s |
 
@@ -1487,6 +1839,441 @@ timeline 2 and 3.2 s in timeline 1. Play's own cleanup in the desktop's
 process took 0.03 to 0.05 s in ten runs of timeline 2's flow, where the Clean
 before it had left nothing to delete. The Clean click's cleanup, 0.13 to
 0.57 s in those runs, comes before Play and is outside the interval.
+comes before Play), and the rebuild took 3.3 s in timeline 2 and 14.9 s for
+the playback graph in timeline 1. The process reached its frames in 13.0 s in
+timeline 1, and in 2.0 s in the later Clean and Play under timeline 2's table,
+whose roles and offsets were kept and whose stills were retained. A new game
+took 4.9 s with the source bit depth read from the track header, 5.9 s on
+master beside it and 5.2 s in timeline 3. The mask pass is the range given
+under "What the time is spent on".
+
+## startup: the first start of a new game
+
+A game with nothing saved does three things at its first start that do not
+need each other: it creates the rink model's session, reads one frame of each
+camera to infer which is Left, and reads both cameras' audio to synchronize
+them. After that it reads every chapter's track format. These ran in turn.
+Now, in a game of two cameras, each camera's frame, each camera's audio and
+the track formats are read on five threads while the session is created; the
+start then infers the two frames, saves the roles and correlates the audio it
+already holds.
+[camera-source-starts.md](camera-source-starts.md#a-start-that-infers-and-synchronizes)
+has the rules: what is reported and saved is what doing them in turn gave.
+
+"Before" is `calib-integration` at `2d442b404`, the changes above merged.
+"After" adds this one. The figures are from 2026-12-13 on `mini`: first starts
+of fresh private copies of caha-golden-bears on the NFS home, from the command
+line, each stopped at its first batch, four before and four after in turns
+under one hold of the GPU lock. The one-minute load was 11.6, 11.1, 8.6 and
+7.2 when the runs before began and 12.6, 10.5, 8.3 and 6.9 for the runs
+after. Seconds, in the order of the runs:
+
+| Record | Before | After |
+| --- | ---: | ---: |
+| `startup/stitching` | 3.79, 3.61, 3.71, 3.79 | 2.17, 2.04, 1.96, 1.99 |
+| `roles` | 2.82, 2.81, 2.86, 2.97 | 1.78, 1.75, 1.66, 1.70 |
+| `roles-model` | 1.08, 1.12, 1.10, 1.22 | 1.18, 1.20, 1.12, 1.13 |
+| `roles-decode`, each camera | 0.50 to 0.59 | 0.33 to 0.35 |
+| `roles-infer`, first camera | 0.43, 0.38, 0.38, 0.43 | 0.42, 0.37, 0.37, 0.39 |
+| `roles-infer`, second camera | 0.10 to 0.11 | 0.10 to 0.11 |
+| `sync` | 0.58, 0.43, 0.49, 0.47 | 0.13, 0.12, 0.12, 0.12 |
+| `sync-audio`, each camera | inside `sync` | 0.17 to 0.21 |
+| `sync-correlate` | inside `sync` | 0.10 |
+| `source-format` | 0.15, 0.10, 0.13, 0.11 | 0.0001 |
+| `source-format-ahead` | | 0.13, 0.12, 0.13, 0.12 |
+| Process start to the first batch | 4.85, 4.60, 4.69, 4.80 | 3.30, 3.02, 3.00, 3.00 |
+
+The stage went from 3.75 to 2.02 s at the median and the first batch from
+4.75 to 3.01 s. Complete calibrations in the same hold took 16.9 s before and
+15.1 s twice after, with 4.8 s against 3.4 and 3.2 s to the captured frames.
+A copy of the game with its cameras in `cam1` and `cam2` took 3.61 s for the
+stage before and 1.98 s after, and reached its first batch in 4.62 and 2.93 s.
+
+The overlap came in three commits, and three runs of each took turns with
+three of the base in a later hold, at loads of 5.0 to 6.6. One of the base's
+runs was disturbed: its session took 2.28 s.
+
+| Build | `startup/stitching` | Process start to the first batch |
+| --- | ---: | ---: |
+| Before | 3.41, 3.40, 5.22 | 4.50, 4.41, 6.59 |
+| The frames read beside the session, with one decoder thread | 2.56, 2.38, 2.62 | 3.71, 3.41, 3.72 |
+| And the audio read ahead of the roles | 2.36, 2.10, 2.13 | 3.53, 3.11, 3.16 |
+| And the track formats read ahead of their pass | 2.05, 1.93, 2.01 | 3.15, 2.89, 3.01 |
+
+The records no longer add up to their stage. `roles-model`, both
+`roles-decode`, both `sync-audio` and `source-format-ahead` begin together
+and overlap; `roles` is the session, then the two inferences and the save,
+and `sync` is what is left of synchronization once the roles are known: the
+windows, the correlation and the save. `source-format` is the pass that
+finds every chapter remembered. The third run after, as
+`scripts/calibration_timeline.py --steps` lists it:
+
+```
+      at      took  step
+    0.78      1.96  startup/stitching
+    0.85      0.06  startup/optics
+    0.93      0.02  startup/artifacts
+    0.94      1.66  startup/roles inferred
+    0.95      0.13  startup/source-format-ahead
+    0.96      1.12  startup/roles-model
+    0.96      0.20  startup/sync-audio GX010106.MP4
+    0.96      0.21  startup/sync-audio GX010107.MP4
+    0.96      0.35  startup/roles-decode 107
+    0.96      0.34  startup/roles-decode 106
+    2.08      0.37  startup/roles-infer 106
+    2.45      0.10  startup/roles-infer 107
+    2.61      0.12  startup/sync audio
+    2.61      0.10  startup/sync-correlate
+    2.73      0.00  startup/source-format
+    2.73      0.00  startup/bit-depth header
+```
+
+New records, all under `scope=startup`:
+
+| Record | What it times |
+| --- | --- |
+| `sync-audio` | One camera's audio read for synchronization, with the camera's first chapter as detail. Two for a start that reads ahead, on threads of their own; two inside `sync` otherwise. |
+| `sync-correlate` | The correlation of the two cameras' audio, inside `sync`. |
+| `source-format-ahead` | Every chapter's track format read on a thread of its own while the roles are inferred. Only a start that infers the roles of two cameras prints it. |
+
+**What each part costs beside the others.** A camera without a source start
+is read from its file's first frame with one decoder thread; a camera with one
+is further down. With OpenCV's default, a thread for each of this host's
+sixteen processors and each on a frame of its own, the decoder works through
+sixteen frames to return the first, and two such decoders beside the session
+took the processors the session was using. Four runs of each build took turns
+with the runs above:
+
+| Build | `roles-model` | `roles-decode` | `roles-infer` | Stage |
+| --- | ---: | ---: | ---: | ---: |
+| Before, in turn | 1.08 to 1.22 | 0.50 to 0.59 | 0.38 to 0.43, 0.10 to 0.11 | 3.61 to 3.79 |
+| Frames beside the session, default decoder threads, session on a thread of its own | 1.58 to 1.88 | 0.88 to 1.15 | 0.51 to 0.57, 0.12 | 2.71 to 2.99 |
+| The same with one decoder thread | 1.12 to 1.37 | 0.33 to 0.40 | 0.50 to 0.56, 0.12 | 2.21 to 2.54 |
+| After: one decoder thread, session on the calling thread | 1.12 to 1.20 | 0.33 to 0.35 | 0.37 to 0.42, 0.10 to 0.11 | 1.96 to 2.17 |
+
+One thread reads the file's first frame in 0.34 s where sixteen take 0.57 s
+alone and 0.9 to 1.1 s beside the session; a probe linked to the libraries the
+application links, `libopencv_videoio.so.410` and `libavcodec.so.62`, took
+0.40 s against 0.65 s for the open, the read and the decoder's release, and
+read the same bytes with one, two, four, eight and sixteen threads. A
+session created on one thread and used on another paid 0.13 s more for its
+first inference and 0.01 s for the second, so the session stays on the thread
+that infers. The audio reads take 0.17 to 0.21 s each beside the rest,
+against 0.14 to 0.19 s alone in a probe build of the base at a load of 2, and
+the format reads 0.12 to 0.13 s against 0.10 to 0.15 s for the pass. The
+session is 0.04 s slower at the median than alone. Nothing new uses the GPU:
+the two inferences still run one after the other, and the GPU memory sampled
+every 250 ms peaked at 3.6 to 3.8 GB during `roles` after and 3.8 to 5.0 GB
+before, the desktop's 0.5 GB included.
+
+**What is saved.** The game's saved configuration after the first start has
+one SHA-256, `97f229e5…`, in all sixteen runs of the four builds, in the
+twelve runs of the three commits and after the three complete calibrations;
+the `camN` copy's has another, `e8a6bfe1…`, in two runs before and one after.
+It holds no time and no generated id at that point. The complete calibrations
+before and after have the same hashes for the Hugin project, the optimizer's
+output, the coordinate maps, both stills and the canvas provenance.
+
+**Interrupts.** SIGINT or SIGTERM sent when a `roles-decode`, `sync-audio`,
+`roles-infer` or `roles` record appeared ended the process within 0.17 to
+0.26 s in six runs after, with nothing of it left running. Three runs before,
+interrupted at `roles-model`, `roles-decode` and `roles`, ended within 0.24 to
+0.28 s. The configuration they left has the same hash before and after:
+`9deeec59…` without roles when the signal came before they were saved, and
+`860cc0cf…` with the roles and without offsets when it came after the `roles`
+record. A start that follows is refused as it was before, because the game
+stays owned by the ended process.
+
+**Not taken.** The first inference takes 0.38 s and the second 0.10 s; in a
+probe build the model's run was 0.33 s against 0.05 s. The frames are read in
+0.35 s and the session takes 1.1 s to create, so by the time anything can be
+inferred no read is left for a warm-up to overlap, and a warm-up run would
+add a run of its own. The correlation's 0.10 s remains after the roles: it
+needs to know which camera is Left, and doing it for both assignments ahead
+would be work thrown away. Its three transforms have 1,439,999 points, two
+fifteen-second windows at 48 kHz less one, which is 11 x 109 x 1201; one more
+zero makes it 1,440,000 and the same three transforms take 20 ms instead of
+106 ms in a probe outside the application, with the same peak. That changes
+what synchronization computes in its last bits, so it is left as it is. The
+first 0.2 s of the stage, before the roles are looked at, could hold the
+start of the session, but only by guessing that the roles will be inferred.
+With `sync_method` `imu` or `auto` no audio is read ahead.
+
+**A camera with a source start.** A camera's source start
+([camera-source-starts.md](camera-source-starts.md)) makes its orientation
+frame another than the file's first. OpenCV reaches it by decoding forward
+from a keyframe before it. These recordings have a keyframe every 60 frames,
+a second apart, so that is dozens of 8K frames, and how many depends on where
+the start falls between two keyframes. One decoder thread is then the slowest
+way to the frame: 5.5 s for a start of 5 s, where the default's sixteen
+threads took 1.6 to 1.9 s. With one thread for every read, as this change
+first had it, a new game with a start on a camera could start more slowly
+than before the change. A read that seeks uses several: four in the runs
+that follow, and six since, for which "Six threads, an older OpenCV and the
+Jetson" below has the figures.
+
+First starts of fresh private copies whose configuration holds nothing but
+`stitching.input_start_times`, each stopped at its first batch, the builds in
+turns under one hold of the GPU lock for each set of starts. "One thread" is
+this change before the thread count followed the start, and "Four threads" is
+the change as it then was. The loads were 3.7 to
+5.9 for 5 s on both cameras, 3.6 to 6.7 for 5 s on one, 6.0 to 8.4 for 270 s
+and 3.8 to 5.3 for 12.3 s. Seconds:
+
+| Source starts | Build | `roles-decode` | `roles-model` | `startup/stitching` | Process start to the first batch |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 5 s, both cameras | Before | 1.63 to 1.69, in turn | 0.97 to 1.02 | 5.51, 5.56, 5.45 | 6.85, 6.89, 6.78 |
+| | One thread | 5.52 to 5.55 | 1.15 to 1.16 | 6.34, 6.33, 6.33 | 7.72, 7.66, 7.72 |
+| | Four threads | 2.30 to 2.65 | 1.61 to 1.84 | 3.75, 3.28, 3.12 | 5.16, 4.62, 4.47 |
+| 5 s, one camera | Before | 1.65 to 1.73 and 0.51 to 0.53, in turn | 1.00 to 1.09 | 4.38, 4.57, 4.55 | 5.70, 5.87, 5.92 |
+| | One thread | 5.44, 5.46 and 0.33 | 1.05, 1.14 | 6.22, 6.25 | 7.54, 7.57 |
+| | Four threads | 1.98 to 2.07 and 0.33 to 0.35 | 1.34 to 1.41 | 2.88, 2.78, 2.86 | 4.27, 4.07, 4.21 |
+| 270 s, both cameras | Before | 1.39 to 1.47, in turn | 1.01 | 5.23, 5.03 | 6.55, 6.30 |
+| | One thread | 4.05 to 4.12 | 1.16, 1.17 | 4.90, 4.85 | 6.10, 6.07 |
+| | Four threads | 1.82 to 1.88 | 1.67, 1.80 | 2.68, 2.70 | 3.98, 3.94 |
+| 12.3 s, both cameras | Before | 1.05 to 1.08, in turn | 1.00, 1.02 | 4.37, 4.36 | 5.48, 5.44 |
+| | One thread | 1.87 to 1.91 | 1.14 | 2.68, 2.67 | 3.77, 3.76 |
+| | Four threads | 1.04 to 1.14 | 1.42, 1.43 | 2.22, 2.21 | 3.39, 3.33 |
+
+The runs for one camera are from two holds: an earlier one gave 4.46 and
+4.44 s before and 2.74 s with four threads, and a disturbed 4.69 s with them,
+in which the session took 2.90 s and each audio read 0.7 s. Beside two
+four-thread decoders the session takes 1.4 to 1.8 s instead of 1.0 to 1.1 s.
+The frames take longer than that to read in all but the 12.3 s runs, where
+the slower session is what the roles wait for.
+
+Four threads were what measured best on this host beside the session and the
+other camera's read, in two runs of each count, 5 s on both cameras, from one
+probe build that took the count from its environment, in turns with the build
+before, at loads of 3.7 to 9.3. The memory is the peak of the process's
+resident set as the harness sampled it every 50 ms.
+
+| Decoder threads of a read that seeks | `roles-decode` | `roles-model` | `startup/stitching` | First batch | Memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5.72 to 5.92 | 1.22, 1.31 | 6.64, 6.76 | 8.05, 8.21 | 3.9 GB |
+| 2 | 3.35 to 3.47 | 1.38, 1.40 | 4.23, 4.31 | 5.60, 5.74 | 3.9 GB |
+| 4 | 2.40 to 2.66 | 1.60, 1.81 | 3.24, 3.40 | 4.57, 4.81 | 4.2 GB |
+| 8 | 2.51 to 2.65 | 2.61, 2.61 | 3.45, 3.41 | 4.82, 4.80 | 5.3 GB |
+| OpenCV's default, 16 here | 3.24 to 3.36 | 3.16, 2.96 | 4.17, 4.19 | 5.62, 5.59 | 8.1 GB |
+| Before: the default, in turn | 1.65 to 1.89 | 1.10, 1.12 | 5.87, 6.14 | 7.36, 7.58 | 5.6 GB |
+
+On this host more threads than four return the pair's frames no sooner, take
+the processors the session is created on, and hold a frame for each thread.
+
+The probe that is linked to the application's libraries read both cameras'
+frames at once, and one camera's alone: the open, the seek, the frame and the
+decoder's release. Seconds, at loads of 1.8 to 4.2:
+
+| Start | One thread | Four threads | The default, 16 |
+| --- | ---: | ---: | ---: |
+| None, both cameras at once | 0.42 | 0.46 | 0.85 |
+| None, one camera | 0.41 | 0.41 | 0.62 |
+| 5 s, both at once | 5.57 | 2.26 | 3.01 |
+| 5 s, one camera | 5.42 | 1.98 | 1.77 |
+| 12.3 s, both at once | 1.97 | 1.14 | 1.82 |
+| 12.3 s, one camera | 1.90 | 0.97 | 1.20 |
+| 270 s, both at once | 4.18 | 1.96 | 2.62 |
+| 270 s, one camera | 4.11 | 1.57 | 1.56 |
+
+Both at once with a start peaked at 1.2 GB with one thread, 2.0 GB with four
+and 6.1 GB with the default. Each camera's frame had the same bytes with all
+three counts at every one of the four starts, and with two and eight threads
+at none and at 5 s in an earlier run of the probe.
+
+For each set of starts the saved configuration has one SHA-256 in every build:
+`6c45336f…` for 5 s on both cameras in 21 first starts, `b65ca8c2…` for 5 s on
+one in 12, `c5380436…` for 270 s in six and `0ae9980f…` for 12.3 s in six. A
+game without starts still has `97f229e5…`: three runs before and three after,
+in turns at loads of 6.4 to 8.8, took 3.26, 3.30 and 3.18 s for the stage
+against 1.83, 2.06 and 1.86 s, and 4.27, 4.22 and 4.13 s to the first batch
+against 2.76, 3.14 and 2.75 s. The `camN` copy still has `e8a6bfe1…`, with
+3.17 s before and 1.80 s after. Complete calibrations with 5 s on both cameras
+took 18.6 s before and 15.4 and 16.7 s after, at loads of 2.8 to 4.0, with
+6.8 s against 4.5 and 5.7 s to the captured frames, and published the same
+bytes in fourteen files: the Hugin project, the optimizer's output, both
+stills, the six map files, the seam, the panorama, the canvas provenance and
+the saved configuration. Without starts a complete calibration took 13.6 s
+after.
+
+SIGINT at the first `sync-audio` record and SIGTERM at `roles-model`, with 5 s
+on both cameras and both four-thread decoders still running, ended the process
+0.14 and 0.20 s after the signal. Nothing of it was left running, and the
+saved configuration held no roles: `20b93969…`, the file a start of the same
+game leaves in either build when its session cannot be created. With
+six-thread decoders the same two signals ended it 0.16 and 0.21 s after, with
+the same file left.
+
+**More than two recordings.** Each recording number in a game's root and each
+`camN` directory is a camera, and only two can be given sides: with more, the
+inferences end at the third camera at the latest. Frames, audio and track
+formats are read ahead only for a pair. Any other number is read as it was
+before the overlap, a frame at each camera's turn and nothing else. First
+starts of a private folder of fourteen recordings, one 8K chapter in each of
+`cam1` to `cam14`, at loads of 4.1 to 5.5:
+
+| Build | Frames read | `roles` | Memory |
+| --- | --- | ---: | ---: |
+| Before | 3, in turn, 0.45 to 0.53 s each | 3.19 s | 5.1 GB |
+| Every camera read ahead | 14, at once, 0.48 to 0.61 s each, and all the track formats | 2.05 s | 4.7 GB |
+| After | 3, in turn, 0.24 to 0.27 s each | 2.49 s | 2.4 GB |
+
+All three end in `Multiple cameras classified as right` after the same three
+inferences. Reading fourteen at once put the peak 2.3 GB above reading three
+in turn with the same one-thread decoder, and every further recording in the
+folder would add its own decoder and frame to it.
+
+**A session that cannot be created.** Every return waits for the frames that
+are being read, so a start whose session cannot be created says so later than
+it did. With a file that is no model named in `HM_RINK_ONNX_MODEL` the start
+failed 0.12 to 0.15 s into `roles` before, with or without starts. After, it
+fails with the same error once the frames are read: 0.34 and 0.38 s into
+`roles` without starts, and with 5 s on both cameras 2.21 s when a read that
+seeks used four threads and 2.43 s with six. Neither build saves roles, and
+both leave the same configuration: `9deeec59…` without starts, as an
+interrupted start does, and `20b93969…` with them.
+
+**Six threads, an older OpenCV and the Jetson.** A read that seeks used four
+decoder threads when the figures above were taken, and four were chosen on
+`mini` alone, whose sixteen processors are eight cores. Two things were wrong
+with that. The thread count is a setting OpenCV has from 4.7, so the read did
+not compile with the 4.6 of Ubuntu 24.04; and on the Jetson four threads are
+the slowest of the counts measured. A read that seeks now uses six threads
+where OpenCV has the setting. A build against an older OpenCV opens every file
+as it did before the change and reads it with the default count, a thread for
+each processor.
+
+On `mini`, first starts of fresh private copies with one probe build that took
+the count of a read that seeks from its environment, the counts in turns with
+the build before under two holds of the GPU lock, two runs of each at loads of
+4.4 to 7.3. `startup/stitching` in seconds:
+
+| Source starts | Before | 4 threads | 6 | 8 |
+| --- | ---: | ---: | ---: | ---: |
+| 5 s, both cameras | 5.61, 5.51 | 3.11, 3.20 | 3.10, 3.13 | 3.26, 3.32 |
+| 5 s, one camera | 4.27, 4.38 | 2.85, 2.81 | 2.58, 2.47 | 2.56, 2.53 |
+| 270 s, both cameras | | 2.79, 2.85 | 2.76, 2.96 | 2.98, 3.10 |
+| 12.3 s, both cameras | | 2.15, 2.16 | 2.51, 2.37 | 2.58, 2.59 |
+
+With 5 s and with 270 s on both cameras six threads do as four do, and with
+5 s on one camera they are 0.3 s sooner: that camera's frame took 2.04 and
+2.06 s with four, 1.68 and 1.79 s with six and 1.73 and 1.74 s with eight. A
+start of 12.3 s is seventeen frames past its keyframe. Its frames are read in
+1.1 to 1.4 s whatever the count, and the roles then wait for the session,
+which the decoders slow: 1.35 and 1.37 s beside two four-thread decoders, 1.59
+and 1.70 s beside six-thread ones, 1.78 and 1.79 s beside eight-thread ones.
+That start is 0.2 to 0.4 s slower with six threads than with four. Eight are
+slower than six in three of the four sets. The process's resident memory
+peaked at 4.0 to 4.4 GB with four threads, 4.1 to 4.8 GB with six and 4.2 to
+5.6 GB with eight.
+
+A second set of runs of four and of six threads in turns, three of each for
+12.3 s and for 5 s on one camera and two for the others, at loads of 6.0 to
+8.5, gave the same picture. The stage took 2.24 to 2.59 s with four threads
+and 2.47 to 2.69 s with six for 12.3 s, 2.78 to 3.01 s and 2.60 to 2.72 s for
+5 s on one camera, 3.30 and 3.59 s against 3.36 and 3.42 s for 5 s on both,
+and 2.94 and 2.99 s against 2.94 and 3.09 s for 270 s.
+
+On the Jetson, `stubby`, twelve Cortex-A78AE cores and JetPack's OpenCV 4.8.0,
+the probe that reads a frame as the application does, built against the
+platform's OpenCV: the open, the seek, the frame and the decoder's release,
+nothing of it on the GPU. Three or four runs of each. "12" is OpenCV's
+default there. Seconds:
+
+| Start | Cameras | 4 threads | 6 | 8 | 12 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 5 s | One | 9.35 to 9.42 | 7.07 to 7.16 | 5.88 to 5.93 | 5.15 to 5.20 |
+| 5 s | Both at once | 9.40 to 9.53 | 7.39 to 7.79 | 7.40 to 8.12 | 8.44 to 8.88 |
+| 12.3 s | One | 3.90 to 3.97 | 3.18 to 3.29 | 3.13 to 3.14 | 3.01 to 3.07 |
+| 12.3 s | Both at once | 3.98 to 4.06 | 3.40 to 3.56 | 3.50 to 3.90 | 4.53 to 4.77 |
+| 270 s | One | 7.25 to 7.45 | 5.61 to 5.65 | 4.78 to 4.84 | 4.33 to 4.56 |
+| 270 s | Both at once | 7.37 to 7.44 | 5.94 to 6.57 | 5.96 to 6.96 | 6.76 to 7.28 |
+
+Without a start one thread read one camera's first frame in 1.15 and 1.16 s
+and both at once in 1.17 to 1.20 s, where the default took 1.22 s and 1.48 to
+1.61 s. Both at once with a start peaked at 2.0 GB with four threads, 2.5 to
+2.6 GB with six, 3.1 to 3.3 GB with eight and 4.5 to 4.7 GB with the default.
+Each camera's frame had one hash for every count at each of the starts. The
+load the host reported went from 0.4 to 31 while the probe ran, most of it the
+probe's own threads; another job was building there.
+
+In the application on the Jetson, first starts of private copies with a probe
+build that took the count from its environment, at loads of 5.0 to 9.0.
+`roles` in seconds:
+
+| Source starts | 4 threads | 6 | 8 |
+| --- | ---: | ---: | ---: |
+| 5 s, both cameras | 12.47, 12.34 | 11.12, 10.66 | 11.49, 11.13 |
+| 5 s, one camera | 12.30, 12.30 | 9.96, 10.12 | 8.85, 8.81 |
+| 270 s, both cameras | 10.29 | 9.55 | 9.85 |
+| 12.3 s, both cameras | 7.39 | 7.60 | 7.78 |
+
+The session takes 4.3 to 4.8 s there beside four-thread decoders, 4.3 to 5.3 s
+beside six-thread ones and 4.6 to 6.5 s beside eight-thread ones, and the two
+inferences 1.2 and 0.9 s. A frame 5 s into a recording took 9.3 to 9.5 s with
+four threads; with six, 7.0 and 7.1 s for one camera and 7.7 to 8.2 s for
+both. As on `mini`, the start that is a few frames past its keyframe waits for
+the session and is 0.2 s slower with six threads; the others are 0.7 to 2.3 s
+sooner. Eight threads do better than six only where one camera has a start.
+Every one of these starts then failed at synchronization, with `Cannot decode
+synchronization audio`: the FFmpeg the application links on that Jetson, the
+libavcodec 62.11 of an FFmpeg 8.0.1 built with the Jetson's hardware decoders,
+has no AAC decoder. The lookup that fails is code this change did not touch,
+so a start before it fails there the same way; the build before was not run
+there to show it, and nothing of it is fixed here.
+
+"After" in what follows is the change as it is, with six threads. First
+starts of fresh private copies on `mini`, before and after in turns under one
+hold of the GPU lock, each stopped at its first batch. The loads were 4.4 to
+6.2 without starts, 5.6 to 8.5 for 5 s on both cameras, 6.1 to 8.8 for 5 s on
+one, 6.7 to 7.4 for 270 s and 7.0 to 7.6 for 12.3 s. Seconds:
+
+| Source starts | Build | `roles-decode` | `roles-model` | `startup/stitching` | Process start to the first batch |
+| --- | --- | ---: | ---: | ---: | ---: |
+| None | Before | 0.50 to 0.60, in turn | 1.01 to 1.09 | 3.45, 3.29, 3.60 | 4.48, 4.30, 4.69 |
+| | After | 0.35 to 0.40 | 1.05 to 1.17 | 1.96, 1.83, 1.99 | 3.01, 2.74, 2.99 |
+| 5 s, both cameras | Before | 1.67 to 1.70, in turn | 1.01, 1.22 | 5.65, 5.85 | 6.95, 7.44 |
+| | After | 2.32 to 2.40 | 2.24, 2.09 | 3.20, 3.16 | 4.50, 4.46 |
+| 5 s, one camera | Before | 1.63 to 1.68 and 0.50 to 0.52, in turn | 0.98 to 1.03 | 4.43, 4.34, 4.36 | 5.81, 5.63, 5.68 |
+| | After | 1.65 to 1.80 and 0.34 to 0.36 | 1.43 to 1.62 | 2.44, 2.61, 2.44 | 3.76, 3.93, 3.74 |
+| 270 s, both cameras | Before | 1.40 to 1.43, in turn | 0.98, 1.00 | 5.05, 5.11 | 6.24, 6.30 |
+| | After | 1.87 to 1.91 | 2.00, 2.01 | 2.77, 2.79 | 4.01, 3.97 |
+| 12.3 s, both cameras | Before | 1.05 to 1.07, in turn | 1.01, 1.00 | 4.37, 4.32 | 5.43, 5.36 |
+| | After | 1.12 to 1.25 | 1.61, 1.55 | 2.38, 2.33 | 3.47, 3.45 |
+
+A third pair with 5 s on both cameras was disturbed: the load rose from 6.4 to
+8.5 during it, the frames took 2.25 and 2.28 s before and 3.14 and 3.19 s
+after, and the stage 7.24 s and 4.18 s.
+
+The saved configuration has the hash it had, in every build of this round
+too: `97f229e5…` without starts in fifteen first starts, `6c45336f…` for 5 s
+on both cameras in twenty, `b65ca8c2…` for 5 s on one in twenty, `c5380436…`
+for 270 s in fourteen and `0ae9980f…` for 12.3 s in sixteen. The `camN` copy
+has `e8a6bfe1…`, with 3.71 s before and 1.99 s after for the stage and 4.71
+and 3.04 s to the first batch. Complete calibrations took 20.3 s before
+and 17.8 s after with 5 s on both cameras, 8.6 and 5.3 s of that to the
+captured frames, and 17.3 and 14.8 s without starts, with 5.2 and 3.8 s, at
+loads of 9.2 to 13.6. Each pair published the same bytes in the fourteen
+files.
+
+**An OpenCV before 4.7** cannot be told the count. The probe build opened
+every file the way such a build does, which here is with sixteen decoder
+threads, in turns with the runs of the first table of this part. Without
+starts the stage took 2.17, 2.17 and 2.18 s, against 1.83, 1.74 and 1.75 s
+with the one thread and 3.34, 3.23 and 3.13 s before: each frame took 0.74 to
+0.82 s instead of 0.31 to 0.32 s, and the session 1.39 to 1.41 s instead of
+0.97 to 1.04 s. With 5 s on both cameras it took 3.88 and 4.14 s, against 3.10
+to 3.20 s with four or six threads and 5.51 and 5.61 s before. Two
+sixteen-thread decoders at once hold more than one after the other did: the
+process peaked at 6.4 to 6.5 GB without starts and 8.1 to 8.2 GB with 5 s on
+both cameras, where the build before peaked at 5.0 to 5.3 GB and 5.5 to
+5.6 GB. A complete calibration peaks at 6.0 to 6.2 GB later on, before and
+after alike, so it is the start with camera starts that raises what a
+calibration needs of such a build, by about 2 GB here. With the count set a
+first start stays under that: 3.7 to 3.9 GB without starts and 4.1 to 4.8 GB
+with them. That is this host imitating the older OpenCV. On a host that has
+it, `ripper` with Ubuntu 24.04.5 and OpenCV 4.6.0, the ROCm build compiles and
+the tests of the frames and of the audio pass; the ROCm application infers no
+roles, so nothing was timed there.
 
 ## handoff: the frames a solve matched go straight on
 

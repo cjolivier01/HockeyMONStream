@@ -1144,6 +1144,32 @@ bool test_native_renderer(
             line.compare(line.size() - ending.size(), ending.size(), ending) == 0 &&
             log.find("Native stitch render", start + 1) == std::string::npos,
         "a failed native render must say what failed, once, on one line");
+    // The failure synthesis reports a line with a status code in upper case as what ended a
+    // calibration (stitching/CalibrationFailure). This render ended nothing.
+    bool coded = false;
+    for (int code = 1; code <= 16; ++code)
+      coded |= line.find(absl::StatusCodeToString(static_cast<absl::StatusCode>(code)) + ":") != std::string::npos;
+    if (coded || line.find("Native stitch render failed (internal: Unable to create ") != 0)
+      std::cerr << line << '\n';
+    ok &= expect(
+        !coded && line.find("Native stitch render failed (internal: Unable to create ") == 0,
+        "a failed native render must name its status in lower case");
+  }
+
+  // A reason with a line break in it is still one line. The missing tool's path has one here; an
+  // OpenCV message has several.
+  const fs::path broken_pano_trafo = root / "native-missing\npano-trafo";
+  ::setenv("HM_PANO_TRAFO", broken_pano_trafo.c_str(), 1);
+  {
+    absl::Status declined;
+    const std::string log = configure_logged(root / "native-declined-line-game", options, &declined);
+    const std::string expected = "Native stitch render declined (HM_PANO_TRAFO is not executable: " +
+        (root / "native-missing pano-trafo").string() + "); rendering with nona and enblend\n";
+    const size_t start = log.find("Native stitch render");
+    ok &= expect(
+        declined.ok() && start != std::string::npos && log.compare(start, expected.size(), expected) == 0 &&
+            log.find("Native stitch render", start + 1) == std::string::npos,
+        "a declined native render must give its reason once, on one line");
   }
 
   // Cancellation is neither: it ends the calibration, and the two tools are not started.

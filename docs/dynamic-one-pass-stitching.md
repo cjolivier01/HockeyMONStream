@@ -91,20 +91,86 @@ smallest difference between the two stills after a per-channel gain is taken out
 camera alone covers keeps that camera whichever side of the seam it is on.
 
 That path spends as few rows outside the overlap as it can, so it enters the overlap at its first row and leaves at its
-last. Where the overlap narrows to a tip at the crossing of the two cameras' outlines, or is cut by the canvas, that is
-the right place. Where it ends inside the canvas somewhere else, the camera boundary runs from the end of the seam
-along one camera's image edge to that crossing, and on an image edge the other camera has no pixel to blend with, in
-`panorama.tif` or in the live stitcher. A view rolled against the cameras does this, and so do cameras one above the
-other. The renderer counts it on the finished seam: of all changes of camera between two neighbouring covered pixels,
-those where one of the two has a single camera, and that camera alone for 16 pixels from there (twice the seam search's
-block; a thinner strip, which outlines crossing at a shallow angle leave, is not counted). When they are more than 2%
-(`kMaximumSeamEdgePercent`) the project is declined. On the reference pair at full size the default framing has 4 such
-pixels in 7949, the same view rolled by 7 degrees 1 in 8029, and rolled by 8 degrees 275 in 8230, at the lower tip of
-the overlap, which is declined. Leveled at (0, -34, 12) it has 1447 in 6595, through the wall above the far boards; the
-baseline rink profiles and the reference leveling (0, -34, 4.3) have 0 to 3. The count is not the same at every canvas
-size: at a quarter of full size the default view rolled by 4 to 6.8 degrees has 15 to 25 such pixels in about 2000 and
-renders, and rolled by 7 degrees it has 136 in 2151 and is declined. A seam that runs from crossing to crossing would
-render these views; this search does not find one.
+last. Nothing draws it to the point of that row where the two cameras' outlines cross. Where the canvas cuts the
+overlap there is no such point to reach, and where the outlines cross steeply the row is that point to within a few
+pixels. Where one camera's edge runs nearly level into the crossing the row is long and the path ends somewhere along
+it. Where the overlap ends inside the canvas somewhere else, as in a view rolled far against the cameras or with one
+camera above the other, it ends far from the crossing. From the end of the path the camera boundary runs along one
+camera's image edge to the crossing, and on an image edge the other camera has no pixel to blend with, in
+`panorama.tif` or in the live stitcher: what the two cameras show differently stays a step along a straight line.
+
+The renderer counts that on the finished seam: of all changes of camera between two neighbouring covered pixels, those
+where one of the two has a single camera, and that camera alone for 16 pixels from there (twice the seam search's
+block; a thinner strip, which outlines crossing at a shallow angle leave, is not counted). A project with more than 16
+of them (`kMaximumSeamEdgePixels`), or with more than 2% of its boundary (`kMaximumSeamEdgePercent`), is declined. The
+share is the smaller of the two where the boundary has fewer than 800 pixels.
+
+The pixel bound was chosen, and the share kept, from renders of the reference pair, each view framed as a calibration
+frames it (`pano_modify --rotate=Y,P,R --fov=AUTO --canvas=AUTO`, or `--canvas=N%` for a smaller canvas) and rendered
+with `panorama-render`. `pano_modify` reads `N%` as a whole percent and drops a fraction, so the three sizes that were
+asked for as 12.5%, 6.25% and 3.125% are 12%, 6% and 3% of the automatic canvas and are called that here:
+
+- The views that ship have 0 to 4 such pixels at full size: 4 in 7949 for the default project of a new game, 0 in 5457
+  for the saved, cropped calibration, 0 to 2 for the baseline rink profiles and 1 for the reference leveling
+  (0, -34, 4.3). Over 203 renders of them, the five uncropped views at 38 canvas sizes from 6% of full size up and the
+  saved calibration at 13, 197 have 6 or fewer, and the two largest have 12 and 13: the first baseline rink profile,
+  (0, -23.8, 4.3), at 20% and at 10%. All 203 render.
+- Those sizes are samples, and between them a view that ships can have more. In the review of this bound the five
+  uncropped views were scaled as `render_staged_project` scales a canvas under `stitching.max_output_width`, for every
+  cap from 4096 to 16384 in steps of 64, and counted with the renderer's own functions. 960 of the 965 render. The five
+  declined are the first baseline rink profile, at caps 4160, 5184, 6528, 7552 and 7872 with 17 to 27 such pixels; at
+  9216 it has exactly 16 and renders. None of those five caps is a multiple of 256, the step of the Max stitched width
+  control in the desktop and the browser, and no view is declined at a multiple of 256. The other four views have at
+  most 15. A game on that profile can therefore take `nona` and `enblend` under a cap, which costs their time, not the
+  picture. These were projects scaled with `pano_modify`, not calibrations run under a cap.
+- The rolled views looked at have them in one run at a tip of the overlap. Seen at twice full size, runs of 107 and
+  150 pixels, the default view rolled by 7 and by 7.5 degrees, cut a post off along a straight line; runs of 36, 56
+  and 77 pixels across a beam show a small step; runs of 11 to 44 pixels where the picture is plain, and of 15 and 20
+  across the beam, show at most a faint one. Whether a run shows depends on what it crosses, so the bound is on its
+  length. The stretch a render has on an image edge is longer than its count by the part beside a thin strip, which is
+  not counted: in the review's recount an accepted render has up to 46 uncounted changes of camera in one run next to
+  its counted ones (45 next to 15 counted, along 57 pixels, in the (0, 10, 6) view at a quarter size; 46 in a
+  variation of the project with the cameras rolled 12 degrees against each other).
+- 86 rotated views, most of them rolled by 3 to 10 degrees at pitches from 0 to -34:
+
+  | Canvas | Rendered with the share alone | Rendered now | On an image edge where it renders | Where it no longer does |
+  | --- | ---: | ---: | --- | --- |
+  | Full size | 58 | 33 | 0 to 16 | 20 to 264 |
+  | 50% | 52 | 35 | 0 to 13 | 18 to 122 |
+  | 25% | 49 | 32 | 0 to 15 | 21 to 52 |
+  | 12% | 44 | 40 | 0 to 13 | 24 to 31 |
+  | 6% | 54 | 54 | 0 to 14 | |
+  | 3% | 42 | 42 | 0 to 7 | |
+
+  At 3% the share alone declines 28 of them, with 6 to 16 such pixels in 230 to 405. At the five larger sizes every
+  view the share declines has more than 16. Other sizes give other numbers: at canvases set to 12.5%, 6.25% and 3.125%
+  of the automatic one with `--canvas=WxH`, the review's recount has 42, 47 and 48 of the 86 rendering, and at 6.25%
+  the share alone declines two views, with 14 of 535 and 15 of 529.
+
+The count is a property of where the path happens to end, so it is not the same at every canvas size and near-identical
+views land on either side of the bounds. The default view rolled by 7.5 degrees has 153 such pixels at full size, 94 at
+50%, 28 at 25% and 68 at 12%. One pixel of canvas height can move it: the (0, -34) leveling rolled by 7.1 degrees has
+42 where the project's canvas is 2799x1915 and, in the review's recount, 3 where it is 2799x1914. At full size the
+(0, -34) leveling has 3 rolled by 7.3 degrees, 50 by 7.4, 264 by 7.65 and 3 by 7.7. A small roll is not exempt: at full
+size the default view has 1 rolled by 3 degrees, 25 by 4, 1 by 5 and 46 by 5.5, so the rolls by 4 and by 5.5 degrees
+are declined. A declined view costs the time of `nona` and `enblend`, not the picture. Drawing the path to the crossing
+of the two outlines would let these views render in process. That is a change to the seam search, and it is not made
+here.
+
+The bounds limit what an accepted render has at such a tip. They do not make it right. A pixel that one camera alone
+covers keeps that camera and, within the blend's reach of the seam, takes that camera's correction. Where it lies on
+the other camera's side of the seam, as it can only where the boundary follows an image edge, that correction is most
+of the difference between the cameras, continued from the nearest lattice cell both cover. Of 202 accepted renders the
+review examined for this, 24 have pixels of single coverage at a tip that are more than 8% of full scale off their
+camera, at most 12.5%, and one has them black: the default view rotated by (0, 10, 6) at a quarter of its automatic
+size, a canvas 4594 pixels wide with 15 of 2076 boundary pixels on an image edge. Its `panorama.tif` has 241 opaque
+black pixels, a patch 21 wide and 16 high at the lower tip of the overlap, where the one camera that covers them has
+10% to 22% of full scale in its brightest channel. They are that camera's pixels on the other camera's side of the
+seam. The rotation is a stress view, not a rink leveling; the 25 renders of the views that ship among the 202 are at
+most 10.5% off there. The live stitcher makes its own blend from the maps and the seam and does not use this
+correction, so the patch is in `panorama.tif` alone; the stitcher's picture of that view was not made. Not carrying
+the correction into pixels one camera covers alone, together with drawing the seam to the crossing of the two outlines,
+is left for a change of its own.
 
 The seam goes down the overlap once, so the box around its label changes is narrow: 497 of 12050 columns on the cropped
 reference project, where enblend's seam with its detours and stray labels gave 6604. hm-cupano's
@@ -143,12 +209,17 @@ reason is one line; what a failing `pano_trafo` printed is cut to its first. Aut
 `nona` as a single process, because its canvas carries margins no camera covers and can leave one camera out. So does a
 process started with `HM_STITCH_RENDERER=hugin`. Both paths go through the same validation, provenance and publication.
 
-A render that fails without declining takes the same path, after `Native stitch render failed (status); rendering with
-nona and enblend`. The renderer is new and the two tools are the reference, so an error inside it (an exception,
-memory, a file it could not write) does not stop a calibration they can finish. What is wrong with the input stops it
-all the same: a still that cannot be read fails `nona`, and a staging directory that cannot be written fails the checks
-that follow it, as both do with `HM_STITCH_RENDERER=hugin`. A cancelled render is not retried; the calibration ends
-cancelled.
+A render that fails without declining takes the same path, after `Native stitch render failed (code: message); rendering
+with nona and enblend`. The code is the status code's name in lower case, because this render ended nothing and the
+readers of the log take a status code in upper case for what may have ended a calibration: the failure synthesis
+(`stitching/CalibrationFailure`), the Stitching Experiments dialog's scan of a failed candidate's output
+(`candidate_process_error`) and the browser's calibration progress dialog. All three match case. A test replays the
+line through the first; the other two were read, not tested. The declined line and the failed line both name enblend
+and stay among the diagnostics a later failure shows. The renderer is new and the two tools are the reference, so an
+error inside it (an exception, memory, a file it could not write) does not stop a calibration they can finish. What is
+wrong with the input stops it all the same: a still that cannot be read fails `nona`, and a staging directory that
+cannot be written fails the checks that follow it, as both do with `HM_STITCH_RENDERER=hugin`. A cancelled render is
+not retried; the calibration ends cancelled.
 
 `HM_STITCH_RENDERER` is the interim switch between the two renderers: unset, empty or `native` for the in-process
 renderer, `hugin` for the two tools, and any other value fails the render. A renderer setting backed by a
