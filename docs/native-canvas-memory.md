@@ -139,3 +139,8 @@ fell from 3,074 to 2,546 MiB. Three isolated allocator traces timed the setup fr
 at 0.278–0.315 ms. These are stitch-only throughput measurements, not complete
 Program FPS. Physical 6 GiB hardware has not been tested; memory used by other
 applications and the driver still contributes to whether a recording fits.
+
+The desktop transition check presented nonblank Program and Stitched previews and
+activated the camera route. Its source-only seek timed out in both the patched
+build and the original build with a diagnostic table refusal and matching preview
+budget. This existing seek failure is separate from the startup memory regression.
