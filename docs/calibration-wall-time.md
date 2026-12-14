@@ -3086,3 +3086,38 @@ when nothing goes wrong:
   at the render, after the solve and the operator's dialogs.
 - `configure_stitching_test` holds the second reading of the sidecar before
   the images are taken.
+
+Runs at the round's head on `mini`, each a from-scratch calibration of a new
+copy on NFS, with other jobs on the host (load averages of 2.4 to 5.2 when
+they began):
+
+- Without a switch: 6.9 s. Its load and publication records are the ones of
+  the quiet-host run before the round, each within 4 ms: `canvas-validate`
+  0.13 s, `publish-prepare` 0.02 s, `publish-commit` 0.03 s, and the first
+  load 0.04, 0.00, 0.04, 0.04 and 0.08 s for `load-source-check`,
+  `load-snapshot`, `load-masks`, `load-verify` and `load-gpu`. The thirteen
+  published files have the SHA-256 of a run before the round. `render-native`
+  took 1.80 s, and 1.89 s in a second run, where the quiet host has 1.65 and
+  1.72 s: every part of the render is a few percent longer on the busier host,
+  `pano_trafo`'s own two runs included (0.49 to 0.53 s against 0.48 to
+  0.49 s). The round changes nothing in the render.
+- With `HM_STITCH_ARTIFACT_FORMAT=classic`: the thirteen files have the
+  SHA-256 of the classic run before the round.
+- With both cross-checks: `canvas-validate` 0.80 s and `load-masks` 0.40 s,
+  both as `rendered images and files`, and 7.9 s in all.
+- Program mode: 15.3 s to "playback restart complete". Its first load takes
+  0.22 s from the images and its second 0.47 s from the files, as before the
+  round. The third took 0.60 s where the quiet-host run has 0.45 s, with every
+  one of its seven records longer.
+- With the test hook that makes the hand-over's hash come out wrong once
+  (`HM_TEST_STITCH_MISREAD_HANDOFF_VERIFY=1`): the stitcher loads once more
+  from the files and the calibration completes in 7.4 s. `load-verify` reads
+  `loaded again from the files` and takes 0.48 s, with the second load's
+  `load-source-check`, `load-snapshot` (`copy on local scratch`),
+  `load-snapshot-check` and `load-identity` printed before it, and one line on
+  stderr says that the first reading was wrong.
+- With `HM_STITCH_HANDOFF=yes`: the run ends with exit status 13 and
+  `INVALID_ARGUMENT: HM_STITCH_HANDOFF must be 0 or 1`. No Hugin tool was
+  asked, and the game's state holds no stitching file. The failure is printed
+  1.6 s after the control points are matched: the solve waits for the stills
+  that are still being written before it returns.

@@ -3573,7 +3573,8 @@ absl::Status HuginProject::ConfigureOnce(
         "The NONA mapping backend requires stitching.run_autooptimizer=true; choose opencv-magsac or "
         "opencv-affine-ransac to calibrate without Hugin autooptimization");
   }
-  // Before the images are waited for, the project is made and the operator is asked anything.
+  // Before the project is made and the operator is asked anything. Configure still waits for
+  // images that are being written before it returns this status, as for any pass that ends here.
   HM_RETURN_IF_ERROR(refuse_unknown_render_switches(options.mapping_backend));
   StitchProjectionFraming effective_projection_framing = options.projection_framing;
   std::optional<StitchingBackendChoices> effective_expected_backend_choices = options.expected_backend_choices;

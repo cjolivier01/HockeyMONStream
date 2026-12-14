@@ -301,8 +301,9 @@ These three switches are `0` or `1`, and unset or empty is the default: `HM_STIT
 `HM_STITCH_VERIFY_HANDOFF` off, `HM_STITCH_HANDOFF` on. Any other value of one of them, or of
 `HM_STITCH_ARTIFACT_FORMAT`, is refused with `INVALID_ARGUMENT` naming the variable: read as unset, a mistyped
 comparison run would pass without having compared anything. `HuginProject::Configure` and `Reframe` refuse it where
-they begin, before the images are waited for, before `pto_gen` or `pano_modify` is asked and before the operator's
-leveling and crop dialogs. Every NONA solve and every reframe is refused in a process whose renderer is the in-process
+they begin, before `pto_gen` or `pano_modify` is asked and before the operator's leveling and crop dialogs. A solve
+whose stills are still being written returns the refusal once their writers are done, as it returns every pass that
+ends early. Every NONA solve and every reframe is refused in a process whose renderer is the in-process
 one, `HM_STITCH_RENDERER` being unset, empty or `native`. An Auto Crop solve is refused too, although `nona` and
 `enblend` render it: what a project renders with is not settled where a solve begins. A process started with
 `HM_STITCH_RENDERER=hugin` and a solve with an OpenCV mapping backend never read the four, and neither does a load
