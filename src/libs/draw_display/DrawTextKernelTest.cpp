@@ -1,4 +1,5 @@
 #include "hstream/src/libs/draw_display/cudaDrawText.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <array>
 #include <cstddef>
@@ -101,8 +102,8 @@ int main() {
   void* glyph = nullptr;
   cudaStream_t stream = nullptr;
   bool okay = check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), "stream") &&
-      check(cudaMalloc(&image, kAllocationBytes), "image allocation") &&
-      check(cudaMalloc(&glyph, kGlyphWidth * kGlyphHeight), "glyph allocation");
+      check(hm::gpu::AllocateDeviceReady(&image, kAllocationBytes), "image allocation") &&
+      check(hm::gpu::AllocateDeviceReady(&glyph, kGlyphWidth * kGlyphHeight), "glyph allocation");
   if (okay) {
     // Threshold equality stays transparent; fractional thresholds, all-on and
     // all-off values retain the same rule. Clip each edge and reject fully
@@ -125,8 +126,8 @@ int main() {
   if (stream)
     okay = check(cudaStreamDestroy(stream), "destroy stream") && okay;
   if (glyph)
-    okay = check(cudaFree(glyph), "free glyph") && okay;
+    okay = check(hm::gpu::FreeDeviceReady(glyph), "free glyph") && okay;
   if (image)
-    okay = check(cudaFree(image), "free image") && okay;
+    okay = check(hm::gpu::FreeDeviceReady(image), "free image") && okay;
   return okay ? 0 : 1;
 }

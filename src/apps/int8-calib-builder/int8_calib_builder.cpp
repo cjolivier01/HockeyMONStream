@@ -5,6 +5,7 @@
 #include <opencv2/opencv.hpp>
 #include "EnginePrecision.h"
 #include "hstream/src/libs/common/TensorRtGpuIdentity.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <unistd.h>
 #include <algorithm>
@@ -238,12 +239,13 @@ class ImageEntropyCalibrator : public nvinfer1::IInt8EntropyCalibrator2 {
         scale_(scale) {
     input_count_ = static_cast<size_t>(batch_size_) * channels_ * height_ * width_;
     host_batch_.resize(input_count_);
-    check_cuda(cudaMalloc(&device_input_, input_count_ * sizeof(float)), "cudaMalloc calibration input");
+    check_cuda(
+        hm::gpu::AllocateDeviceReady(&device_input_, input_count_ * sizeof(float)), "cudaMalloc calibration input");
   }
 
   ~ImageEntropyCalibrator() override {
     if (device_input_) {
-      cudaFree(device_input_);
+      hm::gpu::FreeDeviceReady(device_input_);
     }
   }
 

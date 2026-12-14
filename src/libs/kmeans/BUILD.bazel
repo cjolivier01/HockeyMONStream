@@ -55,7 +55,7 @@ cuda_library(
         "-g",
     ],
     visibility = ["//visibility:public"],
-    deps = cuda_dependencies("kmeans_cuda_lib", [
+    deps = ["//src/libs/gpu:runtime"] + cuda_dependencies("kmeans_cuda_lib", [
         ":kmeans_lib_headers",
         "//toolchains/jetson:cuda_runtime",
     ]),

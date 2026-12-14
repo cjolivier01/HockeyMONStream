@@ -158,7 +158,7 @@ cc_test(
     name = "cropper_prep_test",
     srcs = ["CropperPrepTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":cropper_prep"] + select({
+    deps = ["//src/libs/gpu:runtime"] + [":cropper_prep"] + select({
         "//:use_hip": [],
         "//conditions:default": ["@local_cuda//:nppc"],
     }),

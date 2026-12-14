@@ -1,4 +1,5 @@
 #include "hstream/src/libs/draw_display/AlphaMaskOverlay.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <array>
 #include <cmath>
@@ -43,8 +44,8 @@ void Pixels() {
   void *output{}, *texture{};
   cudaStream_t stream{};
   Gpu(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-  Gpu(cudaMalloc(&output, original.size()));
-  Gpu(cudaMalloc(&texture, mask.size()));
+  Gpu(hm::gpu::AllocateDeviceReady(&output, original.size()));
+  Gpu(hm::gpu::AllocateDeviceReady(&texture, mask.size()));
   Gpu(cudaMemcpy(texture, mask.data(), mask.size(), cudaMemcpyHostToDevice));
   const d::AlphaMaskView view{static_cast<const uint8_t*>(texture), mask_pitch, 12, 11};
   const d::analytics::ImageView image{static_cast<uint8_t*>(output) + top * pitch + left * 4, pitch, width, height};
@@ -89,8 +90,8 @@ void Pixels() {
   std::vector<uint8_t> retained(mask.size());
   Gpu(cudaMemcpy(retained.data(), texture, retained.size(), cudaMemcpyDeviceToHost));
   Check(retained == mask, "immutable mask was modified");
-  Gpu(cudaFree(output));
-  Gpu(cudaFree(texture));
+  Gpu(hm::gpu::FreeDeviceReady(output));
+  Gpu(hm::gpu::FreeDeviceReady(texture));
   Gpu(cudaStreamDestroy(stream));
 }
 } // namespace

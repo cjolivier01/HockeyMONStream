@@ -3405,3 +3405,19 @@ and again after a seek. The default runner's screen has no graph panel.
 
 Live input and alternate application YAMLs are outside this entry point. The
 default runner has the Program channel and the Players layer alone.
+
+### Low-memory desktop preview budget
+
+AMD Program resolves the same machine/session `runtime.gpu_memory_profile` aliases
+and ≤8 GiB automatic threshold as NVIDIA, ignoring game-local profile selection.
+The low profile applies the shared desktop preview byte cap on both AMD Program
+paths. The HIP compact gathered stitcher also releases unused remap images. This
+change does not map NVIDIA decoder or DeepStream pool controls onto AMD; AMD retains
+its VA reader, output-pool and detector settings.
+
+Validation on ripper: the native CLI/UI build, preview policy tests and packed
+remap tests pass, as does the compact gather storage/restoration case. The full
+`blendRemapped_test` has three existing HIP failures, reproduced at the unchanged
+`dd2c89c` pin: `ARefusedLevelIsLeftToTheFirstFrame`,
+`TheTappedKernelWritesTheTwoCameraKernelsBytes` and
+`TheTappedKernelWritesWhatItsTableSays`. They remain outside this storage change.

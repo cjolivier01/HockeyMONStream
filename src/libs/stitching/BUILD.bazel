@@ -952,7 +952,7 @@ cc_test(
   linkopts = [
     "-ltiff",
   ],
-  deps = select({
+  deps = ["//src/libs/gpu:runtime"] + select({
     "//:use_hip": CONFIGURE_STITCHING_TEST_DEPS,
     "//conditions:default": cuda_dependencies("configure_stitching_test", CONFIGURE_STITCHING_TEST_DEPS, testonly = True),
   }),

@@ -1,4 +1,5 @@
 #include "hstream/src/apps/apps-common/PreviewOverlayPainter.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include "hstream/src/apps/apps-common/PreviewOverlayGlPaths.h"
 #include "hstream/src/libs/draw_display/GpuGlSurface.h"
@@ -30,7 +31,7 @@ struct Surface {
   a::ImageView image;
   Surface() {
     Gpu(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-    Gpu(cudaMalloc(&data, original.size()));
+    Gpu(hm::gpu::AllocateDeviceReady(&data, original.size()));
     image = {static_cast<uint8_t*>(data) + top * pitch + left * 4, pitch, width, height};
     for (unsigned y = 0; y < height; ++y)
       for (unsigned x = 0; x < width; ++x) {
@@ -41,7 +42,7 @@ struct Surface {
   }
   ~Surface() {
     cudaStreamSynchronize(stream);
-    cudaFree(data);
+    hm::gpu::FreeDeviceReady(data);
     cudaStreamDestroy(stream);
   }
   void Reset() {

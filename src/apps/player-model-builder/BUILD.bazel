@@ -9,7 +9,7 @@ cc_binary(
     srcs = ["player_model_builder.cpp", "DeepStreamTrackerBuilder.cpp", "DeepStreamTrackerBuilder.h"],
     copts = ["-Wall", "-std=c++17", "-Wno-error=deprecated-declarations"],
     linkopts = ["-L/usr/local/cuda/lib64", "-lcudart"],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         "@player_tensorrt//:sdk",
         "@yaml-cpp",
         "@gstreamer",

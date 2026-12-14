@@ -1,5 +1,6 @@
 #include "hstream/src/libs/gpu/ColorConvert.h"
 #include "hstream/src/libs/gpu/PackedInterpolationReference.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -36,10 +37,10 @@ void Gpu(cudaError_t status, const char* what) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t bytes) {
-    Gpu(cudaMalloc(&data, bytes), "allocation");
+    Gpu(hm::gpu::AllocateDeviceReady(&data, bytes), "allocation");
   }
   ~Buffer() {
-    (void)cudaFree(data);
+    (void)hm::gpu::FreeDeviceReady(data);
   }
 };
 struct Stream {

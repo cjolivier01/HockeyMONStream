@@ -1,8 +1,9 @@
 #include "hstream/src/libs/player_analytics/runtime/NativeEngine.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
+#include <glib.h>
 #include <hstream_player_tensorrt/NvInfer.h>
 #include <hstream_player_tensorrt/NvInferVersion.h>
-#include <glib.h>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -195,11 +196,13 @@ class Logger : public nvinfer1::ILogger {
 struct DeviceBuffer {
   DeviceBuffer() = default;
   explicit DeviceBuffer(size_t elements) {
-    Cuda(cudaMalloc(reinterpret_cast<void**>(&data), elements * sizeof(float)), "allocate engine binding");
+    Cuda(
+        hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&data), elements * sizeof(float)),
+        "allocate engine binding");
   }
   ~DeviceBuffer() {
     if (data)
-      CleanupCuda(cudaFree(data), "free engine binding");
+      CleanupCuda(hm::gpu::FreeDeviceReady(data), "free engine binding");
   }
   DeviceBuffer(const DeviceBuffer&) = delete;
   DeviceBuffer& operator=(const DeviceBuffer&) = delete;

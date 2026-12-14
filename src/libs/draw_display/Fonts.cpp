@@ -102,7 +102,7 @@ struct CudaBuffer {
   CudaBuffer(CudaBuffer&& other) = delete;
   ~CudaBuffer() {
     if (data) {
-      cudaFree(data);
+      hm::gpu::FreeDeviceReady(data);
     }
   }
   void assign(void* d, size_t s) {
@@ -156,7 +156,7 @@ struct FontGlyph {
     // Allocate device memory for the glyph bitmap.
     unsigned char* d_glyph;
     glyphSize_ = glyphWidth_ * glyphHeight_ * sizeof(unsigned char);
-    cudaError_t err = cudaMalloc(&d_glyph, glyphSize_);
+    cudaError_t err = hm::gpu::AllocateDeviceReady(&d_glyph, glyphSize_);
     if (err != cudaSuccess) {
       return absl::InternalError(TO_STRING("CUDA Error (cudaMalloc for glyph): " << cudaGetErrorString(err)));
     }

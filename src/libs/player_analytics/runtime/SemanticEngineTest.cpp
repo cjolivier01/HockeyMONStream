@@ -1,3 +1,4 @@
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/player_analytics/runtime/NativeEngine.h"
 #include "hstream/src/libs/player_analytics/runtime/SemanticRoi.h"
 
@@ -26,11 +27,11 @@ void Cleanup(cudaError_t result) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t size) {
-    Cuda(cudaMalloc(&data, size));
+    Cuda(hm::gpu::AllocateDeviceReady(&data, size));
   }
   ~Buffer() {
     if (data)
-      Cleanup(cudaFree(data));
+      Cleanup(hm::gpu::FreeDeviceReady(data));
   }
   template <class T>
   T* as() {
