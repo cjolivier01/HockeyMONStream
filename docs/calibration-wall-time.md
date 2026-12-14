@@ -396,11 +396,11 @@ what their processes take: see "Starting a tool".
 | --- | ---: | --- |
 | Full render of maps, seam and panorama | 1 per solve, 1 more per saved leveling or crop edit | The dialogs inside a solve come before the render. An edit saved afterwards is a reframe: maps, seam and panorama are built again and the rink mask and scoreboard are invalidated. Leveling and crop saved separately are two reframes. In the timelines the render is `nona` and `enblend`. |
 | PNG encode | 2 for each pair a solve attempt reads; 8 with a plan or match inspection, and for a writer-made set | A reader's frame becomes a file when an attempt reads it or something keeps it. Writers make their files before matching |
-| ExifTool rewrite | 2 for each pair a solve attempt reads; 8 with a plan or match inspection | A still is tagged before an attempt reads it or before it is kept. The rest stay untagged |
+| ExifTool rewrite | 2 for each pair a solve attempt reads, and 2 more for the pair's stand-ins when the solve matched from memory; 8 with a plan or match inspection | A still is tagged before anything opens it or before it is kept, and a stand-in before `pto_gen` reads it. The rest stay untagged |
 | Read of a frame's metadata from its GoPro chapter | 8 when the frames come from one chapter of each camera or every still is tagged; otherwise 2 for each pair a solve attempt reads | Milliseconds each. A frame is read once |
 | ExifTool read of a chapter | None for a GoPro chapter the native reader takes. For any other: 2 for frames from one chapter of each camera; otherwise 2 for each pair a solve attempt reads, or every chapter with a plan or match inspection | Only a tagged still needs its chapter |
 | GPU download of a calibration frame | 8, and 2 more for each fallback pair that is tried | Only the frames of the pair with the most matches stay in memory for their stills |
-| Decode of `left.png` and `right.png` | 2 per render, 2 in the leveling dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files, and so does the in-process render |
+| Decode of `left.png` and `right.png` | 2 per render that reads the stills, which is `nona` and the in-process render of a reframe or of retained or writer-made stills; 2 in the leveling dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files, and so does the in-process render unless a solve that matched from memory hands it the frames |
 | SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted |
 | Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
 | Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
@@ -2211,6 +2211,15 @@ PNGs the same process had just encoded. In a run of the build this change
 starts from, with the game on the NFS home and the host at load 1.7, `pto_gen`
 started 1.94 s after the last match, the render spent 0.95 s decoding beside
 its transforms, and `publish-commit` ended 5.99 s after the last match.
+
+The figures of this section are the change against that build, taken while
+other work ran on the host. With the change on `066d9a5f9`, as `55586daa2`,
+and the two run in turns on a quiet host (the command, the host and the
+evening of the runs under [Target](#target)), a complete calibration took
+12.9 and 14.0 s with the game on NFS and 7.4 s twice with it on local disk,
+where `066d9a5f9` took 13.5 and 14.1 s and 8.7 s twice. From the last match
+to the end of `publish-commit` the solve took 4.89 and 5.56 s on NFS against
+5.67 and 5.87 s, and 2.70 and 2.67 s on local disk against 4.05 and 3.90 s.
 
 Three changes, one commit each:
 
