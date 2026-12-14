@@ -89,7 +89,7 @@ void LoadPlugin(const fs::path& file, std::initializer_list<const char*> factori
 // the executable as data finds the same files in the output tree beside it.
 fs::path PluginDirectory() {
   const auto executable = fs::canonical("/proc/self/exe");
-  const fs::path runfiles(executable.string() + ".runfiles/kstream/src/gst-plugins");
+  const fs::path runfiles(executable.string() + ".runfiles/_main/src/gst-plugins");
   std::error_code missing;
   if (fs::is_directory(runfiles, missing))
     return runfiles;

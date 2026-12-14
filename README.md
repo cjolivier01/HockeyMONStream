@@ -172,7 +172,7 @@ This repo also includes DeepStream-Yolo-derived model conversion/config docs und
 ## Build from source
 
 1. Install system deps:
-   - DeepStream installed under `/opt/nvidia/deepstream/deepstream` (see `WORKSPACE.bazel`).
+   - DeepStream installed under `/opt/nvidia/deepstream/deepstream` (see `MODULE.bazel`).
    - CUDA/TensorRT/OpenCV headers available.
    - Some DeepStream components have extra runtime deps (e.g. tracker needs `libmosquitto1`).
    - Bazelisk (`scripts/install_bazelisk.sh` or let `./bld` prompt).

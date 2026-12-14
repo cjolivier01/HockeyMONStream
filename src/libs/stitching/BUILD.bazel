@@ -1,5 +1,7 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 INCLUDE_PREFIX = "hstream/src/libs/stitching"
 

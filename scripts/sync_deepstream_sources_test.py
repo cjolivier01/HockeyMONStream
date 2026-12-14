@@ -325,6 +325,21 @@ CHECK_CASES = [
         "a loaded macro can apply what the check cannot see",
     ),
     (
+        "the rules loaded from another repository",
+        lambda d: edit(d / "BUILD.bazel", "\nHEADER_DEFINITIONS", '\nload("@other//cc:defs.bzl", "cc_library")\n\nHEADER_DEFINITIONS'),
+        "a loaded macro can apply what the check cannot see",
+    ),
+    (
+        "something that is not a rule loaded with the rules",
+        lambda d: edit(d / "BUILD.bazel", "\nHEADER_DEFINITIONS", '\nload("@rules_cc//cc:defs.bzl", "cc_library", "more")\n\nHEADER_DEFINITIONS'),
+        "a loaded macro can apply what the check cannot see",
+    ),
+    (
+        "a rule loaded under another rule's name",
+        lambda d: edit(d / "BUILD.bazel", "\nHEADER_DEFINITIONS", '\nload("@rules_cc//cc:defs.bzl", cc_library = "cc_test")\n\nHEADER_DEFINITIONS'),
+        "a load that renames what it loads",
+    ),
+    (
         "a build file that cannot be read",
         lambda d: edit(d / "BUILD.bazel", "genrule(", "genrule(("),
         "BUILD.bazel cannot be read",
@@ -901,6 +916,14 @@ def main():
         code, output = run(directory, "--check")
         if code != 0 or "3 definitions and 2 patches" not in output:
             failures.append(f"a correct pin with a shared file was rejected, or not read:\n{output}")
+        # Both build files load the C++ rules they call, as Bazel 9 requires, and the pin still passes.
+        directory = make(scratch / "rules")
+        root = share(directory)
+        edit(directory / "BUILD.bazel", "\nHEADER_DEFINITIONS", '\nload("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")\n\nHEADER_DEFINITIONS')
+        edit(root / "buildfiles/third_party/deepstream.BUILD", "\npatched(name", '\nload("@rules_cc//cc:defs.bzl", "cc_library")\n\npatched(name')
+        code, output = run(directory, "--check")
+        if code != 0 or "3 definitions and 2 patches" not in output:
+            failures.append(f"a correct pin whose build files load the C++ rules was rejected, or not read:\n{output}")
         for index, (name, breakage, message) in enumerate(SHARED_CASES):
             directory = make(scratch / f"shared-{index}")
             breakage(directory)

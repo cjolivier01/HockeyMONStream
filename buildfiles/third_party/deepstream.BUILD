@@ -1,10 +1,11 @@
 load("@gst_plugin_dev//bazel:deepstream_mux.bzl", "DEMUX_RENAMES", "MUX_RENAMES", "SDK_COPIES", "sdk_mux_sources")
+load("@rules_cc//cc:defs.bzl", "cc_library")
 
 INCLUDE_PREFIX = "deepstream"
 
 # DeepStream 9.1.1 moved public headers out of sources/. Older desktop SDKs
 # and Jetson still use sources/includes; preserve the same include spellings.
-SDK_INCLUDE_ROOT = "includes" if glob(["includes/nvdsmeta.h"]) else "sources/includes"
+SDK_INCLUDE_ROOT = "includes" if glob(["includes/nvdsmeta.h"], allow_empty = True) else "sources/includes"
 
 config_setting(
     name = "jetson",
@@ -33,13 +34,14 @@ cc_library(
         # The legacy Jetson SDK uses absolute sysroot-internal symlinks for
         # these libraries; the cross-toolchain supplies their search paths.
         ":jetson": [],
-        "//conditions:default": glob(["lib/*.so"]),
+        "//conditions:default": glob(["lib/*.so"], allow_empty = True),
     }),
     hdrs = glob([
-    ]) + [
+    ], allow_empty = True) + [
     ],
     linkopts = [
-        "-Lexternal/deepstream/lib",
+        # This repository's directory in the execution root, whatever Bazel names it.
+        "-Lexternal/" + repo_name() + "/lib",
     ] + select({
         ":jetson": ["-L/opt/jetson-sysroot/opt/nvidia/deepstream/deepstream/lib"],
         "//conditions:default": [],
@@ -75,7 +77,7 @@ cc_library(
     srcs = [],
     hdrs = glob([
         SDK_INCLUDE_ROOT + "/**/*.h*",
-    ]),
+    ], allow_empty = True),
     include_prefix = "deepstream/sources/includes",
     includes = [
         SDK_INCLUDE_ROOT,
@@ -91,7 +93,7 @@ cc_library(
     name = "nvdsinfer",
     hdrs = glob([
         "sources/libs/nvdsinfer/*.h",
-    ]) + [
+    ], allow_empty = True) + [
         # "nvdsinfer_context_impl.h",
     ],
     copts = [
@@ -134,7 +136,7 @@ cc_library(
     srcs = [copy for copy in SDK_COPIES.values() if copy.startswith("hstream_lossless_nvstreammux_backend/")],
     hdrs = glob([
         "sources/libs/nvstreammux/include/*.h",
-    ]),
+    ], allow_empty = True),
     copts = [
         "-fPIC",
         "-std=c++17",
@@ -173,7 +175,7 @@ cc_library(
     ],
     hdrs = glob([
         "sources/gst-plugins/gst-nvmultistream2/*.h",
-    ]),
+    ], allow_empty = True),
     copts = [
         "-fPIC",
         "-std=c++17",
@@ -229,7 +231,7 @@ cc_library(
     hdrs = glob([
         "sources/gst-plugins/gst-nvmultistream2/*.h",
         "sources/libs/nvstreammux/include/*.h",
-    ]),
+    ], allow_empty = True),
     copts = [
         "-fPIC",
         "-std=c++17",
@@ -269,7 +271,7 @@ cc_library(
         "//conditions:default": ["-L/opt/nvidia/deepstream/deepstream/lib",
             "-lnvdsbufferpool"],
     }),
-    additional_linker_inputs = select({":jetson": [], "//conditions:default": glob(["lib/*bufferpool.so"])}),
+    additional_linker_inputs = select({":jetson": [], "//conditions:default": glob(["lib/*bufferpool.so"], allow_empty = True)}),
     visibility = ["//visibility:public"],
     deps = [":deepstream_lib"],
 )

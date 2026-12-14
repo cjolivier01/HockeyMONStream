@@ -7,6 +7,8 @@ into a DeepStream/TensorRT translation unit.
 """
 
 load(":backend.bzl", "NVIDIA_ONLY", "NVIDIA_ONLY_TAG")
+load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 
 def _cuda_configuration_impl(settings, attr):
     return {"@kstream//:cuda_only": settings["@kstream//:cuda_only"] or attr.force_cuda}

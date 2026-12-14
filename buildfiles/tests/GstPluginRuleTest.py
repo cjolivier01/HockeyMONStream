@@ -1,7 +1,6 @@
 """Check the macro's backend fence and caller-attribute contract without an SDK."""
 import pathlib
 import sys
-import types
 import unittest
 
 
@@ -16,7 +15,7 @@ class PluginRuleTest(unittest.TestCase):
 
         scope = {
             "load": lambda *args: None,
-            "native": types.SimpleNamespace(cc_binary=lambda **args: self.binaries.append(args)),
+            "cc_binary": lambda **args: self.binaries.append(args),
             "cuda_dependencies": cuda_dependencies,
             "NVIDIA_ONLY": ["cuda-constraint"],
             "NVIDIA_ONLY_TAG": "nvidia-only",

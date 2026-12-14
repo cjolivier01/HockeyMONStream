@@ -12,6 +12,7 @@
 
 load("//bazel:deepstream_mux.bzl", "DEMUX_RENAMES", "MUX_RENAMES", "SHARED_PATCHES", "patched_mux_sources")
 load("//bazel:backend.bzl", "AMD_ONLY")
+load("@rules_cc//cc:defs.bzl", "cc_library")
 
 # Upstream's C sources are compiled as they are, so their warnings are theirs.
 UPSTREAM_COPTS = [

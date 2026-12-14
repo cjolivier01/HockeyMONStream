@@ -1,5 +1,6 @@
 load("//bazel:gpu_library.bzl", "gpu_library")
 load("//bazel:backend.bzl", "AMD_ONLY")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
