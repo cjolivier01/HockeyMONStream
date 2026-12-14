@@ -338,8 +338,12 @@ class HuginProject {
   // is an InvalidArgument error that names the variable, so that a comparison
   // run with a mistyped value fails instead of passing without having
   // compared anything. Configure and Reframe refuse such a value of any of
-  // the three before a native render, as they refuse an unknown
-  // HM_STITCH_ARTIFACT_FORMAT.
+  // the three, and an unknown HM_STITCH_ARTIFACT_FORMAT, where they begin:
+  // before anything is solved and before the operator's dialogs, for every
+  // NONA solve and reframe of a process whose renderer is the in-process one.
+  // An Auto Crop solve is refused too, although nona and enblend render it. A
+  // process started with HM_STITCH_RENDERER=hugin and a solve with an OpenCV
+  // mapping backend never read the four.
   static absl::StatusOr<bool> DiagnosticSwitch(const char* name, bool unset);
 
   // Asks Configure and Reframe, called on this thread while the object lives,

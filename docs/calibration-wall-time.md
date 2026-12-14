@@ -2991,9 +2991,12 @@ Four environment variables, all diagnostic, none a `configs/baseline.yaml` key:
 | `HM_STITCH_VERIFY_HANDOFF=1` | the load that takes the images also decodes the published files and fails unless the masks are equal; `load-masks` took 0.54 and 0.43 s with it, 0.36 to 0.38 s on a quiet host |
 
 The format is `compact` or `classic`, and the other three are `0` or `1`; unset
-or empty is the default. Any other value fails a calibration or a reframe
-before it renders in process. The three switches used to read every value but
-their one as unset, so that a comparison run started with `=true` passed
+or empty is the default. Any other value fails a NONA solve or a reframe where
+it begins, before anything is solved and before the operator's dialogs, in a
+process whose renderer is the in-process one, an Auto Crop solve included.
+Until the pull request's first review round the refusal came at the render,
+after the solve and the dialogs. The three switches used to read every value
+but their one as unset, so that a comparison run started with `=true` passed
 without comparing.
 
 ### After review

@@ -75,8 +75,8 @@ It does that for a missing seam, a forced rebuild, or a seam older than a mappin
 out; on a compact generation it must not be forced. `panorama.tif` keeps its uncompressed 16-bit form.
 `HM_STITCH_ARTIFACT_FORMAT=classic` in the environment makes a process write the files as before, uncompressed, with each
 camera's RGBA remap and an 8-bit seam. It is a diagnostic switch for comparing the two forms; any other value than
-`compact` or `classic` fails the calibration before it renders. `nona` and `enblend` output is not rewritten, and a
-generation already on disk keeps its files.
+`compact` or `classic` is refused where a solve or a reframe begins, with the three switches described below.
+`nona` and `enblend` output is not rewritten, and a generation already on disk keeps its files.
 
 The eight files are written at once, on threads of their own, except the seam: `seam_file.png` is written when the six
 mapping files are complete and synced. HockeyMON's Python blender takes a `mapping_000N.tif` newer than the seam for a
@@ -294,10 +294,15 @@ positions. The stitcher's `load-masks` record then reads `rendered images and fi
 `HM_STITCH_VALIDATE_STAGED_FILES=1`, so a log shows whether a run compared.
 
 These three switches are `0` or `1`, and unset or empty is the default: `HM_STITCH_VALIDATE_STAGED_FILES` and
-`HM_STITCH_VERIFY_HANDOFF` off, `HM_STITCH_HANDOFF` on. Any other value fails a calibration or a reframe before it
-renders in process, as an unknown `HM_STITCH_ARTIFACT_FORMAT` does: read as unset, a mistyped comparison run would
-pass without having compared anything. A process that renders with `nona` and `enblend`, and a load from the files,
-never read them.
+`HM_STITCH_VERIFY_HANDOFF` off, `HM_STITCH_HANDOFF` on. Any other value of one of them, or of
+`HM_STITCH_ARTIFACT_FORMAT`, is refused with `INVALID_ARGUMENT` naming the variable: read as unset, a mistyped
+comparison run would pass without having compared anything. `HuginProject::Configure` and `Reframe` refuse it where
+they begin, before the images are waited for, before `pto_gen` or `pano_modify` is asked and before the operator's
+leveling and crop dialogs. Every NONA solve and every reframe is refused in a process whose renderer is the in-process
+one, that is one not started with `HM_STITCH_RENDERER=hugin`. An Auto Crop solve is refused too, although `nona` and
+`enblend` render it: what a project renders with is not settled where a solve begins. A process started with
+`HM_STITCH_RENDERER=hugin` and a solve with an OpenCV mapping backend never read the four, and neither does a load
+from the files; a load that is handed the images refuses an unknown `HM_STITCH_VERIFY_HANDOFF` itself.
 
 A render that fails without declining takes the same path, after `Native stitch render failed (code: message); rendering
 with nona and enblend`. The code is the status code's name in lower case, because this render ended nothing and the

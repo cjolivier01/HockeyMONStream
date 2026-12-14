@@ -4241,8 +4241,8 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
   ::unsetenv("HM_STITCH_HANDOFF");
   if (kept || !loaded.ok || loaded.handed_over || !loaded.masks || !loaded.verified.ok())
     return fail("HM_STITCH_HANDOFF=0 must make the stitcher's load read the files", loaded);
-  // 1 is the default spelled out. Configure and Reframe refuse any other value before they
-  // render; an offer made under one keeps nothing, so that the load reads the files.
+  // 1 is the default spelled out. Configure and Reframe refuse any other value where they
+  // begin; an offer made under one keeps nothing, so that the load reads the files.
   ::setenv("HM_STITCH_HANDOFF", "1", 1);
   offer();
   const bool kept_at_one = offered();
