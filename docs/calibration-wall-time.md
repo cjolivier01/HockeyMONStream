@@ -5,7 +5,7 @@ first stitched frame. The goal this document serves is that interval as close
 to 5 s as possible: a full stitching calibration, everything up to the point
 where a stitched run can be played, without the time the operator spends
 answering dialogs. What a dialog computes before it can be answered counts.
-The last section holds the budget.
+[Target](#target) holds the budget.
 
 Timelines 2 and 3 were measured on 2026-12-12 with the timing records
 described below built on master `44b3d76c1`, whose calibration code is that
@@ -1772,6 +1772,16 @@ start then infers the two frames, saves the roles and correlates the audio it
 already holds.
 [camera-source-starts.md](camera-source-starts.md#a-start-that-infers-and-synchronizes)
 has the rules: what is reported and saved is what doing them in turn gave.
+
+This section is the change against the tree it was made on, and its runs were
+taken while other jobs loaded the host. With the change on `08bb1f21a`, as
+`066d9a5f9`, and the two run in turns on a quiet host (the command, the host
+and the evening of the runs under [Target](#target)), a complete calibration
+took 13.5 and 14.1 s with the game on NFS and 8.7 s twice with it on local
+disk, where `08bb1f21a` took 15.0 and 15.3 s and 9.8 and 9.7 s. The process
+reached its captured frames in 2.9 and 2.8 s on NFS and in 2.8 s on local
+disk, against 4.1 s and 3.9 and 3.8 s, and `startup/stitching` took 1.74 to
+1.78 s against 2.79 to 3.14 s.
 
 "Before" is `calib-integration` at `2d442b404`, the changes above merged.
 "After" adds this one. The figures are from 2026-12-13 on `mini`: first starts
