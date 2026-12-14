@@ -2085,7 +2085,11 @@ to 3.20 s with four or six threads and 5.51 and 5.61 s before. Two
 sixteen-thread decoders at once hold more than one after the other did: the
 process peaked at 6.4 to 6.5 GB without starts and 8.1 to 8.2 GB with 5 s on
 both cameras, where the build before peaked at 5.0 to 5.3 GB and 5.5 to
-5.6 GB. That is this host imitating the older OpenCV. On a host that has it,
-`ripper` with Ubuntu 24.04.5 and OpenCV 4.6.0, the ROCm build compiles and the
-tests of the frames and of the audio pass; the ROCm application infers no
+5.6 GB. A complete calibration peaks at 6.0 to 6.2 GB later on, before and
+after alike, so it is the start with camera starts that raises what a
+calibration needs of such a build, by about 2 GB here. With the count set a
+first start stays under that: 3.7 to 3.9 GB without starts and 4.1 to 4.8 GB
+with them. That is this host imitating the older OpenCV. On a host that has
+it, `ripper` with Ubuntu 24.04.5 and OpenCV 4.6.0, the ROCm build compiles and
+the tests of the frames and of the audio pass; the ROCm application infers no
 roles, so nothing was timed there.
