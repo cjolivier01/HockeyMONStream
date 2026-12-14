@@ -1,3 +1,4 @@
+#include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "OutputRinkMap.h"
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
@@ -10509,6 +10510,10 @@ gboolean PipelineApplication::complete_runtime_seek_recreation(RuntimeSeekRecrea
 //------------------------------------------------------------------------------
 #ifndef HSTREAM_PIPELINE_APPLICATION_LIBRARY
 int main(int argc, char* argv[]) {
+  if (argc == 2 && std::string(argv[1]) == "--benchmark-backend") {
+    std::cout << "nvidia\n";
+    return 0;
+  }
   if (argc == 2 && std::string(argv[1]) == "--program-batch-capabilities") {
     std::cout << "program-headless-v1" << std::endl;
     return 0;
@@ -10587,6 +10592,11 @@ int main(int argc, char* argv[]) {
     hm::diagnostics::Finish(code);
     return code;
   };
+  if (argc >= 2 && std::string(argv[1]) == "--benchmark-decode") {
+    const int code = hm::benchmark::Decode(argc, argv);
+    hm::diagnostics::Finish(code);
+    return code;
+  }
   // Must precede GStreamer sinks or any other Xlib user in this process.
   if (argc == 2 && std::string(argv[1]) == "--tensorrt-runtime-info") {
     // Resolve through DeepStream's dependency handle, not the system's

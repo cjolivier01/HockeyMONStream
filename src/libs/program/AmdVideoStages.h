@@ -19,11 +19,25 @@ class AmdPanoramaFrame {
   std::unique_ptr<Impl> impl_;
 };
 
+struct AmdStitcherConfig {
+  std::filesystem::path game_directory;
+  int device;
+  pano::BlendSettings blend;
+  bool minimize_blend, compact_workspace;
+  std::array<media::FrameFlip, 2> flips;
+  ProgramCalibrationRequest calibration;
+};
+
 class AmdStitcher {
  public:
   static absl::StatusOr<std::unique_ptr<AmdStitcher>> Create(
       const AmdProgramProcessorConfig& config,
       size_t maximum_frames);
+  // A stitch-only run consumes the saved maps and never uses the Program rink mask.
+  static absl::StatusOr<std::unique_ptr<AmdStitcher>> Create(
+      const AmdStitcherConfig& config,
+      size_t maximum_frames,
+      bool load_rink_mask);
   ~AmdStitcher();
   absl::StatusOr<std::shared_ptr<const AmdPanoramaFrame>> Process(
       GstSample* left,
