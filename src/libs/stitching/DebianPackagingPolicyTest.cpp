@@ -38,7 +38,8 @@ int main(int argc, char** argv) {
   const std::string windows_powershell = read(argv[11]);
   bool ok = true;
   ok &= expect(
-      contains(packager, " perl,") && contains(packager, "${HSTREAM_CLI}.runfiles/exiftool") &&
+      contains(packager, " perl,") &&
+          contains(packager, "${HSTREAM_CLI}.runfiles/$(bazel_repository_directory \"${HSTREAM_CLI}\" exiftool)") &&
           contains(packager, "/share/exiftool/") && contains(packager, "${exiftool_runtime}/lib") &&
           contains(packager, "${exiftool_runtime}/LICENSE"),
       "desktop and Jetson packages must include pinned ExifTool modules, license, and the Perl dependency");

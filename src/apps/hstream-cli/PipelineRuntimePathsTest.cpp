@@ -36,7 +36,7 @@ int main() {
   fs::create_directories(workspace / "src");
   fs::create_directory_symlink(workspace / "src", execroot / "src");
   std::ofstream(executable) << "synthetic executable\n";
-  std::ofstream(workspace / "WORKSPACE.bazel") << "workspace(name = \"synthetic\")\n";
+  std::ofstream(workspace / "MODULE.bazel") << "module(name = \"synthetic\")\n";
 
   const hm::pipeline_internal::RuntimePaths selected =
       hm::pipeline_internal::select_runtime_paths(executable, workspace);

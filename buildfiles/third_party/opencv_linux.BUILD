@@ -1,6 +1,8 @@
 # Bazel is only available for amd64 and arm64.
 # load("//:buildfiles/third_party/opencv.bzl", "get_opencv_version")
 
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
 config_setting(
     name = "aarch64-linux-gnu",
     constraint_values = ["@platforms//cpu:aarch64"],
@@ -19,19 +21,19 @@ cc_library(
     hdrs = glob([
         OPENCV_VERSION + "/opencv2/*.h*",
         OPENCV_VERSION + "/opencv2/**/*.h*",
-    ]) + select({
+    ], allow_empty = True) + select({
         ":aarch64-linux-gnu": [
             # "aarch64-linux-gnu/opencv5/opencv2/cvconfig.h"
         ] + glob([
             # OPENCV_VERSION + "/opencv2/*.h*",
             # OPENCV_VERSION + "/opencv2/**/*.h*",
-        ]),
+        ], allow_empty = True),
         ":x86_64-linux-gnu": [
             # "x86_64-linux-gnu/opencv5/opencv2/cvconfig.h",
         ] + glob([
             # OPENCV_VERSION + "/opencv2/*.h*",
             # OPENCV_VERSION + "/opencv2/**/*.h*",
-        ]),
+        ], allow_empty = True),
         "//conditions:default": [],
     }),
     includes = [

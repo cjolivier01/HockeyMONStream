@@ -1152,7 +1152,7 @@ def main(argv=None):
                 "source_formats": formats, "original_state": original, "gpu_name": args.gpu_name,
                 "overlap_percent": args.overlap,
                 "git_head": query(["git", "-C", str(REPO), "rev-parse", "HEAD"]),
-                "git_diff": query(["git", "-C", str(REPO), "diff", "--", "WORKSPACE.bazel"]),
+                "git_diff": query(["git", "-C", str(REPO), "diff", "--", "MODULE.bazel"]),
                 "gpu_type": args.gpu_type,
                 "nvidia": query(["nvidia-smi", "-q"]) if args.gpu_type == "nvidia" else None,
                 "power_mode": query(["nvpmodel", "-q"]) if args.gpu_type == "nvidia" else None,

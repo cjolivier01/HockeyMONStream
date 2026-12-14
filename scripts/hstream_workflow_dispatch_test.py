@@ -115,7 +115,7 @@ class DispatchTest(unittest.TestCase):
             os.environ,
             {
                 "PYTHONPATH": str(self.client),
-                "PYTHONHOME": sys.prefix,
+                "PYTHONHOME": sys.base_prefix,
                 "PYTHONSAFEPATH": "1",
             },
         ):

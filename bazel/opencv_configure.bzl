@@ -119,6 +119,10 @@ cc_import(
         deps.append(":" + rule_name)
 
     return """\
+load("@rules_cc//cc:defs.bzl", "cc_import", "cc_library")
+
+package(features = ["system_include_paths"])
+
 {imports}
 cc_library(
     name = "opencv",

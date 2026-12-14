@@ -12,7 +12,7 @@ int main(int argc, char** argv) {
   const char* source_dir = std::getenv("TEST_SRCDIR");
   const char* workspace = std::getenv("TEST_WORKSPACE");
   const std::string root = (source_dir ? std::string(source_dir) : std::string(argv[0]) + ".runfiles") + "/" +
-      (workspace ? workspace : "kstream") + "/src/libs/common/";
+      (workspace ? workspace : "_main") + "/src/libs/common/";
   void* libraries[2]{};
   Add add[2]{};
   Read read[2]{};

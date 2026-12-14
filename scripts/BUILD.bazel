@@ -1,5 +1,7 @@
-load("//bazel:deepstream_mux.bzl", "sdk_mux_arguments")
+load("//bazel:deepstream_mux.bzl", "SDK_RUNFILES", "sdk_mux_arguments")
 load("//bazel:backend.bzl", "NVIDIA_ONLY", "AMD_ONLY")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # genrule(
 #     name = "link_create_control_points_py",
@@ -467,8 +469,8 @@ py_test(
     srcs = ["sync_deepstream_sources.py"],
     args = [
         "--verify",
-        "../deepstream",
-    ] + sdk_mux_arguments("../deepstream"),
+        SDK_RUNFILES,
+    ] + sdk_mux_arguments(SDK_RUNFILES),
     data = [
         "//third_party/deepstream:pin",
         "@deepstream//:hstream_mux_sources",
