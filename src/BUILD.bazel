@@ -1,3 +1,5 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
 INCLUDE_PREFIX = "src/libs"
 
 # All the jetson stuff to build always

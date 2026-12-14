@@ -445,7 +445,7 @@ six tests. Bazel ran in `--batch` mode because the restricted environment could
 not start its server socket. Local validation supplied matching extracted
 libsoup3 headers and a local checkout of the exact pinned jetson-utils revision
 with the committed compatibility patch applied; production builds obtain that
-same revision and patch through WORKSPACE.
+same revision and patch through `MODULE.bazel`.
 
 ARM64 and Jetson build attempts could not fetch `rules_cuda` because outbound
 DNS was unavailable. The validation host is x86; these attempts do not establish

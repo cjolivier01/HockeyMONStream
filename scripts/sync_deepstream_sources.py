@@ -95,12 +95,16 @@ SWITCHING_ATTRIBUTES = ("features",)
 # The rules whose attributes the check reads. A rule the build comes to use
 # beside them is added here.
 RULES = ("cc_library", "cc_binary", "cc_test")
+# Where a build file loads them from. Bazel 9 has no C++ rules built in. This
+# one load is not a macro of this repository's: it may name the rules above,
+# each as itself, and nothing else.
+RULES_FILE = "@rules_cc//cc:defs.bzl"
 OPTION_LISTS = ("_COPTS",)
 # Attributes that set definitions. As strings they could only be keys of a
 # dictionary unpacked into a rule, where no keyword shows.
 DEFINING_ATTRIBUTES = ("defines", "local_defines")
 # NVIDIA's recipe for the mux and the demux, from the repository's root, and
-# the name it has for this repository (WORKSPACE.bazel: a local_repository of ".").
+# the name it has for this repository (MODULE.bazel: a local_repository of ".").
 SDK_BUILD = "buildfiles/third_party/deepstream.BUILD"
 THIS_REPOSITORY = "@gst_plugin_dev"
 # A string that names a patch, whatever it is called.
@@ -222,12 +226,20 @@ def is_rule(function):
     return isinstance(function, ast.Name) and function.id in RULES
 
 
+def loads_rules(node):
+    """Whether a load statement takes the rules the check reads from where Bazel keeps them, each under its own name."""
+    names = [argument.value if isinstance(argument, ast.Constant) else None for argument in node.args]
+    return not node.keywords and len(names) > 1 and names[0] == RULES_FILE and all(name in RULES for name in names[1:])
+
+
 def loaded_files(directory, tree, problems):
     """The .bzl files of this repository that BUILD.bazel loads, with their labels."""
     root = directory.parent.parent
     found = []
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load"):
+            continue
+        if loads_rules(node):
             continue
         label = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
         file = root / label[2:].replace(":", "/") if isinstance(label, str) and label.startswith("//") else None
@@ -244,7 +256,8 @@ def build_changes(directory):
     BUILD.bazel is read as syntax, not as text, so quoting and layout do not
     matter. So is each .bzl file of this repository it loads, and so is the
     installed SDK's build file, which is the NVIDIA build's side and may load
-    only what BUILD.bazel loads, under this repository's name. Definitions
+    only what BUILD.bazel loads, under this repository's name. Either may also
+    load the C++ rules themselves from rules_cc. Definitions
     live in lists whose names end in _DEFINITIONS or _RENAMES, each assigned
     once, at the top of a file, as a plain list, and used in one of two ways:
     as a target's `defines`, or in `["-D" + name for name in LIST]`. Compiler
@@ -297,7 +310,7 @@ def build_changes(directory):
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load":
                     label = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else None
-                    if label not in shared:
+                    if label not in shared and not loads_rules(node):
                         problems.append(f"{SDK_BUILD} line {node.lineno}: a loaded macro can apply what the check cannot see")
     lists = {}
     for where, tree in trees:
@@ -417,7 +430,7 @@ def build_changes(directory):
                     continue
                 # A patch is named by its label here, or by its path in the
                 # pin's own directory. The SDK's build file names this
-                # repository as WORKSPACE.bazel does, and no other.
+                # repository as MODULE.bazel does, and no other.
                 repository, slashes, rest = node.value.partition("//")
                 if not PATCH_LABEL.fullmatch(node.value):
                     problems.append(f"{where} line {node.lineno}: a patch named inside a longer string")

@@ -1,6 +1,7 @@
 load("@gst_plugin_dev//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
 load("//bazel:backend.bzl", "AMD_ONLY", "NVIDIA_ONLY")
 load("//buildfiles:gst_plugin.bzl", portable_gst_plugin = "gst_cc_plugin")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 config_setting(
     name = "x86_64-linux-gnu",

@@ -11,6 +11,9 @@ cc_library(
 cc_import(name = "migraphx_c", shared_library = "migraphx/lib/libmigraphx_c.so")
 """
 
+# The generated build file's rules: Bazel 9 has none built in.
+_RULES_LOAD = 'load("@rules_cc//cc:defs.bzl", "cc_import", "cc_library")\n'
+
 # Reported when the SDK has HIP but not MIGraphX. The rule carries its own
 # message rather than failing the fetch: an SDK without MIGraphX still builds
 # the shared kernels, and `make amd-kernels` must keep working there.
@@ -133,7 +136,7 @@ def _impl(ctx):
             ctx.symlink(root + "/" + directory, directory)
     migraphx = _migraphx_build(ctx, root)
     common = """
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = ["//visibility:public"], features = ["system_include_paths"])
 exports_files(["hipcc-wrapper"])
 filegroup(name = "hipcc", srcs = ["hipcc-wrapper"])
 alias(name = "rocm_sdk_core", actual = ":runtime")
@@ -148,7 +151,7 @@ cc_library(
 )
 cc_import(name = "amdhip64", shared_library = "lib/libamdhip64.so")
 """ % (_sdk_linkopts(root + "/lib"),)
-    ctx.file("BUILD.bazel", migraphx.prologue + common + migraphx.targets)
+    ctx.file("BUILD.bazel", _RULES_LOAD + migraphx.prologue + common + migraphx.targets)
 
 rocm_repository = repository_rule(
     implementation = _impl,

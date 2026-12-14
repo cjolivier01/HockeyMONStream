@@ -36,7 +36,7 @@ So every setting has to be judged at the same zoom as today. A wider frame buys 
 
 ## How the camera works
 
-The engine is HockeyMON's `hockeymon/csrc/play_tracker/`, pinned by `WORKSPACE.bazel`. hstream configures and steps it. Both GPU backends share it.
+The engine is HockeyMON's `hockeymon/csrc/play_tracker/`, pinned by `MODULE.bazel`. hstream configures and steps it. Both GPU backends share it.
 
 1. Each frame, the tracked players the camera is given are clustered (k-means with 2 and with 3 clusters). The union of the largest clusters is the raw target (`PlayTracker.cpp`).
 2. The breakaway detector (`PlayDetector.cpp`) can move the target toward the leading skater and push the first box's speed.
@@ -400,15 +400,15 @@ Steps:
 # 1. Extract, 2 to 3 minutes per game.
 python3 extract.py ~/Videos/caha-jr-gulls/caha-jr-gulls_telemetry-1.db games/caha-jr-gulls
 
-# 2. Build against the HockeyMON a checkout has fetched. The symlink is bazel-<checkout directory name>.
-HM=$(readlink -f ~/src/hstream/bazel-hstream/external/hm)
+# 2. Build against the HockeyMON a checkout has fetched, in that checkout's Bazel output base.
+HM=$(readlink -f "$(cd ~/src/hstream && bazelisk info output_base)"/external/+git_repository+hm)
 PT=$HM/hockeymon/csrc/play_tracker; KM=$HM/hockeymon/csrc/kmeans
 g++ -O2 -std=c++17 -DNDEBUG -fopenmp -w -I"$HM" -I"$KM" camreplay.cpp \
   "$PT"/{BoxUtils,LivingBox,LivingBoxImpl,ResizingBox,TranslatingBox,PlayTracker,PlayDetector,PlayerSTrack}.cpp \
   "$KM"/{kmeans,omp_kmeans,seq_kmeans,wtime}.cpp -o camreplay
 
 # PR 569 units: the branch checkout's HockeyMON, MotionScale.cpp and -DHM_MOTION_SCALE.
-HM=$(readlink -f ~/src/hstream-camera-scaling/bazel-hstream-camera-scaling/external/hm)
+HM=$(readlink -f "$(cd ~/src/hstream-camera-scaling && bazelisk info output_base)"/external/+git_repository+hm)
 PT=$HM/hockeymon/csrc/play_tracker; KM=$HM/hockeymon/csrc/kmeans
 g++ -O2 -std=c++17 -DNDEBUG -fopenmp -w -DHM_MOTION_SCALE -I"$HM" -I"$KM" camreplay.cpp \
   "$PT"/{BoxUtils,LivingBox,LivingBoxImpl,ResizingBox,TranslatingBox,PlayTracker,PlayDetector,PlayerSTrack,MotionScale}.cpp \

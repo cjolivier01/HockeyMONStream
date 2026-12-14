@@ -9,6 +9,52 @@ build --copt=-fmax-errors=4
 build --linkopt=-Wl,-rpath,/opt/nvidia/deepstream/deepstream/lib
 build --linkopt=-Wl,-rpath,/opt/nvidia/deepstream/deepstream/lib/gst-plugins
 
+# A shared library gets the SONAME its build file gives it, or none, as before
+# Bazel 9. rules_cc's toolchain now adds a name of its own after the target's
+# link options: the file's name for a cc_binary, the name of its _solib link
+# for a cc_library. The @glib stub takes the installed library's SONAME so that
+# the installed one is loaded at run time; under the toolchain's name a program
+# loads the stub instead.
+build --features=-set_soname
+build --host_features=-set_soname
+
+# Bazel 9 gives actions and tests a fixed PATH and no LD_LIBRARY_PATH. They get
+# the caller's, as before: tests find the programs they start on the same PATH.
+build --noincompatible_strict_action_env
+
+# Tests get the caller's HOME. Bazel 6 left HOME unset: GLib and Python then
+# took the caller's home from the password database, and with it the GStreamer
+# plugin registry among other caches; Qt took "/". Bazel 9 exports an empty
+# directory per test instead, and every test that starts GStreamer then scans
+# all the plugins again: in a full run on monster 85 tests took 10 seconds or
+# more longer each, 38 in the median.
+test --test_env=HOME
+
+# A target's tags are its own, as before. Bazel 9 hands them to the target's
+# actions too, so a test tagged "local" would also be compiled and linked
+# outside the sandbox. There a repository made of /usr is /usr itself: its
+# include directory is /usr/include, and as -isystem that puts the C headers
+# ahead of libstdc++'s, which then cannot find <stdlib.h>.
+build --noincompatible_allow_tags_propagation
+
+# A header is compiled where a source includes it, as before. abseil's build
+# files ask for parse_headers, which Bazel 6's toolchain did not have: with it
+# each header of the abseil targets a build uses is also compiled on its own.
+build --features=-parse_headers
+build --host_features=-parse_headers
+
+# Python sources run as they are, as they did when Bazel had the Python rules
+# built in. rules_python otherwise declares compile actions for them. Only
+# the forced value stops it declaring them.
+build --@rules_python//python/config_settings:precompile=force_disabled
+# A Python package is a directory with an __init__.py of its own. rules_python
+# warns for every target that it would otherwise create the missing ones. Keep
+# this: Bazel writes a created one into a reused test sandbox through whatever
+# symlink the previous test left at that path, and a source __init__.py in the
+# checkout ends up empty (seen in HockeyMON, and with two py_tests in an empty
+# workspace on Bazel 9.3.3).
+build --incompatible_default_to_explicit_init_py
+
 # build --copt=-fdiagnostics-path-format=absolute
 # Add full path to all C++ compilations
 # build --copt=-H  # or --copt=-full-path depending on your compiler

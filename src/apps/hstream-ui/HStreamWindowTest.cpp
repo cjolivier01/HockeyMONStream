@@ -2032,7 +2032,7 @@ std::optional<fs::path> find_test_baseline_yaml() {
   if (const char* test_srcdir = std::getenv("TEST_SRCDIR"); test_srcdir && *test_srcdir) {
     const char* test_workspace = std::getenv("TEST_WORKSPACE");
     if (auto found = check(
-            fs::path(test_srcdir) / (test_workspace && *test_workspace ? test_workspace : "kstream") / "configs" /
+            fs::path(test_srcdir) / (test_workspace && *test_workspace ? test_workspace : "_main") / "configs" /
             "baseline.yaml")) {
       return found;
     }
@@ -2390,8 +2390,8 @@ bool test_matching_development_runtime_selection() {
     std::ofstream(path) << "synthetic runtime artifact\n";
   }
   {
-    std::ofstream workspace_marker(workspace_root / "WORKSPACE.bazel");
-    workspace_marker << "workspace(name = \"synthetic\")\n";
+    std::ofstream workspace_marker(workspace_root / "MODULE.bazel");
+    workspace_marker << "module(name = \"synthetic\")\n";
   }
 
   const QString selected_runner =
@@ -2454,7 +2454,7 @@ bool test_matching_development_runtime_selection() {
           "A neighbouring Bazel configuration must not change which CLI a UI selects"))
     return false;
 
-  const fs::path runfiles = application.string() + ".runfiles/kstream";
+  const fs::path runfiles = application.string() + ".runfiles/_main";
   const fs::path runfiles_application = runfiles / "src/apps/hstream-ui/hstream-ui";
   const fs::path unrelated_workspace = fs::path(temporary_root.path().toStdString()) / "unrelated-workspace";
   fs::create_directories(runfiles_application.parent_path(), error);
@@ -2462,7 +2462,7 @@ bool test_matching_development_runtime_selection() {
   fs::create_directories(unrelated_workspace / "configs", error);
   if (error)
     return expect(false, "Could not create the retained runfiles layout: " + error.message());
-  std::ofstream(unrelated_workspace / "WORKSPACE.bazel") << "workspace(name = \"unrelated\")\n";
+  std::ofstream(unrelated_workspace / "MODULE.bazel") << "module(name = \"unrelated\")\n";
   std::ofstream(unrelated_workspace / "configs/baseline.yaml") << "{}\n";
   for (const char* name : {"baseline.yaml", "ds_hockey_app_config.yaml"}) {
     std::ofstream(workspace_root / "configs" / name) << "{}\n";
@@ -2473,10 +2473,10 @@ bool test_matching_development_runtime_selection() {
   fs::create_symlink(application, runfiles_application, error);
   if (error)
     return expect(false, "Could not bind the runfiles executable: " + error.message());
-  fs::create_symlink(workspace_root / "WORKSPACE.bazel", execution_root / "WORKSPACE.bazel", error);
+  fs::create_symlink(workspace_root / "MODULE.bazel", execution_root / "MODULE.bazel", error);
   if (error)
     return expect(false, "Could not create the transient workspace link: " + error.message());
-  fs::remove(execution_root / "WORKSPACE.bazel", error);
+  fs::remove(execution_root / "MODULE.bazel", error);
   fs::remove(execution_root / "src", error);
   if (error)
     return expect(false, "Could not remove transient execroot source links: " + error.message());
@@ -2485,7 +2485,7 @@ bool test_matching_development_runtime_selection() {
   };
   if (!expect(
           runtime_root() == QString::fromStdString(workspace_root.string()),
-          "This UI's own runfiles must recover its source checkout after Bazel removes src and WORKSPACE links"))
+          "This UI's own runfiles must recover its source checkout after Bazel removes src and MODULE.bazel links"))
     return false;
   fs::remove(runfiles / "configs/baseline.yaml", error);
   fs::create_symlink(unrelated_workspace / "configs/baseline.yaml", runfiles / "configs/baseline.yaml", error);

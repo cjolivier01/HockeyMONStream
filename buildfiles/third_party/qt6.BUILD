@@ -1,3 +1,9 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+# The headers of an installed library are system headers: -isystem, as before
+# Bazel 9 made a target's `includes` plain -I.
+package(features = ["system_include_paths"])
+
 config_setting(
     name = "aarch64-linux-gnu",
     constraint_values = ["@platforms//cpu:aarch64"],
@@ -34,9 +40,9 @@ qt_lib_dirs = select({
 #
 # allow_empty is needed because one of the two roots is always empty on any
 # single architecture, and --incompatible_disallow_empty_glob checks per
-# pattern. That flag is off on the pinned Bazel 6.5, so this changes nothing
-# today, but it does mean a missing Qt install surfaces as a compile error
-# rather than a load-time one; "includes" below names the same two paths.
+# pattern, as Bazel 9 does. It also means a missing Qt install surfaces as a
+# compile error rather than a load-time one; "includes" below names the same
+# two paths.
 qt_hdr_roots = [
     "include/x86_64-linux-gnu/qt6",
     "include/aarch64-linux-gnu/qt6",

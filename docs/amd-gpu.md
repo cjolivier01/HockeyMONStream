@@ -1195,10 +1195,11 @@ What it covers and what it does not:
   their compilation directory, as its C++ objects do, since the sandbox is
   gone when the compilation ends. Two genrules of jetson-utils run outside
   the sandbox; they compile that repository's own kernels.
-- Bazel 6.5 does not carry an aspect into the toolchains a target resolves. A
-  toolchain's own files are read when it is built, as part of `//...`. It
-  shows an aspect nothing of what a `cc_toolchain_suite` names either, so one
-  in this repository is refused; there is none.
+- Bazel does not carry this aspect into the toolchains a target resolves. A
+  toolchain's own files are read when it is built, as part of `//...`. A
+  `cc_toolchain_suite` no longer names toolchains at all: Bazel 9 makes one a
+  `filegroup` with nothing in it, so the aspect's refusal of that rule kind
+  has nothing to match; there is none in this repository.
 - A target tagged `manual` is read when it is built.
 - A file is tagged when its head gives the tag as its SPDX licence
   identifier. A file that quotes that whole line in its first 4,000 bytes
@@ -1209,8 +1210,12 @@ What it covers and what it does not:
 
 CUDA discovery honors
 `CUDA_PATH` first, then `CUDA_HOME`, before the existing PATH-based discovery.
-The CUDA compiler dependency scan includes direct `lib64` entries and stubs,
-without following unrelated subdirectories in Debian's system library tree.
+A ROCm build has no target that depends on the toolkit's repository, and it
+analyses with no toolkit installed. Debian's `nvidia-cuda-toolkit` package is
+not a usable toolkit for an NVIDIA build: rules_cuda globs the whole toolkit
+directory, that package maps `lib64` to the system library tree, and a
+directory symlink cycle there, which HDF5 installs, fails the glob. NVIDIA
+builds need CUDA 13 under `/usr/local` in any case.
 
 ## Hardware evidence
 
