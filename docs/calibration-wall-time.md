@@ -1752,12 +1752,14 @@ asks `pto_gen` again with them (0.22 s on NFS, 0.02 s on local disk). "Match
 features" is the longest of the four `feature-match` records, which run side
 by side. "Maps, seam, panorama" is `render-native`, and "Validate, hash,
 publish" is `canvas-validate`, `publish-prepare` and `publish-commit`
-together. "Load the stitcher" is the load's records together,
-`load-source-check` to `load-gpu`. That load takes the renderer's images:
-`load-snapshot` and `load-masks` say `rendered images`. The start is a new
-game's: it infers the camera roles and synchronizes. In the later Clean and
-Play under timeline 2's table, whose roles and offsets were kept and whose
-stills were retained, the process reached its frames in 2.0 s.
+together. On local disk the render is under its budget. On NFS, where its
+741 MB go over the wire, it is 0.15 and 0.22 s over. "Load the stitcher" is
+the load's records together, `load-source-check` to `load-gpu`. That load
+takes the renderer's images: `load-snapshot` and `load-masks` say
+`rendered images`. The start is a new game's: it infers the camera roles and
+synchronizes. In the later Clean and Play under timeline 2's table, whose
+roles and offsets were kept and whose stills were retained, the process
+reached its frames in 2.0 s.
 
 Those four runs keep their graph after the solve: `calibration/restart` says
 `kept`, as it does with unrestricted playback where the solve's frames and
@@ -1771,8 +1773,9 @@ The two Program rows are one Program run of a new game on NFS that evening,
 14.0 s of machine time up to "Playback restarted". The mask pass is its 1.3 s
 from the teardown of the alignment graph to the mask frame (`teardown` 0.18 s,
 `stitching` 0.28 s, `pipeline` 0.14 s, `video` 0.63 s, `first-batch` 0.11 s)
-and the 3.5 s from that frame to the published mask. The rebuild is the
-tool's "tear down and rebuild for playback" after the mask.
+and the 3.5 s from that frame to the published mask
+([The mask pass](#the-mask-pass)). The rebuild is the tool's "tear down and
+rebuild for playback" after the mask.
 
 The trees below this one ran in turns with it. `08bb1f21a`, which is master
 with the changes described above, took 15.0 and 15.3 s on NFS, 9.8 and 9.7 s
