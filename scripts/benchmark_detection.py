@@ -25,6 +25,7 @@ from rich.progress import BarColumn, Progress, TextColumn
 from rich.table import Table
 from rich.text import Text
 
+import benchmark_pipeline as pipeline
 import benchmark_stitching as bench
 
 REPO = bench.REPO
@@ -159,6 +160,17 @@ def prepared_int8(cache, source, runtime, game_id):
     return max(found)[2] if found else None
 
 
+def stages(backend, case=None, preparing=False):
+    """The GPU stages of a case, of the INT8 sampling pass, or of the suite as a whole."""
+    result = [pipeline.stage("DEC", backend, count=2), pipeline.stage("STITCH", backend)]
+    if preparing:
+        return result  # The sampling pass stitches the recording with the detector out of the graph.
+    if case is not None and case.model is None:
+        return result + [pipeline.stage("DETECT", backend, role="off")]
+    detail = f"{case.model.id} · {case.precision.upper()}" if case else ""
+    return result + [pipeline.stage("DETECT", backend, detail, role="measured")]
+
+
 class Console(bench.Console):
     """Detection rows on the stitching benchmark's terminal policy and live panel."""
 
@@ -168,6 +180,7 @@ class Console(bench.Console):
         super().__init__(stream)
         self.preparation = self.recording_fraction = self.recording_eta = None
         self.repetitions = self.warmup = 0
+        self.backend = "nvidia"
         # A terminal Rich cannot redraw (TERM=unknown) gets the plain lines, and one that
         # cannot show a character gets "?" for it rather than an error that ends the suite.
         if self.console.is_dumb_terminal:
@@ -197,12 +210,16 @@ class Console(bench.Console):
         for case in cases:
             if case.name in args.unavailable:
                 self.skip(case)
-        self.repetitions, self.warmup = args.repetitions, args.warmup
+        self.repetitions, self.warmup, self.backend = args.repetitions, args.warmup, args.gpu_type
         self.suite_started = time.monotonic()
         self.write(f"\nDetection benchmark · {args.game_id} · {platform.node()}", "1;36")
         self.write(f"GPU: {args.gpu_name} ({args.gpu_type}). Models: {', '.join(m.id for m in args.model_list)}.")
         self.write(f"{args.repetitions} repetitions · {args.seconds} video seconds per case · "
                    f"{args.warmup:g}s warmup")
+        encoding = getattr(self.stream, "encoding", None) or "utf-8"
+        self.drawn(lambda: self.console.print(Text("Pipeline: ") + pipeline.line(stages(self.backend),
+                                                                                 encoding=encoding), soft_wrap=True))
+        self.write(f"          {pipeline.LEGEND}.")
         for name, reason in args.unavailable.items():
             self.write(f"Not run: {self.rows[name]['case'].title}: {reason}", "33")
         # As in the stitching benchmark: manual refresh on the reader thread, at most 2 Hz.
@@ -336,7 +353,14 @@ class Console(bench.Console):
                           f"{row['fps']:.2f}" if row["fps"] is not None else "—",
                           f"{row['gpu']:.0f}%" if row["gpu"] is not None else "—", bench.duration(seconds),
                           Text("preparing", style="bold cyan") if preparing else Text(state, style=style))
-        return Panel(Group(status, progress, table), title=Text("Detection benchmark", style="bold cyan"),
+        # What the GPU is doing in this run: the detector's box is coloured as the stage
+        # under test, and dimmed and marked off while the baseline runs without it.
+        if self.preparation:
+            drawing = pipeline.diagram(stages(self.backend, preparing=True), "INT8 sample stills",
+                                       self.console.width - 4)
+        else:
+            drawing = pipeline.diagram(stages(self.backend, self.current), width=self.console.width - 4)
+        return Panel(Group(drawing, status, progress, table), title=Text("Detection benchmark", style="bold cyan"),
                      border_style="cyan", subtitle="Ctrl+C stops the active run and saves diagnostics")
 
     def summary(self, summary, report, args):
@@ -651,6 +675,8 @@ def write_report(args, runs, metadata):
              f"Baseline with no detector (decode and stitching only): **{ceiling:.2f} FPS**, "
              f"GPU {counter(baseline, 'gpu_percent', '%')}, "
              f"decoder {counter(baseline, 'decoder_percent', '%')}, {counter(baseline, 'power_w', ' W')}.", "",
+             f"Pipeline: `{pipeline.line(stages(args.gpu_type)).plain}`. {pipeline.LEGEND[:1].upper()}"
+             f"{pipeline.LEGEND[1:]}.", "",
              "| Model | Precision | FPS | Run range | % of baseline | vs FP32 | GPU | Power | "
              "Added ms/frame | Evidence |",
              "|---|---|---:|---:|---:|---:|---:|---:|---:|---|"]

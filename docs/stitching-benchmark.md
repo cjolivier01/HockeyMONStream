@@ -20,6 +20,13 @@ so shared checkouts can retain their desktop and Jetson builds.
 Detection, tracking, crop, overlays, audio, display and encoding are disabled.
 The runner checks the enabled stages and rejects an unexpected graph.
 
+The header, the live dashboard and `REPORT.md` draw the GPU stages of a run,
+`DEC ×2 (NVDEC) ━▶ [STITCH (CUDA · Laplacian · minimize on)] ━▶ discard`, and
+list the Program stages that are not run. The stitcher is the stage under
+test: it has a colour of its own and, on a plain line, brackets, and the
+dashboard dims it and marks it off while the source/decode baseline runs
+without it. `scripts/benchmark_pipeline.py` draws this for every benchmark.
+
 On a terminal, Rich displays a live dashboard with overall progress, the
 current seam and repetition, warmup/measuring status, live FPS, elapsed times,
 and each case's completed runs. Video progress and ETA appear when the native

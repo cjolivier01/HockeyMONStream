@@ -35,6 +35,8 @@ from rich.progress import BarColumn, Progress, TextColumn
 from rich.table import Table
 from rich.text import Text
 
+import benchmark_pipeline as pipeline
+
 REPO = Path(__file__).resolve().parents[1]
 MODES = ("laplacian", "alpha", "gpu-hard-seam")
 PERF = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s+\(([0-9]+(?:\.[0-9]+)?)\)")
@@ -85,6 +87,15 @@ def duration(seconds):
     return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
 
 
+def stages(backend, case=None):
+    """The GPU stages of a case, or of the suite as a whole."""
+    decode = pipeline.stage("DEC", backend, count=2)
+    if case is not None and case.mode == "decode":
+        return [decode, pipeline.stage("STITCH", backend, role="off")]
+    detail = f"{mode_title(case.mode)} · minimize {'on' if case.minimize else 'off'}" if case else ""
+    return [decode, pipeline.stage("STITCH", backend, detail, role="measured")]
+
+
 class Console:
     def __init__(self, stream=None):
         self.stream = stream if stream is not None else sys.stdout
@@ -109,12 +120,16 @@ class Console:
                      for case in cases()}
         self.total = len(self.rows) * args.repetitions
         self.completed, self.repetitions, self.warmup = 0, args.repetitions, args.warmup
+        self.backend = getattr(args, "gpu_type", "nvidia")
         self.suite_started = time.monotonic()
         self.title = f"Stitching benchmark · {args.game_id} · {platform.node()}"
         self.write(f"\n{self.title}", "1;36")
         self.write(f"GPU: {getattr(args, 'gpu_name', 'unavailable')}. "
                    f"Calibrated overlap: {format_overlap(getattr(args, 'overlap', None))}.")
         self.write(f"{args.repetitions} repetitions · {args.seconds} video seconds per case · {args.warmup:g}s warmup")
+        encoding = getattr(self.stream, "encoding", None) or "utf-8"
+        self.console.print(Text("Pipeline: ") + pipeline.line(stages(self.backend), encoding=encoding), soft_wrap=True)
+        self.write(f"          {pipeline.LEGEND}.")
         # Manual refresh stays on the reader thread and is capped at 2 Hz. No
         # rendering thread competes with the workload or survives cancellation.
         if self.color:
@@ -226,7 +241,11 @@ class Console:
             table.add_row(mode_title(case.mode), "—" if case.mode == "decode" else "on" if case.minimize else "off",
                           f"{row['done']}/{self.repetitions}", f"{row['fps']:.2f}" if row["fps"] is not None else "—",
                           duration(seconds), Text(state, style=style))
-        return Panel(Group(status, progress, table), title=Text("Stitching Calibration", style="bold cyan"),
+        # What the GPU is doing in this run: the stitcher's box is coloured as the stage
+        # under test, and dimmed and marked off while the source baseline runs without it.
+        drawing = pipeline.diagram(stages(getattr(self, "backend", "nvidia"), self.current),
+                                   width=self.console.width - 4)
+        return Panel(Group(drawing, status, progress, table), title=Text("Stitching Calibration", style="bold cyan"),
                      border_style="cyan", subtitle="Ctrl+C stops the active run and saves diagnostics")
 
     def summary(self, summary, report):
@@ -1083,6 +1102,8 @@ def write_report(args, runs, metadata):
     ceiling = summary.get("decode", {}).get("fps", 0)
     lines = ["# Stitching benchmark", "", f"Game: `{args.game_id}`. Host: `{platform.node()}`. Status: **{metadata.get('status', 'running')}**.",
              f"GPU: **{metadata.get('gpu_name', 'unavailable')}**. Calibrated overlap: **{format_overlap(metadata.get('overlap_percent'))}**.", "",
+             f"Pipeline: `{pipeline.line(stages(metadata.get('gpu_type', 'nvidia'))).plain}`. "
+             f"{pipeline.LEGEND[:1].upper()}{pipeline.LEGEND[1:]}.", "",
              f"Source/decode baseline: **{ceiling:.2f} FPS per camera** " +
              ("(synchronized VA pairs)." if metadata.get("gpu_type") == "amd" else "(slower camera, never the sum)."), "",
              "| Seam | Minimize blend | FPS | Run range | % of source baseline | Evidence |",

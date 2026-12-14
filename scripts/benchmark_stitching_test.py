@@ -200,6 +200,10 @@ Missing plugins
         text = stream.getvalue()
         for label in ('Warmup', 'Measuring steady throughput', '50.0%', '00:00:30', '60.50', 'failed', '1/14'):
             self.assertIn(label, text)
+        # The panel draws the stages each run uses: the stitcher is the one under test.
+        for label in ('DEC ×2', 'NVDEC', 'CUDA · Alpha · minimize off', 'CUDA · Alpha · minimize on', 'discard',
+                      'not run: DETECT, TRACK, CROP, ENC'):
+            self.assertIn(label, text)
         self.assertIsNone(console.live)
         self.assertIn('\033[?25h', text)  # Cursor restored even when the suite raises.
 
@@ -215,7 +219,9 @@ Missing plugins
                              'alpha-minimize-on': {'fps': 75, 'bottleneck': 'GPU limited'}}, Path('/tmp/report.md'))
         text = stream.getvalue()
         self.assertNotIn('\033', text)
-        for label in ('Minimize off', 'Minimize on', '+25.0%', 'GPU limited', 'Completed 0/7'):
+        for label in ('Minimize off', 'Minimize on', '+25.0%', 'GPU limited', 'Completed 0/7',
+                      'Pipeline: DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard · not run: DETECT, TRACK, CROP, ENC',
+                      '[stage] is the one being measured; a baseline runs without it.'):
             self.assertIn(label, text)
 
     def test_unknown_counters_are_not_decoder_proof(self):

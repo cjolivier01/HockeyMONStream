@@ -105,6 +105,19 @@ with status 1.
 
 ## Reading the results
 
+The header, the live panel and `REPORT.md` draw the GPU stages of a run, each
+with what runs it on this backend:
+
+```text
+DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ [DETECT (TensorRT · hockey-roles · FP16)] ━▶ discard · not run: TRACK, CROP, ENC
+```
+
+The detector is the stage under test, so it has a colour of its own and, on a
+plain line, brackets. While the baseline runs, the panel keeps its box in
+place, dimmed and marked off. During an INT8 preparation the drawing is the
+sampling pass, which has no detector. The Program stages a benchmark has no
+part in are listed as not run.
+
 On a terminal, Rich draws a live panel: suite progress, the current model and
 precision, engine building, warmup and measuring status, live FPS and GPU
 meters, and a row per case with its last FPS and GPU utilization. During an

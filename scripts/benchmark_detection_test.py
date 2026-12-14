@@ -366,6 +366,11 @@ class DetectionBenchmarkTest(unittest.TestCase):
                                 "error": "fixture failure"})
                 raise ValueError("fixture failure")
         text = stream.getvalue()
+        # The panel draws the stages each run uses: the detector is the one under test, the
+        # sampling pass has none, and both show what the GPU decodes and stitches for them.
+        for label in ("DEC ×2", "NVDEC", "CUDA", "INT8 sample stills", "not run: DETECT, TRACK, CROP, ENC",
+                      "TensorRT · hockey-roles · FP32", "TensorRT · hockey-roles · FP16", "not run: TRACK, CROP, ENC"):
+            self.assertIn(label, text)
         for label in ("Detection benchmark", "Preparing INT8 · hockey-roles", "12/64", "Recording", "18.8%",
                       "ETA 41:10", "preparing",
                       "Building the engine", "Warmup", "Measuring steady throughput", "50.0%", "00:00:30", "60.50",
@@ -408,6 +413,8 @@ class DetectionBenchmarkTest(unittest.TestCase):
         self.assertNotIn("1/64", text)
         self.assertEqual(text.count("Round 1 of 1"), 1)
         for label in ("GPU: AMD GPU 0 (amd)", "Measuring No detector (baseline)", "Measuring hockey-roles · FP32",
+                      "Pipeline: DEC ×2 (VA-API) ━▶ STITCH (HIP) ━▶ [DETECT (MIGraphX)] ━▶ discard · not run: "
+                      "TRACK, CROP, ENC", "[stage] is the one being measured; a baseline runs without it.",
                       "✗ INT8 · hockey-roles: No module named 'onnx'", "40.00", "60.00", "+50.0% vs FP32",
                       "Baseline with no detector (decode and stitching only): 100.00 FPS · GPU 31% · decoder 100%",
                       "GPU limited",
