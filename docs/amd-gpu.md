@@ -2572,7 +2572,8 @@ with `one-pass-mode=0` and does not set it.
 `create_control_points` is shared, and so is what it does with calibration
 stills on both backends: it reads the frames' metadata ahead of the stills,
 from a GoPro chapter itself and with ExifTool from any other, tags only the
-stills a solve attempt reads or a plan or inspection keeps, passes ExifTool
+stills of a pair a solve attempt is given, with their stand-ins where the
+solve matched from memory, or that a plan or inspection keeps, passes ExifTool
 `-fast`, and decodes stills that are files ahead of the matcher.
 `calibration_stills_test`, `calibration_frame_exif_test` and
 `gopro_frame_metadata_test` pass under `--config=rocm` on `rocky`. Matching

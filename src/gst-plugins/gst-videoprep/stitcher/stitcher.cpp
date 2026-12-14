@@ -744,8 +744,10 @@ absl::Status StitcherPriv::ensure_stitcher() {
     else if (masks_loaded_again)
       masks_timer.set_detail("files, after the rendered images could not fill the masks");
     masks_timer.Stop();
-    // Only the cross-check of handed-over images against the published files fails these ways:
-    // the two differ, or its switch has a value that is neither 0 nor 1.
+    // The cross-check of handed-over images against the published files fails these ways: the two
+    // differ, or its switch has a value that is neither 0 nor 1. Any other status, the second
+    // load's own among them where the images could not fill the masks, takes the path below,
+    // which says that the masks could not be loaded and not why.
     if (absl::IsDataLoss(masks_status) || absl::IsInvalidArgument(masks_status))
       return masks_status;
     const bool loaded = masks_status.ok();

@@ -70,7 +70,8 @@ absl::StatusOr<cv::Mat> download_image(surface::Surface surf) {
   return cpu_img;
 }
 
-// The frame itself: calibration matches from it and encodes a still only when something reads the file.
+// The frame itself: calibration matches from it and encodes a still when a solve attempt is given its pair or
+// something keeps it.
 // In host memory as 8-bit BGRA or 16-bit BGR: create_field_mask downloads it once, for the rink model and s.png.
 CalibrationImageReader Reader(surface::Surface surface) {
   return [surface] { return download_image(surface); };
