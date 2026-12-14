@@ -10989,15 +10989,17 @@ bool test_output_controls(HStreamWindow* window) {
   qputenv("HSTREAM_UI_TEST_ARCHIVE_RESOLVED_PATH", completed_source.toLocal8Bit());
   qputenv("HSTREAM_UI_TEST_ARCHIVE_WRITE", "1");
   qputenv("HSTREAM_UI_TEST_EXIT_AFTER_PROGRESS", "0");
-  const auto before = window->logText().size();
+  // Earlier archive cases can fill the bounded log. Give this scenario its own
+  // log so trimming cannot invalidate an offset or hide the completion error.
+  HStreamWindowTestAccess::clearLog(window);
   activate(start);
-  for (int i = 0; i < 500 && !window->logText().mid(before).contains("managed completion receipt"); ++i) {
+  for (int i = 0; i < 500 && !window->logText().contains("managed completion receipt"); ++i) {
     QApplication::processEvents();
     QTest::qWait(10);
   }
   const bool unsupported_runner_retained = expect(
       window->outputStateText("archive-file") == "ERROR" && QFileInfo::exists(completed_source) &&
-          window->logText().mid(before).contains("managed completion receipt"),
+          window->logText().contains("managed completion receipt"),
       "An unsupported runner must retain working output and report missing managed completion");
   if (auto* dismiss = window->findChild<QPushButton*>("archiveFinalizeOkButton"))
     activate(dismiss);
