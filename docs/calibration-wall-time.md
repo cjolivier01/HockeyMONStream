@@ -1512,7 +1512,10 @@ Three changes, one commit each:
 3. The stitcher's first load after that render takes those images instead of a
    snapshot of the published files (`lock_stitching_artifacts_for_stitcher`,
    `stitching/ControlMaskImages`). A stitcher load that reads the files
-   instead releases them.
+   instead releases them. They are kept only for a caller that asks, which the
+   stitcher's own configure and reframe calls do: a process that publishes
+   without a stitcher, a web job's saved-view edit or `stitching-replay`,
+   keeps none.
 
 `nona` and `enblend` output, promoted generations, generations already on disk
 and every later load are handled as before.
@@ -1737,7 +1740,10 @@ HSTREAM_TEST_CONTROL_MASKS_SCRATCH=<scratch directory> \
 ```
 
 It printed a 16526x5418 canvas with cameras at (0, 0) and (6520, 0), and a
-12050x3259 one with cameras at (0, 0) and (3674, 0). In the pipeline, a run
+12050x3259 one with cameras at (0, 0) and (3674, 0). This mode and the one of
+`player_frame_overlap_test` in the table below (`HSTREAM_TEST_OVERLAP_GAME`)
+are manual: no automatic run sets their variables, so a change to what they
+call has to run them by hand. In the pipeline, a run
 with `HM_STITCH_VERIFY_HANDOFF=1` and `HM_STITCH_VALIDATE_STAGED_FILES=1` on
 each filesystem decoded the staged and the published files beside the images
 and found them equal. The generation the base's CLI and this unit's CLI
@@ -1768,7 +1774,7 @@ to a compact generation:
 
 | Reader | Reads | Checked by |
 | --- | --- | --- |
-| hm-cupano `ControlMasks::load`, for the NVIDIA stitcher element and the AMD stage through `LoadControlMasks` | maps, placement tags, seam | `panorama_render_test`, `control_mask_images_test`; the second-process and Program-mode loads above. The AMD stage builds under ROCm and was not run on AMD hardware. |
+| hm-cupano `ControlMasks::load`, for the NVIDIA stitcher element and the AMD stage through `LoadControlMasks` | maps, placement tags, seam | `panorama_render_test`, `control_mask_images_test`; the second-process and Program-mode loads above. The AMD stage ran on AMD hardware on 2026-12-13, see "Older software and other platforms". |
 | The load's own checks in `ConfigureStitching.cpp` and `CanvasConstraintCheck.cpp`: dependency order, byte bounds, placement tags, map headers, seam layout and labels, fingerprint, snapshot | tags, headers, seam, bytes | `configure_stitching_test`, on trusted and untrusted metadata, with the lightweight canvas check; the loads above |
 | `HuginProject.cpp`: validation from files, `PromoteArtifacts`, `Reframe`, seam and map normalization | maps, seam, tags; a reframe reads the project and the stills | `hugin_project_test`: a native generation is promoted with its files as they are, a view is reframed again from a compact generation, a staged render validates from its files alone |
 | The timed rink-mask pass | a load from the files | the Program-mode run above |
@@ -1809,15 +1815,38 @@ fingerprint kept, and the same saved-still preview. The hm-cupano loader
 HockeyMON pins (`ffc0043`) loads the compact generation to the same masks.
 
 `control_mask_images_test`, `panorama_render_test`, `hugin_project_test`,
-`configure_stitching_test` and `transaction_state_test` pass on the Jetson,
-under ROCm, and in the Ubuntu 24.04 package builder image with OpenCV 4.6.0,
-libtiff 4.5.1 and libpng 1.6.43. That image predates the one that carries
-DeepStream, so the run installed the package at its start, as the image's own
-entry point does. On the Jetson four other tests of the stitching library
-fail as they do at the base, and `scoreboard_selector_test` fails in some runs
-there, at the base and at the head alike. The stitcher element's
-`one_pass_stitcher_test`, which needs a GPU, passes on `mini` and on the
-Jetson.
+`configure_stitching_test` and `transaction_state_test` pass under ROCm and
+in the Ubuntu 24.04 package builder image with OpenCV 4.6.0, libtiff 4.5.1 and
+libpng 1.6.43. That image predates the one that carries DeepStream, so the run
+installed the package at its start, as the image's own entry point does. The
+first four pass on the Jetson. `transaction_state_test` passed there in six
+runs of the unit and of its base, then failed in one full run and in 3 of 5
+repeats at the head while other jobs held the Jetson at a load average above
+30. The cases that fail are the recovery markers', which the unit does not
+touch: they compare a directory's modification time with a marker's, and that
+kernel stamps both on a 4 ms tick. On the Jetson four other tests of the
+stitching library fail as they do at the base, and `scoreboard_selector_test`
+fails in some runs there, at the base and at the head alike. The stitcher
+element's `one_pass_stitcher_test`, which needs a GPU, passes on `mini` and on
+the Jetson.
+
+The AMD stage's load ran on AMD hardware on 2026-12-13: `ripper`, an RX 9060
+XT with ROCm 6.4.1, the default ROCm CLI, on two private copies of the game
+that `mini` had calibrated from the same solve, one in each form. With
+`apply_camera.crop_output_image=0` the encoded Program picture is the whole
+panorama. The build before this unit on the classic copy, this unit on the
+classic copy and this unit on the compact copy wrote the same 120-frame HEVC
+stream bit for bit, with the same 2,469 track observations.
+`hip_program_fixture --verify-reset`, which creates the stitcher by itself as
+well, passes on the compact copy, and the shared element's
+`one_pass_stitcher_hip_test` passes. `docs/amd-gpu.md` has the command, the
+stream's hash and the load records: the lock's four records took 3.7 to 4.7 s
+for the classic copy and 1.0 to 1.9 s for the compact one on that host's NFS
+mount. A copy calibrated on one host and loaded on the other kept its
+generation token and fingerprint; the second host's first load rewrote the
+bindings, where the same NFS file has another device number.
+`saved_stitcher_graph_test` fails on that host with the same assertion at
+master, at the base and at the head.
 
 ### Records and switches
 
@@ -1845,3 +1874,58 @@ or empty is the default. Any other value fails a calibration or a reframe
 before it renders in process. The three switches used to read every value but
 their one as unset, so that a comparison run started with `=true` passed
 without comparing.
+
+### After review
+
+Five changes followed the three steps, none of them to what a render writes
+or to how a load reads it:
+
+- A native publication keeps its rendered images only for a caller that asked,
+  which the stitcher's own configure and reframe calls do. A web job's
+  saved-view edit and `stitching-replay` held the maps and the labels until
+  they exited: 523 MB for the reference canvas, by the images' sizes.
+- `hugin_project_test` plants defects in the second band of the in-memory
+  scan as well; all of them sat in the first.
+- `load-masks` says when the hand-over was compared with the files.
+- The three switches refuse a value that is neither `0` nor `1`.
+- A second `LoadControlMasks` under a lock that handed its images over is
+  refused. It used to ask hm-cupano to load from the working directory.
+
+The unit's head before them (`88aec264b`) and after them ran in turns inside
+one hold of the timing lock on `mini`, each a from-scratch calibration of a new
+copy on NFS, at a load average of 5.0 to 5.5 when each run began. In seconds:
+
+| Record | Before | After |
+| --- | ---: | ---: |
+| `render-native` | 1.87, 1.85 | 1.52, 1.80 |
+| `render-write`, the eight files summed | 3.46, 2.73 | 2.08, 2.77 |
+| `render-write`, the longest | 1.06, 0.95 | 0.80, 0.93 |
+| `canvas-validate` | 0.14, 0.13 | 0.13, 0.13 |
+| `publish-prepare` | 0.02, 0.02 | 0.02, 0.02 |
+| `publish-commit` | 0.03, 0.03 | 0.03, 0.03 |
+| `load-source-check` | 0.04, 0.04 | 0.04, 0.04 |
+| `load-snapshot` | 0.00, 0.00 | 0.00, 0.00 |
+| `load-masks` | 0.05, 0.05 | 0.05, 0.05 |
+| `load-verify` | 0.04, 0.04 | 0.06, 0.04 |
+| `load-gpu` | 0.09, 0.08 | 0.09, 0.08 |
+| **Validate, hash, publish and load** | **0.42, 0.40** | **0.42, 0.39** |
+| Phase "maps, seam, panorama, publication" | 2.1, 2.1 | 1.7, 2.0 |
+| Machine time of the run | 11.4, 10.6 | 10.3, 10.9 |
+
+Each run wrote the same 741.3 MB. Two more runs of the new head, each alone in
+the lock while other jobs held the host at a load average of 13: without a
+switch, `render-native` 1.77 s, 0.45 s for the bold row and 12.5 s in all;
+with `HM_STITCH_VALIDATE_STAGED_FILES=1` and `HM_STITCH_VERIFY_HANDOFF=1`,
+`canvas-validate` 0.81 s as `rendered images and files`, `load-masks` 0.47 s
+as `rendered images and files`, and 13.4 s in all. Both comparisons found the
+files equal to the images. A run started with `HM_STITCH_VERIFY_HANDOFF=true`
+ended 9.6 s in, after the solve and before the render, and published nothing:
+
+```
+HSTREAM_CALIBRATION stage=calibration status=failed message=INVALID_ARGUMENT: HM_STITCH_VERIFY_HANDOFF must be 0 or 1
+```
+
+Not done here: a package build in each builder image. The unit adds `-lz` to
+the renderer's link options and a library to the stitcher plugin and to the
+AMD stages, and the two images link with different linkers. Only the unit's
+tests were linked in the Ubuntu 24.04 image.

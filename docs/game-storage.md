@@ -155,9 +155,9 @@ directory is also where a game on a trusted filesystem keeps the links to its
 pinned files. `HSTREAM_STITCH_LOAD_SNAPSHOT_IN_GAME=1` forces the in-game copy
 for diagnosis.
 
-The stitcher's first load after the same process rendered and published the
-generation makes no snapshot in either place: it is handed the renderer's
-images and reads no artifact content before its masks exist
+The stitcher's first load after its own configure or reframe call rendered and
+published the generation makes no snapshot in either place: it is handed the
+renderer's images and reads no artifact content before its masks exist
 (`docs/dynamic-one-pass-stitching.md`). Its verification afterwards is the one
 described above, on the published files.
 
