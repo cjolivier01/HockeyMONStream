@@ -1,0 +1,595 @@
+#!/usr/bin/env python3
+import errno
+import io
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import textwrap
+import threading
+import time
+import unittest
+from unittest import mock
+
+import benchmark_decode as decode
+import benchmark_stitching as bench
+
+PLAYLISTS = ['Camera left: 2 chapter(s), starting at /games/example/GX010001.MP4',
+             'Camera right: 1 chapter(s), starting at /games/example/GX010002.MP4']
+PROGRESS = ['Camera left: decoded 40 frames, 40.00 FPS', 'Camera right: decoded 45 frames, 45.00 FPS']
+RESULTS = ['Camera left: 100 frames in 2.500 s, 40.00 FPS',
+           'Camera right: 100 frames in 2.400 s, 41.67 FPS',
+           'Total: 2 cameras, 200 frames in 2.500 s',
+           'Simultaneous decode: 40.00 FPS (slowest camera: left)']
+NOTE = 'plugin note on stdout [not markup]'
+FAILURE = 'Decode benchmark: /games/example/GX020001.MP4: damaged chapter'
+# What hstream-cli --benchmark-decode writes, with a line on each stream that the display does not know.
+COMPLETE = f'''
+    import sys, time
+    for line in {PLAYLISTS!r}:
+        print(line, flush=True)
+    print('driver note on stderr', file=sys.stderr, flush=True)
+    for line in {PROGRESS + [NOTE]!r}:
+        print(line, flush=True)
+    time.sleep(0.2)
+    for line in {RESULTS!r}:
+        print(line, flush=True)
+'''
+# Both cameras have reported when the second chapter of one turns out to be damaged.
+FAILING = f'''
+    import sys
+    for line in {PLAYLISTS + PROGRESS!r}:
+        print(line, flush=True)
+    print({FAILURE!r}, file=sys.stderr, flush=True)
+    raise SystemExit(3)
+'''
+ARGUMENTS = ['--benchmark-decode', 'example', '--frames=100']
+SGR = re.compile(r'\033\[[\d;]*m')
+# Longer than any wait in this file: a run that is not stopped does not end by itself.
+FOREVER = 300
+
+
+def waiting(root, then=''):
+    """A run that reports once, records its pid and then decodes without end."""
+    return f'''
+        import os, time
+        from pathlib import Path
+        for line in {PLAYLISTS + PROGRESS[1:]!r}:
+            print(line, flush=True)
+        Path({str(root / 'fixture.pid')!r}).write_text(str(os.getpid()))
+        {then}
+        time.sleep({FOREVER})
+    '''
+
+
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def environment(**changes):
+    """The caller's environment as a colour terminal, whatever the test itself runs in."""
+    dropped = ('NO_COLOR', 'GPU_TYPE', 'FORCE_COLOR', 'TTY_COMPATIBLE', 'TTY_INTERACTIVE', 'PYTHONIOENCODING')
+    kept = {name: value for name, value in os.environ.items() if name not in dropped}
+    return {**kept, 'TERM': 'xterm', 'COLUMNS': '100', 'LINES': '40', **changes}
+
+
+def fixture(root, body, backend=''):
+    """A stand-in for hstream-cli where --runner looks for it, answering the backend check."""
+    binary = root / 'bazel-bin/src/apps/hstream-cli/hstream-cli'
+    binary.parent.mkdir(parents=True)
+    binary.write_text('#!/usr/bin/env python3\nimport sys\nif sys.argv[1:] == ["--benchmark-backend"]:\n'
+                      f'    {backend or "pass"}\n    print("nvidia")\n    raise SystemExit\n' + textwrap.dedent(body))
+    binary.chmod(0o755)
+    (root / 'run.sh').touch()
+    return binary
+
+
+def script(root):
+    """The script itself, pointed at the stand-in build beside root/run.sh."""
+    return [sys.executable, decode.__file__, '--game-id', 'example', '--frames=100', '--runner',
+            str(root / 'run.sh')]
+
+
+def gone(pid):
+    """Whether a process has ended; one that only waits to be reaped has."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+            if Path(f'/proc/{pid}/stat').read_text().rpartition(')')[2].split()[0] == 'Z':
+                return True
+        except (ProcessLookupError, FileNotFoundError):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def kept(text):
+    """What stays on the terminal: everything written once the live table has gone."""
+    return text[text.rindex('\033[?25h'):]
+
+
+def plain(text):
+    return SGR.sub('', text)
+
+
+class ScriptRun:
+    """The script itself with a pseudo-terminal for stdout, as `make benchmark-decode` has in a shell."""
+
+    def __init__(self, root, stderr=None, **changes):
+        self.root = root
+        self.master, slave = pty.openpty()
+        self.process = subprocess.Popen(
+            script(root), cwd=root, env=environment(GPU_TYPE='nvidia', **changes), stdin=subprocess.DEVNULL,
+            stdout=slave, stderr=slave if stderr is None else stderr)
+        os.close(slave)
+        self.chunks = []
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+
+    def read(self):
+        while True:
+            try:
+                data = os.read(self.master, 65536)
+            except OSError:  # EIO: every writer has closed the terminal.
+                return
+            if not data:
+                return
+            self.chunks.append(data)
+
+    def shown(self):
+        return b''.join(self.chunks).decode('utf-8', errors='replace')
+
+    def decoding(self):
+        """Wait until the child is decoding and its count is on screen; return its pid."""
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not ((self.root / 'fixture.pid').exists() and '45/100' in self.shown()):
+            time.sleep(0.02)
+        assert (self.root / 'fixture.pid').exists() and '45/100' in self.shown(), self.shown()
+        return int((self.root / 'fixture.pid').read_text())
+
+    def finish(self):
+        try:
+            status = self.process.wait(timeout=30)
+        finally:
+            if self.process.poll() is None:
+                self.process.kill()
+                self.process.wait()
+        self.reader.join(timeout=10)
+        os.close(self.master)
+        return status, self.shown()
+
+
+class DecodeDisplayTest(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, environment(), clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def display(self, stream, limit=100):
+        return decode.Display(bench.Console(stream), 'Hardware decode benchmark · example · nvidia · host', limit)
+
+    def test_records_become_live_rows_then_a_results_table(self):
+        stream = Terminal()
+        display = self.display(stream)
+        display.start()
+        for line in PLAYLISTS + PROGRESS:
+            display.line(line)
+        display.tick(force=True)
+        live = stream.getvalue()
+        for label in ('Hardware decode benchmark · example · nvidia · host', 'Elapsed 0:00', 'Average FPS', '85/200',
+                      'Ctrl+C stops the decoders', PLAYLISTS[0], PLAYLISTS[1]):
+            self.assertIn(label, live)
+        # A live row is the camera's own record: its chapters, its count against the limit, its rate.
+        rows = {cells[0]: cells[1:] for cells in (line.strip('│ ').split() for line in plain(live).splitlines())
+                if cells and cells[0] in ('left', 'right')}
+        self.assertEqual(rows, {'left': ['2', '40/100', '40.00', 'decoding'],
+                                'right': ['1', '45/100', '45.00', 'decoding']})
+        self.assertNotIn('Camera left: decoded', live)  # Folded into its row, not repeated as a line.
+        self.assertIn('\033[?25l', live)
+        for line in RESULTS:
+            display.line(line)
+        display.stop(True)
+        self.assertIsNone(display.live)
+        final = kept(stream.getvalue())
+        # The live table is erased, line by line, as the display closes; only the results stay.
+        erased = final[:final.index('Hardware decode results')]
+        self.assertGreaterEqual(erased.count('\033[1A\033[2K'), 6, repr(erased))
+        for label in ('Hardware decode results', 'Chapters', 'Seconds', RESULTS[2], RESULTS[3]):
+            self.assertIn(label, final)
+        # Each camera's row carries the digits of its own record, as the benchmark wrote them.
+        rows = {cells[0]: cells[1:] for cells in
+                (re.findall(r'[\w.]+', line) for line in plain(final).splitlines())
+                if cells and cells[0] in ('left', 'right')}
+        self.assertEqual(rows, {'left': ['2', '100', '2.500', '40.00'], 'right': ['1', '100', '2.400', '41.67']})
+
+    def test_frame_bar_is_drawn_only_for_a_bounded_run(self):
+        for limit, bar in ((None, False), (100, True)):
+            with self.subTest(limit=limit):
+                stream = Terminal()
+                display = self.display(stream, limit=limit)
+                display.start()
+                for line in PLAYLISTS[:1] + PROGRESS[:1]:
+                    display.line(line)
+                display.tick(force=True)
+                display.stop(False)
+                text = plain(stream.getvalue())
+                self.assertIn('decoding', text)
+                self.assertEqual('Frames ━' in text, bar)
+                self.assertEqual('40/100' in text, bar)
+
+    def test_elapsed_time_is_the_display_s_own_clock(self):
+        stream = Terminal()
+        display = self.display(stream)
+        display.start()
+        display.started = 1000.0
+        with mock.patch.object(decode.time, 'monotonic', return_value=1065.0):
+            display.tick(force=True)
+        display.stop(False)
+        self.assertIn('Elapsed 1:05', stream.getvalue())
+
+    def test_refresh_is_capped_at_twice_a_second(self):
+        display = self.display(Terminal())
+        with mock.patch.object(decode.time, 'monotonic', return_value=100.0):
+            display.start()
+        with mock.patch.object(display.live, 'update') as update, mock.patch.object(decode.time, 'monotonic') as clock:
+            # The half second counts from the first frame, drawn when the display starts.
+            for now, drawn in ((100.0, 0), (100.2, 0), (100.49, 0), (100.5, 1), (100.9, 1), (101.0, 2)):
+                clock.return_value = now
+                display.tick()
+                self.assertEqual(update.call_count, drawn, now)
+        display.stop(False)
+
+    def test_reader_loop_rebuilds_the_table_without_a_rendering_thread(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # Two hundred records and forty unknown lines in about a second.
+            binary = fixture(Path(directory), f'''
+                import time
+                for line in {PLAYLISTS!r}:
+                    print(line, flush=True)
+                for count in range(1, 201):
+                    print(f'Camera left: decoded {{count}} frames, 40.00 FPS', flush=True)
+                    if not count % 5:
+                        print(f'plugin line {{count}}', flush=True)
+                    time.sleep(0.005)
+                for line in {RESULTS!r}:
+                    print(line, flush=True)
+            ''')
+            display = self.display(Terminal())
+            before = set(threading.enumerate())
+            builds = []
+            build = decode.Display.render
+
+            def render(self):
+                builds.append((time.monotonic(), threading.current_thread(), set(threading.enumerate()) - before))
+                return build(self)
+
+            with mock.patch.object(decode.Display, 'render', render):
+                began = time.monotonic()
+                status = decode.supervise([str(binary)] + ARGUMENTS, display, True)
+                elapsed = time.monotonic() - began
+        self.assertEqual(status, 0)
+        self.assertGreater(elapsed, 1.0)
+        # The first frame, then one rebuild per half second of the run at most.
+        self.assertGreaterEqual(len(builds), 2)
+        self.assertLessEqual(len(builds), 1 + int(elapsed / 0.5))
+        moments = [moment for moment, _, _ in builds]
+        self.assertTrue(all(later - earlier >= 0.49 for earlier, later in zip(moments, moments[1:])), moments)
+        self.assertEqual({thread for _, thread, _ in builds}, {threading.main_thread()})
+        self.assertEqual([started for _, _, started in builds if started], [])  # No thread was started to draw.
+
+    def test_supervised_run_keeps_other_lines_and_reports_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = fixture(Path(directory), COMPLETE)
+            stream = Terminal()
+            status = decode.supervise([str(binary)] + ARGUMENTS, self.display(stream), True)
+        self.assertEqual(status, 0)
+        text = stream.getvalue()
+        # Neither stream's other lines are swallowed, and brackets are not read as markup.
+        for label in ('driver note on stderr', NOTE, PLAYLISTS[0]):
+            self.assertIn(label, text)
+        for label in ('Hardware decode results', RESULTS[2], RESULTS[3]):
+            self.assertIn(label, kept(text))
+        self.assertEqual(text.count('\033[?25l'), text.count('\033[?25h'))
+
+    def test_failing_child_keeps_its_status_diagnostic_and_every_camera_s_last_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = fixture(Path(directory), FAILING)
+            stream = Terminal()
+            status = decode.supervise([str(binary)] + ARGUMENTS, self.display(stream), True)
+        self.assertEqual(status, 3)
+        text = stream.getvalue()
+        self.assertIn(FAILURE, text)
+        for line in PROGRESS:
+            self.assertIn(line, kept(text))
+        self.assertNotIn('Hardware decode results', text)
+        self.assertEqual(text.count('\033[?25l'), text.count('\033[?25h'))
+
+    def test_a_run_that_fails_after_its_summary_keeps_the_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = fixture(Path(directory), f'''
+                for line in {PLAYLISTS + RESULTS!r}:
+                    print(line, flush=True)
+                raise SystemExit(1)
+            ''')
+            stream = Terminal()
+            status = decode.supervise([str(binary)] + ARGUMENTS, self.display(stream), True)
+        self.assertEqual(status, 1)
+        for line in RESULTS:
+            self.assertIn(line, kept(stream.getvalue()))
+        self.assertNotIn('Hardware decode results', stream.getvalue())
+
+    def test_a_terminal_that_has_gone_leaves_the_hangup_as_the_outcome(self):
+        class Hangup(Terminal):
+            def write(self, text):
+                # The terminal is lost in the same instant the hangup arrives.
+                if bench.CANCEL_SIGNAL is not None:
+                    raise OSError(errno.EIO, 'terminal closed')
+                return super().write(text)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = fixture(root, waiting(root))
+            stream = Hangup()
+            display = self.display(stream)
+            streams = sys.stdout, sys.stderr
+
+            def hang_up():
+                deadline = time.monotonic() + 10
+                while not (root / 'fixture.pid').exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                bench.CANCEL_SIGNAL = signal.SIGHUP
+
+            closer = threading.Thread(target=hang_up)
+            try:
+                closer.start()
+                # Closing the display meets the dead terminal; the signal is still what ended the run.
+                with self.assertRaises(bench.Cancelled) as raised:
+                    decode.supervise([str(binary)] + ARGUMENTS, display, True)
+            finally:
+                closer.join()
+                bench.CANCEL_SIGNAL = None
+            self.assertEqual(raised.exception.number, signal.SIGHUP)
+            self.assertTrue(gone(int((root / 'fixture.pid').read_text())))
+            self.assertEqual((sys.stdout, sys.stderr), streams)  # Rich's redirection is undone as well.
+
+    def test_a_frame_the_terminal_refuses_still_shows_the_cursor_again(self):
+        class Refusing(Terminal):
+            refuse = False
+
+            def write(self, text):
+                if self.refuse and text != '\033[?25h':
+                    raise UnicodeEncodeError('latin-1', text or ' ', 0, 1, 'ordinal not in range')
+                return super().write(text)
+
+        stream = Refusing()
+        display = self.display(stream)
+        display.start()
+        stream.refuse = True
+        with self.assertRaises(UnicodeEncodeError):
+            display.stop(False)
+        self.assertIsNone(display.live)
+        self.assertTrue(stream.getvalue().endswith('\033[?25h'))
+
+    def test_a_helper_holding_the_pipes_cannot_hold_the_display_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = fixture(root, f'''
+                import subprocess, sys
+                from pathlib import Path
+                helper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep({FOREVER})'])
+                Path({str(root / 'helper.pid')!r}).write_text(str(helper.pid))
+                for line in {PLAYLISTS + RESULTS!r}:
+                    print(line, flush=True)
+                sys.stdout.write('last words without a newline')
+                sys.stdout.flush()
+            ''')
+            stream = Terminal()
+            began = time.monotonic()
+            with mock.patch.object(decode, 'DRAIN_SECONDS', 0.5):
+                status = decode.supervise([str(binary)] + ARGUMENTS, self.display(stream), True)
+            self.assertEqual(status, 0)
+            self.assertLess(time.monotonic() - began, 20)
+            self.assertIn(RESULTS[3], kept(stream.getvalue()))
+            self.assertIn('last words without a newline', stream.getvalue())  # The cut drain's partial line.
+            self.assertTrue(gone(int((root / 'helper.pid').read_text())))
+
+    def test_display_needs_a_terminal_that_can_draw_it(self):
+        def drawn(color=True, dumb=False, encoding='utf-8'):
+            console = mock.Mock(color=color, console=mock.Mock(is_dumb_terminal=dumb))
+            with mock.patch.object(bench, 'CONSOLE', console), \
+                 mock.patch.object(sys, 'stdout', mock.Mock(encoding=encoding)):
+                return decode.terminal_display()
+
+        self.assertTrue(drawn())
+        self.assertTrue(drawn(encoding='UTF8'))
+        self.assertFalse(drawn(color=False))            # Redirected, NO_COLOR or TERM=dumb.
+        self.assertFalse(drawn(dumb=True))              # TERM=unknown: Rich would draw nothing.
+        self.assertFalse(drawn(encoding='iso8859-1'))   # The table's characters cannot be written.
+        self.assertFalse(drawn(encoding=None))
+
+    def test_only_a_terminal_stderr_is_drawn_above_the_table(self):
+        for stream, captured in ((Terminal(), True), (io.StringIO(), False), (None, False)):
+            with self.subTest(stderr=type(stream).__name__), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, COMPLETE)
+                with mock.patch.object(sys, 'argv', script(root)[1:]), mock.patch.object(sys, 'stderr', stream), \
+                     mock.patch.dict(os.environ, {'GPU_TYPE': 'nvidia'}), \
+                     mock.patch.object(decode, 'terminal_display', return_value=True), \
+                     mock.patch.object(decode, 'supervise', return_value=0) as supervise:
+                    decode.main()
+                command, display, capture_stderr = supervise.call_args.args
+                self.assertEqual(command[1:], ARGUMENTS)
+                self.assertEqual(display.limit, 100)
+                self.assertIs(capture_stderr, captured)
+
+    def test_a_dead_stream_cannot_change_the_exit_status(self):
+        read, write = os.pipe()
+        os.close(read)
+        with os.fdopen(write, 'w') as stream:
+            stream.write('a frame nobody can take')
+            with self.assertRaises(BrokenPipeError):
+                stream.flush()
+            with mock.patch.object(sys, 'stdout', stream), mock.patch.object(sys, 'stderr', None):
+                decode.detach_dead_streams()
+            stream.flush()  # What was buffered now goes nowhere, without an error.
+
+
+class DecodeScriptTest(unittest.TestCase):
+    def test_terminal_run_draws_the_live_table_and_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, COMPLETE)
+            status, text = ScriptRun(root).finish()
+        self.assertEqual(status, 0, text)
+        for label in ('Hardware decode benchmark · example · nvidia', 'Ctrl+C stops the decoders',
+                      'driver note on stderr', NOTE):
+            self.assertIn(label, text)
+        for label in ('Hardware decode results', RESULTS[2], RESULTS[3]):
+            self.assertIn(label, kept(text))
+        self.assertNotIn('Benchmarking nvidia hardware decode', text)
+        self.assertEqual(text.count('\033[?25l'), text.count('\033[?25h'))
+
+    def test_redirected_output_is_the_native_lines(self):
+        lines = ['Benchmarking nvidia hardware decode'] + PLAYLISTS + PROGRESS + [NOTE] + RESULTS
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, COMPLETE)
+            run = subprocess.run(script(root), env=environment(GPU_TYPE='nvidia'), stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual((run.returncode, run.stdout, run.stderr),
+                             (0, '\n'.join(lines) + '\n', 'driver note on stderr\n'))
+            # A terminal that asks for no colour, cannot be redrawn or cannot show the table's
+            # characters gets those lines and not the display.
+            for changes in ({'NO_COLOR': '1'}, {'TERM': 'dumb'}, {'TERM': 'unknown'},
+                            {'PYTHONIOENCODING': 'latin-1'}):
+                with self.subTest(changes=changes):
+                    status, text = ScriptRun(root, **changes).finish()
+                    self.assertEqual(status, 0, text)
+                    self.assertNotIn('\033', text)
+                    self.assertEqual(sorted(text.replace('\r\n', '\n').splitlines()),
+                                     sorted(lines + ['driver note on stderr']))
+
+    def test_failing_child_status_and_stderr_come_through(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, FAILING)
+            run = subprocess.run(script(root), env=environment(GPU_TYPE='nvidia'), stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual((run.returncode, run.stderr), (3, FAILURE + '\n'))
+            # On a terminal the status is still the child's and its diagnostic is on screen.
+            status, text = ScriptRun(root).finish()
+            self.assertEqual(status, 3, text)
+            self.assertIn(FAILURE, text)
+            self.assertIn('hstream-cli exited with status 3', kept(text))
+            # Stderr sent elsewhere receives the child's diagnostic unchanged, then the script's notice.
+            with (root / 'stderr.txt').open('w') as errors:
+                status, text = ScriptRun(root, stderr=errors).finish()
+            self.assertEqual(status, 3, text)
+            self.assertNotIn('damaged chapter', text)
+            self.assertEqual((root / 'stderr.txt').read_text(), FAILURE + '\nhstream-cli exited with status 3\n')
+
+    def test_signals_retire_the_child_and_restore_the_terminal(self):
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=number), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, waiting(root))
+                run = ScriptRun(root)
+                child = run.decoding()
+                began = time.monotonic()
+                run.process.send_signal(number)
+                status, text = run.finish()
+                # The signal ends the run; the child would otherwise decode for minutes.
+                self.assertLess(time.monotonic() - began, 15)
+                self.assertEqual(status, 128 + number, text)
+                self.assertTrue(gone(child))
+                self.assertEqual(text.count('\033[?25l'), text.count('\033[?25h'))
+                self.assertIn(PROGRESS[1], kept(text))
+                self.assertIn(f'Benchmark cancelled by {number.name}', kept(text))
+
+    def test_a_child_that_closed_its_output_is_still_watched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, waiting(root, then='os.close(1); os.close(2)'))
+            run = ScriptRun(root)
+            child = run.decoding()
+            time.sleep(1)  # Both pipes have reached their end; only the process is left to watch.
+            self.assertIsNone(run.process.poll())
+            began = time.monotonic()
+            run.process.send_signal(signal.SIGINT)
+            status, text = run.finish()
+            self.assertLess(time.monotonic() - began, 15)
+            self.assertEqual(status, 128 + signal.SIGINT, text)
+            self.assertTrue(gone(child))
+            self.assertEqual(text.count('\033[?25l'), text.count('\033[?25h'))
+
+    def test_a_terminal_that_goes_away_exits_as_a_hangup(self):
+        # The pseudo-terminal becomes the script's controlling terminal, as a shell's is.
+        session = ('import fcntl, os, sys, termios\nos.setsid()\nfcntl.ioctl(1, termios.TIOCSCTTY, 0)\n'
+                   'os.execv(sys.argv[1], sys.argv[1:])')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, waiting(root))
+            master, slave = pty.openpty()
+            process = subprocess.Popen([sys.executable, '-c', session] + script(root), cwd=root,
+                                       env=environment(GPU_TYPE='nvidia'), stdin=subprocess.DEVNULL, stdout=slave,
+                                       stderr=slave)
+            os.close(slave)
+            try:
+                shown = b''
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline and not ((root / 'fixture.pid').exists() and b'45/100' in shown):
+                    if select.select([master], [], [], 0.1)[0]:
+                        shown += os.read(master, 65536)
+                self.assertIn(b'45/100', shown)
+                child = int((root / 'fixture.pid').read_text())
+                began = time.monotonic()
+                os.close(master)  # Nobody holds the terminal any more: the kernel hangs the session up.
+                master = None
+                self.assertEqual(process.wait(timeout=30), 128 + signal.SIGHUP)
+                self.assertLess(time.monotonic() - began, 15)
+                self.assertTrue(gone(child))
+            finally:
+                if master is not None:
+                    os.close(master)
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+
+    def test_redirected_run_cancelled_before_the_benchmark_says_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'checking'
+            fixture(root, COMPLETE, backend=f'import pathlib, time; pathlib.Path({str(marker)!r}).touch(); '
+                                            'time.sleep(1.5)')
+            process = subprocess.Popen(script(root), env=environment(GPU_TYPE='nvidia'), stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            deadline = time.monotonic() + 30
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(marker.exists())
+            process.send_signal(signal.SIGINT)
+            output, errors = process.communicate(timeout=30)
+        # As before this change: the status says it, and neither stream gets a new line.
+        self.assertEqual((process.returncode, output, errors), (128 + signal.SIGINT, '', ''))
+
+    def test_child_ended_by_a_signal_is_reported_as_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, '''
+                import os, signal
+                os.kill(os.getpid(), signal.SIGKILL)
+            ''')
+            status, text = ScriptRun(root).finish()
+        self.assertEqual(status, 128 + signal.SIGKILL, text)
+        self.assertIn('hstream-cli was ended by SIGKILL', kept(text))
+
+
+if __name__ == '__main__':
+    unittest.main()

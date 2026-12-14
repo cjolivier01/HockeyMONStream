@@ -241,6 +241,16 @@ py_test(
     main = "benchmark_stitching_test.py",
 )
 
+# Its waits for a stand-in benchmark run to 30 s, so a failure is reported as one and not as a timeout.
+py_test(
+    name = "benchmark_decode_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["benchmark_decode.py", "benchmark_decode_test.py", "benchmark_stitching.py"],
+    imports = ["."],
+    main = "benchmark_decode_test.py",
+)
+
 # docs/calibration-wall-time.md: a calibration's phases and timed steps, from its log.
 py_test(
     name = "calibration_timeline_test",
