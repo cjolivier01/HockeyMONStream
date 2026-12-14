@@ -229,15 +229,17 @@ pair's reload and match (`feature-load`, `feature-match`), every Hugin tool
 
 The time around the solve has records too. The NVIDIA hstream-cli prints them
 whether or not the desktop launched it, so a desktop log, a capture of the CLI
-and a browser session hold the same rows. Its four query modes
-(`--program-batch-capabilities`, `--tensorrt-runtime-info`,
-`--resolve-engine-path`, `--int8-sample-verify`) print what their callers
-parse and no record, and neither does a launch it refuses before the
-application starts (exit 78). A launch that ends before its first stage has
-ended prints none either: `--help`, `--version`, an option the parser does
-not know, and the combinations the application refuses right after parsing.
-The ROCm build's hstream-cli is another application and prints none of them
-(`docs/amd-gpu.md`):
+and a browser session hold the same rows. Its five query modes
+(`--benchmark-backend`, `--program-batch-capabilities`,
+`--tensorrt-runtime-info`, `--resolve-engine-path`, `--int8-sample-verify`)
+print what their callers parse and no record, and neither does a launch it
+refuses before the application starts (exit 78). The decode benchmark,
+`--benchmark-decode` (`docs/decode-benchmark.md`), returns before the first
+stage opens as well: it prints its own lines and no record. A launch that ends
+before its first stage has ended prints none either: `--help`, `--version`, an
+option the parser does not know, and the combinations the application refuses
+right after parsing. The ROCm build's hstream-cli is another application and
+prints none of them (`docs/amd-gpu.md`):
 
 | Record | What it times |
 | --- | --- |
