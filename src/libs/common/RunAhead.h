@@ -28,9 +28,12 @@ auto RunAhead(Work work) -> std::future<decltype(work())> {
 // future for each one's result. A future's get() waits for its own work and
 // rethrows what that work threw; a work that throws does not keep the later
 // ones from running. The thread is waited for when the last of the futures
-// goes, so a caller that returns early leaves no thread behind. Where no
-// thread can be started each work runs on the thread that asks for its result,
-// when it asks; a result nobody asks for is then never made.
+// goes, so a caller that returns early leaves no thread behind. get() lets its
+// future go, so get() on the last future still held also waits for the works
+// after its own. The futures are deferred ones: wait_for and wait_until never
+// report one ready. Where no thread can be started each work runs on the
+// thread that asks for its result, when it asks; a result nobody asks for is
+// then never made.
 template <typename Work>
 auto RunAheadInTurn(std::vector<Work> works) -> std::vector<std::future<decltype(std::declval<Work&>()())>> {
   using Result = decltype(std::declval<Work&>()());

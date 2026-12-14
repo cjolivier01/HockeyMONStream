@@ -13,11 +13,13 @@
 //
 // With --held-stills the tool decodes the stills itself, to the frames they
 // were encoded from, and hands the render those a solve that still holds its
-// frames hands it: 8-bit BGR or BGRA and 16-bit BGR. A still of any other
-// kind, and one that does not decode, is left to the render, as a solve leaves
-// it. For the stills calibration writes, the eight files and the exit status
-// are the same with the option and without it, and the render of a still that
-// was handed over takes its time without the decode.
+// frames hands it: 8-bit BGR or BGRA and 16-bit BGR. The kind is the decoded
+// frame's: a still that decodes to any other kind, and one that does not
+// decode, is left to the render, as a solve leaves it. A palette still of
+// fewer than 8 bits decodes to 8-bit BGR and is handed over, though the render
+// declines that file. For the stills calibration writes, the eight files and
+// the exit status are the same with the option and without it, and the render
+// of a still that was handed over takes its time without the decode.
 
 #include <filesystem>
 #include <iostream>

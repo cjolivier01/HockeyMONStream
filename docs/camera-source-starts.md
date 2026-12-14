@@ -223,7 +223,10 @@ Every return waits for frames, audio and formats that are being read; none of
 them is interrupted, and no thread outlives the start. A start whose session
 cannot be created therefore says so once the frames are read: a quarter of a
 second later than it did without a camera start, and over two seconds later
-with starts of 5 s. `common/RunAhead` starts each of them and its future waits
+with starts of 5 s. A build against an OpenCV before 4.7, which reads the two
+frames one after the other, also begins the second read after the session has
+failed and waits for it; `docs/calibration-wall-time.md` has one such start.
+`common/RunAhead` starts each of them and its future waits
 for it; the two frames read on one thread are begun with `RunAheadInTurn`,
 whose last future waits for both. The session is created and used on the
 thread that called. hstream-cli
