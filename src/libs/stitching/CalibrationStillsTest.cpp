@@ -26,6 +26,7 @@
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/file.h>
@@ -47,6 +48,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <random>
 #include <set>
@@ -2327,6 +2329,54 @@ void test_a_still_that_cannot_be_encoded_ends_the_solve(Fixture& fixture, const 
   }
 }
 
+// What this binary's cv::imwrite, at the end of this file, does to the scratch stills of one game
+// while g_encoder_fault points here. The left still's encoder throws, as it would without memory.
+// The right still's holds its write until the attempt that runs meanwhile has been to its
+// optimizer, which turns it down, and then watches for two seconds whether that attempt's staging
+// directory goes while the still is not written yet.
+struct EncoderFault {
+  // The game's state directory, and where the fixture's optimizer leaves its notes.
+  const fs::path state;
+  const fs::path attempts;
+  std::atomic<int> thrown{0};
+  std::atomic<int> held{0};
+  std::atomic<bool> attempt_ran{false};
+  std::atomic<bool> attempt_ended_first{false};
+};
+std::atomic<EncoderFault*> g_encoder_fault{nullptr};
+
+// An encoder that throws is the stills' failure, like one that returns it, and the solve does
+// not hear of it before the other encoder is over: an attempt that has waited for its stills
+// removes its staging directory and returns, and nothing may be writing a still by then. Here
+// the left encoder throws at once and the right still is written late. The attempt, which began
+// on the stand-ins and was turned down, has to be there still when the right still is written.
+void test_an_encoder_that_throws_ends_the_solve_once_both_are_over(Fixture& fixture, const std::vector<Pair>& three) {
+  const fs::path game = fixture.make_game("encoder-throws");
+  require(fixture.take_attempts().empty(), "No earlier test may leave an attempt's notes behind");
+  EncoderFault fault{game / "_hockeymon", fixture.log};
+  g_encoder_fault = &fault;
+  const Solved solved = solve(fixture, game, std::vector<Pair>{three[2]}, true);
+  g_encoder_fault = nullptr;
+  const auto attempts = fixture.take_attempts();
+  require(
+      fault.thrown == 1 && fault.held == 1,
+      "Calibration's encoders must write through this binary's cv::imwrite, once for each still: " +
+          std::to_string(fault.thrown.load()) + " and " + std::to_string(fault.held.load()));
+  require(
+      absl::IsInternal(solved.status) && solved.status.message().rfind("Unable to write the camera stills: ", 0) == 0,
+      "An encoder that throws must end the solve with the stills' failure: " + solved.status.ToString());
+  require(
+      fault.attempt_ran && attempts.size() == 1 && is_stand_in(attempts[0].left_bytes) &&
+          is_stand_in(attempts[0].right_bytes),
+      "The fixture's attempt must run on the stand-ins while the right still is not written yet");
+  require(
+      !fault.attempt_ended_first,
+      "An attempt must not remove its staging directory while a still of its own is being encoded");
+  require(count_records(solved.output, "step=frame-encode") == 2, "Both encoders must have run: " + solved.output);
+  require(!fs::exists(game / "_hockeymon/left.png"), "A solve without its stills must publish nothing");
+  require(scratch_removed(game) && staging_removed(game), "The failed solve must leave no scratch behind");
+}
+
 // An attempt that ends while its stills are being tagged waits for them before
 // it removes its staging directory. ExifTool starts with every file this
 // process has open at that moment, a project being written into the staging
@@ -2514,6 +2564,50 @@ void test_only_unfiltered_akaze_matches_pairs_at_once() {
 
 } // namespace
 
+// This binary's cv::imwrite. The dynamic linker gives the executable's definition to every caller
+// in the process ahead of OpenCV's, so calibration's encoders, in the libraries this test links,
+// write their stills through it. That is how a test gets an encoder to throw: OpenCV's function
+// throws for no frame that the matcher takes. For every image but the two stills g_encoder_fault
+// names it is OpenCV's own, which it finds as the next definition of its own symbol.
+namespace cv {
+bool imwrite(const String& filename, InputArray image, const std::vector<int>& parameters) {
+  using Imwrite = bool (*)(const String&, InputArray, const std::vector<int>&);
+  static const Imwrite installed = [] {
+    Dl_info self{};
+    const bool named =
+        ::dladdr(reinterpret_cast<void*>(static_cast<Imwrite>(&cv::imwrite)), &self) != 0 && self.dli_sname != nullptr;
+    return named ? reinterpret_cast<Imwrite>(::dlsym(RTLD_NEXT, self.dli_sname)) : nullptr;
+  }();
+  if (!installed)
+    throw std::logic_error("This test's cv::imwrite cannot find OpenCV's");
+  EncoderFault* const fault = g_encoder_fault;
+  const fs::path file(filename);
+  std::error_code error;
+  if (fault && file.parent_path().filename().string().rfind("hstream-calibration-input-", 0) == 0 &&
+      fs::equivalent(file.parent_path().parent_path(), fault->state, error)) {
+    if (file.filename().string().rfind("left", 0) == 0) {
+      ++fault->thrown;
+      throw std::bad_alloc();
+    }
+    ++fault->held;
+    using Clock = std::chrono::steady_clock;
+    const fs::path game = fault->state.parent_path();
+    const auto turned_down = Clock::now() + std::chrono::seconds(30);
+    while (!fs::exists(fault->attempts / "0.scratch", error) && Clock::now() < turned_down)
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    fault->attempt_ran = fs::exists(fault->attempts / "0.scratch", error);
+    for (const auto until = Clock::now() + std::chrono::seconds(2); Clock::now() < until;) {
+      if (!attempt_is_staged(game)) {
+        fault->attempt_ended_first = true;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  }
+  return installed(filename, image, parameters);
+}
+} // namespace cv
+
 int main() {
   char pattern[] = "/tmp/hstream-calibration-stills-test-XXXXXX";
   const char* created = ::mkdtemp(pattern);
@@ -2561,6 +2655,7 @@ int main() {
     test_attempt_waits_for_its_stills_before_they_are_read(fixture, three);
     test_stand_ins_that_do_not_serve(fixture, three);
     test_a_still_that_cannot_be_encoded_ends_the_solve(fixture, three);
+    test_an_encoder_that_throws_ends_the_solve_once_both_are_over(fixture, three);
     test_staging_directory_outlives_the_still_taggers(fixture, three);
     test_later_attempts_publish_what_the_files_publish(fixture, three);
     test_cancellation_while_stills_are_on_their_way(fixture, three);

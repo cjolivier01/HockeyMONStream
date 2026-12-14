@@ -4504,13 +4504,18 @@ absl::Status create_control_points(
         ? tag_files({{pending.stand_ins[0], sources[0]}, {pending.stand_ins[1], sources[1]}}, false)
         : absl::OkStatus();
     pending.written = hm::RunAhead([&tag_files, encoded, files, sources]() -> absl::Status {
+      // Both encoders are over before this answers, whatever either gave or threw: an attempt
+      // that has waited for its stills removes its staging directory and returns. Without this
+      // wait an encoder that outlives a throw of the other was joined in time all the same, but
+      // only by how the futures are owned: await_stills lets go of this task when it takes the
+      // answer, and the task holds the encoders' last futures once prepare_stills has returned.
+      for (const auto& still : encoded)
+        still.wait();
       // What an encoder or the tagger throws is the stills' failure too. await_stills is also
       // asked from an attempt's cleanup, in a destructor, where an exception would end the process.
       try {
-        const absl::Status left_status = encoded[0].get();
-        const absl::Status right_status = encoded[1].get();
-        HM_RETURN_IF_ERROR(left_status);
-        HM_RETURN_IF_ERROR(right_status);
+        HM_RETURN_IF_ERROR(encoded[0].get());
+        HM_RETURN_IF_ERROR(encoded[1].get());
         return tag_files({{files[0], sources[0]}, {files[1], sources[1]}}, true);
       } catch (const std::exception& error) {
         return absl::InternalError(std::string("Unable to write the camera stills: ") + error.what());
