@@ -3965,8 +3965,11 @@ absl::Status create_control_points(
     for (size_t i = 0; i < stills.size(); ++i) {
       if (absl::IsCancelled(statuses[i]))
         return statuses[i];
+      // One insertion: the stills an attempt reads are tagged on a thread of their own, and the
+      // line must not be split by one the attempt writes meanwhile.
       if (!statuses[i].ok() && warn)
-        std::cerr << "Calibration PNG metadata unavailable for " << stills[i].first << ": " << statuses[i] << "\n";
+        std::cerr << TO_STRING(
+            "Calibration PNG metadata unavailable for " << stills[i].first << ": " << statuses[i] << "\n");
     }
     return absl::OkStatus();
   };
