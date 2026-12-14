@@ -185,8 +185,9 @@ Clean's figure is the NFS server's time, which the helper paid as well: the
 cleanup takes the game's locks, deletes those 14 files and writes the
 configuration and the inventory there. It is not a bound. An eleventh run of
 the flow, at a load average of 23 falling to 7, met a busy server: its
-stitcher load took 68 s where it takes 6 to 8, Clean's cleanup 3.4 s and
-Play's 0.10 s.
+stitcher load took 68 s where it took 6 to 8 then, Clean's cleanup 3.4 s and
+Play's 0.10 s. These runs were made without the changes to the load:
+"The stitcher load on NFS" has what a load takes with them.
 
 Each helper lasted a whole number of seconds because the process guard noticed
 its exit only at its next one-second poll: `/bin/true` under the guard took
@@ -361,8 +362,10 @@ what their processes take: see "Starting a tool".
   left is one read of the generation from the server, two hashes from memory,
   one seam decode by the checks, and hm-cupano's own decode of the seam and
   the maps; see "The stitcher load on NFS" below. The work needed is about
-  0.5 s. A calibration loads two or three times, 2.2 to 2.3 s each after the
-  first, and every later Play loads once. Two things can still add seconds.
+  0.5 s. A calibration loads once where the solve keeps its graph, twice
+  where playback is rebuilt after it and three times in Program mode ("What
+  runs more than once"), 2.2 to 2.3 s each after the first, and every later
+  Play loads once. Two things can still add seconds.
   When the host has to reclaim memory to make room for the load's own pages,
   it can give up the published files before the verification, which then
   reads them from the server again: a load of 7.2 s was recorded that way. In
@@ -406,8 +409,8 @@ what their processes take: see "Starting a tool".
 | GPU download of a calibration frame | 8, and 2 more for each fallback pair that is tried | Only the frames of the pair with the most matches stay in memory for their stills |
 | Decode of `left.png` and `right.png` | 2 per render that reads the stills, which is `nona` and the in-process render of a reframe or of retained or writer-made stills; 2 in the leveling dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files, and so does the in-process render unless a solve that matched from memory hands it the frames |
 | SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted |
-| Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
-| Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
+| Stitcher load with snapshot | 1 in calibration mode where the solve keeps its graph, 2 where playback is rebuilt after it, 3 in Program mode | One per pipeline, counted as `load-snapshot` records. `calibration/restart` says `kept` or `rebuild`. The graph is kept with unrestricted playback where the solve's frames and playback both start at zero, as in the CLI runs under "Target". A playback start or a reference time other than zero rebuilds it, as in timeline 2, and so does playback at normal speed |
+| Pipeline build and configuration | 1 in calibration mode where the solve keeps its graph; 2 builds and 1 configuration where playback is rebuilt after it; 3 of each in Program mode | Alignment, mask, playback. Builds are counted as `startup/pipeline` and `restart-create` records, configurations as `startup/stitching`. A rebuild after the solve replaces the graph in the same pass and does not configure again |
 | Cleanup of the stale calibration | 1 per Play that calibrates, 1 more per Clean | In the desktop's own process: 0.03 to 0.05 s where nothing is left to delete and 0.13 to 0.57 s for 14 files on NFS, in ten runs; 0.10 s and 3.4 s on a busy server. It was an `hstream-cli --clean` process, 1 to 3 s each. The main CLI cleans a pending generation itself |
 | Rink model session | 1 for camera roles unless the game's source record still vouches for them, 1 in the crop dialog (CPU), 1 for the mask | Never kept. The mask's is created while its frame is captured |
 | SHA-256 of the two stills in a dialog | 3 per dialog; 1 per Play of a calibrated game whose crop is not yet reviewed | The snapshot, its copy and the check at accept. Play used to hash before it looked whether the crop was reviewed, on every Play. |
@@ -901,10 +904,12 @@ timeline 2 took 95.4 s. "Maps, seam, panorama, publication" is 2.3 s of that
 (`render-native` 1.68 s for the 12050x3258 canvas, `canvas-validate` 0.21 s,
 publication 0.33 s), where timeline 2 has 21.6 s of `nona`, 14.7 s of
 `enblend` and 0.8 s of checks. The two dialogs took 7.0 and 10.8 s to become
-answerable, which is still `nona` on a reduced project and the crop dialog's
+answerable, which was still `nona` on a reduced project and the crop dialog's
 two models. The stitcher load after the solve (10.5 s) and reading the
-retained stills back (10.0 s) are now the two largest machine costs of the
-flow.
+retained stills back (10.0 s) were then the two largest machine costs of the
+flow. That run had none of the changes to those three. The dialogs' times
+with them are under timeline 2's table and a load's in "The stitcher load on
+NFS"; retained stills are decoded four pairs at a time ("Three timelines").
 
 A saved leveling edit on the calibration that run left is a reframe, and the
 desktop's saved-leveling case drove one: the Level rink dialog was given four
@@ -1302,7 +1307,13 @@ timing does, so `stitching/CalibrationFailure` drops `HSTREAM_TIMING` lines by
 name; a new reader that filters on text has to do the same. A reader that
 compares two runs has to leave `ms=` out: `scripts/configurator_guard.py`
 keeps each record's scope, step and detail, in order, and no detail holds a
-time. Timed today: each
+time. The order is the same in two runs only for steps that run one after the
+other: steps that run side by side print their records as each ends. A start
+that infers the roles of two cameras prints `roles-model`, `roles-decode`,
+`sync-audio` and `source-format-ahead` so
+(["startup"](#startup-the-first-start-of-a-new-game)), and the guard's
+reference fixture, which keeps its saved roles, prints none of them. Timed
+today: each
 calibration frame downloaded (`frame-download`), each still encoded
 (`frame-encode`) or produced by a writer (`frame-write`), each frame's
 metadata read from its chapter (`frame-exif-native`, which says why when it
@@ -1317,7 +1328,11 @@ validation (`canvas-validate`), publication (`publish-prepare`,
 (`stitcher/load-source-check`, `load-snapshot`, `load-snapshot-check`,
 `load-identity`, `load-masks`, `load-verify`, `load-gpu`) and what
 calibration does with a dialog's answer before it goes on (`prompt-apply`,
-with `leveling` or `crop` as its detail). The parts of a render overlap, so
+with `leveling` or `crop` as its detail). Before any of that, under
+`scope=startup` and in the table below with the other records of the start:
+each camera's audio read for synchronization (`sync-audio`), the correlation
+of the two (`sync-correlate`) and the track formats a start that infers reads
+ahead (`source-format-ahead`). The parts of a render overlap, so
 their sum is more than `render-native`. On the reference path the two `nona`
 processes, one a camera, are one `tool` record for the pair. Records from
 worker threads overlap: an ExifTool read ends long after the steps it ran
@@ -1362,9 +1377,9 @@ each preview from its request to the picture (`leveling-preview`,
 for a running estimate's first read and stopping the render. A snapshot that
 could not be loaded and an estimate that returned no rectangle are timed too,
 with `no-snapshot`, `no-preview` or `no-estimate` as detail. The desktop's log
-view colours a line that says "failed" as an error, so no record says it. A
-dialog opened outside a run, from **Level rink…** or **Adjust crop…**, logs
-the same records.
+view colours a line that says "failed" as an error, so no dialog record says
+it. A dialog opened outside a run, from **Level rink…** or **Adjust crop…**,
+logs the same records.
 
 The time around the solve has records too. The NVIDIA hstream-cli prints them
 whether or not the desktop launched it, so a desktop log, a capture of the CLI
@@ -1386,7 +1401,8 @@ prints none of them (`docs/amd-gpu.md`):
 | `startup/runtime-init`, `assets`, `configuration`, `stitching`, `models`, `pipeline`, `video`, `decoding` | Each startup stage, printed when the next begins. All but `runtime-init`, which the application's own start opens, are the stages `HSTREAM_STARTUP` names for the desktop. `video` holds the PAUSED preroll, so the stitcher's start is inside it. `decoding` ends at the request to play and reads near zero: the wait it announces is `first-batch`. |
 | `startup/first-batch` | From the request to play to the first batch that leaves the sources. |
 | `startup/optics`, `artifacts`, `roles`, `sync`, `source-format`, `bit-depth` | Inside `stitching`. `roles` says where Left and Right came from: `inferred` by the rink model, `named` by recordings that name their side, `explicit` for the operator's lists, or `reused` for saved ones the start keeps; a start that settles neither side leaves the initial `reused`. `sync` says `reused`, or the configured `stitching.sync_method` when the cameras are synchronized again: `audio`, `imu` or `auto`. `auto` tries the gyroscopes and falls back to audio, and the record does not say which of the two ran. `source-format` has no detail. `bit-depth` says `header`, `probed N` for the chapters the discoverer was asked about, or `forced`. See "The start of the process". |
-| `startup/roles-model`, `roles-decode`, `roles-infer` | When the rink model decides the roles: the session, each camera's frame, read on a thread of its own while the session is created, and each camera's inference. The session and the frames overlap, so the records add up to more than `roles`. |
+| `startup/roles-model`, `roles-decode`, `roles-infer` | When the rink model decides the roles: the session, each camera's frame, read while the session is created, and each camera's inference. Each frame is read on a thread of its own, or the two one after the other on one thread in a build against an OpenCV before 4.7. The session and the frames overlap, so the records add up to more than `roles`. |
+| `startup/sync-audio`, `sync-correlate`, `source-format-ahead` | When the cameras are synchronized by audio: one camera's audio read (`sync-audio`, with the camera's first chapter as detail) and the correlation of the two (`sync-correlate`, inside `sync`). A start that infers the roles of two cameras reads every chapter's track format on a thread of its own meanwhile (`source-format-ahead`) and, where `stitching.sync_method` is `audio` and the offsets are due, each camera's audio on a thread of its own too, so those records overlap `roles`. Any other start reads the audio inside `sync` and prints no `source-format-ahead`. See ["startup"](#startup-the-first-start-of-a-new-game). |
 | `startup/teardown` | From the end of one pass's main loop to the next pass's configuration, where a run builds more than one pipeline: the graceful stop, the destruction of the graph and the reload of the configuration. The last pass of a run prints none. |
 | `calibration/invalidate` | The cleanup of a stale calibration, detail `all` or `control-points`. The desktop writes the same record into its own log for a cleanup it runs itself, with `manual` for Clean Stitching and the number of files removed, also by a cleanup that then failed. |
 | `calibration/retained-frames` | The check of retained stills when the stitcher starts. |
@@ -1781,7 +1797,8 @@ them. After that it reads every chapter's track format. These ran in turn.
 Now, in a game of two cameras, each camera's frame, each camera's audio and
 the track formats are read on five threads while the session is created; the
 start then infers the two frames, saves the roles and correlates the audio it
-already holds.
+already holds. A build against an OpenCV before 4.7 reads the two frames on
+one thread, one after the other ("An OpenCV before 4.7", below).
 [camera-source-starts.md](camera-source-starts.md#a-start-that-infers-and-synchronizes)
 has the rules: what is reported and saved is what doing them in turn gave.
 
@@ -1863,11 +1880,20 @@ finds every chapter remembered. The third run after, as
     2.73      0.00  startup/bit-depth header
 ```
 
+Each of the six records that overlap is printed when its step ends, so their
+order is not the same from one start to the next. The four quiet-host runs of
+`08bb1f21a` above print their `startup` records in one order, and each of the
+four runs of the change in an order of its own: the two on NFS differ in which
+camera's `roles-decode` comes first, and the two on local disk in which
+camera's `sync-audio` does. A comparison of two starts' records in order,
+which `scripts/configurator_guard.py` makes, holds only for starts that keep
+their roles.
+
 New records, all under `scope=startup`:
 
 | Record | What it times |
 | --- | --- |
-| `sync-audio` | One camera's audio read for synchronization, with the camera's first chapter as detail. Two for a start that reads ahead, on threads of their own; two inside `sync` otherwise. |
+| `sync-audio` | One camera's audio read for synchronization, with the camera's first chapter as detail. Two for a start that reads ahead, on threads of their own, and one more inside `sync` for a camera whose read begun ahead is not the window and length synchronization reads; two inside `sync` otherwise. |
 | `sync-correlate` | The correlation of the two cameras' audio, inside `sync`. |
 | `source-format-ahead` | Every chapter's track format read on a thread of its own while the roles are inferred. Only a start that infers the roles of two cameras prints it. |
 
@@ -2074,8 +2100,8 @@ with that. The thread count is a setting OpenCV has from 4.7, so the read did
 not compile with the 4.6 of Ubuntu 24.04; and on the Jetson four threads are
 the slowest of the counts measured. A read that seeks now uses six threads
 where OpenCV has the setting. A build against an older OpenCV opens every file
-as it did before the change and reads it with the default count, a thread for
-each processor.
+as it did before the change, with a decoder thread for each processor, and
+reads the two frames one after the other.
 
 On `mini`, first starts of fresh private copies with one probe build that took
 the count of a read that seeks from its environment, the counts in turns with
@@ -2190,25 +2216,64 @@ captured frames, and 17.3 and 14.8 s without starts, with 5.2 and 3.8 s, at
 loads of 9.2 to 13.6. Each pair published the same bytes in the fourteen
 files.
 
-**An OpenCV before 4.7** cannot be told the count. The probe build opened
-every file the way such a build does, which here is with sixteen decoder
-threads, in turns with the runs of the first table of this part. Without
-starts the stage took 2.17, 2.17 and 2.18 s, against 1.83, 1.74 and 1.75 s
-with the one thread and 3.34, 3.23 and 3.13 s before: each frame took 0.74 to
-0.82 s instead of 0.31 to 0.32 s, and the session 1.39 to 1.41 s instead of
-0.97 to 1.04 s. With 5 s on both cameras it took 3.88 and 4.14 s, against 3.10
-to 3.20 s with four or six threads and 5.51 and 5.61 s before. Two
-sixteen-thread decoders at once hold more than one after the other did: the
-process peaked at 6.4 to 6.5 GB without starts and 8.1 to 8.2 GB with 5 s on
-both cameras, where the build before peaked at 5.0 to 5.3 GB and 5.5 to
-5.6 GB. A complete calibration peaks at 6.0 to 6.2 GB later on, before and
-after alike, so it is the start with camera starts that raises what a
-calibration needs of such a build, by about 2 GB here. With the count set a
-first start stays under that: 3.7 to 3.9 GB without starts and 4.1 to 4.8 GB
-with them. That is this host imitating the older OpenCV. On a host that has
-it, `ripper` with Ubuntu 24.04.5 and OpenCV 4.6.0, the ROCm build compiles and
-the tests of the frames and of the audio pass; the ROCm application infers no
-roles, so nothing was timed there.
+**An OpenCV before 4.7** cannot be told the count, and gives every decoder a
+thread for each processor. From 4.7 OpenCV's own default is sixteen at most,
+and this code sets the count anyway; 4.6 has no cap. On `ripper`, 32
+processors with Ubuntu 24.04.5 and its OpenCV 4.6.0, a probe that opens a
+chapter the plain way ran 32 decoder threads, and 64 while it read both
+cameras at once. Each decoder thread holds a frame, so two such decoders at
+once hold twice what one after the other did before the overlap. A build
+against an older OpenCV therefore reads the pair's two frames one after the
+other, in camera order, on one thread, still while the session is created.
+Audio and track formats are read as in any other build.
+
+The change first read the pair at once in such a build too. A probe build
+that opened every file the plain way, which on `mini` is with sixteen decoder
+threads, then took 2.17, 2.17 and 2.18 s for the stage without starts and
+3.88 and 4.14 s with 5 s on both cameras, and peaked at 6.4 to 6.5 GB and 8.1
+to 8.2 GB resident, where the build before the overlap peaked at 5.0 to
+5.3 GB and 5.5 to 5.6 GB.
+
+The pair in turn was imitated the same way, by four builds: the tree this is
+stacked on, `edb175da1`; the change with its version check turned off, as it
+was at `d83ab8a4c` and with the pair read in turn; and the change as built.
+Three first starts of each took turns in each of two holds of the GPU lock on
+`mini`, at loads of 1.7 to 4.7 without starts and 4.4 to 10.6 with 5 s on
+both cameras. `startup/stitching` in seconds, and the process's peak resident
+memory:
+
+| Build | No starts | Peak | 5 s, both cameras | Peak |
+| --- | ---: | ---: | ---: | ---: |
+| Before the overlap: each frame at its turn | 3.14 to 3.37 | 5.0 to 5.2 GB | 5.42 to 6.73 | 5.5 to 5.6 GB |
+| Older OpenCV imitated, the pair at once | 2.18 to 2.26 | 6.3 to 6.5 GB | 3.96 to 4.16 | 8.1 to 8.2 GB |
+| Older OpenCV imitated, the pair in turn | 2.10 to 2.28 | 4.8 to 4.9 GB | 3.97 to 4.34 | 5.2 to 5.4 GB |
+| As built, with the count set | 1.78 to 2.35 | 3.7 to 4.1 GB | 3.14 to 3.63 | 4.6 GB |
+
+In turn the process peaks under where it did before the overlap, and the
+stage takes what it took with the pair at once, to within 0.2 s. One
+sixteen-thread decoder leaves the session processors that two took from it:
+with 5 s on both cameras the session took 1.90 to 2.08 s beside the pair in
+turn and 2.75 to 3.27 s beside the pair at once, and each frame 1.71 to
+2.05 s instead of 3.12 to 3.33 s. Without starts each frame took 0.54 to
+0.65 s instead of 0.78 to 0.88 s. A complete calibration peaks at 6.0 to
+6.2 GB later on, before and after the overlap alike, so the pair at once
+raised what a calibration needs of such a build by about 2 GB and the pair in
+turn does not. The saved configuration is `97f229e5…` in the 24 runs without
+starts and `6c45336f…` in the 24 with them.
+
+On `ripper` itself the probe read both cameras' frames, three runs of each,
+at a load that rose from 2.3 to 6.8 while the probe ran. Without a start the
+pair at once took 2.97 to 3.03 s and peaked at 9.4 GB, and in turn
+4.93 to 5.07 s and 4.8 GB. At 5 s the pair at once took 4.93 to 5.11 s and
+11.3 GB, and in turn 7.79 to 7.83 s and 5.8 GB. One camera alone took 2.7
+and 2.8 s and 4.7 GB without a start, and 4.1 s and 5.7 GB at 5 s: a
+32-thread decoder works through 32 frames to return one. Each camera's frame
+had one hash both ways. So on that host a pair read in turn is 2 to 2.9 s
+later than a pair read at once would be, and holds half as much. Those are
+the probe's figures, frames only: the NVIDIA application was not built or run
+on `ripper`. The ROCm build compiles there and the tests of the frames and of
+the audio pass, the case that holds the pair's reads in turn among them; the
+ROCm application infers no roles, so no start was timed there.
 
 ## handoff: the frames a solve matched go straight on
 

@@ -2,6 +2,7 @@
 
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -17,18 +18,20 @@
 
 #include <fcntl.h>
 #include <opencv2/core.hpp>
+#include <opencv2/core/version.hpp>
 #include <opencv2/videoio.hpp>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
 // The session, the frames and the inferences of a start that infers the
 // cameras' sides: that the frames of a pair of cameras are read while the
-// session is created and those of any other number in turn, which frame a
-// camera start selects, what is reported when one of them fails, and what a
-// cancelled start leaves. The last case is the start the applications run,
-// which creates the model's session itself. The recordings are Motion JPEG
-// files OpenCV writes itself, so the test needs no ffmpeg and runs wherever
-// the library builds.
+// session is created and those of any other number in turn, whether the
+// pair's two reads run at once, which frame a camera start selects, what is
+// reported when one of them fails, and what a cancelled start leaves. The
+// last case is the start the applications run, which creates the model's
+// session itself. The recordings are Motion JPEG files OpenCV writes itself,
+// so the test needs no ffmpeg and runs wherever the library builds.
 
 namespace fs = std::filesystem;
 
@@ -126,6 +129,53 @@ bool roles_saved(const fs::path& game) {
   return saved["game"] && saved["game"]["videos"];
 }
 
+// A camera whose recording is a named pipe. A read cannot open the pipe
+// before somebody opens it for writing and cannot end while that end stays
+// open, so whoever holds the writing end knows the read is under way.
+struct PipeCamera {
+  fs::path pipe;
+  std::atomic<bool> stop{false};
+  std::thread hanging_up;
+
+  explicit PipeCamera(fs::path file) : pipe(std::move(file)) {
+    fs::create_directories(pipe.parent_path());
+    if (::mkfifo(pipe.c_str(), 0600) != 0)
+      pipe.clear();
+  }
+  // The writing end once a read has the pipe open, or -1 if none came in time.
+  int read_under_way(std::chrono::milliseconds wait) const {
+    const auto deadline = std::chrono::steady_clock::now() + wait;
+    for (;;) {
+      const int end = ::open(pipe.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+      if (end >= 0 || std::chrono::steady_clock::now() > deadline)
+        return end;
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  }
+  // From here on every read of the pipe ends: its writing end is opened for
+  // whoever comes and closed without a byte, which is no recording.
+  void hang_up() {
+    hanging_up = std::thread([this] {
+      while (!stop) {
+        const int end = ::open(pipe.c_str(), O_WRONLY | O_CLOEXEC);
+        if (end >= 0)
+          ::close(end);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+    });
+  }
+  ~PipeCamera() {
+    if (!hanging_up.joinable())
+      return;
+    stop = true;
+    // A reading end lets the thread out of an open nobody else answers.
+    const int reader = ::open(pipe.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    hanging_up.join();
+    if (reader >= 0)
+      ::close(reader);
+  }
+};
+
 // What a session's inference finds: the rink at the right edge of the first
 // frame it is shown and at the left edge of every later one, which makes the
 // first camera Left and the second Right, and leaves no side for a third.
@@ -212,6 +262,42 @@ bool test_session_and_frames_overlap(const fs::path& root) {
     } else {
       ok &= expect(false, "the inferred roles must be saved");
     }
+  }
+
+  {
+    // The pair's two reads run at once where OpenCV can be told the decoder's
+    // thread count, which is from 4.7 (cv::CAP_PROP_N_THREADS). With an older
+    // one the second camera's read does not begin while the first's is under
+    // way. The cameras here are named pipes, and the session's creation holds
+    // the first one's read open while it looks for the second's.
+    const auto game = root / "pipes";
+    PipeCamera first(game / "cam1/GX010001.MP4"), second(game / "cam2/GX010001.MP4");
+    ok &= expect(!first.pipe.empty() && !second.pipe.empty(), "the named pipes must be created");
+    const bool in_turn = CV_VERSION_MAJOR < 4 || (CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR < 7);
+    int first_under_way = -1, second_beside_it = -1;
+    Session session;
+    const auto status = configure_game_orientation(game.string(), [&]() -> absl::StatusOr<RinkOrientationInference> {
+      first_under_way = first.read_under_way(std::chrono::seconds(30));
+      second_beside_it = second.read_under_way(in_turn ? std::chrono::milliseconds(200) : std::chrono::seconds(30));
+      first.hang_up();
+      second.hang_up();
+      for (const int end : {first_under_way, second_beside_it})
+        if (end >= 0)
+          ::close(end);
+      return session.inference();
+    });
+    ok &= expect(first_under_way >= 0, "the first camera's read is under way while the session is created");
+    if (in_turn)
+      ok &= expect(
+          second_beside_it < 0, "where the pair is read in turn the second read does not begin beside the first");
+    else
+      ok &= expect(second_beside_it >= 0, "the pair's two reads are under way at once");
+    const bool no_recording = absl::IsNotFound(status) &&
+        std::string(status.message()).find("cam1/GX010001.MP4") != std::string::npos && session.inferred_on.empty() &&
+        !roles_saved(game) && session.released();
+    ok &= expect(no_recording, "a pipe that yields no recording is reported for the first camera");
+    if (!no_recording)
+      std::cerr << status << '\n';
   }
 
   // What is reported is what creating the session and then reading and

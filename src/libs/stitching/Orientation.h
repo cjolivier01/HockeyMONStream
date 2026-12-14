@@ -40,6 +40,9 @@ using RinkOrientationInference = std::function<absl::StatusOr<RinkProfile>(const
 // Only a game with two cameras is read ahead so. Any other number cannot be
 // given sides: each of those frames is read at its camera's turn, and none
 // after the inference that ends the function.
+// A build against an OpenCV before 4.7 cannot set the decoder's thread count
+// and reads the pair's frames one after the other on one thread, still while
+// the session is created.
 // `is_cancelled` is asked before each camera's turn. A session being created
 // and a frame being read are not interrupted; the function waits for them.
 absl::Status configure_game_orientation(
