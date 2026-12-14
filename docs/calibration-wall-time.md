@@ -2537,6 +2537,18 @@ build.
   run and the base's, as between any two runs: six runs of the same stills and
   project, three of them from before this change, gave six files. `enblend`'s
   seam and panorama follow them.
+- Chapters left to ExifTool, on the NFS home: the reference game with
+  `HSTREAM_FRAME_EXIF_READER=exiftool`, 21.5 s of machine time. The two
+  chapters were read ahead, `frame-exif-read` 9.7 s each, and the stills were
+  encoded meanwhile, 1.2 s each. The stand-ins were tagged when the reads
+  ended, and `pto_gen` took 0.02 s on them. The render took 2.46 s,
+  `frame-await` 0.00 s, the two links 1 ms, the second `pto_gen` 0.24 s and
+  `publish-prepare` 0.56 s. A second process queued on the stitch lock for
+  3.9 s and got it with both stills at one link and the scratch directory
+  still there; neither still changed in the two seconds after, and the
+  scratch directory was gone. The thirteen published files are the native
+  reader's byte for byte. Frames from more than two chapters, whose chapters
+  are read when a still is tagged, were not run this way.
 - A renderer that declines, Auto Crop's preview, an OpenCV mapping backend, a
   second attempt after a rejected one, a plan from its captured frames and
   from its retained bundle, match inspection, manual matches, writer-made

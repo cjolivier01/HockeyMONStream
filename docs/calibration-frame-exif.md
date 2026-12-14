@@ -336,8 +336,15 @@ and its file keeps both names until that process lets go. Nothing should
 hold a still's scratch name at that point of a solve: its encoder has closed
 it, and the ExifTool and Hugin processes that were started while it was open
 have ended. A solve of GoPro chapters on the NFS home had both stills at one
-link when it released the lock (`docs/calibration-wall-time.md`). A solve
-whose chapters ExifTool has to read was not run there.
+link when it released the lock (`docs/calibration-wall-time.md`). So had a
+solve of the same game with its two chapters left to ExifTool
+(`HSTREAM_FRAME_EXIF_READER=exiftool`), which reads them ahead: the two reads
+took 9.7 s each and ended 7.3 s after the stills were encoded, the attempt
+then started on its stand-ins, and a second process that had queued on the
+stitch lock for 3.9 s got it with both stills at one link and saw no change in
+the two seconds after. The thirteen files it published are the native
+reader's byte for byte. Chapters that are read when a still is tagged, as the
+frames of more than two chapters are, were not run on NFS.
 
 Where the file system makes no hard link the still is copied as before, and
 so is every retained input, from a selected-frame bundle or a match set:
