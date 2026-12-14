@@ -1386,7 +1386,7 @@ prints none of them (`docs/amd-gpu.md`):
 | `startup/runtime-init`, `assets`, `configuration`, `stitching`, `models`, `pipeline`, `video`, `decoding` | Each startup stage, printed when the next begins. All but `runtime-init`, which the application's own start opens, are the stages `HSTREAM_STARTUP` names for the desktop. `video` holds the PAUSED preroll, so the stitcher's start is inside it. `decoding` ends at the request to play and reads near zero: the wait it announces is `first-batch`. |
 | `startup/first-batch` | From the request to play to the first batch that leaves the sources. |
 | `startup/optics`, `artifacts`, `roles`, `sync`, `source-format`, `bit-depth` | Inside `stitching`. `roles` says where Left and Right came from: `inferred` by the rink model, `named` by recordings that name their side, `explicit` for the operator's lists, or `reused` for saved ones the start keeps; a start that settles neither side leaves the initial `reused`. `sync` says `reused`, or the configured `stitching.sync_method` when the cameras are synchronized again: `audio`, `imu` or `auto`. `auto` tries the gyroscopes and falls back to audio, and the record does not say which of the two ran. `source-format` has no detail. `bit-depth` says `header`, `probed N` for the chapters the discoverer was asked about, or `forced`. See "The start of the process". |
-| `startup/roles-model`, `roles-decode`, `roles-infer` | When the rink model decides the roles: the session, each camera's frame, read on a thread of its own while the session is created, and each camera's inference. The session and the frames overlap, so the records add up to more than `roles`. |
+| `startup/roles-model`, `roles-decode`, `roles-infer` | When the rink model decides the roles: the session, each camera's frame, read while the session is created, and each camera's inference. Each frame is read on a thread of its own, or the two one after the other on one thread in a build against an OpenCV before 4.7. The session and the frames overlap, so the records add up to more than `roles`. |
 | `startup/teardown` | From the end of one pass's main loop to the next pass's configuration, where a run builds more than one pipeline: the graceful stop, the destruction of the graph and the reload of the configuration. The last pass of a run prints none. |
 | `calibration/invalidate` | The cleanup of a stale calibration, detail `all` or `control-points`. The desktop writes the same record into its own log for a cleanup it runs itself, with `manual` for Clean Stitching and the number of files removed, also by a cleanup that then failed. |
 | `calibration/retained-frames` | The check of retained stills when the stitcher starts. |
@@ -1780,7 +1780,8 @@ them. After that it reads every chapter's track format. These ran in turn.
 Now, in a game of two cameras, each camera's frame, each camera's audio and
 the track formats are read on five threads while the session is created; the
 start then infers the two frames, saves the roles and correlates the audio it
-already holds.
+already holds. A build against an OpenCV before 4.7 reads the two frames on
+one thread, one after the other ("An OpenCV before 4.7", below).
 [camera-source-starts.md](camera-source-starts.md#a-start-that-infers-and-synchronizes)
 has the rules: what is reported and saved is what doing them in turn gave.
 
@@ -2082,8 +2083,8 @@ with that. The thread count is a setting OpenCV has from 4.7, so the read did
 not compile with the 4.6 of Ubuntu 24.04; and on the Jetson four threads are
 the slowest of the counts measured. A read that seeks now uses six threads
 where OpenCV has the setting. A build against an older OpenCV opens every file
-as it did before the change and reads it with the default count, a thread for
-each processor.
+as it did before the change, with a decoder thread for each processor, and
+reads the two frames one after the other.
 
 On `mini`, first starts of fresh private copies with one probe build that took
 the count of a read that seeks from its environment, the counts in turns with
@@ -2198,22 +2199,61 @@ captured frames, and 17.3 and 14.8 s without starts, with 5.2 and 3.8 s, at
 loads of 9.2 to 13.6. Each pair published the same bytes in the fourteen
 files.
 
-**An OpenCV before 4.7** cannot be told the count. The probe build opened
-every file the way such a build does, which here is with sixteen decoder
-threads, in turns with the runs of the first table of this part. Without
-starts the stage took 2.17, 2.17 and 2.18 s, against 1.83, 1.74 and 1.75 s
-with the one thread and 3.34, 3.23 and 3.13 s before: each frame took 0.74 to
-0.82 s instead of 0.31 to 0.32 s, and the session 1.39 to 1.41 s instead of
-0.97 to 1.04 s. With 5 s on both cameras it took 3.88 and 4.14 s, against 3.10
-to 3.20 s with four or six threads and 5.51 and 5.61 s before. Two
-sixteen-thread decoders at once hold more than one after the other did: the
-process peaked at 6.4 to 6.5 GB without starts and 8.1 to 8.2 GB with 5 s on
-both cameras, where the build before peaked at 5.0 to 5.3 GB and 5.5 to
-5.6 GB. A complete calibration peaks at 6.0 to 6.2 GB later on, before and
-after alike, so it is the start with camera starts that raises what a
-calibration needs of such a build, by about 2 GB here. With the count set a
-first start stays under that: 3.7 to 3.9 GB without starts and 4.1 to 4.8 GB
-with them. That is this host imitating the older OpenCV. On a host that has
-it, `ripper` with Ubuntu 24.04.5 and OpenCV 4.6.0, the ROCm build compiles and
-the tests of the frames and of the audio pass; the ROCm application infers no
-roles, so nothing was timed there.
+**An OpenCV before 4.7** cannot be told the count, and gives every decoder a
+thread for each processor. From 4.7 OpenCV's own default is sixteen at most,
+and this code sets the count anyway; 4.6 has no cap. On `ripper`, 32
+processors with Ubuntu 24.04.5 and its OpenCV 4.6.0, a probe that opens a
+chapter the plain way ran 32 decoder threads, and 64 while it read both
+cameras at once. Each decoder thread holds a frame, so two such decoders at
+once hold twice what one after the other did before the overlap. A build
+against an older OpenCV therefore reads the pair's two frames one after the
+other, in camera order, on one thread, still while the session is created.
+Audio and track formats are read as in any other build.
+
+The change first read the pair at once in such a build too. A probe build
+that opened every file the plain way, which on `mini` is with sixteen decoder
+threads, then took 2.17, 2.17 and 2.18 s for the stage without starts and
+3.88 and 4.14 s with 5 s on both cameras, and peaked at 6.4 to 6.5 GB and 8.1
+to 8.2 GB resident, where the build before the overlap peaked at 5.0 to
+5.3 GB and 5.5 to 5.6 GB.
+
+The pair in turn was imitated the same way, by four builds: the tree this is
+stacked on, `edb175da1`; the change with its version check turned off, as it
+was at `d83ab8a4c` and with the pair read in turn; and the change as built.
+Three first starts of each took turns in each of two holds of the GPU lock on
+`mini`, at loads of 1.7 to 4.7 without starts and 4.4 to 10.6 with 5 s on
+both cameras. `startup/stitching` in seconds, and the process's peak resident
+memory:
+
+| Build | No starts | Peak | 5 s, both cameras | Peak |
+| --- | ---: | ---: | ---: | ---: |
+| Before the overlap: each frame at its turn | 3.14 to 3.37 | 5.0 to 5.2 GB | 5.42 to 6.73 | 5.5 to 5.6 GB |
+| Older OpenCV imitated, the pair at once | 2.18 to 2.26 | 6.3 to 6.5 GB | 3.96 to 4.16 | 8.1 to 8.2 GB |
+| Older OpenCV imitated, the pair in turn | 2.10 to 2.28 | 4.8 to 4.9 GB | 3.97 to 4.34 | 5.2 to 5.4 GB |
+| As built, with the count set | 1.78 to 2.35 | 3.7 to 4.1 GB | 3.14 to 3.63 | 4.6 GB |
+
+In turn the process peaks under where it did before the overlap, and the
+stage takes what it took with the pair at once, to within 0.2 s. One
+sixteen-thread decoder leaves the session processors that two took from it:
+with 5 s on both cameras the session took 1.90 to 2.08 s beside the pair in
+turn and 2.75 to 3.27 s beside the pair at once, and each frame 1.71 to
+2.05 s instead of 3.12 to 3.33 s. Without starts each frame took 0.54 to
+0.65 s instead of 0.78 to 0.88 s. A complete calibration peaks at 6.0 to
+6.2 GB later on, before and after the overlap alike, so the pair at once
+raised what a calibration needs of such a build by about 2 GB and the pair in
+turn does not. The saved configuration is `97f229e5…` in the 24 runs without
+starts and `6c45336f…` in the 24 with them.
+
+On `ripper` itself the probe read both cameras' frames, three runs of each,
+at a load that rose from 2.3 to 6.8 while the probe ran. Without a start the
+pair at once took 2.97 to 3.03 s and peaked at 9.4 GB, and in turn
+4.93 to 5.07 s and 4.8 GB. At 5 s the pair at once took 4.93 to 5.11 s and
+11.3 GB, and in turn 7.79 to 7.83 s and 5.8 GB. One camera alone took 2.7
+and 2.8 s and 4.7 GB without a start, and 4.1 s and 5.7 GB at 5 s: a
+32-thread decoder works through 32 frames to return one. Each camera's frame
+had one hash both ways. So on that host a pair read in turn is 2 to 2.9 s
+later than a pair read at once would be, and holds half as much. Those are
+the probe's figures, frames only: the NVIDIA application was not built or run
+on `ripper`. The ROCm build compiles there and the tests of the frames and of
+the audio pass, the case that holds the pair's reads in turn among them; the
+ROCm application infers no roles, so no start was timed there.

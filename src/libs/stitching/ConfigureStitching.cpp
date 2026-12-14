@@ -7248,7 +7248,7 @@ absl::Status configure_orientation(
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
   return configure_game_orientation(
       game_dir,
-      // Called while the cameras' frames are read on threads of their own.
+      // Called while the cameras' frames are read beside it.
       [&]() -> absl::StatusOr<RinkOrientationInference> {
         std::unique_ptr<RinkSegmentation> model;
         hm::ScopedStepTimer model_timer("startup", "roles-model");
