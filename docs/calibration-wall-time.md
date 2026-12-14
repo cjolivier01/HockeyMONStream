@@ -185,8 +185,9 @@ Clean's figure is the NFS server's time, which the helper paid as well: the
 cleanup takes the game's locks, deletes those 14 files and writes the
 configuration and the inventory there. It is not a bound. An eleventh run of
 the flow, at a load average of 23 falling to 7, met a busy server: its
-stitcher load took 68 s where it takes 6 to 8, Clean's cleanup 3.4 s and
-Play's 0.10 s.
+stitcher load took 68 s where it took 6 to 8 then, Clean's cleanup 3.4 s and
+Play's 0.10 s. These runs were made without the changes to the load:
+"The stitcher load on NFS" has what a load takes with them.
 
 Each helper lasted a whole number of seconds because the process guard noticed
 its exit only at its next one-second poll: `/bin/true` under the guard took
@@ -357,8 +358,10 @@ what their processes take: see "Starting a tool".
   left is one read of the generation from the server, two hashes from memory,
   one seam decode by the checks, and hm-cupano's own decode of the seam and
   the maps; see "The stitcher load on NFS" below. The work needed is about
-  0.5 s. A calibration loads two or three times, 2.2 to 2.3 s each after the
-  first, and every later Play loads once. Two things can still add seconds.
+  0.5 s. A calibration loads once where the solve keeps its graph, twice
+  where playback is rebuilt after it and three times in Program mode ("What
+  runs more than once"), 2.2 to 2.3 s each after the first, and every later
+  Play loads once. Two things can still add seconds.
   When the host has to reclaim memory to make room for the load's own pages,
   it can give up the published files before the verification, which then
   reads them from the server again: a load of 7.2 s was recorded that way. In
@@ -402,8 +405,8 @@ what their processes take: see "Starting a tool".
 | GPU download of a calibration frame | 8, and 2 more for each fallback pair that is tried | Only the frames of the pair with the most matches stay in memory for their stills |
 | Decode of `left.png` and `right.png` | 2 per render, 2 in the leveling dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files, and so does the in-process render |
 | SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted |
-| Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
-| Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
+| Stitcher load with snapshot | 1 in calibration mode where the solve keeps its graph, 2 where playback is rebuilt after it, 3 in Program mode | One per pipeline, counted as `load-snapshot` records. `calibration/restart` says `kept` or `rebuild`. The graph is kept with unrestricted playback where the solve's frames and playback both start at zero, as in the CLI runs under "Target". A playback start or a reference time other than zero rebuilds it, as in timeline 2, and so does playback at normal speed |
+| Pipeline build and configuration | 1 in calibration mode where the solve keeps its graph; 2 builds and 1 configuration where playback is rebuilt after it; 3 of each in Program mode | Alignment, mask, playback. Builds are counted as `startup/pipeline` and `restart-create` records, configurations as `startup/stitching`. A rebuild after the solve replaces the graph in the same pass and does not configure again |
 | Cleanup of the stale calibration | 1 per Play that calibrates, 1 more per Clean | In the desktop's own process: 0.03 to 0.05 s where nothing is left to delete and 0.13 to 0.57 s for 14 files on NFS, in ten runs; 0.10 s and 3.4 s on a busy server. It was an `hstream-cli --clean` process, 1 to 3 s each. The main CLI cleans a pending generation itself |
 | Rink model session | 1 for camera roles unless the game's source record still vouches for them, 1 in the crop dialog (CPU), 1 for the mask | Never kept. The mask's is created while its frame is captured |
 | SHA-256 of the two stills in a dialog | 3 per dialog; 1 per Play of a calibrated game whose crop is not yet reviewed | The snapshot, its copy and the check at accept. Play used to hash before it looked whether the crop was reviewed, on every Play. |
@@ -895,10 +898,12 @@ timeline 2 took 95.4 s. "Maps, seam, panorama, publication" is 2.3 s of that
 (`render-native` 1.68 s for the 12050x3258 canvas, `canvas-validate` 0.21 s,
 publication 0.33 s), where timeline 2 has 21.6 s of `nona`, 14.7 s of
 `enblend` and 0.8 s of checks. The two dialogs took 7.0 and 10.8 s to become
-answerable, which is still `nona` on a reduced project and the crop dialog's
+answerable, which was still `nona` on a reduced project and the crop dialog's
 two models. The stitcher load after the solve (10.5 s) and reading the
-retained stills back (10.0 s) are now the two largest machine costs of the
-flow.
+retained stills back (10.0 s) were then the two largest machine costs of the
+flow. That run had none of the changes to those three. The dialogs' times
+with them are under timeline 2's table and a load's in "The stitcher load on
+NFS"; retained stills are decoded four pairs at a time ("Three timelines").
 
 A saved leveling edit on the calibration that run left is a reframe, and the
 desktop's saved-leveling case drove one: the Level rink dialog was given four
@@ -1355,9 +1360,9 @@ each preview from its request to the picture (`leveling-preview`,
 for a running estimate's first read and stopping the render. A snapshot that
 could not be loaded and an estimate that returned no rectangle are timed too,
 with `no-snapshot`, `no-preview` or `no-estimate` as detail. The desktop's log
-view colours a line that says "failed" as an error, so no record says it. A
-dialog opened outside a run, from **Level rink…** or **Adjust crop…**, logs
-the same records.
+view colours a line that says "failed" as an error, so no dialog record says
+it. A dialog opened outside a run, from **Level rink…** or **Adjust crop…**,
+logs the same records.
 
 The time around the solve has records too. The NVIDIA hstream-cli prints them
 whether or not the desktop launched it, so a desktop log, a capture of the CLI
