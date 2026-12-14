@@ -1060,8 +1060,10 @@ int main() {
 
   // stitching.canvas_renderer follows baseline -> user -> game -> CLI on its way to the
   // stitcher's canvas-renderer property, with a native property outranking the canonical key of
-  // its own layer only. It is a render-time choice: resolving it writes nothing to the game and
-  // is part of nothing the worker's claim binds.
+  // its own layer only. Those two keys are its only spellings: the stitcher's underscore and
+  // private-property ones, which the bin builder would serialize after the resolved value, are
+  // dropped whatever they hold. It is a render-time choice: resolving it writes nothing to the
+  // game and is part of nothing the worker's claim binds.
   {
     const fs::path hugin_baseline_root = root / "baseline-hugin-renderer";
     const fs::path missing_baseline_root = root / "baseline-no-renderer";
@@ -1087,6 +1089,8 @@ int main() {
     };
     const char* const canonical = "stitching.canvas_renderer";
     const char* const native = "pipeline.hmstitcher.canvas-renderer";
+    const char* const private_property = "pipeline.hmstitcher.private-properties.canvas-renderer";
+    const char* const underscored = "pipeline.hmstitcher.canvas_renderer";
     const char* const invalid = "stitching.canvas_renderer must be \"native\" or \"hugin\"";
     int renderer_case_index = 0;
     for (const RendererCase& test : std::vector<RendererCase>{
@@ -1180,6 +1184,40 @@ int main() {
               canonical,
               "",
               invalid},
+             {"private properties under the game's canonical key",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: native}\n"
+              "pipeline: {hmstitcher: {private-properties: {canvas-renderer: hugin, canvas_renderer: hugin}}}",
+              "",
+              canonical,
+              "native",
+              ""},
+             {"a private property that names no renderer",
+              &hugin_baseline_root,
+              "",
+              "pipeline: {hmstitcher: {private-properties: {canvas-renderer: enblend}}}",
+              "",
+              canonical,
+              "hugin",
+              ""},
+             {"a private CLI property under the user's canonical key",
+              &baseline_root,
+              "stitching: {canvas_renderer: native}",
+              "",
+              "hugin",
+              private_property,
+              "native",
+              ""},
+             {"the underscore spelling in the game",
+              &baseline_root,
+              "",
+              "pipeline: {hmstitcher: {canvas_renderer: hugin}}",
+              "",
+              canonical,
+              "native",
+              ""},
+             {"the underscore spelling on the CLI", &baseline_root, "", "", "hugin", underscored, "native", ""},
              {"an unknown CLI value", &baseline_root, "", "", "both", canonical, "", invalid},
              {"an unknown native value", &baseline_root, "", "", "enblend", native, "", invalid},
              {"a value that is no scalar",
@@ -1232,6 +1270,13 @@ int main() {
       ok &= expect(
           second.ok() && mapped.IsScalar() && mapped.as<std::string>() == test.expected,
           "The canvas renderer must resolve baseline, user, game and CLI in that order");
+      const YAML::Node mapped_stitcher = configurator.config()["pipeline"]["hmstitcher"];
+      const YAML::Node mapped_private = mapped_stitcher["private-properties"];
+      ok &= expect(
+          !mapped_stitcher["canvas_renderer"].IsDefined() &&
+              (!mapped_private.IsMap() ||
+               (!mapped_private["canvas-renderer"].IsDefined() && !mapped_private["canvas_renderer"].IsDefined())),
+          "No other spelling of the canvas renderer may reach the bin builder, where it would outrank the layers");
       // Neither resolving it nor publishing the worker's effective choices may write the
       // renderer into the game or claim it: the saved calibration stays what it was.
       const std::string saved_before = *test.game ? std::string(test.game) + "\n" : std::string();

@@ -5747,6 +5747,21 @@ absl::Status Configurator::map_common_config_keys() {
     HM_ASSIGN_OR_RETURN(
         parsed_canvas_renderer, hm::stitching::ParseCanvasRenderer(selected_canvas_renderer.as<std::string>()));
     stitcher["canvas-renderer"] = hm::stitching::CanvasRendererName(parsed_canvas_renderer);
+    // Those two keys are the setting's only spellings. The bin builder serializes private
+    // properties after the resolved value and the parser reads either top-level spelling into one
+    // field, so another spelling left here would outrank every layer, a CLI override and the
+    // desktop's choice included. It is dropped, and said.
+    const auto drop_canvas_renderer_spelling = [](YAML::Node owner, const char* key, const char* path) {
+      if (!owner.IsMap() || !owner[key].IsDefined())
+        return;
+      std::cerr << "Warning: ignoring " << path << "; stitching.canvas_renderer chooses the renderer\n";
+      owner.remove(key);
+    };
+    drop_canvas_renderer_spelling(stitcher, "canvas_renderer", "pipeline.hmstitcher.canvas_renderer");
+    drop_canvas_renderer_spelling(
+        stitcher["private-properties"], "canvas-renderer", "pipeline.hmstitcher.private-properties.canvas-renderer");
+    drop_canvas_renderer_spelling(
+        stitcher["private-properties"], "canvas_renderer", "pipeline.hmstitcher.private-properties.canvas_renderer");
 
     // Resolve each spelling in its explicit layer before validating the winner. Private
     // properties are serialized last by the bin builder, so leaving a losing alias there

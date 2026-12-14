@@ -1418,9 +1418,11 @@ absl::Status PipelineApplication::configureInstances(
         for (const std::map<std::string, std::string>& options : pipeline_options_) {
           for (const auto& kv_item : options) {
             // Legacy stage -1 deliberately ignores playback overrides, but
-            // calibration still needs the selected memory policy.
+            // calibration still needs the selected memory policy, and the
+            // renderer of the maps this stage makes.
             if (current_stage_ < 0 && kv_item.first != "runtime.gpu_memory_profile" &&
-                kv_item.first != "runtime.gpu-memory-profile") {
+                kv_item.first != "runtime.gpu-memory-profile" && kv_item.first != "stitching.canvas_renderer" &&
+                kv_item.first != "pipeline.hmstitcher.canvas-renderer") {
               continue;
             }
             layer[kv_item.first] = kv_item.second;
