@@ -1,6 +1,7 @@
-// The Stitched controls' Map renderer: stitching.canvas_renderer in the main window. It shows the
-// resolved value, saves the canonical key, reaches the runner, follows its neighbours' enabled
-// state, ignores the wheel, and never marks a saved calibration stale.
+// The Stitched controls' Map renderer: stitching.canvas_renderer in the main window. It sits under
+// the mapping backend, shows the resolved value, saves the canonical key, reaches the runner,
+// follows its neighbours' enabled state from the moment a game loads, returns to the inherited
+// value on Reset Controls, ignores the wheel, and never marks a saved calibration stale.
 #include "src/apps/hstream-ui/HStreamWindow.h"
 
 #include <QtCore/QDir>
@@ -10,7 +11,9 @@
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QWheelEvent>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QGridLayout>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
@@ -19,6 +22,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <utility>
 
 #include <yaml-cpp/yaml.h>
 
@@ -33,6 +37,10 @@ struct HStreamWindowTestAccess {
   }
   static QString LoadError(HStreamWindow& window) {
     return window.saved_control_config_load_error_;
+  }
+  // Reset Controls, as its button runs it.
+  static void Reset(HStreamWindow& window) {
+    window.resetCameraControls();
   }
   // A run that owns the pipeline, as the enabled-state rules see one.
   static void SetPipeline(HStreamWindow& window, QProcess* process) {
@@ -65,6 +73,14 @@ YAML::Node Saved(const QTemporaryDir& games, const char* game) {
 int Count(const QStringList& arguments, const QString& option) {
   return static_cast<int>(arguments.count(option));
 }
+// A widget's row and column in the grid that lays it out.
+std::pair<int, int> Cell(QWidget* widget) {
+  auto* grid = qobject_cast<QGridLayout*>(widget->parentWidget()->layout());
+  Require(grid != nullptr && grid->indexOf(widget) >= 0, "The control must be laid out in its tab's grid");
+  int row = -1, column = -1, row_span = 0, column_span = 0;
+  grid->getItemPosition(grid->indexOf(widget), &row, &column, &row_span, &column_span);
+  return {row, column};
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -84,6 +100,10 @@ int main(int argc, char** argv) {
   Write(games.filePath("plain/_hockeymon/config.yaml"), "{}\n");
   Write(games.filePath("hugin/_hockeymon/config.yaml"), "stitching: {canvas_renderer: hugin}\n");
   Write(games.filePath("unknown/_hockeymon/config.yaml"), "stitching: {canvas_renderer: enblend}\n");
+  // Saved under an OpenCV mapping backend, which reaches neither renderer.
+  Write(
+      games.filePath("opencv/_hockeymon/config.yaml"),
+      "stitching: {mapping_backend: opencv-magsac, run_autooptimizer: false}\n");
   // A completed calibration as the desktop records one, with the match selection it was solved
   // with: a completed game without one reads as the historical Legacy mode. Only the state
   // matters here: the renderer must leave it alone.
@@ -139,6 +159,15 @@ int main(int argc, char** argv) {
           renderer->itemData(1) == "hugin" && renderer->itemText(1) == "Hugin (nona + enblend)" &&
           label->text() == "Map renderer" && label->buddy() == renderer && !renderer->toolTip().isEmpty(),
       "The Map renderer control must offer Built-in and Hugin under its label");
+  // Its row: directly under the mapping backend and above the autooptimizer, label in front.
+  {
+    const auto [backend_row, backend_column] = Cell(backend);
+    Require(
+        Cell(renderer) == std::pair{backend_row + 1, backend_column} &&
+            Cell(label) == std::pair{backend_row + 1, Cell(Find<QLabel>(window, "mappingBackendLabel")).second} &&
+            Cell(Find<QCheckBox>(window, "runAutooptimizerCheck")).first == backend_row + 2,
+        "The Map renderer row must sit between the mapping backend and the autooptimizer");
+  }
 
   // The resolved value: the baseline's for a game that names none, the game's own otherwise.
   select("plain");
@@ -258,6 +287,40 @@ int main(int argc, char** argv) {
     running.waitForFinished(5000);
     Require(both_disabled, "A run that owns the pipeline disables the renderer with the mapping backend");
     Require(backend->isEnabled() && renderer->isEnabled(), "Both are enabled again once the run is gone");
+  }
+
+  // The same holds from the moment a game is loaded: the load sets the mapping backend with its
+  // signal blocked, and the renderer must not wait for the next status poll to follow it.
+  select("opencv");
+  Require(
+      backend->currentData() == "opencv-magsac" && backend->isEnabled() && !renderer->isEnabled(),
+      "Loading a game saved under an OpenCV backend must disable the renderer at once");
+  select("plain");
+  Require(
+      backend->currentData() == "nona" && renderer->isEnabled(),
+      "Loading a NONA game after it must enable the renderer at once");
+
+  // Reset Controls returns it to the inherited value, and leaves it alone while a run owns the
+  // pipeline, as it leaves the mapping backend.
+  select("hugin");
+  Require(renderer->currentData() == "hugin" && !save->isEnabled(), "The Hugin fixture must reload clean");
+  HStreamWindowTestAccess::Reset(window);
+  Require(
+      renderer->currentData() == shipped && save->isEnabled(),
+      "Reset Controls must return the renderer to the inherited value and mark the preset dirty");
+  select("plain");
+  select("hugin");
+  {
+    QProcess running;
+    running.start("sleep", {"30"});
+    Require(running.waitForStarted(5000), "Cannot start the stand-in pipeline process");
+    HStreamWindowTestAccess::SetPipeline(window, &running);
+    HStreamWindowTestAccess::Reset(window);
+    const bool kept = renderer->currentData() == "hugin";
+    HStreamWindowTestAccess::SetPipeline(window, nullptr);
+    running.kill();
+    running.waitForFinished(5000);
+    Require(kept, "Reset Controls during a run must keep the renderer the next run was given");
   }
 
   // A value that is neither renderer is a configuration error for the desktop too: the game does

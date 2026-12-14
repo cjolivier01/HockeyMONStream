@@ -21701,6 +21701,8 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
     const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
     run_autooptimizer_check_->setEnabled(!running && mappingBackend() == "nona");
   }
+  // The mapping backend was set above with its signal blocked, so nothing told the renderer.
+  updateCanvasRendererAvailability();
   if (stitch_frame_time_edit_) {
     const bool blocked = stitch_frame_time_edit_->blockSignals(true);
     setStitchFrameTime(default_stitch_frame_time_);
@@ -22433,6 +22435,7 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
       const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
       run_autooptimizer_check_->setEnabled(!running && mappingBackend() == "nona");
     }
+    updateCanvasRendererAvailability();
     updateStitchFrameTimeAvailability();
     for (const auto& [id, value] : staged_controls) {
       const auto double_spin = camera_double_spinboxes_.find(id);
