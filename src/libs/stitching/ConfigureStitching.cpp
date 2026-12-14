@@ -3894,8 +3894,9 @@ absl::Status create_control_points(
   }
 
   // A captured set with a reader for every image is matched from memory, and a
-  // still is written when something reads the file. Any other captured set
-  // goes through its writers and the files, and needs a writer for every image.
+  // still is written when a solve attempt is given its pair or something keeps
+  // it. Any other captured set goes through its writers and the files, and
+  // needs a writer for every image.
   bool reader_inputs = !using_cached_inputs;
   bool writer_inputs = true;
   std::vector<std::pair<fs::path, fs::path>> input_files;

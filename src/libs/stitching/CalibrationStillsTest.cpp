@@ -7,10 +7,11 @@
 // each still's EXIF is checked at the time Hugin reads it: chapters ExifTool
 // has to read, and GoPro chapters, whose frames are read without it.
 //
-// A solve from memory writes the stills an attempt reads while the attempt
-// runs. Its tools are handed stand-ins, the attempt waits for the stills where
-// something opens one, and a second set of scripts carries such a solve to
-// publication: what a dialog, nona and publication find is checked there.
+// A solve from memory writes the stills of the pair an attempt is given while
+// the attempt runs. Its tools are handed stand-ins, the attempt waits for the
+// stills where something opens one, and a second set of scripts carries such a
+// solve to publication: what a dialog, nona and publication find is checked
+// there.
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
@@ -862,7 +863,7 @@ void require_tagged(const std::vector<Attempt>& attempts, const std::vector<size
 
 // with_writers: writers beside the readers, which must stay unused, or readers
 // alone, as the NVIDIA entry point supplies them.
-std::vector<Attempt> test_readers_write_only_the_stills_hugin_reads(
+std::vector<Attempt> test_readers_write_only_the_stills_of_attempted_pairs(
     Fixture& fixture,
     const std::vector<Pair>& pairs,
     const std::string& name,
@@ -901,9 +902,13 @@ std::vector<Attempt> test_readers_write_only_the_stills_hugin_reads(
   require(
       calls.most_frames_held >= 2 && calls.most_frames_held <= (options.filter_matches ? 4u : 8u),
       "Calibration held " + std::to_string(calls.most_frames_held) + " frames at once");
-  // Only what an attempt reads becomes a file, each once, and it stays for the
-  // attempts after it. An attempt's own stills are being written while it runs:
-  // they are complete when the next attempt begins.
+  // Only the stills of a pair an attempt was given become files, each once, and
+  // they stay for the attempts after it. An attempt's own stills are being
+  // written while it runs on their stand-ins, and are complete when the next
+  // attempt begins. Whether the attempt comes to open them makes no difference:
+  // the optimizer turns every attempt down here, and every pair's stills are
+  // written, though only the second attempt, which finds the pooled attempt's
+  // pair complete, is handed stills.
   std::set<std::string> written;
   for (size_t n = 0; n < attempts.size(); ++n) {
     for (const std::string& still : written)
@@ -914,11 +919,11 @@ std::vector<Attempt> test_readers_write_only_the_stills_hugin_reads(
       for (const char* role : {"left", "right"})
         require(
             written.count(still_name(role, index)) == 1 || attempts[n].scratch.count(still_name(role, index)) == 0,
-            "Attempt " + std::to_string(n) + " found the still of a pair nothing has read");
+            "Attempt " + std::to_string(n) + " found the still of a pair no attempt has been given");
   }
   require(
       count_records(output, "step=frame-encode") == 2 * pairs.size() && encoded_pairs(output).size() == pairs.size(),
-      "Each still an attempt reads must be encoded once");
+      "Each still of a pair an attempt is given must be encoded once");
   if (fixture.tags(options))
     require_tagged(attempts, order, options.gopro);
   // The first attempt begins while its stills are being encoded, and is handed
@@ -2697,7 +2702,8 @@ int main() {
     const std::vector<Pair> three(pairs.begin(), pairs.begin() + 3);
     test_akaze_matches_the_same_on_any_thread(pairs);
     test_only_unfiltered_akaze_matches_pairs_at_once();
-    const auto from_readers = test_readers_write_only_the_stills_hugin_reads(fixture, pairs, "readers", {}, false);
+    const auto from_readers =
+        test_readers_write_only_the_stills_of_attempted_pairs(fixture, pairs, "readers", {}, false);
     test_writers_alone_match_the_readers(fixture, pairs, from_readers, {}, "writers");
     test_writers_alone_match_the_readers(fixture, pairs, from_readers, {0, 2, 3, 4}, "one-pair-without-readers");
     // 8-bit surfaces arrive with an alpha channel that the still keeps and the
@@ -2705,12 +2711,12 @@ int main() {
     // either path hands Hugin carry the same EXIF.
     const auto pairs_8 = make_pairs(CV_8UC4, 3);
     const auto from_readers_8 =
-        test_readers_write_only_the_stills_hugin_reads(fixture, pairs_8, "readers-8-bit", kTagged);
+        test_readers_write_only_the_stills_of_attempted_pairs(fixture, pairs_8, "readers-8-bit", kTagged);
     test_writers_alone_match_the_readers(fixture, pairs_8, from_readers_8, {}, "writers-8-bit", kTagged);
-    const auto from_three = test_readers_write_only_the_stills_hugin_reads(fixture, three, "readers-three");
+    const auto from_three = test_readers_write_only_the_stills_of_attempted_pairs(fixture, three, "readers-three");
     // A matcher that runs on the calling thread takes one pair at a time.
     const auto from_filtered =
-        test_readers_write_only_the_stills_hugin_reads(fixture, three, "readers-filtered", kFiltered);
+        test_readers_write_only_the_stills_of_attempted_pairs(fixture, three, "readers-filtered", kFiltered);
     test_writers_alone_match_the_readers(fixture, three, from_filtered, {}, "writers-filtered", kFiltered);
     test_inspection_keeps_every_still(fixture, three, from_three, kTagged);
     test_inspection_keeps_every_still(fixture, pairs, from_readers);

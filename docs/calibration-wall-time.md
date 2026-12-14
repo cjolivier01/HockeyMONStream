@@ -42,7 +42,7 @@ the harness memory peaks below. It was a scratch program that called
 as a retained plan, with scripts in place of Hugin's tools so that it stopped
 at the first solve attempt, and printed the timing records and its own
 resident size. The time to encode eight stills at once, under "Stills are
-written when something reads them", came from another scratch benchmark and
+written for the pairs a solve tries", came from another scratch benchmark and
 cannot be repeated from a checkout either.
 
 ### 1. A new game, played in Program mode
@@ -301,11 +301,15 @@ what their processes take: see "Starting a tool".
   0.25 s run by hand and in 0.4 to 1.0 s inside calibration, on local disk as
   on NFS. `calibration_frame_exif_test` holds the two rewrites to the same
   bytes for PNGs laid out like the stills.
-- **Stills are written when something reads them.** The four pairs are
+- **Stills are written for the pairs a solve tries.** The four pairs are
   consecutive frames, 50 ms of video: nothing sets
   `calibration-sample-span-ns`. The matcher, which shrinks a frame to 1920
   pixels of 8-bit gray, takes them from memory, and only the pair a Hugin
-  attempt reads is encoded and tagged. A selected-frame plan or match
+  attempt is given is encoded and tagged. That is the pair the solve
+  publishes, and also the pair of any attempt that was turned down first.
+  Since an attempt starts on stand-ins
+  ([handoff](#handoff-the-frames-a-solve-matched-go-straight-on)), nothing
+  opens the stills of one that is turned down. A selected-frame plan or match
   inspection keeps every still: those are encoded on up to eight threads
   (eight at once took 1.4 s on local disk in a benchmark, one took 1.0 s) and
   tagged two at a time, and the matcher takes the frames that were downloaded
@@ -395,10 +399,10 @@ what their processes take: see "Starting a tool".
 | Work | Times | Why |
 | --- | ---: | --- |
 | Full render of maps, seam and panorama | 1 per solve, 1 more per saved leveling or crop edit | The dialogs inside a solve come before the render. An edit saved afterwards is a reframe: maps, seam and panorama are built again and the rink mask and scoreboard are invalidated. Leveling and crop saved separately are two reframes. In the timelines the render is `nona` and `enblend`. |
-| PNG encode | 2 for each pair a solve attempt reads; 8 with a plan or match inspection, and for a writer-made set | A reader's frame becomes a file when an attempt reads it or something keeps it. Writers make their files before matching |
-| ExifTool rewrite | 2 for each pair a solve attempt reads, and 2 more for the pair's stand-ins when the solve matched from memory; 8 with a plan or match inspection | A still is tagged before anything opens it or before it is kept, and a stand-in before `pto_gen` reads it. The rest stay untagged |
-| Read of a frame's metadata from its GoPro chapter | 8 when the frames come from one chapter of each camera or every still is tagged; otherwise 2 for each pair a solve attempt reads | Milliseconds each. A frame is read once |
-| ExifTool read of a chapter | None for a GoPro chapter the native reader takes. For any other: 2 for frames from one chapter of each camera; otherwise 2 for each pair a solve attempt reads, or every chapter with a plan or match inspection | Only a tagged still needs its chapter |
+| PNG encode | 2 for each pair a solve attempt is given; 8 with a plan or match inspection, and for a writer-made set | A reader's frame becomes a file when an attempt is given its pair or something keeps it. An attempt that is turned down on stand-ins has opened neither still. Writers make their files before matching |
+| ExifTool rewrite | 2 for each pair a solve attempt is given, and 2 more for the pair's stand-ins when the solve matched from memory; 8 with a plan or match inspection | A still is tagged before anything opens it or before it is kept, and a stand-in before `pto_gen` reads it. The rest stay untagged |
+| Read of a frame's metadata from its GoPro chapter | 8 when the frames come from one chapter of each camera or every still is tagged; otherwise 2 for each pair a solve attempt is given | Milliseconds each. A frame is read once |
+| ExifTool read of a chapter | None for a GoPro chapter the native reader takes. For any other: 2 for frames from one chapter of each camera; otherwise 2 for each pair a solve attempt is given, or every chapter with a plan or match inspection | Only a tagged still needs its chapter |
 | GPU download of a calibration frame | 8, and 2 more for each fallback pair that is tried | Only the frames of the pair with the most matches stay in memory for their stills |
 | Decode of `left.png` and `right.png` | 2 per render that reads the stills, which is `nona` and the in-process render of a reframe or of retained or writer-made stills; 2 in the leveling dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files, and so does the in-process render unless a solve that matched from memory hands it the frames |
 | SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted |
@@ -2229,7 +2233,7 @@ to the end of `publish-commit` the solve took 4.89 and 5.56 s on NFS against
 Three changes, one commit each:
 
 1. The renderer takes the frames. The solve keeps the two frames of the pair
-   an attempt reads and hands them to the in-process renderer
+   an attempt is given and hands them to the in-process renderer
    (`HuginProject::Options::image_pixels`,
    `PanoramaArtifactOptions::stills`). A still that was handed over prints no
    `render-decode` record. A reframe, retained stills and writer-made stills
@@ -2246,6 +2250,15 @@ Three changes, one commit each:
 3. A captured still is published as a hard link to the scratch file instead
    of a copy of it. The scratch name is removed before the publication, so
    the published still has one name from the start.
+
+An attempt that the optimizer turns down has run on its stand-ins and opened
+neither still. The two stills are written all the same: the attempt's cleanup
+waits for them before its staging directory goes, and the solve waits for
+them before its next attempt. So a solve whose first pairs are turned down
+encodes and tags two stills for every pair it tries, as it did when a pair's
+stills were written before its attempt began. `calibration_stills_test`
+holds the count with an optimizer that turns every attempt down: every
+pair's two stills are encoded once.
 
 ### Before and after
 

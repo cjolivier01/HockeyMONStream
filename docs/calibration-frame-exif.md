@@ -5,18 +5,22 @@ GoPro GPMF or Insta360 metadata. This applies to both one-pass and
 configure-only calibration. The selected calibration pair keeps its EXIF when
 published to the game directory as `left.png` and `right.png`.
 
-The stills a Hugin attempt reads are tagged: the pair that ends up published,
-and any pair an earlier, rejected attempt read. With a selected-frame plan or
-match inspection every still is tagged before it is retained or published. Any
+The stills of a pair a Hugin attempt is given are tagged: the pair that ends
+up published, and the pair of any earlier attempt that was turned down. With a
+selected-frame plan or match inspection every still is tagged before it is
+retained or published. Any
 other still stays untagged. A frame that came through an image reader is then
 never a file (`docs/calibration-wall-time.md`); a still a writer made, as for
 an end-relative sample, stays in the scratch directory without EXIF and is
 deleted with it. Calibration used to tag every sampled still.
 
 A solve that matched its frames from memory encodes and tags the pair an
-attempt reads while that attempt runs, on other threads, and the attempt
+attempt is given while that attempt runs, on other threads, and the attempt
 starts with two stand-ins for them ([Stand-ins](#stand-ins)). The stills are
-complete, with their EXIF, before anything opens one. A still that a writer
+complete, with their EXIF, before anything opens one. Nothing opens the
+stills of an attempt that the optimizer turns down on its stand-ins: they are
+written and tagged all the same, and the solve waits for them before its next
+attempt. A still that a writer
 made, and the stills a plan or an inspection keeps, are files before the first
 attempt and are tagged before it reads them, as before.
 
@@ -253,8 +257,8 @@ a frame of the reference game, in 0.18 s where the 88 MB still takes 0.37 s.
 For that pair `pto_gen` writes the same project, byte for byte, from the two
 stand-ins of 497 bytes and from the two stills.
 
-A solve from memory makes the two stand-ins of the pair an attempt reads in
-its scratch directory, as `<still>.stand-in.png`, while two threads encode
+A solve from memory makes the two stand-ins of the pair an attempt is given
+in its scratch directory, as `<still>.stand-in.png`, while two threads encode
 the stills, and tags them before a third thread tags the stills.
 `HuginProject::Configure` then gets the frames, the stand-ins and a function
 that waits for the stills (`Options::image_pixels`, `image_stand_ins`,
