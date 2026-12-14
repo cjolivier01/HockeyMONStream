@@ -406,7 +406,7 @@ what their processes take: see "Starting a tool".
 | GPU download of a calibration frame | 8, and 2 more for each fallback pair that is tried | Only the frames of the pair with the most matches stay in memory for their stills |
 | Decode of `left.png` and `right.png` | 2 per render that reads the stills, which is `nona` and the in-process render of a reframe or of retained or writer-made stills; 2 in the leveling dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files, and so does the in-process render unless a solve that matched from memory hands it the frames |
 | SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted. A compact generation is 25 MB a pass, and the load that takes the renderer's images hashes once, in its verification, not twice ([Unit floor](#unit-floor-compact-artifacts-and-the-first-load)) |
-| Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
+| Stitcher load | 2 in calibration mode, 3 in Program mode | One per pipeline. The first after an in-process render takes the renderer's images and makes no snapshot; the others read the files |
 | Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
 | Cleanup of the stale calibration | 1 per Play that calibrates, 1 more per Clean | In the desktop's own process: 0.03 to 0.05 s where nothing is left to delete and 0.13 to 0.57 s for 14 files on NFS, in ten runs; 0.10 s and 3.4 s on a busy server. It was an `hstream-cli --clean` process, 1 to 3 s each. The main CLI cleans a pending generation itself |
 | Rink model session | 1 for camera roles unless the game's source record still vouches for them, 1 in the crop dialog (CPU), 1 for the mask | Never kept. The mask's is created while its frame is captured |
@@ -1402,19 +1402,19 @@ prints none of them (`docs/amd-gpu.md`):
 | `calibration/restart` | From that message to playback restarted, detail `kept` where the graph continues and `rebuild` where it is replaced. A rebuild also prints `restart-pause`, `restart-destroy`, `restart-create` and `restart-preroll`; `restart-create` holds the second stitcher load. |
 
 A Program run of a new game builds three pipelines and prints `startup/teardown`
-twice. One such run of the CLI at `08bb1f21a`, with the game on NFS and the
+twice. One such run of the CLI at `7169a0159`, with the game on NFS and the
 host quiet, in seconds:
 
 | Between | `teardown` | `stitching` | `pipeline` | `video` | `first-batch` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Alignment and the mask pass | 0.17 | 1.01 | 0.14 | 2.28 | 0.11 |
-| The mask pass and playback | 0.16 | 2.19 | 0.08 | 2.48 | 0.04 |
+| Alignment and the mask pass | 0.18 | 0.28 | 0.14 | 0.63 | 0.11 |
+| The mask pass and playback | 0.17 | 0.94 | 0.08 | 0.70 | 0.04 |
 
 A teardown no longer holds a fixed second ([Teardown](#teardown)).
-`stitching` is the configuration again: 0.92 and 2.05 s of it are the check
+`stitching` is the configuration again: 0.19 and 0.80 s of it are the check
 of the saved artifacts (`artifacts`), and the bit depth of the fourteen
 chapters (`bit-depth`) comes from their track headers and reads 0.00 s.
-`video` holds the stitcher's load.
+`video` holds the stitcher's load, which reads the compact files there.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
 of each step; `--steps` lists every record in time order and `--run N` reads
@@ -1706,23 +1706,24 @@ which only reads.
 A full stitching calibration as close to 5 s as possible. The interval is the
 one this document opens with: from pressing Play on an uncalibrated game to
 the first stitched frame, without the time the operator spends answering
-dialogs. What each step has to become, and what it takes at `08bb1f21a`,
-which is master `85b5af7d0` with the changes described above:
+dialogs. What each step has to become, and what it takes at `7169a0159`,
+which is master `85b5af7d0` with the changes described above and those of the
+three sections that follow this one:
 
 | Step | Today | Budget |
 | --- | ---: | ---: |
 | `hstream-cli --clean` helper process | removed; Play's cleanup in process takes 0.03 to 0.05 s | 0, removed |
-| Process start to the captured frames | 4.1 s on NFS; 3.9 and 3.8 s on local disk | 2.0 s |
-| Stills: download, encode what is kept, tag | 1.8 s on NFS; 1.6 s on local disk | 1.5 s |
+| Process start to the captured frames | 2.8 s on NFS and on local disk | 2.0 s |
+| Stills: download, encode what is kept, tag | 0.5 s before the Hugin tools and 0.41 and 0.22 s after the render on NFS; 0.4 s and 0.05 and 0.08 s on local disk | 1.5 s |
 | Match features | 0.7 s on NFS and on local disk | 1.0 s |
-| Hugin project, optimizer, projection | 0.5 s on NFS; 0.1 and 0.2 s on local disk | 0.5 s |
+| Hugin project, optimizer, projection | 0.1 and 0.2 s on NFS; 0.1 s on local disk | 0.5 s |
 | Leveling dialog's own work | 5.0 s | 0.5 s |
 | Crop dialog's own work | 0.4 s | 0.5 s |
-| Maps, seam, panorama | 2.68 and 2.64 s on NFS; 1.25 and 1.24 s on local disk | 1.5 s |
-| Validate, hash, publish | 1.20 and 1.53 s on NFS; 1.15 and 1.14 s on local disk | 0.3 s |
-| Load the stitcher | 3.3 s on NFS; 0.9 s on local disk | 0.5 s |
-| Tear down and rebuild after the solve | none in Stitching Calibration mode, where the graph is kept; 5.0 s in Program mode on NFS | 0, no rebuild |
-| Program mode: the timed mask pass | 8.8 s on NFS | 3.0 s |
+| Maps, seam, panorama | 1.65 and 1.72 s on NFS; 1.10 and 1.06 s on local disk | 1.5 s |
+| Validate, hash, publish | 0.19 s on NFS; 0.28 s on local disk | 0.3 s |
+| Load the stitcher | 0.20 and 0.21 s on NFS; 0.16 and 0.18 s on local disk | 0.5 s |
+| Tear down and rebuild after the solve | none in Stitching Calibration mode, where the graph is kept; 2.0 s in Program mode on NFS | 0, no rebuild |
+| Program mode: the timed mask pass | 4.8 s on NFS | 3.0 s |
 
 The budgets add up to 8.3 s in Stitching Calibration mode and 11.3 s in
 Program mode, not to 5 s. The table says where each step has to go. It does
@@ -1737,34 +1738,43 @@ teardown, the configuration and the graph in front of them.
 Today's column is not one run. The start of the process and the solve's rows
 are two runs of timeline 3's command with the game on NFS and two with it on
 local disk, on 2026-12-13 while the host was quiet (one-minute load 1.5 to
-4.3, the runs' own). They took 15.0 and 15.3 s of machine time on NFS and 9.8
-and 9.7 s on local disk, where timeline 3's run took 117.8 s. A cell with one
+4.3, the runs' own). They took 6.8 and 6.7 s of machine time on NFS and 5.8 s
+twice on local disk, where timeline 3's run took 117.8 s. A cell with one
 figure for a filesystem had it in both runs. "Process start to the captured
-frames", "Hugin project, optimizer, projection" and "Load the stitcher" are
-the tool's phases "start to captured or retained frames", "Hugin project and
-optimizer" and "up to calibration complete". "Stills" is the eight downloads,
-0.3 s, and the phase "write and tag the solve's stills", 1.5 s on NFS and
-1.3 s on local disk. "Match features" is the longest of the four
-`feature-match` records, which run side by side. "Maps, seam, panorama" is
-`render-native`, and "Validate, hash, publish" is `canvas-validate`,
-`publish-prepare` and `publish-commit` together. The start is a new game's:
-it infers the camera roles and synchronizes. In the later Clean and Play
-under timeline 2's table, whose roles and offsets were kept and whose stills
-were retained, the process reached its frames in 2.0 s. A load on NFS can
-still take longer when the host reclaims memory during it: 5.4 and 7.2 s were
-recorded ("The stitcher load on NFS").
+frames" and "Hugin project, optimizer, projection" are the tool's phases
+"start to captured or retained frames" and "Hugin project and optimizer".
+"Stills" before the Hugin tools is the eight downloads, 0.3 s, and the phase
+"write and tag the solve's stills", which holds the pair's stand-ins: 0.2 s
+on NFS and 0.1 s on local disk. The stills are encoded and tagged beside the
+tools and the render. After the render the solve waits for them
+(`frame-await`, 0.19 and 0.00 s on NFS and 0.03 and 0.06 s on local disk) and
+asks `pto_gen` again with them (0.22 s on NFS, 0.02 s on local disk). "Match
+features" is the longest of the four `feature-match` records, which run side
+by side. "Maps, seam, panorama" is `render-native`, and "Validate, hash,
+publish" is `canvas-validate`, `publish-prepare` and `publish-commit`
+together. "Load the stitcher" is the load's records together,
+`load-source-check` to `load-gpu`. That load takes the renderer's images:
+`load-snapshot` and `load-masks` say `rendered images`. The start is a new
+game's: it infers the camera roles and synchronizes. In the later Clean and
+Play under timeline 2's table, whose roles and offsets were kept and whose
+stills were retained, the process reached its frames in 2.0 s.
 
 Those four runs keep their graph after the solve: `calibration/restart` says
-`kept`. What follows the load is the check of the completion message: 0.56 s
-on NFS, where it hashes the generation again and the tool prints it as "tear
-down and rebuild for playback", and 0.01 s on local disk.
+`kept`. What follows the load is the check of the completion message: 0.03 s
+on NFS, where it hashes the generation again, and 0.00 s on local disk.
 
 The two Program rows are one Program run of a new game on NFS that evening,
-30.2 s of machine time up to "Playback restarted". The mask pass is its 3.7 s
-from the teardown of the alignment graph to the mask frame (`teardown` 0.17 s,
-`stitching` 1.01 s, `pipeline` 0.14 s, `video` 2.28 s, `first-batch` 0.11 s)
-and the 5.1 s from that frame to the published mask. The rebuild is the
+14.0 s of machine time up to "Playback restarted". The mask pass is its 1.3 s
+from the teardown of the alignment graph to the mask frame (`teardown` 0.18 s,
+`stitching` 0.28 s, `pipeline` 0.14 s, `video` 0.63 s, `first-batch` 0.11 s)
+and the 3.5 s from that frame to the published mask. The rebuild is the
 tool's "tear down and rebuild for playback" after the mask.
+
+The trees below this one ran in turns with it. `08bb1f21a`, which is master
+with the changes described above, took 15.0 and 15.3 s on NFS, 9.8 and 9.7 s
+on local disk and 30.2 s in Program mode. With the start-up overlap
+(`066d9a5f9`) it took 13.5 and 14.1 s and 8.7 s twice, and with the stills
+hand-off as well (`55586daa2`) 12.9 and 14.0 s and 7.4 s twice.
 
 The two dialog rows are the later run under timeline 2's table; the runs
 above open no dialog.
@@ -2233,6 +2243,13 @@ where `066d9a5f9` took 13.5 and 14.1 s and 8.7 s twice. From the last match
 to the end of `publish-commit` the solve took 4.89 and 5.56 s on NFS against
 5.67 and 5.87 s, and 2.70 and 2.67 s on local disk against 4.05 and 3.90 s.
 
+What this section says of the published files and of the stitcher load after
+the solve was true of the classic files a render wrote then. A render now
+writes its maps and its seam in the compact form, on which `canvas-validate`
+and `publish-prepare` take 0.14 and 0.02 s on NFS, and the first load takes
+the renderer's images in 0.2 s
+([Unit floor](#unit-floor-compact-artifacts-and-the-first-load)).
+
 Three changes, one commit each:
 
 1. The renderer takes the frames. The solve keeps the two frames of the pair
@@ -2610,6 +2627,14 @@ Three changes, one commit each:
 and every later load are handled as before.
 `docs/dynamic-one-pass-stitching.md` describes the three and what the first
 load proves now.
+
+The figures of this section are the unit against its base, `1e6a5f796`, which
+had neither the start-up overlap nor the stills hand-off: a run of either
+build reaches its frames later than a run does now, and its render decodes
+the two stills. [Target](#target) has the three changes together on a quiet
+host: a complete calibration in 6.8 and 6.7 s with the game on NFS and in
+5.8 s twice with it on local disk, where the tree below (`55586daa2`) took
+12.9 and 14.0 s and 7.4 s twice.
 
 ### Before and after
 
