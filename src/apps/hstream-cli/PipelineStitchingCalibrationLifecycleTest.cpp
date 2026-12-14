@@ -5,6 +5,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -240,6 +241,7 @@ class PipelineProcess {
         arguments.push_back(
             "--options=pipeline.tests.pipeline-recreate-sec=" + std::to_string(pipeline_recreate_seconds));
       }
+      arguments.insert(arguments.end(), extra_arguments_.begin(), extra_arguments_.end());
       std::vector<char*> argv;
       argv.reserve(arguments.size() + 1);
       for (std::string& argument : arguments) {
@@ -255,6 +257,11 @@ class PipelineProcess {
     output_ = output_pipe[0];
     const int flags = ::fcntl(output_, F_GETFL, 0);
     return pid_ > 0 && flags >= 0 && ::fcntl(output_, F_SETFL, flags | O_NONBLOCK) == 0;
+  }
+
+  // One more argument for the command line Start builds.
+  void AddArgument(const std::string& argument) {
+    extra_arguments_.push_back(argument);
   }
 
   bool Send(const std::string& command) const {
@@ -385,6 +392,7 @@ class PipelineProcess {
   int input_{-1};
   int output_{-1};
   std::string output_text_;
+  std::vector<std::string> extra_arguments_;
 };
 
 bool write_pipeline_config(const fs::path& path) {
@@ -588,6 +596,19 @@ size_t count_occurrences(const std::string& value, const std::string& needle, si
     position += needle.size();
   }
   return count;
+}
+
+// Whether calibration ran this Hugin tool: it prints one timing record for each tool it runs.
+bool tool_ran(const std::string& output, const std::string& tool) {
+  const std::string record = "HSTREAM_TIMING scope=calibration step=tool ";
+  const std::string detail = " detail=" + tool;
+  for (size_t position = output.find(record); position != std::string::npos;
+       position = output.find(record, position + 1)) {
+    const size_t end = std::min(output.find('\n', position), output.size());
+    if (end - position >= detail.size() && output.compare(end - detail.size(), detail.size(), detail) == 0)
+      return true;
+  }
+  return false;
 }
 
 bool write_game_config(
@@ -2202,6 +2223,45 @@ int main(int argc, char** argv) {
         stop_successfully(&interrupted_rink, "in-progress rink-mask inference must accept Stop/SIGINT");
   }
 
+  // The other renderer, named as the desktop names it: on the command line, over a game that
+  // names none and a baseline that names the in-process one. The option reaches the solve through
+  // the configurator, the private configuration the bin builder writes for the stitcher, and the
+  // property the stitcher keeps for the solve it runs. A link that dropped it would not fail: the
+  // solve would render in process. So nona and enblend have to be seen running.
+  PipelineProcess hugin_renderer;
+  if (ok) {
+    ok = [&] {
+      hugin_renderer.AddArgument("--options=stitching.canvas_renderer=hugin");
+      if (!expect(
+              write_game_config(game / "_hockeymon/config.yaml", 80, "hugin-renderer", false),
+              "renderer config must be written") ||
+          !expect(
+              clean_from_control_points(argv[1], pipeline_config, game_root, "hugin-renderer"),
+              "renderer cleanup must invalidate the maps") ||
+          !expect(
+              hugin_renderer.Start(argv[1], pipeline_config, game_root, plugin_directory, "hugin-renderer", 80, true),
+              "calibration with the Hugin renderer must start") ||
+          !expect(
+              hugin_renderer.WaitFor("HSTREAM_CALIBRATION stage=calibration status=complete", 0, kCalibrationTimeout),
+              "calibration with the Hugin renderer must complete")) {
+        return false;
+      }
+      const std::string& output = hugin_renderer.output();
+      if (!expect(
+              tool_ran(output, "nona") && tool_ran(output, "enblend") &&
+                  output.find("step=render-native") == std::string::npos,
+              "stitching.canvas_renderer=hugin on the command line must render with nona and enblend, not in "
+              "process")) {
+        return false;
+      }
+      mark = hugin_renderer.Mark();
+      return expect(
+                 hugin_renderer.WaitForProgressAtOrBeyond(1, mark),
+                 "the maps nona and enblend rendered must stitch video") &&
+          stop_successfully(&hugin_renderer, "the pipeline calibrated with the Hugin renderer must stop cleanly");
+    }();
+  }
+
   if (!ok) {
     periodic_recreation.DumpOutput("periodic recreation");
     initial.DumpOutput("initial calibration");
@@ -2226,6 +2286,7 @@ int main(int argc, char** argv) {
     interrupted.DumpOutput("interrupted calibration");
     recovered.DumpOutput("recovered calibration");
     interrupted_rink.DumpOutput("interrupted rink-mask calibration");
+    hugin_renderer.DumpOutput("calibration with the Hugin renderer");
     std::cerr << "fixture retained at " << root << '\n';
   } else {
     fs::remove_all(root);
