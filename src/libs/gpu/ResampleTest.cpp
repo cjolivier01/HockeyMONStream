@@ -1,4 +1,5 @@
 #include "hstream/src/libs/gpu/Resample.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -39,13 +40,13 @@ void Gpu(cudaError_t status, const char* what) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t bytes) {
-    Gpu(cudaMalloc(&data, bytes), "allocation");
+    Gpu(hm::gpu::AllocateDeviceReady(&data, bytes), "allocation");
   }
   Buffer(Buffer&& other) noexcept : data(other.data) {
     other.data = nullptr;
   }
   ~Buffer() {
-    (void)cudaFree(data);
+    (void)hm::gpu::FreeDeviceReady(data);
   }
 };
 struct Stream {

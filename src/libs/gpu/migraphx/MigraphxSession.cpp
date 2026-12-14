@@ -1,4 +1,5 @@
 #include "hstream/src/libs/gpu/migraphx/MigraphxSession.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/migraphx/MigraphxCache.h"
 
 #include <migraphx/migraphx.hpp>
@@ -81,7 +82,7 @@ struct MigraphxSession::Impl {
       parameters.reset();
       program.reset();
       for (const auto& binding : bindings)
-        Cleanup(hipFree(binding.second.data), "free binding");
+        Cleanup(hm::gpu::FreeDeviceReady(binding.second.data), "free binding");
     } catch (const std::exception& error) {
       std::fprintf(stderr, "MIGraphX cleanup: %s\n", error.what());
     }
@@ -145,7 +146,7 @@ absl::StatusOr<std::unique_ptr<MigraphxSession>> MigraphxSession::Compile(
       const auto bytes = tensor.elements * sizeof(float);
       // Insert first so every successful allocation belongs to failure cleanup.
       auto& binding = impl->bindings.emplace(name, tensor).first->second;
-      Hip(hipMalloc(reinterpret_cast<void**>(&binding.data), bytes), "allocate model binding");
+      Hip(hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&binding.data), bytes), "allocate model binding");
       remaining -= bytes;
       impl->parameters->add(name, migraphx::argument(shape, binding.data));
     }

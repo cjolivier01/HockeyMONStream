@@ -227,7 +227,7 @@ filegroup(
 HSTREAM_AMD_CLI_DEPS = [
     "//src/libs/program:amd_video_stages",
     "//src/apps/hstream-cli/benchmark:decode_benchmark",
-    "//src/libs/common:preview_resolution",
+    "//src/libs/common:preview_resolution", "//src/libs/common:gpu_memory_profile",
     "//src/libs/recording:telemetry_replay", "//src/libs/program:run_configuration",
     "@com_google_absl//absl/cleanup", ":amd_pipeline_options", ":amd_progress_screen", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
     "//src/libs/program:hip_detector_config",

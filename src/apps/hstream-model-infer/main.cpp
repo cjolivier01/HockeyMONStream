@@ -1,4 +1,5 @@
 #include "Protocol.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <cuda_runtime_api.h>
 #include <hstream_player_tensorrt/NvInfer.h>
@@ -80,11 +81,11 @@ class Logger final : public nvinfer1::ILogger {
 class Buffer {
  public:
   explicit Buffer(size_t bytes) {
-    Cuda(cudaMalloc(&value_, bytes));
+    Cuda(hm::gpu::AllocateDeviceReady(&value_, bytes));
   }
   ~Buffer() {
     if (value_)
-      cudaFree(value_);
+      hm::gpu::FreeDeviceReady(value_);
   }
   void* data() const {
     return value_;

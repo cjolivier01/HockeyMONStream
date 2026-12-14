@@ -1,0 +1,18 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//bazel:backend.bzl", "NVIDIA_ONLY")
+
+cc_library(
+    name = "device_ownership",
+    hdrs = ["kmcuda/wrappers.h"],
+    include_prefix = "hstream/src/libs/k-means",
+    deps = ["//src/libs/gpu:runtime"],
+    target_compatible_with = NVIDIA_ONLY,
+)
+
+cc_test(
+    name = "device_ownership_test",
+    srcs = ["DeviceOwnershipTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":device_ownership"],
+    target_compatible_with = NVIDIA_ONLY,
+)

@@ -1,4 +1,5 @@
 #include "hstream/src/libs/common/Surface.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -146,10 +147,10 @@ void Ownership() {
   void* kept = nullptr;
   void* described = nullptr;
   void* batched = nullptr;
-  Check(cudaMalloc(&owned, 4096) == cudaSuccess && owned, "allocation failed");
-  Check(cudaMalloc(&kept, 4096) == cudaSuccess && kept, "allocation failed");
-  Check(cudaMalloc(&described, 4096) == cudaSuccess && described, "allocation failed");
-  Check(cudaMalloc(&batched, 4096) == cudaSuccess && batched, "allocation failed");
+  Check(hm::gpu::AllocateDeviceReady(&owned, 4096) == cudaSuccess && owned, "allocation failed");
+  Check(hm::gpu::AllocateDeviceReady(&kept, 4096) == cudaSuccess && kept, "allocation failed");
+  Check(hm::gpu::AllocateDeviceReady(&described, 4096) == cudaSuccess && described, "allocation failed");
+  Check(hm::gpu::AllocateDeviceReady(&batched, 4096) == cudaSuccess && batched, "allocation failed");
   NvBufSurfaceParams params{};
   params.width = 8;
   params.height = 8;
@@ -171,10 +172,12 @@ void Ownership() {
     SurfaceList list(&batch);
     Check(list.size() == 1 && list[0].dataptr() == batched, "a list made from a batch of one");
   }
-  Check(cudaFree(owned) != cudaSuccess, "a list left the memory it owned");
-  Check(cudaFree(kept) == cudaSuccess, "a list freed memory it did not own");
-  Check(cudaFree(described) == cudaSuccess, "a list freed the memory of a surface added by its description");
-  Check(cudaFree(batched) == cudaSuccess, "a list freed the memory of the batch it was made from");
+  Check(hm::gpu::FreeDeviceReady(owned) != cudaSuccess, "a list left the memory it owned");
+  Check(hm::gpu::FreeDeviceReady(kept) == cudaSuccess, "a list freed memory it did not own");
+  Check(
+      hm::gpu::FreeDeviceReady(described) == cudaSuccess,
+      "a list freed the memory of a surface added by its description");
+  Check(hm::gpu::FreeDeviceReady(batched) == cudaSuccess, "a list freed the memory of the batch it was made from");
 }
 
 } // namespace

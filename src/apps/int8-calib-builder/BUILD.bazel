@@ -36,7 +36,7 @@ cc_binary(
         "-lcudart",
         "-Wl,--end-group",
     ],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         "@detector_tensorrt//:sdk",
         "//src/libs/common:tensorrt_gpu_identity",
         "@local_cuda//:cuda",

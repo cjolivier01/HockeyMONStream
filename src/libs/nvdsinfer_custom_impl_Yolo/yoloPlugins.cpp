@@ -24,6 +24,7 @@
  */
 
 #include "yoloPlugins.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 namespace {
 template <typename T>
@@ -149,13 +150,7 @@ YoloLayer::YoloLayer(
 };
 
 nvinfer1::IPluginV2DynamicExt* YoloLayer::clone() const noexcept {
-  return new YoloLayer(
-      m_NetWidth,
-      m_NetHeight,
-      m_NumClasses,
-      m_NewCoords,
-      m_YoloTensors,
-      m_OutputSize);
+  return new YoloLayer(m_NetWidth, m_NetHeight, m_NumClasses, m_NewCoords, m_YoloTensors, m_OutputSize);
 }
 
 size_t YoloLayer::getSerializationSize() const noexcept {
@@ -176,10 +171,8 @@ size_t YoloLayer::getSerializationSize() const noexcept {
     totalSize += sizeof(curYoloTensor.gridSizeY);
     totalSize += sizeof(curYoloTensor.numBBoxes);
     totalSize += sizeof(curYoloTensor.scaleXY);
-    totalSize += sizeof(uint) +
-        sizeof(curYoloTensor.anchors[0]) * curYoloTensor.anchors.size();
-    totalSize += sizeof(uint) +
-        sizeof(curYoloTensor.mask[0]) * curYoloTensor.mask.size();
+    totalSize += sizeof(uint) + sizeof(curYoloTensor.anchors[0]) * curYoloTensor.anchors.size();
+    totalSize += sizeof(uint) + sizeof(curYoloTensor.mask[0]) * curYoloTensor.mask.size();
   }
 
   return totalSize;
@@ -224,10 +217,7 @@ nvinfer1::DimsExprs YoloLayer::getOutputDimensions(
     nvinfer1::IExprBuilder& exprBuilder) noexcept {
   assert(index < 1);
   return nvinfer1::DimsExprs{
-      3,
-      {inputs->d[0],
-       exprBuilder.constant(static_cast<int>(m_OutputSize)),
-       exprBuilder.constant(6)}};
+      3, {inputs->d[0], exprBuilder.constant(static_cast<int>(m_OutputSize)), exprBuilder.constant(6)}};
 }
 
 bool YoloLayer::supportsFormatCombination(
@@ -235,14 +225,11 @@ bool YoloLayer::supportsFormatCombination(
     const nvinfer1::PluginTensorDesc* inOut,
     INT nbInputs,
     INT nbOutputs) noexcept {
-  return inOut[pos].format == nvinfer1::TensorFormat::kLINEAR &&
-      inOut[pos].type == nvinfer1::DataType::kFLOAT;
+  return inOut[pos].format == nvinfer1::TensorFormat::kLINEAR && inOut[pos].type == nvinfer1::DataType::kFLOAT;
 }
 
-nvinfer1::DataType YoloLayer::getOutputDataType(
-    INT index,
-    const nvinfer1::DataType* inputTypes,
-    INT nbInputs) const noexcept {
+nvinfer1::DataType YoloLayer::getOutputDataType(INT index, const nvinfer1::DataType* inputTypes, INT nbInputs)
+    const noexcept {
   assert(index < 1);
   return nvinfer1::DataType::kFLOAT;
 }
@@ -282,26 +269,16 @@ INT YoloLayer::enqueue(
     void* d_anchors;
     void* d_mask;
     if (anchors.size() > 0) {
-      CUDA_CHECK(cudaMalloc(&d_anchors, sizeof(float) * anchors.size()));
-      CUDA_CHECK(cudaMemcpyAsync(
-          d_anchors,
-          anchors.data(),
-          sizeof(float) * anchors.size(),
-          cudaMemcpyHostToDevice,
-          stream));
+      CUDA_CHECK(hm::gpu::AllocateDeviceReady(&d_anchors, sizeof(float) * anchors.size()));
+      CUDA_CHECK(
+          cudaMemcpyAsync(d_anchors, anchors.data(), sizeof(float) * anchors.size(), cudaMemcpyHostToDevice, stream));
     }
     if (mask.size() > 0) {
-      CUDA_CHECK(cudaMalloc(&d_mask, sizeof(int) * mask.size()));
-      CUDA_CHECK(cudaMemcpyAsync(
-          d_mask,
-          mask.data(),
-          sizeof(int) * mask.size(),
-          cudaMemcpyHostToDevice,
-          stream));
+      CUDA_CHECK(hm::gpu::AllocateDeviceReady(&d_mask, sizeof(int) * mask.size()));
+      CUDA_CHECK(cudaMemcpyAsync(d_mask, mask.data(), sizeof(int) * mask.size(), cudaMemcpyHostToDevice, stream));
     }
 
-    const uint64_t inputSize =
-        (numBBoxes * (4 + 1 + m_NumClasses)) * gridSizeY * gridSizeX;
+    const uint64_t inputSize = (numBBoxes * (4 + 1 + m_NumClasses)) * gridSizeY * gridSizeX;
 
     if (mask.size() > 0) {
       if (m_NewCoords) {
@@ -343,9 +320,8 @@ INT YoloLayer::enqueue(
       }
     } else {
       void* softmax;
-      CUDA_CHECK(cudaMalloc(&softmax, sizeof(float) * inputSize * batchSize));
-      CUDA_CHECK(cudaMemsetAsync(
-          (float*)softmax, 0, sizeof(float) * inputSize * batchSize, stream));
+      CUDA_CHECK(hm::gpu::AllocateDeviceReady(&softmax, sizeof(float) * inputSize * batchSize));
+      CUDA_CHECK(cudaMemsetAsync((float*)softmax, 0, sizeof(float) * inputSize * batchSize, stream));
 
       CUDA_CHECK(cudaRegionLayer(
           inputs[i],
@@ -364,14 +340,14 @@ INT YoloLayer::enqueue(
           d_anchors,
           stream));
 
-      CUDA_CHECK(cudaFree(softmax));
+      CUDA_CHECK(hm::gpu::FreeDeviceReady(softmax));
     }
 
     if (anchors.size() > 0) {
-      CUDA_CHECK(cudaFree(d_anchors));
+      CUDA_CHECK(hm::gpu::FreeDeviceReady(d_anchors));
     }
     if (mask.size() > 0) {
-      CUDA_CHECK(cudaFree(d_mask));
+      CUDA_CHECK(hm::gpu::FreeDeviceReady(d_mask));
     }
 
     lastInputSize += numBBoxes * gridSizeY * gridSizeX;

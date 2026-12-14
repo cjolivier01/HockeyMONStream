@@ -37,8 +37,8 @@ absl::Status Probe(unsigned gpu_id) {
   const auto set_device = SDK_CUDA(cudaSetDevice);
   const auto create_stream = SDK_CUDA(cudaStreamCreateWithFlags);
   const auto destroy_stream = SDK_CUDA(cudaStreamDestroy);
-  const auto allocate = SDK_CUDA(cudaMalloc);
-  const auto release = SDK_CUDA(cudaFree);
+  const auto allocate = SDK_CUDA(cudaMallocAsync);
+  const auto release = SDK_CUDA(cudaFreeAsync);
   const auto copy = SDK_CUDA(cudaMemcpyAsync);
   const auto synchronize = SDK_CUDA(cudaStreamSynchronize);
   const auto launch_error = SDK_CUDA(cudaGetLastError);
@@ -72,9 +72,12 @@ absl::Status Probe(unsigned gpu_id) {
     unsigned char rgb[6];
   };
   void* allocation{};
-  if (auto status = cuda_status(allocate(&allocation, sizeof(Sample)), "Allocate probe pixels"); !status.ok())
+  if (auto status = cuda_status(allocate(&allocation, sizeof(Sample), stream), "Allocate probe pixels"); !status.ok())
     return status;
-  absl::Cleanup free_sample = [&] { release(allocation); };
+  absl::Cleanup free_sample = [&] {
+    release(allocation, stream);
+    synchronize(stream);
+  };
   auto* device = static_cast<Sample*>(allocation);
   // Two RGB pixels with an exact binary scale. A kernel that silently fails
   // to launch leaves the known zero output intact.

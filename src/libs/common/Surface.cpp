@@ -1,4 +1,5 @@
 #include "hstream/src/libs/common/Surface.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <cassert>
 #include <iostream>
@@ -40,7 +41,7 @@ void SurfaceList::clear() {
   for (size_t i = 0, n = nv_surface_list_.size(); i < n; ++i) {
     if (owns_.at(i)) {
       if (nv_surface_list_[i].dataPtr) {
-        (void)cudaFree(nv_surface_list_[i].dataPtr);
+        (void)hm::gpu::FreeDeviceReady(nv_surface_list_[i].dataPtr);
       }
     }
   }

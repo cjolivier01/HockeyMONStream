@@ -1,6 +1,7 @@
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -2421,7 +2422,7 @@ bool expect_snapshot_color_channels(const fs::path& tmpdir) {
         }
       }
       void* device = nullptr;
-      if (cudaMalloc(&device, pixels.size() * sizeof(uint32_t)) != cudaSuccess)
+      if (hm::gpu::AllocateDeviceReady(&device, pixels.size() * sizeof(uint32_t)) != cudaSuccess)
         return false;
       const auto copied = cudaMemcpy(device, pixels.data(), pixels.size() * sizeof(uint32_t), cudaMemcpyHostToDevice);
       NvBufSurfaceParams params{};
@@ -2433,7 +2434,7 @@ bool expect_snapshot_color_channels(const fs::path& tmpdir) {
       const auto saved = copied == cudaSuccess
           ? hm::stitching::save_stitched_image(dir.string(), hm::surface::Surface(&params), *output)
           : absl::InternalError("Cannot upload snapshot fixture");
-      cudaFree(device);
+      hm::gpu::FreeDeviceReady(device);
       const cv::Mat decoded = cv::imread((saved_state(dir) / "s.png").string(), cv::IMREAD_UNCHANGED);
       if (!saved.ok() || decoded.size() != cv::Size(160, 32) || decoded.type() != (rgba8 ? CV_8UC4 : CV_16UC3)) {
         std::cerr << "Cannot save/read GPU snapshot: " << saved << '\n';

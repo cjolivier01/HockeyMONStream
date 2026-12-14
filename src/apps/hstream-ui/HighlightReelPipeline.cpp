@@ -18,6 +18,7 @@
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/libs/common/PreviewResolution.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "src/apps/hstream-ui/HighlightMp4Audio.h"
 #include "src/apps/hstream-ui/HighlightScene.h"
 #include "src/apps/hstream-ui/HighlightWebPreview.h"
@@ -132,18 +133,18 @@ struct Texture {
         origin(tile.origin),
         reference_size(tile.reference_size) {
     const QImage image = tile.image.convertToFormat(QImage::Format_RGBA8888);
-    cuda_check(cudaMalloc(&value, size_t(width) * height * 4));
+    cuda_check(hm::gpu::AllocateDeviceReady(&value, size_t(width) * height * 4));
     const auto result = cudaMemcpy2D(
         value, width * 4, image.constBits(), image.bytesPerLine(), width * 4, height, cudaMemcpyHostToDevice);
     if (result != cudaSuccess) {
-      cudaFree(value);
+      hm::gpu::FreeDeviceReady(value);
       value = nullptr;
       cuda_check(result);
     }
   }
   ~Texture() {
     if (value)
-      cudaFree(value);
+      hm::gpu::FreeDeviceReady(value);
   }
 };
 struct Input {

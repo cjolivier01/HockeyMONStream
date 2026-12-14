@@ -6,6 +6,7 @@
 #ifndef BPPLIB_CUDA_CUDA_HPP
 #define BPPLIB_CUDA_CUDA_HPP
 
+#include "hstream/src/libs/gpu/Runtime.h"
 #include <misc/exception.hpp>
 #include <cuda_runtime.h>
 
@@ -321,7 +322,7 @@ public:
 	void free()
 	{
 		if (mCount > 0) {
-			CUCH(cudaFree(mData));
+			CUCH(hm::gpu::FreeDeviceReady(mData));
 			mData = nullptr;
 			mCount = 0;
 		}
@@ -340,7 +341,7 @@ public:
 		if (count == 0)
 			return;
 
-		CUCH(cudaMalloc(&mData, count * sizeof(T)));
+		CUCH(hm::gpu::AllocateDeviceReady(&mData, count * sizeof(T)));
 		mCount = count;
 	}
 

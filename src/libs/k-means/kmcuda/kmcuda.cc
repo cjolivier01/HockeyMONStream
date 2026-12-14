@@ -197,19 +197,22 @@ KMCUDAResult kmeans_init_centroids(
     udevptrs<float> *dists, udevptrs<float> *aux, udevptrs<float> *centroids) {
   if (metric == kmcudaDistanceMetricCosine && !fp16x2) {
     // 3 sanity checks, not implemented for fp16x2
-    float *probe;
-    CUCH(cudaMallocManaged(reinterpret_cast<void**>(&probe),
+    cudaSetDevice(devs[0]);
+    float *probe = nullptr;
+    std::vector<float> host_probe(features_size);
+    CUCH(hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&probe),
                            static_cast<uint32_t>(features_size) * sizeof(float)),
          kmcudaMemoryAllocationFailure);
-    unique_devptr<float> managed(probe);
-    cudaSetDevice(devs[0]);
+    unique_devptr<float> device_probe(probe);
     for (uint32_t s : {0u, samples_size / 2, samples_size - 1}) {
       RETERR(cuda_extract_sample_t(
           s, samples_size, features_size, verbosity, samples[0].get(), probe));
+      CUCH(cudaMemcpy(host_probe.data(), probe, features_size * sizeof(float),
+                      cudaMemcpyDeviceToHost), kmcudaMemoryCopyError);
       double norm = 0;
       #pragma omp simd
       for (uint16_t i = 0; i < features_size; i++) {
-        float v = probe[i];
+        float v = host_probe[i];
         norm += v * v;
       }
       const float high = 1.00001;
