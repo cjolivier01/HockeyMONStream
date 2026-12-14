@@ -10,6 +10,7 @@
 #include <QtCore/QFileInfo>
 #include <QtCore/QProcess>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QThread>
 #include <QtGui/QWheelEvent>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
@@ -281,13 +282,25 @@ int main(int argc, char** argv) {
     pane->setMaximumHeight(QWIDGETSIZE_MAX);
   }
 
+  // The idle state, as a status poll gives it. A poll that finds the game's admission lock taken
+  // reports the game busy ("Checking game ownership") and fences the next-run inputs until the
+  // next poll, and the window's own background reads take that lock now and then. Poll again
+  // until the mapping backend is free, so that a check of the idle state reads that state.
+  const auto idle = [&] {
+    for (int attempt = 0; attempt < 100 && !backend->isEnabled(); ++attempt) {
+      QThread::msleep(20);
+      HStreamWindowTestAccess::Poll(window);
+    }
+    return backend->isEnabled();
+  };
+
   // Enabled with its neighbour the mapping backend, and only for the backend that reads it.
-  Require(backend->currentData() == "nona" && backend->isEnabled() && renderer->isEnabled(), "Idle NONA enables it");
+  Require(backend->currentData() == "nona" && idle() && renderer->isEnabled(), "Idle NONA enables it");
   backend->setCurrentIndex(backend->findData("opencv-magsac"));
   Require(!renderer->isEnabled(), "An OpenCV mapping backend never renders with it, so the control is disabled");
   picture("alignment-opencv-backend.png");
   backend->setCurrentIndex(backend->findData("nona"));
-  Require(renderer->isEnabled(), "Returning to NONA enables it again");
+  Require(idle() && renderer->isEnabled(), "Returning to NONA enables it again");
   {
     QProcess running;
     running.start("sleep", {"30"});
@@ -298,16 +311,17 @@ int main(int argc, char** argv) {
     running.kill();
     running.waitForFinished(5000);
     Require(both_disabled, "A run that owns the pipeline disables the renderer with the mapping backend");
-    Require(backend->isEnabled() && renderer->isEnabled(), "Both are enabled again once the run is gone");
+    Require(idle() && renderer->isEnabled(), "Both are enabled again once the run is gone");
   }
 
   // So does a Play that is waiting to start.
   {
     HStreamWindowTestAccess::SetDeferredPlay(window, true);
     const bool fenced = !backend->isEnabled() && !renderer->isEnabled();
+    picture("alignment-play-waiting.png");
     HStreamWindowTestAccess::SetDeferredPlay(window, false);
     Require(fenced, "A Play waiting to start disables the renderer with the mapping backend");
-    Require(backend->isEnabled() && renderer->isEnabled(), "Both are enabled again once Play no longer waits");
+    Require(idle() && renderer->isEnabled(), "Both are enabled again once Play no longer waits");
   }
 
   // And so does a game another operation owns, such as another window or an exported job.
@@ -322,20 +336,21 @@ int main(int argc, char** argv) {
     }
     HStreamWindowTestAccess::Poll(window);
     const bool fenced = !backend->isEnabled() && !renderer->isEnabled();
+    picture("alignment-game-owned-elsewhere.png");
     {
       const auto lock = hm::game_operation::Lock::Acquire(game);
       Require(lock.ok() && (*lock)->Release(*token, owner.revision, true).ok(), "Cannot release the game");
     }
     HStreamWindowTestAccess::Poll(window);
     Require(fenced, "A game another operation owns disables the renderer with the mapping backend");
-    Require(backend->isEnabled() && renderer->isEnabled(), "Both are enabled again once the game is released");
+    Require(idle() && renderer->isEnabled(), "Both are enabled again once the game is released");
   }
 
   // The renderer is also refreshed between status polls, when the mapping backend changes. Reset
   // Controls returns an OpenCV game to NONA here while Play waits, and that must not enable the
   // renderer while the mapping backend itself is still fenced.
   select("opencv");
-  Require(backend->currentData() == "opencv-magsac" && backend->isEnabled(), "The OpenCV fixture must load idle");
+  Require(backend->currentData() == "opencv-magsac" && idle(), "The OpenCV fixture must load idle");
   {
     HStreamWindowTestAccess::SetDeferredPlay(window, true);
     HStreamWindowTestAccess::Reset(window);
@@ -344,20 +359,21 @@ int main(int argc, char** argv) {
     HStreamWindowTestAccess::SetDeferredPlay(window, false);
     Require(reset_to_nona, "Reset Controls must return the OpenCV fixture to the NONA backend");
     Require(still_fenced, "A mapping backend change while Play waits must leave the renderer disabled with it");
-    Require(backend->isEnabled() && renderer->isEnabled(), "Both are enabled again once Play no longer waits");
+    Require(idle() && renderer->isEnabled(), "Both are enabled again once Play no longer waits");
   }
   select("plain");
 
   // The same holds from the moment a game is loaded: the load sets the mapping backend with its
-  // signal blocked, and the renderer must not wait for the next status poll to follow it.
+  // signal blocked, and the renderer must not wait for the next status poll to follow it. No poll
+  // is asked for here, so the second check is against the mapping backend as the load left it.
   select("opencv");
   Require(
-      backend->currentData() == "opencv-magsac" && backend->isEnabled() && !renderer->isEnabled(),
+      backend->currentData() == "opencv-magsac" && !renderer->isEnabled(),
       "Loading a game saved under an OpenCV backend must disable the renderer at once");
   select("plain");
   Require(
-      backend->currentData() == "nona" && renderer->isEnabled(),
-      "Loading a NONA game after it must enable the renderer at once");
+      backend->currentData() == "nona" && renderer->isEnabled() == backend->isEnabled(),
+      "Loading a NONA game after it must give the renderer the mapping backend's state at once");
 
   // Reset Controls returns it to the inherited value, and leaves it alone while a run owns the
   // pipeline, as it leaves the mapping backend.
