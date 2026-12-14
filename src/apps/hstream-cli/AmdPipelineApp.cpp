@@ -298,8 +298,10 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
   using Clock = std::chrono::steady_clock;
   const auto begin = Clock::now();
   auto last = begin;
-  uint64_t frames = 0, previous = 0;
+  uint64_t frames = 0, previous = 0, first_pts = 0;
   while (auto pair = Take(source->Read())) {
+    if (!frames)
+      first_pts = pair->time; // Seek can land after the requested start.
     if (stitcher) {
       const auto& a = pair->cameras[0];
       const auto& b = pair->cameras[1];
@@ -318,7 +320,7 @@ void RunStitchingBenchmark(const hm::program::AmdPipelineOptions& args) {
       last = now;
     }
     // Match Program's inclusive absolute endpoint or its completed video duration.
-    if (args.clip_end ? pair->time >= *args.clip_end : pair->time + pair->duration - start >= *args.limit)
+    if (args.clip_end ? pair->time >= *args.clip_end : pair->time - first_pts + pair->duration >= *args.limit)
       break;
   }
   Require(frames != 0, "No frames in the benchmark interval");

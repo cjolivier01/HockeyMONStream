@@ -16,13 +16,15 @@ def check_amd_stitching_bounds(cli, configs, root, env):
         "game:\n  videos: {left: [cam1/GX010001.MP4], right: [cam2/GX010002.MP4]}\n"
         "  stitching: {frame_offsets: {left: 0, right: 0}}\n")
     cmd = [cli, "--benchmark-stitching", "--game-id=n2", "--enable-sinks=FAKE",
-           "--options=stitching.enabled=false", "--start-time=0"]
-    for options, expected in [
-        (["--time-limit=0.1"], 3),
-        (["--clip-end-time=0.1"], 4),
-        (["--clip-end-time=0.1", "--time-limit=0.1", "-c", str(configs / "ds_hockey_app_config.yaml")], 4),
+           "--options=stitching.enabled=false"]
+    for start, options, expected in [
+        ("0", ["--time-limit=0.1"], 3),
+        ("0.01", ["--time-limit=0.05"], 2),
+        ("0", ["--clip-end-time=0.1"], 4),
+        ("0", ["--clip-end-time=0.1", "--time-limit=0.1", "-c", str(configs / "ds_hockey_app_config.yaml")], 4),
     ]:
-        run = subprocess.run(cmd + options, env=env, capture_output=True, text=True, timeout=60)
+        run = subprocess.run(cmd + [f"--start-time={start}"] + options, env=env, capture_output=True,
+                             text=True, timeout=60)
         assert run.returncode == 0, run.stderr
         assert f"HSTREAM_STITCH_BENCHMARK_COMPLETE frames={expected}\n" in run.stdout, run.stdout
     for options, expected in [
