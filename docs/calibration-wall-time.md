@@ -2572,26 +2572,29 @@ build.
 - A renderer that declines, Auto Crop's preview, an OpenCV mapping backend, a
   second attempt after a rejected one, a plan from its captured frames and
   from its retained bundle, match inspection, manual matches, writer-made
-  stills, 16-bit frames with alpha, a still that cannot be encoded, a
-  stand-in that does not serve, an attempt that ends while its stills are
-  tagged, one that is cancelled as it begins, which has to wait for its
-  stills all the same, and cancellation at each new point are held by
-  `calibration_stills_test`, `hugin_project_test` and
-  `configure_stitching_test` with scripted tools, and the stand-ins' project
-  by the installed `pto_gen` and by `autooptimiser` in both modes a solve
-  runs it in, where they exist.
+  stills, 16-bit frames with alpha, a still that cannot be encoded, an
+  encoder that throws, a stand-in that does not serve, an attempt that ends
+  while its stills are tagged, one that is cancelled as it begins, which has
+  to wait for its stills all the same, and cancellation at each new point are
+  held by `calibration_stills_test`, `hugin_project_test` and
+  `configure_stitching_test` with scripted tools, and what the installed
+  tools make of stand-ins by the same test where they exist: `pto_gen`'s
+  project, `autooptimiser` in both modes a solve runs it in, `pano_modify`
+  with a solve's arguments and `pano_trafo` as the renderer asks it.
   `pipeline_stitching_calibration_lifecycle_test`, which interrupts solves of
   a synthetic game with the real tools, passed in 111 to 116 s in three runs
   where the base passed in 133 and 142 s, and in 111 s once more with the
   scratch names removed before the publication.
-- Two rules that no test can provoke were checked by hand. With an exception
-  thrown in the thread that writes the stills, the solve ends with `Unable to
-  write the camera stills`; before the exception was caught there, the
-  attempt's cleanup ended the process. With `utimensat` made to fail for a
-  staged still as it does for a file the process does not own, the solve
-  says that the stand-ins did not serve and publishes from the stills; before
-  that pass was given up, the solve failed with `Unable to date staged
-  image`.
+- Two rules were checked by hand. With an exception thrown in the thread
+  that writes the stills, the solve ends with `Unable to write the camera
+  stills`; before the exception was caught there, the attempt's cleanup ended
+  the process. `calibration_stills_test` has since been given an encoder that
+  throws, with its own `cv::imwrite` in OpenCV's place: the solve ends with
+  that failure, and not before the other still is written. With `utimensat`
+  made to fail for a staged still as it does for a file the process does not
+  own, the solve says that the stand-ins did not serve and publishes from the
+  stills; before that pass was given up, the solve failed with `Unable to
+  date staged image`. No test provokes that one.
 
 ### Tried and left out
 

@@ -287,7 +287,8 @@ and compares the project with the one the stand-ins gave:
 - A still that could not be encoded ends the solve with the encoder's
   failure, whatever the attempt made of the stand-ins meanwhile, and nothing
   is published. An exception out of an encoder or the tagger is such a
-  failure, `Unable to write the camera stills: ...`.
+  failure, `Unable to write the camera stills: ...`. Either way the solve
+  hears of it only once both encoders are over.
 
 A still is published with the modification time of its stand-in. The check
 that a calibration's files are in order reads a still newer than
@@ -376,7 +377,9 @@ publication still gets the files' own generation; every reader, which has to
 find the complete stills (a `nona` that was asked for the maps, one that
 takes over from a renderer that declined, one that renders Auto Crop's
 preview, an OpenCV mapping backend, and the two prompts); the three ways a
-stand-in does not serve; a still that cannot be encoded; a solve that goes on
+stand-in does not serve; a still that cannot be encoded; an encoder that
+throws, where the solve must not hear of it, nor the attempt's staging
+directory go, before the other still is written; a solve that goes on
 to another pair; an attempt that is turned down while its stills are being
 tagged, whose staging directory has to outlive the taggers; 16-bit frames
 with alpha; a plan carried to publication from its captured frames, whose
@@ -384,13 +387,22 @@ render decodes nothing, and from its retained bundle, whose stills keep
 their one name; a reader that queues on the stitch lock while an attempt
 publishes, and from the moment it gets the lock has to find each still with
 one name and the change time it keeps; and a cancellation at each point.
-Where `hugin-tools` is installed it also asks the real `pto_gen` and
-`autooptimiser`: a solve with the real `pto_gen` must not start again, for
-16-bit frames and for 8-bit frames with alpha, and `autooptimiser` must give
-one answer with the stand-ins and with the stills, in the `-a` mode a solve
-runs for a game without per-camera optics whose lens fit is automatic and in
-the `-p` mode it runs for any other. Without the tools it prints `SKIP:` and
-says in its last line that they were not asked. `hugin_project_test` hands
+OpenCV's encoder throws for no frame the matcher takes, so for the encoder
+that throws the test binary defines `cv::imwrite` itself: the dynamic linker
+hands that definition to calibration's encoders, and it passes every image
+on to OpenCV's except the stills of that one case.
+Where `hugin-tools` is installed it also asks the four real tools a solve
+runs while its images are stand-ins: a solve with the real `pto_gen` must not
+start again, for 16-bit frames and for 8-bit frames with alpha;
+`autooptimiser` must give one answer with the stand-ins and with the stills,
+in the `-a` mode a solve runs for a game without per-camera optics whose lens
+fit is automatic and in the `-p` mode it runs for any other; and so must
+`pano_modify`, given the arguments a solve gives it for the game's projection
+and framing, and `pano_trafo`, asked as the renderer asks it about the
+project `pano_modify` wrote. Nothing compares those two at run time, so a
+later version of either that read an image would otherwise go unnoticed.
+Without the tools it prints `SKIP:` and names in its last line the ones that
+were not asked. `hugin_project_test` hands
 `Configure` stand-ins without frames: the renderer then has to wait for the
 stills and show their pixels, not the stand-ins'. Handed the wait without
 stand-ins, it has to wait before it asks `pto_gen`, and cancelled as it
