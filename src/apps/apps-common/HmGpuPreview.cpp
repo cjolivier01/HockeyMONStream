@@ -514,6 +514,7 @@ struct RendererState {
   bool rink_map_status_reported{false};
   gint64 rink_map_status_time{0};
   hm::draw_display::analytics::CommandList watermark_commands{64, 64};
+  unsigned overlay_reference_width{}, overlay_reference_height{};
   std::unique_ptr<hm::draw_display::analytics::GlCompositor> player_compositor;
   uint64_t player_overlay_suppressions{0};
   std::mutex mutex;
@@ -739,6 +740,8 @@ void release_context(RendererState* state) {
     glXMakeCurrent(state->display, None, nullptr);
 }
 
+bool destroy_renderer_locked(GstHmGpuPreviewSink* self);
+
 bool initialize_renderer(GstHmGpuPreviewSink* self) {
   RendererState* state = self->state;
   if (state->context)
@@ -850,16 +853,17 @@ bool initialize_renderer(GstHmGpuPreviewSink* self) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTexImage2D(
-      GL_TEXTURE_2D,
-      0,
-      GL_RGBA8,
-      static_cast<GLsizei>(state->negotiated_width),
-      static_cast<GLsizei>(state->negotiated_height),
-      0,
-      GL_RGBA,
-      GL_UNSIGNED_BYTE,
-      nullptr);
+  // Keep original pixels at level zero. Allocate the complete pyramid before
+  // CUDA registers the texture; subsequent minification never changes storage
+  // behind an interop resource. The levels add less than one third to its size.
+  unsigned level = 0, width = state->negotiated_width, height = state->negotiated_height;
+  do {
+    glTexImage2D(GL_TEXTURE_2D, level++, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    if (width == 1 && height == 1)
+      break;
+    width = std::max(1U, width / 2);
+    height = std::max(1U, height / 2);
+  } while (true);
   if (glGetError() != GL_NO_ERROR) {
     release_context(state);
     post_sink_failure(self, "could not allocate the preview OpenGL texture");
@@ -1204,6 +1208,14 @@ void draw_texture(GstHmGpuPreviewSink* self, const PreviewOverlays& overlays) {
   glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
   glEnable(GL_TEXTURE_2D);
   glBindTexture(GL_TEXTURE_2D, state->texture);
+  // A bilinear lookup only covers 2x2 texels, however large the source is.
+  // Filter the footprint through GPU mip levels when fitting native 4K/8K
+  // pixels into a smaller pane. At 1:1 and above, retain the original level.
+  const bool minifying =
+      viewport_width < int(state->negotiated_width) || viewport_height < int(state->negotiated_height);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minifying ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+  if (minifying)
+    glGenerateMipmap(GL_TEXTURE_2D);
   glBegin(GL_QUADS);
   glTexCoord2f(0.0F, 1.0F);
   glVertex2f(-1.0F, -1.0F);
@@ -1250,8 +1262,10 @@ void draw_texture(GstHmGpuPreviewSink* self, const PreviewOverlays& overlays) {
             overlays.coordinate_width,
             overlays.coordinate_height,
             std::min(
-                overlays.coordinate_width / state->negotiated_width,
-                overlays.coordinate_height / state->negotiated_height))) {
+                overlays.coordinate_width /
+                    (state->overlay_reference_width ? state->overlay_reference_width : state->negotiated_width),
+                overlays.coordinate_height /
+                    (state->overlay_reference_height ? state->overlay_reference_height : state->negotiated_height)))) {
       post_sink_failure(self, "stitched preview watermark command capacity exhausted");
       return;
     }
@@ -1328,6 +1342,16 @@ gboolean preview_sink_set_caps(GstBaseSink* base_sink, GstCaps* caps) noexcept {
       return TRUE;
     }
     std::lock_guard<std::mutex> lock(state->mutex);
+    if (state->have_caps &&
+        (state->negotiated_width != unsigned(GST_VIDEO_INFO_WIDTH(&info)) ||
+         state->negotiated_height != unsigned(GST_VIDEO_INFO_HEIGHT(&info)))) {
+      if (!destroy_renderer_locked(self)) {
+        post_sink_failure(self, "could not retire the previous preview texture size");
+        return TRUE;
+      }
+      state->presented_pts = GST_CLOCK_TIME_NONE;
+      state->presented_metadata.reset();
+    }
     state->video_info = info;
     state->negotiated_width = GST_VIDEO_INFO_WIDTH(&info);
     state->negotiated_height = GST_VIDEO_INFO_HEIGHT(&info);
@@ -1948,7 +1972,7 @@ void gst_hm_gpu_preview_sink_class_init(GstHmGpuPreviewSinkClass* klass) {
   // Source rate is not a presentation-rate limit. Clocked playback uses buffer
   // timestamps; the renderer can also receive individual paused seek frames.
   GstCaps* caps = gst_caps_from_string(
-      "video/x-raw(memory:NVMM),format=(string)RGBA,width=(int)[1,4096],height=(int)[1,2160],"
+      "video/x-raw(memory:NVMM),format=(string)RGBA,width=(int)[1,16384],height=(int)[1,16384],"
       "framerate=" GST_VIDEO_FPS_RANGE);
   gst_element_class_add_pad_template(element_class, gst_pad_template_new("sink", GST_PAD_SINK, GST_PAD_ALWAYS, caps));
   gst_caps_unref(caps);
@@ -2113,6 +2137,17 @@ void set_source_geometry(GstElement* sink, unsigned width, unsigned height) {
   if (!sink)
     return;
   g_object_set(G_OBJECT(sink), "source-width", width, "source-height", height, nullptr);
+}
+
+void set_overlay_reference_geometry(GstElement* sink, unsigned width, unsigned height) {
+#if defined(__x86_64__) || defined(__aarch64__)
+  if (!sink || !G_TYPE_CHECK_INSTANCE_TYPE(sink, gst_hm_gpu_preview_sink_get_type()))
+    return;
+  auto* state = reinterpret_cast<GstHmGpuPreviewSink*>(sink)->state;
+  std::lock_guard<std::mutex> lock(state->mutex);
+  state->overlay_reference_width = width;
+  state->overlay_reference_height = height;
+#endif
 }
 
 bool quiesce(GstElement* sink, std::uint64_t generation) {

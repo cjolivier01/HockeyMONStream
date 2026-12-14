@@ -906,6 +906,21 @@ for line in sys.stdin:
   static void recheckRinkMap(HStreamWindow* window) {
     window->rink_framing_controls_->checkMap(true);
   }
+  // Takes the game's admission for the window and keeps it as a camera tab
+  // that plays its recording does: no pipeline runs, and Clean Stitching stays
+  // enabled. False while the admission's lock is busy.
+  static bool holdAdmissionAsCameraTab(HStreamWindow* window) {
+    if (!window->operation_token_.empty() || !window->beginGameOperation("pipeline"))
+      return false;
+    window->source_camera_index_ = 0;
+    return true;
+  }
+  // The camera stops: the window gives the admission back.
+  static bool releaseCameraTabAdmission(HStreamWindow* window) {
+    window->source_camera_index_ = -1;
+    window->releaseGameOperationIfStopped();
+    return window->operation_token_.empty();
+  }
   static void advancePipelineGeneration(HStreamWindow* window) {
     ++window->pipeline_run_generation_;
   }
@@ -1810,6 +1825,11 @@ for line in sys.stdin:
     return !window->pipeline_process_ || window->pipeline_process_->state() == QProcess::NotRunning;
   }
 
+  // The game whose admission Play inspects and then claims.
+  static std::string playGame(HStreamWindow* window) {
+    return window->gameDirectory(window->game_id_edit_->text().trimmed()).toStdString();
+  }
+
   static void refreshRunControls(HStreamWindow* window) {
     window->updateRunControls();
   }
@@ -2597,7 +2617,31 @@ T* require_child(HStreamWindow* window, const char* name) {
   return child;
 }
 
+// The window polls the game's admission and does not wait for its lock. A poll
+// that finds the lock taken, or an owner, shows the game as locked until the
+// next poll: "BUSY: game locked", Review ownership where Play was, and Create /
+// Load, Save and most controls disabled. One of the window's own background
+// readers can hold the lock at that moment, so the state can be wrong for a
+// poll interval, and a click made then does nothing or opens the ownership
+// dialog. Where the admission can be inspected and has no owner, this waits
+// for the poll that says so.
+void await_admission_poll(QAbstractButton* button) {
+  auto* window = dynamic_cast<HStreamWindow*>(button->window());
+  if (!window || !window->pipelineStateText().startsWith("BUSY:"))
+    return;
+  if (const auto owner = hm::game_operation::Inspect(HStreamWindowTestAccess::playGame(window));
+      !owner.ok() || owner->has_value())
+    return;
+  QElapsedTimer waited;
+  waited.start();
+  const bool polled = QTest::qWaitFor([window] { return !window->pipelineStateText().startsWith("BUSY:"); }, 10000);
+  std::cerr << "The window showed a game locked that nothing owns; waited " << waited.elapsed()
+            << " ms for its next poll before clicking " << button->objectName().toStdString()
+            << (polled ? "" : ", and it still shows the game locked") << '\n';
+}
+
 void activate(QAbstractButton* button, bool confirm_stop = true) {
+  await_admission_poll(button);
   // Ordinary fixture Stop clicks choose the safe default. Tests that inspect
   // publication consent install their own handler and opt out explicitly.
   QTimer stop_confirmation;
@@ -2628,22 +2672,52 @@ void activate(QAbstractButton* button, bool confirm_stop = true) {
   }
 }
 
-// Clicks Play. Play opens a modal ownership dialog when the game's admission
-// is held, even for the instant one of the window's own background readers
-// takes its lock, and nothing here answers that dialog: the click would block
-// until the suite's time limit. Closes the dialog instead and fails the case.
+// Clicks Play. Play inspects the game's admission and then claims it, and
+// waits for its lock neither time. Where it cannot inspect the admission, or
+// finds an owner, it opens a modal ownership dialog, and nothing here answers
+// that dialog: the click would block until the suite's time limit. It opens
+// the same dialog while the window's last poll found the lock taken (see
+// await_admission_poll). Where the claim finds the lock taken, it logs "Game
+// admission is busy" and starts nothing. The window's own work holds the
+// admission's lock for moments at a time: a load starts background readers
+// that take it, and a save restarts them. Neither claims an owner; the window
+// claims one only for camera playback, Clean Stitching and Play, and an owner
+// seen here is an earlier run that is still retiring. So this waits until the
+// window's poll shows Play and the admission can be inspected and has no
+// owner, and only then clicks. A reader can still take
+// the lock after the wait. That click started nothing: this closes the dialog,
+// if one opened, and clicks again. An admission that stays busy fails the case.
 bool play(HStreamWindow* window, QAbstractButton* start) {
-  bool admission_busy = false;
-  QTimer ownership;
-  QObject::connect(&ownership, &QTimer::timeout, window, [window, &admission_busy] {
-    if (auto* dialog = window->findChild<QDialog*>("gameOwnershipDialog"); dialog && dialog->isVisible()) {
-      admission_busy = true;
-      dialog->reject();
-    }
-  });
-  ownership.start(100);
-  activate(start);
-  return expect(!admission_busy, "The game's admission was busy when Play was clicked");
+  const std::string game = HStreamWindowTestAccess::playGame(window);
+  const auto admission_free = [window, &game] {
+    if (HStreamWindowTestAccess::reviewingOwnership(window))
+      return false;
+    const auto owner = hm::game_operation::Inspect(game);
+    return owner.ok() && !owner->has_value();
+  };
+  const QString lock_taken = "Game admission is busy";
+  for (int attempt = 0; attempt < 5 && QTest::qWaitFor(admission_free, 30000); ++attempt) {
+    bool dialog_opened = false;
+    QTimer ownership;
+    QObject::connect(&ownership, &QTimer::timeout, window, [window, &dialog_opened] {
+      if (auto* dialog = window->findChild<QDialog*>("gameOwnershipDialog"); dialog && dialog->isVisible()) {
+        dialog_opened = true;
+        dialog->reject();
+      }
+    });
+    ownership.start(100);
+    const auto locks_taken = window->logText().count(lock_taken);
+    activate(start);
+    // A click that logged a taken lock and has a run starting all the same is left alone.
+    const bool starting =
+        !HStreamWindowTestAccess::pipelineRetired(window) || HStreamWindowTestAccess::pipelineStartPending(window);
+    if (!dialog_opened && (starting || window->logText().count(lock_taken) == locks_taken))
+      return true;
+    std::cerr << "Play found the game's admission busy and "
+              << (dialog_opened ? "opened the ownership dialog" : "claimed nothing") << "; click " << attempt + 1
+              << " started nothing\n";
+  }
+  return expect(false, "The game's admission stayed busy when Play was clicked");
 }
 
 // Runs `open`, which blocks inside the crop editor's exec(), and hands the
@@ -12947,6 +13021,50 @@ bool test_clean_stitching_calibration(HStreamWindow* window) {
             "Clean Stitching must work again once what it could not delete is gone"))
       return false;
   }
+  {
+    // Clean Stitching under an admission the window already holds, here as a
+    // camera tab holds one while it plays. Another desktop asks that owner to
+    // stop, as its ownership dialog does, and Clean is clicked before this
+    // window has polled. The cleanup must be refused and delete nothing.
+    const std::array<const char*, 2> artifacts{"hm_project.pto", "seam_file.png"};
+    const auto artifacts_present = [&] {
+      return std::all_of(artifacts.begin(), artifacts.end(), [&](const char* name) {
+        return fs::exists(game_dir / "_hockeymon" / name);
+      });
+    };
+    for (const char* name : artifacts)
+      std::ofstream(game_dir / "_hockeymon" / name) << "manual clean fixture\n";
+    if (!expect(
+            QTest::qWaitFor([&] { return HStreamWindowTestAccess::holdAdmissionAsCameraTab(window); }, 30000),
+            "The window must be able to take the game's admission"))
+      return false;
+    bool stop_requested = false;
+    if (auto admission = hm::game_operation::Lock::Acquire(game_dir); admission.ok()) {
+      const auto owner = (*admission)->Read();
+      stop_requested =
+          owner.ok() && owner->has_value() && (*admission)->RequestCancel((**owner).token, (**owner).revision).ok();
+    }
+    const int cleans_completed = window->logText().count("stitching calibration clean complete");
+    const int refusals = window->logText().count("Game operation cancelled; working outputs retained");
+    activate(clean_stitching);
+    const QString log = window->logText();
+    const bool refused = stop_requested &&
+        log.count("Game operation cancelled; working outputs retained") == refusals + 1 &&
+        log.count("stitching calibration clean complete") == cleans_completed && artifacts_present() &&
+        !log.mid(log.lastIndexOf("stitching calibration invalidation manual")).contains("step=invalidate ");
+    const bool released = HStreamWindowTestAccess::releaseCameraTabAdmission(window);
+    if (!expect(
+            refused,
+            "Clean Stitching under an admission that was asked to stop must be refused before it deletes anything") ||
+        !expect(released, "The window must give the admission back once its camera tab has stopped"))
+      return false;
+    activate(clean_stitching);
+    if (!expect(
+            window->logText().count("stitching calibration clean complete") == cleans_completed + 1 &&
+                !artifacts_present(),
+            "Clean Stitching must work again under an admission of its own"))
+      return false;
+  }
   game_id->setText(original_game_id);
   activate(create);
   return true;
@@ -19191,6 +19309,14 @@ bool test_telemetry_only_admission() {
   const auto run = YAML::LoadFile(manifest.toStdString());
   const QString work = QString::fromStdString(run["work"].as<std::string>());
   const auto arguments = HStreamWindowTestAccess::launchedArguments(&window);
+#ifndef HSTREAM_USE_HIP
+  // Where this managed run keeps its plugin registry, and the directory it
+  // names for hstream-cli. The ordinary launch at the end says where they
+  // have to be.
+  const QString managed_registry = HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "GST_REGISTRY");
+  const QString managed_registry_directory =
+      HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_GST_REGISTRY_DIR");
+#endif
   if (!expect(
           run["state"].as<std::string>() == "running" && run["telemetry_only"].as<bool>() &&
               run["telemetry_required"].as<bool>() && run["outputs"].size() == 0 &&
@@ -19204,18 +19330,12 @@ bool test_telemetry_only_admission() {
           "Unsaved Program telemetry must override the saved Calibration opt-out and bind capture to this run") ||
 #ifndef HSTREAM_USE_HIP
       !expect(
-          [&] {
-            // The run's own runtime cache is new. Its registry is the one the
-            // desktop's other launches keep, named for hstream-cli by directory.
-            const QString directory =
-                HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_GST_REGISTRY_DIR");
-            return QDir(directory).isAbsolute() && QDir(directory).exists() &&
-                QDir(directory).dirName() == "gstreamer-1.0" &&
-                !directory.startsWith(QDir(work).absolutePath() + "/") &&
-                HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "GST_REGISTRY")
-                    .startsWith(directory + "/registry.hstream.");
-          }(),
-          "A managed run must stage in its run and share the desktop's plugin registry") ||
+          // The run's own runtime cache is new, so its registry is kept
+          // outside the run, in a directory named for hstream-cli.
+          QDir(managed_registry_directory).isAbsolute() && QDir(managed_registry_directory).exists() &&
+              !managed_registry_directory.startsWith(QDir(work).absolutePath() + "/") &&
+              managed_registry.startsWith(managed_registry_directory + "/registry.hstream."),
+          "A managed run must stage in its run and keep its plugin registry outside it") ||
 #endif
       !expect(
           QFileInfo(log).isFile() && QFileInfo(log).absolutePath() == work &&
@@ -19275,12 +19395,36 @@ bool test_telemetry_only_admission() {
     return false;
   telemetry->setChecked(true);
   const auto calibration_arguments = HStreamWindowTestAccess::calibrationArguments(&window);
+  if (!expect(
+          calibration_arguments.filter("--options=hstream_ui.job.capture_telemetry=") ==
+                  QStringList{"--options=hstream_ui.job.capture_telemetry=false"} &&
+              calibration_arguments.filter("--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=")
+                  .isEmpty(),
+          "Calibration must explicitly disable telemetry even with a checked toggle and a saved Program capture choice"))
+    return false;
+#ifndef HSTREAM_USE_HIP
+  // An ordinary launch of the same window: with nothing to publish it stages
+  // in the desktop's own runtime cache and keeps its registry there. The
+  // managed run had to use that file, not one of its own in some other
+  // directory outside its run.
+  archive->setChecked(false);
+  telemetry->setChecked(false);
+  activate(start);
+  if (!expect(
+          QTest::qWaitFor([&] { return window.pipelineStateText() == "PLAYING"; }, 5000),
+          "Program with nothing to publish must launch"))
+    return false;
+  const QString ordinary_cache =
+      HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_RUNTIME_CACHE_DIR");
   return expect(
-      calibration_arguments.filter("--options=hstream_ui.job.capture_telemetry=") ==
-              QStringList{"--options=hstream_ui.job.capture_telemetry=false"} &&
-          calibration_arguments.filter("--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=")
-              .isEmpty(),
-      "Calibration must explicitly disable telemetry even with a checked toggle and a saved Program capture choice");
+      HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_JOB_MANIFEST").isEmpty() &&
+          HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "HSTREAM_GST_REGISTRY_DIR").isEmpty() &&
+          !ordinary_cache.isEmpty() && managed_registry_directory == ordinary_cache + "/gstreamer-1.0" &&
+          managed_registry == HStreamWindowTestAccess::pipelineEnvironmentValue(&window, "GST_REGISTRY"),
+      "A managed run must keep its plugin registry where the window's ordinary launches keep theirs");
+#else
+  return true;
+#endif
 }
 
 struct NativePreviewCapture {

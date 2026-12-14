@@ -10249,6 +10249,18 @@ bool HStreamWindow::runStitchingClean(bool from_control_points, const QString& e
     if (own_admission)
       releaseGameOperationIfStopped();
   });
+  if (!own_admission) {
+    // An admission this window already held can have been asked to stop since:
+    // another desktop's ownership dialog writes the request into the owner
+    // record, and this window reads it only when it polls. The helper's permit
+    // read the record and refused a cleanup then. The library's transactions
+    // do not, so this does, and gives its lock back before they take theirs.
+    const auto allowed = hm::game_operation::Completion(operation_game_);
+    if (!allowed.ok()) {
+      appendLog(QString::fromStdString(allowed.status().ToString()));
+      return false;
+    }
+  }
   // The library takes the artifact and config locks itself, checks the pending
   // owner under them and refuses a cleanup that was already applied. Every
   // config transaction passes this window's admission.

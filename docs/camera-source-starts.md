@@ -111,9 +111,21 @@ a chapter whose size or modification time changed, a camera that gained or
 lost a chapter, a changed start, flip, synchronization method or rink model,
 roles that another writer exchanged, or saved offsets that are not the ones in
 the record, as after an edit by hand. Roles the operator chose, and recordings
-that name their side, are never inferred and carry no record. When the roles
-are inferred again the old record is removed and a new one is written. The
+that name their side, are never inferred: no record is written or read for
+them, and one that an earlier inference left stays in the config unread. The
 record is only read for roles that would otherwise expire.
+
+A start that infers the roles first removes the record the game has, whatever
+sent it to the inference: saved roles that expired, a game with no saved
+roles, or a forced start (`--force-reconfigure`, which the desktop passes for
+a calibration Restart). It writes a record of its own once it has also
+synchronized the cameras. It writes none when it kept saved offsets and so
+did not synchronize, when the rink model is named by hand, when a recording
+changed while it was read, or when the record cannot be computed, which it
+then logs. Either way no record of an earlier inference is left beside the
+roles of a later one. The record is removed before the inference runs, so a
+start that fails or is stopped during it leaves the saved roles without a
+record, and the next start infers again.
 
 The record names the files as they are when it is written, after the frames
 and the audio have been read. So a start takes every chapter's size and
@@ -138,6 +150,12 @@ removes the offsets; the record stays, so synchronization runs again and the
 roles are kept. `hstream-cli --clean` is that cleanup, also when it is run by
 hand: without a retained frame selection it removes the offsets and leaves
 the record.
+
+Browser staging takes a cleaned source only if Clean would change nothing
+more in its config. The record is left out of that comparison. A source
+cleaned by an `hstream-web-job` built before the record existed, after a newer
+`hstream-cli` had written one, therefore still stages, and the staged config
+goes on without the record where Clean would have removed it.
 
 The record compares size and modification time, as the saved frame selection
 does for its sources, and never reads a recording's content. A game moved or
@@ -227,6 +245,16 @@ not read `game.stitching.source_identity`. Its
 selected audio camera uses that camera's effective start for initial playback
 and later seeks. Fresh AMD calibration remains subject to the existing gaps in
 [amd-gpu.md](amd-gpu.md); this change does not claim to close them.
+
+`hstream-cli --benchmark-decode` does not read the record either, and it
+never writes a game's configuration. It selects recordings through the same
+`stitching/VideoDiscovery` functions as a start. Where generated roles would
+expire, in a `camN` game or a root pair that is stale from its input, it does
+not use the saved Left and Right: it lists the cameras as discovery finds
+them, `cam1` and `cam2` or the pair's recording numbers. A record that still
+holds says those cameras are exactly the two saved playlists, so the benchmark
+decodes the chapters a start would, under those names
+([decode-benchmark.md](decode-benchmark.md)).
 
 Qt/browser persistence, source retirement, native adapter and experiment
 validation are covered by the corresponding UI, web and stitching tests.

@@ -15,9 +15,9 @@ desktop runs of an installed package. Games are two GoPro cameras, 7680x4320
 HEVC 10-bit at 59.94 fps, seven chapters each, on an NFS 4.2 home over a
 20 Gbit link (1.0 GB/s sequential write). Each timeline is one run, taken
 while other jobs used some of the CPU. The stitcher load was changed after
-those runs and timed again the same day on master `e443e2b70`: the last row
-of timeline 3, "The stitcher load on NFS" and the load row of the target are
-from those runs.
+those runs and timed again on master `e443e2b70`, that day and the next: the
+last row of timeline 3, "The stitcher load on NFS" and the load row of the
+target are from those runs.
 
 The three timelines were taken before the maps, the seam and the panorama
 were rendered in process. Their `nona` and `enblend` rows are what
@@ -232,7 +232,7 @@ are the `HSTREAM_TIMING` records described below. At `2d24e2302`:
 | 52.3 s | 32.2 s | `nona` |
 | 84.4 s | 22.8 s | `enblend` |
 | 107.8 s | 1.5 s | Validate the staged maps, hash, publish |
-| 109.4 s | 3.9 s | Load the stitcher: snapshot on local scratch 1.8 s, its checks and hash 0.9 s, masks 0.5 s, verification 0.6 s, GPU 0.1 s |
+| 109.4 s | 3.7 s | Load the stitcher: checks on the published files 0.1 s, snapshot on local scratch 1.5 s, its checks and hash 0.9 s, masks 0.5 s, verification 0.6 s, GPU 0.1 s |
 
 The same run on local disk loads the stitcher in 0.9 s; everything else is
 within a few seconds of the NFS figures. `enblend` took between 10 and 30 s
@@ -300,7 +300,8 @@ in 0.9 s; everything else is within a few seconds of the NFS figures.
 - **ExifTool's PNG rewrite, 0.6 s.** It took 5 to 6 s a still because ExifTool
   checked every chunk's CRC in Perl. With `-fast` it writes the same bytes in
   0.25 s run by hand and in 0.4 to 1.0 s inside calibration, on local disk as
-  on NFS.
+  on NFS. `calibration_frame_exif_test` holds the two rewrites to the same
+  bytes for PNGs laid out like the stills.
 - **Stills are written when something reads them.** The four pairs are
   consecutive frames, 50 ms of video: nothing sets
   `calibration-sample-span-ns`. The matcher, which shrinks a frame to 1920
@@ -311,14 +312,27 @@ in 0.9 s; everything else is within a few seconds of the NFS figures.
   tagged two at a time, and the matcher takes the frames that were downloaded
   for them. A larger set is matched from its stills, decoded four pairs at a
   time, as retained and writer-made stills are.
-- **Host memory, 2.2 GiB above the idle pipeline while pairs are matched.**
-  At most eight frames are in memory: 1.6 GB of 16-bit frames, or 1.1 GB of
-  8-bit frames with their alpha channel and 0.8 GB of the matcher's copies
-  without it. The four matchers that run beside each other allocate on top of
-  that. `hstream-cli`'s resident size went from 4.1 GiB with the frames
-  captured to 6.3 GiB during matching; the whole run peaked at 5.25 GiB
-  before. In the CPU harness the peak was 2.8 GiB above the process before
+- **Host memory, 0.4 to 1.7 GiB more at the peak of a plain run.** At most
+  eight frames are in memory: 1.6 GB of 16-bit frames, or 1.1 GB of 8-bit
+  frames with their alpha channel and 0.8 GB of the matcher's copies without
+  it. The four matchers that run beside each other allocate on top of that.
+  `hstream-cli`'s resident size went from 4.1 GiB with the frames captured to
+  6.3 GiB during matching. Its peak over a whole run, from the process
+  sampler: 5.25 and 5.81 GiB in two runs before the change; after it 6.22,
+  6.27, 6.31 and 6.90 GiB in four plain runs, 6.31 and 7.12 GiB
+  end-relative, whose file-backed pairs are now decoded four at a time where
+  it was one, and 6.84 and 6.85 GiB with both chapters forced through
+  ExifTool. In the CPU harness the peak was 2.8 GiB above the process before
   calibration for a plain solve and 3.0 GiB with every still kept or retained.
+  The bound is the same on every host. `runtime.gpu_memory_profile` does not
+  lower it: the CLI's configurator resolves the profile and hands the
+  stitcher the settings it implies (buffer counts, the compact workspace),
+  and `create_control_points`, three calls below the stitcher, is given
+  neither the profile nor any of them. A small unified-memory device, which
+  resolves the profile to `low`, therefore takes the same eight frames and
+  four matchers. No calibration of 8K sources was run on one: the Jetson
+  these changes were built and tested on is an AGX Orin with 61 GB, and its
+  tests use small frames.
 - **Retaining a plan's stills, 6 to 20 s.** `PublishPlayerFrameInputs` copies,
   hashes, decodes for a thumbnail and syncs the eight stills one after
   another. In the CPU harness that took 6 s on local disk and 20 s on NFS,
@@ -355,19 +369,22 @@ in 0.9 s; everything else is within a few seconds of the NFS figures.
   ([The mask pass](#the-mask-pass)). The rink model's session is created
   again, beside the capture.
 - **NFS, about 4 s for the stitcher load after a solve, down from 8 to 11 s.**
+- **NFS, 3.5 to 3.7 s for the stitcher load after a solve, down from 8 to 11 s.**
   A game on NFS never takes the bindings fast path, so each identity check
   hashes the generation again (1.32 GB on the uncropped canvas, 624 MB on the
   cropped one), and a load decodes a private copy of the artifacts. What is
   left is one read of the generation from the server, two hashes from memory,
   one seam decode by the checks, and hm-cupano's own decode of the seam and
   the maps; see "The stitcher load on NFS" below. The work needed is about
-  0.5 s. A calibration loads two or three times, 2.5 s each after the first,
-  and every later Play loads once. Those figures hold while the kernel
-  reclaims no pages during the load: the published files and the copy, about
-  2.6 GB for this generation, have to stay in the page cache until the
-  verification. With other jobs making this host reclaim memory, loads of 6
-  to 19 s were recorded. A managed run on shared storage keeps its copy in
-  the game and takes 5.2 to 7.4 s.
+  0.5 s. A calibration loads two or three times, 2.2 to 2.3 s each after the
+  first, and every later Play loads once. Two things can still add seconds.
+  When the host has to reclaim memory to make room for the load's own pages,
+  it can give up the published files before the verification, which then
+  reads them from the server again: a load of 7.2 s was recorded that way. In
+  that load and in one of 5.4 s the copy itself also took 2.3 and 2.8 s where
+  it usually takes 1.5 s, while the host reclaimed; what waited there was not
+  traced. And the copy waits when the scratch disk stops taking writes. A managed run on shared
+  storage keeps its copy in the game and takes 5.2 to 7.4 s.
 - **The mask pass, 22 to 28 s.** A second pipeline for one frame. The frame
   is copied to the host a row at a time into a one-row-per-strip Deflate TIFF
   with an `fstat` per row (6 to 24 s in the logs); `s.png` is encoded twice
@@ -510,23 +527,66 @@ host does. In two runs while the host and its NFS home were loaded the
 creation took 8.9 and 13.2 s, and inference waited 2.0 and 6.2 s for what was
 left of it, which `rink-session-wait` reports. What inference allocates on the
 GPU, its 8-bit canvas on the half-float path and the rotation scratch on the
-8-bit one, is still allocated before the session: a GPU without room for all
-of it keeps those and runs the model on the CPU, as it did. The reload after a
-live rotation is as it was, with the session created after the reload: an
-attempt there can end before inference, when a newer rotation owns
-publication.
+8-bit one, is allocated before the attempt starts a session: a GPU without
+room for all of it keeps those and runs the model on the CPU, as it did. That
+order has one gap. An attempt that is superseded before inference releases
+its 8-bit canvas, and if it is tried again while its session is still being
+created, it takes that creation over and allocates the canvas after it. On a
+GPU without room for both, the second attempt fails with "Could not allocate
+the ungraded rink-mask calibration canvas", where creating them in turn, as
+master does, keeps the canvas and runs the model on the CPU. The rotation
+scratch stays allocated between attempts and has no such gap. No run has
+reached this. The reload after a live rotation is as it was, with the session
+created after the reload: an attempt there can end before inference, when a
+newer rotation owns publication.
+
+A session that finds no room on the GPU says so twice: in
+`HSTREAM_ONNX_FALLBACK` on stderr when it happens, and in a progress record,
+"GPU memory exhausted; finding the ice surface on CPU (may take longer)". The
+attempt that takes the session writes that record: as it takes it when the
+session went to the CPU while it was created, and at once when the GPU runs
+out during inference. The thread that creates the session does not write it:
+the desktop and the browser read the last progress record as the state of the
+run, and a creation can meet the GPU's limit after the attempt that asked for
+it has failed. A session nobody takes never writes it. The stderr line still comes
+from the creating thread when it happens, so it can follow the failed record
+of an attempt that gave its session up. The failure synthesis reads that line
+as a recovered out-of-memory condition and drops the allocation evidence and
+the recent diagnostic lines it had collected; the failed stage and its message
+stay.
 
 A Stop does not wait for that session. The stitcher keeps its creation in an
 object that outlives the frame (`RinkModelPrewarm`). A capture or a mask that
 is cancelled or fails gives the session up and returns, the wait for a session
-that is not ready yet ends at a Stop too, and the thread creating the session
-drops it when it has it. Creating a session cannot be interrupted, so the
-process still exits only when that thread has ended, where the stitcher is
-destroyed. That wait is in the disposal of the pipeline, whose watchdog allows
+that is not ready yet ends at a Stop too, and the thread creating the session,
+which is named `rink-session`, drops it when it has it. Creating a session
+cannot be interrupted, so the process still exits only when that thread has
+ended, where the stitcher is destroyed: it prints "Waiting for the rink
+model's session, which is still being created and cannot be interrupted" and
+waits. That wait is in the disposal of the pipeline, whose watchdog allows
 30 s, and no longer in the stop, where a cancellation has 5 s during preroll
-and the graceful stop 13 s. Interrupted Program runs on the 16673x5418 canvas,
-master and this build taking turns, nine runs each for the first Stop and four
-for the second:
+and the graceful stop 13 s. A creation that outlasts the 30 s ends the process
+through that watchdog: status 70 and "FATAL: Pipeline dispose did not finish
+within 30 s; shutdown is wedged", followed by the name of every thread and the
+kernel routine it waits in, the creating thread among them as
+`name=rink-session`. Like any exit through a shutdown watchdog, on master too,
+it leaves the recording's ownership record behind: a run from the command line
+that ended that way left `_hockeymon/game-operation.yaml`, and the next run on
+the game was refused with "Game is owned by pipeline ..." until the ownership
+review of `docs/ownership-recovery.md`; the desktop's supervised launch was not
+tried. On master a Stop during the capture finds no session in progress. The longest creation of the real model in any run is the 13.2 s
+above, so that exit was provoked: with `HM_SHUTDOWN_WATCHDOG_SECONDS=2` and
+the timed-mask lifecycle test's stand-in session, which takes 5 s to create,
+the stopped run printed the line, then "Pipeline dispose did not finish within
+2 s" with `name=rink-session wchan=hrtimer_nanosleep` in its list, and exited
+70. `/proc` showed the thread under that name in each of the seven samples taken
+before the process was gone. With the real model a second thread carries the
+name, and keeps it: ONNX Runtime starts a thread of its own with the first
+session of a process, from the thread that creates that session, and it stays
+until the process ends. A `rink-session` that waits in a futex while no
+session is being created is that one. Interrupted Program runs on the
+16673x5418 canvas, master and this build taking turns, nine runs each for the
+first Stop and four for the second:
 
 | | master `e443e2b70` | Now |
 | --- | ---: | ---: |
@@ -751,7 +811,14 @@ and publishes, not the project's crop. Two such projects at full size:
   same view reached "Playback restarted" in one run: `render-native` 3.8 s,
   8.4 s for "maps, seam, panorama, publication", and 2.4 s for the stitcher
   to load the 21471x11612 canvas. `hstream-cli` peaked at 7.0 GB resident,
-  where a default-framing run beside it peaked at 5.9 GB.
+  where a default-framing run beside it peaked at 5.9 GB. The stitcher of
+  that run took the half-precision path: `hmstitcher` logged `using RGB10A2
+  input with fp16 stitch compute`. A canvas of this size is not shown to
+  stitch in FP32. hm-cupano's still tool, `test_cuda_blend --levels 11
+  --minimize 0`, ends with "an illegal memory access was encountered" on it,
+  with the renderer's 21471x11612 artifacts and with `nona`'s and
+  `enblend`'s 21549x11607 ones alike, on a card with 32 GB. That is
+  hm-cupano's to look at, and this change does not touch it.
 - Stereographic with an automatic canvas asks for 17756x17753 and the cameras
   cover 15867x7863. `panorama-render` took 3.3 s for it in one run and peaked
   at 1.4 GB; 21 and 17 of 50.8 and 50.4 million coordinates differ from
@@ -761,6 +828,21 @@ The same view rolled further, (0, -34, 12), asks for 25032x17168 and its
 cameras cover 21929x13252, more than an image may have, so it is declined by
 size. At a quarter of that size it is declined by its seam, with 770 of 4200
 boundary pixels on an image edge.
+
+A leveling can be declined for its seam well before that. The seam search
+does not draw its path to the crossing of the two cameras' outlines, and a
+render with more than 16 boundary pixels on an image edge is declined: of 86
+rotated views of this pair at full size, most of them rolled by 3 to 10
+degrees, 33 render in process and the others take `nona` and `enblend`. The
+default framing, the baseline rink profiles, the reference leveling and the
+saved calibration render at every canvas size sampled, 203 renders at 38
+sizes from 6% of full size up. The smallest was asked for as 6.25%;
+`pano_modify --canvas=N%` reads a whole percent. The samples are not every
+size. Scaled as a stitched-width cap scales a canvas, the first baseline rink
+profile, (0, -23.8, 4.3), is declined at 5 of the 193 caps from 4096 to 16384
+in steps of 64, in a sweep made in review, and takes `nona` and `enblend`
+there. None of the five is a multiple of 256, the step of the Max stitched
+width control. `docs/dynamic-one-pass-stitching.md` has the counts.
 
 ### Against the live stitcher
 
@@ -799,6 +881,17 @@ There the two differ by a few levels because they weigh the cameras
 differently where the cameras disagree, around near objects most of all. Two
 wider versions of the renderer's blend were tried against the live picture and
 both were further from it, so its reach stays as it is.
+
+Where the camera boundary follows an image edge, `panorama.tif` can be wrong
+in a way of its own. A pixel one camera alone covers on the other camera's
+side of the seam takes the renderer's correction for that side, which the
+live stitcher does not use. In one accepted render found in review, the
+default view rotated by (0, 10, 6) at a quarter of its automatic size, 241
+such pixels of `panorama.tif` are black at a tip of the overlap where their
+camera is not. That rotation is a stress view, and the stitcher's picture of
+it was not made. The seam bounds keep such a stretch short;
+`docs/dynamic-one-pass-stitching.md` describes the case and what is left to
+change.
 
 With `stitching.minimize_blend` on, hm-cupano blends only inside the box around
 the seam's label changes plus 128 pixels, and copies camera pixels everywhere
@@ -854,27 +947,28 @@ leveling of the game.
 
 One load of the uncropped generation from timeline 3's command, game on the
 NFS home: 1.32 GB hashed, 1.49 GB with the two stills. "Before" is unchanged
-master, twice: timeline 3's run, and a run taken two minutes before the one
-in the last column.
+master, twice: timeline 3's run and a second run of the same day. "Now" is a
+run of the day after.
 
 | Part | Record | Before, timeline 3 | Before, second run | Now |
 | --- | --- | ---: | ---: | ---: |
-| Artifact lock and checks on the published files | `load-source-check` | | | 0.06 s |
-| Private snapshot: one read of the generation from the server | `load-snapshot` | | | 1.78 s |
-| The checks again on the snapshot, with the seam's one decode | `load-snapshot-check` | | | 0.37 s |
-| SHA-256 of the snapshot | `load-identity` | | | 0.56 s |
-| The four above | `load-validate` | 5.92 s | 8.90 s | 2.77 s |
-| hm-cupano reads the maps and the seam | `load-masks` | 0.44 s | 0.49 s | 0.45 s |
-| SHA-256 of the published files | `load-verify` | 1.90 s | 1.92 s | 0.56 s |
-| GPU | `load-gpu` | 0.10 s | 0.11 s | 0.10 s |
-| **Load** | | **8.36 s** | **11.43 s** | **3.88 s** |
+| Artifact lock and checks on the published files | `load-source-check` | | | 0.09 s |
+| Private snapshot: one read of the generation from the server | `load-snapshot` | | | 1.53 s |
+| The checks again on the snapshot, with the seam's one decode | `load-snapshot-check` | | | 0.31 s |
+| SHA-256 of the snapshot | `load-identity` | | | 0.57 s |
+| The four above | `load-validate` | 5.92 s | 8.90 s | 2.50 s |
+| hm-cupano reads the maps and the seam | `load-masks` | 0.44 s | 0.49 s | 0.48 s |
+| SHA-256 of the published files | `load-verify` | 1.90 s | 1.92 s | 0.60 s |
+| GPU | `load-gpu` | 0.10 s | 0.11 s | 0.13 s |
+| **Load** | | **8.36 s** | **11.43 s** | **3.71 s** |
 
-The two runs before the change differ by the wait described first below.
-Sixteen more loads that followed a solve took 3.7 to 5.6 s; slower ones,
-recorded while the host reclaimed memory, are further down. What varies is
-the read from the server, 1.7 to 3.2 s for the same 1.32 GB. The first part
-was 0.05 to 0.55 s, once 1.5 s; every other part stayed within 0.1 s of the
-table.
+The two runs before the change differ by the wait described first below. The
+NFS client's counters (`/proc/self/mountstats`) show where the bytes of the
+last column came from: 1.32 GB from the server while the snapshot was made,
+none during either hash or hm-cupano's decode. Five more loads after a solve
+took 3.47, 3.72 and 3.74 s, and 5.39 and 7.17 s while the host reclaimed
+gigabytes of memory during the load; "What a load still depends on" below has
+those two.
 
 A Program-mode run loads three times, once per pipeline. Only the first load
 reads from the server; the published files are then in the page cache and the
@@ -882,14 +976,14 @@ snapshot of the second and third is a copy from memory:
 
 | Load | Before | Now | Of which the snapshot |
 | --- | ---: | ---: | ---: |
-| After the solve | 12.6 s | 3.7 s | 1.72 s |
-| Mask pass | 9.9 s | 2.5 s | 0.54 s |
-| Playback | 14.3 s | 2.5 s | 0.54 s |
+| After the solve | 12.6 s | 3.7 s | 1.52 s |
+| Mask pass | 9.9 s | 2.2 s | 0.20 s |
+| Playback | 14.3 s | 2.3 s | 0.23 s |
 
 The kernel reclaimed no page during that run (`pgsteal` in `/proc/vmstat` did
 not move), and it built no TensorRT engine; the run before the change built
-one in its playback pass. Eight earlier runs of the same loads took 3.9 to
-5.6 s for the first and 2.5 to 3.1 s for each of the others.
+one in its playback pass. The client's counters agree with the table: 1.3 GB
+from the server during the first load, nothing during the other two.
 
 Three things went.
 
@@ -946,45 +1040,105 @@ HSTREAM_TEST_LOAD_PROBE_GENERATION=<a calibrated game>/_hockeymon \
 ```
 
 It fails when a load asks for a reflink, and when the directory it is given,
-which is on the game's filesystem, is taken as snapshot scratch. On a quiet
-host (load average 3 to 6, 45 GB of memory available) eighteen loads of files
-written 0 to 3 s earlier took 3.48 to 3.74 s, 1.54 to 1.81 s of that in the
-snapshot. No probe load recorded for this change waited on the files' age,
-whatever else slowed it: the snapshot took 1.3 to 3.6 s in every one. With
-the snapshot kept in the game and its large files reflinked again, the
+which is on the game's filesystem, is taken as snapshot scratch. Its loads
+are of files written 0 to 3 s earlier, and the second table below is from it.
+With the snapshot kept in the game and its large files reflinked again, the
 probe's first load took 14.1 s, 9.6 s of it in the snapshot.
 
-What the load does depend on is the page cache. From the copy to the
-verification it counts on the kernel keeping the published files and the
-copy, about 2.6 GB for this generation, beside 1.1 GB of decoded maps. With
-the probe confined to 2.5 GB and to 1.5 GB (`systemd-run --user --scope -p
-MemoryMax=...`), eight loads took 4.4 to 6.1 s: the verification fetched the
-published files from the server again (1.2 to 1.8 s instead of 0.56 s), and
-under the tighter limit the hash read the copy back from disk (1.1 to 1.2 s
-instead of 0.57 s). A host that reclaims pages while a load runs does worse.
-The condition is reclaim during those seconds, not how much memory is free:
-25 to 45 GB were available in every slow load recorded. What was recorded,
-none of it a bound:
+### The copy stays in memory
 
-- While another job wrote 270 MB/s to local disk (`sar -B`: 53 thousand
-  pages reclaimed a second over ten minutes), the three loads of a
-  Program-mode run took 10.1, 2.5 and 8.1 s. The first and the third read the
-  generation from the server in 7.9 and 6.0 s; both hashes stayed at 0.55 to
-  0.6 s.
-- In ten minutes at 134 thousand pages a second, ten probe loads took 3.5 to
-  13.3 s, eight of them 7.0 to 9.2 s, and the load after one solve took
-  11.0 s, as long as an unchanged load.
-- In review, loads after a solve took 5.5, 6.2 and 8.1 s at 57 to 147
-  thousand pages a second, and six of forty probe loads took 8.5 to 18.7 s.
+The copy needs no durability, and it is gone a few seconds after it is made.
+So nothing on scratch is synced, and each copy is written once into a file
+that was just created and is never truncated. The second rule is there
+because ext4 takes a truncate to nothing followed by writes for a file that is
+being replaced, and at `close()` allocates its blocks and starts writing them
+out (`auto_da_alloc`). The first version of this change emptied each new file
+with `ftruncate` before it copied into it, and every load sent its whole copy
+to the scratch disk and waited in `close()` for the disk to take it. A copy is
+now truncated only after the filesystem was asked to make it and stopped
+part-way, which does not happen on scratch, and `configure_stitching_test`
+counts the truncations. What background writeback has not reached when the
+snapshot is removed is dropped unwritten.
 
-A busy host alone costs much less: at a load average of 12 to 28 with 38 GB
-and more available, loads took at most 0.6 s longer than in the tables above.
-Hashing the bytes while they are copied would take one of the two hashes out
-of this dependence. No load was timed on a Jetson. On the one used for build
-checks the home is on NFS and `TMPDIR` is unset, so the copy would go to
-`/var/tmp`, which is ext4 on the SD card with 734 GB free and qualifies; the
-copy is not synced, but a load that runs into reclaim there would write it to
-the card.
+A build with the truncate and one without it, in turns, in the probe:
+
+| | With the truncate | Without |
+| --- | ---: | ---: |
+| Loads with no other writer started, ten each | 3.80 to 4.70 s | 3.21 to 3.74 s |
+| While another process wrote 270 MB/s to the scratch disk through the page cache, six each | 3.73 to 21.6 s | 3.21 to 4.05 s |
+| While it wrote to another disk instead, four each, at a load average of 22 to 27 | 3.99 to 15.3 s | 3.85 to 5.26 s |
+| `close()` of the copies, per load, in the sixteen of those traced with `strace` | 0.35 to 17.6 s | 0.03 s at most |
+| Of the copy's 1.32 GB, dropped unwritten with the snapshot, first row | none | 0.96 to 1.32 GB |
+| Allocated on disk 1.5 s after the copy (`filefrag`), two loads each | all of it | none and 0.25 GB |
+
+A single `close()` took up to 10.4 s with the truncate. The loads of the
+"Without" column were timed on a build that removes the truncate and nothing
+else; the last row, and the loads after a solve in the table at the top, are
+of the code as it is. A busy host alone costs little: the loads of the first
+row ran at a load average of 11 to 15.
+
+On the Jetson used for build checks the truncate was most of the load. Its
+home is the same NFS export, which it reads at about 140 MB/s, `TMPDIR` is
+unset, and the copy goes to `/var/tmp`: ext4 on the SD card. With the truncate
+four probe loads took 39.95 to 40.74 s, 35 to 37 s of each in the snapshot:
+1.3 GB written to the card inside `close()` at about 36 MB/s. Without it four
+took 13.16 to 13.41 s, 9.2 s of each in the snapshot, which is the read from
+the server; 0.2 to 0.3 GB reached the card during a load, and 1.5 s after the
+copy `filefrag` found 1.1 to 1.2 GB of it still unallocated where it had found
+none. A second session, while other jobs built and wrote on that Jetson, gave
+45.7 to 56.5 s and 13.3 to 21.5 s.
+
+### What a load still depends on
+
+The page cache, first. Between the copy and the verification a load counts on
+the kernel keeping the published files, 1.32 GB for this generation; when
+they are gone the verification reads them from the server a second time. The
+load can bring that on itself. The published files and the copy are 2.6 GB of
+new pages, and when the host has to reclaim to make room for them, pages that
+were read once and never mapped, as the published files just were, are among
+the first it gives up. It is not a shortage: 34 GB and more were available in
+both slow loads after a solve above. In the 7.17 s one the kernel reclaimed
+1.5 million pages (6.2 GB) while the copy was being made and 0.8 million more
+during the verification, which, by the client's counters, fetched 1.25 GB
+from the server again and took 3.0 s instead of 0.6 s; the copy took 2.3 s
+instead of 1.5 s. The hash of the copy took 0.64 s, close to its usual 0.57 s:
+most of the copy has not been written at that point, and a page that has not
+been written cannot be given up. In the 5.39 s one 1.7 million pages were
+reclaimed, the copy took 2.8 s and the two hashes 0.70 and 0.85 s; that run
+sampled no server counters, so nothing shows a second fetch in it. In both
+loads the copy itself was slower than its usual 1.5 s, and what it waited for
+was not traced: it is a third effect beside the two named here. A load
+during which 0.9 million pages were reclaimed took 3.74 s, as long as loads
+during which none were. With the probe confined to 2.5 GB and to 1.5 GB
+(`systemd-run --user --scope -p MemoryMax=...`), eight loads took 4.4 to
+6.1 s: the verification fetched the published files again (1.2 to 1.8 s
+instead of 0.56 s), and under the tighter limit the hash read the copy back
+from disk (1.1 to 1.2 s instead of 0.57 s). That was measured with the
+truncate, which had put the copy on disk. Hashing the bytes while they are
+copied would take the verification's second pass out of this dependence.
+
+Loads of 6 to 19 s were recorded for this change before the truncate was
+found, and all of them were put down to reclaim. They were both things. The
+logs that were kept hold fourteen such probe loads on an unconfined host. Two
+have the snapshot at 3.9 and 6.5 s with both hashes at 0.6 to 0.7 s, which is
+`close()` waiting for the disk: pages that were lost would have slowed the
+hashes. The Program-mode run that overlapped a job writing 270 MB/s to local
+disk is of that kind too: its first and third loads took 10.1 and 8.1 s with
+the snapshot at 7.9 and 6.0 s and the hashes at 0.55 to 0.6 s. The other
+twelve, eleven of them recorded while other jobs made the host reclaim 57 to
+147 thousand pages a second, have the verification at 1.6 to 3.3 s and the
+hash of the copy at 0.9 to 4.7 s: lost pages, and with the copy written out
+at `close()` the kernel could give up the copy as well.
+
+The scratch disk, second, when it stops taking writes. An `O_DIRECT` writer
+asking 500 MB/s of the scratch disk, a QLC drive, brought it down to 7 to
+90 MB/s twice within a minute. The three loads without the truncate that ran
+in those windows took 6.4, 8.2 and 11.3 s with `close()` at 0.00 s: the writes
+into the copy and the reads of it were slow, and which call waited was not
+traced. The four loads with the truncate in that minute ran while the drive
+kept up and took 3.8 to 5.2 s, so the minute compares nothing. The Jetson's
+second session shows the same on its card: without the truncate a load took
+13.3 s when 0.1 GB reached the card while it ran and 21.5 s when 0.8 GB did.
 
 Without usable scratch the copy stays in the game. That is the case on a host
 that has none, and in a managed run (`HSTREAM_JOB_MANAGED_RUNTIME=1`) whose
@@ -1184,6 +1338,10 @@ stitcher load (`stitcher/load-validate`, `load-masks`, `load-verify`,
 after the steps it ran beside. Process start to the first frame, pipeline
 teardown and rebuild, the mask pass and the dialogs' own work have phase
 boundaries only.
+name; a new reader that filters on text has to do the same. A reader that
+compares two runs has to leave `ms=` out: `scripts/configurator_guard.py`
+keeps each record's scope, step and detail, in order, and no detail holds a
+time. Timed today: each
 calibration still written (`frame-write`), EXIF tagging (`frame-exif`), each
 pair's reload and match (`feature-load`, `feature-match`), every Hugin tool
 (`tool`), staged-map validation (`canvas-validate`), publication
@@ -1242,8 +1400,14 @@ the same records.
 `load-identity`, `load-masks`, `load-verify`, `load-gpu`). The first four tile
 the call that `load-validate` used to time as one; a game on a filesystem with
 trusted metadata prints the first two of them. The detail of `load-snapshot`
-says where the snapshot is, `copy on local scratch`, `copy in the game` or
-`pinned files`, and nothing else in a log does. A load that finds nothing
+says where the snapshot is: `copy on local scratch`, `pinned files`, or
+`copy in the game: ` followed by why scratch was not used: what is wrong with
+each candidate directory in the order they were tried, or that the copy on
+scratch failed, or that the diagnostic switch kept it in the game. Nothing
+else in a log says either. A load whose copy does not have the fingerprint its
+identity records prints the three records after `load-source-check` twice,
+the second `load-snapshot` with `second copy on local scratch` or `second copy
+in the game` (docs/game-storage.md). A load that finds nothing
 configured prints `load-source-check` alone: every from-scratch log has one
 such record before the solve. Process start to the first frame, pipeline
 teardown and rebuild, the mask pass and the dialogs' own work have phase
@@ -1266,16 +1430,21 @@ handler, which leaves out most stage records, the dialog records and every
 
 The time around the solve has records too. The NVIDIA hstream-cli prints them
 whether or not the desktop launched it, so a desktop log, a capture of the CLI
-and a browser session hold the same rows. Its four query modes
-(`--program-batch-capabilities`, `--tensorrt-runtime-info`,
-`--resolve-engine-path`, `--int8-sample-verify`) print what their callers
-parse and no record, and neither does a launch it refuses before the
-application starts (exit 78). The ROCm build's hstream-cli is another
-application and prints none of them (`docs/amd-gpu.md`):
+and a browser session hold the same rows. Its five query modes
+(`--benchmark-backend`, `--program-batch-capabilities`,
+`--tensorrt-runtime-info`, `--resolve-engine-path`, `--int8-sample-verify`)
+print what their callers parse and no record, and neither does a launch it
+refuses before the application starts (exit 78). The decode benchmark,
+`--benchmark-decode` (`docs/decode-benchmark.md`), returns before the first
+stage opens as well: it prints its own lines and no record. A launch that ends
+before its first stage has ended prints none either: `--help`, `--version`, an
+option the parser does not know, and the combinations the application refuses
+right after parsing. The ROCm build's hstream-cli is another application and
+prints none of them (`docs/amd-gpu.md`):
 
 | Record | What it times |
 | --- | --- |
-| `startup/process` | From the kernel's start of the process to the application's first line: exec, dynamic linking, the re-exec. The kernel counts the start in 10 ms ticks. |
+| `startup/process` | From the kernel's start of the process to the start of `runtime-init`: exec, dynamic linking, the re-exec. The kernel counts the start in 10 ms ticks. The application holds the record until its options have parsed and prints it just ahead of `runtime-init`'s, so this one line is later than the end of what it times; the tool ends the row where `runtime-init` begins. |
 | `startup/runtime-init`, `assets`, `configuration`, `stitching`, `models`, `pipeline`, `video`, `decoding` | Each startup stage, printed when the next begins. All but `runtime-init`, which the application's own start opens, are the stages `HSTREAM_STARTUP` names for the desktop. `video` holds the PAUSED preroll, so the stitcher's start is inside it. `decoding` ends at the request to play and reads near zero: the wait it announces is `first-batch`. |
 | `startup/first-batch` | From the request to play to the first batch that leaves the sources. |
 | `startup/optics`, `artifacts`, `roles`, `sync`, `source-format`, `bit-depth` | Inside `stitching`. `roles` says where Left and Right came from: `inferred` by the rink model, `named` by recordings that name their side, or `explicit` for lists the configuration already holds, the operator's and the ones an earlier start saved alike; a start that settles neither side leaves the initial `reused`. `sync` says `reused`, or the configured `stitching.sync_method` when the cameras are synchronized again: `audio`, `imu` or `auto`. `auto` tries the gyroscopes and falls back to audio, and the record does not say which of the two ran. |
@@ -1612,7 +1781,7 @@ dialogs. What each step has to become:
 | Crop dialog's own work | 0.4 s | 0.5 s |
 | Maps, seam, panorama | 55.0 s | 1.5 s |
 | Validate, hash, publish | 1.5 s | 0.3 s |
-| Load the stitcher | 3.9 s (more while the host reclaims memory) | 0.5 s |
+| Load the stitcher | 3.7 s (5.4 and 7.2 s were recorded while the host reclaimed memory during the load) | 0.5 s |
 | Tear down and rebuild after the solve | 3.3 to 14.9 s | 0, no rebuild |
 | Program mode: the timed mask pass | 15 to 17 s | 3.0 s |
 

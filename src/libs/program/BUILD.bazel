@@ -204,7 +204,7 @@ cc_library(
     hdrs = ["VaProgramSink.h"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = ["@mesa_interop//:gstreamer_gl", ":encoded_colorimetry", "//src/libs/common:paced_playback", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_audio_reader", "//src/libs/media:mp4_audio_edit"],
+    deps = ["//src/libs/common:gl_preview_sampling", "@mesa_interop//:gstreamer_gl", ":encoded_colorimetry", "//src/libs/common:paced_playback", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_audio_reader", "//src/libs/media:mp4_audio_edit"],
 )
 
 cc_library(
@@ -338,7 +338,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes",
+    deps = ["//src/libs/common:gl_preview_sampling", ":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes",
             "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
 
@@ -349,7 +349,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes",
+    deps = ["//src/libs/common:gl_preview_sampling", ":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes",
             "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
 
@@ -880,6 +880,7 @@ cc_library(
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
     deps = [
+        "//src/libs/common:preview_resolution",
         "//src/libs/recording:telemetry_replay",
         "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
         ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",

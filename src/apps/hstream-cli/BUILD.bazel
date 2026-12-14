@@ -27,6 +27,7 @@ HSTREAM_CLI_LINKOPTS = [
 ]
 
 HSTREAM_CLI_RUNTIME_DATA = [
+    "//configs:ds_hockey_app_config.yaml",
     "//src/apps/hstream-model-prepare:hstream-model-prepare",
     "//src/apps/hstream-model-infer:hstream-model-infer",
     "//src/apps/player-model-builder:player-model-builder",
@@ -35,6 +36,8 @@ HSTREAM_CLI_RUNTIME_DATA = [
 ]
 
 HSTREAM_CLI_DEPS = [
+    "//src/apps/hstream-cli/benchmark:decode_benchmark",
+    "//src/apps/apps-common:native_preview_resolution",
     "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
     "//src/libs/program:archive_interpolation",
     "//src/libs/program:blend_settings",
@@ -158,6 +161,7 @@ cc_library(
     hdrs = ["WebPreviewOptions.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//src/libs/common:preview_resolution",
         "//src/libs/program:rotation_controls",
         "//src/libs/tracking:playtracker_runtime_controls",
         "//src/apps/apps-common:preview_route_owner",
@@ -219,6 +223,9 @@ filegroup(
 )
 
 HSTREAM_AMD_CLI_DEPS = [
+    "//src/libs/program:amd_video_stages",
+    "//src/apps/hstream-cli/benchmark:decode_benchmark",
+    "//src/libs/common:preview_resolution",
     "//src/libs/recording:telemetry_replay", "//src/libs/program:run_configuration",
     "@com_google_absl//absl/cleanup", ":amd_pipeline_options", ":amd_progress_screen", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
     "//src/libs/program:hip_detector_config",
@@ -579,6 +586,30 @@ cc_test(
         "c++",
         "-std=c++17",
     ],
+)
+
+# The route SIGINT takes to the NVIDIA application. The header is plain POSIX:
+# its test builds for either backend and needs no GPU.
+cc_test(
+    name = "interrupt_route_test",
+    size = "small",
+    srcs = [
+        "InterruptRoute.h",
+        "InterruptRouteTest.cpp",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+)
+
+# How the NVIDIA application asks whether stdin has input, and takes it. Plain
+# POSIX as well: no backend, no GPU.
+cc_test(
+    name = "input_poll_test",
+    size = "small",
+    srcs = [
+        "InputPoll.h",
+        "InputPollTest.cpp",
+    ],
+    copts = HSTREAM_CLI_COPTS,
 )
 
 # The record both AMD runners print for the desktop. It needs no GPU.

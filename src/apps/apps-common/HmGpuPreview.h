@@ -88,6 +88,9 @@ bool isolation_active(GstElement* isolation);
 // Sets the original upstream aspect ratio used for GL letterboxing after the
 // bounded preview conversion. This does not touch video pixels.
 void set_source_geometry(GstElement* sink, unsigned width, unsigned height);
+// Keep overlay sizing independent of native texture density. Zero uses the
+// negotiated texture dimensions for callers without an overlay reference.
+void set_overlay_reference_geometry(GstElement* sink, unsigned width, unsigned height);
 
 // Waits for an in-flight render to finish and fences GL work before a target
 // window can be destroyed. Returns false only when the sink is unavailable.

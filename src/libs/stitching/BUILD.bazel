@@ -24,7 +24,12 @@ cc_library(
 cc_test(
     name = "calibration_failure_test",
     srcs = ["CalibrationFailureTest.cpp"],
-    deps = [":calibration_failure_protocol"],
+    # :calibration_frame_exif for the line its writer prints when a chapter's own metadata cannot be read.
+    deps = [
+        ":calibration_failure_protocol",
+        ":calibration_frame_exif",
+        "@com_google_absl//absl/status:status",
+    ],
 )
 
 cc_library(
@@ -360,6 +365,7 @@ cc_library(
   srcs = ["LoadSnapshotScratch.cpp"],
   hdrs = ["LoadSnapshotScratch.h"],
   include_prefix = INCLUDE_PREFIX,
+  linkopts = ["-lcrypto"],
   deps = [":canvas_constraint_check"],
 )
 
@@ -1378,6 +1384,7 @@ cc_library(
   deps = [
     "//src/libs/common:baseline_config",
     "//src/libs/common:config_layers",
+    "//src/libs/common:config_path",
     "//src/libs/common:user_config",
     "@yaml-cpp",
     "//src/libs/common:status_macros",

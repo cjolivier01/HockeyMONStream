@@ -18,7 +18,7 @@ struct RawOptions {
   gchar *game{}, *sources{}, *sinks{}, *start{}, *limit{}, *clip_end{}, *preview_windows{}, *preview_active{};
   gchar *output_label{}, *stitch_time{}, *invalidation{}, *settings_overlay{};
   gchar **applications{}, **options{};
-  gboolean realtime{false}, show{false};
+  gboolean realtime{false}, show{false}, benchmark_stitching{false};
   gboolean require_telemetry_replay{false};
   gboolean progress_ui{false}, progress_graph{false}, progress_no_graph{false}, progress_no_capture{false};
   // Read as text, so that a number the launch did not give is a null pointer
@@ -75,6 +75,13 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     int argc = arguments.size();
     RawOptions raw;
     GOptionEntry entries[] = {
+        {"benchmark-stitching",
+         0,
+         0,
+         G_OPTION_ARG_NONE,
+         &raw.benchmark_stitching,
+         "Measure saved VA/HIP stitching throughput",
+         nullptr},
         {"output-label", 0, 0, G_OPTION_ARG_STRING, &raw.output_label, "Optional output artifact label", "LABEL"},
         {"label", 0, 0, G_OPTION_ARG_STRING, &raw.output_label, "Alias for --output-label", "LABEL"},
         {"game-id", 'g', 0, G_OPTION_ARG_STRING, &raw.game, "Saved calibrated game", "ID"},
@@ -192,6 +199,7 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     Require(raw.window >= 0 && uint64_t(raw.window) <= UINTPTR_MAX, "Invalid native window ID");
     AmdPipelineOptions result;
     result.game = raw.game;
+    result.benchmark_stitching = raw.benchmark_stitching;
     result.require_telemetry_replay = raw.require_telemetry_replay;
     if (raw.settings_overlay)
       result.settings_overlay = raw.settings_overlay;

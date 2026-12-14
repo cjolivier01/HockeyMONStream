@@ -18,9 +18,11 @@
 // The geometry is Hugin's own. The renderer asks `pano_trafo -r` for the
 // panorama-to-image transform on a coarse grid of panorama pixels, interpolates
 // it per pixel and rounds exactly as nona does, so the maps equal nona's except
-// where a coordinate lies within the interpolation error of a half pixel. It
-// never guesses: a project it cannot reproduce to within kMaximumMapError is
-// declined and the caller renders it with nona and enblend instead.
+// where a coordinate lies within the interpolation error of a half pixel. A
+// project whose interpolation misses kMaximumMapError where the renderer
+// measures it is declined, and the caller renders it with nona and enblend
+// instead. The comment at kMaximumMapError says where that is, and what the
+// limit does not bound.
 namespace hm::stitching {
 
 // Source pixel of one camera for each integer panorama pixel, as `pano_trafo
@@ -91,7 +93,7 @@ struct PanoramaSeam {
   // CV_8UC1, canvas-sized: 0 where camera 0 is used and 255 where camera 1 is. A pixel only one
   // camera covers has that camera's value whatever side of the seam it is on.
   cv::Mat labels;
-  // The camera boundary these labels make, counted as kMaximumSeamEdgePercent describes, and the
+  // The camera boundary these labels make, counted as kMaximumSeamEdgePixels describes, and the
   // part of it that lies on a camera's image edge.
   int64_t boundary_pixels{0};
   int64_t edge_pixels{0};
@@ -116,33 +118,60 @@ absl::StatusOr<PanoramaMaps> ComputePanoramaMaps(
     const PanoramaTransform& transform,
     const std::function<bool()>& is_cancelled = {});
 
-// The share of the camera boundary, in percent, that may lie on a camera's
-// image edge. The boundary is every change of camera between two neighbouring
-// pixels that some camera covers. Where both cameras cover both pixels it is
-// the seam, and a blend hides it. Where one of the two has a single camera,
-// and that camera alone for the pixels beyond it (twice the seam search's
-// block size, 16 at 8K), it is the other camera's image edge with picture on
-// its far side: there is nothing to blend with, here or in the live stitcher,
-// so a difference between the cameras stays a step. A thinner strip of single
-// coverage, which two outlines leave where they cross at a shallow angle, is
-// counted as neither.
+// How much of the camera boundary may lie on a camera's image edge: at most
+// kMaximumSeamEdgePixels of its pixels, and at most kMaximumSeamEdgePercent of
+// it in percent. The boundary is every change of camera between two
+// neighbouring pixels that some camera covers. Where both cameras cover both
+// pixels it is the seam, and a blend hides it. Where one of the two has a
+// single camera, and that camera alone for the pixels beyond it (twice the seam
+// search's block size, 16 at 8K), it is the other camera's image edge with
+// picture on its far side: there is nothing to blend with, here or in the live
+// stitcher, so a difference between the cameras stays a step along a straight
+// line. A thinner strip of single coverage, which two outlines leave where
+// they cross at a shallow angle, is counted as neither.
 //
-// One top-to-bottom path keeps off the edges when it can enter and leave the
-// overlap where the two outlines cross. An overlap that ends inside the canvas
-// somewhere else, as in a view rolled against the cameras or with one camera
-// above the other, sends it along an edge instead. On the reference pair at
-// full size the default framing has 4 such pixels in 7949 and the same view
-// rolled by 7 degrees 1 in 8029; rolled by 8 degrees it has 275 in 8230, at
-// the lower tip of the overlap, and is declined, and leveled at (0, -34, 12)
-// it has 1447 in 6595, through the wall above the far boards.
+// One top-to-bottom path keeps off the edges when it enters and leaves the
+// overlap where the two outlines cross. The search draws it to the overlap's
+// first and last row and no further. Where the outlines cross steeply those
+// rows are the crossings, to a few pixels. Where one camera's edge runs nearly
+// level into a crossing the row is long, the path ends somewhere along it, and
+// the boundary follows that edge from there to the crossing. Where the overlap
+// ends inside the canvas somewhere else, as in a view rolled far against the
+// cameras or with one camera above the other, it follows the edge much
+// further.
+//
+// The pixel bound was chosen, and the share kept, from renders of the
+// reference pair, each view framed as a calibration frames it, with an
+// automatic field of view and canvas. The default framing, the baseline rink
+// profiles, the reference leveling (0, -34, 4.3) and the saved, cropped
+// calibration have 0 to 4 such pixels at full size, and at most 13 over 203
+// renders at 38 canvas sizes from 6% of full size up (13 sizes for the saved
+// one), with 6 or fewer in 197. Those sizes are samples. Between them a view
+// that ships can have more: scaled as a stitched-width cap scales a canvas,
+// the first baseline rink profile, (0, -23.8, 4.3), is declined at 5 of the
+// 193 caps from 4096 to 16384 in steps of 64, with 17 to 27 such pixels, and
+// has exactly 16 at 9216. None of the five is a multiple of 256, the step of
+// the Max stitched width control. That sweep was made in review. The rolled
+// views looked at have them in one run at a tip of the overlap. Seen at twice
+// full size, runs of 11 to 44 pixels where the picture is plain and of 15 and
+// 20 across a beam show at most a faint step, runs of 36, 56 and 77 across the
+// beam a small one, and runs of 107 and 150 pixels, the default view rolled by
+// 7 and by 7.5 degrees, cut a post off along a straight line. The share is the
+// smaller bound where the boundary has fewer than 800 pixels, and 16 pixels
+// are a larger part of the picture. Views a tenth of a degree apart can land
+// on either side of the bounds. A declined one costs the time of nona and
+// enblend. Drawing the path to the crossing of the two outlines would let
+// those views render here; this search does not.
+inline constexpr int kMaximumSeamEdgePixels = 16;
 inline constexpr int kMaximumSeamEdgePercent = 2;
 
 // A top-to-bottom seam through the overlap that follows the smallest
 // gain-compensated difference between the two remapped stills: found on block
 // means first, then to the pixel in a corridor around that path. Stills are
 // CV_8UC3 or CV_16UC3 (BGR). Declines when the cameras do not overlap, when
-// their rectangles are not side by side, and when more than
-// kMaximumSeamEdgePercent of the camera boundary would lie on an image edge.
+// their rectangles are not side by side, and when more of the camera boundary
+// would lie on an image edge than kMaximumSeamEdgePixels or
+// kMaximumSeamEdgePercent allows.
 absl::StatusOr<PanoramaSeam> ComputePanoramaSeam(
     const PanoramaMaps& maps,
     const std::array<cv::Mat, 2>& stills,

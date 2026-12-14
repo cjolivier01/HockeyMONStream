@@ -92,6 +92,32 @@ int main(int argc, char** argv) {
       full_clean_output.find("HSTREAM_TIMING scope=startup step=runtime-init ms=") != std::string::npos &&
       full_clean_output.find("HSTREAM_TIMING scope=calibration step=invalidate ms=") != std::string::npos &&
       full_clean_output.find(" detail=all\n") != std::string::npos;
+  // The process record is the first record a launch prints, with the first stage's right after it.
+  const auto first_record = full_clean_output.find("\nHSTREAM_");
+  const auto second_record =
+      first_record == std::string::npos ? first_record : full_clean_output.find("\nHSTREAM_", first_record + 1);
+  const bool process_first = second_record != std::string::npos &&
+      full_clean_output.compare(first_record + 1, 45, "HSTREAM_TIMING scope=startup step=process ms=") == 0 &&
+      full_clean_output.compare(second_record + 1, 50, "HSTREAM_TIMING scope=startup step=runtime-init ms=") == 0;
+  // A launch that ends in its options prints its own text first and no record: help, an option the parser
+  // does not know, and a combination the application refuses once it has parsed.
+  const auto output_of = [&](const char* name, const std::vector<const char*>& flags, bool* succeeded) {
+    output_capture = root / name;
+    *succeeded = run_clean("clean-only-test", flags, nullptr);
+    std::ifstream input(output_capture);
+    output_capture.clear();
+    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  };
+  bool help_succeeded = false, unknown_succeeded = true, refused_succeeded = true;
+  const std::string help_output = output_of("help.stdout", {"--help"}, &help_succeeded);
+  const std::string unknown_output = output_of("unknown.stdout", {"--no-such-option"}, &unknown_succeeded);
+  const std::string refused_output =
+      output_of("refused.stdout", {"--stitching-calibration-with-ice-mask"}, &refused_succeeded);
+  const bool options_print_no_record = help_succeeded && help_output.rfind("Usage:", 0) == 0 &&
+      help_output.find("HSTREAM_TIMING") == std::string::npos && !unknown_succeeded &&
+      unknown_output.find("Unknown option --no-such-option") != std::string::npos &&
+      unknown_output.find("HSTREAM_TIMING") == std::string::npos && !refused_succeeded &&
+      refused_output.find("HSTREAM_TIMING") == std::string::npos;
 
   std::ofstream(full_game / "_hockeymon/seam_file.png") << "generated artifact\n";
   const bool default_config_from_executable = run_clean(
@@ -236,8 +262,17 @@ int main(int argc, char** argv) {
     std::cerr << "FAIL: clean-only modes must respect dependency boundaries without downloading pretrained models\n";
     return 1;
   }
-  if (!timing_reported) {
-    std::cerr << "FAIL: a clean-only run must print its startup and invalidation timing records\n" << full_clean_output;
+  if (!timing_reported || !process_first) {
+    std::cerr << "FAIL: a clean-only run must print its startup and invalidation timing records, the process's first\n"
+              << full_clean_output;
+    return 1;
+  }
+  if (!options_print_no_record) {
+    std::cerr << "FAIL: a launch that ends in its options must print its own text first and no timing record\n"
+              << "--help:\n"
+              << help_output << "--no-such-option:\n"
+              << unknown_output << "--stitching-calibration-with-ice-mask:\n"
+              << refused_output;
     return 1;
   }
   return 0;

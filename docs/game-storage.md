@@ -75,8 +75,8 @@ SMB, FUSE, FAT, exFAT) is loaded from a private copy of its stitching
 artifacts: the stitcher decodes the copy, the copy is hashed, and the
 published files are hashed again afterwards. That copy is not game state.
 `stitching/LoadSnapshotScratch` puts it on local disk, in
-`hstream-stitch-load-<uid>/snapshot-XXXXXX` under the first of these that
-qualifies:
+`hstream-stitch-load-<uid>-<host>/snapshot-XXXXXX` under the first of these
+that qualifies:
 
 1. `HSTREAM_RUNTIME_CACHE_DIR`, the launch's runtime cache: the directory a
    supervisor gave the run, or the one the desktop or the NVIDIA `hstream-cli`
@@ -109,25 +109,49 @@ game: on scratch that rounds to whole seconds (ext3, ext4 with 128-byte
 inodes) a project would look older than a still written earlier in the same
 second, and a sound calibration would load as not configured.
 
+The per-user directory is named for the host as well as the user. `<host>` is
+the first 16 hexadecimal digits of the SHA-256 of the host's name, the key
+that names a launch's library staging (`docs/user-storage.md`). A snapshot
+counts as abandoned when its lock can be taken, and on a filesystem that
+several nodes mount with locks local to each node, a node could take the lock
+of a snapshot that another node is using. With the host in the name a node
+looks only at directories it made itself.
+
 When no candidate qualifies the copy is made in the game, as
 `_hockeymon/hstream-control-mask-snapshot-XXXXXX`. It is made there too when a
 copy on scratch fails while it is written, for instance against a quota that
-free space does not show; the load says so in one line on stderr. A copy that
-a killed run left in the game is removed by the next load of that game. That
-directory is also where a game on a trusted filesystem keeps the links to its
-pinned files. `HSTREAM_STITCH_LOAD_SNAPSHOT_IN_GAME=1` forces the in-game copy
-for diagnosis.
+free space does not show; the load says so in one line on stderr. The load's
+`load-snapshot` timing record says why the copy is in the game: its detail is
+`copy in the game: ` followed by what is wrong with each candidate in the
+order they were tried (`/var/tmp/hstream-stitch-load-1000-<host> belongs to
+another user`), by `the copy on local scratch failed`, or by `kept there by
+the diagnostic switch`. A copy that a killed run left in the game is removed
+by the next load of that game. That directory is also where a game on a
+trusted filesystem keeps the links to its pinned files.
+`HSTREAM_STITCH_LOAD_SNAPSHOT_IN_GAME=1` forces the in-game copy for
+diagnosis.
 
 The snapshot is removed when the load releases it; the empty per-user
 directory stays. Each snapshot holds an exclusive `flock` on its own directory
 until then, and creating one first removes every sibling whose lock can be
-taken: those are snapshots of processes that died. Nothing on scratch is
-synced, journalled or listed in `manifest.json`. A load whose snapshot is on
-scratch refreshes the inventory only when it removed a snapshot that a killed
-load had left in the game. The per-user directory's own lock is taken under
-the artifact lock, and nothing is waited for while it is held: the siblings'
-locks and the new snapshot's are only tried. It is itself waited for one
-second at most, after which the candidate is passed over.
+taken: those are snapshots of processes that died. Before a load chooses a
+candidate it does the same in the per-user directory of every candidate it is
+offered, so that a copy a killed process left under `/var/tmp` does not stay
+there because later loads all find room under `TMPDIR`. Under a candidate it
+only looks at, a load creates nothing and waits for no lock. A managed run is
+offered its runtime directory alone and looks nowhere else. A load whose
+snapshot is on scratch refreshes the inventory only when it removed a snapshot
+that a killed load had left in the game. The per-user directory's own lock is
+taken under the artifact lock, and nothing is waited for while it is held: the
+siblings' locks and the new snapshot's are only tried. It is itself waited for
+one second at most, after which the candidate is passed over.
+
+Nothing on scratch is synced, recorded in a transaction or listed in
+`manifest.json`. Each copy is written once into a file that was just created
+and is never truncated: on ext4 a truncate to nothing followed by writes marks
+the file as one being replaced, and `close()` then sends it to the disk. What
+the kernel has not written by the time the snapshot is removed is dropped
+unwritten (`docs/calibration-wall-time.md` has what was measured).
 
 A load never reflinks. A copy on scratch reads each published file once; a
 copy in the game reads and writes files of 16 MiB or less and hands larger
@@ -137,8 +161,53 @@ neither place depends on how old the artifacts are. In both places
 `left.png` and `right.png` are links to the pinned files, removed once the
 snapshot has been checked: the stitcher does not read them, they are not part
 of the generation's identity, and the dependency check needs their timestamps
-only. A snapshot kept on a filesystem without symbolic links holds copies of
-the two instead.
+only. The load follows each link once and compares the file it reaches with
+the pin. On a filesystem without symbolic links, or where a link does not
+lead to its pinned file (a mount with `nosymfollow`, a network filesystem that
+resolves links itself), the snapshot holds copies of the two instead. A
+generation whose provenance records no source sizes gets them from the PNG
+headers of the two pinned stills.
+
+### What a load compares
+
+The copy is checked and hashed before the stitcher decodes it, and the
+published files are hashed again after the stitcher has loaded the copy. Both
+hashes have to give the fingerprint that the generation's version-3 identity
+records. A copy on scratch is filled by one reading of the published files
+through this host's page cache, and both hashes then normally run from memory:
+the first over the copy, the second over the cached pages the copy was read
+from. So they prove that the bytes this host read have the recorded
+fingerprint and were still the published bytes afterwards, as this host sees
+them. A rewrite from another host is seen, because the client drops its cached
+pages of a file whose attributes changed on the server. That was checked on
+this export: a 64 MB file this host had cached was rewritten in place from
+another host with its modification time put back, and the next open here
+fetched all 64 MB again.
+
+What one reading cannot show is a page that is wrong in this host's memory
+alone: it would be in the copy and in both hashes. Before the copy moved to
+scratch that case failed the load on a server that can clone files, because
+the copy was a clone made by the server and hashed from bytes fetched from it,
+and the two hashes disagreed. So a copy that does not have the fingerprint its
+identity records is not believed at once. The load drops this host's cached
+pages of the pinned published files (`posix_fadvise` with
+`POSIX_FADV_DONTNEED`, after which a read on NFS comes from the server), makes
+the copies again, and checks and hashes them again. A second copy that matches
+is loaded under the generation it has: the identity file is not touched, and
+one line on stderr says that the first reading was wrong. Only when the second
+copy disagrees as well does the load conclude that the published files changed
+without their identity and give them a new generation, as it did before, which
+unbinds the rink mask and the scoreboard from the old one. Dropping pages is
+advice that the kernel may decline for a page that is mapped or being written,
+so this is a second reading and not a proof. It costs one more read of the
+generation in that case and nothing in any other; the timing records
+`load-snapshot`, `load-snapshot-check` and `load-identity` then appear twice,
+the second `load-snapshot` with the detail `second copy on local scratch` or
+`second copy in the game`. A generation without a version-3 identity records
+no fingerprint to disagree with and is given an identity as before. A copy
+kept in the game is read again in the same way; where the server makes the
+copy of a large file (`copy_file_range` on NFS), that copy never passed
+through this host's memory in the first place.
 
 ## Inventory
 

@@ -164,6 +164,15 @@ py_test(
     main = "reference_run_test.py",
 )
 
+# docs/reference-run.md: what the native configurator comparison keeps of a launch's records.
+py_test(
+    name = "configurator_guard_test",
+    size = "small",
+    srcs = ["configurator_guard.py", "configurator_guard_test.py"],
+    imports = ["."],
+    main = "configurator_guard_test.py",
+)
+
 py_test(
     name = "side_by_side_video_test",
     size = "small",
@@ -234,6 +243,7 @@ py_test(
     name = "benchmark_stitching_test",
     size = "small",
     srcs = ["benchmark_stitching.py", "benchmark_stitching_test.py"],
+    data = ["//:Makefile"],
     imports = ["."],
     main = "benchmark_stitching_test.py",
 )

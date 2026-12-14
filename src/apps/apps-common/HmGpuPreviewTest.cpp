@@ -138,11 +138,21 @@ bool run_input_rate_caps_test() {
     }
     gst_caps_unref(caps);
   }
-  // Widening source rates must retain the GPU-memory and format boundaries.
+  for (const auto& size : {"width=7680,height=4320", "width=11052,height=1878", "width=16384,height=16384"}) {
+    const std::string description = std::string("video/x-raw(memory:NVMM),format=RGBA,") + size + ",framerate=60/1";
+    GstCaps* caps = gst_caps_from_string(description.c_str());
+    if (!gst_pad_query_accept_caps(pad, caps)) {
+      std::cerr << "GPU preview rejected native dimensions " << size << '\n';
+      accepted = false;
+    }
+    gst_caps_unref(caps);
+  }
+  // Native dimensions and source rates retain the GPU-memory and format boundaries.
   for (const char* description :
        {"video/x-raw,format=RGBA,width=1920,height=1080,framerate=150/1",
         "video/x-raw(memory:NVMM),format=NV12,width=1920,height=1080,framerate=150/1",
-        "video/x-raw(memory:NVMM),format=RGBA,width=8192,height=1080,framerate=150/1"}) {
+        "video/x-raw(memory:NVMM),format=RGBA,width=16385,height=1080,framerate=150/1",
+        "video/x-raw(memory:NVMM),format=RGBA,width=1920,height=16385,framerate=150/1"}) {
     GstCaps* caps = gst_caps_from_string(description);
     if (gst_pad_query_accept_caps(pad, caps)) {
       std::cerr << "GPU preview accepted incompatible caps: " << description << '\n';
