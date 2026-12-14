@@ -2591,8 +2591,8 @@ build.
   stills are matched from their files, copied (`frame-stage` `copied`,
   0.18 s) and decoded by the renderer, and the thirteen files are again the
   base's.
-- `HM_STITCH_RENDERER=hugin`: the solve waited 1.14 s for its stills before
-  `nona`. The stills, both projects, the four coordinate maps and the
+- `stitching.canvas_renderer: hugin`: the solve waited 1.14 s for its stills
+  before `nona`. The stills, both projects, the four coordinate maps and the
   provenance are the base's byte for byte. `nona`'s RGBA remaps are not: they
   differ by one part in 65535 in 36% of their pixels between this change's
   run and the base's, as between any two runs: six runs of the same stills and
