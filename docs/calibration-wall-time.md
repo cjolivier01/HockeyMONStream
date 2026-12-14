@@ -2374,7 +2374,8 @@ or staging directory is left in the game.
 On local disk the stills are done before the render is. Their encoders took
 1.1 to 1.2 s beside the Hugin tools and the render, ExifTool 0.30 to 0.45 s
 after that, and `frame-await`, the time the attempt waits for them once the
-render is done, was 0.00 s in every run.
+render is done, was 0.00 s in every run. A later run, begun at load 7.2,
+waited 0.12 s: its stills were tagged that long after its render ended.
 
 On NFS everything after the transforms waits for the wire. The render writes
 2.0 GB in 2.0 s, and the two encoders' output queues with it: `frame-encode`
@@ -2400,21 +2401,25 @@ the three, also when it was given the scratch stills before they were linked.
 batches above it took 0.55 to 0.57 s in some runs of either build and 0.88
 to 1.18 s in the others: in four of the base's eleven runs and in eight of
 this change's fourteen. Since a still's scratch name goes before the
-publication (below), twelve runs of this change that render in process took
-0.94 to 1.57 s in ten: 0.94 s in the single run of the last table above,
-0.97 and 1.26 s in the two of the quiet batch under [Target](#target), 1.07
-to 1.57 s in six runs of `7f2a4279a`, and 1.12 s in a run of the build that
-followed it. The other two took 0.55 s, begun at load 8.8, and 0.56 s, with
-the chapters left to ExifTool (under [The other flows](#the-other-flows)).
-The three runs of the build without this change that were taken beside runs
-counted here took 0.55 s each, and two runs of this change with `nona`,
-where the stills are half a minute old when the generation is prepared, 0.56
-and 0.57 s. What `publish-prepare` waits for was not traced. The stills'
-writes beside the render's do not decide it by themselves: with the chapters
-left to ExifTool the stills are encoded seven seconds before the render
-begins, and of two such runs one took 0.56 s and the other 1.40 s. On local
-disk it took 0.57 s twice without this change and 0.58 s twice with it, in
-the quiet batch.
+publication (below), thirteen runs of this change that render in process
+took 0.94 to 1.57 s in eleven: 0.94 s in the single run of the last table
+above, 0.97 and 1.26 s in the two of the quiet batch under
+[Target](#target), 1.07 to 1.57 s in six runs of `7f2a4279a`, and 1.12 and
+1.22 s in two runs of the build of `82e1ea59c`. The other two took 0.55 s,
+begun at load 8.8, and 0.56 s, with the chapters left to ExifTool (under
+[The other flows](#the-other-flows)). The build without this change took
+0.55 s in each of its three runs that were taken beside runs counted here:
+the two of the quiet batch and the one at load 8.8. None was taken beside
+the others.
+
+What `publish-prepare` waits for was not traced, and the stills' writes
+beside the render's do not decide it by themselves. With the chapters left
+to ExifTool the stills are encoded seven seconds before the render begins,
+and of two such runs one took 0.56 s and the other 1.40 s. With `nona` the
+stills are half a minute old when the generation is prepared, and of three
+such runs two took 0.56 and 0.57 s and the third 1.52 s. On local disk it
+took 0.57 s twice without this change and 0.58 s twice with it in the quiet
+batch, and 0.68 s in a run of this change at load 7.2.
 
 ### A published still does not change
 
