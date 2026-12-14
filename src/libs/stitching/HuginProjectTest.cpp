@@ -931,18 +931,17 @@ bool test_native_renderer(
             read_text_file(asked) == "run\nrun\n",
         "images on their way must be published themselves, once pto_gen has been asked about them too");
 
-    // Scratch images of the caller's are written once: each is published as a second name of the
-    // caller's file where the file system links, at once or in place of its stand-in, and then
-    // with the stand-in's time, which is not after the project's. Any other image is copied, and
-    // so is a scratch image on another file system than the game.
+    // Scratch images of the caller's are written once: each is published as the caller's file
+    // itself where the file system links, at once or in place of its stand-in, and then with the
+    // stand-in's time, which is not after the project's. Any other image is copied, and so is a
+    // scratch image on another file system than the game.
     const auto file = [](const fs::path& path) {
       struct stat status{};
       if (::stat(path.c_str(), &status) != 0)
         status = {};
       return status;
     };
-    const auto same_file = [&file](const fs::path& first, const fs::path& second) {
-      const struct stat a = file(first), b = file(second);
+    const auto same_file = [](const struct stat& a, const struct stat& b) {
       return a.st_ino != 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev;
     };
     const auto no_later = [&file](const fs::path& first, const fs::path& second) {
@@ -977,22 +976,47 @@ bool test_native_renderer(
         fs::create_directories(game);
         fs::copy_file(left, inputs / "left.png");
         fs::copy_file(right, inputs / "right.png");
+        const std::array<fs::path, 2> names{inputs / "left.png", inputs / "right.png"};
+        const std::array<struct stat, 2> given{file(names[0]), file(names[1])};
         HuginProject::Options staged = options;
         staged.images_are_scratch = scratch;
         if (on_their_way) {
           staged.await_images = [] { return absl::OkStatus(); };
           staged.image_stand_ins = stand_ins;
         }
-        const auto status = HuginProject::Configure(game, inputs / "left.png", inputs / "right.png", matches, staged);
+        // The last thing Configure tells its caller, after publication and with the stitch lock
+        // still held: what the published images and the caller's names of them are then.
+        const fs::path state = saved_state(game);
+        std::array<struct stat, 2> told{};
+        bool names_when_told = false;
+        staged.progress = [&](const std::string& stage, const std::string& phase, const std::string&) {
+          if (stage != "canvas" || phase != "complete")
+            return;
+          told = {file(state / "left.png"), file(state / "right.png")};
+          names_when_told = fs::exists(names[0]) || fs::exists(names[1]);
+        };
+        const auto status = HuginProject::Configure(game, names[0], names[1], matches, staged);
         if (!status.ok())
           std::cerr << status << '\n';
-        const fs::path state = saved_state(game);
+        const std::array<struct stat, 2> published{file(state / "left.png"), file(state / "right.png")};
         ok &= expect(
-            status.ok() && same_file(inputs / "left.png", state / "left.png") == scratch &&
-                same_file(inputs / "right.png", state / "right.png") == scratch &&
+            status.ok() && same_file(given[0], published[0]) == scratch &&
+                same_file(given[1], published[1]) == scratch &&
                 read_binary_file(state / "left.png") == read_binary_file(left) &&
                 read_binary_file(state / "right.png") == read_binary_file(right),
-            "an image must be published as a second name of a scratch file, and as a copy of any other");
+            "an image must be published as the caller's scratch file itself, and as a copy of any other");
+        // Nothing changes a published file once its transaction has let the stitch lock go: the
+        // caller's name of a scratch image is gone before then, and a copied image keeps its own.
+        bool final_when_told =
+            names_when_told == !scratch && fs::exists(names[0]) == !scratch && fs::exists(names[1]) == !scratch;
+        for (size_t camera = 0; camera < published.size(); ++camera) {
+          final_when_told = final_when_told && told[camera].st_nlink == 1 && published[camera].st_nlink == 1 &&
+              told[camera].st_ctim.tv_sec == published[camera].st_ctim.tv_sec &&
+              told[camera].st_ctim.tv_nsec == published[camera].st_ctim.tv_nsec;
+        }
+        ok &= expect(
+            final_when_told,
+            "a published image must have its one name, and its last change, before the stitch lock is released");
         ok &= expect(
             no_later(state / "left.png", state / "hm_project.pto") &&
                 no_later(state / "right.png", state / "hm_project.pto"),
@@ -1013,10 +1037,11 @@ bool test_native_renderer(
       const auto status =
           HuginProject::Configure(game, elsewhere / "left.png", elsewhere / "right.png", matches, staged);
       ok &= expect(
-          status.ok() && !same_file(elsewhere / "left.png", saved_state(game) / "left.png") &&
+          status.ok() && !same_file(file(elsewhere / "left.png"), file(saved_state(game) / "left.png")) &&
+              fs::exists(elsewhere / "left.png") && fs::exists(elsewhere / "right.png") &&
               read_binary_file(saved_state(game) / "left.png") == read_binary_file(left) &&
               read_binary_file(saved_state(game) / "right.png") == read_binary_file(right),
-          "a scratch image that cannot be linked must be copied");
+          "a scratch image that cannot be linked must be copied, and stays the caller's");
     } else {
       std::cout << "SKIP: a scratch image on another file system was NOT staged: /dev/shm is not one here\n";
     }

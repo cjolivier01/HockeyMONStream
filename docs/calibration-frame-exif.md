@@ -250,18 +250,35 @@ removes when it returns, and `Configure` used to copy the pair into its
 staging directory: 173 MB for the reference game, 0.37 s on the NFS home. It
 now puts each still there as a second name of the scratch file
 (`Options::images_are_scratch`, a hard link), so publication renames the
-bytes the encoder wrote, and the scratch name goes with the scratch
-directory. The published still's link count is back to one by the time
-`configure_stitching` returns; its change time moves once more then, which
-nothing records: the generation identity binds the projects, the maps, the
-seam and the provenance, not the two stills. Where the file system makes no
-hard link the still is copied as before, and so is every retained input, from
-a selected-frame bundle or a match set: those files belong to their bundles
-and must not come to share a file with a generation. The `frame-stage` record
-says which it was: `detail=linked` when both stills were, `copied`, or
-`stand-ins` for the two small files an attempt starts with. `frame-await`
-beside it is how long an attempt waited for its stills when it came to need
-them.
+bytes the encoder wrote.
+
+The scratch name does not wait for the scratch directory. `Configure` removes
+it when the attempt is about to publish: after the last check of the staged
+files, before the generation's identity is prepared and before the first
+rename, with the stitch lock held. The still then has one name, and the
+rename that publishes it is the last thing that changes it. Nothing changes a
+published file once the transaction that published it has released the stitch
+lock, in its bytes, its link count or its change time. A process that waited
+for that lock finds the stills as they stay: a stitcher load of a game on
+NFS, which pins both stills and compares their change times before it is
+done, the rink-map revision, which reads both under the same comparison, the
+desktop's signature of the map's files. No record made at publication holds
+a still's change time or link count. The generation identity binds the
+projects, the maps, the seam and the provenance by file number, size and both
+times, and of the two stills only the game's inventory has anything, their
+size. A scratch directory that a stopped process left behind shares no file
+with a published generation either. Until that point the scratch names stay:
+a pass that is given up starts again from them, and so does a later attempt
+of the same pair. An attempt that fails after it ends the solve, so nothing
+asks for them again.
+
+Where the file system makes no hard link the still is copied as before, and
+so is every retained input, from a selected-frame bundle or a match set:
+those files belong to their bundles and must not come to share a file with a
+generation. The `frame-stage` record says which it was: `detail=linked` when
+both stills were, `copied`, or `stand-ins` for the two small files an attempt
+starts with. `frame-await` beside it is how long an attempt waited for its
+stills when it came to need them.
 
 Where no stand-in can be written (a frame of another kind than a reader
 returns, a scratch directory that takes no file), the attempt waits for the
@@ -285,19 +302,24 @@ to another pair; an attempt that is turned down while its stills are being
 tagged, whose staging directory has to outlive the taggers; 16-bit frames
 with alpha; a plan carried to publication from its captured frames, whose
 render decodes nothing, and from its retained bundle, whose stills keep
-their one name; and a cancellation at each point. Where `hugin-tools` is
-installed it also asks the real `pto_gen` and `autooptimiser`: a solve with
-the real `pto_gen` must not start again, for 16-bit frames and for 8-bit
-frames with alpha, and `autooptimiser` must give one answer with the stand-ins
-and with the stills. Without the tools it prints `SKIP:` and says in its last
-line that they were not asked. `hugin_project_test` hands `Configure`
-stand-ins without frames: the renderer then has to wait for the stills and
-show their pixels, not the stand-ins'. Handed the wait without stand-ins, it
-has to wait before it asks `pto_gen`. It also holds how an image is staged:
-a second name of a scratch file, at once or in a stand-in's place, a copy of
-any other image, and a copy of a scratch file on another file system than the
-game. In `calibration_stills_test` the dialog of a prompt finds both stills
-under the scratch stills' own file numbers.
+their one name; a reader that queues on the stitch lock while an attempt
+publishes, and from the moment it gets the lock has to find each still with
+one name and the change time it keeps; and a cancellation at each point.
+Where `hugin-tools` is installed it also asks the real `pto_gen` and
+`autooptimiser`: a solve with the real `pto_gen` must not start again, for
+16-bit frames and for 8-bit frames with alpha, and `autooptimiser` must give
+one answer with the stand-ins and with the stills. Without the tools it
+prints `SKIP:` and says in its last line that they were not asked.
+`hugin_project_test` hands `Configure` stand-ins without frames: the
+renderer then has to wait for the stills and show their pixels, not the
+stand-ins'. Handed the wait without stand-ins, it has to wait before it asks
+`pto_gen`. It also holds how an image is
+staged: as the scratch file itself, at once or in a stand-in's place, whose
+scratch name is gone and whose published name is final when `Configure`
+reports the canvas complete, with the stitch lock still held; a copy of any
+other image; and a copy of a scratch file on another file system than the
+game, which stays the caller's. In `calibration_stills_test` the dialog of a
+prompt finds both stills under the scratch stills' own file numbers.
 
 ## Native GoPro reader
 

@@ -13,6 +13,7 @@
 // publication: what a dialog, nona and publication find is checked there.
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/Process.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/FeatureMatcher.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -27,12 +28,14 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -1786,6 +1789,125 @@ void test_attempt_runs_while_its_stills_are_written(Fixture& fixture, const std:
   require(scratch_removed(game) && staging_removed(game), "The solve must leave no scratch behind");
 }
 
+// The stitch artifact lock of a game, taken as another process takes it, for as long as this lives.
+class StitchLock {
+ public:
+  explicit StitchLock(const fs::path& game)
+      : descriptor_(::open((game / "_hockeymon/.hstream-stitch.lock").c_str(), O_RDWR | O_CLOEXEC)) {
+    if (descriptor_ < 0)
+      return;
+    held_ = ::flock(descriptor_, LOCK_EX | LOCK_NB) == 0;
+    waited_ = !held_ && errno == EWOULDBLOCK;
+    while (waited_ && !held_) {
+      held_ = ::flock(descriptor_, LOCK_EX) == 0;
+      if (!held_ && errno != EINTR)
+        return;
+    }
+  }
+  StitchLock(const StitchLock&) = delete;
+  StitchLock& operator=(const StitchLock&) = delete;
+  ~StitchLock() {
+    if (descriptor_ >= 0)
+      ::close(descriptor_);
+  }
+  bool held() const {
+    return held_;
+  }
+  // Whether another holder made this wait for it.
+  bool waited() const {
+    return waited_;
+  }
+
+ private:
+  int descriptor_;
+  bool held_ = false;
+  bool waited_ = false;
+};
+
+// A published still as stat gives it: how many names it has, which file it is and when it last changed.
+struct StillState {
+  uint64_t names = 0;
+  uint64_t file = 0;
+  int64_t changed_ns = 0;
+  bool operator==(const StillState& other) const {
+    return names == other.names && file == other.file && changed_ns == other.changed_ns;
+  }
+};
+std::array<StillState, 2> published_stills(const fs::path& game) {
+  std::array<StillState, 2> stills;
+  for (size_t camera = 0; camera < stills.size(); ++camera) {
+    struct stat status{};
+    if (::stat((game / "_hockeymon" / (camera == 0 ? "left.png" : "right.png")).c_str(), &status) == 0)
+      stills[camera] = {
+          static_cast<uint64_t>(status.st_nlink),
+          static_cast<uint64_t>(status.st_ino),
+          static_cast<int64_t>(status.st_ctim.tv_sec) * 1000000000 + status.st_ctim.tv_nsec};
+  }
+  return stills;
+}
+
+// Whether an attempt has its staging directory in the game. Asked from a second thread, so it never throws.
+bool attempt_is_staged(const fs::path& game) {
+  std::error_code error;
+  for (fs::directory_iterator entry(game / "_hockeymon", error), end; !error && entry != end; entry.increment(error))
+    if (entry->path().filename().string().rfind("hstream-stitch-", 0) == 0)
+      return true;
+  return false;
+}
+
+// Nothing changes a published file once the transaction that published it has let the stitch
+// lock go. A captured still goes into its generation as a second name of the scratch file, so
+// the scratch name has to be gone by then: removed afterwards, with the scratch directory, it
+// would take a name from a published still, and move its change time, under a reader that holds
+// the lock. Here a reader queues on the lock while the attempt has it. From the moment it gets
+// the lock each still has one name and keeps its change time, through the rest of the solve and
+// after it, and what the generation recorded of its files is what they are.
+void test_published_stills_are_final_when_the_lock_is_released(Fixture& fixture, const std::vector<Pair>& pairs) {
+  PublishingTools tools(fixture.root / "final-stills-tools");
+  const fs::path game = fixture.make_game("final-stills", kGopro);
+  std::atomic<bool> returned{false};
+  bool queued = false, bound = false;
+  std::array<StillState, 2> at_release, while_held;
+  std::thread reader([&] {
+    // An attempt holds the lock for as long as its staging directory is there.
+    while (!returned && !attempt_is_staged(game))
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    if (returned)
+      return;
+    const StitchLock lock(game);
+    queued = lock.held() && lock.waited();
+    at_release = published_stills(game);
+    bound = stitch_artifact_snapshot_generation_id_locked(game).ok();
+    // A scratch name that went after the lock would go about now.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    while_held = published_stills(game);
+  });
+  const Solved solved = solve(fixture, game, pairs, true);
+  returned = true;
+  reader.join();
+  check(solved.status);
+  require(queued, "The fixture's reader must queue on the stitch lock while the attempt holds it");
+  require(
+      count_records(solved.output, "detail=linked") == 1,
+      "The fixture's stills must go into the generation as second names of the scratch stills");
+  const auto after = published_stills(game);
+  for (size_t camera = 0; camera < after.size(); ++camera) {
+    const std::string still = camera == 0 ? "left.png" : "right.png";
+    require(
+        at_release[camera].names == 1,
+        still + " had " + std::to_string(at_release[camera].names) +
+            " names when the transaction that published it let the stitch lock go");
+    require(
+        while_held[camera] == at_release[camera] && after[camera] == at_release[camera],
+        still + " changed after the transaction that published it had let the stitch lock go");
+  }
+  const StitchLock lock(game);
+  require(
+      bound && lock.held() && stitch_artifact_snapshot_generation_id_locked(game).ok(),
+      "What a generation recorded of its files must be what stat gives, when the lock goes and after the solve");
+  require(scratch_removed(game) && staging_removed(game), "The solve must leave no scratch behind");
+}
+
 // What a prompt's dialog finds in the staging directory a solve names for it.
 struct PromptVisit {
   std::string left;
@@ -2430,6 +2552,7 @@ int main() {
     test_render_takes_the_frames_the_solve_holds(fixture, make_pairs(CV_8UC4, 3), "8-bit");
     test_render_takes_the_frames_the_solve_holds(fixture, make_pairs(CV_16UC4, 3), "16-bit-with-alpha", false);
     test_attempt_runs_while_its_stills_are_written(fixture, three);
+    test_published_stills_are_final_when_the_lock_is_released(fixture, three);
     test_attempt_waits_for_its_stills_before_they_are_read(fixture, three);
     test_stand_ins_that_do_not_serve(fixture, three);
     test_a_still_that_cannot_be_encoded_ends_the_solve(fixture, three);

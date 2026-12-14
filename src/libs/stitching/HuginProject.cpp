@@ -3380,15 +3380,13 @@ absl::Status HuginProject::ConfigureOnce(
   const std::array<const char*, 2> roles{"left", "right"};
   // Both images, or their stand-ins, which are copied: the images take their place later. The
   // record says which, and whether the images went in as second names, both of them, or as copies.
+  // `second_name` keeps which of the two staged files is a second name of the caller's image.
+  std::array<bool, 2> second_name{};
   const auto stage = [&](const std::array<fs::path, 2>& files, bool scratch, const char* copied) -> absl::Status {
     hm::ScopedStepTimer timer("calibration", "frame-stage");
-    bool all_linked = true;
-    for (size_t camera = 0; camera < files.size(); ++camera) {
-      bool linked = false;
-      HM_RETURN_IF_ERROR(stage_image(files[camera], staged[camera], scratch, roles[camera], &linked));
-      all_linked = all_linked && linked;
-    }
-    timer.set_detail(all_linked ? "linked" : copied);
+    for (size_t camera = 0; camera < files.size(); ++camera)
+      HM_RETURN_IF_ERROR(stage_image(files[camera], staged[camera], scratch, roles[camera], &second_name[camera]));
+    timer.set_detail(second_name[0] && second_name[1] ? "linked" : copied);
     return absl::OkStatus();
   };
   HM_RETURN_IF_ERROR(
@@ -3671,6 +3669,23 @@ absl::Status HuginProject::ConfigureOnce(
   }
   if (options.is_cancelled && options.is_cancelled())
     return absl::CancelledError("Hugin calibration cancelled before publication");
+  // Publication takes files that have one name each. A scratch image that was staged as a second
+  // name gives its scratch name up here, ahead of everything a generation records of its files
+  // and of the first rename: nothing changes a published file, in its link count or its change
+  // time, once the transaction that published it has let the stitch lock go, and none shares a
+  // file with a scratch directory that a stopped process left behind. No pass is given up from
+  // here on, and an attempt that fails this late ends its solve, so nothing reads those names
+  // again.
+  for (size_t camera = 0; camera < images.size(); ++camera) {
+    if (!second_name[camera])
+      continue;
+    fs::remove(images[camera], error);
+    if (error) {
+      return absl::InternalError(
+          std::string("Unable to remove the scratch name of the staged ") + roles[camera] +
+          " image: " + error.message());
+    }
+  }
   hm::ScopedStepTimer prepare_timer("calibration", "publish-prepare");
   auto prepared_publication = prepare_stitch_generation_publication(staging, game_dir);
   prepare_timer.Stop();
