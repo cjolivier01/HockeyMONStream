@@ -32,13 +32,18 @@ after opening the dialog. If the estimate is still being calculated, it replaces
 ready.
 Black corners can remain when retaining the full ice and scoreboard. The rectangle shows the retained area.
 
-A trim you are typing in stays as you typed it. The editor writes a number into that field only when the trim itself
-changes: when the estimate replaces the untouched rectangle, or when you drag the rectangle on the preview, which
-leaves the keyboard in the field. A render or an estimate that ends in the meantime does not put the old number back
-into a field you have emptied. The number gets its four decimals, and an emptied field its trim again, when you press
-Return or leave the field. One number is not kept. Undo can bring back a number that is above the field's limit by
-now, because the opposite edge has moved since. The field does not take it and the trim stays what it was. The field
-shows the trim again at the next change to the rectangle, and at the latest when you press Return or leave the field.
+A trim you are typing in stays as you typed it. The editor writes a number into that field in two cases only. One
+is that the trim itself changes: when the estimate replaces the untouched rectangle, or when you drag the rectangle
+on the preview, which leaves the keyboard in the field. A render or an estimate that ends in the meantime does not
+put the old number back into a field you have emptied. The number gets its four decimals, and an emptied field its
+trim again, when you press Return or leave the field.
+
+The other case is a number the field does not keep. Undo and redo can bring back a number that is above the field's
+limit by now, because the opposite edge has moved since. The field does not take it and the trim stays what it was.
+The editor writes the trim over that number the next time it redraws the trims, which it does when the rectangle or
+the mode changes, when a render starts or fails, when a rerender ends and when the estimate ends. It writes the trim
+also when the opposite edge has moved back by then and the number would fit again. Until that redraw the field shows
+the number, unless you press Return or leave the field first, which shows the trim again as well.
 
 Return in a trim field also presses **Use crop** when it is available. Only a trim that changes is an edit: Return
 in a field whose number you did not change, emptied or not, leaves the rectangle untouched.
