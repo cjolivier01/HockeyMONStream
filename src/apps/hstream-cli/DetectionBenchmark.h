@@ -1,0 +1,58 @@
+#pragma once
+
+#include <string>
+
+#include <yaml-cpp/yaml.h>
+
+#include "StitchingCalibrationMode.h"
+
+namespace hm::pipeline_internal {
+
+// `--benchmark-detection` measures the detector where Program runs it: on each
+// stitched frame. It is the stitching-only graph plus primary inference on
+// every frame, into the fake sink. The stages that consume detections (rink
+// filter, tracker, play tracker, crop, analytics) stay off, so no rink mask is
+// needed or made. This also runs during asset discovery, where enabling
+// inference provisions the selected detector.
+inline void configure_detection_benchmark_pipeline(YAML::Node pipeline) {
+  if (!pipeline || !pipeline.IsMap())
+    return;
+  configure_stitching_calibration_pipeline(pipeline);
+  pipeline["primary-gie"]["enable"] = 1;
+  pipeline["primary-gie"]["interval"] = 0;
+  use_only_fake_sink(pipeline);
+}
+
+// The precision an inference file asks for: the prebuilt precision it declares,
+// else nvinfer's network-mode. Read it before engine preparation, which removes
+// the declaration from the runtime copy. Empty for a value this does not know.
+inline std::string requested_detector_precision(const YAML::Node& inference) {
+  if (!inference || !inference.IsMap())
+    return {};
+  const YAML::Node prebuilt = inference["hstream-prebuilt-precision"];
+  if (prebuilt)
+    return prebuilt.IsScalar() ? prebuilt.as<std::string>() : std::string();
+  const YAML::Node property = inference["property"];
+  const YAML::Node mode = property && property.IsMap() ? property["network-mode"] : YAML::Node();
+  if (!mode)
+    return "fp32"; // nvinfer's default
+  if (!mode.IsScalar())
+    return {};
+  const std::string value = mode.as<std::string>();
+  return value == "0" ? "fp32" : value == "1" ? "int8" : value == "2" ? "fp16" : std::string();
+}
+
+// The engine a prepared launch hands nvinfer, to load or to build on a cache
+// miss: the pipeline section's override, else the runtime inference file's own.
+inline std::string prepared_detector_engine(const YAML::Node& section, const YAML::Node& inference) {
+  for (const YAML::Node& owner : {section, inference && inference.IsMap() ? inference["property"] : YAML::Node()}) {
+    if (!owner || !owner.IsMap())
+      continue;
+    const YAML::Node engine = owner["model-engine-file"];
+    if (engine && engine.IsScalar() && !engine.as<std::string>().empty())
+      return engine.as<std::string>();
+  }
+  return {};
+}
+
+} // namespace hm::pipeline_internal

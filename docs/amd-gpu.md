@@ -23,9 +23,13 @@ hardware WebRTC archive branch still need qualification.
 `make benchmark-stitching GAME_ID=<game> GPU_TYPE=amd` benchmarks the paired VA
 readers and six seam/minimize combinations through the saved HIP FP16 stitcher.
 `benchmark-decode` sends each selected camera's native VA surfaces to its own
-unpaced fakesink. Both targets prefer NVIDIA on mixed hosts and detect AMD-only
-machines. See [stitching benchmark](stitching-benchmark.md) and
-[decode benchmark](decode-benchmark.md).
+unpaced fakesink. `benchmark-detection` adds the MIGraphX detector to the paired
+readers and the saved stitcher and discards its detections, for each selected
+model at FP32 and FP16; BF16 and INT8 are TensorRT engines and are listed as
+not run. The three targets prefer NVIDIA on mixed hosts and detect AMD-only
+machines. See [stitching benchmark](stitching-benchmark.md),
+[decode benchmark](decode-benchmark.md) and
+[detection benchmark](detection-benchmark.md).
 
 The saved-game graph fixture connects mixed-camera decode and stitching,
 saved rink filtering, tracking, camera policy and crop. It checks flushing

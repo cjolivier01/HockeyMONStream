@@ -329,6 +329,11 @@ fragmentation. `scripts/benchmark_model_precision.py` measures throughput, but
 its engine filename checks alone do not establish layer precision. Keep FP32
 as the default until representative held-out results justify a change.
 
+`make benchmark-detection GAME_ID=<game>` measures the catalogued hockey models
+at each precision on stitched frames, preparing a missing INT8 engine from the
+recording first; see [Detection benchmark](detection-benchmark.md). It measures
+throughput and GPU load only, not accuracy.
+
 ### Detector startup check
 
 Before playback, the NVIDIA CLI runs the installed DeepStream RGB-to-planar
