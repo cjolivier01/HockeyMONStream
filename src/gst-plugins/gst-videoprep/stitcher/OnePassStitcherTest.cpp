@@ -53,6 +53,37 @@ extern "C" cudaError_t __wrap_cudaMallocAsync(void** pointer, size_t bytes, cuda
 #ifndef __aarch64__
 namespace hm::stitcher {
 struct StitcherOutputFailureTestPeer {
+  class AllocationFailureBlender : public StitcherPriv::STITCHER_RGB10_FP16 {
+   public:
+    explicit AllocationFailureBlender(const pano::ControlMasks& masks)
+        : StitcherPriv::STITCHER_RGB10_FP16(
+              1,
+              3,
+              masks,
+              /*quiet=*/true,
+              /*minimize_blend=*/false,
+              0,
+              /*compact_workspace=*/false) {
+      if (!status().ok() || !stitch_context_ || !stitch_context_->laplacian_blend_context)
+        return;
+      // Force the explicit-remap path, then make its first blend replace one
+      // of the pyramid buffers the constructor now allocates ahead of time.
+      stitch_context_->cudaBlendLoneTaps.reset();
+      auto& levels = *stitch_context_->laplacian_blend_context;
+      if (levels.d_maskPyr.size() > 1 && levels.d_maskPyr[1]) {
+        allocation_failure_armed_ = cudaFree(levels.d_maskPyr[1]) == cudaSuccess;
+        levels.d_maskPyr[1] = nullptr;
+      }
+    }
+
+    bool allocation_failure_armed() const {
+      return allocation_failure_armed_;
+    }
+
+   private:
+    bool allocation_failure_armed_{false};
+  };
+
   static bool CheckRotation(StitcherPriv& stitcher, cudaStream_t stream) {
     // A padded 5x5 logical view. Only the first five columns rotate.
     constexpr unsigned size = 5, row_words = 8;
@@ -115,9 +146,11 @@ struct StitcherOutputFailureTestPeer {
     masks.whole_seam_mask_image.colRange(0, width / 2).setTo(1);
     stitcher.cuda_stream_ = stream;
     stitcher.process_pass_ = 1; // Use the prepared context without disk calibration.
-    stitcher.stitcher_rgb10_fp16_ = std::make_unique<StitcherPriv::STITCHER_RGB10_FP16>(
-        1, 3, masks, /*quiet=*/true, /*minimize_blend=*/false, 0, /*compact_workspace=*/false);
-    return stitcher.stitcher_rgb10_fp16_->status().ok();
+    stitcher.hugin_generation_id_ = "one-pass-output-test-generation";
+    auto blender = std::make_unique<AllocationFailureBlender>(masks);
+    const bool allocation_failure_armed = blender->allocation_failure_armed();
+    stitcher.stitcher_rgb10_fp16_ = std::move(blender);
+    return allocation_failure_armed && stitcher.stitcher_rgb10_fp16_->status().ok();
   }
 };
 } // namespace hm::stitcher
