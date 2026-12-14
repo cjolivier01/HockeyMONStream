@@ -47,7 +47,8 @@ inline bool stage_enabled(const YAML::Node& section) {
 // The precision an inference file asks for: the prebuilt precision it declares,
 // as written, else nvinfer's network-mode. Read it before engine preparation,
 // which removes the declaration from the runtime copy. Empty for a network mode
-// this does not know and for a declaration that is not a scalar.
+// this does not know, for a declaration that is not a scalar and for a file
+// with no property map, which nvinfer cannot load either.
 inline std::string requested_detector_precision(const YAML::Node& inference) {
   if (!inference || !inference.IsMap())
     return {};

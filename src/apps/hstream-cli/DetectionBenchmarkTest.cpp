@@ -108,9 +108,9 @@ pipeline:
   ok &= expect(requested_detector_precision(YAML::Load("property: {network-mode: 2}")) == "fp16", "mode 2 is FP16");
   ok &= expect(requested_detector_precision(YAML::Load("property: {gpu-id: 0}")) == "fp32", "nvinfer defaults to FP32");
   ok &= expect(
-      requested_detector_precision(YAML::Load("other: 1")) == "fp32" &&
-          requested_detector_precision(YAML::Load("property: 5")) == "fp32",
-      "an inference file without a property map asks for nvinfer's default");
+      requested_detector_precision(YAML::Load("other: 1")).empty() &&
+          requested_detector_precision(YAML::Load("property: 5")).empty(),
+      "an inference file without a property map names no precision");
   ok &= expect(
       requested_detector_precision(YAML::Load("{hstream-prebuilt-precision: bf16, property: {network-mode: 0}}")) ==
           "bf16",
