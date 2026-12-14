@@ -5717,14 +5717,22 @@ absl::Status Configurator::map_common_config_keys() {
         canonical_source(
             "stitching.canvas_renderer", "pipeline.hmstitcher.canvas-renderer", stitcher["canvas-renderer"], true));
     // A native value that outranks the canonical one is checked as well: either names a renderer.
+    // One that names none is reported under the key that holds it, as the output width's is: the
+    // canonical key can hold a renderer while the stitcher's own does not.
+    const bool native_canvas_renderer = !canvas_renderer.has_value();
     const YAML::Node selected_canvas_renderer =
-        canvas_renderer.has_value() ? *canvas_renderer : YAML::Node(stitcher["canvas-renderer"]);
+        native_canvas_renderer ? YAML::Node(stitcher["canvas-renderer"]) : *canvas_renderer;
+    const std::string canvas_renderer_rule =
+        std::string(native_canvas_renderer ? "pipeline.hmstitcher.canvas-renderer" : "stitching.canvas_renderer") +
+        " must be \"native\" or \"hugin\"";
     if (!selected_canvas_renderer.IsScalar())
-      return absl::InvalidArgumentError("stitching.canvas_renderer must be \"native\" or \"hugin\"");
-    hm::stitching::CanvasRenderer parsed_canvas_renderer;
-    HM_ASSIGN_OR_RETURN(
-        parsed_canvas_renderer, hm::stitching::ParseCanvasRenderer(selected_canvas_renderer.as<std::string>()));
-    stitcher["canvas-renderer"] = hm::stitching::CanvasRendererName(parsed_canvas_renderer);
+      return absl::InvalidArgumentError(canvas_renderer_rule);
+    const std::string selected_canvas_renderer_text = selected_canvas_renderer.as<std::string>();
+    const absl::StatusOr<hm::stitching::CanvasRenderer> parsed_canvas_renderer =
+        hm::stitching::ParseCanvasRenderer(selected_canvas_renderer_text);
+    if (!parsed_canvas_renderer.ok())
+      return absl::InvalidArgumentError(canvas_renderer_rule + ", not \"" + selected_canvas_renderer_text + "\"");
+    stitcher["canvas-renderer"] = hm::stitching::CanvasRendererName(*parsed_canvas_renderer);
     // Those two keys are the setting's only spellings. The bin builder serializes private
     // properties after the resolved value and the parser reads either top-level spelling into one
     // field, so another spelling left here would outrank every layer, a CLI override and the

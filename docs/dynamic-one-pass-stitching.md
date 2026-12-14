@@ -306,12 +306,13 @@ pending. The browser's own form refuses the value when it is saved.
 The key resolves like any canonical value, baseline, then user configuration, then the game's `config.yaml`, then
 `--options`, and a null does not inherit: layers merge leaf by leaf, so the configurator could not see under it. The
 configurator maps the result to the stitcher's `canvas-renderer` property (`pipeline.hmstitcher.canvas-renderer`, which
-outranks the canonical key of its own layer only), and the stitcher passes it to the solve or the reframe it runs.
-Those two keys are the setting's only spellings. The stitcher's underscore spelling, `canvas_renderer`, and either
-spelling among its `private-properties` are dropped with a warning: the bin builder serializes private properties
-after the resolved value, so one left there would outrank every layer, the desktop's choice included. The legacy
-two-stage flow, whose configuration stage takes no other `--options` but the GPU memory profile, takes these two keys
-there as well, because that stage makes the maps.
+outranks the canonical key of its own layer only), and the stitcher passes it to the solve or the reframe it runs. A
+value in the stitcher's key that names no renderer fails in the configurator too, under that key's name:
+`pipeline.hmstitcher.canvas-renderer must be "native" or "hugin"`. Those two keys are the setting's only spellings. The
+stitcher's underscore spelling, `canvas_renderer`, and either spelling among its `private-properties` are dropped with
+a warning: the bin builder serializes private properties after the resolved value, so one left there would outrank
+every layer, the desktop's choice included. The legacy two-stage flow, whose configuration stage takes no other
+`--options` but the GPU memory profile, takes these two keys there as well, because that stage makes the maps.
 
 The browser's saved leveling and crop editors render in the `hstream-web-job` process, at once. The service names the
 renderer with each save, as `canvas_renderer` in the `calibration-view-save` request: the form's choice when the

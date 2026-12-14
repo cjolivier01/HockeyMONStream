@@ -1093,6 +1093,8 @@ int main() {
     const char* const private_property = "pipeline.hmstitcher.private-properties.canvas-renderer";
     const char* const underscored = "pipeline.hmstitcher.canvas_renderer";
     const char* const invalid = "stitching.canvas_renderer must be \"native\" or \"hugin\"";
+    // A value the stitcher's own key holds is reported under that key: the canonical one may be good.
+    const char* const invalid_native = "pipeline.hmstitcher.canvas-renderer must be \"native\" or \"hugin\"";
     int renderer_case_index = 0;
     for (const RendererCase& test : std::vector<RendererCase>{
              {"the shipped baseline", &baseline_root, "", "", "", canonical, "native", ""},
@@ -1220,7 +1222,30 @@ int main() {
               ""},
              {"the underscore spelling on the CLI", &baseline_root, "", "", "hugin", underscored, "native", ""},
              {"an unknown CLI value", &baseline_root, "", "", "both", canonical, "", invalid},
-             {"an unknown native value", &baseline_root, "", "", "enblend", native, "", invalid},
+             {"an unknown native value",
+              &baseline_root,
+              "",
+              "",
+              "enblend",
+              native,
+              "",
+              "pipeline.hmstitcher.canvas-renderer must be \"native\" or \"hugin\", not \"enblend\""},
+             {"an unknown native value beside the canonical key of its layer",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: native}\npipeline: {hmstitcher: {canvas-renderer: enblend}}",
+              "",
+              canonical,
+              "",
+              invalid_native},
+             {"a null native value",
+              &baseline_root,
+              "",
+              "pipeline: {hmstitcher: {canvas-renderer: null}}",
+              "",
+              canonical,
+              "",
+              invalid_native},
              {"a value that is no scalar",
               &baseline_root,
               "",
@@ -1260,7 +1285,8 @@ int main() {
           std::cerr << label << ": " << status << '\n';
         ok &= expect(
             absl::IsInvalidArgument(status) && status.message().find(test.error) != std::string_view::npos,
-            "A canvas renderer that is neither native nor hugin, or a baseline without one, must fail by name");
+            "A canvas renderer that is neither native nor hugin, or a baseline without one, must fail under the "
+            "name of the key that holds it");
         continue;
       }
       // Startup maps twice; the second pass must resolve the same renderer.
