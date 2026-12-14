@@ -224,7 +224,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
             root = write_configs(Path(directory))
             cases, unavailable = detection.plan(MODELS, detection.PRECISIONS, "amd", root, 0)
             self.assertEqual([case.name for case in cases][:3],
-                             ["stitching", "hockey-roles-fp32", "hockey-roles-fp16"])
+                             ["baseline", "hockey-roles-fp32", "hockey-roles-fp16"])
             self.assertEqual(sorted(unavailable), ["distilled-hockey-roles-s-bf16", "distilled-hockey-roles-s-int8",
                                                    "hockey-roles-bf16", "hockey-roles-int8"])
             self.assertIn("MIGraphX", unavailable["hockey-roles-int8"])
@@ -305,7 +305,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
                     "HSTREAM_STITCH_BENCHMARK_COMPLETE frames=30\n")
         detection.validate_baseline(stitched, "amd")
         for changed in (stitched.replace("mode=alpha", "mode=decode"), stitched.replace("frames=30", "frames=0")):
-            with self.assertRaisesRegex(ValueError, "stitching baseline"):
+            with self.assertRaisesRegex(ValueError, "no-detector baseline"):
                 detection.validate_baseline(changed, "amd")
         with self.assertRaisesRegex(ValueError, "Unexpected stages"):
             detection.validate_baseline("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only\nEnabled bins: \n"
@@ -396,9 +396,9 @@ class DetectionBenchmarkTest(unittest.TestCase):
                 console.case(cases[0], 1, 1)
                 console.case(cases[1], 1, 1)
                 console.tick(force=True)
-            summary = {"stitching": {"fps": 100, "hardware": {"gpu_percent": 31.2, "decoder_percent": 100}},
+            summary = {"baseline": {"fps": 100, "hardware": {"gpu_percent": 31.2, "decoder_percent": 100}},
                        "hockey-roles-fp32": {"fps": 40, "bottleneck": "GPU limited", "hardware": {"gpu_percent": 84}},
-                       "hockey-roles-fp16": {"fps": 60, "bottleneck": "At the stitching baseline", "hardware": {}}}
+                       "hockey-roles-fp16": {"fps": 60, "bottleneck": "At the no-detector baseline", "hardware": {}}}
             console.summary(summary, Path("/tmp/report.md"), args)
         text = stream.getvalue()
         self.assertNotIn("\033", text)
@@ -407,9 +407,10 @@ class DetectionBenchmarkTest(unittest.TestCase):
         self.assertIn("  INT8 · hockey-roles: sampling stitched frames across the recording: 8/64", text)
         self.assertNotIn("1/64", text)
         self.assertEqual(text.count("Round 1 of 1"), 1)
-        for label in ("GPU: AMD GPU 0 (amd)", "Measuring Stitching baseline", "Measuring hockey-roles · FP32",
+        for label in ("GPU: AMD GPU 0 (amd)", "Measuring No detector (baseline)", "Measuring hockey-roles · FP32",
                       "✗ INT8 · hockey-roles: No module named 'onnx'", "40.00", "60.00", "+50.0% vs FP32",
-                      "Stitching baseline (no detector): 100.00 FPS · GPU 31% · decoder 100%", "GPU limited",
+                      "Baseline with no detector (decode and stitching only): 100.00 FPS · GPU 31% · decoder 100%",
+                      "GPU limited",
                       "GPU utilization while measuring", "84%",
                       "Not run: hockey-roles · BF16: AMD detection runs through MIGraphX",
                       "Failed: hockey-roles · FP16: TensorRT cannot build this engine", "Completed 0/4",
@@ -417,7 +418,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertIn(label, text)
 
     def test_bottleneck_evidence_does_not_overclaim(self):
-        self.assertIn("no valid stitching baseline", detection.bottleneck(60, 0, {}))
+        self.assertIn("no valid no-detector baseline", detection.bottleneck(60, 0, {}))
         self.assertIn("not the detector", detection.bottleneck(96, 100, {"gpu_percent": 99}))
         # At the baseline the frame rate cannot rank detectors; the added load can.
         self.assertIn("; GPU 55% against 31% without it",
@@ -482,11 +483,11 @@ class DetectionBenchmarkTest(unittest.TestCase):
             output = root / "output"
             summary = json.loads((output / "summary.json").read_text())
             self.assertEqual(sorted(summary["summary"]), sorted(
-                ["stitching"] + [f"{m.id}-{p}" for m in MODELS for p in detection.PRECISIONS]))
+                ["baseline"] + [f"{m.id}-{p}" for m in MODELS for p in detection.PRECISIONS]))
             self.assertEqual(len(summary["runs"]), 18)
             self.assertTrue(all(run["valid"] for run in summary["runs"]))
             self.assertEqual(summary["summary"]["hockey-roles-fp16"]["fps"], 61.5)
-            self.assertEqual(summary["summary"]["stitching"]["fps"], 101.5)
+            self.assertEqual(summary["summary"]["baseline"]["fps"], 101.5)
             metadata = json.loads((output / "metadata.json").read_text())
             self.assertEqual(metadata["status"], "complete")
             built = root / "int8/built-config_infer_m_int8.yaml/detector_Test_GPU_int8.engine"
@@ -513,7 +514,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertIn("--stitching-calibration-only", launches[17])
             report = (output / "REPORT.md").read_text()
             for label in ("| hockey-roles | FP16 | 61.50 |", "+48.2%",
-                          "Stitching baseline (no detector): **101.50 FPS**",
+                          "Baseline with no detector (decode and stitching only): **101.50 FPS**",
                           f"INT8 engine for `hockey-roles`: `{built}`"):
                 self.assertIn(label, report)
             self.assertEqual(json.loads((output / "original-state-check.json").read_text()), {"unchanged": True})
@@ -530,7 +531,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
             prepare.assert_not_called()
             summary = json.loads((root / "output/summary.json").read_text())
             self.assertEqual(sorted(summary["summary"]),
-                             ["distilled-hockey-roles-s-fp16", "distilled-hockey-roles-s-fp32", "stitching"])
+                             ["baseline", "distilled-hockey-roles-s-fp16", "distilled-hockey-roles-s-fp32"])
             self.assertEqual(summary["runs"][1]["detector"]["detections"], 120)
             self.assertEqual(text.count("Not run: distilled-hockey-roles-s · INT8: AMD detection"), 2)
             self.assertIn("Completed 6/6 runs", text)
@@ -544,7 +545,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
             code, text = self.run_suite(environment, argv + ["--models=hockey-roles"])
             self.assertEqual(code, 1, text)
             summary = json.loads((root / "output/summary.json").read_text())
-            self.assertEqual(sorted(summary["summary"]), ["hockey-roles-fp16", "hockey-roles-fp32", "stitching"])
+            self.assertEqual(sorted(summary["summary"]), ["baseline", "hockey-roles-fp16", "hockey-roles-fp32"])
             # BF16 failed once and was not tried again; INT8 never started.
             self.assertEqual([run["case"] for run in summary["runs"] if not run["valid"]], ["hockey-roles-bf16"])
             self.assertEqual(len(summary["runs"]), 7)
@@ -709,7 +710,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
                     bench.CANCEL_SIGNAL = signal.SIGHUP
                     # Every draw now fails; none of them may stand in for the cancellation.
                     with self.assertRaises(bench.Cancelled):
-                        console.finish({"case": "stitching", "repetition": 1, "wall_seconds": 1, "valid": False,
+                        console.finish({"case": "baseline", "repetition": 1, "wall_seconds": 1, "valid": False,
                                         "error": "Benchmark cancelled by SIGHUP"})
                     bench.check_cancelled()
             self.assertEqual(raised.exception.number, signal.SIGHUP)

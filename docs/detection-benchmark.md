@@ -8,10 +8,15 @@ make benchmark-detection GAME_ID=caha-golden-bears
 ```
 
 By default this runs the default detector and its distilled variant
-(`hockey-roles` and `distilled-hockey-roles-s` in the baseline's
-`hstream_ui.detector_models`) at FP32, FP16, BF16 and INT8, plus a stitching
-baseline with no detector. `--models` takes a comma-separated list of catalog
-ids, or `all` for every catalogued model; `--precisions` takes a subset.
+(`hockey-roles` and `distilled-hockey-roles-s` in `hstream_ui.detector_models`
+of `configs/baseline.yaml`) at FP32, FP16, BF16 and INT8, plus a reference run
+with no detector. `--models` takes a comma-separated list of catalog ids, or
+`all` for every catalogued model; `--precisions` takes a subset.
+
+Every case decodes both cameras and stitches them, because the detector runs on
+the stitched panorama. The reference run, shown as **No detector (baseline)**,
+is that same decoding and stitching with the detector off, so a case's distance
+from it is what the detector costs.
 
 ```sh
 make benchmark-detection GAME_ID=caha-golden-bears \
@@ -88,9 +93,8 @@ Preparation decodes and stitches the whole recording once per model, so it can
 take as long as playing the game through. It runs before the measurements, and
 the engine is kept for later runs on that GPU. `--no-prepare-int8` measures INT8
 only where an engine already exists, and `--int8-samples` sets the sample count
-of a new preparation (default: the baseline's
-`hstream_ui.int8_preparation.samples`). Recording preparation supports CUDA
-GPU 0 only.
+of a new preparation (default: `hstream_ui.int8_preparation.samples` in
+`configs/baseline.yaml`). Recording preparation supports CUDA GPU 0 only.
 
 AMD has no BF16 or INT8: MIGraphX compiles the detector as FP32 or FP16. Those
 cases are listed as not run on an AMD host, and the run succeeds.
@@ -118,7 +122,7 @@ A terminal that closes ends the suite the same way, as a hangup.
 The final tables give mean FPS per model and precision with the change against
 FP32, the mean GPU utilization while measuring, and bottleneck evidence.
 
-A detector case can only be as fast as the stitching baseline. On a fast GPU
+A detector case can only be as fast as the no-detector baseline. On a fast GPU
 with large sources every case may sit at that baseline, because decode and
 stitching limit the pipeline: the frame rate then says nothing about how much
 faster the detector could run. GPU utilization and power are what separate such

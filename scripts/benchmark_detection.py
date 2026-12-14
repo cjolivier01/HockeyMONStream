@@ -53,17 +53,17 @@ class Model:
 
 @dataclass(frozen=True)
 class Case:
-    """One detector model at one precision. No model is the stitching baseline."""
+    """One detector model at one precision. No model is the baseline: decode and stitching, no detector."""
     model: Model | None = None
     precision: str = ""
 
     @property
     def name(self):
-        return f"{self.model.id}-{self.precision}" if self.model else "stitching"
+        return f"{self.model.id}-{self.precision}" if self.model else "baseline"
 
     @property
     def title(self):
-        return f"{self.model.id} · {self.precision.upper()}" if self.model else "Stitching baseline"
+        return f"{self.model.id} · {self.precision.upper()}" if self.model else "No detector (baseline)"
 
 
 def catalog(config_root):
@@ -331,7 +331,7 @@ class Console(bench.Console):
             seconds = row["seconds"] + (time.monotonic() - self.case_started if self.current == case else 0)
             style = {"running": "bold cyan", "done": "green", "failed": "bold red", "queued": "dim",
                      "unavailable": "dim"}[state]
-            table.add_row(case.model.id if case.model else "Stitching baseline",
+            table.add_row(case.model.id if case.model else "No detector (baseline)",
                           case.precision.upper() if case.model else "—", f"{row['done']}/{self.repetitions}",
                           f"{row['fps']:.2f}" if row["fps"] is not None else "—",
                           f"{row['gpu']:.0f}%" if row["gpu"] is not None else "—", bench.duration(seconds),
@@ -367,14 +367,15 @@ class Console(bench.Console):
             return Text(f"{gpu:.0f}%") if gpu is not None else Text("—", style="dim")
 
         matrix("Detection results · mean FPS on stitched frames", rate)
-        baseline = summary.get("stitching")
-        if any("gpu_percent" in row["hardware"] for name, row in summary.items() if name != "stitching"):
+        baseline = summary.get("baseline")
+        if any("gpu_percent" in row["hardware"] for name, row in summary.items() if name != "baseline"):
             # At one frame rate, the lighter detector is the one that loads the GPU less.
             matrix("GPU utilization while measuring", load)
         if baseline:
             detail = "".join(f" · {label} {baseline['hardware'][key]:.0f}%" for label, key in
                              (("GPU", "gpu_percent"), ("decoder", "decoder_percent")) if key in baseline["hardware"])
-            self.write(f"Stitching baseline (no detector): {baseline['fps']:.2f} FPS{detail}", "1;32")
+            self.write(f"Baseline with no detector (decode and stitching only): {baseline['fps']:.2f} FPS{detail}",
+                       "1;32")
         evidence = Table(title="Bottleneck evidence", box=box.SIMPLE, header_style="bold cyan")
         evidence.add_column("Model", no_wrap=True)
         evidence.add_column("Precision")
@@ -432,7 +433,7 @@ def validate_baseline(text, backend):
         if not re.search(r"^HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=(?!decode )\S+ "
                          r"minimize=[01] sink=discard$", text, re.M) or \
                 not re.search(r"^HSTREAM_STITCH_BENCHMARK_COMPLETE frames=[1-9]\d*$", text, re.M):
-            raise ValueError("AMD runtime did not complete the stitching baseline")
+            raise ValueError("AMD runtime did not complete the no-detector baseline")
         return
     # The same graph check as a stitching case; the seam is whatever the game saved.
     bench.validate_log(text, bench.Case("laplacian"), backend)
@@ -614,16 +615,16 @@ def resolve_int8(args, env):
 def bottleneck(fps, ceiling, hardware, baseline=None):
     gpu = hardware.get("gpu_percent")
     if ceiling <= 0:
-        return "Unknown: no valid stitching baseline"
+        return "Unknown: no valid no-detector baseline"
     if fps >= ceiling * 0.95:
-        text = "At the stitching baseline: decode and stitching limit this case, not the detector"
+        text = "At the no-detector baseline: decode and stitching limit this case, not the detector"
         idle = (baseline or {}).get("gpu_percent")
         # The frame rate cannot rank detectors here; the load they add can.
         return text + (f"; GPU {gpu:.0f}% against {idle:.0f}% without it" if gpu is not None and idle is not None
                        else "")
     if gpu is not None and gpu >= 90:
         return "GPU limited with the detector added; compute vs memory bandwidth unresolved"
-    return "Below the stitching baseline with GPU headroom; CPU, parsing or synchronization needs profiling"
+    return "Below the no-detector baseline with GPU headroom; CPU, parsing or synchronization needs profiling"
 
 
 def write_report(args, runs, metadata):
@@ -638,7 +639,7 @@ def write_report(args, runs, metadata):
                               "runs": len(measured), "detector": measured[-1].get("detector"), "hardware": {
                                   k: statistics.mean(r["hardware"][k] for r in measured if k in r["hardware"])
                                   for k in sorted(keys)}}
-    baseline = summary.get("stitching", {})
+    baseline = summary.get("baseline", {})
     ceiling = baseline.get("fps", 0)
 
     def counter(row, key, unit=""):
@@ -647,9 +648,10 @@ def write_report(args, runs, metadata):
     lines = ["# Detection benchmark", "",
              f"Game: `{args.game_id}`. Host: `{platform.node()}`. Status: **{metadata.get('status', 'running')}**.",
              f"GPU: **{metadata.get('gpu_name', 'unavailable')}** ({args.gpu_type}). "
-             f"Stitching baseline (no detector): **{ceiling:.2f} FPS**, GPU {counter(baseline, 'gpu_percent', '%')}, "
+             f"Baseline with no detector (decode and stitching only): **{ceiling:.2f} FPS**, "
+             f"GPU {counter(baseline, 'gpu_percent', '%')}, "
              f"decoder {counter(baseline, 'decoder_percent', '%')}, {counter(baseline, 'power_w', ' W')}.", "",
-             "| Model | Precision | FPS | Run range | % of stitching baseline | vs FP32 | GPU | Power | "
+             "| Model | Precision | FPS | Run range | % of baseline | vs FP32 | GPU | Power | "
              "Added ms/frame | Evidence |",
              "|---|---|---:|---:|---:|---:|---:|---:|---:|---|"]
     for case in args.cases:
@@ -685,7 +687,8 @@ def write_report(args, runs, metadata):
                "MIGraphX compiles FP32 or FP16 only." if amd else
                "NVIDIA runs the unpaced stitching-only graph with primary inference on every stitched frame and a "
                "fake sink. The rink filter, tracker, play tracker, crop and analytics are off."),
-              "The stitching baseline is the same graph without the detector, with the saved seam and minimize "
+              "Every case decodes both cameras and stitches them, because the detector runs on the stitched "
+              "panorama. The baseline is that same graph without the detector, with the saved seam and minimize "
               "setting. A case at the baseline is limited by decode and stitching: its frame rate says nothing about "
               "how much faster the detector could run, and the GPU utilization and power columns are what separate "
               "such cases. Those are means over the measured window, where the platform reports them. Added "
