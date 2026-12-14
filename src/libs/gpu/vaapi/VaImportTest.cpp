@@ -1,6 +1,7 @@
 // The cases of docs/gpu-backend-element-contracts.md, "VA imports", on a real
 // GPU. Each runs under every way of importing; what a mode changes is how many
 // imports a case may make and free.
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
@@ -354,8 +355,8 @@ class Load {
       Stream stream;
       const size_t bytes = 32u << 20;
       void *a = nullptr, *b = nullptr;
-      HipSetup(hipMalloc(&a, bytes), "hipMalloc");
-      HipSetup(hipMalloc(&b, bytes), "hipMalloc");
+      HipSetup(hm::gpu::AllocateDeviceReady(&a, bytes), "hipMalloc");
+      HipSetup(hm::gpu::AllocateDeviceReady(&b, bytes), "hipMalloc");
       int value = 0;
       while (!stop_) {
         HipSetup(hipMemsetAsync(a, ++value & 255, bytes, stream.stream), "hipMemsetAsync");
@@ -363,8 +364,8 @@ class Load {
         HipSetup(hipStreamSynchronize(stream.stream), "hipStreamSynchronize");
         ++hip_rounds_;
       }
-      HipSetup(hipFree(a), "hipFree");
-      HipSetup(hipFree(b), "hipFree");
+      HipSetup(hm::gpu::FreeDeviceReady(a), "hipFree");
+      HipSetup(hm::gpu::FreeDeviceReady(b), "hipFree");
     });
     va_ = Launch(
         "multifilesrc location=" + video.file + " loop=true ! " + video.codec + "parse ! va" + video.codec +
@@ -718,12 +719,12 @@ class Staging {
  public:
   Staging() {
     HipSetup(hipSetDevice(0), "hipSetDevice");
-    HipSetup(hipMalloc(&slow_, kSlow), "hipMalloc");
+    HipSetup(hm::gpu::AllocateDeviceReady(&slow_, kSlow), "hipMalloc");
   }
   ~Staging() {
     for (auto* pattern : patterns_)
-      (void)hipFree(pattern);
-    (void)hipFree(slow_);
+      (void)hm::gpu::FreeDeviceReady(pattern);
+    (void)hm::gpu::FreeDeviceReady(slow_);
   }
   Staging(const Staging&) = delete;
   Staging& operator=(const Staging&) = delete;
@@ -738,7 +739,7 @@ class Staging {
       for (size_t x = 0; x < row_bytes; ++x)
         host[(y - first) * row_bytes + x] = Pattern(round, plane, x, y);
     void* device = nullptr;
-    HipSetup(hipMalloc(&device, host.size()), "hipMalloc");
+    HipSetup(hm::gpu::AllocateDeviceReady(&device, host.size()), "hipMalloc");
     HipSetup(hipMemcpy(device, host.data(), host.size(), hipMemcpyHostToDevice), "hipMemcpy to the device");
     patterns_.push_back(device);
     return device;

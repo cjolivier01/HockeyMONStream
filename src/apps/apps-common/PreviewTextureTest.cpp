@@ -1,4 +1,5 @@
 #include "PreviewTexture.cuh"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <cuda_runtime.h>
 
@@ -30,7 +31,7 @@ int main() {
   }
 
   unsigned char* device = nullptr;
-  check(cudaMalloc(&device, source.size()), "allocate source");
+  check(hm::gpu::AllocateDeviceReady(&device, source.size()), "allocate source");
   check(cudaMemcpy(device, source.data(), source.size(), cudaMemcpyHostToDevice), "upload source");
   const auto format = cudaCreateChannelDesc<uchar4>();
   cudaArray_t array = nullptr;
@@ -53,7 +54,7 @@ int main() {
   check(
       cudaMemcpy2DFromArray(actual.data(), row_bytes, array, 0, 0, row_bytes, height, cudaMemcpyDeviceToHost), "read");
   check(cudaFreeArray(array), "free destination");
-  check(cudaFree(device), "free source");
+  check(hm::gpu::FreeDeviceReady(device), "free source");
   if (expected != actual) {
     std::fputs("Preview texture differs from the pitched RGBA source\n", stderr);
     return 1;

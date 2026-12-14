@@ -1,3 +1,4 @@
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "ScoreboardCuda.h"
 
 #include "jetson-utils/cuda/cudaOverlay.h"
@@ -29,12 +30,12 @@ int main() {
   constexpr size_t kRowBytes = kWidth * sizeof(uchar4);
   uchar4* source = nullptr;
   uchar4* destination = nullptr;
-  size_t source_pitch = 0;
-  size_t destination_pitch = 0;
+  const size_t source_pitch = (kRowBytes + 255) & ~size_t(255);
+  const size_t destination_pitch = (kRowBytes + 255) & ~size_t(255);
   cudaStream_t stream = nullptr;
   const bool allocated =
-      check(cudaMallocPitch(reinterpret_cast<void**>(&source), &source_pitch, kRowBytes, kHeight), "source allocation") &&
-      check(cudaMallocPitch(reinterpret_cast<void**>(&destination), &destination_pitch, kRowBytes, kHeight),
+      check(hm::gpu::AllocateDeviceReady(&source, source_pitch * kHeight), "source allocation") &&
+      check(hm::gpu::AllocateDeviceReady(&destination, destination_pitch * kHeight),
             "destination allocation") &&
       check(cudaStreamCreate(&stream), "stream creation");
   bool okay = allocated;
@@ -86,8 +87,8 @@ int main() {
   if (stream)
     cudaStreamDestroy(stream);
   if (destination)
-    cudaFree(destination);
+    hm::gpu::FreeDeviceReady(destination);
   if (source)
-    cudaFree(source);
+    hm::gpu::FreeDeviceReady(source);
   return okay ? 0 : 1;
 }

@@ -64,11 +64,11 @@ extern "C" cudaError_t cudaStreamCreateWithFlags(cudaStream_t* stream, unsigned 
     return cudaErrorInitializationError;
   return Actual<decltype(&cudaStreamCreateWithFlags)>("cudaStreamCreateWithFlags")(stream, flags);
 }
-extern "C" cudaError_t cudaMalloc(void** pointer, size_t bytes) {
+extern "C" cudaError_t cudaMallocAsync(void** pointer, size_t bytes, cudaStream_t stream) {
   ++cuda_calls;
   if (reject_cuda)
     return cudaErrorInitializationError;
-  return Actual<decltype(&cudaMalloc)>("cudaMalloc")(pointer, bytes);
+  return Actual<decltype(&cudaMallocAsync)>("cudaMallocAsync")(pointer, bytes, stream);
 }
 extern "C" cudaError_t cudaMallocHost(void** pointer, size_t bytes) {
   ++cuda_calls;

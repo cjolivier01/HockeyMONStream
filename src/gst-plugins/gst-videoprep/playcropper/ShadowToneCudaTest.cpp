@@ -1,5 +1,6 @@
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/ShadowToneCurve.h"
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/cudaPlayCropper.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -32,8 +33,12 @@ bool transform_sample(
   uint8_t* device_input = nullptr;
   uint8_t* device_output = nullptr;
   cudaStream_t stream = nullptr;
-  if (!cuda_ok(cudaMalloc(reinterpret_cast<void**>(&device_input), input.size()), "cudaMalloc(input)") ||
-      !cuda_ok(cudaMalloc(reinterpret_cast<void**>(&device_output), output->size()), "cudaMalloc(output)") ||
+  if (!cuda_ok(
+          hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&device_input), input.size()),
+          "hm::gpu::AllocateDeviceReady(input)") ||
+      !cuda_ok(
+          hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&device_output), output->size()),
+          "hm::gpu::AllocateDeviceReady(output)") ||
       !cuda_ok(cudaStreamCreate(&stream), "cudaStreamCreate") ||
       !cuda_ok(
           cudaMemcpyAsync(device_input, input.data(), input.size(), cudaMemcpyHostToDevice, stream),
@@ -41,8 +46,8 @@ bool transform_sample(
     if (stream) {
       cudaStreamDestroy(stream);
     }
-    cudaFree(device_output);
-    cudaFree(device_input);
+    hm::gpu::FreeDeviceReady(device_output);
+    hm::gpu::FreeDeviceReady(device_input);
     return false;
   }
 
@@ -78,8 +83,8 @@ bool transform_sample(
       cuda_ok(cudaStreamSynchronize(stream), "cudaStreamSynchronize");
 
   cudaStreamDestroy(stream);
-  cudaFree(device_output);
-  cudaFree(device_input);
+  hm::gpu::FreeDeviceReady(device_output);
+  hm::gpu::FreeDeviceReady(device_input);
   return ok;
 }
 

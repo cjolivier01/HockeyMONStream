@@ -1,4 +1,5 @@
 #include "hstream/src/libs/program/VaProgramSink.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 
 #include <EGL/egl.h>
@@ -76,13 +77,13 @@ struct Tile {
   Tile() {
     Hip(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking));
     const uint8_t rgba[] = {255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255};
-    Hip(hipMalloc(&data, sizeof(rgba)));
+    Hip(hm::gpu::AllocateDeviceReady(&data, sizeof(rgba)));
     // This bounded synthetic upload exists only in the hardware test.
     Hip(hipMemcpyAsync(data, rgba, sizeof(rgba), hipMemcpyHostToDevice, stream));
   }
   ~Tile() {
     (void)hipStreamSynchronize(stream);
-    (void)hipFree(data);
+    (void)hm::gpu::FreeDeviceReady(data);
     (void)hipStreamDestroy(stream);
   }
   void Render(GstBuffer* buffer, const GstVideoInfo& info) {

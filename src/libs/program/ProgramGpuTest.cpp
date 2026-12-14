@@ -1,4 +1,5 @@
 #include "hstream/src/libs/program/ProgramGpu.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/program/ShadowToneCurve.h"
 #include "hstream/src/libs/scoreboard/CameraRegion.h"
 
@@ -25,10 +26,10 @@ void Gpu(cudaError_t status) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t size) {
-    Gpu(cudaMalloc(&data, size));
+    Gpu(hm::gpu::AllocateDeviceReady(&data, size));
   }
   ~Buffer() {
-    (void)cudaFree(data);
+    (void)hm::gpu::FreeDeviceReady(data);
   }
 };
 struct Stream {
@@ -477,8 +478,7 @@ void TestMinifyYuvAnisotropic(cudaStream_t stream) {
   Gpu(cudaMemcpyAsync(input.data, source.data(), source.size(), cudaMemcpyHostToDevice, stream));
   const Image image{input.data, nullptr, pitch, 0, size, size, PixelFormat::kRgba8, 0, 0, 0, 0, 0, 0, 0};
   const YuvEncoding color{.2126f, .0722f, 0, 255, 128, 255};
-  const YuvOutput output{
-      luma.data, chroma.data, out_pitch, out_pitch, out_w, out_h, PixelFormat::kNv12, color};
+  const YuvOutput output{luma.data, chroma.data, out_pitch, out_pitch, out_w, out_h, PixelFormat::kNv12, color};
   std::vector<uint8_t> ys(out_pitch * out_h), uvs(out_pitch * out_h / 2);
   for (const bool outside : {false, true}) {
     const double left = outside ? 40 : origin;
@@ -529,8 +529,7 @@ void TestMinifyRegistration(bool vertical, float angle, int out_w, int out_h, cu
   Gpu(cudaMemsetAsync(output.data, 0xa5, bytes, stream));
   const Image image{input.data, nullptr, pitch, 0, size, size, PixelFormat::kRgba8, 0, 0, 0, 0, 0, 0, 0};
   const PackedOutput destination{output.data, out_pitch, out_w, out_h, PixelFormat::kRgba8};
-  const FrameTransformGeometry t{
-      hm::BBox(0, 0, size, size), hm::Point{12, 12}, hm::BBox(4, 4, 20, 20), angle};
+  const FrameTransformGeometry t{hm::BBox(0, 0, size, size), hm::Point{12, 12}, hm::BBox(4, 4, 20, 20), angle};
   Gpu(RenderProgram(image, destination, t, 0, false, 0, stream));
   std::vector<uint8_t> actual(bytes);
   Gpu(cudaMemcpyAsync(actual.data(), output.data, bytes, cudaMemcpyDeviceToHost, stream));

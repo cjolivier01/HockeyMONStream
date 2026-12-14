@@ -4,6 +4,7 @@
  */
 
 #include "calibrator.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <fstream>
 #include <iterator>
@@ -44,11 +45,11 @@ Int8EntropyCalibrator2::Int8EntropyCalibrator2(
   std::ifstream cache(calibTablePath, std::ios::binary | std::ios::ate);
   readCache = cache.good() && cache.tellg() > 0;
   batchData = new float[inputCount];
-  CUDA_CHECK(cudaMalloc(&deviceInput, inputCount * sizeof(float)));
+  CUDA_CHECK(hm::gpu::AllocateDeviceReady(&deviceInput, inputCount * sizeof(float)));
 }
 
 Int8EntropyCalibrator2::~Int8EntropyCalibrator2() {
-  CUDA_CHECK(cudaFree(deviceInput));
+  CUDA_CHECK(hm::gpu::FreeDeviceReady(deviceInput));
   if (batchData) {
     delete[] batchData;
   }
@@ -58,10 +59,7 @@ int Int8EntropyCalibrator2::getBatchSize() const noexcept {
   return batchSize;
 }
 
-bool Int8EntropyCalibrator2::getBatch(
-    void** bindings,
-    const char** names,
-    int nbBindings) noexcept {
+bool Int8EntropyCalibrator2::getBatch(void** bindings, const char** names, int nbBindings) noexcept {
   if (imageIndex + batchSize > uint(imgPaths.size())) {
     return false;
   }
@@ -74,25 +72,19 @@ bool Int8EntropyCalibrator2::getBatch(
       return false;
     }
 
-    std::vector<float> inputData = prepareImage(
-        img, inputC, inputH, inputW, scaleFactor, offsets, inputFormat);
+    std::vector<float> inputData = prepareImage(img, inputC, inputH, inputW, scaleFactor, offsets, inputFormat);
 
     size_t len = inputData.size();
     memcpy(ptr, inputData.data(), len * sizeof(float));
     ptr += inputData.size();
 
     std::cout << "Load image: " << imgPaths[i] << std::endl;
-    std::cout << "Progress: " << (i + 1) * 100. / imgPaths.size() << "%"
-              << std::endl;
+    std::cout << "Progress: " << (i + 1) * 100. / imgPaths.size() << "%" << std::endl;
   }
 
   imageIndex += batchSize;
 
-  CUDA_CHECK(cudaMemcpy(
-      deviceInput,
-      batchData,
-      inputCount * sizeof(float),
-      cudaMemcpyHostToDevice));
+  CUDA_CHECK(cudaMemcpy(deviceInput, batchData, inputCount * sizeof(float), cudaMemcpyHostToDevice));
   for (int binding = 0; binding < nbBindings; ++binding) {
     if (names[binding] && inputBlobName == names[binding]) {
       bindings[binding] = deviceInput;
@@ -100,29 +92,22 @@ bool Int8EntropyCalibrator2::getBatch(
     }
   }
 
-  std::cerr << "Failed to find INT8 calibration input binding: " << inputBlobName
-            << std::endl;
+  std::cerr << "Failed to find INT8 calibration input binding: " << inputBlobName << std::endl;
   return false;
 }
 
-const void* Int8EntropyCalibrator2::readCalibrationCache(
-    std::size_t& length) noexcept {
+const void* Int8EntropyCalibrator2::readCalibrationCache(std::size_t& length) noexcept {
   calibrationCache.clear();
   std::ifstream input(calibTablePath, std::ios::binary);
   input >> std::noskipws;
   if (readCache && input.good()) {
-    std::copy(
-        std::istream_iterator<char>(input),
-        std::istream_iterator<char>(),
-        std::back_inserter(calibrationCache));
+    std::copy(std::istream_iterator<char>(input), std::istream_iterator<char>(), std::back_inserter(calibrationCache));
   }
   length = calibrationCache.size();
   return length ? calibrationCache.data() : nullptr;
 }
 
-void Int8EntropyCalibrator2::writeCalibrationCache(
-    const void* cache,
-    std::size_t length) noexcept {
+void Int8EntropyCalibrator2::writeCalibrationCache(const void* cache, std::size_t length) noexcept {
   std::ofstream output(calibTablePath, std::ios::binary);
   output.write(reinterpret_cast<const char*>(cache), length);
 }
@@ -150,13 +135,9 @@ std::vector<float> prepareImage(
   int imageH = img.rows;
 
   if (imageW != inputW || imageH != inputH) {
-    float resizeFactor =
-        std::max(inputW / (float)imageW, inputH / (float)imageH);
-    cv::resize(
-        out, out, cv::Size(0, 0), resizeFactor, resizeFactor, cv::INTER_CUBIC);
-    cv::Rect crop(
-        cv::Point(0.5 * (out.cols - inputW), 0.5 * (out.rows - inputH)),
-        cv::Size(inputW, inputH));
+    float resizeFactor = std::max(inputW / (float)imageW, inputH / (float)imageH);
+    cv::resize(out, out, cv::Size(0, 0), resizeFactor, resizeFactor, cv::INTER_CUBIC);
+    cv::Rect crop(cv::Point(0.5 * (out.cols - inputW), 0.5 * (out.rows - inputH)), cv::Size(inputW, inputH));
     out = out(crop);
   }
 
@@ -165,10 +146,7 @@ std::vector<float> prepareImage(
   if (inputFormat == 2) {
     cv::subtract(out, cv::Scalar(offsets[0] / 255), out);
   } else {
-    cv::subtract(
-        out,
-        cv::Scalar(offsets[0] / 255, offsets[1] / 255, offsets[3] / 255),
-        out);
+    cv::subtract(out, cv::Scalar(offsets[0] / 255, offsets[1] / 255, offsets[3] / 255), out);
   }
 
   std::vector<cv::Mat> inputChannels(inputC);

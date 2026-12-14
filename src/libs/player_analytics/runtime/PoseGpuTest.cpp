@@ -1,4 +1,5 @@
 #include "hstream/src/libs/player_analytics/runtime/PoseGpu.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
@@ -28,11 +29,11 @@ void Cleanup(cudaError_t result) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t size) {
-    Cuda(cudaMalloc(&data, size));
+    Cuda(hm::gpu::AllocateDeviceReady(&data, size));
   }
   ~Buffer() {
     if (data)
-      Cleanup(cudaFree(data));
+      Cleanup(hm::gpu::FreeDeviceReady(data));
   }
   template <class T>
   T* as() {
@@ -154,7 +155,8 @@ int main() {
     xs[0] = std::numeric_limits<float>::quiet_NaN();
     Cuda(cudaMemcpyAsync(simcc_x.data, xs.data(), xs.size() * sizeof(float), cudaMemcpyHostToDevice, stream.stream));
     Cuda(cudaMemcpyAsync(simcc_y.data, ys.data(), ys.size() * sizeof(float), cudaMemcpyHostToDevice, stream.stream));
-    Cuda(pa::DecodePose(
+    Cuda(
+        pa::DecodePose(
         simcc_x.as<float>(),
         simcc_y.as<float>(),
         affines.as<pa::PoseAffine>(),
@@ -191,7 +193,8 @@ int main() {
       }
     Cuda(cudaMemcpyAsync(hockey_x.data, hx.data(), hx.size() * sizeof(float), cudaMemcpyHostToDevice, stream.stream));
     Cuda(cudaMemcpyAsync(hockey_y.data, hy.data(), hy.size() * sizeof(float), cudaMemcpyHostToDevice, stream.stream));
-    Cuda(pa::DecodePose(
+    Cuda(
+        pa::DecodePose(
         hockey_x.as<float>(),
         hockey_y.as<float>(),
         affines.as<pa::PoseAffine>(),

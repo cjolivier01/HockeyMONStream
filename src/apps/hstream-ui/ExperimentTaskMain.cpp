@@ -125,8 +125,9 @@ StitchingExperimentWorkspace workspace(const QJsonObject& object, const fs::path
     }
   }
   require(contained, "Workspace is outside this workflow and the selected game's retained catalog inputs");
-  const auto config_text = take(hm::stitching::read_bounded_regular_file_no_follow(
-      value.game_directory / "_hockeymon/config.yaml", 4 * 1024 * 1024, "experiment config"));
+  const auto config_text = take(
+      hm::stitching::read_bounded_regular_file_no_follow(
+          value.game_directory / "_hockeymon/config.yaml", 4 * 1024 * 1024, "experiment config"));
   const auto config = YAML::Load(config_text);
   require(
       config["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>("") == value.invalidation_id,
@@ -416,8 +417,8 @@ QJsonObject probe_gpu() {
   cudaDeviceProp device{};
   cuda(cudaGetDeviceProperties(&device, 0));
   void* memory = nullptr;
-  cuda(cudaMalloc(&memory, sizeof(unsigned int)));
-  const auto release = [](void* pointer) { cudaFree(pointer); };
+  cuda(hm::gpu::AllocateDeviceReady(&memory, sizeof(unsigned int)));
+  const auto release = [](void* pointer) { hm::gpu::FreeDeviceReady(pointer); };
   std::unique_ptr<void, decltype(release)> allocation(memory, release);
   cuda(cudaMemset(memory, 0x5a, sizeof(unsigned int)));
   cuda(cudaDeviceSynchronize());
@@ -425,7 +426,7 @@ QJsonObject probe_gpu() {
   // Four bytes verify GPU execution; no video frames are decoded or copied.
   cuda(cudaMemcpy(&actual, memory, sizeof(actual), cudaMemcpyDeviceToHost));
   require(actual == 0x5a5a5a5aU, "The GPU returned an unexpected result");
-  cuda(cudaFree(allocation.release()));
+  cuda(hm::gpu::FreeDeviceReady(allocation.release()));
   std::cerr << "GPU check passed: " << device.name << ". Writing the shared-storage result…" << std::endl;
   return {{"gpu", QString::fromUtf8(device.name)}, {"readiness", "cluster-readiness-v1"}};
 }
@@ -435,8 +436,9 @@ QJsonObject render_program(const Request& request, const std::string& owner_toke
       payload.size() == 2 + payload.contains("output_work_dir") + payload.contains("gpu_memory_profile") &&
           payload.value("watch").isBool(),
       "Invalid Program render request");
-  const auto config = take(hm::stitching::read_bounded_regular_file_no_follow(
-      request.game / "_hockeymon/config.yaml", 4 * 1024 * 1024, "Program settings"));
+  const auto config = take(
+      hm::stitching::read_bounded_regular_file_no_follow(
+          request.game / "_hockeymon/config.yaml", 4 * 1024 * 1024, "Program settings"));
   const auto digest = QCryptographicHash::hash(QByteArray::fromStdString(config), QCryptographicHash::Sha256).toHex();
   require(
       digest == RequiredString(payload, "settings_sha256", 64).toLatin1(),

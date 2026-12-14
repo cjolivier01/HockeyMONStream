@@ -1,4 +1,5 @@
 #include "DeepStreamTrackerBuilder.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <cuda_runtime_api.h>
 #include <hstream_player_tensorrt/NvInfer.h>
@@ -226,11 +227,11 @@ std::unique_ptr<nvinfer1::IHostMemory> Build(const Arguments& args, Logger& logg
 class CudaBuffer {
  public:
   explicit CudaBuffer(size_t bytes) {
-    Cuda(cudaMalloc(&data_, bytes));
+    Cuda(hm::gpu::AllocateDeviceReady(&data_, bytes));
   }
   ~CudaBuffer() {
     if (data_)
-      cudaFree(data_);
+      hm::gpu::FreeDeviceReady(data_);
   }
   CudaBuffer(const CudaBuffer&) = delete;
   CudaBuffer& operator=(const CudaBuffer&) = delete;

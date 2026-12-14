@@ -76,7 +76,7 @@ cc_test(
     name = "scoreboard_alpha_kernel_test",
     srcs = ["ScoreboardAlphaKernelTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         ":scoreboard_cuda",
         ":scoreboard_cuda_headers",
     ],
@@ -88,7 +88,7 @@ cc_test(
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["ScoreboardCudaAlphaTest.cpp"],
     tags = ["manual", "requires-deepstream-hw", "nvidia-only"],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         ":scoreboard_cuda",
         ":scoreboard_cuda_headers",
         "@jetson-utils//cuda:cuda_lib",
@@ -220,7 +220,7 @@ cc_library(
     hdrs = ["CameraImages.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         ":camera_decoder",
         "//src/libs/gpu:convert_image",
     ] + select({

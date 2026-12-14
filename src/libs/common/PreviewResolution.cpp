@@ -43,7 +43,7 @@ absl::StatusOr<PreviewReferenceGeometry> ReadPreviewReferenceGeometry(const YAML
   }
 }
 
-absl::StatusOr<DesktopResolution> ReadDesktopResolution(const YAML::Node& config) {
+absl::StatusOr<DesktopResolution> ReadDesktopResolution(const YAML::Node& config, bool low_memory) {
   try {
     const auto node = config["desktop_preview"];
     if (!node || !node.IsMap())
@@ -53,6 +53,9 @@ absl::StatusOr<DesktopResolution> ReadDesktopResolution(const YAML::Node& config
         unsigned(Required(node, "max_height", 2, 16384)),
         Required(node, "max_gpu_bytes", 4096, 4ULL * 1024 * 1024 * 1024),
         int(Required(node, "interpolation", 0, 4))};
+    if (low_memory)
+      result.max_gpu_bytes =
+          std::min(result.max_gpu_bytes, Required(node, "low_memory_max_gpu_bytes", 4096, 4ULL * 1024 * 1024 * 1024));
     if ((result.max_width | result.max_height) & 1)
       return absl::InvalidArgumentError("Desktop preview limits must have even dimensions");
     return result;
