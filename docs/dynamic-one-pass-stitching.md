@@ -201,17 +201,17 @@ The key resolves like any canonical value, baseline, then user configuration, th
 `--options`, and a null does not inherit: layers merge leaf by leaf, so the configurator could not see under it. The
 configurator maps the result to the stitcher's `canvas-renderer` property (`pipeline.hmstitcher.canvas-renderer`, which
 outranks the canonical key of its own layer only), and the stitcher passes it to the solve or the reframe it runs.
-Those two keys are the setting's only spellings. The stitcher's underscore spelling and a `canvas-renderer` among its
-`private-properties` are dropped with a warning: the bin builder serializes private properties after the resolved
-value, so one left there would outrank every layer, the desktop's choice included. The legacy two-stage flow, whose
-configuration stage otherwise ignores `--options`, takes these two keys there as well, because that stage makes the
-maps.
+Those two keys are the setting's only spellings. The stitcher's underscore spelling, `canvas_renderer`, and either
+spelling among its `private-properties` are dropped with a warning: the bin builder serializes private properties
+after the resolved value, so one left there would outrank every layer, the desktop's choice included. The legacy
+two-stage flow, whose configuration stage takes no other `--options` but the GPU memory profile, takes these two keys
+there as well, because that stage makes the maps.
 
 The browser's saved leveling and crop editors render in the `hstream-web-job` process, at once. The service names the
 renderer with each save, as `canvas_renderer` in the `calibration-view-save` request: the form's choice when the
-operator pressed Use, saved or not. The adapter refuses a value that names none before it marks the view pending. A
-caller that names no renderer, which is that adapter for a request without one and `stitching-replay`, gets
-`read_canvas_renderer`: the game's own configuration, then the baseline.
+operator pressed Use, saved or not, or the current preset for a page that sends none. The adapter refuses a value that
+names none before it marks the view pending. A caller that names no renderer, which is that adapter for a request
+without one and `stitching-replay`, gets `read_canvas_renderer`: the game's own configuration, then the baseline.
 
 It is a render-time choice. Both renderers publish a valid generation from the same solve, so the setting is part of
 no backend choice, generation claim, canvas provenance or reframe identity, and changing it invalidates nothing: a
