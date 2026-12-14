@@ -60,6 +60,17 @@ int main() {
       "Malformed or missing mini-map configuration was accepted");
   Check(configured.ok(), "Canonical preview baseline was rejected");
   auto changed = YAML::Clone(baseline);
+  changed["desktop_preview"]["max_width"] = 16384;
+  changed["desktop_preview"]["max_height"] = 16384;
+  const auto independent = hm::preview::ReadWebPreviewOptions(changed);
+  Check(
+      independent.ok() && independent->width == configured->width && independent->height == configured->height &&
+          independent->interpolation == 3,
+      "Desktop native dimensions leaked into the browser encoder");
+  changed["web_preview"]["width"] = 7680;
+  changed["web_preview"]["height"] = 4320;
+  Check(!hm::preview::ReadWebPreviewOptions(changed).ok(), "Native 8K dimensions reached the web encoder");
+  changed = YAML::Clone(baseline);
   changed["preview_reference"]["program_width"] = 1440;
   const auto geometry = hm::preview::ReadPreviewReferenceGeometry(changed);
   const auto preview = hm::preview::ReadWebPreviewOptions(changed);

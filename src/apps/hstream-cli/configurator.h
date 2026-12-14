@@ -50,25 +50,10 @@ bool bitrate_density_greater(
     uint64_t selected_numerator,
     uint64_t selected_denominator);
 
-struct ExplicitStitchingVideoSelection {
-  std::vector<std::string> left;
-  std::vector<std::string> right;
-  bool left_is_explicit{false};
-  bool right_is_explicit{false};
-  bool ui_roles_are_authoritative{false};
-  std::string error;
-};
-
-ExplicitStitchingVideoSelection select_explicit_stitching_videos(const YAML::Node& config, bool force);
-bool refresh_generated_camera_roles(
-    const YAML::Node& config,
-    const ExplicitStitchingVideoSelection& selection,
-    const stitching::VideosDict& discovered);
-absl::Status validate_mixed_explicit_auto_playlists(
-    bool left_is_explicit,
-    bool right_is_explicit,
-    size_t auto_left_chapters,
-    size_t auto_right_chapters);
+using stitching::ExplicitStitchingVideoSelection;
+using stitching::refresh_generated_camera_roles;
+using stitching::select_explicit_stitching_videos;
+using stitching::validate_mixed_explicit_auto_playlists;
 absl::StatusOr<std::optional<std::filesystem::path>> preserve_existing_archive_work_file(
     const std::filesystem::path& output_path);
 absl::StatusOr<std::filesystem::path> reserve_unique_archive_work_file(

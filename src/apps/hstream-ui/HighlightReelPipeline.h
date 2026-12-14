@@ -36,7 +36,7 @@ class HighlightReelPipeline {
   void Cancel(); // nonblocking; Poll reports completion after cleanup
   Status Poll() const;
   static bool PreviewAvailable();
-  static QSize PreviewSize(const ArchiveMediaInfo& media);
+  static QSize PreviewSize(const ArchiveMediaInfo& media, unsigned max_width, unsigned max_height);
 
  private:
   struct Impl;
