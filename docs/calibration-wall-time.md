@@ -1962,12 +1962,12 @@ interrupted start does, and `20b93969…` with them.
 
 **Six threads, an older OpenCV and the Jetson.** A read that seeks used four
 decoder threads when the figures above were taken, and four were chosen on
-`mini` alone, whose sixteen processors are eight cores. A review found two
-things. The thread count is a setting OpenCV has from 4.7, so the read did not
-compile with the 4.6 of Ubuntu 24.04; and on the Jetson four threads are the
-slowest of the counts measured. A read that seeks now uses six threads where
-OpenCV has the setting. A build against an older OpenCV opens every file as
-it did before the change and reads it with FFmpeg's default count.
+`mini` alone, whose sixteen processors are eight cores. Two things were wrong
+with that. The thread count is a setting OpenCV has from 4.7, so the read did
+not compile with the 4.6 of Ubuntu 24.04; and on the Jetson four threads are
+the slowest of the counts measured. A read that seeks now uses six threads
+where OpenCV has the setting. A build against an older OpenCV opens every file
+as it did before the change and reads it with FFmpeg's default count.
 
 On `mini`, first starts of fresh private copies with one probe build that took
 the count of a read that seeks from its environment, the counts in turns with
