@@ -2272,7 +2272,9 @@ absl::Status run_nona(
 // Puts an image into the staging directory as `staged`, in place of what is there. A scratch file
 // of the caller's goes in as a second name of the same file where the file system links, so its
 // bytes are written once; any other image, and one that cannot be linked, is copied. True in
-// `linked` for a second name.
+// `linked` for a second name. A symbolic link will not do in a hard link's place: pto_gen writes
+// the path of a linked image's target into its project where it writes a file's own name, so the
+// project would be another than the one the image gives.
 absl::Status stage_image(const fs::path& image, const fs::path& staged, bool scratch, const char* role, bool* linked) {
   std::error_code error;
   *linked = false;

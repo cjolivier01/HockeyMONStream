@@ -250,7 +250,10 @@ removes when it returns, and `Configure` used to copy the pair into its
 staging directory: 173 MB for the reference game, 0.37 s on the NFS home. It
 now puts each still there as a second name of the scratch file
 (`Options::images_are_scratch`, a hard link), so publication renames the
-bytes the encoder wrote.
+bytes the encoder wrote. A symbolic link would not do in the hard link's
+place: `pto_gen` writes the path of a linked image's target into its project
+where it writes a file's own name (Hugin 2025.0.1 and 2023.0.0 both), so the
+project would not be the one the still gives.
 
 The scratch name does not wait for the scratch directory. `Configure` removes
 it when the attempt is about to publish: after the last check of the staged
