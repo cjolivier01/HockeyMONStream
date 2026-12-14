@@ -1849,9 +1849,9 @@ bool test_reframe_publication(const std::filesystem::path& root) {
   return ok;
 }
 
-// The same reframe with the renderer a process gets by default. Reframe shares its render with a
-// solve; here it also runs under a canvas cap, which scales the project before the render, and
-// nona and enblend must stay out of it.
+// The same reframe with the in-process renderer, which its request names. Reframe shares its
+// render with a solve; here it also runs under a canvas cap, which scales the project before the
+// render, and nona and enblend must stay out of it.
 bool test_native_reframe(const std::filesystem::path& root) {
   namespace fs = std::filesystem;
   using hm::stitching::HuginProject;

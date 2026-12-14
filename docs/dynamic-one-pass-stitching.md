@@ -338,12 +338,14 @@ archive finalization or a game another operation owns.
 
 Stitching Experiments neither shows nor freezes it. A candidate's private game is a copy of the game's saved
 configuration, so a candidate solve uses the game's saved renderer, or the user's and the baseline's when the game
-names none; a choice in the main window that is not saved does not reach it. In the browser a candidate takes it from
-the configuration it is made from, like every setting a candidate does not override: the selected source
-calibration's, with the renderer that calibration's own launch recorded and not a newer preset, or, for a candidate on
-the current recordings, the form's choice when its batch was frozen. Promotion republishes the candidate's existing
-maps without rendering and copies only the solve's settings, so the game keeps its own renderer setting and gets the
-maps the candidate's renderer made.
+names none. In the desktop that is the renderer the main window shows: the dialog does not open while Save Preset has
+changes it can save, the displayed settings are saved first for a recording that has none, and the dialog is
+window-modal (`docs/stitching-experiments.md` names the one exception). In the browser a candidate takes it from the
+configuration it is made from, like every setting a candidate does not override: the selected source calibration's,
+with the renderer that calibration's own launch recorded and not a newer preset, or, for a candidate on the current
+recordings, the form's choice when its batch was frozen. Promotion republishes the candidate's existing maps without
+rendering and copies only the solve's settings, so the game keeps its own renderer setting and gets the maps the
+candidate's renderer made.
 
 The two crop and leveling dialogs' previews are not this render: they keep using `nona` whatever the setting says.
 
