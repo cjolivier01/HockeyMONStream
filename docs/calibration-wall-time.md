@@ -1402,7 +1402,7 @@ prints none of them (`docs/amd-gpu.md`):
 | `startup/first-batch` | From the request to play to the first batch that leaves the sources. |
 | `startup/optics`, `artifacts`, `roles`, `sync`, `source-format`, `bit-depth` | Inside `stitching`. `roles` says where Left and Right came from: `inferred` by the rink model, `named` by recordings that name their side, `explicit` for the operator's lists, or `reused` for saved ones the start keeps; a start that settles neither side leaves the initial `reused`. `sync` says `reused`, or the configured `stitching.sync_method` when the cameras are synchronized again: `audio`, `imu` or `auto`. `auto` tries the gyroscopes and falls back to audio, and the record does not say which of the two ran. `source-format` has no detail. `bit-depth` says `header`, `probed N` for the chapters the discoverer was asked about, or `forced`. See "The start of the process". |
 | `startup/roles-model`, `roles-decode`, `roles-infer` | When the rink model decides the roles: the session, each camera's frame, read while the session is created, and each camera's inference. Each frame is read on a thread of its own, or the two one after the other on one thread in a build against an OpenCV before 4.7. The session and the frames overlap, so the records add up to more than `roles`. |
-| `startup/sync-audio`, `sync-correlate`, `source-format-ahead` | When the cameras are synchronized by audio: one camera's audio read (`sync-audio`, with the camera's first chapter as detail) and the correlation of the two (`sync-correlate`, inside `sync`). A start that infers the roles of two cameras reads every chapter's track format on a thread of its own meanwhile (`source-format-ahead`) and, where `stitching.sync_method` is `audio` and the offsets are due, each camera's audio on a thread of its own too, so those records overlap `roles`. Any other start reads the audio inside `sync` and prints no `source-format-ahead`. See ["startup"](#startup-the-first-start-of-a-new-game). |
+| `startup/sync-audio`, `sync-correlate`, `source-format-ahead` | When the cameras are synchronized by audio: one camera's audio read (`sync-audio`, with the first chapter of the window it reads as detail) and the correlation of the two (`sync-correlate`, inside `sync`). A start that infers the roles of two cameras reads every chapter's track format on a thread of its own meanwhile (`source-format-ahead`) and, where `stitching.sync_method` is `audio` and the offsets are due, each camera's audio on a thread of its own too, so those records overlap `roles`. Any other start reads the audio inside `sync` and prints no `source-format-ahead`. See ["startup"](#startup-the-first-start-of-a-new-game). |
 | `startup/teardown` | From the end of one pass's main loop to the next pass's configuration, where a run builds more than one pipeline: the graceful stop, the destruction of the graph and the reload of the configuration. The last pass of a run prints none. |
 | `calibration/invalidate` | The cleanup of a stale calibration, detail `all` or `control-points`. The desktop writes the same record into its own log for a cleanup it runs itself, with `manual` for Clean Stitching and the number of files removed, also by a cleanup that then failed. |
 | `calibration/retained-frames` | The check of retained stills when the stitcher starts. |
@@ -1893,7 +1893,7 @@ New records, all under `scope=startup`:
 
 | Record | What it times |
 | --- | --- |
-| `sync-audio` | One camera's audio read for synchronization, with the camera's first chapter as detail. Two for a start that reads ahead, on threads of their own, and one more inside `sync` for a camera whose read begun ahead is not the window and length synchronization reads; two inside `sync` otherwise. |
+| `sync-audio` | One camera's audio read for synchronization, with the first chapter of the window it reads as detail. Two for a start that reads ahead, on threads of their own, and one more inside `sync` for a camera whose read begun ahead is not the window and length synchronization reads; two inside `sync` otherwise. |
 | `sync-correlate` | The correlation of the two cameras' audio, inside `sync`. |
 | `source-format-ahead` | Every chapter's track format read on a thread of its own while the roles are inferred. Only a start that infers the roles of two cameras prints it. |
 
@@ -2091,7 +2091,11 @@ fails with the same error once the frames are read: 0.34 and 0.38 s into
 `roles` without starts, and with 5 s on both cameras 2.21 s when a read that
 seeks used four threads and 2.43 s with six. Neither build saves roles, and
 both leave the same configuration: `9deeec59…` without starts, as an
-interrupted start does, and `20b93969…` with them.
+interrupted start does, and `20b93969…` with them. Those are the build that
+sets the thread count. A build that reads the pair in turn also begins the
+second frame's read after the session has failed, and waits for it: with the
+older OpenCV imitated one start without starts failed 1.27 s into `roles`,
+beside 0.43 s as built, at loads of 8 to 10.
 
 **Six threads, an older OpenCV and the Jetson.** A read that seeks used four
 decoder threads when the figures above were taken, and four were chosen on
@@ -2265,8 +2269,8 @@ On `ripper` itself the probe read both cameras' frames, three runs of each,
 at a load that rose from 2.3 to 6.8 while the probe ran. Without a start the
 pair at once took 2.97 to 3.03 s and peaked at 9.4 GB, and in turn
 4.93 to 5.07 s and 4.8 GB. At 5 s the pair at once took 4.93 to 5.11 s and
-11.3 GB, and in turn 7.79 to 7.83 s and 5.8 GB. One camera alone took 2.7
-and 2.8 s and 4.7 GB without a start, and 4.1 s and 5.7 GB at 5 s: a
+11.3 GB, and in turn 7.79 to 7.83 s and 5.8 GB. One camera alone took 2.7 s
+and 4.7 GB without a start, and 4.1 s and 5.7 GB at 5 s, one run each: a
 32-thread decoder works through 32 frames to return one. Each camera's frame
 had one hash both ways. So on that host a pair read in turn is 2 to 2.9 s
 later than a pair read at once would be, and holds half as much. Those are
