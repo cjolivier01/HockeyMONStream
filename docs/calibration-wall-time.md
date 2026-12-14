@@ -1836,12 +1836,15 @@ the start falls between two keyframes. One decoder thread is then the slowest
 way to the frame: 5.5 s for a start of 5 s, where the default's sixteen
 threads took 1.6 to 1.9 s. With one thread for every read, as this change
 first had it, a new game with a start on a camera could start more slowly
-than before the change. A read that seeks now uses four threads.
+than before the change. A read that seeks uses several: four in the runs
+that follow, and six since, for which "Six threads, an older OpenCV and the
+Jetson" below has the figures.
 
 First starts of fresh private copies whose configuration holds nothing but
 `stitching.input_start_times`, each stopped at its first batch, the builds in
 turns under one hold of the GPU lock for each set of starts. "One thread" is
-this change before the thread count followed the start. The loads were 3.7 to
+this change before the thread count followed the start, and "Four threads" is
+the change as it then was. The loads were 3.7 to
 5.9 for 5 s on both cameras, 3.6 to 6.7 for 5 s on one, 6.0 to 8.4 for 270 s
 and 3.8 to 5.3 for 12.3 s. Seconds:
 
@@ -1849,27 +1852,27 @@ and 3.8 to 5.3 for 12.3 s. Seconds:
 | --- | --- | ---: | ---: | ---: | ---: |
 | 5 s, both cameras | Before | 1.63 to 1.69, in turn | 0.97 to 1.02 | 5.51, 5.56, 5.45 | 6.85, 6.89, 6.78 |
 | | One thread | 5.52 to 5.55 | 1.15 to 1.16 | 6.34, 6.33, 6.33 | 7.72, 7.66, 7.72 |
-| | After | 2.30 to 2.65 | 1.61 to 1.84 | 3.75, 3.28, 3.12 | 5.16, 4.62, 4.47 |
+| | Four threads | 2.30 to 2.65 | 1.61 to 1.84 | 3.75, 3.28, 3.12 | 5.16, 4.62, 4.47 |
 | 5 s, one camera | Before | 1.65 to 1.73 and 0.51 to 0.53, in turn | 1.00 to 1.09 | 4.38, 4.57, 4.55 | 5.70, 5.87, 5.92 |
 | | One thread | 5.44, 5.46 and 0.33 | 1.05, 1.14 | 6.22, 6.25 | 7.54, 7.57 |
-| | After | 1.98 to 2.07 and 0.33 to 0.35 | 1.34 to 1.41 | 2.88, 2.78, 2.86 | 4.27, 4.07, 4.21 |
+| | Four threads | 1.98 to 2.07 and 0.33 to 0.35 | 1.34 to 1.41 | 2.88, 2.78, 2.86 | 4.27, 4.07, 4.21 |
 | 270 s, both cameras | Before | 1.39 to 1.47, in turn | 1.01 | 5.23, 5.03 | 6.55, 6.30 |
 | | One thread | 4.05 to 4.12 | 1.16, 1.17 | 4.90, 4.85 | 6.10, 6.07 |
-| | After | 1.82 to 1.88 | 1.67, 1.80 | 2.68, 2.70 | 3.98, 3.94 |
+| | Four threads | 1.82 to 1.88 | 1.67, 1.80 | 2.68, 2.70 | 3.98, 3.94 |
 | 12.3 s, both cameras | Before | 1.05 to 1.08, in turn | 1.00, 1.02 | 4.37, 4.36 | 5.48, 5.44 |
 | | One thread | 1.87 to 1.91 | 1.14 | 2.68, 2.67 | 3.77, 3.76 |
-| | After | 1.04 to 1.14 | 1.42, 1.43 | 2.22, 2.21 | 3.39, 3.33 |
+| | Four threads | 1.04 to 1.14 | 1.42, 1.43 | 2.22, 2.21 | 3.39, 3.33 |
 
 The runs for one camera are from two holds: an earlier one gave 4.46 and
-4.44 s before and 2.74 s after, and a disturbed 4.69 s after, in which the
-session took 2.90 s and each audio read 0.7 s. Beside two four-thread
-decoders the session takes 1.4 to 1.8 s instead of 1.0 to 1.1 s. The frames
-take longer than that to read in all but the 12.3 s runs, where the slower
-session is what the roles wait for.
+4.44 s before and 2.74 s with four threads, and a disturbed 4.69 s with them,
+in which the session took 2.90 s and each audio read 0.7 s. Beside two
+four-thread decoders the session takes 1.4 to 1.8 s instead of 1.0 to 1.1 s.
+The frames take longer than that to read in all but the 12.3 s runs, where
+the slower session is what the roles wait for.
 
-Four threads are what measured best beside the session and the other
-camera's read. Two runs of each count, 5 s on both cameras, from one probe
-build that took the count from its environment, in turns with the build
+Four threads were what measured best on this host beside the session and the
+other camera's read, in two runs of each count, 5 s on both cameras, from one
+probe build that took the count from its environment, in turns with the build
 before, at loads of 3.7 to 9.3. The memory is the peak of the process's
 resident set as the harness sampled it every 50 ms.
 
@@ -1882,8 +1885,8 @@ resident set as the harness sampled it every 50 ms.
 | OpenCV's default, 16 here | 3.24 to 3.36 | 3.16, 2.96 | 4.17, 4.19 | 5.62, 5.59 | 8.1 GB |
 | Before: the default, in turn | 1.65 to 1.89 | 1.10, 1.12 | 5.87, 6.14 | 7.36, 7.58 | 5.6 GB |
 
-More threads than four return the pair's frames no sooner, take the
-processors the session is created on, and hold a frame for each thread.
+On this host more threads than four return the pair's frames no sooner, take
+the processors the session is created on, and hold a frame for each thread.
 
 The probe that is linked to the application's libraries read both cameras'
 frames at once, and one camera's alone: the open, the seek, the frame and the
@@ -1924,7 +1927,9 @@ SIGINT at the first `sync-audio` record and SIGTERM at `roles-model`, with 5 s
 on both cameras and both four-thread decoders still running, ended the process
 0.14 and 0.20 s after the signal. Nothing of it was left running, and the
 saved configuration held no roles: `20b93969…`, the file a start of the same
-game leaves in either build when its session cannot be created.
+game leaves in either build when its session cannot be created. With
+six-thread decoders the same two signals ended it 0.16 and 0.21 s after, with
+the same file left.
 
 **More than two recordings.** Each recording number in a game's root and each
 `camN` directory is a camera, and only two can be given sides: with more, the
@@ -1948,8 +1953,139 @@ folder would add its own decoder and frame to it.
 **A session that cannot be created.** Every return waits for the frames that
 are being read, so a start whose session cannot be created says so later than
 it did. With a file that is no model named in `HM_RINK_ONNX_MODEL` the start
-failed 0.12 s into `roles` before, with or without starts. After, it fails
-with the same error once the frames are read: 0.34 s into `roles` without
-starts and 2.21 s with 5 s on both cameras. Neither build saves roles, and
+failed 0.12 to 0.15 s into `roles` before, with or without starts. After, it
+fails with the same error once the frames are read: 0.34 and 0.38 s into
+`roles` without starts, and with 5 s on both cameras 2.21 s when a read that
+seeks used four threads and 2.43 s with six. Neither build saves roles, and
 both leave the same configuration: `9deeec59…` without starts, as an
 interrupted start does, and `20b93969…` with them.
+
+**Six threads, an older OpenCV and the Jetson.** A read that seeks used four
+decoder threads when the figures above were taken, and four were chosen on
+`mini` alone, whose sixteen processors are eight cores. A review found two
+things. The thread count is a setting OpenCV has from 4.7, so the read did not
+compile with the 4.6 of Ubuntu 24.04; and on the Jetson four threads are the
+slowest of the counts measured. A read that seeks now uses six threads where
+OpenCV has the setting. A build against an older OpenCV opens every file as
+it did before the change and reads it with FFmpeg's default count.
+
+On `mini`, first starts of fresh private copies with one probe build that took
+the count of a read that seeks from its environment, the counts in turns with
+the build before under two holds of the GPU lock, two runs of each at loads of
+4.4 to 7.3. `startup/stitching` in seconds:
+
+| Source starts | Before | 4 threads | 6 | 8 |
+| --- | ---: | ---: | ---: | ---: |
+| 5 s, both cameras | 5.61, 5.51 | 3.11, 3.20 | 3.10, 3.13 | 3.26, 3.32 |
+| 5 s, one camera | 4.27, 4.38 | 2.85, 2.81 | 2.58, 2.47 | 2.56, 2.53 |
+| 270 s, both cameras | | 2.79, 2.85 | 2.76, 2.96 | 2.98, 3.10 |
+| 12.3 s, both cameras | | 2.15, 2.16 | 2.51, 2.37 | 2.58, 2.59 |
+
+With 5 s and with 270 s on both cameras six threads do as four do, and with
+5 s on one camera they are 0.3 s sooner: that camera's frame took 2.04 and
+2.06 s with four, 1.68 and 1.79 s with six and 1.73 and 1.74 s with eight. A
+start of 12.3 s is seventeen frames past its keyframe. Its frames are read in
+1.1 to 1.4 s whatever the count, and the roles then wait for the session,
+which the decoders slow: 1.35 and 1.37 s beside two four-thread decoders, 1.59
+and 1.70 s beside six-thread ones, 1.78 and 1.79 s beside eight-thread ones.
+That start is 0.2 to 0.4 s slower with six threads than with four. Eight are
+slower than six in three of the four sets. The process's resident memory
+peaked at 4.0 to 4.4 GB with four threads, 4.1 to 4.8 GB with six and 4.2 to
+5.6 GB with eight.
+
+On the Jetson, `stubby`, twelve Cortex-A78AE cores and JetPack's OpenCV 4.8.0,
+the probe that reads a frame as the application does, built against the
+platform's OpenCV: the open, the seek, the frame and the decoder's release,
+nothing of it on the GPU. Three or four runs of each. "12" is OpenCV's
+default there. Seconds:
+
+| Start | Cameras | 4 threads | 6 | 8 | 12 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 5 s | One | 9.35 to 9.42 | 7.07 to 7.16 | 5.88 to 5.93 | 5.15 to 5.20 |
+| 5 s | Both at once | 9.40 to 9.53 | 7.39 to 7.79 | 7.40 to 8.12 | 8.44 to 8.88 |
+| 12.3 s | One | 3.90 to 3.97 | 3.18 to 3.29 | 3.13 to 3.14 | 3.01 to 3.07 |
+| 12.3 s | Both at once | 3.98 to 4.06 | 3.40 to 3.56 | 3.50 to 3.90 | 4.53 to 4.77 |
+| 270 s | One | 7.25 to 7.45 | 5.61 to 5.65 | 4.78 to 4.84 | 4.33 to 4.56 |
+| 270 s | Both at once | 7.37 to 7.44 | 5.94 to 6.57 | 5.96 to 6.96 | 6.76 to 7.28 |
+
+Without a start one thread read one camera's first frame in 1.15 and 1.16 s
+and both at once in 1.17 to 1.20 s, where the default took 1.22 s and 1.48 to
+1.61 s. Both at once with a start peaked at 2.0 GB with four threads, 2.5 to
+2.6 GB with six, 3.1 to 3.3 GB with eight and 4.5 to 4.7 GB with the default.
+Each camera's frame had one hash for every count at each of the starts. The
+load the host reported went from 0.4 to 31 while the probe ran, most of it the
+probe's own threads; another job was building there.
+
+In the application on the Jetson, first starts of private copies with a probe
+build that took the count from its environment, at loads of 5.0 to 9.0.
+`roles` in seconds:
+
+| Source starts | 4 threads | 6 | 8 |
+| --- | ---: | ---: | ---: |
+| 5 s, both cameras | 12.47, 12.34 | 11.12, 10.66 | 11.49, 11.13 |
+| 5 s, one camera | 12.30, 12.30 | 9.96, 10.12 | 8.85, 8.81 |
+| 270 s, both cameras | 10.29 | 9.55 | 9.85 |
+| 12.3 s, both cameras | 7.39 | 7.60 | 7.78 |
+
+The session takes 4.3 to 4.8 s there beside four-thread decoders, 4.3 to 5.3 s
+beside six-thread ones and 4.6 to 6.5 s beside eight-thread ones, and the two
+inferences 1.2 and 0.9 s. A frame 5 s into a recording took 9.3 to 9.5 s with
+four threads; with six, 7.0 and 7.1 s for one camera and 7.7 to 8.2 s for
+both. As on `mini`, the start that is a few frames past its keyframe waits for
+the session and is 0.2 s slower with six threads; the others are 0.7 to 2.3 s
+sooner. Eight threads do better than six only where one camera has a start.
+Every one of these starts then failed at synchronization, with `Cannot decode
+synchronization audio`: the FFmpeg the application links on that Jetson,
+JetPack's libavcodec 62.11, has no AAC decoder. The lookup that fails is code
+this change did not touch, so a start before it fails there the same way; the
+build before was not run there to show it, and nothing of it is fixed here.
+
+"After" in what follows is the change as it is, with six threads. First
+starts of fresh private copies on `mini`, before and after in turns under one
+hold of the GPU lock, each stopped at its first batch. The loads were 4.4 to
+6.2 without starts, 5.6 to 8.5 for 5 s on both cameras, 6.1 to 8.8 for 5 s on
+one, 6.7 to 7.4 for 270 s and 7.0 to 7.6 for 12.3 s. Seconds:
+
+| Source starts | Build | `roles-decode` | `roles-model` | `startup/stitching` | Process start to the first batch |
+| --- | --- | ---: | ---: | ---: | ---: |
+| None | Before | 0.50 to 0.60, in turn | 1.01 to 1.09 | 3.45, 3.29, 3.60 | 4.48, 4.30, 4.69 |
+| | After | 0.35 to 0.40 | 1.05 to 1.17 | 1.96, 1.83, 1.99 | 3.01, 2.74, 2.99 |
+| 5 s, both cameras | Before | 1.67 to 1.70, in turn | 1.01, 1.22 | 5.65, 5.85 | 6.95, 7.44 |
+| | After | 2.32 to 2.40 | 2.24, 2.09 | 3.20, 3.16 | 4.50, 4.46 |
+| 5 s, one camera | Before | 1.63 to 1.68 and 0.50 to 0.52, in turn | 0.98 to 1.03 | 4.43, 4.34, 4.36 | 5.81, 5.63, 5.68 |
+| | After | 1.65 to 1.80 and 0.34 to 0.36 | 1.43 to 1.62 | 2.44, 2.61, 2.44 | 3.76, 3.93, 3.74 |
+| 270 s, both cameras | Before | 1.40 to 1.43, in turn | 0.98, 1.00 | 5.05, 5.11 | 6.24, 6.30 |
+| | After | 1.87 to 1.91 | 2.00, 2.01 | 2.77, 2.79 | 4.01, 3.97 |
+| 12.3 s, both cameras | Before | 1.05 to 1.07, in turn | 1.01, 1.00 | 4.37, 4.32 | 5.43, 5.36 |
+| | After | 1.12 to 1.25 | 1.61, 1.55 | 2.38, 2.33 | 3.47, 3.45 |
+
+A third pair with 5 s on both cameras was disturbed: the load rose from 6.4 to
+8.5 during it, the frames took 2.25 and 2.28 s before and 3.14 and 3.19 s
+after, and the stage 7.24 s and 4.18 s.
+
+The saved configuration has the hash it had, in every build of this round
+too: `97f229e5…` without starts in fifteen first starts, `6c45336f…` for 5 s
+on both cameras in sixteen, `b65ca8c2…` for 5 s on one in fourteen,
+`c5380436…` for 270 s in ten and `0ae9980f…` for 12.3 s in ten. The `camN`
+copy has `e8a6bfe1…`, with 3.71 s before and 1.99 s after for the stage and
+4.71 and 3.04 s to the first batch. Complete calibrations took 20.3 s before
+and 17.8 s after with 5 s on both cameras, 8.6 and 5.3 s of that to the
+captured frames, and 17.3 and 14.8 s without starts, with 5.2 and 3.8 s, at
+loads of 9.2 to 13.6. Each pair published the same bytes in the fourteen
+files.
+
+**An OpenCV before 4.7** cannot be told the count. The probe build opened
+every file the way such a build does, which here is with sixteen decoder
+threads, in turns with the runs of the first table of this part. Without
+starts the stage took 2.17, 2.17 and 2.18 s, against 1.83, 1.74 and 1.75 s
+with the one thread and 3.34, 3.23 and 3.13 s before: each frame took 0.74 to
+0.82 s instead of 0.31 to 0.32 s, and the session 1.39 to 1.41 s instead of
+0.97 to 1.04 s. With 5 s on both cameras it took 3.88 and 4.14 s, against 3.10
+to 3.20 s with four or six threads and 5.51 and 5.61 s before. Two
+sixteen-thread decoders at once hold more than one after the other did: the
+process peaked at 6.4 to 6.5 GB without starts and 8.1 to 8.2 GB with 5 s on
+both cameras, where the build before peaked at 5.0 to 5.3 GB and 5.5 to
+5.6 GB. That is this host imitating the older OpenCV. On a host that has it,
+`ripper` with Ubuntu 24.04.5 and OpenCV 4.6.0, the ROCm build compiles and the
+tests of the frames and of the audio pass; the ROCm application infers no
+roles, so nothing was timed there.

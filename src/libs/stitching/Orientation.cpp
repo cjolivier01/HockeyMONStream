@@ -42,8 +42,9 @@ absl::StatusOr<cv::Mat> orientation_internal::read_orientation_frame(
   // dozens of frames in these recordings: there one thread is the slowest
   // choice, and the default is slower than a few beside the other camera's
   // read and the session. Six is what serves both hosts it was measured on:
-  // on eight cores it does as four do, and on the Jetson's twelve it returns
-  // the frame seconds sooner (docs/calibration-wall-time.md has the figures).
+  // on eight cores a start with six is within 0.3 s of one with four, either
+  // way, and on the Jetson's twelve the frame comes seconds sooner
+  // (docs/calibration-wall-time.md has the figures).
   // The frame is the same whatever the count. The setting is FFmpeg's; a
   // file its backend does not open is opened as before. OpenCV has the
   // setting from 4.7: an older one, Ubuntu 24.04's 4.6 among them, reads

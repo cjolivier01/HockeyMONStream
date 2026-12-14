@@ -174,8 +174,9 @@ leaves the cores to the session. A camera with a start is another matter:
 OpenCV reaches the start by decoding forward from a keyframe before it, dozens
 of frames of a recording that has a keyframe every second, and one thread is
 then the slowest way there. Such a read uses six threads: on a host of eight
-cores six do as four do, and on the Jetson's twelve they return the frame
-seconds sooner. The frame's bytes are the same whatever the count.
+cores a start with six is within 0.3 s of one with four, either way, and on
+the Jetson's twelve the frame comes seconds sooner. The frame's bytes are the
+same whatever the count.
 [calibration-wall-time.md](calibration-wall-time.md) has the figures.
 
 The count is a setting OpenCV has from 4.7. A build against an older one,
@@ -197,9 +198,9 @@ no audio is read ahead.
 Every return waits for frames, audio and formats that are being read; none of
 them is interrupted, and no thread outlives the start. A start whose session
 cannot be created therefore says so once the frames are read: a quarter of a
-second later than it did without a camera start, and two seconds later with
-starts of 5 s. `common/RunAhead` starts each of them and its future waits for
-it. The session is created and used on the thread that called. hstream-cli
+second later than it did without a camera start, and over two seconds later
+with starts of 5 s. `common/RunAhead` starts each of them and its future waits
+for it. The session is created and used on the thread that called. hstream-cli
 installs its interrupt handler when its first pipeline exists, so a Stop or a
 signal during a first start ends the process and its threads at once. What it
 leaves is what a start interrupted there always left: no roles before they are
