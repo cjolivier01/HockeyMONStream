@@ -186,7 +186,9 @@ absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_load(
 
 // lock_stitching_artifacts_for_load for the live stitcher's own load, on either
 // GPU backend. When this process rendered and published the generation in
-// process and nothing has changed it since, the load is handed the renderer's
+// process for a caller that asked for its images, which the stitcher's own
+// configure and reframe calls do (HuginProject::RenderedImagesRequest), and
+// nothing has changed it since, the load is handed the renderer's
 // images (LockedStitchingArtifacts::rendered) instead of a snapshot of the
 // files: the published sidecar names the id and fingerprint of that render
 // with its bindings unchanged, under the artifact lock, and the checks on the
