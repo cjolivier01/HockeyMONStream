@@ -1709,7 +1709,7 @@ which is master `85b5af7d0` with the changes described above:
 | Maps, seam, panorama | 2.68 and 2.64 s on NFS; 1.25 and 1.24 s on local disk | 1.5 s |
 | Validate, hash, publish | 1.20 and 1.53 s on NFS; 1.15 and 1.14 s on local disk | 0.3 s |
 | Load the stitcher | 3.3 s on NFS; 0.9 s on local disk | 0.5 s |
-| Tear down and rebuild after the solve | none in Stitching Calibration mode, where the graph is kept; 5.0 s in Program mode on NFS | 0, no rebuild |
+| Tear down and rebuild after the solve | none in these runs of Stitching Calibration mode, which keep their graph; 5.0 s in Program mode on NFS | 0, no rebuild |
 | Program mode: the timed mask pass | 8.8 s on NFS | 3.0 s |
 
 The budgets add up to 8.3 s in Stitching Calibration mode and 11.3 s in
@@ -1743,9 +1743,12 @@ still take longer when the host reclaims memory during it: 5.4 and 7.2 s were
 recorded ("The stitcher load on NFS").
 
 Those four runs keep their graph after the solve: `calibration/restart` says
-`kept`. What follows the load is the check of the completion message: 0.56 s
-on NFS, where it hashes the generation again and the tool prints it as "tear
-down and rebuild for playback", and 0.01 s on local disk.
+`kept`, as it does with unrestricted playback where the solve's frames and
+playback both start at zero. Timeline 2's run, at 00:04:30, rebuilt its graph
+in 3.3 s, with the second a teardown used to wait ([Teardown](#teardown)).
+What follows the load in the four runs is the check of the completion
+message: 0.56 s on NFS, where it hashes the generation again and the tool
+prints it as "tear down and rebuild for playback", and 0.01 s on local disk.
 
 The two Program rows are one Program run of a new game on NFS that evening,
 30.2 s of machine time up to "Playback restarted". The mask pass is its 3.7 s
