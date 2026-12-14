@@ -183,6 +183,16 @@ selected audio camera uses that camera's effective start for initial playback
 and later seeks. Fresh AMD calibration remains subject to the existing gaps in
 [amd-gpu.md](amd-gpu.md); this change does not claim to close them.
 
+`hstream-cli --benchmark-decode` does not read the record either, and it
+never writes a game's configuration. It selects recordings through the same
+`stitching/VideoDiscovery` functions as a start. Where generated roles would
+expire, in a `camN` game or a root pair that is stale from its input, it does
+not use the saved Left and Right: it lists the cameras as discovery finds
+them, `cam1` and `cam2` or the pair's recording numbers. A record that still
+holds says those cameras are exactly the two saved playlists, so the benchmark
+decodes the chapters a start would, under those names
+([decode-benchmark.md](decode-benchmark.md)).
+
 Qt/browser persistence, source retirement, native adapter and experiment
 validation are covered by the corresponding UI, web and stitching tests.
 
