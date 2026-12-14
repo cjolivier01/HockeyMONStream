@@ -330,7 +330,7 @@ fs::path Builder(const PlayerModelCacheOptions& options) {
   std::vector<fs::path> candidates = {
       parent / "player-model-builder",
       parent.parent_path() / "player-model-builder/player-model-builder",
-      fs::path(executable.string() + ".runfiles/kstream/src/apps/player-model-builder/player-model-builder")};
+      fs::path(executable.string() + ".runfiles/_main/src/apps/player-model-builder/player-model-builder")};
   for (const auto& candidate : candidates)
     if (::access(candidate.c_str(), X_OK) == 0)
       return fs::absolute(candidate);

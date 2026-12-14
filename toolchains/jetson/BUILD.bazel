@@ -1,5 +1,6 @@
 load("@bazel_tools//tools/cpp:unix_cc_toolchain_config.bzl", "cc_toolchain_config")
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_toolchain")
 
 JETSON_SYSROOT = "/opt/jetson-sysroot"
 

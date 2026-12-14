@@ -1,5 +1,6 @@
 load("//bazel:backend.bzl", "AMD_ONLY")
 load("//buildfiles:gst_plugin.bzl", "gst_cc_plugin")
+load("@rules_cc//cc:defs.bzl", "cc_test")
 
 PARENT = "//src/gst-plugins/gst-dsxvideoconvert:"
 

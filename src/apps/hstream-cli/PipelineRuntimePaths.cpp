@@ -17,7 +17,7 @@ fs::path resolve_path(const fs::path& path) {
 
 std::optional<fs::path> valid_source_root(const fs::path& candidate) {
   std::error_code error;
-  const fs::path marker = fs::canonical(candidate / "WORKSPACE.bazel", error);
+  const fs::path marker = fs::canonical(candidate / "MODULE.bazel", error);
   if (error || marker.empty() || !fs::is_directory(marker.parent_path() / "configs"))
     return std::nullopt;
   return marker.parent_path();

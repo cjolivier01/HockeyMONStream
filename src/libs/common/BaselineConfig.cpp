@@ -68,7 +68,7 @@ absl::StatusOr<fs::path> resolve_root() {
     const char* test_workspace = std::getenv("TEST_WORKSPACE");
     append_candidate(
         &candidates,
-        fs::path(test_srcdir) / (test_workspace && *test_workspace ? test_workspace : "kstream") / "configs");
+        fs::path(test_srcdir) / (test_workspace && *test_workspace ? test_workspace : "_main") / "configs");
   }
   if (const char* workspace = std::getenv("BUILD_WORKSPACE_DIRECTORY"); workspace && *workspace)
     append_candidate(&candidates, fs::path(workspace) / "configs");
@@ -81,7 +81,7 @@ absl::StatusOr<fs::path> resolve_root() {
     // data dependency under configs/.
     append_candidate(&candidates, executable.parent_path().parent_path() / "configs");
     append_ancestor_config_directories(&candidates, executable.parent_path());
-    append_candidate(&candidates, fs::path(executable.string() + ".runfiles") / "kstream" / "configs");
+    append_candidate(&candidates, fs::path(executable.string() + ".runfiles") / "_main" / "configs");
   }
 
   append_ancestor_config_directories(&candidates, fs::current_path(error));

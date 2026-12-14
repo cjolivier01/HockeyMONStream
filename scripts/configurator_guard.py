@@ -159,7 +159,7 @@ def main():
         base = args.base.resolve(strict=True)
         runfiles = base.with_name(base.name + ".runfiles")
         parser_library = work / library
-        shutil.copyfile(runfiles / "kstream/src/libs/nvdsinfer_custom_impl_Yolo" / library, parser_library)
+        shutil.copyfile(runfiles / "_main/src/libs/nvdsinfer_custom_impl_Yolo" / library, parser_library)
         (args.report / "parser.sha256").write_text(file_digest(parser_library) + "  " + library + "\n")
         reference = {}
         for name, executable, configs in runs:

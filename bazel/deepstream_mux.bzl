@@ -77,6 +77,10 @@ def patched_mux_sources(name, srcs, outs, what, repository = "", patches = [], s
         **kwargs
     )
 
+# The installed SDK's repository as a test of this repository finds it: beside
+# this repository in its runfiles, under the name Bazel gives the repository.
+SDK_RUNFILES = "../" + Label("@deepstream//:BUILD.bazel").repo_name
+
 # The NVIDIA build patches the installed SDK's own files, which it keeps under
 # other directories than the repository the pin is taken from.
 SDK_DIRECTORIES = {

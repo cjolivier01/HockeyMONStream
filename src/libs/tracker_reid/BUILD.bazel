@@ -1,5 +1,6 @@
 load("//bazel:cuda_dependencies.bzl", "cuda_dependencies")
 load("//bazel:backend.bzl", "NVIDIA_ONLY")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 
 cc_library(
     name = "tracker_reid",
