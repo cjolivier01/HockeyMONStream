@@ -2035,10 +2035,11 @@ both. As on `mini`, the start that is a few frames past its keyframe waits for
 the session and is 0.2 s slower with six threads; the others are 0.7 to 2.3 s
 sooner. Eight threads do better than six only where one camera has a start.
 Every one of these starts then failed at synchronization, with `Cannot decode
-synchronization audio`: the FFmpeg the application links on that Jetson,
-JetPack's libavcodec 62.11, has no AAC decoder. The lookup that fails is code
-this change did not touch, so a start before it fails there the same way; the
-build before was not run there to show it, and nothing of it is fixed here.
+synchronization audio`: the FFmpeg the application links on that Jetson, the
+libavcodec 62.11 of an FFmpeg 8.0.1 built with the Jetson's hardware decoders,
+has no AAC decoder. The lookup that fails is code this change did not touch,
+so a start before it fails there the same way; the build before was not run
+there to show it, and nothing of it is fixed here.
 
 "After" in what follows is the change as it is, with six threads. First
 starts of fresh private copies on `mini`, before and after in turns under one
