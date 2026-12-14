@@ -1446,7 +1446,10 @@ def generate(root, *, native_revision=None, include_revision=True):
     sources.extend([replay_source, "src/apps/hstream-ui/TelemetryReplayControls.h"])
     replay_modes = [
         {"value": value, "label": label}
-        for label, value in re.findall(r'mode_->addItem\("([^"]+)", "([^"]+)"\)', (root / replay_source).read_text())
+        for label, value in re.findall(
+            r'mode_->addItem\("([^"]+)", "([^"]+)"\)',
+            (root / replay_source).read_text(),
+        )
     ]
     if {item["value"] for item in replay_modes} != {"off", "detections", "tracks"}:
         raise ValueError("Native telemetry reuse choices are unavailable")

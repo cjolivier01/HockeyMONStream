@@ -8104,8 +8104,16 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     crop_rotation_explanation_->hide();
     crop_page->layout()->addWidget(crop_rotation_explanation_);
     control_tabs->addTab(crop_page, tab_icon("Crop Rotation"), "Crop Rotation");
-    control_tabs->addTab(runtime_page, tab_icon("Runtime"), "Runtime");
-    control_tabs->addTab(detection_page, tab_icon("Detection"), "Detection");
+    auto* runtime_scroll = new QScrollArea();
+    runtime_scroll->setWidgetResizable(true);
+    runtime_scroll->setFrameShape(QFrame::NoFrame);
+    runtime_scroll->setWidget(runtime_page);
+    control_tabs->addTab(runtime_scroll, tab_icon("Runtime"), "Runtime");
+    auto* detection_scroll = new QScrollArea();
+    detection_scroll->setWidgetResizable(true);
+    detection_scroll->setFrameShape(QFrame::NoFrame);
+    detection_scroll->setWidget(detection_page);
+    control_tabs->addTab(detection_scroll, tab_icon("Detection"), "Detection");
     auto* analytics_scroll = new QScrollArea();
     analytics_scroll->setObjectName("playerAnalyticsScrollArea");
     analytics_scroll->setWidgetResizable(true);
