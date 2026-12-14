@@ -728,6 +728,11 @@ class HStreamWindow : public QMainWindow {
   QComboBox* control_point_matcher_combo_{nullptr};
   QComboBox* mapping_backend_combo_{nullptr};
   QComboBox* canvas_renderer_combo_{nullptr};
+  // What updateRunControls last gave the mapping backend and the Alignment tab's other next-run
+  // inputs: false while a run, a deferred start, unverified cleanup or another owner holds the
+  // game. The Map renderer is refreshed between those updates too, when the mapping backend
+  // changes or a game loads, and takes this then instead of deciding for itself.
+  bool alignment_inputs_enabled_{true};
   InputLensWidget* input_lens_widget_{nullptr};
   QComboBox* camera_configuration_combo_{nullptr};
   QCheckBox* camera_auto_fov_check_{nullptr};

@@ -1591,6 +1591,7 @@ cc_test(
     deps = [
         ":hstream_window",
         "//src/libs/common:baseline_config",
+        "//src/libs/common:game_operation_owner",
         "@qt//:qt_widgets",
         "@yaml-cpp",
     ],

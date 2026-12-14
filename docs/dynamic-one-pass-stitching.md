@@ -219,10 +219,15 @@ calibrated game stays calibrated, with the maps it has. The new value makes the 
 calibration or a change of view (projection, field of view, leveling, crop or canvas width). To render a saved
 calibration again with the other renderer, change its view, or calibrate again: Clean Stitching, or Restart Stage in
 Stitching Calibration. The desktop passes the visible choice to each run as `--options=stitching.canvas_renderer=...`,
-saved or not, and Save Preset writes the key; the browser sends its form's value with Play and with a saved leveling
-or crop edit, and saves it with Save Preset. In both it is **Map renderer** on the Stitched Alignment tab, under the
-mapping backend, with the choices **Built-in** and **Hugin (nona + enblend)**; it is disabled while a run owns the
-pipeline and under an OpenCV mapping backend, which never reaches either renderer.
+saved or not, and Save Preset writes the key, as any save of the preset does (Play makes one when a leveling or crop
+selection is waiting); the browser sends its form's value with Play and with a saved leveling or crop edit, and saves
+it with Save Preset.
+
+In both it is **Map renderer** on the Stitched Alignment tab, under the mapping backend, with the choices **Built-in**
+and **Hugin (nona + enblend)**. It is enabled when the mapping backend is enabled and names NONA; an OpenCV mapping
+backend never reaches either renderer. Whatever fences the mapping backend fences it too: a run that owns the pipeline
+in both, and in the desktop also the other states `updateRunControls` treats as busy, such as a Play waiting to start,
+archive finalization or a game another operation owns.
 
 Stitching Experiments neither shows nor freezes it. A candidate's private game is a copy of the game's saved
 configuration, so a candidate solve uses the game's saved renderer, or the user's and the baseline's when the game

@@ -9236,9 +9236,9 @@ void HStreamWindow::loadCanvasRenderer(const YAML::Node& config) {
 void HStreamWindow::updateCanvasRendererAvailability() {
   if (!canvas_renderer_combo_)
     return;
-  // A next-run choice like the mapping backend beside it, and one only the NONA backend reads.
-  const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
-  canvas_renderer_combo_->setEnabled(!running && !isArchiveFinalizing() && mappingBackend() == "nona");
+  // A next-run choice like the mapping backend beside it, enabled when that is, and one only the
+  // NONA backend reads.
+  canvas_renderer_combo_->setEnabled(alignment_inputs_enabled_ && mappingBackend() == "nona");
 }
 
 hm::stitching::StitchCameraSelection HStreamWindow::stitchCameraSelection() const {
@@ -20089,6 +20089,7 @@ void HStreamWindow::updateRunControls() {
   if (mapping_backend_combo_) {
     mapping_backend_combo_->setEnabled(!running && !finalizing);
   }
+  alignment_inputs_enabled_ = !running && !finalizing;
   updateCanvasRendererAvailability();
   if (camera_configuration_combo_)
     camera_configuration_combo_->setEnabled(!running && !finalizing);

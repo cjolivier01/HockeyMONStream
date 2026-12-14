@@ -1,7 +1,8 @@
 // The Stitched controls' Map renderer: stitching.canvas_renderer in the main window. It sits under
 // the mapping backend, shows the resolved value, saves the canonical key, reaches the runner,
-// follows its neighbours' enabled state from the moment a game loads, returns to the inherited
-// value on Reset Controls, ignores the wheel, and never marks a saved calibration stale.
+// follows its neighbours' enabled state from the moment a game loads and in each state that
+// fences them (a run, a Play waiting to start, a game another operation owns), returns to the
+// inherited value on Reset Controls, ignores the wheel, and never marks a saved calibration stale.
 #include "src/apps/hstream-ui/HStreamWindow.h"
 
 #include <QtCore/QDir>
@@ -21,12 +22,14 @@
 #include <QtWidgets/QTabWidget>
 
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <utility>
 
 #include <yaml-cpp/yaml.h>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/GameOperationOwner.h"
 
 struct HStreamWindowTestAccess {
   static bool Save(HStreamWindow& window) {
@@ -45,6 +48,15 @@ struct HStreamWindowTestAccess {
   // A run that owns the pipeline, as the enabled-state rules see one.
   static void SetPipeline(HStreamWindow& window, QProcess* process) {
     window.pipeline_process_ = process;
+    window.updateRunControls();
+  }
+  // A Play that waits for its start, as startPipeline leaves one while a saved rink map is checked.
+  static void SetDeferredPlay(HStreamWindow& window, bool waiting) {
+    window.deferred_play_requested_ = waiting;
+    window.updateRunControls();
+  }
+  // One status poll: the window reads the game's owner again.
+  static void Poll(HStreamWindow& window) {
     window.updateRunControls();
   }
 };
@@ -288,6 +300,53 @@ int main(int argc, char** argv) {
     Require(both_disabled, "A run that owns the pipeline disables the renderer with the mapping backend");
     Require(backend->isEnabled() && renderer->isEnabled(), "Both are enabled again once the run is gone");
   }
+
+  // So does a Play that is waiting to start.
+  {
+    HStreamWindowTestAccess::SetDeferredPlay(window, true);
+    const bool fenced = !backend->isEnabled() && !renderer->isEnabled();
+    HStreamWindowTestAccess::SetDeferredPlay(window, false);
+    Require(fenced, "A Play waiting to start disables the renderer with the mapping backend");
+    Require(backend->isEnabled() && renderer->isEnabled(), "Both are enabled again once Play no longer waits");
+  }
+
+  // And so does a game another operation owns, such as another window or an exported job.
+  {
+    const std::filesystem::path game = games.filePath("plain").toStdString();
+    const auto token = hm::game_operation::NewToken();
+    Require(token.ok(), "Cannot make an operation token");
+    auto owner = hm::game_operation::LocalOwner("pipeline", "another-window", *token);
+    {
+      const auto lock = hm::game_operation::Lock::Acquire(game);
+      Require(lock.ok() && (*lock)->Claim(owner).ok(), "Cannot claim the game for another operation");
+    }
+    HStreamWindowTestAccess::Poll(window);
+    const bool fenced = !backend->isEnabled() && !renderer->isEnabled();
+    {
+      const auto lock = hm::game_operation::Lock::Acquire(game);
+      Require(lock.ok() && (*lock)->Release(*token, owner.revision, true).ok(), "Cannot release the game");
+    }
+    HStreamWindowTestAccess::Poll(window);
+    Require(fenced, "A game another operation owns disables the renderer with the mapping backend");
+    Require(backend->isEnabled() && renderer->isEnabled(), "Both are enabled again once the game is released");
+  }
+
+  // The renderer is also refreshed between status polls, when the mapping backend changes. Reset
+  // Controls returns an OpenCV game to NONA here while Play waits, and that must not enable the
+  // renderer while the mapping backend itself is still fenced.
+  select("opencv");
+  Require(backend->currentData() == "opencv-magsac" && backend->isEnabled(), "The OpenCV fixture must load idle");
+  {
+    HStreamWindowTestAccess::SetDeferredPlay(window, true);
+    HStreamWindowTestAccess::Reset(window);
+    const bool reset_to_nona = backend->currentData() == "nona";
+    const bool still_fenced = !backend->isEnabled() && !renderer->isEnabled();
+    HStreamWindowTestAccess::SetDeferredPlay(window, false);
+    Require(reset_to_nona, "Reset Controls must return the OpenCV fixture to the NONA backend");
+    Require(still_fenced, "A mapping backend change while Play waits must leave the renderer disabled with it");
+    Require(backend->isEnabled() && renderer->isEnabled(), "Both are enabled again once Play no longer waits");
+  }
+  select("plain");
 
   // The same holds from the moment a game is loaded: the load sets the mapping backend with its
   // signal blocked, and the renderer must not wait for the next status poll to follow it.
