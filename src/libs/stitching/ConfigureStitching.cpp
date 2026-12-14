@@ -3682,16 +3682,6 @@ bool write_still_stand_in(const cv::Mat& frame, const fs::path& path) {
   return static_cast<bool>(output);
 }
 
-// Runs work on another thread, or on the thread that asks for its result when none can be started.
-template <typename Work>
-auto run_ahead(Work work) -> std::future<decltype(work())> {
-  try {
-    return std::async(std::launch::async, work);
-  } catch (const std::system_error&) {
-    return std::async(std::launch::deferred, std::move(work));
-  }
-}
-
 // One frame pair on its way to the matcher.
 struct LoadedFramePair {
   absl::Status status;
@@ -4444,9 +4434,10 @@ absl::Status create_control_points(
   };
   // The task behind `written` uses tag_files, and through it the metadata
   // writer and the cancellation mutex, and writes into the scratch directory.
-  // A future from run_ahead waits for its task when it is destroyed, and this
-  // is declared after all of those, so on every return the stills are no
-  // longer being written when any of them goes. Keep run_ahead on std::async.
+  // A future from hm::RunAhead waits for its task when it is destroyed, and
+  // this is declared after all of those, so on every return the stills are no
+  // longer being written when any of them goes. Keep hm::RunAhead on
+  // std::async.
   std::optional<PendingStills> pending_stills;
   // Waits for stills that are on their way and gives their status, every time
   // it is asked.
@@ -4495,7 +4486,7 @@ absl::Status create_control_points(
     const std::array<CalibrationFrameSource, 2> sources{frame_pairs[index].source(0), frame_pairs[index].source(1)};
     std::array<std::shared_future<absl::Status>, 2> encoded;
     for (size_t camera = 0; camera < files.size(); ++camera)
-      encoded[camera] = run_ahead([frame = frames[camera], file = files[camera]] {
+      encoded[camera] = hm::RunAhead([frame = frames[camera], file = files[camera]] {
                           return write_calibration_still(frame, file);
                         }).share();
     // The stand-ins meanwhile: the stills' headers, and their EXIF from the ExifTool run that tags
@@ -4512,7 +4503,7 @@ absl::Status create_control_points(
     const absl::Status stood = standing
         ? tag_files({{pending.stand_ins[0], sources[0]}, {pending.stand_ins[1], sources[1]}}, false)
         : absl::OkStatus();
-    pending.written = run_ahead([&tag_files, encoded, files, sources]() -> absl::Status {
+    pending.written = hm::RunAhead([&tag_files, encoded, files, sources]() -> absl::Status {
       // What an encoder or the tagger throws is the stills' failure too. await_stills is also
       // asked from an attempt's cleanup, in a destructor, where an exception would end the process.
       try {
