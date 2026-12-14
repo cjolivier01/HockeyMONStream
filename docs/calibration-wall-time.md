@@ -2397,20 +2397,23 @@ link and the time change each do that: in a probe on a loaded host the same
 `pto_gen` took 0.03 to 0.07 s on cached stills and 0.3 to 0.7 s after each of
 the three, also when it was given the scratch stills before they were linked.
 
-`publish-prepare` gives part of the head start back on NFS. In the three
-batches above it took 0.55 to 0.57 s in some runs of either build and 0.88
-to 1.18 s in the others: in four of the base's eleven runs and in eight of
-this change's fourteen. Since a still's scratch name goes before the
-publication (below), thirteen runs of this change that render in process
-took 0.94 to 1.57 s in eleven: 0.94 s in the single run of the last table
+`publish-prepare` gives part of the head start back on NFS in most runs. In
+the three batches above it took 0.55 to 0.57 s in some runs of either build
+and 0.88 to 1.18 s in the others: in four of the base's eleven runs and in
+eight of this change's fourteen. Since a still's scratch name goes before
+the publication (below), fourteen runs of this change that render in process
+took 0.94 to 1.57 s in twelve: 0.94 s in the single run of the last table
 above, 0.97 and 1.26 s in the two of the quiet batch under
-[Target](#target), 1.07 to 1.57 s in six runs of `7f2a4279a`, and 1.12 and
-1.22 s in two runs of the build of `82e1ea59c`. The other two took 0.55 s,
-begun at load 8.8, and 0.56 s, with the chapters left to ExifTool (under
-[The other flows](#the-other-flows)). The build without this change took
-0.55 s in each of its three runs that were taken beside runs counted here:
-the two of the quiet batch and the one at load 8.8. None was taken beside
-the others.
+[Target](#target), 1.07 to 1.57 s in six runs of `7f2a4279a`, and 1.12, 1.22
+and 1.16 s in three runs of the build of `82e1ea59c`, begun at load 5.0 to
+7.6. The other two took 0.55 s, begun at load 8.8, and 0.56 s, with the
+chapters left to ExifTool (under [The other flows](#the-other-flows)).
+
+Builds without this change ran beside few of those, and about a second is
+not new with it. In the quiet batch `066d9a5f9` took 0.55 s twice, and the
+build under it 0.55 and 0.87 s, and 1.28 s in the batch's warm-up run. In
+the hour of the run at load 8.8 each of the two took 0.55 s once, begun at
+load 1.5 and 4.3. None ran beside the other eleven.
 
 What `publish-prepare` waits for was not traced, and the stills' writes
 beside the render's do not decide it by themselves. With the chapters left
@@ -2419,7 +2422,8 @@ and of two such runs one took 0.56 s and the other 1.40 s. With `nona` the
 stills are half a minute old when the generation is prepared, and of three
 such runs two took 0.56 and 0.57 s and the third 1.52 s. On local disk it
 took 0.57 s twice without this change and 0.58 s twice with it in the quiet
-batch, and 0.68 s in a run of this change at load 7.2.
+batch, and 0.68 and 0.93 s in two runs of this change begun at load 7.2 and
+6.6: the host's load moves it as well.
 
 ### A published still does not change
 
