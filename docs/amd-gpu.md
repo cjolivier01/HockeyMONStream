@@ -2481,6 +2481,10 @@ options. Both AMD runners resolve it with the rest of the configuration in
 `ProgramLaunchConfig`, which refuses a value that names no renderer in the NVIDIA
 configurator's words, and read nothing else from it: they play a saved
 calibration with the maps it has, whichever renderer made them, and render none.
+That check is of the canonical key alone. The stitcher's own
+`pipeline.hmstitcher.canvas-renderer`, which the NVIDIA configurator ranks
+against the canonical key by layer and checks when it wins, is not read by the
+AMD launch, so a value there neither selects nor fails anything on AMD.
 That is the calibration gap above and not a second one. The setting has an effect on AMD once AMD calibrates, and
 that path has to take it as the NVIDIA one does, from the stitcher's
 `canvas-renderer` property or from `read_canvas_renderer`. The shared stitcher
