@@ -4275,6 +4275,11 @@ absl::Status HuginProject::Configure(
   if (!stand_ins_refused) {
     if (aligned && options.alignment_complete)
       options.alignment_complete();
+    // A pass can end before it has waited for the images: cancelled as it began, turned down by a
+    // check of its options, or without its staging directory. Nothing is writing the images when
+    // this returns either way. The pass's own status stands.
+    if (!status.ok())
+      (void)options.await_images();
     return status;
   }
   // Not a failure of the calibration: the pass that follows is the one a solve made before it had

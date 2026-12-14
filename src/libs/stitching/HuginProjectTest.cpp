@@ -967,6 +967,25 @@ bool test_native_renderer(
           status.ok() && order.rfind("wait\nrun\n", 0) == 0 && order.find("run\n", 9) == std::string::npos,
           "images on their way without stand-ins must be waited for before pto_gen is asked, once");
     }
+    // An attempt can end before it has a staging directory: cancelled as it begins, here. It
+    // waits for the images on its way out all the same, so that nothing is writing them when
+    // Configure has returned, and reports how it ended, not what the wait gave.
+    {
+      HuginProject::Options early = options;
+      int waits = 0;
+      early.await_images = [&waits] {
+        ++waits;
+        return absl::InternalError("a still could not be written");
+      };
+      early.image_stand_ins = stand_ins;
+      early.is_cancelled = [] { return true; };
+      const fs::path game = root / "native-ended-early-game";
+      fs::create_directories(game);
+      const auto status = HuginProject::Configure(game, left, right, matches, early);
+      ok &= expect(
+          absl::IsCancelled(status) && waits == 1 && !fs::exists(saved_state(game) / "left.png"),
+          "an attempt that ends before its staging directory must wait for images on their way and report its own end");
+    }
     int case_number = 0;
     for (const bool on_their_way : {false, true}) {
       for (const bool scratch : {false, true}) {

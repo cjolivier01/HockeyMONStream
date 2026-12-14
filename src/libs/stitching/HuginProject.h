@@ -142,13 +142,17 @@ class HuginProject {
     std::array<cv::Mat, 2> image_pixels;
     // Set by a solve whose left_image and right_image are still being written
     // when it calls Configure. The two files may then be absent or incomplete
-    // until await_images returns OK: Configure calls it, from the calling
+    // until await_images returns OK. Configure calls it, from the calling
     // thread, before anything opens them (a leveling or crop prompt, nona, a
-    // renderer that was not given image_pixels, publication), and once more
-    // before it returns without a published generation. It may be called any
-    // number of times and gives the same answer; what it returns other than OK
-    // ends Configure with that status. It must not throw: the last of those
-    // calls is made while Configure cleans up.
+    // renderer that was not given image_pixels, publication). It also calls
+    // it before every return without a published generation, one that
+    // precedes its staging directory as well as one that removes it, so
+    // nothing is writing the images once Configure has returned. It may be
+    // called any number of times and gives the same answer. Where Configure
+    // needs the images, what it returns other than OK ends Configure with
+    // that status; on the way out of an attempt that has failed already, the
+    // attempt's own status stands. It must not throw: one of those calls is
+    // made while Configure cleans up.
     std::function<absl::Status()> await_images;
     // Stand-ins for the two files until then: each a PNG with the header and
     // the EXIF of its image and no pixels, which is all pto_gen and

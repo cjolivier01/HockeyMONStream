@@ -285,10 +285,15 @@ returns, a scratch directory that takes no file), the attempt waits for the
 stills before it begins. The renderer is handed the frames a reader is to
 return, 8-bit BGR or BGRA and 16-bit BGR. The matcher also takes 16-bit
 frames with alpha; a still of those is decoded for the render, as every still
-was. After an attempt that failed the solve waits for that attempt's stills,
-so a later attempt of the same pair reads them as files and a later pair
-finds no encoder at work: one pair's stills are on their way at a time, which
-keeps the frames in memory within the bound.
+was. `Configure` waits for the stills before every return that publishes
+nothing, one that precedes its staging directory included (an attempt
+cancelled as it begins, one that a check of its options turns down), so no
+encoder or tagger is at work when it has returned. Such an attempt reports
+how it ended. The solve then asks for the stills' own status, which is its
+failure if they could not be written, so a later attempt of the same pair
+reads them as files and a later pair finds no encoder at work: one pair's
+stills are on their way at a time, which keeps the frames in memory within
+the bound.
 
 `calibration_stills_test` holds this with scripted tools: an ExifTool that
 does not tag a still until the attempt's panorama is being written, so that
@@ -313,7 +318,8 @@ prints `SKIP:` and says in its last line that they were not asked.
 `hugin_project_test` hands `Configure` stand-ins without frames: the
 renderer then has to wait for the stills and show their pixels, not the
 stand-ins'. Handed the wait without stand-ins, it has to wait before it asks
-`pto_gen`. It also holds how an image is
+`pto_gen`, and cancelled as it begins it has to wait before it returns. It
+also holds how an image is
 staged: as the scratch file itself, at once or in a stand-in's place, whose
 scratch name is gone and whose published name is final when `Configure`
 reports the canvas complete, with the stitch lock still held; a copy of any
