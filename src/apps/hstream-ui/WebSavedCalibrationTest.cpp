@@ -1141,6 +1141,9 @@ void saved_view_renderer(const QString& binary, const fs::path& source) {
   // Two crops the in-process renderer takes for this fixture. A save alternates between them,
   // because one that changes nothing renders nothing.
   double inset = 0.12;
+  // The editor's snapshot names the published artifacts, not config.yaml, so each save's own
+  // answer opens the next one and the game's renderer can change in between.
+  auto snapshot = invoke(binary, root, "calibration-view-read", {{"kind", "crop"}}).value("snapshot");
   // Saves another crop with `configured` in the game's configuration and `requested`, when
   // defined, in the request. Returns the tools the reframe ran, or "refused".
   const auto save = [&](const char* configured, const QJsonValue& requested, bool success) {
@@ -1149,10 +1152,9 @@ void saved_view_renderer(const QString& binary, const fs::path& source) {
     write(config_path, YAML::Dump(config));
     for (const char* tool : tools)
       fs::remove(marks / (std::string(tool) + ".ran"));
-    const auto opened = invoke(binary, root, "calibration-view-read", {{"kind", "crop"}});
     QJsonObject request{
         {"kind", "crop"},
-        {"snapshot", opened.value("snapshot")},
+        {"snapshot", snapshot},
         {"crop", QJsonArray{inset, 1 - inset, inset, 1 - inset}},
         {"automatic", false}};
     if (!requested.isUndefined())
@@ -1163,6 +1165,7 @@ void saved_view_renderer(const QString& binary, const fs::path& source) {
       expect(
           result.value("saved").toBool() && result.value("alignment_reused").toBool(),
           "A changed crop must reframe the saved alignment");
+      snapshot = result.value("snapshot");
       inset = inset == 0.12 ? 0.16 : 0.12;
       return ran();
     }
