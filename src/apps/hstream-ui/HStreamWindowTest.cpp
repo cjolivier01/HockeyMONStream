@@ -11127,6 +11127,10 @@ bool test_output_controls(HStreamWindow* window) {
   qputenv("HSTREAM_UI_TEST_ARCHIVE_RESOLVED_PATH", completed_source.toLocal8Bit());
   qputenv("HSTREAM_UI_TEST_ARCHIVE_WRITE", "1");
   qputenv("HSTREAM_UI_TEST_EXIT_AFTER_PROGRESS", "0");
+  // The bounded log is full by now: each line this run appends drops an old one, so a character
+  // offset into it marks this run's text only while the new lines are longer than the dropped
+  // ones. Give the run its own log before taking the mark, as test_dual_archive_finalization does.
+  HStreamWindowTestAccess::clearLog(window);
   const auto before = window->logText().size();
   activate(start);
   for (int i = 0; i < 500 && !window->logText().mid(before).contains("managed completion receipt"); ++i) {
