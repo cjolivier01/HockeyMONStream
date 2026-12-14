@@ -170,9 +170,13 @@ hstream-cli:
 # Build the native CLI, then benchmark its six seam/minimize combinations on a
 # private copy of a calibrated game. Export the game ID instead of embedding it
 # in shell syntax. BENCHMARK_ARGS carries additional explicitly supplied flags.
-export GAME_ID BAZEL BAZEL_JOBS
+export GAME_ID GPU_TYPE BAZEL BAZEL_JOBS
 BENCHMARK_ARGS ?=
-.PHONY: benchmark-stitching
+.PHONY: benchmark-stitching benchmark-decode
+benchmark-decode:
+	@test -n "$$GAME_ID" || { echo 'Usage: make benchmark-decode GAME_ID=<game> [GPU_TYPE=amd|nvidia]' >&2; exit 2; }
+	@python3 scripts/benchmark_decode.py --build --game-id "$$GAME_ID" $(BENCHMARK_ARGS)
+
 benchmark-stitching:
 	@test -n "$$GAME_ID" || { echo 'Usage: make benchmark-stitching GAME_ID=<game>' >&2; exit 2; }
 	@python3 scripts/benchmark_stitching.py --build --game-id "$$GAME_ID" $(BENCHMARK_ARGS)
@@ -370,6 +374,7 @@ print_targets:
 		'' \
 		'Actions' \
 		'-------' \
+		'benchmark-decode     Benchmark hardware decode for every selected camera: GAME_ID=<game>.' \
 		'benchmark-stitching  Benchmark six seam/minimize cases plus decode: GAME_ID=<game>.' \
 		'run-hstream-cli  Run hstream-cli with the canonical hockey config (RENDER sink).' \
 		'run-hstream-ui   Run the hstream-ui desktop control surface.' \

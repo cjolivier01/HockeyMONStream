@@ -6,9 +6,11 @@ Run the current optimized build against an already calibrated recording:
 make benchmark-stitching GAME_ID=caha-golden-bears
 ```
 
-The target builds `hstream-cli` for the local NVIDIA desktop, ARM64/SBSA or
-Jetson host. It runs Laplacian, alpha and hard seam with minimize blend off and
-on, plus a source/decode baseline. There is no old/new dependency comparison.
+The target builds `hstream-cli` for NVIDIA desktop, ARM64/SBSA, Jetson or AMD ROCm.
+Both `benchmark-stitching` and `benchmark-decode` select NVIDIA when present and AMD
+on AMD-only hosts. Use `GPU_TYPE=amd` or `GPU_TYPE=nvidia` to override detection.
+The stitching benchmark runs Laplacian, alpha and hard seam with minimize blend
+off and on, plus a source/decode baseline.
 Build caches and runtime launch links live under
 `~/.cache/hstream-stitching-benchmark/<host>/` (or `--build-root`), with separate
 workspace output bases. The target does not repoint the checkout's `bazel-bin`,
@@ -33,8 +35,8 @@ build/runtime prerequisites. GStreamer is the fallback for Jetson FFmpeg builds
 whose metadata probe selects an unavailable desktop decoder. Probing happens
 before timing. The game lives under `~/Videos`, or `$HM_GAME_DIR`. Save its
 Stitching Calibration first: the benchmark requires existing maps, seam and
-canvas provenance. It keeps the saved panorama size, compute precision, blend
-levels, feather width and normal user/game configuration layers. It changes
+canvas provenance. It keeps the saved panorama size, blend levels, feather width and normal
+user/game configuration layers. NVIDIA also uses the saved compute precision. It changes
 only the benchmark's seam/minimize selection and disables pacing and sinks.
 
 Each case processes 60 seconds of video three times. The default start is the
@@ -74,7 +76,7 @@ Reports default to `~/benchmarks/stitching-<game>-<host>-<timestamp>/`:
 - `games/`: private state copied with timestamps and links to source videos.
   Recording videos are never copied. Ownership records are not copied.
 
-The source/decode diagnostic retains conversion and muxing. It uses both full
+On NVIDIA the source/decode diagnostic retains conversion and muxing. It uses both full
 camera playlists at native geometry but omits stereo alignment trims. Its
 source caps negotiate without stitch-input dimensions, which would otherwise
 force an RGBA conversion even with stitching disabled. The mux canvas uses
@@ -91,13 +93,20 @@ from memory bandwidth. Other cases remain explicitly unresolved instead of
 being labeled decoder-bound by subtraction. Use the retained command under
 Nsight Systems when CPU scheduling, synchronization or I/O needs isolation.
 
-Desktop telemetry comes from `nvidia-smi`; Jetson uses `tegrastats` and device
+NVIDIA desktop telemetry comes from `nvidia-smi`. Jetson uses `tegrastats` and device
 clock files. Missing counters stay unknown. A Jetson decoder running at its
 maximum clock does not establish saturation. The benchmark does not change
 power modes or clocks. Run on an otherwise idle machine and compare the same
 recording, calibration, configuration, start point and precision across hosts.
 
-The current AMD Program CLI does not expose Stitching Calibration-only or
-stitching-disabled playback. The runner refuses that CLI rather than launching
-Program analytics. This existing backend gap is tracked in
-[AMD GPU port](amd-gpu.md).
+AMD runs the paired Program VA readers with the saved clock, start and camera
+offsets for all seven cases. The baseline discards the synchronized pairs after
+VA conversion. The six stitching cases also run the production HIP FP16
+stitcher and release each completed panorama. They preserve saved map geometry,
+Laplacian levels and alpha feathering. The runner verifies the resolved seam
+and minimize setting for each case. AMD reports pair FPS and samples the
+selected DRM device's GPU and memory busy counters when the driver exposes them.
+Decoder utilization and SM occupancy remain unavailable on AMD.
+
+To measure independent hardware decoders across one or more camera playlists,
+use the [decode benchmark](decode-benchmark.md).

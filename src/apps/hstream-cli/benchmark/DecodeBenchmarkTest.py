@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Exercise real CLI hardware decode, chapter boundaries and independent camera EOS."""
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+def main(cli, configs):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        env = dict(os.environ, HM_CONFIG_ROOT=str(configs), HM_GAME_DIR=str(root),
+                   HSTREAM_USER_CONFIG_SNAPSHOT=str(root / "user.yaml"))
+        (root / "user.yaml").write_text("schema: 1\nsource_path: ''\nvalues: {}\n")
+        for frames in (11, 19):
+            subprocess.run([
+                "gst-launch-1.0", "-q", "mp4mux", "name=mux", "!", "filesink", f"location={root / f'{frames}.mp4'}",
+                "videotestsrc", f"num-buffers={frames}", "!", "video/x-raw,format=I420,width=320,height=240,framerate=30/1",
+                "!", "openh264enc", "!", "h264parse", "!", "queue", "!", "mux.video_0",
+                "audiotestsrc", "num-buffers=48", "!", "audio/x-raw,rate=48000,channels=1", "!", "voaacenc",
+                "!", "queue", "!", "mux.audio_0",
+            ], check=True, timeout=30)
+        for count in (1, 2, 3, 4):
+            game = root / f"n{count}"
+            expected = {}
+            for camera in range(1, count + 1):
+                folder = game / f"cam{camera}"
+                folder.mkdir(parents=True)
+                chapters = [11, 19] if camera % 2 else [19]
+                expected[folder.name] = sum(chapters)
+                for part, frames in enumerate(chapters, 1):
+                    (folder / f"GX{part:02}{camera:04}.MP4").symlink_to(root / f"{frames}.mp4")
+            for limit in (None, 15):
+                args = [cli, "--benchmark-decode", game.name] + ([f"--frames={limit}"] if limit else [])
+                run = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, timeout=60)
+                counts = {name: int(frames) for name, frames in re.findall(r"^Camera (\w+): (\d+) frames in ", run.stdout, re.M)}
+                want = {name: min(limit or frames, frames) for name, frames in expected.items()}
+                assert run.returncode == 0 and counts == want, run.stdout
+                assert f"{sum(want.values())} frames in " in run.stdout.split("Total: ")[-1], run.stdout
+            assert not (game / "_hockeymon").exists()
+        # The second chapter fails after a healthy chapter has already been counted.
+        bad = root / "n4/cam1/GX020001.MP4"
+        bad.unlink()
+        bad.write_text("damaged chapter")
+        run = subprocess.run([cli, "--benchmark-decode", "n4"], env=env, capture_output=True, text=True, timeout=60)
+        assert run.returncode and "Total:" not in run.stdout and bad.name in run.stderr, run
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve().parent)

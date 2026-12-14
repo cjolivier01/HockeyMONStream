@@ -20,6 +20,48 @@ import benchmark_stitching as bench
 
 
 class BenchmarkTest(unittest.TestCase):
+    def test_gpu_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pci = Path(directory)
+            tegra = pci / "tegra"
+            def device(index, vendor, cls):
+                slot = pci / str(index)
+                slot.mkdir()
+                (slot / "class").write_text(cls)
+                (slot / "vendor").write_text(vendor)
+            device(0, "0x10de", "0x040300")
+            with self.assertRaisesRegex(ValueError, "No NVIDIA or AMD"):
+                bench.gpu_type(None, pci, tegra)
+            device(1, "0x1002", "0x030000")
+            self.assertEqual(bench.gpu_type(None, pci, tegra), "amd")
+            device(2, "0x10de", "0x030200")
+            self.assertEqual(bench.gpu_type(None, pci, tegra), "nvidia")
+            self.assertEqual(bench.gpu_type("amd", pci, tegra), "amd")
+            self.assertEqual(bench.gpu_type("nvidia", pci, tegra), "nvidia")
+            with self.assertRaisesRegex(ValueError, "GPU_TYPE"):
+                bench.gpu_type("cuda", pci, tegra)
+            tegra.touch()
+            self.assertEqual(bench.gpu_type(None, pci / "empty", tegra), "nvidia")
+
+    def test_amd_cases(self):
+        args = SimpleNamespace(gpu_type="amd", binary="/build/hstream-cli", game_id="game", seconds=60,
+                               gpu_id=1, perf_interval=2, start_time="00:05")
+        for case in bench.cases():
+            argv = bench.command(args, case, None)
+            self.assertIn("--benchmark-stitching", argv)
+            self.assertIn("--options=runtime.amd.gpu_id=1", argv)
+            self.assertIn("--start-time=00:05", argv)
+            if case.mode != "decode":
+                self.assertIn("--options=stitching.blend_mode=" + case.mode, argv)
+                self.assertIn("--options=stitching.minimize_blend=" + str(case.minimize).lower(), argv)
+            text = (f"HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode={case.mode} "
+                    f"minimize={int(case.minimize)} sink=discard\nHSTREAM_STITCH_BENCHMARK_COMPLETE frames=30")
+            bench.validate_log(text, case, "amd")
+            with self.assertRaises(ValueError):
+                bench.validate_log(text.replace("source=va-stereo", "source=wrong"), case, "amd")
+            with self.assertRaises(ValueError):
+                bench.validate_log(text.replace("frames=30", "frames=0"), case, "amd")
+
     def test_perf_columns_and_warmup(self):
         self.assertEqual(bench.parse_perf('**PERF:  17.50 (16.00) 17.25 (15.00) | Video 00:01'), [17.5, 17.25])
         self.assertEqual(bench.parse_perf('**PERF: Output FPS (Avg)'), [])
@@ -91,7 +133,7 @@ Missing plugins
     def test_build_obeys_color_policy(self):
         for color in (False, True):
             with self.subTest(color=color), tempfile.TemporaryDirectory() as directory:
-                args = SimpleNamespace(build_root=Path(directory), bazel='bazelisk')
+                args = SimpleNamespace(build_root=Path(directory), bazel='bazelisk', gpu_type='nvidia')
                 process = SimpleNamespace(returncode=0, poll=lambda: 0)
                 with mock.patch.object(bench.CONSOLE, 'color', color), \
                      mock.patch.object(bench.subprocess, 'Popen', return_value=process) as launch, \
@@ -248,7 +290,7 @@ Missing plugins
         runner.chmod(0o755)
         game = root / 'game'
         (game / '_hockeymon').mkdir(parents=True)
-        args = SimpleNamespace(output=root, runner=runner, game_id='game', game=game, seconds=2,
+        args = SimpleNamespace(output=root, runner=runner, gpu_type='nvidia', game_id='game', game=game, seconds=2,
                                gpu_id=0, start_time=None, repetitions=1, timeout=timeout, warmup=0, perf_interval=1)
         return args
 

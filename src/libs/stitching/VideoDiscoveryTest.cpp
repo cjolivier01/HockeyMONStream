@@ -122,6 +122,34 @@ int main() {
             standalone->at("cam2").at(1) == (standalone_root / "cam2/two.MP4").string() && !standalone->count("left") &&
             !standalone->count("right"),
         "Standalone discovery must preserve original filenames and leave orientation to rink inspection");
+    const auto empty_config = YAML::Node(YAML::NodeType::Map);
+    for (const auto* side : {"cam3", "cam4"}) {
+      std::filesystem::create_directories(standalone_root / side);
+      std::ofstream(standalone_root / side / "camera.mp4").put('x');
+    }
+    auto all_cameras = hm::stitching::SelectDecodePlaylists(standalone_root, empty_config);
+    Check(all_cameras.ok() && all_cameras->size() == 4, "Decode must retain all four Auto cameras");
+    auto scoreboard = YAML::Load("rink: {scoreboard: {camera: {files: [cam3/camera.mp4]}}}");
+    auto game_cameras = hm::stitching::SelectDecodePlaylists(standalone_root, scoreboard);
+    Check(game_cameras.ok() && game_cameras->size() == 3 && !game_cameras->count("cam3"), "Exclude scoreboard camera");
+    auto roles = YAML::Load("hstream_ui: {video_roles: {left: [cam4/camera.mp4], right: [cam2/two.MP4]}}");
+    auto chosen = hm::stitching::SelectDecodePlaylists(standalone_root, roles);
+    Check(
+        chosen.ok() && chosen->size() == 2 && chosen->at("left").at(1) == standalone_root / "cam4/camera.mp4",
+        "Explicit camera selection must win over additional Auto candidates");
+    const auto single_root = root / "single";
+    std::filesystem::create_directories(single_root / "cam1");
+    std::ofstream(single_root / "cam1/game.mp4").put('x');
+    roles = YAML::Load("hstream_ui: {video_roles: {left: [cam1/game.mp4]}}");
+    chosen = hm::stitching::SelectDecodePlaylists(single_root, roles);
+    Check(chosen.ok() && chosen->size() == 1 && chosen->count("left"), "Retain an explicitly selected single camera");
+    std::ofstream(single_root / "other.mp4").put('x');
+    roles = YAML::Load("hstream_ui: {video_roles: {left: [other.mp4]}}");
+    Check(!hm::stitching::SelectDecodePlaylists(single_root, roles).ok(), "Do not silently drop an unknown Auto camera");
+    auto root_pair = hm::stitching::SelectDecodePlaylists(selected_root, empty_config);
+    Check(
+        root_pair.ok() && root_pair->size() == 2 && root_pair->count("left") && root_pair->count("right"),
+        "Named Left/Right playlists own the selected pair beside vendor files");
     std::ofstream(standalone_root / "cam1/extra.mp4").put('x');
     Check(
         !hm::stitching::get_available_videos(standalone_root.string()).ok(),

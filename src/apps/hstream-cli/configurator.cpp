@@ -668,46 +668,6 @@ bool is_cam_video_key(const std::string& key) {
   return std::regex_match(key, cam_pattern);
 }
 
-std::vector<std::string> sequence_path_values(const YAML::Node& root, const std::initializer_list<std::string>& path) {
-  YAML::Node current = root;
-  for (const std::string& key : path) {
-    if (!current.IsMap()) {
-      return {};
-    }
-    std::optional<YAML::Node> next = map_child(current, key);
-    if (!next.has_value() || !next->IsDefined()) {
-      return {};
-    }
-    current.reset(*next);
-  }
-  if (!current.IsSequence()) {
-    return {};
-  }
-  return current.as<std::vector<std::string>>();
-}
-
-std::string explicit_file_chapter_key(const std::string& file) {
-  const std::string filename = fs::path(file).filename().string();
-  std::smatch match;
-  static const std::regex gopro_pattern(R"(^G[A-Z]([0-9]{2})([0-9]{4})\.(MP4|mp4)$)");
-  static const std::regex insta360_pattern(R"(^VID_([0-9]{8})_([0-9]{6})_([0-9]{3})\.(MP4|mp4)$)");
-  static const std::regex left_right_pattern(R"((left|right)(?:-([0-9]+))?\.(mp4|mkv|m4v)$)", std::regex::icase);
-  if (std::regex_search(filename, match, gopro_pattern)) {
-    return "gopro:" + match[2].str() + ":" + match[1].str();
-  }
-  if (std::regex_search(filename, match, insta360_pattern)) {
-    return "insta360:" + match[1].str() + ":" + match[2].str() + ":" + match[3].str();
-  }
-  if (std::regex_search(filename, match, left_right_pattern)) {
-    std::string part = match[2].matched ? match[2].str() : "1";
-    const size_t first_nonzero = part.find_first_not_of('0');
-    part = first_nonzero == std::string::npos ? "0" : part.substr(first_nonzero);
-    const std::string digits = std::to_string(part.size());
-    return "lr:" + std::string(10 - std::min<size_t>(digits.size(), 10), '0') + digits + ":" + part;
-  }
-  return {};
-}
-
 void remove_rotation_dependent_rink_cache_keys(YAML::Node& config);
 void remove_control_point_dependent_stitching_cache_keys(YAML::Node& config);
 
@@ -1289,86 +1249,6 @@ configurator_internal::AutomaticHighBitDepthDecision configurator_internal::deci
   return decision;
 }
 
-bool configurator_internal::refresh_generated_camera_roles(
-    const YAML::Node& config,
-    const ExplicitStitchingVideoSelection& selection,
-    const stitching::VideosDict& discovered) {
-  if (selection.ui_roles_are_authoritative || (!selection.left_is_explicit && !selection.right_is_explicit) ||
-      discovered.empty() || discovered.count("left") || discovered.count("right"))
-    return false;
-  if (std::any_of(discovered.begin(), discovered.end(), [](const auto& item) { return is_cam_video_key(item.first); }))
-    return true;
-  // Root GoPro and Insta360 recordings use numeric group IDs. Their generated
-  // roles also expire when a source edit changes the pixels used to infer them.
-  return discovered.size() == 2 && !discovered.count("stitched") &&
-      get_node_value<std::string>(config, "hstream_ui.stitching_calibration.stale_from", "") == "input";
-}
-
-configurator_internal::ExplicitStitchingVideoSelection configurator_internal::select_explicit_stitching_videos(
-    const YAML::Node& config,
-    bool force) {
-  ExplicitStitchingVideoSelection selection;
-  const std::vector<std::string> ui_left = sequence_path_values(config, {"hstream_ui", "video_roles", "left"});
-  const std::vector<std::string> ui_right = sequence_path_values(config, {"hstream_ui", "video_roles", "right"});
-  selection.ui_roles_are_authoritative = !ui_left.empty() || !ui_right.empty();
-
-  auto normalize_playlist = [](const std::vector<std::string>& files, std::vector<std::string>& normalized) {
-    std::map<std::string, std::string> indexed;
-    std::set<std::string> schemes;
-    std::set<std::string> unique_paths;
-    for (const std::string& file : files) {
-      if (!unique_paths.insert(file).second) {
-        return false;
-      }
-      const std::string chapter = explicit_file_chapter_key(file);
-      if (!chapter.empty() && !indexed.emplace(chapter, file).second) {
-        return false;
-      }
-      if (!chapter.empty()) {
-        schemes.insert(chapter.substr(0, chapter.find(':')));
-      }
-    }
-    if (indexed.size() == files.size() && schemes.size() == 1) {
-      for (const auto& [_, file] : indexed) {
-        normalized.emplace_back(file);
-      }
-    } else {
-      normalized = files;
-    }
-    return true;
-  };
-  if ((!ui_left.empty() && !normalize_playlist(ui_left, selection.left)) ||
-      (!ui_right.empty() && !normalize_playlist(ui_right, selection.right))) {
-    selection.error = "Explicit UI Left/Right roles have incompatible or duplicate chapter names";
-    return selection;
-  }
-
-  if (!ui_left.empty() && !ui_right.empty()) {
-    // Chapter gaps are advisory: the UI confirms them and unattended launches log a warning.
-    selection.left_is_explicit = true;
-    selection.right_is_explicit = true;
-  } else if (!ui_left.empty()) {
-    selection.left_is_explicit = true;
-  } else if (!ui_right.empty()) {
-    selection.right_is_explicit = true;
-  } else if (!force) {
-    selection.left = sequence_path_values(config, {"game", "videos", "left"});
-    selection.right = sequence_path_values(config, {"game", "videos", "right"});
-    auto has_duplicate_path = [](const std::vector<std::string>& files) {
-      std::set<std::string> unique;
-      return std::any_of(
-          files.begin(), files.end(), [&](const std::string& file) { return !unique.insert(file).second; });
-    };
-    if (has_duplicate_path(selection.left) || has_duplicate_path(selection.right)) {
-      selection.error = "Persisted Left/Right camera playlists contain a duplicate path";
-      return selection;
-    }
-    selection.left_is_explicit = !selection.left.empty();
-    selection.right_is_explicit = !selection.right.empty();
-  }
-  return selection;
-}
-
 absl::StatusOr<YAML::Node> configurator_internal::build_effective_playtracker_config(
     const YAML::Node& effective_config,
     const ConfigLeafRanks& canonical_value_ranks,
@@ -1376,23 +1256,6 @@ absl::StatusOr<YAML::Node> configurator_internal::build_effective_playtracker_co
     const YAML::Node& base_playtracker_config) {
   return tracking::ResolveProgramCameraConfig(
       effective_config, canonical_value_ranks, native_base_rank, base_playtracker_config);
-}
-
-absl::Status configurator_internal::validate_mixed_explicit_auto_playlists(
-    bool left_is_explicit,
-    bool right_is_explicit,
-    size_t auto_left_chapters,
-    size_t auto_right_chapters) {
-  if (left_is_explicit == right_is_explicit) {
-    return absl::OkStatus();
-  }
-  const size_t auto_chapters = left_is_explicit ? auto_right_chapters : auto_left_chapters;
-  if (auto_chapters <= 1) {
-    return absl::OkStatus();
-  }
-  return absl::InvalidArgumentError(
-      "Mixed Explicit/Auto camera selection is ambiguous when the Auto side has multiple physical chapter files. "
-      "Select both Left and Right explicitly, or use Auto for both cameras.");
 }
 
 absl::StatusOr<double> configurator_internal::effective_stitch_output_rotation(const YAML::Node& config) {
