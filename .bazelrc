@@ -1,6 +1,6 @@
 
 #build --compiler=clang
-build --nokeep_going --color=yes
+build --nokeep_going --color=yes --copt=-fdiagnostics-color=always
 # build --crosstool_top=@toolchain//crosstool:toolchain
 build --copt=-fPIC
 build --copt=-std=c++17
