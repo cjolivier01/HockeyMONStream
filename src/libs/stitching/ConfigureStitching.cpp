@@ -3985,8 +3985,9 @@ absl::Status create_control_points(
   }
 
   // A captured set with a reader for every image is matched from memory, and a
-  // still is written when something reads the file. Any other captured set
-  // goes through its writers and the files, and needs a writer for every image.
+  // still is written when a solve attempt is given its pair or something keeps
+  // it. Any other captured set goes through its writers and the files, and
+  // needs a writer for every image.
   bool reader_inputs = !using_cached_inputs;
   bool writer_inputs = true;
   std::vector<std::pair<fs::path, fs::path>> input_files;
@@ -4056,8 +4057,11 @@ absl::Status create_control_points(
     for (size_t i = 0; i < stills.size(); ++i) {
       if (absl::IsCancelled(statuses[i]))
         return statuses[i];
+      // One insertion: the stills an attempt reads are tagged on a thread of their own, and the
+      // line must not be split by one the attempt writes meanwhile.
       if (!statuses[i].ok() && warn)
-        std::cerr << "Calibration PNG metadata unavailable for " << stills[i].first << ": " << statuses[i] << "\n";
+        std::cerr << TO_STRING(
+            "Calibration PNG metadata unavailable for " << stills[i].first << ": " << statuses[i] << "\n");
     }
     return absl::OkStatus();
   };
@@ -4595,13 +4599,18 @@ absl::Status create_control_points(
         ? tag_files({{pending.stand_ins[0], sources[0]}, {pending.stand_ins[1], sources[1]}}, false)
         : absl::OkStatus();
     pending.written = hm::RunAhead([&tag_files, encoded, files, sources]() -> absl::Status {
+      // Both encoders are over before this answers, whatever either gave or threw: an attempt
+      // that has waited for its stills removes its staging directory and returns. Without this
+      // wait an encoder that outlives a throw of the other was joined in time all the same, but
+      // only by how the futures are owned: await_stills lets go of this task when it takes the
+      // answer, and the task holds the encoders' last futures once prepare_stills has returned.
+      for (const auto& still : encoded)
+        still.wait();
       // What an encoder or the tagger throws is the stills' failure too. await_stills is also
       // asked from an attempt's cleanup, in a destructor, where an exception would end the process.
       try {
-        const absl::Status left_status = encoded[0].get();
-        const absl::Status right_status = encoded[1].get();
-        HM_RETURN_IF_ERROR(left_status);
-        HM_RETURN_IF_ERROR(right_status);
+        HM_RETURN_IF_ERROR(encoded[0].get());
+        HM_RETURN_IF_ERROR(encoded[1].get());
         return tag_files({{files[0], sources[0]}, {files[1], sources[1]}}, true);
       } catch (const std::exception& error) {
         return absl::InternalError(std::string("Unable to write the camera stills: ") + error.what());
@@ -7486,7 +7495,7 @@ absl::Status configure_orientation(
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
   return configure_game_orientation(
       game_dir,
-      // Called while the cameras' frames are read on threads of their own.
+      // Called while the cameras' frames are read beside it.
       [&]() -> absl::StatusOr<RinkOrientationInference> {
         std::unique_ptr<RinkSegmentation> model;
         hm::ScopedStepTimer model_timer("startup", "roles-model");

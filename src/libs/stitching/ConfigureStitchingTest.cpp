@@ -770,7 +770,7 @@ bool expect_capture_plan_changes_abort_before_extraction(const fs::path& tmpdir)
   plan.fingerprint = *replacement_fingerprint;
 
   // These surfaces intentionally have no pixels: every mismatch must be rejected
-  // before save_image can perform any GPU readback or write calibration PNGs.
+  // before a reader can perform any GPU readback or calibration can write PNGs.
   NvBufSurfaceParams left{};
   NvBufSurfaceParams right{};
   const std::vector<StitchingCalibrationFramePair> frame_pairs{

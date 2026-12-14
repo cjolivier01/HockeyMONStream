@@ -7,16 +7,19 @@
 // each still's EXIF is checked at the time Hugin reads it: chapters ExifTool
 // has to read, and GoPro chapters, whose frames are read without it.
 //
-// A solve from memory writes the stills an attempt reads while the attempt
-// runs. Its tools are handed stand-ins, the attempt waits for the stills where
-// something opens one, and a second set of scripts carries such a solve to
-// publication: what a dialog, nona and publication find is checked there.
+// A solve from memory writes the stills of the pair an attempt is given while
+// the attempt runs. Its tools are handed stand-ins, the attempt waits for the
+// stills where something opens one, and a second set of scripts carries such a
+// solve to publication: what a dialog, nona and publication find is checked
+// there.
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/FeatureMatcher.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/PanoramaRender.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/TestCameraChapter.h"
@@ -26,6 +29,7 @@
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/file.h>
@@ -37,6 +41,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -47,6 +52,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <random>
 #include <set>
@@ -857,7 +863,7 @@ void require_tagged(const std::vector<Attempt>& attempts, const std::vector<size
 
 // with_writers: writers beside the readers, which must stay unused, or readers
 // alone, as the NVIDIA entry point supplies them.
-std::vector<Attempt> test_readers_write_only_the_stills_hugin_reads(
+std::vector<Attempt> test_readers_write_only_the_stills_of_attempted_pairs(
     Fixture& fixture,
     const std::vector<Pair>& pairs,
     const std::string& name,
@@ -896,9 +902,13 @@ std::vector<Attempt> test_readers_write_only_the_stills_hugin_reads(
   require(
       calls.most_frames_held >= 2 && calls.most_frames_held <= (options.filter_matches ? 4u : 8u),
       "Calibration held " + std::to_string(calls.most_frames_held) + " frames at once");
-  // Only what an attempt reads becomes a file, each once, and it stays for the
-  // attempts after it. An attempt's own stills are being written while it runs:
-  // they are complete when the next attempt begins.
+  // Only the stills of a pair an attempt was given become files, each once, and
+  // they stay for the attempts after it. An attempt's own stills are being
+  // written while it runs on their stand-ins, and are complete when the next
+  // attempt begins. Whether the attempt comes to open them makes no difference:
+  // the optimizer turns every attempt down here, and every pair's stills are
+  // written, though only the second attempt, which finds the pooled attempt's
+  // pair complete, is handed stills.
   std::set<std::string> written;
   for (size_t n = 0; n < attempts.size(); ++n) {
     for (const std::string& still : written)
@@ -909,11 +919,11 @@ std::vector<Attempt> test_readers_write_only_the_stills_hugin_reads(
       for (const char* role : {"left", "right"})
         require(
             written.count(still_name(role, index)) == 1 || attempts[n].scratch.count(still_name(role, index)) == 0,
-            "Attempt " + std::to_string(n) + " found the still of a pair nothing has read");
+            "Attempt " + std::to_string(n) + " found the still of a pair no attempt has been given");
   }
   require(
       count_records(output, "step=frame-encode") == 2 * pairs.size() && encoded_pairs(output).size() == pairs.size(),
-      "Each still an attempt reads must be encoded once");
+      "Each still of a pair an attempt is given must be encoded once");
   if (fixture.tags(options))
     require_tagged(attempts, order, options.gopro);
   // The first attempt begins while its stills are being encoded, and is handed
@@ -2202,26 +2212,36 @@ void test_stand_ins_that_do_not_serve(Fixture& fixture, const std::vector<Pair>&
   require_same_generation(reference, game, name);
 }
 
-// The installed pto_gen and autooptimiser, where there are any: of an image
-// they read what its stand-in holds. A solve from memory with the real pto_gen
-// makes its project from the stand-ins, asks pto_gen again once the stills are
-// complete, and would say so and start again if the two projects differed in a
-// byte. It must not, for either kind of frame, and its project must be the one
-// the files give. That project depends on the stills' EXIF, which is what a
+// The installed Hugin tools, where there are any: the four a solve runs while
+// its two images are stand-ins. Of an image, pto_gen and autooptimiser read
+// what its stand-in holds. A solve from memory with the real pto_gen makes its
+// project from the stand-ins, asks pto_gen again once the stills are complete,
+// and would say so and start again if the two projects differed in a byte. It
+// must not, for either kind of frame, and its project must be the one the
+// files give. That project depends on the stills' EXIF, which is what a
 // stand-in has to carry: a game without camera metadata gets another. The real
 // autooptimiser then gives one answer for the project whether the stand-ins or
-// the stills lie beside it, in both modes a solve runs it in. Returns false,
-// having said so, where the tools are not installed.
-bool test_installed_hugin_tools_take_stand_ins(Fixture& fixture) {
+// the stills lie beside it, in both modes a solve runs it in. So must
+// pano_modify, asked for the game's projection and framing with the arguments
+// a solve gives it, and pano_trafo, asked about the project that makes as the
+// renderer asks it: nothing compares those two at run time. Returns the tools
+// that were not asked, having said so: none where all four are installed.
+std::string test_installed_hugin_tools_take_stand_ins(Fixture& fixture) {
   ScopedEnvironment installed;
   installed.Unset("HM_PTO_GEN");
   const auto pto_gen = hm::findExecutable("pto_gen", {"PATH"});
   const auto autooptimiser = hm::findExecutable("autooptimiser", {"PATH"});
+  const auto pano_modify = hm::findExecutable("pano_modify", {"PATH"});
+  const auto pano_trafo = hm::findExecutable("pano_trafo", {"PATH"});
   if (!pto_gen || !autooptimiser || !fixture.tags(kGopro)) {
-    std::cout << "SKIP: the installed pto_gen and autooptimiser were NOT asked about stand-ins ("
+    const std::string tools = "pto_gen, autooptimiser, pano_modify and pano_trafo";
+    std::cout << "SKIP: the installed " << tools << " were NOT asked about stand-ins ("
               << (fixture.tags(kGopro) ? "hugin-tools is not installed" : "perl is not on PATH") << ")\n";
-    return false;
+    return tools;
   }
+  if (!pano_modify || !pano_trafo)
+    std::cout << "SKIP: the installed pano_modify and pano_trafo were NOT asked about stand-ins (they are not both "
+                 "installed)\n";
   for (const int type : {CV_16UC3, CV_8UC4}) {
     const std::string kind = type == CV_16UC3 ? "16-bit" : "8-bit";
     const auto pairs = make_pairs(type, 3);
@@ -2282,8 +2302,71 @@ bool test_installed_hugin_tools_take_stand_ins(Fixture& fixture) {
           kind + ": the installed autooptimiser " + mode +
               " must give one answer beside the stand-ins and beside the stills");
     }
+
+    // pano_modify, with the arguments a solve gives it for this game's projection and framing, on
+    // the project the solve kept; then pano_trafo, as the renderer asks it, about both cameras of
+    // the project pano_modify wrote: a few points across its canvas.
+    if (!pano_modify || !pano_trafo)
+      continue;
+    const auto choices =
+        take(read_stitching_backend_choices(YAML::LoadFile((games[1] / "_hockeymon/config.yaml").string())));
+    const auto projection = take(
+        HuginProject::ProjectionPanoModifyArguments(
+            take(ParseStitchProjection(choices.projection)),
+            choices.projection_parameters,
+            choices.projection_framing,
+            "projected.pto",
+            "hm_project.pto"));
+    std::array<std::string, 2> projected;
+    std::array<std::string, 2> said;
+    std::array<std::string, 2> transformed;
+    for (size_t with_stills = 0; with_stills < 2; ++with_stills) {
+      const fs::path directory =
+          fixture.root / ("installed-" + kind + "-projection" + (with_stills ? "-stills" : "-stand-ins"));
+      fs::create_directories(directory);
+      fs::copy_file(logs[1] / "hm_project.pto", directory / "hm_project.pto");
+      for (const char* still : {"left.png", "right.png"})
+        fs::copy_file(with_stills ? games[1] / "_hockeymon" / still : logs[1] / still, directory / still);
+      std::vector<std::string> command{*pano_modify};
+      command.insert(command.end(), projection.begin(), projection.end());
+      const int exit_code = hm::run_command(
+          command,
+          directory.string(),
+          {{"LC_ALL", "C"}, {"PATH", std::getenv("PATH")}},
+          [&](const std::string& error, const std::string& output) { said[with_stills] += error + "\n" + output; });
+      require(exit_code == 0, kind + ": the installed pano_modify failed: " + said[with_stills]);
+      projected[with_stills] = read_file(directory / "projected.pto");
+      const auto canvas = take(HuginProject::ParseCanvasSize(projected[with_stills]));
+      std::vector<cv::Point> panorama;
+      for (int row = 0; row < 5; ++row)
+        for (int column = 0; column < 5; ++column)
+          panorama.emplace_back(
+              static_cast<int>(column * (canvas.first - 1) / 4), static_cast<int>(row * (canvas.second - 1) / 4));
+      const auto transform = PanoTrafoTransform(*pano_trafo, directory / "projected.pto");
+      std::ostringstream coordinates;
+      coordinates.precision(17);
+      bool reached = false;
+      for (int camera = 0; camera < 2; ++camera) {
+        std::vector<cv::Point2d> source;
+        check(transform(camera, panorama, &source));
+        require(source.size() == panorama.size(), kind + ": the installed pano_trafo must answer for every point");
+        for (const cv::Point2d& point : source) {
+          reached = reached || (std::isfinite(point.x) && std::isfinite(point.y));
+          coordinates << point.x << ' ' << point.y << '\n';
+        }
+      }
+      require(reached, kind + ": the installed pano_trafo must reach a camera from the fixture's canvas");
+      transformed[with_stills] = coordinates.str();
+    }
+    require(
+        !projected[0].empty() && projected[0] != read_file(logs[1] / "hm_project.pto") &&
+            projected[0] == projected[1] && said[0] == said[1],
+        kind + ": the installed pano_modify must give one answer beside the stand-ins and beside the stills");
+    require(
+        transformed[0] == transformed[1],
+        kind + ": the installed pano_trafo must give one answer beside the stand-ins and beside the stills");
   }
-  return true;
+  return pano_modify && pano_trafo ? "" : "pano_modify and pano_trafo";
 }
 
 // A still that cannot be encoded ends the solve with the encoder's failure,
@@ -2325,6 +2408,54 @@ void test_a_still_that_cannot_be_encoded_ends_the_solve(Fixture& fixture, const 
     require(!fs::exists(game / "_hockeymon/left.png"), name + ": a solve without its stills must publish nothing");
     require(scratch_removed(game) && staging_removed(game), name + ": the failed solve must leave no scratch behind");
   }
+}
+
+// What this binary's cv::imwrite, at the end of this file, does to the scratch stills of one game
+// while g_encoder_fault points here. The left still's encoder throws, as it would without memory.
+// The right still's holds its write until the attempt that runs meanwhile has been to its
+// optimizer, which turns it down, and then watches for two seconds whether that attempt's staging
+// directory goes while the still is not written yet.
+struct EncoderFault {
+  // The game's state directory, and where the fixture's optimizer leaves its notes.
+  const fs::path state;
+  const fs::path attempts;
+  std::atomic<int> thrown{0};
+  std::atomic<int> held{0};
+  std::atomic<bool> attempt_ran{false};
+  std::atomic<bool> attempt_ended_first{false};
+};
+std::atomic<EncoderFault*> g_encoder_fault{nullptr};
+
+// An encoder that throws is the stills' failure, like one that returns it, and the solve does
+// not hear of it before the other encoder is over: an attempt that has waited for its stills
+// removes its staging directory and returns, and nothing may be writing a still by then. Here
+// the left encoder throws at once and the right still is written late. The attempt, which began
+// on the stand-ins and was turned down, has to be there still when the right still is written.
+void test_an_encoder_that_throws_ends_the_solve_once_both_are_over(Fixture& fixture, const std::vector<Pair>& three) {
+  const fs::path game = fixture.make_game("encoder-throws");
+  require(fixture.take_attempts().empty(), "No earlier test may leave an attempt's notes behind");
+  EncoderFault fault{game / "_hockeymon", fixture.log};
+  g_encoder_fault = &fault;
+  const Solved solved = solve(fixture, game, std::vector<Pair>{three[2]}, true);
+  g_encoder_fault = nullptr;
+  const auto attempts = fixture.take_attempts();
+  require(
+      fault.thrown == 1 && fault.held == 1,
+      "Calibration's encoders must write through this binary's cv::imwrite, once for each still: " +
+          std::to_string(fault.thrown.load()) + " and " + std::to_string(fault.held.load()));
+  require(
+      absl::IsInternal(solved.status) && solved.status.message().rfind("Unable to write the camera stills: ", 0) == 0,
+      "An encoder that throws must end the solve with the stills' failure: " + solved.status.ToString());
+  require(
+      fault.attempt_ran && attempts.size() == 1 && is_stand_in(attempts[0].left_bytes) &&
+          is_stand_in(attempts[0].right_bytes),
+      "The fixture's attempt must run on the stand-ins while the right still is not written yet");
+  require(
+      !fault.attempt_ended_first,
+      "An attempt must not remove its staging directory while a still of its own is being encoded");
+  require(count_records(solved.output, "step=frame-encode") == 2, "Both encoders must have run: " + solved.output);
+  require(!fs::exists(game / "_hockeymon/left.png"), "A solve without its stills must publish nothing");
+  require(scratch_removed(game) && staging_removed(game), "The failed solve must leave no scratch behind");
 }
 
 // An attempt that ends while its stills are being tagged waits for them before
@@ -2514,6 +2645,50 @@ void test_only_unfiltered_akaze_matches_pairs_at_once() {
 
 } // namespace
 
+// This binary's cv::imwrite. The dynamic linker gives the executable's definition to every caller
+// in the process ahead of OpenCV's, so calibration's encoders, in the libraries this test links,
+// write their stills through it. That is how a test gets an encoder to throw: OpenCV's function
+// throws for no frame that the matcher takes. For every image but the two stills g_encoder_fault
+// names it is OpenCV's own, which it finds as the next definition of its own symbol.
+namespace cv {
+bool imwrite(const String& filename, InputArray image, const std::vector<int>& parameters) {
+  using Imwrite = bool (*)(const String&, InputArray, const std::vector<int>&);
+  static const Imwrite installed = [] {
+    Dl_info self{};
+    const bool named =
+        ::dladdr(reinterpret_cast<void*>(static_cast<Imwrite>(&cv::imwrite)), &self) != 0 && self.dli_sname != nullptr;
+    return named ? reinterpret_cast<Imwrite>(::dlsym(RTLD_NEXT, self.dli_sname)) : nullptr;
+  }();
+  if (!installed)
+    throw std::logic_error("This test's cv::imwrite cannot find OpenCV's");
+  EncoderFault* const fault = g_encoder_fault;
+  const fs::path file(filename);
+  std::error_code error;
+  if (fault && file.parent_path().filename().string().rfind("hstream-calibration-input-", 0) == 0 &&
+      fs::equivalent(file.parent_path().parent_path(), fault->state, error)) {
+    if (file.filename().string().rfind("left", 0) == 0) {
+      ++fault->thrown;
+      throw std::bad_alloc();
+    }
+    ++fault->held;
+    using Clock = std::chrono::steady_clock;
+    const fs::path game = fault->state.parent_path();
+    const auto turned_down = Clock::now() + std::chrono::seconds(30);
+    while (!fs::exists(fault->attempts / "0.scratch", error) && Clock::now() < turned_down)
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    fault->attempt_ran = fs::exists(fault->attempts / "0.scratch", error);
+    for (const auto until = Clock::now() + std::chrono::seconds(2); Clock::now() < until;) {
+      if (!attempt_is_staged(game)) {
+        fault->attempt_ended_first = true;
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  }
+  return installed(filename, image, parameters);
+}
+} // namespace cv
+
 int main() {
   char pattern[] = "/tmp/hstream-calibration-stills-test-XXXXXX";
   const char* created = ::mkdtemp(pattern);
@@ -2527,7 +2702,8 @@ int main() {
     const std::vector<Pair> three(pairs.begin(), pairs.begin() + 3);
     test_akaze_matches_the_same_on_any_thread(pairs);
     test_only_unfiltered_akaze_matches_pairs_at_once();
-    const auto from_readers = test_readers_write_only_the_stills_hugin_reads(fixture, pairs, "readers", {}, false);
+    const auto from_readers =
+        test_readers_write_only_the_stills_of_attempted_pairs(fixture, pairs, "readers", {}, false);
     test_writers_alone_match_the_readers(fixture, pairs, from_readers, {}, "writers");
     test_writers_alone_match_the_readers(fixture, pairs, from_readers, {0, 2, 3, 4}, "one-pair-without-readers");
     // 8-bit surfaces arrive with an alpha channel that the still keeps and the
@@ -2535,12 +2711,12 @@ int main() {
     // either path hands Hugin carry the same EXIF.
     const auto pairs_8 = make_pairs(CV_8UC4, 3);
     const auto from_readers_8 =
-        test_readers_write_only_the_stills_hugin_reads(fixture, pairs_8, "readers-8-bit", kTagged);
+        test_readers_write_only_the_stills_of_attempted_pairs(fixture, pairs_8, "readers-8-bit", kTagged);
     test_writers_alone_match_the_readers(fixture, pairs_8, from_readers_8, {}, "writers-8-bit", kTagged);
-    const auto from_three = test_readers_write_only_the_stills_hugin_reads(fixture, three, "readers-three");
+    const auto from_three = test_readers_write_only_the_stills_of_attempted_pairs(fixture, three, "readers-three");
     // A matcher that runs on the calling thread takes one pair at a time.
     const auto from_filtered =
-        test_readers_write_only_the_stills_hugin_reads(fixture, three, "readers-filtered", kFiltered);
+        test_readers_write_only_the_stills_of_attempted_pairs(fixture, three, "readers-filtered", kFiltered);
     test_writers_alone_match_the_readers(fixture, three, from_filtered, {}, "writers-filtered", kFiltered);
     test_inspection_keeps_every_still(fixture, three, from_three, kTagged);
     test_inspection_keeps_every_still(fixture, pairs, from_readers);
@@ -2561,14 +2737,16 @@ int main() {
     test_attempt_waits_for_its_stills_before_they_are_read(fixture, three);
     test_stand_ins_that_do_not_serve(fixture, three);
     test_a_still_that_cannot_be_encoded_ends_the_solve(fixture, three);
+    test_an_encoder_that_throws_ends_the_solve_once_both_are_over(fixture, three);
     test_staging_directory_outlives_the_still_taggers(fixture, three);
     test_later_attempts_publish_what_the_files_publish(fixture, three);
     test_cancellation_while_stills_are_on_their_way(fixture, three);
-    const bool installed_tools = test_installed_hugin_tools_take_stand_ins(fixture);
+    const std::string tools_not_asked = test_installed_hugin_tools_take_stand_ins(fixture);
     std::cout << "Calibration stills are read, matched, written and kept as each flow needs"
               << (fixture.camera_chapter.empty() ? "; their EXIF was NOT checked: perl is not on PATH" : "")
               << (::geteuid() == 0 ? "; a still that cannot be encoded was NOT checked: root writes anywhere" : "")
-              << (installed_tools ? "" : "; the installed pto_gen and autooptimiser were NOT asked about stand-ins")
+              << (tools_not_asked.empty() ? ""
+                                          : "; the installed " + tools_not_asked + " were NOT asked about stand-ins")
               << "\n";
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

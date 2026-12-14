@@ -2,7 +2,6 @@
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 
 #include <opencv2/core/utility.hpp>
-#include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include <memory>
@@ -71,21 +70,8 @@ absl::StatusOr<cv::Mat> download_image(surface::Surface surf) {
   return cpu_img;
 }
 
-absl::Status save_image(surface::Surface surf, const std::string& filename) {
-  cv::Mat cpu_img;
-  HM_ASSIGN_OR_RETURN(cpu_img, download_image(surf));
-  if (!cv::imwrite(filename, cpu_img)) {
-    return absl::FailedPreconditionError("Unable to write image to file");
-  }
-  return absl::OkStatus();
-}
-
-CalibrationImageWriter Writer(surface::Surface surface) {
-  return [surface](const std::filesystem::path& path) { return save_image(surface, path.string()); };
-}
-
 // The frame itself: calibration matches from it and encodes a still only when something reads the file.
-// The image save_image would encode: create_field_mask downloads it once, for the rink model and s.png.
+// In host memory as 8-bit BGRA or 16-bit BGR: create_field_mask downloads it once, for the rink model and s.png.
 CalibrationImageReader Reader(surface::Surface surface) {
   return [surface] { return download_image(surface); };
 }

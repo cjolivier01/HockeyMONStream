@@ -133,7 +133,8 @@ struct CalibrationFrameInput {
   // The image a writer would encode, as cv::imwrite takes it (8-bit BGR or
   // BGRA, 16-bit BGR), without the file. When every captured pair of a set has
   // its two readers, calibration matches from memory, encodes only the stills
-  // something reads and calls no writer, so those pairs need none. It calls a
+  // of a pair a solve attempt is given, or every still where something keeps
+  // them, and calls no writer, so those pairs need none. It calls a
   // reader on the thread that called configure_stitching, never on a worker,
   // and again when a still it did not keep has to be written. Any other set
   // goes through the writers and the files, and needs both writers of every

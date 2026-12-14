@@ -355,9 +355,17 @@ plus the exit status and an inventory of the private game and output trees.
 One part of a record is left out: the `ms=` value of an `HSTREAM_TIMING`
 record (`common/StepTiming`). It is wall time and differs between two launches
 of one binary. The record's scope, step and detail stay, in their order: a
-launch times the same steps in the same order for the same input, and no
-detail holds a time. So a candidate that times a step its base does not, or
-the other way round, differs in `protocol`.
+launch times the same steps for the same input, no detail holds a time, and
+steps that run one after the other print their records in that order. So a
+candidate that times a step its base does not, or the other way round, differs
+in `protocol`. Steps that run side by side print their records as each ends,
+and that order differs from one launch to the next. A start that infers the
+roles of two cameras has such steps: `roles-model`, both `roles-decode`, both
+`sync-audio` and `source-format-ahead`
+([calibration-wall-time.md](calibration-wall-time.md#startup-the-first-start-of-a-new-game)).
+The state fixture above keeps its saved roles, so its launches print none of
+them. A fixture whose start infers cannot be compared in order: its
+`base-repeat` would differ from its `base` in `protocol` with nothing changed.
 It runs the base twice before running the candidate. Omit both candidate
 arguments for a base-only repeatability check. Full logs, with the times, are
 kept for diagnosis. `//scripts:configurator_guard_test` holds what the

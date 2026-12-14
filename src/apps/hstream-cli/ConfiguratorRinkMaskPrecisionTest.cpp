@@ -44,6 +44,15 @@ struct ConfiguratorTestAccess {
       std::function<absl::StatusOr<stitching::RinkOrientationInference>()> create) {
     config.create_rink_inference_for_test_ = std::move(create);
   }
+  // The step of a start that settles the cameras' roles and offsets, alone,
+  // with `stitching.input_cameras` as given: the steps before it in a start
+  // read the same map and would have refused one they cannot read.
+  static absl::Status gather_stitching_videos_with(Configurator& config, const YAML::Node& input_cameras) {
+    config.config_["stitching"]["input_cameras"] = input_cameras;
+    std::vector<std::string> left, right;
+    YAML::Node offsets(YAML::NodeType::Map);
+    return config.gather_stitching_videos(config.resolved_game_dir(), false, left, right, offsets);
+  }
 };
 } // namespace hm
 namespace {
@@ -538,8 +547,9 @@ int main(int argc, char** argv) {
         std::string roles_from, synchronized_by;
         // How many times the start read a camera's audio to synchronize, how
         // many times it read the chapters' track formats ahead of their pass,
-        // and how many frames it read to infer from.
-        int audio_reads{0}, formats_ahead{0}, frames_read{0};
+        // how many frames it read to infer from, and how many times it came
+        // to settling the roles.
+        int audio_reads{0}, formats_ahead{0}, frames_read{0}, roles_timed{0};
         std::string text() const {
           return YAML::Dump(roles) + "\n" + YAML::Dump(offsets) + "\n" + YAML::Dump(record);
         }
@@ -555,6 +565,7 @@ int main(int argc, char** argv) {
         saved.audio_reads = startup_records(output, "sync-audio");
         saved.formats_ahead = startup_records(output, "source-format-ahead");
         saved.frames_read = startup_records(output, "roles-decode");
+        saved.roles_timed = startup_records(output, "roles");
         if (saved.status.ok()) {
           saved.roles_from = startup_detail(output, "roles");
           saved.synchronized_by = startup_detail(output, "sync");
@@ -1055,6 +1066,51 @@ int main(int argc, char** argv) {
             "nothing of one camera is read ahead: " + std::to_string(alone.frames_read) + " frames, " +
                 std::to_string(alone.audio_reads) + " audio reads, " + std::to_string(alone.formats_ahead) +
                 " format passes");
+      }
+
+      // A map of the cameras' optics that cannot be read ends a start before
+      // anything of the cameras is read. A whole start meets it in its optics
+      // step, before the roles are looked at.
+      const YAML::Node unreadable_cameras("not a map");
+      const std::string unreadable_message = "stitching.input_cameras supports at most two source cameras";
+      fixture(root / "unreadable-optics", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path config_path = root / "unreadable-optics/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["stitching"]["input_cameras"] = unreadable_cameras;
+        std::ofstream(config_path) << config << '\n';
+        const int created = sessions;
+        const Saved unreadable = start("unreadable-optics");
+        require(
+            absl::IsInvalidArgument(unreadable.status) && unreadable.status.message() == unreadable_message &&
+                unreadable.roles_timed == 0 && sessions == created && unreadable.frames_read == 0 &&
+                unreadable.audio_reads == 0 && unreadable.formats_ahead == 0,
+            "a start refuses optics it cannot read before it looks at the roles: " + unreadable.status.ToString() +
+                ", " + std::to_string(unreadable.roles_timed) + " roles records");
+      }
+      // The step that settles the roles reads the same map for the cameras'
+      // flips, and reads it before it begins the audio and the track formats:
+      // taken alone with such a map, it returns with nothing read and no
+      // session. A step that read the map after it began them would return
+      // once two audio reads and a format pass had ended.
+      fixture(root / "unreadable-flips", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        hm::Configurator configurator("unreadable-flips", baseline.root.string(), hm::Configurator::kUseConfigFileGpu);
+        hm::ConfiguratorTestAccess::isolate_user_config(configurator);
+        hm::ConfiguratorTestAccess::create_rink_inference_with(configurator, create);
+        require(configurator.configure());
+        const int created = sessions;
+        absl::Status status;
+        const std::string output = standard_output_of(root, [&] {
+          status = hm::ConfiguratorTestAccess::gather_stitching_videos_with(configurator, unreadable_cameras);
+        });
+        const int ahead = startup_records(output, "roles-decode") + startup_records(output, "sync-audio") +
+            startup_records(output, "source-format-ahead");
+        require(
+            absl::IsInvalidArgument(status) && status.message() == unreadable_message &&
+                startup_detail(output, "roles") == "inferred" && sessions == created && ahead == 0,
+            "the roles step reads the cameras' flips before it reads anything ahead: " + status.ToString() + ", " +
+                std::to_string(ahead) + " records of reads");
       }
       ::unsetenv("HM_NATIVE_MODEL_DIR");
       std::cout << "PASS: camera roles through inference, record, reuse and expiry\n";
