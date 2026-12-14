@@ -2633,12 +2633,12 @@ and every later load are handled as before.
 load proves now.
 
 The figures of this section are the unit against its base, `1e6a5f796`, which
-had neither the start-up overlap nor the stills hand-off: a run of either
-build reaches its frames later than a run does now, and its render decodes
-the two stills. [Target](#target) has the three changes together on a quiet
-host: a complete calibration in 6.8 and 6.7 s with the game on NFS and in
-5.8 s twice with it on local disk, where the tree below (`55586daa2`) took
-12.9 and 14.0 s and 7.4 s twice.
+had neither the start-up overlap nor the stills hand-off: its render decodes
+the two stills, and a run takes longer to reach the render there than it does
+now. [Target](#target) has the three changes together on a quiet host: a
+complete calibration in 6.8 and 6.7 s with the game on NFS and in 5.8 s twice
+with it on local disk, where the tree below (`55586daa2`) took 12.9 and
+14.0 s and 7.4 s twice.
 
 ### Before and after
 
