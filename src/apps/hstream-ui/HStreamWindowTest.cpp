@@ -12121,7 +12121,12 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
   if (!reframe_start || !reframe_stop)
     return false;
   const int clean_commands_before_reframe = window->logText().count("stitching calibration invalidation ");
-  activate(reframe_start);
+  // Through the play() helper, written ::play because this case has a button of that name, here
+  // and at the two Plays below: the save restarted the window's readers, and a Play clicked while
+  // one of them holds the admission's lock opens the ownership dialog, which nothing here would
+  // answer.
+  if (!::play(window, reframe_start))
+    return false;
   for (int i = 0; i < 200 && window->pipelineStateText() != "PLAYING"; ++i)
     QTest::qWait(10);
   const auto launched_reframe = YAML::LoadFile(config_path.string());
@@ -12201,7 +12206,8 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
       if (entry.is_regular_file() && entry.path().filename() != "config.yaml")
         fs::copy_file(entry.path(), solve_backup / entry.path().filename());
     const int cleanup_before_input = window->logText().count("stitching calibration invalidation ");
-    activate(reframe_start);
+    if (!::play(window, reframe_start))
+      return false;
     for (int i = 0; i < 200 && window->pipelineStateText() != "PLAYING"; ++i)
       QTest::qWait(10);
     const auto playing_input = YAML::LoadFile(config_path.string())["hstream_ui"]["stitching_calibration"];
@@ -12321,7 +12327,8 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
           "Save after duplicate Add must accept and retain the same view request"))
     return false;
   const int duplicate_clean_count = window->logText().count("stitching calibration invalidation ");
-  activate(reframe_start);
+  if (!::play(window, reframe_start))
+    return false;
   for (int i = 0; i < 200 && window->pipelineStateText() != "PLAYING"; ++i)
     QTest::qWait(10);
   const auto duplicate_play = YAML::LoadFile(config_path.string());
