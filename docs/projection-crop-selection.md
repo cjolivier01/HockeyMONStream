@@ -32,8 +32,8 @@ after opening the dialog. If the estimate is still being calculated, it replaces
 ready.
 Black corners can remain when retaining the full ice and scoreboard. The rectangle shows the retained area.
 
-A trim you are typing in stays as you typed it. The editor writes a number into that field in two cases only. One
-is that the trim itself changes: when the estimate replaces the untouched rectangle, or when you drag the rectangle
+A trim you are typing in stays as you typed it. The editor writes a number into that field in two cases. One is
+that the trim itself changes: when the estimate replaces the untouched rectangle, or when you drag the rectangle
 on the preview, which leaves the keyboard in the field. A render or an estimate that ends in the meantime does not
 put the old number back into a field you have emptied. The number gets its four decimals, and an emptied field its
 trim again, when you press Return or leave the field.
@@ -44,6 +44,11 @@ The editor writes the trim over that number the next time it redraws the trims, 
 the mode changes, when a render starts or fails, when a rerender ends and when the estimate ends. It writes the trim
 also when the opposite edge has moved back by then and the number would fit again. Until that redraw the field shows
 the number, unless you press Return or leave the field first, which shows the trim again as well.
+
+Two things the field does by itself are outside this rule, and neither changes a trim: it can write a trim that
+was set with the arrow keys or the field's buttons back over what you are typing when the opposite edge is brought
+right up to its own, and a field cleared with Ctrl+U can stay empty at Return and after you leave it, until the
+next redraw.
 
 Return in a trim field also presses **Use crop** when it is available. Only a trim that changes is an edit: Return
 in a field whose number you did not change, emptied or not, leaves the rectangle untouched.
