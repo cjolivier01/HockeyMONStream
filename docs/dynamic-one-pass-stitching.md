@@ -329,17 +329,22 @@ render is not retried; the calibration ends cancelled.
 `stitching.canvas_renderer` chooses between the two: `native` for the in-process renderer, `hugin` for `nona` and
 `enblend`. `configs/baseline.yaml` ships `native` and owns that default; there is no compiled-in one, so a baseline
 without the key fails startup. Any other value, a null included, fails with
-`stitching.canvas_renderer must be "native" or "hugin"`: in the configurator before a pipeline is built, in the AMD
-application's launch configuration, which renders no maps but checks the value all the same, in the desktop when it
-loads the game, which then refuses to save or play it, and in the browser's native adapter before it marks a view
-pending. The browser's own form refuses the value when it is saved.
+`stitching.canvas_renderer must be "native" or "hugin"`: in the configurator before a pipeline is built, where that
+value is the one it selects (next paragraph), in the AMD application's launch configuration, which renders no maps but
+checks the value all the same, in the desktop when it loads the game, which then refuses to save or play it, and in
+the browser's native adapter before it marks a view pending. The browser's own form refuses the value when it is
+saved.
 
 The key resolves like any canonical value, baseline, then user configuration, then the game's `config.yaml`, then
 `--options`, and a null does not inherit: layers merge leaf by leaf, so the configurator could not see under it. The
 configurator maps the result to the stitcher's `canvas-renderer` property (`pipeline.hmstitcher.canvas-renderer`, which
-outranks the canonical key of its own layer only), and the stitcher passes it to the solve or the reframe it runs. A
-value in the stitcher's key that names no renderer fails in the configurator too, under that key's name:
-`pipeline.hmstitcher.canvas-renderer must be "native" or "hugin"`. Those two keys are the setting's only spellings. The
+outranks the canonical key of its own layer only), and the stitcher passes it to the solve or the reframe it runs. The
+configurator checks the value it selects and reports one that names no renderer under the key that held it:
+`pipeline.hmstitcher.canvas-renderer must be "native" or "hugin"` where the stitcher's key won. The key that lost is
+replaced without being read, so a value there that names no renderer fails nothing. The desktop passes
+`--options=stitching.canvas_renderer=...` on every run, which outranks a stitcher's key in a game's file; and a
+stitcher's key outranks a canonical value of its own layer, which the desktop and the AMD launch, reading the canonical
+key alone, still refuse. Those two keys are the setting's only spellings. The
 stitcher's underscore spelling, `canvas_renderer`, and either spelling among its `private-properties` are dropped with
 a warning: the bin builder serializes private properties after the resolved value, so one left there would outrank
 every layer, the desktop's choice included. The legacy two-stage flow, whose configuration stage takes no other
