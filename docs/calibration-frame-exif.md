@@ -395,6 +395,26 @@ other image; and a copy of a scratch file on another file system than the
 game, which stays the caller's. In `calibration_stills_test` the dialog of a
 prompt finds both stills under the scratch stills' own file numbers.
 
+### Nothing decodes a still before it is published
+
+A solve from memory that renders in process and shows no prompt publishes
+its two stills without anything having decoded them. The encoder writes a
+still, ExifTool rewrites it with `-fast`, which copies each chunk without
+checking its CRC, `pto_gen` walks its chunk headers, and the checks of the
+staged files read its header for the size. The generation's identity binds
+the projects, the maps, the seam and the provenance, and neither still. So a
+still whose bytes are damaged between its encode and its publication is
+published, the solve reports success, and the first thing that decodes the
+still finds the damage: the leveling or the crop dialog, a reframe after a
+saved edit, the rink-map editor, or a render with `nona`.
+
+Before the renderer took the frames, it decoded both stills from their files.
+A damaged still made it decline, `nona` then failed on the same file, and the
+solve ended with an error. That decode was not there to check the stills, and
+it is gone for the solves that hand the frames over. A solve that announces a
+leveling or a crop prompt, renders with `nona`, crops automatically or maps
+with an OpenCV backend still has both stills decoded before it publishes.
+
 ## Native GoPro reader
 
 `frame_exif::ReadGoproRangeMetadata(video, first_seconds, last_seconds)` in
