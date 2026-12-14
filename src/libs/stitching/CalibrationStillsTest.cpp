@@ -17,6 +17,8 @@
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/FeatureMatcher.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/PanoramaRender.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/TestCameraChapter.h"
@@ -38,6 +40,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -2204,26 +2207,36 @@ void test_stand_ins_that_do_not_serve(Fixture& fixture, const std::vector<Pair>&
   require_same_generation(reference, game, name);
 }
 
-// The installed pto_gen and autooptimiser, where there are any: of an image
-// they read what its stand-in holds. A solve from memory with the real pto_gen
-// makes its project from the stand-ins, asks pto_gen again once the stills are
-// complete, and would say so and start again if the two projects differed in a
-// byte. It must not, for either kind of frame, and its project must be the one
-// the files give. That project depends on the stills' EXIF, which is what a
+// The installed Hugin tools, where there are any: the four a solve runs while
+// its two images are stand-ins. Of an image, pto_gen and autooptimiser read
+// what its stand-in holds. A solve from memory with the real pto_gen makes its
+// project from the stand-ins, asks pto_gen again once the stills are complete,
+// and would say so and start again if the two projects differed in a byte. It
+// must not, for either kind of frame, and its project must be the one the
+// files give. That project depends on the stills' EXIF, which is what a
 // stand-in has to carry: a game without camera metadata gets another. The real
 // autooptimiser then gives one answer for the project whether the stand-ins or
-// the stills lie beside it, in both modes a solve runs it in. Returns false,
-// having said so, where the tools are not installed.
-bool test_installed_hugin_tools_take_stand_ins(Fixture& fixture) {
+// the stills lie beside it, in both modes a solve runs it in. So must
+// pano_modify, asked for the game's projection and framing with the arguments
+// a solve gives it, and pano_trafo, asked about the project that makes as the
+// renderer asks it: nothing compares those two at run time. Returns the tools
+// that were not asked, having said so: none where all four are installed.
+std::string test_installed_hugin_tools_take_stand_ins(Fixture& fixture) {
   ScopedEnvironment installed;
   installed.Unset("HM_PTO_GEN");
   const auto pto_gen = hm::findExecutable("pto_gen", {"PATH"});
   const auto autooptimiser = hm::findExecutable("autooptimiser", {"PATH"});
+  const auto pano_modify = hm::findExecutable("pano_modify", {"PATH"});
+  const auto pano_trafo = hm::findExecutable("pano_trafo", {"PATH"});
   if (!pto_gen || !autooptimiser || !fixture.tags(kGopro)) {
-    std::cout << "SKIP: the installed pto_gen and autooptimiser were NOT asked about stand-ins ("
+    const std::string tools = "pto_gen, autooptimiser, pano_modify and pano_trafo";
+    std::cout << "SKIP: the installed " << tools << " were NOT asked about stand-ins ("
               << (fixture.tags(kGopro) ? "hugin-tools is not installed" : "perl is not on PATH") << ")\n";
-    return false;
+    return tools;
   }
+  if (!pano_modify || !pano_trafo)
+    std::cout << "SKIP: the installed pano_modify and pano_trafo were NOT asked about stand-ins (they are not both "
+                 "installed)\n";
   for (const int type : {CV_16UC3, CV_8UC4}) {
     const std::string kind = type == CV_16UC3 ? "16-bit" : "8-bit";
     const auto pairs = make_pairs(type, 3);
@@ -2284,8 +2297,71 @@ bool test_installed_hugin_tools_take_stand_ins(Fixture& fixture) {
           kind + ": the installed autooptimiser " + mode +
               " must give one answer beside the stand-ins and beside the stills");
     }
+
+    // pano_modify, with the arguments a solve gives it for this game's projection and framing, on
+    // the project the solve kept; then pano_trafo, as the renderer asks it, about both cameras of
+    // the project pano_modify wrote: a few points across its canvas.
+    if (!pano_modify || !pano_trafo)
+      continue;
+    const auto choices =
+        take(read_stitching_backend_choices(YAML::LoadFile((games[1] / "_hockeymon/config.yaml").string())));
+    const auto projection = take(
+        HuginProject::ProjectionPanoModifyArguments(
+            take(ParseStitchProjection(choices.projection)),
+            choices.projection_parameters,
+            choices.projection_framing,
+            "projected.pto",
+            "hm_project.pto"));
+    std::array<std::string, 2> projected;
+    std::array<std::string, 2> said;
+    std::array<std::string, 2> transformed;
+    for (size_t with_stills = 0; with_stills < 2; ++with_stills) {
+      const fs::path directory =
+          fixture.root / ("installed-" + kind + "-projection" + (with_stills ? "-stills" : "-stand-ins"));
+      fs::create_directories(directory);
+      fs::copy_file(logs[1] / "hm_project.pto", directory / "hm_project.pto");
+      for (const char* still : {"left.png", "right.png"})
+        fs::copy_file(with_stills ? games[1] / "_hockeymon" / still : logs[1] / still, directory / still);
+      std::vector<std::string> command{*pano_modify};
+      command.insert(command.end(), projection.begin(), projection.end());
+      const int exit_code = hm::run_command(
+          command,
+          directory.string(),
+          {{"LC_ALL", "C"}, {"PATH", std::getenv("PATH")}},
+          [&](const std::string& error, const std::string& output) { said[with_stills] += error + "\n" + output; });
+      require(exit_code == 0, kind + ": the installed pano_modify failed: " + said[with_stills]);
+      projected[with_stills] = read_file(directory / "projected.pto");
+      const auto canvas = take(HuginProject::ParseCanvasSize(projected[with_stills]));
+      std::vector<cv::Point> panorama;
+      for (int row = 0; row < 5; ++row)
+        for (int column = 0; column < 5; ++column)
+          panorama.emplace_back(
+              static_cast<int>(column * (canvas.first - 1) / 4), static_cast<int>(row * (canvas.second - 1) / 4));
+      const auto transform = PanoTrafoTransform(*pano_trafo, directory / "projected.pto");
+      std::ostringstream coordinates;
+      coordinates.precision(17);
+      bool reached = false;
+      for (int camera = 0; camera < 2; ++camera) {
+        std::vector<cv::Point2d> source;
+        check(transform(camera, panorama, &source));
+        require(source.size() == panorama.size(), kind + ": the installed pano_trafo must answer for every point");
+        for (const cv::Point2d& point : source) {
+          reached = reached || (std::isfinite(point.x) && std::isfinite(point.y));
+          coordinates << point.x << ' ' << point.y << '\n';
+        }
+      }
+      require(reached, kind + ": the installed pano_trafo must reach a camera from the fixture's canvas");
+      transformed[with_stills] = coordinates.str();
+    }
+    require(
+        !projected[0].empty() && projected[0] != read_file(logs[1] / "hm_project.pto") &&
+            projected[0] == projected[1] && said[0] == said[1],
+        kind + ": the installed pano_modify must give one answer beside the stand-ins and beside the stills");
+    require(
+        transformed[0] == transformed[1],
+        kind + ": the installed pano_trafo must give one answer beside the stand-ins and beside the stills");
   }
-  return true;
+  return pano_modify && pano_trafo ? "" : "pano_modify and pano_trafo";
 }
 
 // A still that cannot be encoded ends the solve with the encoder's failure,
@@ -2659,11 +2735,12 @@ int main() {
     test_staging_directory_outlives_the_still_taggers(fixture, three);
     test_later_attempts_publish_what_the_files_publish(fixture, three);
     test_cancellation_while_stills_are_on_their_way(fixture, three);
-    const bool installed_tools = test_installed_hugin_tools_take_stand_ins(fixture);
+    const std::string tools_not_asked = test_installed_hugin_tools_take_stand_ins(fixture);
     std::cout << "Calibration stills are read, matched, written and kept as each flow needs"
               << (fixture.camera_chapter.empty() ? "; their EXIF was NOT checked: perl is not on PATH" : "")
               << (::geteuid() == 0 ? "; a still that cannot be encoded was NOT checked: root writes anywhere" : "")
-              << (installed_tools ? "" : "; the installed pto_gen and autooptimiser were NOT asked about stand-ins")
+              << (tools_not_asked.empty() ? ""
+                                          : "; the installed " + tools_not_asked + " were NOT asked about stand-ins")
               << "\n";
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

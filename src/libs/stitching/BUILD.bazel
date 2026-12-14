@@ -1407,7 +1407,8 @@ cc_test(
     name = "calibration_stills_test",
     timeout = "long",
     srcs = ["CalibrationStillsTest.cpp"],
-    deps = [":stitching_core", ":canvas_constraint_check", ":feature_matcher", ":game_config", ":player_frame_input_store",
-        ":player_frame_selection", ":test_camera_chapter", ":test_gopro_chapter", "//src/libs/common:baseline_config",
-        "//src/libs/common:process", "@opencv_linux//:opencv", "@yaml-cpp"],
+    deps = [":stitching_core", ":canvas_constraint_check", ":feature_matcher", ":game_config", ":hugin_project",
+        ":panorama_render", ":player_frame_input_store", ":player_frame_selection", ":test_camera_chapter",
+        ":test_gopro_chapter", "//src/libs/common:baseline_config", "//src/libs/common:process",
+        "@opencv_linux//:opencv", "@yaml-cpp"],
 )
