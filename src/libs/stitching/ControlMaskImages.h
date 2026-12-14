@@ -40,7 +40,7 @@ bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm
 // `max_output_width` as for the first lock: no images are left, so that load
 // reads the files. When it finds the generation and the artifact revision the
 // first lock described, `artifacts` and `masks` are that load's,
-// `loaded_again` is set and one notice on stderr says so; otherwise the status
+// `loaded_again` is set and a notice on stderr says so; otherwise the status
 // is NotFound for the images, or the second lock's or load's own, and
 // `artifacts` holds no lock.
 //
@@ -77,10 +77,12 @@ absl::Status LoadControlMasks(
 // The second load stands for the first only when it finds what the first lock
 // described, the same generation and the same artifact revision. The first
 // reading was then wrong: `artifacts` and `masks` are the second load's,
-// `loaded_again` is set, one notice on stderr says so, and the status is that
+// `loaded_again` is set, a notice on stderr says so, and the status is that
 // load's. Published files that did change have another revision by then, and
 // the status is the first verify()'s, as it was before there was a second
-// load: FailedPrecondition. A lock or a load that fails the second time
+// load: FailedPrecondition. The second load is a load from the files in every
+// respect, so it has given such files a new generation identity by then, as
+// the next load would have. A lock or a load that fails the second time
 // reports its own status. `artifacts` holds no lock after a second load that
 // did not complete.
 //

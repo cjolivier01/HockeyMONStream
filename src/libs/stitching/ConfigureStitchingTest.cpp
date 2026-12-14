@@ -4139,6 +4139,7 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
         : (fs::last_write_time(map, fs::last_write_time(map) + std::chrono::seconds(1)), true);
     absl::Status changed = absl::UnknownError("no hand-over");
     bool changed_loaded_again = true;
+    const std::string sidecar_before = read_file_bytes(saved_state(dir) / "stitching_generation_id");
     std::string changed_records;
     const std::string changed_notices = capture_stream(STDERR_FILENO, dir / "changed-notices.txt", [&] {
       changed_records = capture_stdout(dir / "changed-records.txt", [&] {
@@ -4147,14 +4148,16 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
               hm::stitching::VerifyLoadedControlMasks(&*locked, dir.string(), 0, &changed_masks, &changed_loaded_again);
       });
     });
-    // Trusted metadata: no contents were read, so nothing is read again and the caller still
-    // holds what it locked. Untrusted: the second load found another revision, kept nothing
-    // locked and gave no masks.
+    // Trusted metadata: no contents were read, so nothing is read again, the caller still holds
+    // what it locked and the sidecar is as it was. Untrusted: the second load found another
+    // revision, kept nothing locked and gave no masks. It is a load from the files in every
+    // respect, so it gave the changed files a new generation identity, as the next load would.
     const size_t second_loads = count_timing_records(changed_records, "load-source-check");
     const bool kept = again && locked.ok() && locked->artifact_lock != nullptr;
+    const bool relabelled = read_file_bytes(saved_state(dir) / "stitching_generation_id") != sidecar_before;
     const bool outcome = unreliable
-        ? absl::IsFailedPrecondition(changed) && second_loads == 1 && !kept && !changed_masks.is_valid()
-        : absl::IsAborted(changed) && second_loads == 0 && kept && changed_masks.is_valid();
+        ? absl::IsFailedPrecondition(changed) && second_loads == 1 && !kept && !changed_masks.is_valid() && relabelled
+        : absl::IsAborted(changed) && second_loads == 0 && kept && changed_masks.is_valid() && !relabelled;
     locked = absl::UnknownError("released");
     ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
     if (!again || !rewritten || !outcome || changed_loaded_again ||
@@ -4162,7 +4165,7 @@ bool expect_stitcher_load_takes_rendered_images(const fs::path& tmpdir) {
       std::cerr << "a published map changed after the hand-over must fail the load's verification: unreliable="
                 << unreliable << " handed_over=" << again << " status=" << changed << " second loads=" << second_loads
                 << " still locked=" << kept << " masks=" << changed_masks.is_valid()
-                << " loaded_again=" << changed_loaded_again << "\n"
+                << " loaded_again=" << changed_loaded_again << " sidecar rewritten=" << relabelled << "\n"
                 << changed_notices << std::endl;
       return false;
     }

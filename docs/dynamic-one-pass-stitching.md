@@ -275,12 +275,13 @@ reading: it makes its copy a second time before it concludes anything from a has
 a hand-over, the masks are dropped, the artifact lock is released and the generation is locked and loaded once more
 through `lock_stitching_artifacts_for_stitcher`. No images are left to hand over, so that load copies and reads the
 files, with the second reading it has. When it finds the generation and the artifact revision the first lock
-described, the first reading was wrong: the stage goes on with that load, and one line on stderr says so, without a
+described, the first reading was wrong: the stage goes on with that load, and a line on stderr says so, without a
 status code that the failure synthesis would take for a cause. Files that did change have another revision by then,
-and the calibration fails with the status `verify()` gave, as it did before there was a second load. Nothing is loaded
-a third time, and a failure where metadata is trusted, which read no contents, is not loaded again at all. The
-stitcher's `load-verify` record then reads `loaded again from the files` and covers the second load, whose own records
-are printed before it.
+and the calibration fails with the status `verify()` gave, as it did before there was a second load. The second load
+is a load from the files in every respect, so it has given such files a new generation identity by then, which the
+next load would have done; the failure used to leave the sidecar as it was. Nothing is loaded a third time, and a
+failure where metadata is trusted, which read no contents, is not loaded again at all. The stitcher's `load-verify`
+record then reads `loaded again from the files` and covers the second load, whose own records are printed before it.
 
 `LoadControlMasks` loads once more in the same way when the images cannot fill the masks: a copy of a map that could
 not be allocated, which `FillControlMasks` reports instead of throwing from one of its threads, or images that are not

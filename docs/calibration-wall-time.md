@@ -3073,8 +3073,9 @@ when nothing goes wrong:
   time before it believes a hash that does not match. When that hash does not
   match, the stage now loads the generation once more, from the files
   (`VerifyLoadedControlMasks`), and goes on with that load when it finds the
-  same generation and artifact revision. One line on stderr says that the
-  first reading was wrong. Files that did change fail as before.
+  same generation and artifact revision. A line on stderr says that the first
+  reading was wrong. Files that did change fail as before, once the second
+  load has given them a new generation identity.
 - `FillControlMasks` no longer lets an exception out of one of its threads: a
   copy that cannot be allocated is images that cannot be used. A hand-over
   whose images cannot fill the masks is loaded once more, from the files, in
@@ -3105,10 +3106,11 @@ they began):
   SHA-256 of the classic run before the round.
 - With both cross-checks: `canvas-validate` 0.80 s and `load-masks` 0.40 s,
   both as `rendered images and files`, and 7.9 s in all.
-- Program mode: 15.3 s to "playback restart complete". Its first load takes
-  0.22 s from the images and its second 0.47 s from the files, as before the
-  round. The third took 0.60 s where the quiet-host run has 0.45 s, with every
-  one of its seven records longer.
+- Program mode, twice: 15.3 and 15.0 s to "playback restart complete", where
+  the quiet host has 14.0 s. The first load takes 0.22 s from the images in
+  both and the second 0.47 and 0.49 s from the files, as before the round
+  (0.22 and 0.47 s). The third took 0.60 and 0.47 s where the quiet-host run
+  has 0.45 s; in the first run every one of its seven records is longer.
 - With the test hook that makes the hand-over's hash come out wrong once
   (`HM_TEST_STITCH_MISREAD_HANDOFF_VERIFY=1`): the stitcher loads once more
   from the files and the calibration completes in 7.4 s. `load-verify` reads
