@@ -1731,12 +1731,13 @@ optimizer" and "up to calibration complete". "Stills" is the eight downloads,
 1.3 s on local disk. "Match features" is the longest of the four
 `feature-match` records, which run side by side. "Maps, seam, panorama" is
 `render-native`, and "Validate, hash, publish" is `canvas-validate`,
-`publish-prepare` and `publish-commit` together. The start is a new game's:
-it infers the camera roles and synchronizes. In the later Clean and Play
-under timeline 2's table, whose roles and offsets were kept and whose stills
-were retained, the process reached its frames in 2.0 s. A load on NFS can
-still take longer when the host reclaims memory during it: 5.4 and 7.2 s were
-recorded ("The stitcher load on NFS").
+`publish-prepare` and `publish-commit` together. On local disk the render is
+under its budget; the 1.4 s more on NFS is 2.0 GB going over the wire. The
+start is a new game's: it infers the camera roles and synchronizes. In the
+later Clean and Play under timeline 2's table, whose roles and offsets were
+kept and whose stills were retained, the process reached its frames in 2.0 s.
+A load on NFS can still take longer when the host reclaims memory during it:
+5.4 and 7.2 s were recorded ("The stitcher load on NFS").
 
 Those four runs keep their graph after the solve: `calibration/restart` says
 `kept`, as it does with unrestricted playback where the solve's frames and
@@ -1750,8 +1751,9 @@ The two Program rows are one Program run of a new game on NFS that evening,
 30.2 s of machine time up to "Playback restarted". The mask pass is its 3.7 s
 from the teardown of the alignment graph to the mask frame (`teardown` 0.17 s,
 `stitching` 1.01 s, `pipeline` 0.14 s, `video` 2.28 s, `first-batch` 0.11 s)
-and the 5.1 s from that frame to the published mask. The rebuild is the
-tool's "tear down and rebuild for playback" after the mask.
+and the 5.1 s from that frame to the published mask
+([The mask pass](#the-mask-pass)). The rebuild is the tool's "tear down and
+rebuild for playback" after the mask.
 
 The two dialog rows are the later run under timeline 2's table; the runs
 above open no dialog.
