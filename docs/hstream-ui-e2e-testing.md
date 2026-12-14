@@ -156,8 +156,10 @@ game locked, and the admission can be inspected and has no owner,
 prints a line when it has waited.
 
 The Play clicks of `test_nonzero_user_stitch_frame_default`, where the
-cleanup cases live, go through `play()` as well. Play inspects the admission
-and then claims it, and waits for the lock neither time. So `play()` waits,
+cleanup cases live, and the three Plays that follow a save in
+`test_projection_parameter_persistence` go through `play()` as well. Play
+inspects the admission and then claims it, and waits for the lock neither
+time. So `play()` waits,
 for up to 30 s, until the window shows Play and the admission can be
 inspected and has no owner, and only then clicks. A reader can still take
 the lock after the wait. Play then opens the ownership dialog, which `play()`
