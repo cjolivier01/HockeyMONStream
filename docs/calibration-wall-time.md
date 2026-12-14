@@ -1204,7 +1204,7 @@ out the search for the game's recordings, which the record counts since.
 
 A new game did the work of the second row once: 2.50, 2.95, 3.83 and 2.76 s
 for the roles and 0.47, 0.14, 0.52 and 0.48 s to synchronize, at loads of 7.4,
-5.9, 6.7 and 6.0. Its parts overlap since; "startup", at the end, has what it
+5.9, 6.7 and 6.0. Its parts overlap since; "startup", below, has what it
 takes now. A second start of the third of those games kept them in 18 ms. Its
 resolved pipeline configuration is the first start's.
 
