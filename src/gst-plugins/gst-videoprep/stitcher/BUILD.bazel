@@ -68,7 +68,7 @@ cc_library(
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = select({
+    deps = ["//src/libs/gpu:runtime"] + select({
         "//:use_hip": STITCHER_DEPS + ["//src/libs/gpu:resample"],
         "//conditions:default": cuda_dependencies("stitcher", STITCHER_DEPS + ["@hm-cupano//src/cuda:cuda_blend_cuda_lib"]),
     }),
@@ -79,7 +79,7 @@ cc_test(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["HighBitStitchCudaTest.cpp"],
-    deps = cuda_dependencies("high_bit_stitch_cuda_test", [
+    deps = ["//src/libs/gpu:runtime"] + cuda_dependencies("high_bit_stitch_cuda_test", [
         ":high_bit_stitch_cuda",
         ":high_bit_stitch_cuda_h",
         "//src/gst-plugins/gst-videoprep/playcropper:shadow_tone_curve",
@@ -96,7 +96,7 @@ cc_test(
     name = "high_bit_stitch_kernel_test",
     srcs = ["HighBitStitchCudaTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         ":high_bit_stitch_cuda",
         ":high_bit_stitch_cuda_h",
         "//src/gst-plugins/gst-videoprep/playcropper:shadow_tone_curve",

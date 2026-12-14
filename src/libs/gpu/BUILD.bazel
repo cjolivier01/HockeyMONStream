@@ -138,7 +138,7 @@ cc_test(
     name = "convert_image_test",
     srcs = ["ConvertImageTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":convert_image", "@opencv_linux//:opencv"],
+    deps = ["//src/libs/gpu:runtime"] + [":convert_image", "@opencv_linux//:opencv"],
 )
 
 cc_library(
@@ -178,7 +178,7 @@ cc_test(
     name = "color_convert_test",
     srcs = ["ColorConvertTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":color_convert", ":packed_interpolation_reference"],
+    deps = ["//src/libs/gpu:runtime"] + [":color_convert", ":packed_interpolation_reference"],
 )
 
 cc_library(
@@ -206,7 +206,7 @@ cc_test(
     name = "resample_test",
     srcs = ["ResampleTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":resample"] + select({
+    deps = ["//src/libs/gpu:runtime"] + [":resample"] + select({
         "//:use_hip": [],
         "//conditions:default": ["@local_cuda//:nppc", "@local_cuda//:nppig"],
     }),

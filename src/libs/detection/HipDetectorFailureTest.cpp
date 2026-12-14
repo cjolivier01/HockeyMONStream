@@ -1,4 +1,5 @@
 #include "hstream/src/libs/detection/HipDetector.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <migraphx/migraphx.h>
 #include <unistd.h>
@@ -46,7 +47,7 @@ struct Resources {
     if (stream)
       (void)hipStreamSynchronize(stream);
     if (image)
-      (void)hipFree(image);
+      (void)hm::gpu::FreeDeviceReady(image);
     if (stream)
       (void)hipStreamDestroy(stream);
     if (!path.empty())
@@ -102,17 +103,17 @@ int main() {
          4096});
     Check(detector.ok(), detector.status().ToString());
     Hip(hipStreamCreateWithFlags(&resources.stream, hipStreamNonBlocking));
-    Hip(hipMalloc(&resources.image, 16));
+    Hip(hm::gpu::AllocateDeviceReady(&resources.image, 16));
     Hip(hipMemset(resources.image, 0, 16));
     hm::detection::Image image{
         resources.image, nullptr, 8, 0, 2, 2, hm::detection::PixelFormat::kRgba8, 0, 0, 0, 0, 0, 0, 0};
     // Load the preprocessing module before blocking the stream. HIP may
     // synchronize while first loading device code into a context.
     float* warmup = nullptr;
-    Hip(hipMalloc(reinterpret_cast<void**>(&warmup), 12 * sizeof(float)));
+    Hip(hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&warmup), 12 * sizeof(float)));
     Hip(hm::detection::PreprocessDetector(image, {2, 2, 2, 2, 0, 0, 1.f / 255}, warmup, resources.stream));
     Hip(hipStreamSynchronize(resources.stream));
-    Hip(hipFree(warmup));
+    Hip(hm::gpu::FreeDeviceReady(warmup));
     Gate gate;
     Hip(hipLaunchHostFunc(resources.stream, Gate::Wait, &gate));
     auto future = std::async(std::launch::async, [&] { return (*detector)->Detect(image, resources.stream); });

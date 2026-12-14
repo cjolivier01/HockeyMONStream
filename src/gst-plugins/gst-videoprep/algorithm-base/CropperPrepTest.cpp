@@ -1,4 +1,5 @@
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/preputils.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <array>
 #include <cstring>
@@ -55,8 +56,8 @@ void CheckCropResize() {
   cudaStream_t stream = nullptr;
   g_assert_cmpint(cudaGetDevice(&device), ==, cudaSuccess);
   g_assert_cmpint(cudaStreamCreate(&stream), ==, cudaSuccess);
-  g_assert_cmpint(cudaMalloc(&src.dataPtr, input.size()), ==, cudaSuccess);
-  g_assert_cmpint(cudaMalloc(&dst.dataPtr, output.size()), ==, cudaSuccess);
+  g_assert_cmpint(hm::gpu::AllocateDeviceReady(&src.dataPtr, input.size()), ==, cudaSuccess);
+  g_assert_cmpint(hm::gpu::AllocateDeviceReady(&dst.dataPtr, output.size()), ==, cudaSuccess);
   g_assert_cmpint(cudaMemcpy(src.dataPtr, input.data(), input.size(), cudaMemcpyHostToDevice), ==, cudaSuccess);
   g_assert_cmpint(cudaMemset(dst.dataPtr, 0xfe, output.size()), ==, cudaSuccess);
   const auto context = hm::MakeCropResizeContext(stream, device);
@@ -92,8 +93,8 @@ void CheckCropResize() {
   std::memset(&src.colorFormat, 0xff, sizeof(src.colorFormat));
   g_assert_false(hm::cropAndResizeNvBufSurface(&src, source, &dst, destination, context).ok());
 #endif
-  g_assert_cmpint(cudaFree(dst.dataPtr), ==, cudaSuccess);
-  g_assert_cmpint(cudaFree(src.dataPtr), ==, cudaSuccess);
+  g_assert_cmpint(hm::gpu::FreeDeviceReady(dst.dataPtr), ==, cudaSuccess);
+  g_assert_cmpint(hm::gpu::FreeDeviceReady(src.dataPtr), ==, cudaSuccess);
   g_assert_cmpint(cudaStreamDestroy(stream), ==, cudaSuccess);
 }
 } // namespace

@@ -2552,7 +2552,11 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
         reference, hm::preview::ReadPreviewReferenceGeometry(app_contexts.front()->configurator().config()));
     hm::preview::DesktopResolution preview_resolution;
     HM_ASSIGN_OR_RETURN(
-        preview_resolution, hm::preview::ReadDesktopResolution(app_contexts.front()->configurator().config()));
+        preview_resolution,
+        hm::preview::ReadDesktopResolution(
+            app_contexts.front()->configurator().config(),
+            app_contexts.front()->configurator().config()["runtime"]["resolved_gpu_memory_profile"].as<std::string>() ==
+                "low"));
     const gboolean realtime = render_playback_realtime();
     const hm::pipeline_internal::PreviewOverlaySelection overlay_selection = preview_overlay_state_.selection();
     const std::string game_id = game_id_ && *game_id_ ? *game_id_ : "";

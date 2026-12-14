@@ -1,5 +1,6 @@
 #include "hstream/src/libs/scoreboard/CameraImages.h"
 #include "hstream/src/libs/gpu/ConvertImage.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <mutex>
 #include <vector>
@@ -35,9 +36,11 @@ struct CameraImages::Impl {
       cudaStreamSynchronize(stream);
     for (auto& slot : slots)
       if (slot.image.plane0)
-        cudaFree(const_cast<void*>(slot.image.plane0));
-    if (stream)
+        cudaFreeAsync(const_cast<void*>(slot.image.plane0), stream);
+    if (stream) {
+      cudaStreamSynchronize(stream);
       cudaStreamDestroy(stream);
+    }
     if (previous >= 0)
       cudaSetDevice(previous);
   }
@@ -61,8 +64,10 @@ absl::StatusOr<std::unique_ptr<CameraImages>> CameraImages::Create(
   impl->slots.resize(capacity);
   for (auto& slot : impl->slots) {
     void* pixels = nullptr;
-    size_t pitch = 0;
-    status = GpuStatus(cudaMallocPitch(&pixels, &pitch, static_cast<size_t>(width) * 8, height));
+    const size_t pitch = static_cast<size_t>(width) * 8;
+    if (static_cast<size_t>(height) > SIZE_MAX / pitch)
+      return absl::InvalidArgumentError("Camera image size overflows");
+    status = GpuStatus(cudaMallocAsync(&pixels, pitch * height, impl->stream));
     if (!status.ok())
       return status;
     slot.image = {pixels, nullptr, pitch, 0, width, height, gpu::PixelFormat::kRgba16Float, 0, 0, 0, 0, 0, 0, 0};

@@ -1,4 +1,5 @@
 #include "hstream/src/libs/common/GlPreviewSampling.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
@@ -113,7 +114,7 @@ static int Exercise(bool ten_bit, bool bounded, bool transpose) {
   // One 2x2 synthetic RGBA tile, uploaded only by this test.
   const uint8_t pixels[] = {255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255};
   void* source{};
-  Hip(hipMalloc(&source, sizeof(pixels)));
+  Hip(hm::gpu::AllocateDeviceReady(&source, sizeof(pixels)));
   Hip(hipMemcpyAsync(source, pixels, sizeof(pixels), hipMemcpyHostToDevice, stream));
   auto acquired = pool->Acquire();
   Check(acquired.ok(), acquired.status().ToString());
@@ -152,7 +153,7 @@ static int Exercise(bool ten_bit, bool bounded, bool transpose) {
   gst_object_unref(input);
   gst_object_unref(result);
   gst_object_unref(pipeline);
-  Hip(hipFree(source));
+  Hip(hm::gpu::FreeDeviceReady(source));
   Hip(hipStreamDestroy(stream));
   pool.reset();
   gst_object_unref(display);

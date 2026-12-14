@@ -226,7 +226,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_program_sink", ":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_video_track",
+    deps = ["//src/libs/gpu:runtime"] + [":va_program_sink", ":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_video_track",
             "//src/libs/gpu/vaapi:va_import_test_modes",
             "//src/libs/media:test_mp4", "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
@@ -301,7 +301,7 @@ cc_test(
     name = "gpu_test",
     srcs = ["ProgramGpuTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":gpu", ":shadow_tone_curve", "@opencv_linux//:opencv", "//src/libs/scoreboard:camera_region"],
+    deps = ["//src/libs/gpu:runtime"] + [":gpu", ":shadow_tone_curve", "@opencv_linux//:opencv", "//src/libs/scoreboard:camera_region"],
 )
 
 cc_test(
@@ -310,7 +310,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":gpu", ":va_program_output", ":encoded_colorimetry", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes"],
+    deps = ["//src/libs/gpu:runtime"] + [":gpu", ":va_program_output", ":encoded_colorimetry", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes"],
     linkopts = ["-lgstcodecparsers-1.0"],
 )
 
@@ -330,7 +330,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":gpu", ":va_program_output", ":encoded_colorimetry", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes"],
+    deps = ["//src/libs/gpu:runtime"] + [":gpu", ":va_program_output", ":encoded_colorimetry", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes"],
     linkopts = ["-lgstcodecparsers-1.0"],
 )
 
@@ -340,7 +340,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = ["//src/libs/common:gl_preview_sampling", ":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes",
+    deps = ["//src/libs/gpu:runtime"] + ["//src/libs/common:gl_preview_sampling", ":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes",
             "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
 
@@ -351,7 +351,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = ["//src/libs/common:gl_preview_sampling", ":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes",
+    deps = ["//src/libs/gpu:runtime"] + ["//src/libs/common:gl_preview_sampling", ":gpu", ":va_program_output", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_import_test_modes",
             "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
 
@@ -706,7 +706,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         ":archive_interpolation", ":mask_tint", ":va_program_output", "//src/apps/apps-common:rink_mask_image",
         "//src/libs/draw_display:analytics_overlay", "//src/libs/draw_display:player_overlays",
         "//src/libs/draw_display:rink_mini_map_core", "//src/libs/draw_display:watermark", "//src/libs/gpu:color_convert",
@@ -721,7 +721,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
-    deps = [":va_sink_conversion", "//src/libs/common:preview_overlay_meta", "//src/libs/dsbase:deepstream", "//src/libs/gpu:packed_interpolation_reference", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/stitching:stitching_core"],
+    deps = ["//src/libs/gpu:runtime"] + [":va_sink_conversion", "//src/libs/common:preview_overlay_meta", "//src/libs/dsbase:deepstream", "//src/libs/gpu:packed_interpolation_reference", "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/stitching:stitching_core"],
 )
 
 cc_library(

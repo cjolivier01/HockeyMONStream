@@ -1,6 +1,7 @@
 // Jetson NVMM import regression. Only four sentinel bytes are read back per
 // case; production imports remain GPU-resident and never copy the frame.
 #include "hstream/src/gst-plugins/gst-player-analytics/BorrowedImage.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <cuda_runtime_api.h>
 
@@ -153,7 +154,9 @@ bool RejectArray() {
 
 int main() {
 #if defined(__aarch64__) && !defined(AARCH64_IS_SBSA)
-  if (!Check(cudaSetDevice(0) == cudaSuccess && cudaFree(nullptr) == cudaSuccess, "Cannot initialize CUDA"))
+  if (!Check(
+          cudaSetDevice(0) == cudaSuccess && hm::gpu::FreeDeviceReady(nullptr) == cudaSuccess,
+          "Cannot initialize CUDA"))
     return 1;
   bool okay = true;
   okay &= Pitched(320, 240, false, false);

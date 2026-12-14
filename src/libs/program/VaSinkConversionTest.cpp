@@ -1005,7 +1005,8 @@ void RinkLayer(bool ten) {
     Printed printed;
     hm::playcropper::VaPreviewRinkMask::Seams seams;
     seams.allocate = [&](void** device, size_t bytes) {
-      return ++asked <= 2 ? hipMalloc(device, size_t(1) << 46) : hipMalloc(device, bytes);
+      return ++asked <= 2 ? hm::gpu::AllocateDeviceReady(device, size_t(1) << 46)
+                          : hm::gpu::AllocateDeviceReady(device, bytes);
     };
     seams.now = [&] { return now; };
     hm::playcropper::VaPreviewRinkMask tint(mask(1600, 900, 1600, 900, 640), record, seams);

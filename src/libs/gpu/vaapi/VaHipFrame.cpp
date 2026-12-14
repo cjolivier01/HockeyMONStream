@@ -76,6 +76,8 @@ struct Storage {
     if (imported) {
       DeviceScope scope(device);
       for (auto& object : objects) {
+        // hipExternalMemoryGetMappedBuffer requires hipFree to unmap this
+        // imported VA allocation; it is not memory from a device allocator.
         if (object.data)
           (void)hipFree(object.data);
         if (object.memory)
@@ -121,7 +123,7 @@ absl::Status Export(VADisplay display, VASurfaceID surface, uint32_t flags, Stor
   layout.layer_format = descriptor.num_layers ? descriptor.layers[0].drm_format : 0;
   for (unsigned i = 0; i < descriptor.num_objects && i < layout.objects.size(); ++i) {
     const auto& object = descriptor.objects[i];
-    struct stat identity {};
+    struct stat identity{};
     if (object.fd < 0 || fstat(object.fd, &identity) != 0)
       return absl::InternalError("Cannot identify a VA DMA-BUF descriptor");
     layout.objects[i] = {identity.st_dev, identity.st_ino, object.drm_format_modifier, object.size};

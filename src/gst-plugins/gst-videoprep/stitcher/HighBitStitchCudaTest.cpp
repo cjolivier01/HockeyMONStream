@@ -1,5 +1,6 @@
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/ShadowToneCurve.h"
 #include "hstream/src/gst-plugins/gst-videoprep/stitcher/cudaHighBitStitch.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include "cupano/cuda/cudaRemap.h"
 #include "cupano/pano/cudaMat.h"
@@ -66,16 +67,15 @@ int main() {
   uint32_t* device_packed = nullptr;
   half4* device_half = nullptr;
   uchar4* device_rgba = nullptr;
-  size_t half_pitch = 0;
-  size_t rgba_pitch = 0;
+  const size_t half_pitch = (kWidth * sizeof(half4) + 255) & ~size_t(255);
+  const size_t rgba_pitch = (kWidth * sizeof(uchar4) + 255) & ~size_t(255);
   cudaStream_t stream = nullptr;
   bool ok = cuda_ok(
-                cudaMalloc(reinterpret_cast<void**>(&device_packed), packed.size() * sizeof(uint32_t)),
-                "cudaMalloc(input)") &&
-      cuda_ok(cudaMallocPitch(reinterpret_cast<void**>(&device_half), &half_pitch, kWidth * sizeof(half4), kHeight),
-              "cudaMallocPitch(half)") &&
-      cuda_ok(cudaMallocPitch(reinterpret_cast<void**>(&device_rgba), &rgba_pitch, kWidth * sizeof(uchar4), kHeight),
-              "cudaMallocPitch(rgba)") &&
+                hm::gpu::AllocateDeviceReady(
+                    reinterpret_cast<void**>(&device_packed), packed.size() * sizeof(uint32_t)),
+                "hm::gpu::AllocateDeviceReady(input)") &&
+      cuda_ok(hm::gpu::AllocateDeviceReady(&device_half, half_pitch * kHeight), "cudaMallocPitch(half)") &&
+      cuda_ok(hm::gpu::AllocateDeviceReady(&device_rgba, rgba_pitch * kHeight), "cudaMallocPitch(rgba)") &&
       cuda_ok(cudaStreamCreate(&stream), "cudaStreamCreate") &&
       cuda_ok(cudaMemcpyAsync(
                   device_packed, packed.data(), packed.size() * sizeof(uint32_t), cudaMemcpyHostToDevice, stream),
@@ -84,9 +84,9 @@ int main() {
     if (stream) {
       cudaStreamDestroy(stream);
     }
-    cudaFree(device_rgba);
-    cudaFree(device_half);
-    cudaFree(device_packed);
+    hm::gpu::FreeDeviceReady(device_rgba);
+    hm::gpu::FreeDeviceReady(device_half);
+    hm::gpu::FreeDeviceReady(device_packed);
     return 1;
   }
 
@@ -419,8 +419,8 @@ int main() {
   }
 
   cudaStreamDestroy(stream);
-  cudaFree(device_rgba);
-  cudaFree(device_half);
-  cudaFree(device_packed);
+  hm::gpu::FreeDeviceReady(device_rgba);
+  hm::gpu::FreeDeviceReady(device_half);
+  hm::gpu::FreeDeviceReady(device_packed);
   return ok ? 0 : 1;
 }
