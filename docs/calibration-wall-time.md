@@ -1667,14 +1667,15 @@ link each, with change times 28 and 29 ms later.
 
 No record made at publication holds a still's link count or change time.
 `stitching_generation_id` binds ten files by device, file number, size and
-both times: the two projects, the six maps, the seam and the provenance. The
-provenance holds the stills' dimensions, and the game's inventory their
-size. What does compare a still's change time compares it around its own
-read: the stable load snapshot of a game on NFS, which pins both stills, the
-reader behind the stills' dimensions and the rink-map revision, and the
-desktop's signature of the map's files. The late change could fail only a
-reader that got the lock inside those milliseconds, and the stitcher's own
-load starts after the solve has returned.
+both times: the two projects, the six maps, the seam and the provenance, and
+a reviewed crop mask where there is one. The provenance holds the stills'
+dimensions, and the game's inventory their size. What does compare a still's
+change time compares it around its own read: the stable load snapshot of a
+game on NFS, which pins both stills, the reader behind the stills'
+dimensions and the rink-map revision, and the desktop's signature of the
+map's files. The late change could fail only a reader that got the lock
+inside those milliseconds, and the stitcher's own load starts after the
+solve has returned.
 
 `Configure` now removes the scratch name of a still it staged as a link when
 the attempt is about to publish, between `canvas-validate` and
