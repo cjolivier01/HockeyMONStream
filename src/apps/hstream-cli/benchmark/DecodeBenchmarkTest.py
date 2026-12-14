@@ -67,6 +67,11 @@ def main(cli, configs):
                 want = {name: min(limit or frames, frames) for name, frames in expected.items()}
                 assert run.returncode == 0 and counts == want, run.stdout
                 assert f"{sum(want.values())} frames in " in run.stdout.split("Total: ")[-1], run.stdout
+                rates = {name: float(rate) for name, rate in
+                         re.findall(r"^Camera (\w+): \d+ frames in [\d.]+ s, ([\d.]+) FPS$", run.stdout, re.M)}
+                headline = re.search(r"^Simultaneous decode: ([\d.]+) FPS \(slowest camera: (\w+)\)$", run.stdout, re.M)
+                assert rates.keys() == want.keys() and headline, run.stdout
+                assert float(headline[1]) == rates[headline[2]] == min(rates.values()), run.stdout
             assert not (game / "_hockeymon").exists()
         game = root / "roles"
         state = game / "_hockeymon"

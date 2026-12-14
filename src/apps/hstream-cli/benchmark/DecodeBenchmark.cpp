@@ -67,6 +67,10 @@ struct Camera {
   uint64_t frames = 0;
   double elapsed = 0;
 
+  double fps() const {
+    return frames / elapsed;
+  }
+
   void Open(const YAML::Node& config, int limit) {
     active = std::make_unique<Chapter>();
     active->sink = gst_element_factory_make("fakesink", nullptr);
@@ -207,16 +211,14 @@ void Run(const fs::path& id, int limit) {
         camera.name.c_str(),
         camera.frames,
         camera.elapsed,
-        camera.frames / camera.elapsed);
+        camera.fps());
     elapsed = std::max(elapsed, camera.elapsed);
     total += camera.frames;
   }
-  g_print(
-      "Total: %zu cameras, %" G_GUINT64_FORMAT " frames in %.3f s, %.2f aggregate FPS\n",
-      cameras.size(),
-      total,
-      elapsed,
-      total / elapsed);
+  g_print("Total: %zu cameras, %" G_GUINT64_FORMAT " frames in %.3f s\n", cameras.size(), total, elapsed);
+  const auto slowest = std::min_element(
+      cameras.begin(), cameras.end(), [](const Camera& a, const Camera& b) { return a.fps() < b.fps(); });
+  g_print("Simultaneous decode: %.2f FPS (slowest camera: %s)\n", slowest->fps(), slowest->name.c_str());
 }
 } // namespace
 
