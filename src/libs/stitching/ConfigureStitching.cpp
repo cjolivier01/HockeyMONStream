@@ -1,5 +1,6 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/RunAhead.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/StepTiming.h"
@@ -3631,16 +3632,6 @@ absl::Status write_calibration_still(const cv::Mat& image, const fs::path& path)
   return absl::OkStatus();
 }
 
-// Runs work on another thread, or on the thread that asks for its result when none can be started.
-template <typename Work>
-auto run_ahead(Work work) -> std::future<decltype(work())> {
-  try {
-    return std::async(std::launch::async, work);
-  } catch (const std::system_error&) {
-    return std::async(std::launch::deferred, std::move(work));
-  }
-}
-
 // One frame pair on its way to the matcher.
 struct LoadedFramePair {
   absl::Status status;
@@ -3978,7 +3969,7 @@ absl::Status create_control_points(
         const fs::path& file = camera == 0 ? input_files[index].first : input_files[index].second;
         if (hold_frames)
           held_frames[index][camera] = *still;
-        encoding.push_back(run_ahead([still = std::move(*still), file]() mutable {
+        encoding.push_back(hm::RunAhead([still = std::move(*still), file]() mutable {
           absl::Status status = write_calibration_still(still, file);
           still.release();
           return status;
@@ -4128,7 +4119,7 @@ absl::Status create_control_points(
     LoadedFramePair pair;
     {
       hm::ScopedStepTimer load_timer("calibration", "feature-load", TO_STRING("pair " << index));
-      auto right = run_ahead([&input_files, index] { return load_feature_image(input_files[index].second); });
+      auto right = hm::RunAhead([&input_files, index] { return load_feature_image(input_files[index].second); });
       auto left = load_feature_image(input_files[index].first);
       auto loaded_right = right.get();
       if (!left.ok()) {
@@ -4171,7 +4162,7 @@ absl::Status create_control_points(
   };
   const auto match_ahead_of_turn = [&](LoadedFramePair pair, size_t index) -> std::future<LoadedFramePair> {
     if (pair.status.ok() && match_ahead) {
-      return run_ahead([&match_pair, index, pair]() mutable {
+      return hm::RunAhead([&match_pair, index, pair]() mutable {
         pair.matches = match_pair(pair.left, pair.right, index);
         return std::move(pair);
       });
@@ -4191,10 +4182,10 @@ absl::Status create_control_points(
   const size_t pairs_in_memory = download_frames && !match_ahead ? 1 : kMaximumStillsInMemory / 2;
   // The tasks behind these futures use what is declared above them: load_pair
   // and match_pair, and through those the matcher, input_files and the
-  // cancellation mutex. A future from run_ahead waits for its task when it is
-  // destroyed, and this vector is declared after everything the tasks use, so
-  // on every return below the tasks are over before any of it goes. Declare
-  // nothing a task uses after this line, and keep run_ahead on std::async.
+  // cancellation mutex. A future from hm::RunAhead waits for its task when it
+  // is destroyed, and this vector is declared after everything the tasks use,
+  // so on every return below the tasks are over before any of it goes. Declare
+  // nothing a task uses after this line, and keep hm::RunAhead on std::async.
   std::vector<std::future<LoadedFramePair>> loading(input_files.size());
   size_t begun = 0;
   // Nothing after a frame that could not be read is going to be matched.
@@ -4210,7 +4201,7 @@ absl::Status create_control_points(
         downloaded.emplace_back(begun, read_pair(begun));
         download_failed = !downloaded.back().second.status.ok();
       } else {
-        loading[begun] = run_ahead([&load_pair, begun] { return load_pair(begun); });
+        loading[begun] = hm::RunAhead([&load_pair, begun] { return load_pair(begun); });
       }
       ++begun;
     }
@@ -4381,7 +4372,7 @@ absl::Status create_control_points(
       kept_stills.reset();
       if (stills[0].empty())
         HM_ASSIGN_OR_RETURN(stills, read_stills(index));
-      auto right = run_ahead(
+      auto right = hm::RunAhead(
           [&stills, &input_files, index] { return write_calibration_still(stills[1], input_files[index].second); });
       const absl::Status left_status = write_calibration_still(stills[0], input_files[index].first);
       const absl::Status right_status = right.get();
