@@ -21,6 +21,7 @@
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QVBoxLayout>
 
@@ -497,6 +498,18 @@ ProjectionCropDialog::ProjectionCropDialog(
     spin->setSuffix(" %");
     label->setBuddy(spin);
     edges_[index] = spin;
+    // Redo in Qt's line edit can leave a selection that starts before the
+    // text: selectionStart() is -1 while text is selected. The next key then
+    // removes the wrong characters, and the line edit can be left with a text
+    // the spin box was never told about, which Return then takes for the
+    // trim. A focused trim field is no longer rewritten after every digit, so
+    // it keeps its undo history and redo can leave it that way. The selection
+    // is dropped as it appears, and the next key is typed at the cursor.
+    auto* edit = spin->findChild<QLineEdit*>();
+    connect(edit, &QLineEdit::textChanged, edit, [edit]() {
+      if (edit->hasSelectedText() && edit->selectionStart() < 0)
+        edit->deselect();
+    });
     controls->addWidget(label, 1 + index / 2, (index % 2) * 2);
     controls->addWidget(spin, 1 + index / 2, (index % 2) * 2 + 1);
     connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this, index, spin](double trim) {

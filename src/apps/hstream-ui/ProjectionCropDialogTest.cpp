@@ -1479,6 +1479,88 @@ int main(int argc, char** argv) {
         "Return then answers with the trim the preview showed, not with the number the field had refused");
     ok &= expect(held->finish(), "The estimate of the dialog redone in has ended");
   }
+  for (bool leftwards : {false, true}) {
+    // Redo has a fault of its own in Qt's line edit. A character typed over a
+    // one-character selection that starts at the cursor comes back from redo
+    // with a selection that starts before the text. The next key then removes
+    // the wrong characters, and where the field refuses what is left, the line
+    // edit puts a text back that the field is never told about. Select all
+    // makes such a selection of a one-digit trim. Top is 5 %: select all, 2,
+    // select all, 01, undo, redo and 8 left 0012 without its suffix in the
+    // field over a trim of 1 % with Qt 6.10.2, and Return answered with 12 %.
+    // One digit selected leftwards is such a selection too: Home, Right,
+    // Shift+Left, 3, undo, redo, and the 8 typed next was dropped. The dialog
+    // drops the selection redo leaves, so the 8 is typed at the cursor as
+    // after any other redo, and the field, the rectangle on the preview and
+    // the answer agree.
+    auto typed = uncropped;
+    typed.crop = {0, 1, 0.05, 0.90};
+    QTemporaryDir staging;
+    ok &= stage(staging);
+    const auto held = HeldEstimate::install();
+    held->release();
+    ProjectionCropDialog dialog(staging.path(), typed, "general-panini", {100, 0, 0}, camera, {}, nullptr, true);
+    dialog.show();
+    auto* top = dialog.findChild<QDoubleSpinBox*>("projectionCropTop");
+    auto* edit = top->findChild<QLineEdit*>();
+    auto* canvas = static_cast<ProjectionCropCanvas*>(dialog.findChild<QWidget*>("projectionCropCanvas"));
+    // The field shows this text, and its number is the field's value and the
+    // top of the rectangle, in the dialog and on the preview.
+    const auto agree = [&](const QString& text, double trim) {
+      return top->hasFocus() && top->text() == text + " %" && top->value() == trim &&
+          dialog.framing().crop[2] == trim / 100 && canvas->crop()[2] == trim / 100;
+    };
+    bool redone = expect(QTest::qWaitForWindowActive(&dialog), active_window);
+    redone &= expect(
+        waitUntil([&]() { return dialog.findChild<QCheckBox*>("projectionCropBlendPreview")->isEnabled(); }) &&
+            dialog.findChild<QPushButton*>("acceptProjectionCropButton")->isEnabled(),
+        "The preview of the dialog to redo a typed digit in is drawn, its estimate has ended and Use crop is enabled");
+    top->setFocus();
+    if (leftwards) {
+      QTest::keyClick(top, Qt::Key_Home);
+      QTest::keyClick(top, Qt::Key_Right);
+      QTest::keyClick(top, Qt::Key_Left, Qt::ShiftModifier);
+      QTest::keyClicks(top, "3");
+    } else {
+      QTest::keyClick(top, Qt::Key_A, Qt::ControlModifier);
+      QTest::keyClicks(top, "2");
+      QTest::keyClick(top, Qt::Key_A, Qt::ControlModifier);
+      QTest::keyClicks(top, "01");
+    }
+    const QString before = leftwards ? top->textFromValue(5) : "2";
+    const QString typed_over = leftwards ? top->textFromValue(3) : "01";
+    const double trim = leftwards ? 3 : 1;
+    redone &= expect(
+        agree(typed_over, trim) && !edit->hasSelectedText(),
+        leftwards ? "3 is typed over the first digit of a Top trim of 5 %, selected leftwards"
+                  : "2 is typed over a Top trim of 5 %, and 01 over the 2, each after select all");
+    QTest::keyClick(top, Qt::Key_Z, Qt::ControlModifier);
+    redone &= expect(
+        agree(before, leftwards ? 5 : 2) && edit->selectedText() == before.left(1) && edit->cursorPosition() == 0,
+        "Undo brings back the one digit that was typed over, selected, with the cursor in front of it");
+    QTest::keyClick(top, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    redone &= expect(
+        agree(typed_over, trim) && !edit->hasSelectedText() && edit->cursorPosition() == (leftwards ? 1 : 2),
+        "Redo brings back what was typed, with the cursor behind it and nothing selected");
+    QTest::keyClicks(top, "8");
+    const QString with_8 = leftwards ? top->textFromValue(38) : "018";
+    const double answer = leftwards ? 38 : 18;
+    redone &= expect(
+        agree(with_8, answer) && !edit->hasSelectedText(),
+        "The digit typed after the redo goes in at the cursor, and the field, its value and the rectangle agree");
+    const QString shown_before_return = top->text();
+    QTest::keyClick(top, Qt::Key_Return);
+    redone &= expect(
+        dialog.result() == QDialog::Accepted && top->value() == answer && dialog.framing().crop[2] == answer / 100 &&
+            canvas->crop()[2] == answer / 100,
+        "Return answers with the trim the field and the preview showed");
+    if (!redone)
+      std::cerr << "  with one digit selected " << (leftwards ? "leftwards" : "by select all") << ": the field showed '"
+                << shown_before_return.toStdString() << "' before Return, and the answer's top is "
+                << dialog.framing().crop[2] << '\n';
+    ok &= redone;
+    ok &= expect(held->finish(), "The estimate of the dialog a typed digit was redone in has ended");
+  }
   {
     // None of this touches a number that is being typed. While one is typed,
     // every text the field accepts is its value already, so the field does
