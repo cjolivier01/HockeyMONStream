@@ -1,13 +1,16 @@
 #include "src/apps/hstream-ui/RinkLevelingDialog.h"
 #include <QtCore/QFileInfo>
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "src/apps/hstream-ui/AnsiLogFormat.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
 
 #include <QtTest/qtest_widgets.h>
 #include <QtTest/qtestmouse.h>
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QImage>
 #include <QtGui/QWheelEvent>
@@ -345,11 +348,84 @@ int main(int argc, char** argv) {
     ok &= expect(
         dialog.loadError().contains("pending or incomplete"),
         "a pending calibration must be reported even when config.yaml is over 1 MiB");
+    // A snapshot that was not loaded is timed as such. The run log colours a
+    // line by the words in it, and this one is neither an error nor a warning.
+    QStringList timing;
+    dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
+    ok &= expect(
+        timing.size() == 1 &&
+            QRegularExpression("^HSTREAM_TIMING scope=dialog step=leveling-open ms=[0-9]+\\.[0-9] detail=no-snapshot$")
+                .match(timing.value(0))
+                .hasMatch() &&
+            hm::ui::log_message_color(timing.value(0), false, true).isEmpty() &&
+            hm::ui::log_message_color(timing.value(0), false, false).isEmpty(),
+        "a snapshot that could not be loaded is reported in a line the log view does not colour");
     ok &= write(game.filePath("_hockeymon/config.yaml"), config);
   }
   const auto revision = RinkLevelingDialog::sourceRevision(game.path());
   // Later cases compare against this; an empty revision would match vacuously.
   ok &= expect(!revision.isEmpty(), "the restored fixture must still produce a snapshot revision");
+  {
+    // The revision is the SHA-256 of each snapshot file, in order, in hex:
+    // the digests Qt gives for the same bytes, read by the calibration library.
+    const auto digests = [](const QString& directory, const QStringList& names) {
+      QByteArray joined;
+      for (const QString& name : names)
+        joined += QCryptographicHash::hash(read(QDir(directory).filePath(name)), QCryptographicHash::Sha256).toHex();
+      return joined;
+    };
+    const QString state = game.filePath("_hockeymon");
+    ok &= expect(
+        revision ==
+            digests(
+                state,
+                {"autooptimiser_out.pto", "stitching_canvas_provenance", "left.png", "right.png", "config.yaml"}),
+        "a saved revision is the digest of each of its five files");
+    QTemporaryDir staging;
+    ok &= writeInProgressSnapshot(staging, source, pto);
+    ok &= expect(
+        RinkLevelingDialog::inProgressSourceRevision(staging.path()) ==
+            digests(
+                staging.path(), {"autooptimiser_out.pto", ".autooptimiser_out.aligned.pto", "left.png", "right.png"}),
+        "an in-progress revision is the digest of each of its four files");
+    // One changed byte in a still is a different calibration.
+    const QByteArray still = read(state + "/left.png");
+    QByteArray changed = still;
+    changed[changed.size() / 2] = static_cast<char>(changed[changed.size() / 2] ^ 1);
+    ok &= write(state + "/left.png", changed);
+    const auto changed_revision = RinkLevelingDialog::sourceRevision(game.path());
+    ok &= expect(
+        !changed_revision.isEmpty() && changed_revision != revision && changed_revision.size() == revision.size(),
+        "one changed byte in a still changes the revision");
+    ok &= write(state + "/left.png", still);
+    // A still reached through a symbolic link is read, as before.
+    ok &= QFile::rename(state + "/right.png", staging.filePath("linked-right.png")) &&
+        QFile::link(staging.filePath("linked-right.png"), state + "/right.png");
+    ok &= expect(RinkLevelingDialog::sourceRevision(game.path()) == revision, "a symbolic link to a still is followed");
+    ok &= QFile::remove(state + "/right.png") &&
+        QFile::rename(staging.filePath("linked-right.png"), state + "/right.png");
+    // The bounds are the ones the dialog reads with: 4 MiB for the config,
+    // none for a still, and nothing empty or missing.
+    const qsizetype limit = 4 * 1024 * 1024;
+    ok &= write(state + "/config.yaml", config + "# " + QByteArray(limit - config.size() - 3, 'x') + "\n");
+    ok &= expect(
+        QFileInfo(state + "/config.yaml").size() == limit && !RinkLevelingDialog::sourceRevision(game.path()).isEmpty(),
+        "a config at the read limit still has a revision");
+    ok &= write(state + "/config.yaml", config + "# " + QByteArray(limit - config.size() - 2, 'x') + "\n");
+    ok &= expect(
+        QFileInfo(state + "/config.yaml").size() == limit + 1 &&
+            RinkLevelingDialog::sourceRevision(game.path()).isEmpty(),
+        "a config one byte over the read limit has none");
+    ok &= write(state + "/config.yaml", config);
+    ok &= write(state + "/stitching_canvas_provenance", "");
+    ok &= expect(RinkLevelingDialog::sourceRevision(game.path()).isEmpty(), "an empty snapshot file has no revision");
+    ok &= QFile::remove(state + "/stitching_canvas_provenance");
+    ok &= expect(RinkLevelingDialog::sourceRevision(game.path()).isEmpty(), "a missing snapshot file has no revision");
+    ok &= write(state + "/stitching_canvas_provenance", provenance);
+    ok &= expect(
+        RinkLevelingDialog::sourceRevision(game.path()) == revision,
+        "the fixture is back to the revision the later cases compare against");
+  }
   {
     RinkLevelingDialog dialog(game.path(), {0, -33, 2});
     dialog.show();
@@ -901,6 +977,16 @@ int main(int argc, char** argv) {
             !dialog.findChild<QPushButton*>("cancelRinkLevelingButton") &&
             !dialog.findChild<QPushButton*>("estimateRinkLevelingButton"),
         "in-progress selection loads the aligned snapshot and offers Skip and whole-calibration cancellation");
+    // The dialog's own work, as the run log receives it. The snapshot was
+    // loaded before anyone could set a sink.
+    QStringList timing;
+    dialog.setTimingSink([&timing](const QString& record) { timing.push_back(record); });
+    ok &= expect(
+        timing.size() == 1 &&
+            QRegularExpression("^HSTREAM_TIMING scope=dialog step=leveling-open ms=[0-9]+\\.[0-9]$")
+                .match(timing.value(0))
+                .hasMatch(),
+        "The snapshot load is reported once, when the sink is set");
     dialog.show();
     markPosts(dialog);
     ok &= expect(estimateComplete(dialog), "in-progress post edits automatically update the estimated angles");
@@ -921,6 +1007,15 @@ int main(int argc, char** argv) {
     ok &= expect(
         dialog.result() == QDialog::Accepted && dialog.rotationDegrees()[0] == -11,
         "in-progress Use angles returns the edited yaw with the estimated pitch and roll");
+    ok &= expect(
+        timing.size() == 3 &&
+            QRegularExpression("^HSTREAM_TIMING scope=dialog step=leveling-preview ms=[0-9]+\\.[0-9] detail=hard$")
+                .match(timing.value(1))
+                .hasMatch() &&
+            QRegularExpression("^HSTREAM_TIMING scope=dialog step=leveling-accept ms=[0-9]+\\.[0-9]$")
+                .match(timing.value(2))
+                .hasMatch(),
+        "One preview and the check at Use angles are each reported once");
   }
   {
     QTemporaryDir staging;

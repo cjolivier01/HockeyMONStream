@@ -35,6 +35,7 @@
 
 // Application and common headers.
 #include "Int8FrameSampler.h"
+#include "InterruptRoute.h"
 #include "PlaybackProgress.h"
 #include "PlayerFrameScan.h"
 #include "PreviewOverlayRuntime.h"
@@ -122,7 +123,7 @@ class PipelineApplication {
   friend struct PipelineSeekAdmissionTestAccess;
   // Callback and helper functions.
   static void all_bbox_generated(AppCtx* app_ctx, GstBuffer* buf, NvDsBatchMeta* batch_meta, guint index);
-  static void _intr_handler(int signum);
+  static void _intr_handler(void* application, int signum);
   void handle_intr(int signum);
   void _intr_setup();
   static void perf_cb_static(gpointer context, NvDsAppPerfStruct* str);
@@ -140,7 +141,6 @@ class PipelineApplication {
       const std::vector<std::shared_ptr<HmApp>>& app_contexts) const;
   static gboolean check_for_interrupt_static(gpointer data);
   gboolean check_for_interrupt();
-  static gboolean kbhit();
   static void changemode(int dir);
   void print_runtime_commands() const;
   bool read_stdin_char(char* out) const;
@@ -440,6 +440,10 @@ class PipelineApplication {
   bool stitch_frame_rewind_cancellation_requested_{false};
   bool stitch_frame_restart_awaiting_playing_{false};
   std::chrono::steady_clock::time_point stitch_frame_rewind_deadline_;
+  // Timing records of the restart after calibration: when the completion was
+  // accepted, and when the step now under way began.
+  std::chrono::steady_clock::time_point stitch_frame_restart_began_;
+  std::chrono::steady_clock::time_point stitch_frame_restart_step_began_;
   bool clean_only_eligible_context_seen_{false};
   bool clean_only_action_completed_{false};
   uint64_t main_loop_generation_{0};
@@ -483,4 +487,7 @@ class PipelineApplication {
   std::atomic<uint64_t> runtime_seek_frame_generation_{0};
   static constexpr const char* default_config_file_name_ = "configs/ds_hockey_app_config.yaml";
   static PipelineApplication* instance_;
+  // SIGINT reaches handle_intr through this, from _intr_setup until the
+  // destructor closes it.
+  hm::InterruptRoute interrupt_route_{this, _intr_handler};
 };

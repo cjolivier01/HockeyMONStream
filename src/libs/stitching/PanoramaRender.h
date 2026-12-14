@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,7 +14,8 @@
 #include "absl/status/statusor.h"
 
 // CPU renderer for the published two-camera stitching artifacts: the uint16
-// coordinate maps, their RGBA remaps, the seam and the panorama still.
+// coordinate maps, each camera's placement file, the seam and the panorama
+// still.
 //
 // The geometry is Hugin's own. The renderer asks `pano_trafo -r` for the
 // panorama-to-image transform on a coarse grid of panorama pixels, interpolates
@@ -144,8 +146,14 @@ absl::StatusOr<PanoramaMaps> ComputePanoramaMaps(
 // reference pair, each view framed as a calibration frames it, with an
 // automatic field of view and canvas. The default framing, the baseline rink
 // profiles, the reference leveling (0, -34, 4.3) and the saved, cropped
-// calibration have 0 to 4 such pixels at full size, and over 208 renders at
-// canvas sizes from 6.25% up at most 13, with 6 or fewer in 202. The rolled
+// calibration have 0 to 4 such pixels at full size, and at most 13 over 203
+// renders at 38 canvas sizes from 6% of full size up (13 sizes for the saved
+// one), with 6 or fewer in 197. Those sizes are samples. Between them a view
+// that ships can have more: scaled as a stitched-width cap scales a canvas,
+// the first baseline rink profile, (0, -23.8, 4.3), is declined at 5 of the
+// 193 caps from 4096 to 16384 in steps of 64, with 17 to 27 such pixels, and
+// has exactly 16 at 9216. None of the five is a multiple of 256, the step of
+// the Max stitched width control. That sweep was made in review. The rolled
 // views looked at have them in one run at a tip of the overlap. Seen at twice
 // full size, runs of 11 to 44 pixels where the picture is plain and of 15 and
 // 20 across a beam show at most a faint step, runs of 36, 56 and 77 across the
@@ -181,11 +189,53 @@ absl::StatusOr<cv::Mat> ComposePanorama(
     const std::array<cv::Mat, 2>& stills,
     const std::function<bool()>& is_cancelled = {});
 
+// What a render's files hold. Every reader of the published set here and in
+// hm-cupano takes both forms: the maps, the seam labels and the placements
+// they decode to are the same. HockeyMON's Python blender is the exception:
+// it rebuilds a seam with enblend from the camera pixels of mapping_000N.tif,
+// which the compact form does not hold, so a seam rebuild must not be forced
+// on a compact generation (docs/dynamic-one-pass-stitching.md).
+enum class PanoramaArtifactFormat {
+  // mapping_000N_x.tif and mapping_000N_y.tif are Deflate-compressed strips.
+  // mapping_000N.tif carries the camera's rectangle and placement tags over one
+  // 8-bit sample a pixel, 255 where the camera has a source pixel and 0
+  // elsewhere, instead of the camera's remapped pixels. seam_file.png is a
+  // 1-bit grayscale PNG. panorama.tif is as in the classic form.
+  kCompact,
+  // The layout nona and enblend publish, uncompressed: 16-bit maps, each
+  // camera's RGBA remap in mapping_000N.tif and an 8-bit seam.
+  kClassic,
+};
+
+// HM_STITCH_ARTIFACT_FORMAT in the environment: unset, empty or "compact" for
+// the compact form and "classic" for the classic one. A diagnostic switch, for
+// comparing the two forms; any other value is an error.
+absl::StatusOr<PanoramaArtifactFormat> PanoramaArtifactFormatFromEnvironment();
+
+// What a render's files were encoded from: the maps as mapping_000N_x.tif and
+// mapping_000N_y.tif hold them, with each camera's rectangle, and the labels
+// seam_file.png holds (PanoramaSeam::labels). Both forms of the files are
+// lossless, so decoding them gives these images back.
+struct PanoramaRendered {
+  PanoramaMaps maps;
+  cv::Mat labels;
+};
+
 struct PanoramaArtifactOptions {
   PanoramaTransform transform;
+  // The stills' pixels, from a caller that holds them: each as its encoder was given it, 8-bit BGR
+  // or BGRA or 16-bit BGR. A still given here is not read from its file, which need not be
+  // complete or exist yet, and the render writes the bytes it writes from the PNG cv::imwrite
+  // makes of that image. A still left empty is decoded from left.png or right.png.
+  std::array<cv::Mat, 2> stills;
   // Polled from many threads at once: the workers that interpolate, find the seam and fill the
   // strips, and the file writers. It must be safe to call concurrently.
   std::function<bool()> is_cancelled;
+  // Unset: what PanoramaArtifactFormatFromEnvironment says.
+  std::optional<PanoramaArtifactFormat> format;
+  // Receives what the files of a render that succeeds were encoded from, for a caller that
+  // checks or loads the images without decoding the files.
+  PanoramaRendered* rendered{nullptr};
 };
 
 // Renders `directory/autooptimiser_out.pto` with `left.png` and `right.png`

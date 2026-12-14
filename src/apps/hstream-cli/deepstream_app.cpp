@@ -2801,12 +2801,9 @@ void destroy_pipeline(AppCtx* appCtx) {
   if (!appCtx || appCtx->pipeline_cleanup_complete)
     return;
 
-  gint64 end_time;
   NvDsConfig* config = &appCtx->config;
   guint i;
   GstBus* bus = NULL;
-
-  end_time = g_get_monotonic_time() + G_TIME_SPAN_SECOND;
 
   if (g_getenv("HM_TEST_PIPELINE_DESTROY_INJECT_PENDING_PLAYLIST_CALLBACK")) {
     queue_uri_playlist_switch_callback_for_test(&appCtx->pipeline.multi_src_bin, 0, 5000);
@@ -2832,9 +2829,12 @@ void destroy_pipeline(AppCtx* appCtx) {
     ShutdownWatchdog watchdog(
         "Pipeline teardown GST_STATE_NULL transition", watchdog_grace_us(kTeardownWatchdogGraceUs));
     destroy_smart_record_bin(&appCtx->pipeline.multi_src_bin);
+    // A change down to NULL is synchronous: every element has stopped when this
+    // returns, which is what the teardown below needs. Nothing waits on
+    // app_cond for the bus to say so: a pipeline flushes its bus on the way to
+    // NULL, so that state change is never delivered.
     gst_element_set_state(appCtx->pipeline.pipeline, GST_STATE_NULL);
   }
-  g_cond_wait_until(&appCtx->app_cond, &appCtx->app_lock, end_time);
   g_mutex_unlock(&appCtx->app_lock);
 
   destroy_secondary_gie_bin(&appCtx->pipeline.common_elements.secondary_gie_bin);

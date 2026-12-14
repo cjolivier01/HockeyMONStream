@@ -1,0 +1,32 @@
+cc_library(
+    name = "decode_benchmark",
+    srcs = ["DecodeBenchmark.cpp", "DecodeSource.h"] + select({
+        "//:use_hip": ["AmdDecodeSource.cpp"],
+        "//conditions:default": ["NvidiaDecodeSource.cpp"],
+    }),
+    hdrs = ["DecodeBenchmark.h"],
+    include_prefix = "hstream/src/apps/hstream-cli/benchmark",
+    visibility = ["//src/apps/hstream-cli:__pkg__"],
+    deps = [
+        "//src/libs/common:baseline_config",
+        "//src/libs/common:config_layers",
+        "//src/libs/common:game_storage",
+        "//src/libs/common:user_config",
+        "//src/libs/stitching:video_discovery",
+        "@gstreamer",
+    ] + select({
+        "//:use_hip": ["//src/libs/gpu/vaapi:va_video_reader", "//src/libs/media:mp4_video_track", "//src/libs/gpu:runtime"],
+        "//conditions:default": ["//src/apps/apps-common:deepstream_apps_common"],
+    }),
+)
+
+py_test(
+    name = "decode_benchmark_test",
+    srcs = ["DecodeBenchmarkTest.py"],
+    main = "DecodeBenchmarkTest.py",
+    args = ["$(location //src/apps/hstream-cli:hstream-cli)", "$(location //configs:baseline.yaml)"],
+    data = ["//src/apps/hstream-cli:hstream-cli", "//configs:baseline.yaml"],
+    tags = ["manual", "gpu", "local"],
+    env_inherit = ["HOME", "PATH"],
+    timeout = "moderate",
+)

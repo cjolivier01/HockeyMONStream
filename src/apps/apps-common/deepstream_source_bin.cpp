@@ -4482,6 +4482,15 @@ static absl::StatusOr<std::vector<int>> camera_chapter_transforms(
   return methods;
 }
 
+GstElement* make_uri_decode_element(NvDsSrcBin* bin) {
+  auto* element = gst_element_factory_make(NVDS_ELEM_SRC_URI, "src_elem");
+  if (element) {
+    g_signal_connect(element, "child-added", G_CALLBACK(decodebin_child_added), bin);
+    g_signal_connect(element, "source-setup", G_CALLBACK(cb_sourcesetup), bin);
+  }
+  return element;
+}
+
 static gboolean create_uridecode_src_bin(NvDsSourceConfig* config, NvDsSrcBin* bin) {
   gboolean ret = FALSE;
   GstCaps* caps = NULL;
@@ -4495,7 +4504,7 @@ static gboolean create_uridecode_src_bin(NvDsSourceConfig* config, NvDsSrcBin* b
     converter = hm::deepstream::kDsxVideoConvertElement;
 #endif
 
-  bin->src_elem = gst_element_factory_make(NVDS_ELEM_SRC_URI, "src_elem");
+  bin->src_elem = make_uri_decode_element(bin);
   if (!bin->src_elem) {
     NVGSTDS_ERR_MSG_V("Could not create element 'src_elem'");
     goto done;
@@ -4529,8 +4538,6 @@ static gboolean create_uridecode_src_bin(NvDsSourceConfig* config, NvDsSrcBin* b
   g_object_set(G_OBJECT(bin->src_elem), "uri", config->uri, NULL);
   g_signal_connect(G_OBJECT(bin->src_elem), "pad-added", G_CALLBACK(cb_newpad), bin);
   g_signal_connect(G_OBJECT(bin->src_elem), "no-more-pads", G_CALLBACK(cb_no_more_pads), bin);
-  g_signal_connect(G_OBJECT(bin->src_elem), "child-added", G_CALLBACK(decodebin_child_added), bin);
-  g_signal_connect(G_OBJECT(bin->src_elem), "source-setup", G_CALLBACK(cb_sourcesetup), bin);
   bin->cap_filter = gst_element_factory_make(NVDS_ELEM_QUEUE, "queue");
   if (!bin->cap_filter) {
     NVGSTDS_ERR_MSG_V("Could not create 'queue'");

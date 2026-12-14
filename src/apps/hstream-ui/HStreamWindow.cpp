@@ -10,12 +10,14 @@
 #include "hstream/src/libs/common/PinnedFile.h"
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/RuntimeControlConfig.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/program/RotationControls.h"
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/StitchingCalibrationControls.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
@@ -1138,7 +1140,10 @@ QString runtime_launch_key() {
   return QString("launch-%1-%2").arg(runtime_host_key()).arg(QCoreApplication::applicationPid());
 }
 
-QString writable_runtime_cache_root(const QString& working_dir, const QProcessEnvironment& env) {
+QString writable_runtime_cache_root(
+    const QString& working_dir,
+    const QProcessEnvironment& env,
+    bool allow_temporary = true) {
   QStringList candidates;
   auto add_environment_candidate = [&candidates, &env](const char* name, const QString& suffix = {}) {
     const QString value = env.value(name);
@@ -1165,6 +1170,8 @@ QString writable_runtime_cache_root(const QString& working_dir, const QProcessEn
     if (probe.isValid())
       return QDir(candidate).absolutePath();
   }
+  if (!allow_temporary)
+    return {};
 
   QTemporaryDir fallback(QDir(QDir::tempPath()).filePath("hstream-runtime-XXXXXX"));
   if (!fallback.isValid() ||
@@ -1309,7 +1316,20 @@ QString configure_pipeline_runtime_environment(
         "HM_RENDER_SINK",
         hm::ui_internal::supports_x11_embedding(QGuiApplication::platformName()) ? "ximagesink" : "nv3dsink");
   }
-  QDir registry_dir(QDir(cache_root).filePath("gstreamer-1.0"));
+  // A managed run stages inside its own run directory. A registry there would
+  // start empty, and the first process of every such run would scan every
+  // plugin. Keep the staging private and name the registry this build's other
+  // launches keep: GStreamer checks each entry against the plugin file it
+  // describes, so an entry for a file that moved or changed is scanned again.
+  QString registry_root = cache_root;
+  if (!env.value("HSTREAM_JOB_MANIFEST").isEmpty()) {
+    QProcessEnvironment unmanaged = QProcessEnvironment::systemEnvironment();
+    unmanaged.remove("HSTREAM_JOB_MANIFEST");
+    const QString shared = writable_runtime_cache_root(working_dir, unmanaged, /*allow_temporary=*/false);
+    if (!shared.isEmpty())
+      registry_root = shared;
+  }
+  QDir registry_dir(QDir(registry_root).filePath("gstreamer-1.0"));
   if (registry_dir.mkpath(".")) {
     const QString arch = runtime_architecture_name();
     const QString selected_bazel_bin =
@@ -1319,6 +1339,10 @@ QString configure_pipeline_runtime_environment(
         "GST_REGISTRY",
         registry_dir.filePath(QString("registry.hstream.native-onnx-v1.%1.%2.%3.bin")
                                   .arg(arch, runtime_host_key(), output_configuration)));
+    // hstream-cli derives its registry from its runtime cache; this tells it
+    // where the registry is when that cache is the run's own.
+    if (registry_root != cache_root)
+      env.insert("HSTREAM_GST_REGISTRY_DIR", registry_dir.absolutePath());
   }
 #endif
   // AMD runtime startup already selected the host-specific registry or kept
@@ -9820,6 +9844,7 @@ void HStreamWindow::selectRinkLeveling() {
       loaded_projection_framing_.rotation_degrees,
       this,
       stitchCameraSelection());
+  dialog.setTimingSink([this](const QString& record) { appendLog(record); });
   if (dialog.exec() != QDialog::Accepted)
     return;
   loaded_projection_framing_.rotation_degrees = dialog.rotationDegrees();
@@ -9911,6 +9936,7 @@ void HStreamWindow::selectProjectionCrop() {
       stitchCameraSelection(),
       preview_error,
       this);
+  dialog.setTimingSink([this](const QString& record) { appendLog(record); });
   if (dialog.exec() != QDialog::Accepted)
     return;
   const auto chosen = dialog.framing();
@@ -9986,8 +10012,12 @@ bool HStreamWindow::ensureProjectionCropReviewed(bool* cancelled) {
       if (!project.ok())
         return true;
       geometry = hm::stitching::projection_crop_geometry(*project, stitchProjectionFraming());
+      // Every Play of a calibrated game comes through here. The stills are
+      // hashed only for a crop that still has to be reviewed.
+      if (geometry.empty() || hm::stitching::projection_crop_reviewed(config, geometry))
+        return true;
       revision = RinkLevelingDialog::sourceRevision(directory);
-      if (geometry.empty() || revision.isEmpty() || hm::stitching::projection_crop_reviewed(config, geometry))
+      if (revision.isEmpty())
         return true;
     } catch (const std::exception&) {
       return true; // Normal startup reports invalid or missing calibration/config.
@@ -10006,6 +10036,7 @@ bool HStreamWindow::ensureProjectionCropReviewed(bool* cancelled) {
       this,
       false,
       /*apply_on_accept=*/true);
+  dialog.setTimingSink([this](const QString& record) { appendLog(record); });
   if (dialog.exec() != QDialog::Accepted || game_id_edit_->text().trimmed() != game_id) {
     if (cancelled)
       *cancelled = true;
@@ -10255,85 +10286,73 @@ bool HStreamWindow::evaluateStitchingCanvasConstraint(
   return true;
 }
 
-bool HStreamWindow::runStitchingClean(
-    const QString& runner,
-    const QString& working_dir,
-    const QProcessEnvironment& env,
-    bool from_control_points,
-    const QString& expected_invalidation_id) {
+bool HStreamWindow::runStitchingClean(bool from_control_points, const QString& expected_invalidation_id) {
   const QString game_id = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();
-  QStringList clean_args;
-  clean_args << "-g" << game_id << "--enable-sources=URI-MULTIPLE";
-  clean_args << "-c" << pipelineConfigPath("ds_hockey_configure_stitching.yaml");
-  clean_args << (from_control_points ? "--clean-from-control-points" : "--clean");
-  if (!expected_invalidation_id.isEmpty())
-    clean_args << QString("--clean-expected-invalidation-id=%1").arg(expected_invalidation_id);
-
-  appendLog(QString("stitching calibration clean command %1 %2").arg(runner, clean_args.join(' ')));
-  QProcess clean;
-  clean.setProcessChannelMode(QProcess::MergedChannels);
-  QProcessEnvironment clean_env = env;
-  clean_env.insert("HM_GAME_DIR", QDir(gameRoot()).absolutePath());
-  // This helper only invalidates calibration artifacts. Its successful exit
-  // must not complete or fail the archive run that has yet to start.
-  clean_env.remove("HSTREAM_JOB_MANIFEST");
-  clean_env.remove("HSTREAM_ARCHIVE_RUN_ID");
+  const fs::path game = fs::path(gameDirectory(game_id).toStdString());
+  // Clean Stitching has no owner: it is the operator's own request. Play
+  // invalidates for the owner its plan has just published.
+  const bool manual = expected_invalidation_id.isEmpty();
+  const QString mode = manual ? "manual" : from_control_points ? "control-points" : "all";
+  appendLog(
+      manual ? QString("stitching calibration invalidation manual")
+             : QString("stitching calibration invalidation %1 owner=%2").arg(mode, expected_invalidation_id));
   const bool own_admission = operation_token_.empty();
   if (own_admission && !beginGameOperation("mutation"))
     return false;
-  struct CleanAdmission {
-    std::function<void()> finish;
-    ~CleanAdmission() {
-      finish();
-    }
-  } clean_admission{[this, own_admission] {
+  const auto release_admission = qScopeGuard([this, own_admission] {
     if (own_admission)
       releaseGameOperationIfStopped();
-  }};
-  clean_env.insert("HSTREAM_GAME_OPERATION_GAME", QString::fromStdString(operation_game_.string()));
-  clean_env.insert("HSTREAM_GAME_OPERATION_TOKEN", QString::fromStdString(operation_token_));
-  clean.setProcessEnvironment(clean_env);
-  clean.setWorkingDirectory(working_dir);
-  clean.setProgram(runner);
-  clean.setArguments(clean_args);
-  const auto supervised = hm::ui::PrepareSupervisedProcess(
-      clean,
-      operation_game_,
-      operation_token_,
-      baseline_config_["workflow"]["shutdown_timeout_seconds"].as<int64_t>() * 1000,
-      baseline_config_["workflow"]["poll_interval_ms"].as<int64_t>(),
-      true);
-  if (!supervised.ok()) {
-    appendLog(QString::fromStdString(supervised.ToString()));
-    return false;
-  }
-  clean.start();
-  if (!clean.waitForStarted(5000)) {
-    appendLog(QString("failed to start stitching clean: %1").arg(clean.errorString()));
-    return false;
-  }
-  QByteArray output;
-  while (clean.state() != QProcess::NotRunning) {
-    if (!clean.waitForReadyRead(250) && clean.error() != QProcess::Timedout) {
-      break;
-    }
-    output += clean.readAll();
-  }
-  clean.waitForFinished(0);
-  output += clean.readAll();
-  const QString output_text = QString::fromLocal8Bit(output).trimmed();
-  if (!output_text.isEmpty()) {
-    for (const QString& line : output_text.split('\n')) {
-      appendLog(line.trimmed());
+  });
+  if (!own_admission) {
+    // An admission this window already held can have been asked to stop since:
+    // another desktop's ownership dialog writes the request into the owner
+    // record, and this window reads it only when it polls. The helper's permit
+    // read the record and refused a cleanup then. The library's transactions
+    // do not, so this does, and gives its lock back before they take theirs.
+    const auto allowed = hm::game_operation::Completion(operation_game_);
+    if (!allowed.ok()) {
+      appendLog(QString::fromStdString(allowed.status().ToString()));
+      return false;
     }
   }
-  const auto stopped = hm::ui::SupervisedProcessStopped(clean);
-  if (!stopped.ok() || !*stopped) {
-    appendLog("Stitching cleanup has no verified shutdown receipt; retaining game ownership.");
-    return false;
+  // The library takes the artifact and config locks itself, checks the pending
+  // owner under them and refuses a cleanup that was already applied. Every
+  // config transaction passes this window's admission.
+  const auto started = std::chrono::steady_clock::now();
+  absl::Status status;
+  size_t removed = 0;
+  // The library reports the failures it expects as a status. One it does not
+  // expect, such as an I/O error under std::filesystem, it throws. That ended
+  // the helper process; here it must end this cleanup and nothing else.
+  try {
+    if (manual) {
+      // An explicit Clean supersedes a pending view edit, as `hstream-cli --clean`
+      // and the browser's Clean do: the cleanup refuses to delete that edit's source.
+      const auto saved = hm::stitching::load_game_config_file(hm::game_storage::StatePath(game, "config.yaml"));
+      if (!saved.ok())
+        status = saved.status();
+      else if (saved->has_value() && hm::stitching::HasStitchingReframeIntent(**saved))
+        status = hm::stitching::CancelStitchingReframeIntent(game, (**saved)["hstream_ui"]["stitching_calibration"])
+                     .status();
+    }
+    if (status.ok()) {
+      const std::string owner = expected_invalidation_id.toStdString();
+      status = from_control_points
+          ? hm::stitching::clean_stitching_artifacts_from_control_points(game.string(), owner, &removed)
+          : hm::stitching::clean_stitching_artifacts(game.string(), owner, &removed);
+    }
+  } catch (const std::exception& error) {
+    status = absl::InternalError(error.what());
   }
-  if (clean.exitStatus() != QProcess::NormalExit || clean.exitCode() != 0) {
-    appendLog(QString("stitching clean failed exit=%1").arg(clean.exitCode()));
+  appendLog(
+      QString::fromStdString(
+          hm::StepTimingRecord(
+              "calibration",
+              "invalidate",
+              std::chrono::steady_clock::now() - started,
+              mode.toStdString() + " " + std::to_string(removed) + (removed == 1 ? " file" : " files"))));
+  if (!status.ok()) {
+    appendLog(QString("stitching calibration could not be invalidated: %1").arg(status.ToString().c_str()));
     return false;
   }
   return true;
@@ -10609,11 +10628,7 @@ bool HStreamWindow::resolveInitialProgramSources() {
   }
 }
 
-bool HStreamWindow::prepareStitchingCalibrationRun(
-    const QString& runner,
-    const QString& working_dir,
-    const QProcessEnvironment& env,
-    bool* calibration_required) {
+bool HStreamWindow::prepareStitchingCalibrationRun(bool* calibration_required) {
   if (!calibration_required) {
     appendLog("stitching calibration setup did not provide a result destination");
     return false;
@@ -11055,14 +11070,8 @@ bool HStreamWindow::prepareStitchingCalibrationRun(
   if (clean_all) {
     appendLog(QString("rebuilding the full stitching calibration because dependency %1 is stale")
                   .arg(active_calibration_start_stage_));
-    if (!runStitchingClean(
-            runner,
-            working_dir,
-            env,
-            /*from_control_points=*/false,
-            active_calibration_invalidation_id_)) {
+    if (!runStitchingClean(/*from_control_points=*/false, active_calibration_invalidation_id_))
       return false;
-    }
   } else if (clean_from_control_points) {
     const QString previous = saved_found ? QString::number(saved_control_points) : QString("unset");
     if (replay_selected_frames) {
@@ -11074,14 +11083,8 @@ bool HStreamWindow::prepareStitchingCalibrationRun(
                     .arg(previous)
                     .arg(control_points));
     }
-    if (!runStitchingClean(
-            runner,
-            working_dir,
-            env,
-            /*from_control_points=*/true,
-            active_calibration_invalidation_id_)) {
+    if (!runStitchingClean(/*from_control_points=*/true, active_calibration_invalidation_id_))
       return false;
-    }
   } else {
     appendLog(QString("stitching calibration resuming from stale dependency %1 without cleaning cached inputs")
                   .arg(active_calibration_start_stage_));
@@ -12742,7 +12745,7 @@ void HStreamWindow::startPipeline() {
   active_stitch_max_output_width_ = stitchingMaxOutputWidth();
   active_run_autooptimizer_ = runAutooptimizer();
   bool calibration_required = false;
-  if (!prepareStitchingCalibrationRun(nativeRunnerPath(), working_dir, env, &calibration_required)) {
+  if (!prepareStitchingCalibrationRun(&calibration_required)) {
     abandon_archive_start("stitching setup failed");
     showStitchingCalibrationDialog();
     failStitchingCalibration(
@@ -18343,6 +18346,7 @@ void HStreamWindow::handleRinkLevelingOutput(const QString& line) {
       *parsed_projection,
       active_projection_parameters_,
       active_projection_framing_);
+  dialog->setTimingSink([this](const QString& record) { appendLog(record); });
   rink_leveling_dialog_ = dialog;
   connect(dialog, &QObject::destroyed, this, [this, dialog]() {
     if (rink_leveling_dialog_ == dialog)
@@ -18490,6 +18494,7 @@ void HStreamWindow::handleProjectionCropOutput(const QString& line) {
       {},
       dialog_parent,
       /*in_progress_calibration=*/true);
+  dialog->setTimingSink([this](const QString& record) { appendLog(record); });
   projection_crop_dialog_ = dialog;
   connect(dialog, &QObject::destroyed, this, [this, dialog]() {
     if (projection_crop_dialog_ == dialog)
@@ -21149,23 +21154,8 @@ void HStreamWindow::cleanStitchingCalibration() {
   }
   const fs::path game_dir = fs::path(gameDirectory(game_id).toStdString());
   appendLog(QString("cleaning stitching calibration artifacts in %1").arg(QString::fromStdString(game_dir.string())));
-  const QString runner = nativeRunnerPath();
-  if (QFileInfo(runner).isAbsolute() && !QFileInfo::exists(runner)) {
-    appendLog(QString("stitching calibration clean failed: missing runner %1").arg(runner));
+  if (!runStitchingClean(/*from_control_points=*/false, QString()))
     return;
-  }
-  QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-  const QString working_dir = pipelineWorkingDirectory();
-  if (!baseline_config_root_.isEmpty())
-    env.insert("HM_CONFIG_ROOT", baseline_config_root_);
-  const QString runtime_error = configure_pipeline_runtime_environment(env, working_dir, development_bazel_bin_);
-  if (!runtime_error.isEmpty()) {
-    appendLog(runtime_error);
-    return;
-  }
-  if (!runStitchingClean(nativeRunnerPath(), working_dir, env, /*from_control_points=*/false, QString())) {
-    return;
-  }
 
   // Refresh the removed calibration state without replacing the operator's
   // sampling choices with older saved values. Play persists these selections

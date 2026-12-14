@@ -352,8 +352,17 @@ its SHA-256. TensorRT includes the full parser file in its engine identity,
 including build metadata that can differ across checkouts. The comparison retains every byte
 of the resulting YAML, generated configs and ordered `HSTREAM_*` records,
 plus the exit status and an inventory of the private game and output trees.
+One part of a record is left out: the `ms=` value of an `HSTREAM_TIMING`
+record (`common/StepTiming`). It is wall time and differs between two launches
+of one binary. The record's scope, step and detail stay, in their order: a
+launch times the same steps in the same order for the same input, and no
+detail holds a time. So a candidate that times a step its base does not, or
+the other way round, differs in `protocol`.
 It runs the base twice before running the candidate. Omit both candidate
-arguments for a base-only repeatability check. Full logs are kept for diagnosis.
+arguments for a base-only repeatability check. Full logs, with the times, are
+kept for diagnosis. `//scripts:configurator_guard_test` holds what the
+comparison keeps of a launch's output and what counts as a difference, on
+made-up output.
 
 ## Recorded stereo through the shared Program graph
 

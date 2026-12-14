@@ -1,3 +1,4 @@
+#include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "OutputRinkMap.h"
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
@@ -7,6 +8,7 @@
 #include "hstream/src/libs/common/PacedPlaybackConfig.h"
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/program/ToneControlCommand.h"
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
@@ -19,6 +21,7 @@
 #include "src/libs/common/Status.h"
 /* clang-format on */
 
+#include "InputPoll.h"
 #include "PipelineApp.h"
 #include "PipelineAssetOptions.h"
 #include "PipelineRuntimeEnvironment.h"
@@ -57,7 +60,6 @@
 #include <opencv2/imgproc.hpp>
 #include <signal.h>
 #include <string.h>
-#include <sys/select.h>
 #include <sys/stat.h>
 #if defined(__linux__)
 #include <sys/prctl.h>
@@ -494,8 +496,71 @@ absl::StatusOr<std::optional<double>> active_stitch_output_rotation(const YAML::
   }
 }
 
+// What each startup stage took: one HSTREAM_TIMING scope=startup record per
+// stage, printed when the next one begins, whether or not the desktop launched
+// the process. A stage that announces progress under its own name keeps its
+// clock. The last stage, frames, ends at the first batch that leaves the sources
+// and is reported as first-batch; a pass that never gets one reports nothing
+// for it.
+class StartupStages {
+ public:
+  // main() opens the first stage with the time the process took to reach it.
+  // That time is the process record. It is printed with the stage's own
+  // record, just ahead of it, when the next stage begins. The options have
+  // parsed by then, so a launch that ends in them (--help, --version, a
+  // refused option) prints its own text and neither record.
+  void BeginAfterProcess(const char* stage, std::chrono::steady_clock::duration process) {
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      process_ = process;
+    }
+    Begin(stage);
+  }
+  void Begin(const char* stage) {
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(mu_);
+    if (stage_ == stage)
+      return;
+    if (!stage_.empty() && stage_ != kFrames) {
+      if (process_)
+        hm::ReportStepTiming("startup", "process", *process_);
+      process_.reset();
+      hm::ReportStepTiming("startup", stage_, now - began_);
+    }
+    stage_ = stage;
+    began_ = now;
+  }
+  void FirstBatch() {
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(mu_);
+    if (stage_ != kFrames)
+      return;
+    hm::ReportStepTiming("startup", "first-batch", now - began_);
+    stage_.clear();
+  }
+  static constexpr const char* kFrames = "frames";
+
+ private:
+  std::mutex mu_;
+  std::string stage_;
+  std::chrono::steady_clock::time_point began_;
+  std::optional<std::chrono::steady_clock::duration> process_;
+};
+
+StartupStages& startup_stages() {
+  static StartupStages stages;
+  return stages;
+}
+
+// Streaming thread. Removes itself: only the first batch after PLAYING counts.
+GstPadProbeReturn report_first_batch(GstPad*, GstPadProbeInfo*, gpointer) {
+  startup_stages().FirstBatch();
+  return GST_PAD_PROBE_REMOVE;
+}
+
 void emit_ui_startup(const char* stage, const char* message) {
   hm::diagnostics::Breadcrumb("startup", stage ? stage : "unknown");
+  startup_stages().Begin(stage ? stage : "unknown");
   if (!g_getenv("HSTREAM_UI_PARENT_PID")) {
     return;
   }
@@ -1004,7 +1069,7 @@ absl::Status configure_pipeline_runtime_environment(const char* argv0) {
     setenv("HM_PACKAGED_NATIVE_MODEL_DIR", packaged_native_models.c_str(), 1);
   }
   std::error_code ec;
-  fs::path registry_dir = *cache_root / "gstreamer-1.0";
+  fs::path registry_dir = hm::pipeline_internal::select_registry_directory(*cache_root);
   fs::create_directories(registry_dir, ec);
   if (ec) {
     if (const char* home = std::getenv("HOME"); home && *home) {
@@ -1269,6 +1334,10 @@ PipelineApplication::PipelineApplication()
 //------------------------------------------------------------------------------
 // PipelineApplication destructor.
 PipelineApplication::~PipelineApplication() {
+  // exit() still runs after this object is gone, and a Stop can arrive then.
+  // From here SIGINT finds no application, and a handler that is already in
+  // handle_intr on another thread has left it before any member goes.
+  interrupt_route_.Close();
   if (web_rotation_) {
     const auto status = web_rotation_->Shutdown();
     if (!status.ok())
@@ -3442,6 +3511,20 @@ absl::Status PipelineApplication::playPipelines(
       g_print("\npipeline post-configuration failed.\n");
       return absl::InternalError("pipeline post-configuration failed");
     }
+    // The stage begins before the state change: a batch that beats the
+    // announcement below still ends it.
+    startup_stages().Begin(StartupStages::kFrames);
+    if (GstElement* mux = app_contexts[i]->pipeline.multi_src_bin.streammux) {
+      if (GstPad* batches = gst_element_get_static_pad(mux, "src")) {
+        gst_pad_add_probe(
+            batches,
+            static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_BUFFER_LIST),
+            report_first_batch,
+            nullptr,
+            nullptr);
+        gst_object_unref(batches);
+      }
+    }
     if (gst_element_set_state(app_contexts[i]->pipeline.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
       g_print("\ncan't set pipeline to playing state.\n");
       return absl::InternalError("can't set pipeline to playing state");
@@ -3511,6 +3594,9 @@ absl::Status PipelineApplication::playPipelines(
   hm::diagnostics::Breadcrumb("pipeline", "enter main loop");
   g_main_loop_run(main_loop_);
   hm::diagnostics::Breadcrumb("pipeline", "leave main loop");
+  // Reported if another pass follows, when its configuration begins: the
+  // graceful stop below, the destruction of this graph and the reload.
+  startup_stages().Begin("teardown");
   if (clip_end_time_ns_ > start_time_ns_) {
     const bool natural_source_eos = std::all_of(
         app_contexts.begin(), app_contexts.end(), [](const auto& context) { return context && context->eos_received; });
@@ -4614,9 +4700,8 @@ void PipelineApplication::all_bbox_generated(AppCtx* app_ctx, GstBuffer* buf, Nv
   }
 }
 
-void PipelineApplication::_intr_handler(int signum) {
-  if (instance_)
-    instance_->handle_intr(signum);
+void PipelineApplication::_intr_handler(void* application, int signum) {
+  static_cast<PipelineApplication*>(application)->handle_intr(signum);
 }
 
 void PipelineApplication::handle_intr(int signum) {
@@ -4632,10 +4717,7 @@ void PipelineApplication::handle_intr(int signum) {
 }
 
 void PipelineApplication::_intr_setup() {
-  struct sigaction action;
-  memset(&action, 0, sizeof(action));
-  action.sa_handler = _intr_handler;
-  sigaction(SIGINT, &action, nullptr);
+  interrupt_route_.Open();
 }
 
 void PipelineApplication::perf_cb_static(gpointer context, NvDsAppPerfStruct* str) {
@@ -5203,17 +5285,6 @@ gboolean PipelineApplication::check_for_interrupt() {
   return TRUE;
 }
 
-gboolean PipelineApplication::kbhit() {
-  struct timeval tv;
-  fd_set rdfs;
-  tv.tv_sec = 0;
-  tv.tv_usec = 0;
-  FD_ZERO(&rdfs);
-  FD_SET(STDIN_FILENO, &rdfs);
-  select(STDIN_FILENO + 1, &rdfs, nullptr, nullptr, &tv);
-  return FD_ISSET(STDIN_FILENO, &rdfs);
-}
-
 void PipelineApplication::changemode(int dir) {
   static struct termios oldt, newt;
   if (dir == 1) {
@@ -5265,16 +5336,9 @@ void PipelineApplication::print_runtime_commands() const {
 }
 
 bool PipelineApplication::read_stdin_char(char* out) const {
-  if (!out || !kbhit()) {
-    return false;
-  }
-  char c = 0;
-  const ssize_t bytes = ::read(STDIN_FILENO, &c, 1);
-  if (bytes != 1) {
-    return false;
-  }
-  *out = c;
-  return true;
+  // This runs on the main loop's timer. A Stop that is handled during the poll
+  // must find the loop still turning: check_for_interrupt acts on it from there.
+  return hm::TakeReadyByte(STDIN_FILENO, out);
 }
 
 bool PipelineApplication::read_runtime_command_line(std::string* line) {
@@ -8709,11 +8773,17 @@ gboolean PipelineApplication::handle_element_message(AppCtx* app_ctx, GstMessage
       : std::string();
   absl::Status generation_status = absl::InvalidArgumentError("Missing stitched output generation or config path");
   if (output_generation && *output_generation && !stitcher_config_path.empty()) {
+    // The mask is checked against the generation the first call just resolved
+    // from the artifacts, not against a second reading of them. A mask saved
+    // under a legacy generation label still gets that reading, which migrates it.
+    std::string hugin_generation;
+    hm::ScopedStepTimer completion_timer("calibration", "completion");
     generation_status = hm::stitching::validate_stitched_output_generation(
-        stitcher_config_path, output_generation, active_invalidation_id);
+        stitcher_config_path, output_generation, active_invalidation_id, &hugin_generation);
     if (generation_status.ok() && rink_mask_preparation_ != RinkMaskPreparation::kAlignment &&
         (!stitching_calibration_only_ || stitching_calibration_with_ice_mask_) &&
-        !hm::stitching::is_field_mask_configured(stitcher_config_path, output_generation, active_invalidation_id)) {
+        !hm::stitching::is_field_mask_configured_for_validated_generation(
+            stitcher_config_path, output_generation, hugin_generation, active_invalidation_id)) {
       generation_status = absl::FailedPreconditionError("Rink mask does not match the current stitched output");
     }
   }
@@ -8727,6 +8797,7 @@ gboolean PipelineApplication::handle_element_message(AppCtx* app_ctx, GstMessage
     return TRUE;
   }
   cancel_stitch_frame_completion_timeout();
+  stitch_frame_restart_began_ = stitch_frame_restart_step_began_ = std::chrono::steady_clock::now();
   if (rink_mask_preparation_ != RinkMaskPreparation::kNone) {
     rink_mask_preparation_complete_ = true;
     if (main_loop_)
@@ -8799,6 +8870,8 @@ gboolean PipelineApplication::handle_element_message(AppCtx* app_ctx, GstMessage
       }
     }
     stitch_frame_calibration_active_.store(false, std::memory_order_release);
+    hm::ReportStepTiming(
+        "calibration", "restart", std::chrono::steady_clock::now() - stitch_frame_restart_began_, "kept");
     g_print("HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted\n");
     std::fflush(stdout);
     if (std::all_of(active_stage->second.begin(), active_stage->second.end(), [](const auto& context) {
@@ -9008,6 +9081,8 @@ gboolean PipelineApplication::rewind_after_stitching_calibration(long stage, uin
       stitch_frame_rewound_contexts_.insert(context);
     }
     reset_playback_timing_state(stage);
+    hm::ReportStepTiming(
+        "calibration", "restart-pause", std::chrono::steady_clock::now() - stitch_frame_restart_step_began_);
 
     for (AppCtx* context : rewind_contexts) {
       if (context->return_value != 0 || !recreate_pipeline_thread_func(context)) {
@@ -9033,6 +9108,7 @@ gboolean PipelineApplication::rewind_after_stitching_calibration(long stage, uin
       }
     }
     stitch_frame_restart_awaiting_playing_ = true;
+    stitch_frame_restart_step_began_ = std::chrono::steady_clock::now();
     stitch_frame_rewind_deadline_ =
         std::chrono::steady_clock::now() + std::chrono::milliseconds(stitch_frame_restart_timeout_ms());
     return G_SOURCE_CONTINUE;
@@ -9106,6 +9182,11 @@ gboolean PipelineApplication::rewind_after_stitching_calibration(long stage, uin
   stitch_frame_restart_awaiting_playing_ = false;
   stitch_frame_rewind_deadline_ = {};
   stitch_frame_calibration_active_.store(false, std::memory_order_release);
+  {
+    const auto now = std::chrono::steady_clock::now();
+    hm::ReportStepTiming("calibration", "restart-preroll", now - stitch_frame_restart_step_began_);
+    hm::ReportStepTiming("calibration", "restart", now - stitch_frame_restart_began_, "rebuild");
+  }
   g_print("hmstitcher: playback restarted after stitch-frame calibration\n");
   g_print("HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted\n");
   std::fflush(stdout);
@@ -9741,6 +9822,9 @@ gboolean PipelineApplication::recreate_pipeline_impl(
           }),
       process_clock_paused_.end());
   g_print("Destroy pipeline\n");
+  std::optional<hm::ScopedStepTimer> restart_timer;
+  if (calibration_restart)
+    restart_timer.emplace("calibration", "restart-destroy");
   if (web_preview_) {
     retained_web_preview_selection_ = web_preview_->selection();
     web_preview_->Stop();
@@ -9831,6 +9915,10 @@ gboolean PipelineApplication::recreate_pipeline_impl(
     runtime_playback_offset_ns_.store(runtime_seek_target_ns, std::memory_order_release);
   }
   g_print("Recreate pipeline\n");
+  if (calibration_restart) {
+    restart_timer.reset();
+    restart_timer.emplace("calibration", "restart-create");
+  }
   if (!web_preview_run_id_.empty()) {
     const auto preview_status = prepare_web_preview(*static_cast<HmApp*>(app_ctx_ptr));
     if (!preview_status.ok()) {
@@ -10511,6 +10599,10 @@ gboolean PipelineApplication::complete_runtime_seek_recreation(RuntimeSeekRecrea
 //------------------------------------------------------------------------------
 #ifndef HSTREAM_PIPELINE_APPLICATION_LIBRARY
 int main(int argc, char* argv[]) {
+  if (argc == 2 && std::string(argv[1]) == "--benchmark-backend") {
+    std::cout << "nvidia\n";
+    return 0;
+  }
   if (argc == 2 && std::string(argv[1]) == "--program-batch-capabilities") {
     std::cout << "program-headless-v1" << std::endl;
     return 0;
@@ -10589,6 +10681,11 @@ int main(int argc, char* argv[]) {
     hm::diagnostics::Finish(code);
     return code;
   };
+  if (argc >= 2 && std::string(argv[1]) == "--benchmark-decode") {
+    const int code = hm::benchmark::Decode(argc, argv);
+    hm::diagnostics::Finish(code);
+    return code;
+  }
   // Must precede GStreamer sinks or any other Xlib user in this process.
   if (argc == 2 && std::string(argv[1]) == "--tensorrt-runtime-info") {
     // Resolve through DeepStream's dependency handle, not the system's
@@ -10629,6 +10726,10 @@ int main(int argc, char* argv[]) {
     return finish(status.ok() ? 0 : status.raw_code());
   }
   hm::diagnostics::Breadcrumb("pipeline", "initializing runtime");
+  // exec, dynamic linking and the re-exec above, measured here and printed
+  // with the record of the stage this opens. The short modes that return
+  // before this print what their callers parse, and report nothing.
+  startup_stages().BeginAfterProcess("runtime-init", hm::TimeSinceProcessStart());
   hm::gpu_preview::initialize_process();
   PipelineApplication app;
   absl::Status status = app.run(argc, argv);

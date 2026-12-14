@@ -13,6 +13,7 @@
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
+#include "hstream/src/libs/stitching/SourceIdentity.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
@@ -42,6 +43,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -70,7 +72,9 @@
 #include "hstream/src/libs/common/KeyframeInterval.h"
 #include "hstream/src/libs/common/PlayTrackerConfigRoles.h"
 #include "hstream/src/libs/common/Process.h"
+#include "hstream/src/libs/common/RunAhead.h"
 #include "hstream/src/libs/common/Status.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/TensorRtGpuIdentity.h"
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/common/VideoBitrate.h"
@@ -81,6 +85,7 @@
 #include "hstream/src/libs/program/ArchiveInterpolation.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/program/VideoConverter.h"
+#include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -668,46 +673,6 @@ bool is_cam_video_key(const std::string& key) {
   return std::regex_match(key, cam_pattern);
 }
 
-std::vector<std::string> sequence_path_values(const YAML::Node& root, const std::initializer_list<std::string>& path) {
-  YAML::Node current = root;
-  for (const std::string& key : path) {
-    if (!current.IsMap()) {
-      return {};
-    }
-    std::optional<YAML::Node> next = map_child(current, key);
-    if (!next.has_value() || !next->IsDefined()) {
-      return {};
-    }
-    current.reset(*next);
-  }
-  if (!current.IsSequence()) {
-    return {};
-  }
-  return current.as<std::vector<std::string>>();
-}
-
-std::string explicit_file_chapter_key(const std::string& file) {
-  const std::string filename = fs::path(file).filename().string();
-  std::smatch match;
-  static const std::regex gopro_pattern(R"(^G[A-Z]([0-9]{2})([0-9]{4})\.(MP4|mp4)$)");
-  static const std::regex insta360_pattern(R"(^VID_([0-9]{8})_([0-9]{6})_([0-9]{3})\.(MP4|mp4)$)");
-  static const std::regex left_right_pattern(R"((left|right)(?:-([0-9]+))?\.(mp4|mkv|m4v)$)", std::regex::icase);
-  if (std::regex_search(filename, match, gopro_pattern)) {
-    return "gopro:" + match[2].str() + ":" + match[1].str();
-  }
-  if (std::regex_search(filename, match, insta360_pattern)) {
-    return "insta360:" + match[1].str() + ":" + match[2].str() + ":" + match[3].str();
-  }
-  if (std::regex_search(filename, match, left_right_pattern)) {
-    std::string part = match[2].matched ? match[2].str() : "1";
-    const size_t first_nonzero = part.find_first_not_of('0');
-    part = first_nonzero == std::string::npos ? "0" : part.substr(first_nonzero);
-    const std::string digits = std::to_string(part.size());
-    return "lr:" + std::string(10 - std::min<size_t>(digits.size(), 10), '0') + digits + ":" + part;
-  }
-  return {};
-}
-
 void remove_rotation_dependent_rink_cache_keys(YAML::Node& config);
 void remove_control_point_dependent_stitching_cache_keys(YAML::Node& config);
 
@@ -1289,84 +1254,116 @@ configurator_internal::AutomaticHighBitDepthDecision configurator_internal::deci
   return decision;
 }
 
-bool configurator_internal::refresh_generated_camera_roles(
+namespace {
+
+// The record of what the given Left and Right playlists would be inferred and
+// synchronized from, with the starts, flips and method the configuration has,
+// and of the frame offsets given, Left then Right.
+absl::StatusOr<stitching::SourceIdentity> current_source_identity(
     const YAML::Node& config,
-    const ExplicitStitchingVideoSelection& selection,
-    const stitching::VideosDict& discovered) {
-  if (selection.ui_roles_are_authoritative || (!selection.left_is_explicit && !selection.right_is_explicit) ||
-      discovered.empty() || discovered.count("left") || discovered.count("right"))
-    return false;
-  if (std::any_of(discovered.begin(), discovered.end(), [](const auto& item) { return is_cam_video_key(item.first); }))
-    return true;
-  // Root GoPro and Insta360 recordings use numeric group IDs. Their generated
-  // roles also expire when a source edit changes the pixels used to infer them.
-  return discovered.size() == 2 && !discovered.count("stitched") &&
-      get_node_value<std::string>(config, "hstream_ui.stitching_calibration.stale_from", "") == "input";
+    const fs::path& game_dir,
+    const std::vector<std::string>& left,
+    const std::vector<std::string>& right,
+    const std::string& rink_model,
+    const std::array<double, 2>& frame_offsets) {
+  try {
+    stitching::CameraSourceStarts starts;
+    HM_ASSIGN_OR_RETURN(
+        starts,
+        stitching::ReadCameraSourceStarts(get_node(config, "stitching.input_start_times").value_or(YAML::Node())));
+    stitching::CameraFrameFlips flips;
+    HM_ASSIGN_OR_RETURN(
+        flips, stitching::ReadCameraFrameFlips(get_node(config, "stitching.input_cameras").value_or(YAML::Node())));
+    const auto method = get_node(config, "stitching.sync_method");
+    if (!method.has_value() || !method->IsScalar())
+      return absl::InvalidArgumentError("stitching.sync_method is not set");
+    return stitching::CurrentSourceIdentity(
+        game_dir, left, right, starts, flips, method->as<std::string>(), rink_model, frame_offsets);
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError("Cannot read the game's source identity inputs: " + std::string(error.what()));
+  }
 }
 
-configurator_internal::ExplicitStitchingVideoSelection configurator_internal::select_explicit_stitching_videos(
+// Saved frame offsets, Left then Right, as they read back; nothing unless both are numbers.
+std::optional<std::array<double, 2>> read_frame_offsets(const YAML::Node& offsets) {
+  try {
+    return std::array<double, 2>{offsets["left"].as<double>(), offsets["right"].as<double>()};
+  } catch (const YAML::Exception&) {
+    return std::nullopt;
+  }
+}
+
+// One playlist for each camera found in the game. A pre-stitched recording is
+// not a camera.
+std::vector<std::vector<std::string>> camera_playlists(const stitching::VideosDict& discovered) {
+  std::vector<std::vector<std::string>> cameras;
+  for (const auto& [camera, chapters] : discovered) {
+    if (camera == "stitched")
+      continue;
+    auto& playlist = cameras.emplace_back();
+    for (const auto& [number, file] : chapters)
+      playlist.push_back(file);
+  }
+  return cameras;
+}
+
+// The name a record gives the rink model. The model store names the model by
+// its content hash, so that name stands for the model. A model a developer
+// names in HM_RINK_ONNX_MODEL is called whatever its file is called, and a
+// start that cannot find the model cannot name it: neither has a name here,
+// which means no record, and roles that are inferred as before.
+std::string recorded_rink_model() {
+  const char* named_by_hand = std::getenv("HM_RINK_ONNX_MODEL");
+  if (named_by_hand && *named_by_hand)
+    return {};
+  const auto file = stitching::rink_model_path();
+  return file.ok() ? file->filename().string() : std::string();
+}
+
+} // namespace
+
+bool configurator_internal::saved_camera_roles_are_current(
     const YAML::Node& config,
-    bool force) {
-  ExplicitStitchingVideoSelection selection;
-  const std::vector<std::string> ui_left = sequence_path_values(config, {"hstream_ui", "video_roles", "left"});
-  const std::vector<std::string> ui_right = sequence_path_values(config, {"hstream_ui", "video_roles", "right"});
-  selection.ui_roles_are_authoritative = !ui_left.empty() || !ui_right.empty();
+    const ExplicitStitchingVideoSelection& selection,
+    const stitching::VideosDict& discovered,
+    const fs::path& game_dir,
+    const std::string& rink_model) {
+  // Only generated roles are inferred, and only an inference leaves a record.
+  if (selection.ui_roles_are_authoritative || selection.left.empty() || selection.right.empty() ||
+      discovered.count("left") || discovered.count("right") || rink_model.empty())
+    return false;
+  const auto saved =
+      stitching::ParseSourceIdentity(get_node(config, "game.stitching.source_identity").value_or(YAML::Node()));
+  if (!saved.has_value())
+    return false;
+  // A camera that gained or lost a chapter, or a third camera, is another set of sources.
+  if (!stitching::SameCameraPlaylists(game_dir, camera_playlists(discovered), selection.left, selection.right))
+    return false;
+  // The record vouches for the offsets it holds and for no others: offsets
+  // that another writer saved are not the recorded synchronization's. A game
+  // without both offsets, after a cleanup that removed them, has none to
+  // differ: its roles are kept and gather_stitching_videos synchronizes again.
+  const bool has_offsets = has_node(config, "game.stitching.frame_offsets.left", /*non_null=*/true) &&
+      has_node(config, "game.stitching.frame_offsets.right", /*non_null=*/true);
+  const auto offsets = has_offsets
+      ? read_frame_offsets(get_node(config, "game.stitching.frame_offsets").value_or(YAML::Node()))
+      : std::optional<std::array<double, 2>>(saved->frame_offsets);
+  if (!offsets)
+    return false;
+  const auto current = current_source_identity(config, game_dir, selection.left, selection.right, rink_model, *offsets);
+  return current.ok() && *current == *saved;
+}
 
-  auto normalize_playlist = [](const std::vector<std::string>& files, std::vector<std::string>& normalized) {
-    std::map<std::string, std::string> indexed;
-    std::set<std::string> schemes;
-    std::set<std::string> unique_paths;
-    for (const std::string& file : files) {
-      if (!unique_paths.insert(file).second) {
-        return false;
-      }
-      const std::string chapter = explicit_file_chapter_key(file);
-      if (!chapter.empty() && !indexed.emplace(chapter, file).second) {
-        return false;
-      }
-      if (!chapter.empty()) {
-        schemes.insert(chapter.substr(0, chapter.find(':')));
-      }
-    }
-    if (indexed.size() == files.size() && schemes.size() == 1) {
-      for (const auto& [_, file] : indexed) {
-        normalized.emplace_back(file);
-      }
-    } else {
-      normalized = files;
-    }
-    return true;
-  };
-  if ((!ui_left.empty() && !normalize_playlist(ui_left, selection.left)) ||
-      (!ui_right.empty() && !normalize_playlist(ui_right, selection.right))) {
-    selection.error = "Explicit UI Left/Right roles have incompatible or duplicate chapter names";
-    return selection;
-  }
-
-  if (!ui_left.empty() && !ui_right.empty()) {
-    // Chapter gaps are advisory: the UI confirms them and unattended launches log a warning.
-    selection.left_is_explicit = true;
-    selection.right_is_explicit = true;
-  } else if (!ui_left.empty()) {
-    selection.left_is_explicit = true;
-  } else if (!ui_right.empty()) {
-    selection.right_is_explicit = true;
-  } else if (!force) {
-    selection.left = sequence_path_values(config, {"game", "videos", "left"});
-    selection.right = sequence_path_values(config, {"game", "videos", "right"});
-    auto has_duplicate_path = [](const std::vector<std::string>& files) {
-      std::set<std::string> unique;
-      return std::any_of(
-          files.begin(), files.end(), [&](const std::string& file) { return !unique.insert(file).second; });
-    };
-    if (has_duplicate_path(selection.left) || has_duplicate_path(selection.right)) {
-      selection.error = "Persisted Left/Right camera playlists contain a duplicate path";
-      return selection;
-    }
-    selection.left_is_explicit = !selection.left.empty();
-    selection.right_is_explicit = !selection.right.empty();
-  }
-  return selection;
+bool configurator_internal::generated_camera_roles_expired(
+    const YAML::Node& config,
+    const ExplicitStitchingVideoSelection& selection,
+    const stitching::VideosDict& discovered,
+    const fs::path& game_dir,
+    const std::string& rink_model) {
+  // The record is read only for roles that would expire: its answer costs a
+  // stat() of every chapter.
+  return refresh_generated_camera_roles(config, selection, discovered) &&
+      !saved_camera_roles_are_current(config, selection, discovered, game_dir, rink_model);
 }
 
 absl::StatusOr<YAML::Node> configurator_internal::build_effective_playtracker_config(
@@ -1376,23 +1373,6 @@ absl::StatusOr<YAML::Node> configurator_internal::build_effective_playtracker_co
     const YAML::Node& base_playtracker_config) {
   return tracking::ResolveProgramCameraConfig(
       effective_config, canonical_value_ranks, native_base_rank, base_playtracker_config);
-}
-
-absl::Status configurator_internal::validate_mixed_explicit_auto_playlists(
-    bool left_is_explicit,
-    bool right_is_explicit,
-    size_t auto_left_chapters,
-    size_t auto_right_chapters) {
-  if (left_is_explicit == right_is_explicit) {
-    return absl::OkStatus();
-  }
-  const size_t auto_chapters = left_is_explicit ? auto_right_chapters : auto_left_chapters;
-  if (auto_chapters <= 1) {
-    return absl::OkStatus();
-  }
-  return absl::InvalidArgumentError(
-      "Mixed Explicit/Auto camera selection is ambiguous when the Auto side has multiple physical chapter files. "
-      "Select both Left and Right explicitly, or use Auto for both cameras.");
 }
 
 absl::StatusOr<double> configurator_internal::effective_stitch_output_rotation(const YAML::Node& config) {
@@ -5358,13 +5338,11 @@ absl::Status Configurator::setup_stitcher_and_masks(
           auto lock = stitching::HuginProject::RecoverAndLock(game_dir);
           if (!lock.ok())
             return lock.status();
-          auto generation = stitching::HuginProject::GenerationId(game_dir, **lock);
-          if (!generation.ok())
-            return generation.status();
+          // One pass over the artifacts gives the generation and its fingerprint.
           stitching::StitchArtifactContentIdentity identity;
-          HM_ASSIGN_OR_RETURN(
-              identity, stitching::stitch_artifact_content_identity_locked(hm::game_storage::StateDirectory(game_dir)));
-          auto retained = stitching::LoadRinkMaskInputForConfig(game_dir, config_, *generation, identity.fingerprint);
+          HM_ASSIGN_OR_RETURN(identity, stitching::stitch_artifact_identity_locked(game_dir));
+          auto retained =
+              stitching::LoadRinkMaskInputForConfig(game_dir, config_, identity.generation_id, identity.fingerprint);
           if (retained.ok())
             retained_rink_mask_input_format_ = retained->description.format;
           if (!retained.ok()) {
@@ -6777,11 +6755,10 @@ absl::Status Configurator::gather_stitching_videos(
     std::vector<std::string>& right_files,
     YAML::Node& offsets) {
   stitching::SynchronizationMethod sync_method;
+  std::string sync_method_name;
   try {
-    HM_ASSIGN_OR_RETURN(
-        sync_method,
-        stitching::parse_synchronization_method(
-            get_node_value<std::string>(config_, "stitching.sync_method", "audio")));
+    sync_method_name = get_node_value<std::string>(config_, "stitching.sync_method", "audio");
+    HM_ASSIGN_OR_RETURN(sync_method, stitching::parse_synchronization_method(sync_method_name));
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Invalid stitching.sync_method: " + std::string(error.what()));
   }
@@ -6793,6 +6770,7 @@ absl::Status Configurator::gather_stitching_videos(
   right_files = explicit_selection.right;
   bool explicit_left = explicit_selection.left_is_explicit;
   bool explicit_right = explicit_selection.right_is_explicit;
+  hm::ScopedStepTimer roles_timer("startup", "roles", explicit_left || explicit_right ? "explicit" : "reused");
 
   stitching::CameraSourceStarts source_starts;
   HM_ASSIGN_OR_RETURN(
@@ -6802,7 +6780,15 @@ absl::Status Configurator::gather_stitching_videos(
   HM_ASSIGN_OR_RETURN(videos, stitching::get_available_videos(game_dir, false, &config_));
   const bool has_cam_auto =
       std::any_of(videos.begin(), videos.end(), [](const auto& item) { return is_cam_video_key(item.first); });
-  if (configurator_internal::refresh_generated_camera_roles(config_, explicit_selection, videos)) {
+  // Roles the operator chose are explicit. Saved ones that a start keeps are reused.
+  if (!explicit_selection.ui_roles_are_authoritative && explicit_left && explicit_right)
+    roles_timer.set_detail("reused");
+  const std::string rink_model = recorded_rink_model();
+  bool roles_inferred = false;
+  // Generated roles expire when the frames they were inferred from may have
+  // changed. A record that still describes these sources says they did not.
+  if (configurator_internal::generated_camera_roles_expired(
+          config_, explicit_selection, videos, game_dir, rink_model)) {
     std::cerr << "Redetecting generated Left/Right assignments from the Auto camera recordings" << std::endl;
     left_files.clear();
     right_files.clear();
@@ -6812,10 +6798,14 @@ absl::Status Configurator::gather_stitching_videos(
     remove_yaml_key_path(config_, {"game", "videos", "right"});
     remove_yaml_key_path(config_, {"game", "stitching", "frame_offsets"});
     remove_yaml_key_path(config_, {"stitching", "frame_offsets"});
+    // The record vouched for the roles and offsets being dropped.
+    remove_yaml_key_path(config_, {"game", "stitching", "source_identity"});
     bool private_changed = remove_yaml_key_path(private_config_, {"game", "videos", "left"});
     private_changed = remove_yaml_key_path(private_config_, {"game", "videos", "right"}) || private_changed;
     private_changed = remove_yaml_key_path(private_config_, {"game", "stitching", "frame_offsets"}) || private_changed;
     private_changed = remove_yaml_key_path(private_config_, {"stitching", "frame_offsets"}) || private_changed;
+    private_changed =
+        remove_yaml_key_path(private_config_, {"game", "stitching", "source_identity"}) || private_changed;
     if (private_changed) {
       auto spp_status = save_private_config(private_config_, active_stitching_invalidation_id_);
       if (!spp_status.ok()) {
@@ -6874,18 +6864,84 @@ absl::Status Configurator::gather_stitching_videos(
     }
   }
 
+  // What each recording is before the inference reads a frame of it.
+  std::vector<stitching::SourceIdentityChapter> sources_read;
+  // The cameras' audio for synchronization, read while their roles are inferred.
+  stitching::SynchronizationAudioAhead audio_ahead;
+  // Every chapter's track format, read meanwhile too.
+  std::future<void> formats_ahead;
   if (left_files.empty() && right_files.empty() && !videos.count("left") && !videos.count("right")) {
+    roles_timer.set_detail("inferred");
+    // A record is the product of the inference that gave the saved roles.
+    // Roles that expired lost theirs above. A game without saved roles and a
+    // forced start come here with an earlier one and lose it now, so that
+    // none is left beside roles it was not written for when this start
+    // writes no record of its own.
+    remove_yaml_key_path(config_, {"game", "stitching", "source_identity"});
+    if (remove_yaml_key_path(private_config_, {"game", "stitching", "source_identity"})) {
+      auto spp_status = save_private_config(private_config_, active_stitching_invalidation_id_);
+      if (!spp_status.ok()) {
+        if (!active_stitching_invalidation_id_.empty())
+          return spp_status;
+        std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
+      }
+    }
+    const auto cameras = camera_playlists(videos);
+    sources_read = stitching::BindSourceChapters(game_dir, cameras);
+    // Only a pair of cameras can be given roles, and only a pair is read
+    // ahead of them: a folder of any other number of recordings fails at the
+    // inference, and nothing more of it is read than the inference reads.
+    const bool read_ahead = cameras.size() == 2;
+    // Two cameras whose roles are inferred are synchronized next, unless the
+    // game holds offsets for them. What audio synchronization reads of a
+    // camera does not depend on its side, so both are read meanwhile.
+    if (read_ahead && sync_method == stitching::SynchronizationMethod::kAudio &&
+        (force || !has_node(config_, "game.stitching.frame_offsets.left", /*non_null=*/true) ||
+         !has_node(config_, "game.stitching.frame_offsets.right", /*non_null=*/true))) {
+      for (const auto& playlist : cameras) {
+        std::vector<std::string> paths;
+        for (const auto& file : playlist)
+          paths.push_back(file_maybe_in_game_dir(file));
+        audio_ahead.Begin(std::move(paths), stitching::CameraSourceStart(source_starts, game_dir, playlist.front()));
+      }
+    }
+    if (read_ahead) {
+      // The start reads every chapter's track format next, and a chapter read
+      // once is remembered for the process (ReadCameraTrackFormat). Whatever a
+      // chapter's read fails on is found again, and reported, by that pass.
+      std::vector<std::string> chapters;
+      for (const auto& playlist : cameras)
+        for (const auto& file : playlist)
+          chapters.push_back(file_maybe_in_game_dir(file));
+      formats_ahead = hm::RunAhead([chapters = std::move(chapters)] {
+        hm::ScopedStepTimer timer("startup", "source-format-ahead");
+        for (const auto& chapter : chapters)
+          (void)stitching::ReadCameraTrackFormat(chapter);
+      });
+    }
     stitching::CameraFrameFlips flips;
     HM_ASSIGN_OR_RETURN(
         flips, stitching::ReadCameraFrameFlips(get_node(config_, "stitching.input_cameras").value_or(YAML::Node())));
     HM_RETURN_IF_ERROR(
-        stitching::configure_orientation(game_dir, active_stitching_invalidation_id_, {}, source_starts, flips, &config_));
+        create_rink_inference_for_test_
+            ? stitching::configure_game_orientation(
+                  game_dir,
+                  create_rink_inference_for_test_,
+                  active_stitching_invalidation_id_,
+                  {},
+                  source_starts,
+                  flips,
+                  &config_)
+            : stitching::configure_orientation(
+                  game_dir, active_stitching_invalidation_id_, {}, source_starts, flips, &config_));
     HM_RETURN_IF_ERROR(import_stitching_orientation(game_dir));
     left_files = config_["game"]["videos"]["left"].as<std::vector<std::string>>();
     right_files = config_["game"]["videos"]["right"].as<std::vector<std::string>>();
+    roles_inferred = true;
   }
 
   if (left_files.empty() && right_files.empty() && videos.count("left") && videos.count("right")) {
+    roles_timer.set_detail("named");
     const stitching::VideoChapter& left_chapter = videos.at("left");
     const stitching::VideoChapter& right_chapter = videos.at("right");
     // Never intersect chapter-number keys here. Doing so drops whole files when camera chapter boundaries differ.
@@ -6903,6 +6959,8 @@ absl::Status Configurator::gather_stitching_videos(
     }
   }
 
+  roles_timer.Stop();
+  hm::ScopedStepTimer sync_timer("startup", "sync", "reused");
   if (!left_files.empty() && !right_files.empty()) {
     HM_RETURN_IF_ERROR(
         stitching::ValidateCameraSourceStarts(source_starts, game_dir, {left_files.front(), right_files.front()}));
@@ -6914,6 +6972,7 @@ absl::Status Configurator::gather_stitching_videos(
     if (source_starts != synchronized_starts ||
         !has_node(config_, "game.stitching.frame_offsets.left", /*non_null=*/true) ||
         !has_node(config_, "game.stitching.frame_offsets.right", /*non_null=*/true) || force) {
+      sync_timer.set_detail(sync_method_name);
       std::vector<std::string> left_paths, right_paths;
       for (const auto& file : left_files)
         left_paths.push_back(file_maybe_in_game_dir(file));
@@ -6927,13 +6986,42 @@ absl::Status Configurator::gather_stitching_videos(
               right_paths,
               {stitching::CameraSourceStart(source_starts, game_dir, left_files.front()),
                stitching::CameraSourceStart(source_starts, game_dir, right_files.front())},
-              sync_method));
+              sync_method,
+              &audio_ahead));
       private_config_["game"]["stitching"]["input_start_times"] = stitching::WriteCameraSourceStarts(source_starts);
       config_["game"]["stitching"]["input_start_times"] = stitching::WriteCameraSourceStarts(source_starts);
       offsets["left"] = std::to_string(sync.video1_frame_offset);
       offsets["right"] = std::to_string(sync.video2_frame_offset);
-      private_config_["game"]["stitching"]["frame_offsets"]["left"] = std::to_string(sync.video1_frame_offset);
-      private_config_["game"]["stitching"]["frame_offsets"]["right"] = std::to_string(sync.video2_frame_offset);
+      // ensure_game_frame_offsets_node made the offsets a map in config_ only.
+      // Saved offsets that are anything else, which only an edit by hand
+      // leaves, are replaced here: yaml-cpp throws on a key of a scalar, and
+      // nothing catches that before the process ends with the game claimed.
+      YAML::Node private_stitching = private_config_["game"]["stitching"];
+      if (!private_stitching["frame_offsets"].IsMap())
+        private_stitching["frame_offsets"] = YAML::Node(YAML::NodeType::Map);
+      private_stitching["frame_offsets"]["left"] = std::to_string(sync.video1_frame_offset);
+      private_stitching["frame_offsets"]["right"] = std::to_string(sync.video2_frame_offset);
+      // The offsets just saved, as their saved text reads back.
+      const auto saved_offsets = read_frame_offsets(offsets);
+      if (roles_inferred && !rink_model.empty() && saved_offsets) {
+        // This start inferred the roles and synchronized the cameras. Record
+        // from which sources, with those offsets, so that a later start whose
+        // sources and offsets are the same keeps both. The record names the
+        // files as they are now, so it is written only if they still are what
+        // they were before the first frame was read.
+        const auto identity =
+            current_source_identity(config_, game_dir, left_files, right_files, rink_model, *saved_offsets);
+        if (!identity.ok()) {
+          std::cerr << "Camera roles will be inferred again next time: " << identity.status() << std::endl;
+        } else if (!stitching::RecordedSourcesAre(game_dir, *identity, sources_read)) {
+          std::cerr << "Camera roles will be inferred again next time: a recording changed while this start read it"
+                    << std::endl;
+        } else {
+          const YAML::Node record = stitching::WriteSourceIdentity(*identity);
+          private_config_["game"]["stitching"]["source_identity"] = record;
+          config_["game"]["stitching"]["source_identity"] = YAML::Clone(record);
+        }
+      }
       auto spp_status = save_private_config(private_config_, active_stitching_invalidation_id_);
       if (!spp_status.ok()) {
         if (!active_stitching_invalidation_id_.empty())
@@ -7385,10 +7473,14 @@ absl::Status Configurator::configure_stitching_calibration_archive_name(YAML::No
 absl::Status Configurator::configure_source_bit_depth(
     YAML::Node& pipeline,
     const std::vector<std::optional<std::string>>& source_video_paths,
-    bool stitching_calibration_only) {
+    bool stitching_calibration_only,
+    hm::ScopedStepTimer* timing) {
   YAML::Node stitcher = pipeline["hmstitcher"];
-  if (!stitcher.IsMap())
+  if (!stitcher.IsMap()) {
+    if (timing)
+      timing->Cancel();
     return absl::OkStatus();
+  }
   if (!stitcher["properties"].IsDefined() || stitcher["properties"].IsNull())
     stitcher["properties"] = YAML::Node(YAML::NodeType::Map);
   if (!stitcher["properties"].IsMap())
@@ -7438,15 +7530,20 @@ absl::Status Configurator::configure_source_bit_depth(
 
   const bool stitcher_enabled = get_node_value<int>(stitcher, "enable", false) != 0;
   configurator_internal::AutomaticHighBitDepthDecision automatic_decision;
+  // What the caller's timing record says of the decision.
+  std::string decided_by = "forced";
   bool high_bit_depth = forced_high_bit_depth.value_or(false);
   const char* selection_mode =
       forced_high_bit_depth.has_value() ? (*forced_high_bit_depth ? "forced-on" : "forced-off") : "auto";
   if (!stitcher_enabled) {
     high_bit_depth = false;
     selection_mode = "stitcher-disabled";
+    if (timing)
+      timing->Cancel();
   } else if (!forced_high_bit_depth.has_value()) {
     std::vector<std::optional<unsigned int>> source_depths;
     std::unordered_set<std::string> visited;
+    size_t probed = 0;
     for (const std::optional<std::string>& source_path : source_video_paths) {
       if (!source_path.has_value()) {
         source_depths.push_back(std::nullopt);
@@ -7455,11 +7552,23 @@ absl::Status Configurator::configure_source_bit_depth(
       const std::string normalized_path = fs::path(*source_path).lexically_normal().string();
       if (normalized_path.empty() || !visited.insert(normalized_path).second)
         continue;
-      source_depths.push_back(getVideoBitDepth(normalized_path));
+      // The track header already read for this chapter's format says how deep
+      // its samples are. Only a file whose header does not is opened by the
+      // discoverer, which builds a decoder to find out.
+      const auto format = stitching::ReadCameraTrackFormat(normalized_path);
+      if (format.ok() && format->bit_depth > 0) {
+        source_depths.push_back(static_cast<unsigned int>(format->bit_depth));
+      } else {
+        ++probed;
+        source_depths.push_back(getVideoBitDepth(normalized_path));
+      }
     }
+    decided_by = probed ? "probed " + std::to_string(probed) : std::string("header");
     automatic_decision = configurator_internal::decide_automatic_high_bit_depth(source_depths);
     high_bit_depth = automatic_decision.enabled;
   }
+  if (timing)
+    timing->set_detail(decided_by);
   stitcher_properties["high-bit-depth"] = high_bit_depth ? 1 : 0;
   for (const char* name : {"source0", "source1"}) {
     auto source = static_cast<const YAML::Node&>(pipeline)[name];
@@ -9845,32 +9954,23 @@ absl::Status Configurator::complete_configuration(
     HM_RETURN_IF_ERROR(reconcile_selected_frame_count_override(clean_expected_invalidation_id));
   if (has_stitching_cleanup_owner && (clean_requested || force) && stitching::HasStitchingReframeIntent(config_)) {
     // Explicit clean/force supersedes the view request. Clear it before any
-    // deletion under the same artifact -> config lock order as publication.
-    auto artifacts = stitching::HuginProject::RecoverAndLock(game_dir);
-    if (!artifacts.ok())
-      return artifacts.status();
-    auto transaction = stitching::GameConfigTransactionLock::Acquire(game_dir);
-    if (!transaction.ok())
-      return transaction.status();
-    try {
-      YAML::Node latest = YAML::LoadFile((hm::game_storage::StatePath(game_dir, "config.yaml")).string());
-      if (YAML::Dump(latest["hstream_ui"]["stitching_calibration"]) !=
-          YAML::Dump(private_config_["hstream_ui"]["stitching_calibration"]))
-        return absl::AbortedError("Calibration changed before explicit recalibration");
-      stitching::ClearStitchingReframeIntent(latest);
-      latest["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = false;
-      HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(latest) + "\n"));
-      config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(latest["hstream_ui"]["stitching_calibration"]);
-      private_config_ = YAML::Clone(latest);
-      persisted_private_config_ = YAML::Clone(latest);
-    } catch (const YAML::Exception& error) {
-      return absl::InvalidArgumentError("Cannot cancel the pending view edit: " + std::string(error.what()));
+    // deletion, as the desktop's and the browser's Clean do.
+    std::optional<YAML::Node> latest;
+    HM_ASSIGN_OR_RETURN(
+        latest,
+        stitching::CancelStitchingReframeIntent(game_dir, private_config_["hstream_ui"]["stitching_calibration"]));
+    if (latest) {
+      config_["hstream_ui"]["stitching_calibration"] = YAML::Clone((*latest)["hstream_ui"]["stitching_calibration"]);
+      private_config_ = YAML::Clone(*latest);
+      persisted_private_config_ = YAML::Clone(*latest);
     }
   }
   // Resolve desired optics before comparing with the saved solver snapshot.
   // Changed metadata needs a new solve, even when this launch also edits the view.
-  if (!clean_requested && has_active_hmstitcher)
+  if (!clean_requested && has_active_hmstitcher) {
+    hm::ScopedStepTimer optics_timer("startup", "optics");
     HM_RETURN_IF_ERROR(resolve_effective_stitching_camera(force));
+  }
   if (!clean_requested && !force && has_active_hmstitcher &&
       (get_node_value(private_config_, "hstream_ui.stitching_calibration.status", std::string()) == "complete" ||
        stitching::HasStitchingReframeIntent(config_))) {
@@ -10168,9 +10268,12 @@ absl::Status Configurator::complete_configuration(
       clean_requested || auto_clean_pending_invalidation || (force && !stitching_artifacts_precleaned);
   if (has_cleanup_owner && should_clean_stitching) {
     YAML::Node preserved_pipeline = config_["pipeline"];
+    hm::ScopedStepTimer invalidate_timer(
+        "calibration", "invalidate", effective_clean_from_control_points ? "control-points" : "all");
     absl::Status clean_status = effective_clean_from_control_points
         ? stitching::clean_stitching_artifacts_from_control_points(game_dir.string(), effective_invalidation_id)
         : stitching::clean_stitching_artifacts(game_dir.string(), effective_invalidation_id);
+    invalidate_timer.Stop();
     if (!clean_status.ok()) {
       if (clean_requested || auto_clean_pending_invalidation || (force && !effective_invalidation_id.empty())) {
         return clean_status;
@@ -10216,6 +10319,7 @@ absl::Status Configurator::complete_configuration(
   const bool is_camera_source = !camera_sources.empty();
 
   bool pipeline_has_hmstitcher = has_active_hmstitcher;
+  hm::ScopedStepTimer artifacts_timer("startup", "artifacts");
   if (pipeline_has_hmstitcher && !reframe_requested) {
     HM_RETURN_IF_ERROR(invalidate_rotation_dependent_cache_if_needed(game_dir));
     HM_RETURN_IF_ERROR(invalidate_canvas_dependent_cache_if_needed(game_dir));
@@ -10224,6 +10328,7 @@ absl::Status Configurator::complete_configuration(
   // the one-pass startup position only after the effective runtime rotation
   // and canvas constraints have been applied.
   HM_RETURN_IF_ERROR(setup_stitcher_and_masks(pipeline, game_dir, force, pipeline_has_hmstitcher));
+  artifacts_timer.Stop();
   const auto claim_runtime_calibration = [&]() -> absl::Status {
     if (!stitching_calibration_required_)
       return absl::OkStatus();
@@ -10311,6 +10416,7 @@ absl::Status Configurator::complete_configuration(
 
   if (!is_camera_source && pipeline_has_hmstitcher) {
     HM_RETURN_IF_ERROR(gather_stitching_videos(game_dir, force, left_files, right_files, offsets));
+    hm::ScopedStepTimer format_timer("startup", "source-format");
     HM_RETURN_IF_ERROR(apply_frame_offsets_and_sizes(left_files, right_files, offsets, ww, hh, area, pipeline));
   }
   HM_RETURN_IF_ERROR(set_output_dimensions(
@@ -10363,7 +10469,10 @@ absl::Status Configurator::complete_configuration(
   }
   if (stitching_calibration_only)
     HM_RETURN_IF_ERROR(configure_stitching_calibration_archive_name(pipeline));
-  HM_RETURN_IF_ERROR(configure_source_bit_depth(pipeline, source_bit_depth_paths, stitching_calibration_only));
+  hm::ScopedStepTimer depth_timer("startup", "bit-depth");
+  HM_RETURN_IF_ERROR(
+      configure_source_bit_depth(pipeline, source_bit_depth_paths, stitching_calibration_only, &depth_timer));
+  depth_timer.Stop();
   const bool calibration_required_before_precision = stitching_calibration_required_;
   HM_RETURN_IF_ERROR(finalize_rink_mask_input_precision(pipeline));
   if (!calibration_required_before_precision && stitching_calibration_required_)

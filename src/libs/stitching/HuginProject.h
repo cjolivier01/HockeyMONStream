@@ -16,6 +16,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HomographyMaps.h"
 #include "hstream/src/libs/stitching/PanoramaCrop.h"
+#include "hstream/src/libs/stitching/PanoramaRender.h"
 
 namespace hm::stitching {
 
@@ -33,6 +34,9 @@ class HuginProject {
   // Legacy remaps address pixels of their representative PNGs. Inspect only
   // the 33-byte PNG headers so this also works during saved-preview admission.
   static std::optional<StitchSourceSizes> ReadSourceImageSizes(const std::filesystem::path& artifact_directory);
+  // The same from descriptors of the two stills, for a caller that has pinned
+  // them. The descriptors stay open and their offsets do not move.
+  static std::optional<StitchSourceSizes> ReadSourceImageSizes(int left_descriptor, int right_descriptor);
 
   static absl::Status CheckSavedRecordingGeometry(const std::filesystem::path& game, const YAML::Node& config);
   static absl::Status CheckSavedRecordingGeometry(
@@ -141,6 +145,47 @@ class HuginProject {
     // The caller can reuse saved geometry and apply operator paint before the
     // crop is installed. Called with the stitch artifact lock already held.
     std::function<absl::StatusOr<PanoramaCropContent>(const std::filesystem::path&, const cv::Mat&)> analyze_crop;
+    // The pixels of left_image and right_image, from a solve that still holds
+    // the frames it encoded them from: each as cv::imwrite was given it, 8-bit
+    // BGR or BGRA or 16-bit BGR. The in-process renderer takes them instead of
+    // decoding the two files. Left empty, it decodes the files.
+    std::array<cv::Mat, 2> image_pixels;
+    // Set by a solve whose left_image and right_image are still being written
+    // when it calls Configure. The two files may then be absent or incomplete
+    // until await_images returns OK. Configure calls it, from the calling
+    // thread, before anything opens them (a leveling or crop prompt, nona, a
+    // renderer that was not given image_pixels, publication). It also calls
+    // it before every return without a published generation, one that
+    // precedes its staging directory as well as one that removes it, so
+    // nothing is writing the images once Configure has returned. It may be
+    // called any number of times and gives the same answer. Where Configure
+    // needs the images, what it returns other than OK ends Configure with
+    // that status; on the way out of an attempt that has failed already, the
+    // attempt's own status stands. It must not throw: one of those calls is
+    // made while Configure cleans up.
+    std::function<absl::Status()> await_images;
+    // Stand-ins for the two files until then: each a PNG with the header and
+    // the EXIF of its image and no pixels, which is all pto_gen and
+    // autooptimiser read of an image. Once the images are complete, pto_gen is
+    // asked again with them. If it then writes another project, or failed on
+    // the stand-ins, or an image cannot be given its stand-in's time, nothing
+    // of the attempt is kept and Configure starts again from the complete
+    // images, as without stand-ins. Left empty, Configure waits for the images
+    // before it does anything else.
+    std::array<std::filesystem::path, 2> image_stand_ins;
+    // left_image and right_image are scratch files of the caller's own: no
+    // one else names them. Configure then puts each into its staging
+    // directory, and so into the generation it publishes, as a second name of
+    // the same file where the file system has hard links, instead of a copy.
+    // It removes the caller's name of such a file itself, before it
+    // publishes: a published file has one name, and nothing changes it once
+    // the transaction that published it has released the stitch lock. Until
+    // then the caller's names stay, for a pass that is given up and for an
+    // attempt that ends earlier, and what is left of them when Configure has
+    // returned is the caller's to remove. Left false, or where a link cannot
+    // be made, it copies: a retained input belongs to its bundle and must not
+    // come to share a file with a generation.
+    bool images_are_scratch{false};
     // Polled from several threads at once while the maps, seam and panorama are rendered: by the
     // in-process renderer's workers and writers, and for nona's two processes. It must be safe
     // to call concurrently.
@@ -256,6 +301,13 @@ class HuginProject {
       int effective_canvas_width,
       int effective_canvas_height,
       double scale);
+  // ValidateAndNormalizeSeam for a seam whose layout needs it: an offset, or a
+  // size other than the canvas. A seam that already fills the canvas is left
+  // undecoded, for a caller that checks its pixels with
+  // ValidateSeamForConfiguredArtifacts on the private copy it loads.
+  static absl::Status NormalizeSeamLayout(const std::filesystem::path& seam_path, int canvas_width, int canvas_height);
+  // How many seams this process has decoded to check them. Tests only.
+  static uint64_t SeamDecodesForTesting();
   static absl::Status ValidateSeamLayout(
       const std::filesystem::path& seam_path,
       int native_canvas_width,
@@ -275,6 +327,69 @@ class HuginProject {
       int effective_canvas_width,
       int effective_canvas_height,
       double scale);
+
+  // The validation Configure and Reframe run on a staged generation before they
+  // publish it, exposed for its contract tests. With `rendered` holding what an
+  // in-process render encoded the staged maps and seam from, the coordinate
+  // pairs and the seam labels are checked on those images and the staged files
+  // by their headers and tags; HM_STITCH_VALIDATE_STAGED_FILES=1 also decodes
+  // the files, which then have to equal the images. Without it, or once it has
+  // been reset because the staged files are not those images' files, every
+  // check decodes the files. The rules and their statuses are the same.
+  static absl::Status ValidateStagedRender(
+      const std::filesystem::path& staging,
+      std::optional<PanoramaRendered>* rendered,
+      const std::function<bool()>& is_cancelled = {});
+
+  // HM_STITCH_VALIDATE_STAGED_FILES, HM_STITCH_HANDOFF and
+  // HM_STITCH_VERIFY_HANDOFF are diagnostic switches in the environment: "0"
+  // or "1", and `unset` when the variable is unset or empty. Any other value
+  // is an InvalidArgument error that names the variable, so that a comparison
+  // run with a mistyped value fails instead of passing without having
+  // compared anything. Configure and Reframe refuse such a value of any of
+  // the three before a native render, as they refuse an unknown
+  // HM_STITCH_ARTIFACT_FORMAT.
+  static absl::StatusOr<bool> DiagnosticSwitch(const char* name, bool unset);
+
+  // Asks Configure and Reframe, called on this thread while the object lives,
+  // to offer the images of the render they publish (OfferRenderedImages
+  // below). The stitcher holds one around its own configure and reframe calls,
+  // because its next load takes the images. Any other caller (a web job's
+  // saved-view edit, stitching-replay) publishes without one and keeps
+  // nothing, so a process that never runs a stitcher load holds no rendered
+  // images after it.
+  class RenderedImagesRequest {
+   public:
+    RenderedImagesRequest();
+    ~RenderedImagesRequest();
+    RenderedImagesRequest(const RenderedImagesRequest&) = delete;
+    RenderedImagesRequest& operator=(const RenderedImagesRequest&) = delete;
+  };
+
+  // The first stitcher load after an in-process render takes the renderer's
+  // images instead of decoding the files it has just published. For a caller
+  // that holds a RenderedImagesRequest, Configure and Reframe offer what a
+  // published render's maps and seam were encoded from, under the logical id
+  // and fingerprint of the generation they published; one offer is kept for
+  // the process, and every render through them withdraws it, whoever called.
+  // TakeRenderedImages hands the images out once, to a loader that holds
+  // the artifact lock and has found the published sidecar naming that id and
+  // fingerprint with its bindings unchanged
+  // (stitch_artifact_bound_identity_locked): nobody has published, rolled back
+  // or replaced a file since. WithdrawRenderedImages releases an offer nobody
+  // took: the stitcher's load calls it when it returns, whatever it loaded
+  // from, so the images are not kept until the next render.
+  // HM_STITCH_HANDOFF=0 in the environment keeps nothing, so that every load
+  // decodes the published files.
+  static void OfferRenderedImages(
+      const std::string& generation_id,
+      const std::string& fingerprint,
+      PanoramaRendered images);
+  static bool HasRenderedImages(const std::string& generation_id, const std::string& fingerprint);
+  static std::shared_ptr<const PanoramaRendered> TakeRenderedImages(
+      const std::string& generation_id,
+      const std::string& fingerprint);
+  static void WithdrawRenderedImages();
 
   // Builds all Hugin products in a private same-filesystem directory and only
   // publishes them into game_dir after every required mapping has validated.
@@ -357,6 +472,17 @@ class HuginProject {
   // Reads an already pinned flat staging/snapshot bundle. Does not add _hockeymon.
   static absl::StatusOr<std::optional<CanvasProvenance>> ReadCanvasProvenanceAtDirectory(
       const std::filesystem::path& directory);
+
+ private:
+  // One pass of Configure. `stand_ins_refused` is set when the pass ends
+  // because the stand-ins of Options::image_stand_ins did not serve.
+  static absl::Status ConfigureOnce(
+      const std::filesystem::path& game_dir,
+      const std::filesystem::path& left_image,
+      const std::filesystem::path& right_image,
+      const std::vector<FeatureMatch>& matches,
+      const Options& options,
+      bool* stand_ins_refused);
 };
 
 } // namespace hm::stitching

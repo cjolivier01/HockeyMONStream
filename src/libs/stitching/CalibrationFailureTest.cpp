@@ -2,6 +2,11 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <string>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "hstream/src/libs/stitching/CalibrationFrameExif.h"
 
 namespace failure = hm::stitching::failure;
 namespace {
@@ -249,8 +254,9 @@ int main() {
       !failure::IsCudaOutOfMemory("Cuda failure: status=20") &&
           !failure::IsCudaOutOfMemory("CUDA error at cudaBlend.cu: illegal memory access"),
       "Non-OOM CUDA error misclassified");
-  // Step timings name the tool they timed. They are not diagnostics: the
-  // evidence must be what the same log gives without them.
+  // Step timings name the tool they timed, and a load that left its scratch
+  // for the game says so. Neither is a diagnostic: the evidence must be what
+  // the same log gives without them.
   const auto timed_evidence = [](bool with_timings) {
     failure::Session timed(binding);
     scope(timed, 1, context());
@@ -265,6 +271,26 @@ int main() {
       line(timed, "HSTREAM_TIMING scope=calibration step=tool ms=32160.4 detail=nona");
       line(timed, "HSTREAM_TIMING scope=calibration step=tool ms=22841.9 detail=enblend");
       line(timed, "HSTREAM_TIMING scope=stitcher step=load-validate ms=5920.0");
+      // The desktop's dialogs log theirs under a scope of their own. The
+      // record's name is what drops it, whatever its scope and detail say.
+      line(timed, "HSTREAM_TIMING scope=dialog step=leveling-preview ms=2371.0 detail=blend, as enblend would");
+      line(timed, "HSTREAM_TIMING scope=stitcher step=load-snapshot ms=1800.0 detail=copy on local scratch");
+      // A load that recovered from a failed scratch copy says so. The load
+      // went on, so the notice is no diagnostic of what failed later.
+      line(
+          timed,
+          "Stitcher load snapshot could not be made on local scratch (Unable to copy pinned stitch validation "
+          "artifact); making it in the game");
+      // So does a solve whose stand-ins for the camera images did not serve: it started again
+      // from the images, and what that pass made of them is the solve's outcome.
+      line(
+          timed,
+          "Stand-ins for the camera images did not serve (pto_gen made another project from the camera images than "
+          "from their stand-ins); starting again from the images themselves");
+      line(
+          timed,
+          "Stand-ins for the camera images did not serve (Command failed with exit code 1: /usr/bin/pto_gen -p 3 -o "
+          "hm_project.pto -f 125.1 left.png right.png); starting again from the images themselves");
     }
     line(timed, "HSTREAM_CALIBRATION stage=canvas status=failed message=Canvas generation failed");
     return timed.Analyze("INTERNAL: App run failed");
@@ -272,12 +298,19 @@ int main() {
   const auto with_timings = timed_evidence(true);
   const auto without_timings = timed_evidence(false);
   check(!without_timings.evidence.empty(), "The timing fixture produced no evidence at all");
-  check(with_timings.evidence == without_timings.evidence, "Step timing records changed the failure evidence");
   check(
-      with_timings.category == without_timings.category && with_timings.rendered_text == without_timings.rendered_text,
-      "Step timing records changed the failure report");
-  for (const auto& item : with_timings.evidence)
+      with_timings.evidence == without_timings.evidence,
+      "Step timing records or the load's scratch notice changed the failure evidence");
+  check(
+      with_timings.category == without_timings.category &&
+          with_timings.rendered_text == without_timings.rendered_text &&
+          with_timings.reported_cause == without_timings.reported_cause,
+      "Step timing records or the load's scratch notice changed the failure report");
+  for (const auto& item : with_timings.evidence) {
     check(!has(item, "HSTREAM_TIMING"), "A step timing record was kept as failure evidence");
+    check(!has(item, "local scratch"), "The load's scratch notice was kept as failure evidence");
+    check(!has(item, "Stand-ins"), "The stand-in notice was kept as failure evidence");
+  }
   // A native stitch render that was declined, or that failed, is followed by nona and enblend,
   // which finish the maps. Its log line names enblend and is kept as evidence, and it must never
   // be reported as the cause of what fails later: it carries no status code in upper case.
@@ -311,5 +344,52 @@ int main() {
         result.evidence.size() == 1 && result.evidence.front() == render,
         "A recovered native render must stay among the recent diagnostics");
   }
+  // A chapter the native metadata reader could not read goes to ExifTool, and the still writer says so on stderr
+  // (frame_exif::NativeReadFailureNotice). That is no failure of the calibration: a calibration that fails later,
+  // for another reason, has to be reported as the same log is without those lines.
+  const auto later_failure = [](const std::vector<std::string>& lines) {
+    failure::Session later(binding);
+    scope(later, 1, context());
+    line(later, "HSTREAM_CALIBRATION stage=features status=started message=Looking for control points");
+    for (const std::string& item : lines)
+      line(later, item);
+    line(later, "Trying stitching calibration frame pair 1/4 with 500 selected control points");
+    line(
+        later,
+        "HSTREAM_CALIBRATION stage=optimizer status=started message=Saving the camera frames and capture metadata "
+        "the panorama optimizer reads");
+    line(later, "HSTREAM_CALIBRATION stage=canvas status=started message=Building stitch maps and panorama preview");
+    line(later, "enblend: info: loading next image: mapping_0000.tif 1/1");
+    line(
+        later,
+        "HSTREAM_CALIBRATION stage=calibration status=failed message=Pipeline failed during stitching calibration");
+    return later.Analyze("INTERNAL: App run failed");
+  };
+  const std::string chapter = "/games/tv-14-2/GX010106.MP4";
+  // The reader's three error statuses, with its own messages.
+  const std::vector<absl::Status> reader_errors{
+      absl::NotFoundError("Cannot open camera metadata source: " + chapter + ": No such file or directory"),
+      absl::DataLossError("Cannot read camera metadata from " + chapter + ": the file ended early"),
+      absl::DataLossError("Cannot read camera metadata from " + chapter + ": Input/output error"),
+      absl::InternalError("Cannot read camera metadata from " + chapter + ": std::bad_alloc")};
+  std::vector<std::string> notices;
+  for (const auto& error : reader_errors)
+    notices.push_back(hm::stitching::frame_exif::NativeReadFailureNotice(chapter, error));
+  const auto without_notices = later_failure({});
+  const auto with_notices = later_failure(notices);
+  check(!without_notices.evidence.empty(), "The reader notice fixture produced no evidence at all");
+  check(
+      with_notices.evidence == without_notices.evidence &&
+          with_notices.reported_cause == without_notices.reported_cause &&
+          with_notices.category == without_notices.category &&
+          with_notices.rendered_text == without_notices.rendered_text,
+      "A metadata reader notice changed the report of a later failure");
+  // The fixture is one in which a line that names a status code is taken for the cause: the same reader error
+  // printed as a status, as the stills' tagging prints a failure of its own, is.
+  const auto with_status = later_failure({"Calibration PNG metadata unavailable: " + reader_errors[1].ToString()});
+  check(
+      has(with_status.reported_cause, "the file ended early") &&
+          !has(without_notices.reported_cause, "the file ended early"),
+      "The reader notice fixture would not show a notice taken for the cause");
   std::cout << "Calibration failure analysis and scoped protocol passed\n";
 }

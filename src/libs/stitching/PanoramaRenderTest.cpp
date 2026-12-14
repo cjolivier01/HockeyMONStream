@@ -884,10 +884,11 @@ fs::path staged_scene(const fs::path& root, const std::string& name, const std::
 
 struct TiffTags {
   uint32_t width{0}, height{0}, rows_per_strip{0};
-  uint16_t bits{0}, samples{0}, compression{0}, photometric{0}, extra_count{0}, extra{0};
+  uint16_t bits{0}, samples{0}, compression{0}, photometric{0}, extra_count{0}, extra{0}, predictor{0};
   float x{-1}, y{-1};
   int directories{0};
   uint64_t largest_strip{0};
+  std::string software;
 };
 
 bool read_tags(const fs::path& path, TiffTags* tags) {
@@ -905,8 +906,12 @@ bool read_tags(const fs::path& path, TiffTags* tags) {
   TIFFGetFieldDefaulted(tiff, TIFFTAG_COMPRESSION, &tags->compression);
   TIFFGetFieldDefaulted(tiff, TIFFTAG_PHOTOMETRIC, &tags->photometric);
   TIFFGetFieldDefaulted(tiff, TIFFTAG_ROWSPERSTRIP, &tags->rows_per_strip);
+  TIFFGetFieldDefaulted(tiff, TIFFTAG_PREDICTOR, &tags->predictor);
   if (TIFFGetField(tiff, TIFFTAG_EXTRASAMPLES, &tags->extra_count, &extras) && tags->extra_count == 1)
     tags->extra = extras[0];
+  char* software = nullptr;
+  if (TIFFGetField(tiff, TIFFTAG_SOFTWARE, &software) && software != nullptr)
+    tags->software = software;
   tags->x = xpos * xres;
   tags->y = ypos * yres;
   tags->largest_strip = static_cast<uint64_t>(TIFFStripSize64(tiff));
@@ -918,15 +923,33 @@ bool read_tags(const fs::path& path, TiffTags* tags) {
   return ok;
 }
 
+// A PNG's bit depth and colour type, from its header.
+bool png_depth_and_colour(const fs::path& path, int* bits, int* colour) {
+  const std::vector<unsigned char> bytes = read_bytes(path);
+  if (bytes.size() < 26 || std::string(bytes.begin() + 12, bytes.begin() + 16) != "IHDR")
+    return false;
+  *bits = bytes[24];
+  *colour = bytes[25];
+  return true;
+}
+
+// One render of the staged scene in `format`, checked file by file against the library's own
+// maps, seam and panorama. `load_bytes` receives the size of the seven files the stitcher loads.
 template <typename T>
-bool artifact_tests(const fs::path& root) {
+bool artifact_tests(const fs::path& root, stitching::PanoramaArtifactFormat format, uint64_t* load_bytes) {
   bool ok = true;
-  const std::string depth = std::to_string(8 * sizeof(T)) + "-bit: ";
+  const bool compact = format == stitching::PanoramaArtifactFormat::kCompact;
+  const std::string form = compact ? "compact" : "classic";
+  const std::string depth = std::to_string(8 * sizeof(T)) + "-bit " + form + ": ";
   const int bits = 8 * static_cast<int>(sizeof(T));
   stitching::PanoramaArtifactOptions options;
   options.transform = transform_of(scene);
-  const fs::path directory = staged_scene<T>(root, "artifacts-" + std::to_string(bits));
+  options.format = format;
+  stitching::PanoramaRendered images;
+  options.rendered = &images;
+  const fs::path directory = staged_scene<T>(root, "artifacts-" + form + "-" + std::to_string(bits));
   const absl::Status rendered = stitching::RenderPanoramaArtifacts(directory, options);
+  options.rendered = nullptr;
   if (!expect(rendered.ok(), depth + "the staged scene must render: " + rendered.ToString()))
     return false;
 
@@ -939,25 +962,53 @@ bool artifact_tests(const fs::path& root) {
   if (!expect(maps.ok() && seam.ok() && panorama.ok(), depth + "the library must render the same scene"))
     return false;
 
+  // What the render hands back is what it encoded: the library's maps and labels.
+  bool handed_back = images.maps.canvas == maps->canvas && images.labels.type() == CV_8UC1 &&
+      images.labels.size() == seam->labels.size() && cv::norm(images.labels, seam->labels, cv::NORM_INF) == 0;
+  for (size_t camera = 0; camera < 2 && handed_back; ++camera) {
+    const auto& given = images.maps.cameras[camera];
+    const auto& expected = maps->cameras[camera];
+    handed_back = given.rectangle == expected.rectangle && given.source == expected.source &&
+        given.x.size() == expected.x.size() && cv::norm(given.x, expected.x, cv::NORM_INF) == 0 &&
+        cv::norm(given.y, expected.y, cv::NORM_INF) == 0;
+  }
+  ok &= expect(handed_back, depth + "a render must hand back the maps and labels its files hold");
+
+  const std::string software = compact ? "hstream panorama render 2" : "hstream panorama render 1";
   for (int camera = 0; camera < 2; ++camera) {
     const auto& map = maps->cameras[static_cast<size_t>(camera)];
     const std::string prefix = "mapping_000" + std::to_string(camera);
     for (const char* suffix : {".tif", "_x.tif", "_y.tif"}) {
-      const bool rgba = suffix[0] == '.';
+      const bool placement = suffix[0] == '.';
       TiffTags tags;
       ok &= expect(
           read_tags(directory / (prefix + suffix), &tags), depth + prefix + suffix + " must have placement tags");
       ok &= expect(
           tags.width == static_cast<uint32_t>(map.rectangle.width) &&
               tags.height == static_cast<uint32_t>(map.rectangle.height) && tags.x == map.rectangle.x &&
-              tags.y == map.rectangle.y && tags.compression == COMPRESSION_NONE && tags.directories == 1 &&
-              tags.largest_strip <= 8ULL * 1024 * 1024,
-          depth + prefix + suffix + " must be an uncompressed strip TIFF placed at its rectangle");
+              tags.y == map.rectangle.y && tags.directories == 1 && tags.largest_strip <= 8ULL * 1024 * 1024 &&
+              tags.software == software,
+          depth + prefix + suffix + " must be a strip TIFF placed at its rectangle");
+      // The compact maps are Deflate without a predictor: the stitcher's loader decodes those
+      // nearly as fast as uncompressed maps, and half as fast with one.
       ok &= expect(
-          rgba ? tags.samples == 4 && tags.bits == bits && tags.photometric == PHOTOMETRIC_RGB &&
-                  tags.extra == EXTRASAMPLE_UNASSALPHA
-               : tags.samples == 1 && tags.bits == 16 && tags.photometric == PHOTOMETRIC_MINISBLACK,
-          depth + prefix + suffix + " must have the published sample layout");
+          tags.compression == (compact ? COMPRESSION_ADOBE_DEFLATE : COMPRESSION_NONE) &&
+              tags.predictor != PREDICTOR_HORIZONTAL,
+          depth + prefix + suffix + " must be compressed as its form says");
+      if (!placement) {
+        ok &= expect(
+            tags.samples == 1 && tags.bits == 16 && tags.photometric == PHOTOMETRIC_MINISBLACK,
+            depth + prefix + suffix + " must be a 16-bit coordinate map");
+      } else if (compact) {
+        ok &= expect(
+            tags.samples == 1 && tags.bits == 8 && tags.photometric == PHOTOMETRIC_MINISBLACK,
+            depth + prefix + suffix + " must hold one 8-bit coverage sample a pixel");
+      } else {
+        ok &= expect(
+            tags.samples == 4 && tags.bits == bits && tags.photometric == PHOTOMETRIC_RGB &&
+                tags.extra == EXTRASAMPLE_UNASSALPHA,
+            depth + prefix + suffix + " must be the camera's RGBA remap");
+      }
     }
     const cv::Mat x = cv::imread((directory / (prefix + "_x.tif")).string(), cv::IMREAD_UNCHANGED);
     const cv::Mat y = cv::imread((directory / (prefix + "_y.tif")).string(), cv::IMREAD_UNCHANGED);
@@ -965,8 +1016,17 @@ bool artifact_tests(const fs::path& root) {
         x.type() == CV_16UC1 && x.size() == map.x.size() && cv::norm(x, map.x, cv::NORM_INF) == 0 &&
             cv::norm(y, map.y, cv::NORM_INF) == 0,
         depth + "the coordinate TIFFs must hold the maps");
-    // The RGBA remap is the still through those maps, nearest neighbour, with alpha as coverage.
     const cv::Mat remap = cv::imread((directory / (prefix + ".tif")).string(), cv::IMREAD_UNCHANGED);
+    if (compact) {
+      // 255 where the camera has a source pixel, 0 elsewhere.
+      ok &= expect(
+          remap.type() == CV_8UC1 && remap.size() == map.x.size() &&
+              cv::countNonZero(remap != ((map.x != kUnmapped) & 255)) == 0 && cv::countNonZero(remap) > 0 &&
+              cv::countNonZero(remap) < static_cast<int>(remap.total()),
+          depth + "the placement file must hold the camera's coverage");
+      continue;
+    }
+    // The RGBA remap is the still through those maps, nearest neighbour, with alpha as coverage.
     int wrong = remap.type() == CV_MAKETYPE(cv::DataType<T>::depth, 4) && remap.size() == map.x.size() ? 0 : 1;
     for (int row = 0; row < remap.rows && wrong == 0; ++row) {
       for (int column = 0; column < remap.cols; ++column) {
@@ -986,7 +1046,12 @@ bool artifact_tests(const fs::path& root) {
   ok &= expect(
       labels.type() == CV_8UC1 && labels.size() == seam->labels.size() &&
           cv::norm(labels, seam->labels, cv::NORM_INF) == 0,
-      depth + "seam_file.png must hold the labels as 8-bit grey");
+      depth + "seam_file.png must decode to the labels as 8-bit grey");
+  int seam_bits = 0, seam_colour = -1;
+  ok &= expect(
+      png_depth_and_colour(directory / "seam_file.png", &seam_bits, &seam_colour) && seam_colour == 0 &&
+          seam_bits == (compact ? 1 : 8),
+      depth + "seam_file.png must be a grey PNG of " + (compact ? "one bit" : "eight bits") + " a pixel");
   TiffTags tags;
   ok &= expect(
       read_tags(directory / "panorama.tif", &tags) && tags.x == maps->canvas.x && tags.y == maps->canvas.y &&
@@ -1006,7 +1071,7 @@ bool artifact_tests(const fs::path& root) {
   ok &= expect(
       stitching::HuginProject::NormalizeNonaCoordinateMaps(directory).ok() &&
           read_bytes(directory / "mapping_0000_x.tif") == before_maps,
-      depth + "the coordinate maps must already match their RGBA rectangles");
+      depth + "the coordinate maps must already match their placement rectangles");
   ok &= expect(
       stitching::HuginProject::ValidateAndNormalizeSeam(
           directory / "seam_file.png", maps->canvas.width, maps->canvas.height)
@@ -1028,6 +1093,8 @@ bool artifact_tests(const fs::path& root) {
         depth + "the live stitcher must place the cameras on the same canvas");
     ok &= expect(
         cv::norm(masks.img1_col, maps->cameras[0].x, cv::NORM_INF) == 0 &&
+            cv::norm(masks.img1_row, maps->cameras[0].y, cv::NORM_INF) == 0 &&
+            cv::norm(masks.img2_col, maps->cameras[1].x, cv::NORM_INF) == 0 &&
             cv::norm(masks.img2_row, maps->cameras[1].y, cv::NORM_INF) == 0,
         depth + "the live stitcher must read the same maps");
     // It gives camera 0 the seam's smaller value.
@@ -1037,7 +1104,7 @@ bool artifact_tests(const fs::path& root) {
   }
 
   // The same inputs give the same bytes.
-  const fs::path again = staged_scene<T>(root, "artifacts-again-" + std::to_string(bits));
+  const fs::path again = staged_scene<T>(root, "artifacts-again-" + form + "-" + std::to_string(bits));
   ok &= expect(stitching::RenderPanoramaArtifacts(again, options).ok(), depth + "a second render must succeed");
   for (const char* name : kOutputs)
     ok &= expect(
@@ -1046,6 +1113,77 @@ bool artifact_tests(const fs::path& root) {
   ok &= expect(
       seam_written_last(directory) && seam_written_last(again),
       depth + "the seam must be written after the six mapping files");
+  *load_bytes = 0;
+  for (const char* name : kOutputs)
+    if (std::string(name) != "panorama.tif")
+      *load_bytes += fs::file_size(directory / name);
+  return ok;
+}
+
+// Both forms of the same scene: every reader above takes either, and what the stitcher loads of
+// the compact one is a fraction of the classic one's bytes.
+template <typename T>
+bool artifact_form_tests(const fs::path& root) {
+  uint64_t compact = 0, classic = 0;
+  bool ok = artifact_tests<T>(root, stitching::PanoramaArtifactFormat::kCompact, &compact);
+  ok &= artifact_tests<T>(root, stitching::PanoramaArtifactFormat::kClassic, &classic);
+  ok &= expect(
+      compact > 0 && compact * 20 < classic,
+      "the compact form's seven load files must be under a twentieth of the classic form's: " +
+          std::to_string(compact) + " against " + std::to_string(classic) + " bytes");
+  return ok;
+}
+
+// HM_STITCH_ARTIFACT_FORMAT chooses the form of a render that was not given one.
+bool artifact_format_environment_tests(const fs::path& root) {
+  bool ok = true;
+  const auto chosen = [](const char* value) {
+    if (value == nullptr)
+      ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
+    else
+      ::setenv("HM_STITCH_ARTIFACT_FORMAT", value, 1);
+    return stitching::PanoramaArtifactFormatFromEnvironment();
+  };
+  for (const char* value : {static_cast<const char*>(nullptr), "", "compact"}) {
+    const auto format = chosen(value);
+    ok &= expect(
+        format.ok() && *format == stitching::PanoramaArtifactFormat::kCompact,
+        "the compact form must be the default and have a name");
+  }
+  const auto classic = chosen("classic");
+  ok &= expect(
+      classic.ok() && *classic == stitching::PanoramaArtifactFormat::kClassic,
+      "\"classic\" must select the classic form");
+  stitching::PanoramaArtifactOptions options;
+  options.transform = transform_of(scene);
+  // The environment decides for a render that names no form...
+  fs::path directory = staged_scene<uint8_t>(root, "format-environment-classic");
+  TiffTags tags;
+  ok &= expect(
+      stitching::RenderPanoramaArtifacts(directory, options).ok() && read_tags(directory / "mapping_0000.tif", &tags) &&
+          tags.samples == 4 && tags.compression == COMPRESSION_NONE,
+      "HM_STITCH_ARTIFACT_FORMAT=classic must make a render write the classic form");
+  // ...and not for one that does.
+  directory = staged_scene<uint8_t>(root, "format-environment-overridden");
+  options.format = stitching::PanoramaArtifactFormat::kCompact;
+  ok &= expect(
+      stitching::RenderPanoramaArtifacts(directory, options).ok() && read_tags(directory / "mapping_0000.tif", &tags) &&
+          tags.samples == 1,
+      "a render given a form must not ask the environment");
+  options.format.reset();
+  for (const char* value : {"Classic", "small", "0"}) {
+    const auto format = chosen(value);
+    ok &= expect(
+        absl::IsInvalidArgument(format.status()) &&
+            format.status().message().find("HM_STITCH_ARTIFACT_FORMAT") != std::string::npos,
+        std::string("an unknown form must be an error: ") + value);
+    directory = staged_scene<uint8_t>(root, std::string("format-environment-invalid-") + value);
+    const absl::Status status = stitching::RenderPanoramaArtifacts(directory, options);
+    ok &= expect(
+        absl::IsInvalidArgument(status) && no_outputs(directory),
+        "a render under an unknown form must fail without writing or declining");
+  }
+  ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
   return ok;
 }
 
@@ -1197,6 +1335,124 @@ bool artifact_failure_tests(const fs::path& root) {
               .status(),
           "too large for integer panorama coordinates"),
       "a canvas the grid cannot address must be declined");
+  return ok;
+}
+
+// One still of each kind a calibration frame reader returns, with every sample value among its
+// pixels and, for the kind with an alpha channel, every alpha beside the colours.
+cv::Mat frame_of_every_value(const cv::Size& size, int type, int camera) {
+  cv::Mat frame(size, type);
+  for (int y = 0; y < frame.rows; ++y) {
+    for (int x = 0; x < frame.cols; ++x) {
+      const uint32_t n = static_cast<uint32_t>(y) * static_cast<uint32_t>(frame.cols) + static_cast<uint32_t>(x) +
+          7919u * static_cast<uint32_t>(camera);
+      if (type == CV_16UC3)
+        frame.at<cv::Vec3w>(y, x) =
+            cv::Vec3w(static_cast<uint16_t>(n), static_cast<uint16_t>(~n), static_cast<uint16_t>(n * 257u));
+      else if (type == CV_8UC4)
+        frame.at<cv::Vec4b>(y, x) = cv::Vec4b(
+            static_cast<uint8_t>(n),
+            static_cast<uint8_t>(n >> 8),
+            static_cast<uint8_t>(x * 7 + y * 3),
+            static_cast<uint8_t>(x + y));
+      else
+        frame.at<cv::Vec3b>(y, x) =
+            cv::Vec3b(static_cast<uint8_t>(n), static_cast<uint8_t>(n >> 8), static_cast<uint8_t>(x * 7 + y * 3));
+    }
+  }
+  return frame;
+}
+
+// A caller that holds the stills hands them to the render, which then opens no still file. What
+// it writes is what it writes from the PNGs cv::imwrite makes of those images, byte for byte: the
+// same channel order and depth, and an alpha channel dropped as the decoder drops it.
+bool handed_stills_tests(const fs::path& root) {
+  bool ok = true;
+  stitching::PanoramaArtifactOptions options;
+  options.transform = transform_of(scene);
+  const auto stage = [&](const std::string& name) {
+    const fs::path directory = root / name;
+    fs::create_directories(directory);
+    std::ofstream(directory / "autooptimiser_out.pto") << scene_project();
+    return directory;
+  };
+  const auto same_outputs = [&](const fs::path& first, const fs::path& second) {
+    bool same = true;
+    for (const char* name : kOutputs) {
+      const auto bytes = read_bytes(first / name);
+      same = same && !bytes.empty() && bytes == read_bytes(second / name);
+    }
+    return same;
+  };
+  struct Kind {
+    const char* name;
+    int type;
+  };
+  for (const Kind& kind : {Kind{"16-bit BGR", CV_16UC3}, Kind{"8-bit BGRA", CV_8UC4}, Kind{"8-bit BGR", CV_8UC3}}) {
+    const std::string label = std::string(kind.name) + ": ";
+    const std::array<cv::Mat, 2> frames{
+        frame_of_every_value(kSources[0], kind.type, 0), frame_of_every_value(kSources[1], kind.type, 1)};
+    const fs::path from_files = stage(std::string("from-files-") + std::to_string(kind.type));
+    ok &= expect(
+        cv::imwrite((from_files / "left.png").string(), frames[0]) &&
+            cv::imwrite((from_files / "right.png").string(), frames[1]),
+        label + "the stills must be written");
+    const absl::Status decoded = stitching::RenderPanoramaArtifacts(from_files, options);
+    ok &= expect(decoded.ok(), label + "the render from the files must succeed: " + decoded.ToString());
+
+    // No still file at all: a handed still is not looked for.
+    const fs::path handed = stage(std::string("handed-") + std::to_string(kind.type));
+    stitching::PanoramaArtifactOptions with_frames = options;
+    with_frames.stills = frames;
+    const absl::Status rendered = stitching::RenderPanoramaArtifacts(handed, with_frames);
+    ok &= expect(rendered.ok(), label + "the render from handed stills must succeed: " + rendered.ToString());
+    ok &= expect(
+        decoded.ok() && rendered.ok() && same_outputs(from_files, handed),
+        label + "handed stills must render the bytes their PNGs render");
+    ok &= expect(seam_written_last(handed), label + "the seam must be written after the six mapping files");
+
+    // One still handed and the other decoded, each way round. The file of the handed one holds
+    // other pixels, which a render that decoded it would show.
+    for (size_t held = 0; held < 2; ++held) {
+      const fs::path mixed = stage("mixed-" + std::to_string(kind.type) + "-" + std::to_string(held));
+      const char* const names[] = {"left.png", "right.png"};
+      ok &= expect(
+          cv::imwrite((mixed / names[1 - held]).string(), frames[1 - held]) &&
+              cv::imwrite((mixed / names[held]).string(), cv::Mat(kSources[held], kind.type, cv::Scalar::all(7))),
+          label + "the mixed stills must be written");
+      stitching::PanoramaArtifactOptions one = options;
+      one.stills[held] = frames[held];
+      ok &= expect(
+          stitching::RenderPanoramaArtifacts(mixed, one).ok() && same_outputs(from_files, mixed),
+          label + "a handed still must be used instead of its file, beside a still that is decoded");
+    }
+  }
+
+  // What is handed over is checked as a file's header is.
+  const std::array<cv::Mat, 2> frames{
+      frame_of_every_value(kSources[0], CV_8UC3, 0), frame_of_every_value(kSources[1], CV_8UC3, 1)};
+  const auto render_with = [&](const std::string& name, const cv::Mat& left, const cv::Mat& right) {
+    const fs::path directory = stage(name);
+    stitching::PanoramaArtifactOptions with = options;
+    with.stills = {left, right};
+    const absl::Status status = stitching::RenderPanoramaArtifacts(directory, with);
+    return no_outputs(directory) ? status : absl::InternalError("a declined render left artifacts");
+  };
+  ok &= expect(
+      declined(render_with("handed-grey", cv::Mat(kSources[0], CV_8UC1, cv::Scalar(9)), frames[1]), "no still is"),
+      "a handed image no still is encoded from must be declined");
+  ok &= expect(
+      declined(
+          render_with("handed-four-16", cv::Mat(kSources[0], CV_16UC4, cv::Scalar::all(9)), frames[1]), "no still"),
+      "a handed 16-bit image with an alpha channel must be declined");
+  ok &= expect(
+      declined(render_with("handed-small", frames[0](cv::Rect(0, 0, 1600, 1000)).clone(), frames[1]), "not the size"),
+      "a handed still that is not its project line's size must be declined");
+  ok &= expect(
+      declined(
+          render_with("handed-depths", frames[0], frame_of_every_value(kSources[1], CV_16UC3, 1)),
+          "not both 8-bit or both 16-bit"),
+      "handed stills of two depths must be declined");
   return ok;
 }
 
@@ -1443,6 +1699,8 @@ int main() {
     return 1;
   }
   const fs::path root(created);
+  // The form of a render is the default unless a case says otherwise.
+  ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
   bool ok = true;
   stitching::PanoramaMaps maps;
   if (maps_tests(&maps)) {
@@ -1455,9 +1713,11 @@ int main() {
   ok &= seam_detail_tests();
   ok &= seam_edge_tests();
   ok &= decline_tests();
-  ok &= artifact_tests<uint8_t>(root);
-  ok &= artifact_tests<uint16_t>(root);
+  ok &= artifact_form_tests<uint8_t>(root);
+  ok &= artifact_form_tests<uint16_t>(root);
+  ok &= artifact_format_environment_tests(root);
   ok &= artifact_failure_tests(root);
+  ok &= handed_stills_tests(root);
   ok &= pano_trafo_tests(root);
   ok &= hugin_comparison(root);
   std::error_code ignored;

@@ -2,7 +2,9 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
 
+#include "hstream/src/libs/common/RunAhead.h"
 #include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/OrientationInternal.h"
@@ -10,11 +12,14 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include <opencv2/core/version.hpp>
 #include <opencv2/videoio.hpp>
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
@@ -29,7 +34,29 @@ absl::StatusOr<cv::Mat> orientation_internal::read_orientation_frame(
     const std::string& file,
     double start_seconds,
     media::DisplayTransform display) {
+  // One frame is returned, while the rink model's session is being created.
+  // OpenCV gives FFmpeg's decoder a thread for each processor unless it is
+  // told a count, each on a frame of its own. Where the frame is the file's
+  // first, they decode that many frames to return it, and one thread returns
+  // it sooner. A camera start is reached by decoding forward from a keyframe
+  // before it, dozens of frames in these recordings: there one thread is the
+  // slowest choice, and the default is slower than a few beside the other
+  // camera's read and the session. Six is what serves both hosts it was
+  // measured on: on eight cores a start with six is within 0.3 s of one with
+  // four, either way, and on the Jetson's twelve the frame comes seconds
+  // sooner (docs/calibration-wall-time.md has the figures). The frame is the
+  // same whatever the count. The setting is for FFmpeg's backend; a file that
+  // backend does not open is opened as before. OpenCV has the setting from
+  // 4.7: an older one, Ubuntu 24.04's 4.6 among them, reads with that
+  // default.
+#if CV_VERSION_MAJOR > 4 || (CV_VERSION_MAJOR == 4 && CV_VERSION_MINOR >= 7)
+  const int decoder_threads = start_seconds > 0 ? 6 : 1;
+  cv::VideoCapture capture(file, cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, decoder_threads});
+  if (!capture.isOpened())
+    capture.open(file);
+#else
   cv::VideoCapture capture(file);
+#endif
   if (!capture.isOpened())
     return absl::NotFoundError("Failed to open orientation video: " + file);
   // Apply the same display matrix and subsequent manual corrections as the GPU decoder.
@@ -133,55 +160,106 @@ absl::StatusOr<std::string> classify_rink_orientation(const cv::Mat& binary_mask
       ", right edge sum=" + std::to_string(scores->right));
 }
 
+namespace {
+
+// The frame a camera's side is inferred from: the one at its source start,
+// oriented as the GPU decoder shows it.
+absl::StatusOr<cv::Mat> read_camera_orientation_frame(
+    const fs::path& game_dir,
+    const std::string& camera,
+    const VideoChapter& chapters,
+    const CameraSourceStarts& source_starts,
+    const CameraFrameFlips& flips) {
+  std::vector<std::string> playlist;
+  for (const auto& [number, file] : chapters)
+    playlist.push_back((game_dir / file).string());
+  const double start = CameraSourceStart(source_starts, game_dir, playlist.front());
+  const auto window = CameraRecordingWindowAt(playlist, start, 1);
+  if (!window.ok())
+    return window.status();
+  const auto& selected = window->chapters.front();
+  media::FrameFlip flip;
+  HM_ASSIGN_OR_RETURN(flip, SourceFrameFlip(flips, game_dir, playlist));
+  hm::ScopedStepTimer decode_timer("startup", "roles-decode", camera);
+  return orientation_internal::read_orientation_frame(
+      selected.file, selected.start_seconds, selected.display.corrected(flip));
+}
+
+} // namespace
+
+// A game's source record (SourceIdentity.h) keeps the roles saved here while
+// its sources are unchanged. A change to what is inferred from the same
+// recordings, the frame read, its orientation, the rink mask made of it or how
+// that mask names a side, has to raise kVersion in SourceIdentity.cpp.
 absl::Status configure_game_orientation(
     const std::string& game_dir_string,
-    const std::function<absl::StatusOr<RinkProfile>(const cv::Mat&)>& infer_rink,
+    const std::function<absl::StatusOr<RinkOrientationInference>()>& create_rink_inference,
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled,
     const CameraSourceStarts& source_starts,
     const CameraFrameFlips& flips,
     const YAML::Node* effective_config) {
   const fs::path game_dir(game_dir_string);
+  // Each camera's frame. Those of a game with two cameras are read on threads
+  // of their own while this thread creates the session; their futures wait
+  // for the work when they go, so no return leaves a thread behind. Any other
+  // number of cameras cannot be given sides, and each of them is read only
+  // when its turn asks for its frame.
+  std::map<std::string, std::future<absl::StatusOr<cv::Mat>>> frames;
+  // What ends the function before its first inference, if anything does. The
+  // session used to exist before any of this was looked at, so it is still
+  // created, and its failure reported, first.
+  absl::Status before_inference;
   auto videos = get_available_videos(game_dir.string(), false, effective_config);
-  if (!videos.ok())
-    return videos.status();
-  const auto chapters_status = ValidateDiscoveredCameraChapters(*videos);
-  if (!chapters_status.ok())
-    std::cerr << "Warning: " << chapters_status.message() << " Continuing with the selected inputs.\n";
-  if (videos->count("left") && videos->count("right")) {
+  bool sides_named = false;
+  if (!videos.ok()) {
+    before_inference = videos.status();
+  } else {
+    const auto chapters_status = ValidateDiscoveredCameraChapters(*videos);
+    if (!chapters_status.ok())
+      std::cerr << "Warning: " << chapters_status.message() << " Continuing with the selected inputs.\n";
+    sides_named = videos->count("left") && videos->count("right");
+  }
+  if (videos.ok() && !sides_named) {
+    std::vector<std::string> first_chapters;
+    for (const auto& [camera, chapters] : *videos)
+      if (camera != "stitched" && !chapters.empty())
+        first_chapters.push_back(chapters.begin()->second);
+    before_inference = ValidateCameraSourceStarts(source_starts, game_dir, first_chapters);
+    // A game folder can hold any number of recordings, and the inferences end
+    // at the third camera at the latest: only a pair is read ahead of them.
+    const bool read_ahead = first_chapters.size() == 2;
+    // A frame's work keeps its own copy of the camera: the discovered ones
+    // go before the futures do.
+    for (const auto& [camera, chapters] : *videos) {
+      if (!before_inference.ok() || camera == "stitched" || chapters.empty())
+        continue;
+      auto read = [&game_dir, &source_starts, &flips, camera = camera, chapters = chapters] {
+        return read_camera_orientation_frame(game_dir, camera, chapters, source_starts, flips);
+      };
+      frames[camera] = read_ahead ? hm::RunAhead(std::move(read)) : std::async(std::launch::deferred, std::move(read));
+    }
+  }
+  RinkOrientationInference infer_rink;
+  HM_ASSIGN_OR_RETURN(infer_rink, create_rink_inference());
+  HM_RETURN_IF_ERROR(before_inference);
+  if (sides_named) {
     return orientation_internal::save_orientation_config(
         game_dir, videos->at("left"), videos->at("right"), expected_invalidation_id);
   }
-
-  std::vector<std::string> first_chapters;
-  for (const auto& [camera, chapters] : *videos)
-    if (camera != "stitched" && !chapters.empty())
-      first_chapters.push_back(chapters.begin()->second);
-  const auto starts_status = ValidateCameraSourceStarts(source_starts, game_dir, first_chapters);
-  if (!starts_status.ok())
-    return starts_status;
   std::map<std::string, VideoChapter> oriented;
   for (const auto& [camera, chapters] : *videos) {
     if (is_cancelled && is_cancelled())
       return absl::CancelledError("Camera orientation cancelled");
     if (camera == "stitched" || chapters.empty())
       continue;
-    std::vector<std::string> playlist;
-    for (const auto& [number, file] : chapters)
-      playlist.push_back((game_dir / file).string());
-    const double start = CameraSourceStart(source_starts, game_dir, playlist.front());
-    const auto window = CameraRecordingWindowAt(playlist, start, 1);
-    if (!window.ok())
-      return window.status();
-    const auto& selected = window->chapters.front();
-    media::FrameFlip flip;
-    HM_ASSIGN_OR_RETURN(flip, SourceFrameFlip(flips, game_dir, playlist));
+    // A camera's frame is asked for at its turn, so a frame that could not be
+    // read is reported after what an earlier camera's inference found.
     cv::Mat first_frame;
-    HM_ASSIGN_OR_RETURN(
-        first_frame,
-        orientation_internal::read_orientation_frame(
-            selected.file, selected.start_seconds, selected.display.corrected(flip)));
+    HM_ASSIGN_OR_RETURN(first_frame, frames.at(camera).get());
+    hm::ScopedStepTimer infer_timer("startup", "roles-infer", camera);
     auto rink = infer_rink(first_frame);
+    infer_timer.Stop();
     if (!rink.ok()) {
       return absl::Status(
           rink.status().code(),

@@ -1,11 +1,55 @@
 #include "hstream/src/libs/stitching/PlayerFrameOverlap.h"
 
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 
 using namespace hm::stitching;
 namespace {
+// A PNG's width and height, from its header.
+bool png_size(const std::filesystem::path& path, cv::Size* size) {
+  unsigned char header[24] = {};
+  std::ifstream input(path, std::ios::binary);
+  if (!input.read(reinterpret_cast<char*>(header), sizeof(header)))
+    return false;
+  const auto word = [&](int offset) {
+    return (header[offset] << 24) | (header[offset + 1] << 16) | (header[offset + 2] << 8) | header[offset + 3];
+  };
+  *size = cv::Size(word(16), word(20));
+  return size->width > 0 && size->height > 0;
+}
+
+// Off by default. With HSTREAM_TEST_OVERLAP_GAME naming a calibrated game, the overlap is loaded
+// from the game's published maps as an experiment's frame selection loads it, and its canvas, size,
+// coverage and a hash of its pixels are printed. Two generations of one solve print the same line
+// whatever form their files have: an in-process render's compact maps and placement files, or
+// uncompressed ones.
+int probe_game(const std::filesystem::path& game) {
+  std::array<cv::Size, 2> sources;
+  const std::filesystem::path state = game / "_hockeymon";
+  if (!png_size(state / "left.png", &sources[0]) || !png_size(state / "right.png", &sources[1])) {
+    std::cerr << "FAIL: the game's stills cannot be read\n";
+    return 1;
+  }
+  const auto overlap = LoadPlayerFrameOverlap(game, sources, 0, 0);
+  if (!overlap.ok()) {
+    std::cerr << "FAIL: " << overlap.status() << '\n';
+    return 1;
+  }
+  uint64_t hash = 1469598103934665603ULL;
+  for (int row = 0; row < overlap->mask.rows; ++row)
+    for (int column = 0; column < overlap->mask.cols; ++column)
+      hash = (hash ^ overlap->mask.at<uint8_t>(row, column)) * 1099511628211ULL;
+  std::cout << "overlap canvas " << overlap->canvas_size.width << "x" << overlap->canvas_size.height << " mask "
+            << overlap->mask.cols << "x" << overlap->mask.rows << " shared " << cv::countNonZero(overlap->mask)
+            << " hash " << hash << '\n';
+  return 0;
+}
+
 bool expect(bool condition, const char* message) {
   if (!condition)
     std::cerr << "FAIL: " << message << '\n';
@@ -21,6 +65,8 @@ PlayerFrameRemap map(int width, int height, double x, double y) {
 } // namespace
 
 int main() {
+  if (const char* game = std::getenv("HSTREAM_TEST_OVERLAP_GAME"))
+    return probe_game(game);
   bool ok = true;
   std::array<PlayerFrameRemap, 2> maps{map(8, 8, -3, 5), map(8, 8, 1, 5)};
   auto overlap = BuildPlayerFrameOverlap(maps, {12, 8}, 0, 100);

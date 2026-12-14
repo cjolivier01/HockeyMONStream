@@ -91,6 +91,7 @@ filegroup(
         "CameraExperimentPreviewWorker.h",
         "CameraExperimentSource.cpp",
         "CameraExperimentSource.h",
+        "CalibrationDialogTiming.h",
         "RinkLevelingDialog.cpp",
         "RinkLevelingDialog.h",
         "RinkMaskPaintDialog.cpp",
@@ -335,6 +336,14 @@ cc_library(
 )
 
 cc_library(
+    name = "calibration_dialog_timing",
+    hdrs = ["CalibrationDialogTiming.h"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = ["//src/libs/common:step_timing", "@qt//:qt_core"],
+)
+
+cc_library(
     name = "rink_leveling_dialog",
     srcs = ["RinkLevelingDialog.cpp"],
     hdrs = ["RinkLevelingDialog.h"],
@@ -342,6 +351,7 @@ cc_library(
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
     deps = [
+        ":calibration_dialog_timing",
         ":preview_dialog_window",
         ":value_control_wheel",
         ":rink_map_dialog",
@@ -351,6 +361,7 @@ cc_library(
         "//src/libs/stitching:game_config",
         "//src/libs/stitching:hugin_project",
         "//src/libs/stitching:rink_leveling",
+        "//src/libs/stitching:stitching_reframe",
         "@qt//:qt_widgets",
     ],
 )
@@ -412,6 +423,7 @@ cc_library(
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
     deps = [
+        ":calibration_dialog_timing",
         ":preview_dialog_window",
         ":value_control_wheel",
         ":action_icons",
@@ -1115,6 +1127,8 @@ cc_library(
         "//src/libs/stitching:stitching_algorithms",
         "//src/libs/stitching:stitching_reframe",
         "//src/libs/stitching:stitching_calibration_controls",
+        "//src/libs/stitching:stitching_core",
+        "//src/libs/common:step_timing",
         "//src/libs/stitching:video_discovery",
         "@qt//:qt_widgets",
         "@yaml-cpp",
@@ -1303,7 +1317,6 @@ cc_test(
         "//src/apps/hstream-job:hstream-job",
         "//configs:play_tracker_config.yaml",
         "//configs:ds_hockey_app_config.yaml",
-        "//configs:ds_hockey_configure_stitching.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8_hockey_fp16.yaml",
         "//configs:config_infer_yolov8_hockey_bf16.yaml",
@@ -1374,6 +1387,7 @@ cc_test(
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
+        ":ansi_log_format",
         ":rink_leveling_dialog",
         ":scoreboard_selection_dialog",
         "//src/libs/stitching:canvas_constraint_check",
@@ -1403,9 +1417,12 @@ cc_test(
     srcs = ["ProjectionCropDialogTest.cpp"],
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
+    linkopts = ["-pthread"],
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
+        ":ansi_log_format",
         ":projection_crop_dialog",
+        "//src/libs/stitching:canvas_constraint_check",
         "@qt//:qt_test",
         "@qt//:qt_widgets",
     ],
@@ -1496,7 +1513,6 @@ cc_test(
     data = [
         "//configs:play_tracker_config.yaml",
         "//configs:ds_hockey_app_config.yaml",
-        "//configs:ds_hockey_configure_stitching.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8_hockey_fp16.yaml",
         "//configs:config_infer_yolov8_hockey_bf16.yaml",
@@ -1532,7 +1548,6 @@ cc_test(
     data = [
         "//configs:play_tracker_config.yaml",
         "//configs:ds_hockey_app_config.yaml",
-        "//configs:ds_hockey_configure_stitching.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8_hockey_fp16.yaml",
         "//configs:config_infer_yolov8_hockey_bf16.yaml",
@@ -2058,7 +2073,6 @@ cc_test(
     data = [
         "//configs:play_tracker_config.yaml",
         "//configs:ds_hockey_app_config.yaml",
-        "//configs:ds_hockey_configure_stitching.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8_hockey_fp16.yaml",
         "//configs:config_infer_yolov8_hockey_bf16.yaml",

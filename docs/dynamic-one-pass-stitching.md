@@ -50,8 +50,8 @@ A NONA-backend generation publishes, for camera `N` of 0 and 1:
 | File | Content |
 | --- | --- |
 | `mapping_000N_x.tif`, `mapping_000N_y.tif` | One 16-bit sample a pixel: the source column and row that pixel copies, 65535 where the camera does not cover it. |
-| `mapping_000N.tif` | The camera's still through those maps, RGBA in the still's depth. Its TIFF position and resolution tags place the camera in the panorama, and they are what calibration and the stitcher read; only `enblend` reads its pixels. |
-| `seam_file.png` | 8-bit, the size of the canvas, the union of the two placements: 0 where camera 0 is used and 255 where camera 1 is. |
+| `mapping_000N.tif` | Its TIFF size, position and resolution tags place the camera in the panorama, and they are what calibration and the stitcher read. From `nona` its pixels are the camera's still through those maps, RGBA in the still's depth, which only `enblend` reads. From `PanoramaRender` they are one 8-bit sample a pixel, 255 where the camera has a source pixel and 0 elsewhere. |
+| `seam_file.png` | Grey, the size of the canvas, the union of the two placements: 0 where camera 0 is used and 255 where camera 1 is. 8 bits a pixel from `enblend`, 1 bit from `PanoramaRender`; both decode to the same two values. |
 | `panorama.tif` | The blended still on that canvas, RGBA. Nothing at run time reads it; it is the picture a person checks a calibration with. |
 
 `stitching/PanoramaRender` renders all of them in one pass, and it is the renderer a calibration uses unless told
@@ -60,9 +60,23 @@ evaluates the project's panorama-to-image transform at a grid of panorama pixels
 on a small one, a cubic interpolates between the nodes in double precision, and the coordinate is rounded half up and
 kept when it is a source pixel, which is nona's rule. Against `nona` on the two 8K projects in
 `docs/calibration-wall-time.md`, 10 to 24 coordinates in 22 to 48 million differ in each map, all by one pixel, and the
-covered pixels are the same set. Its files are uncompressed classic TIFFs with a resolution of one pixel a unit, so a
-placement reads back as the exact integer; `nona` writes the remap as BigTIFF with its position in inches at 150 pixels
-an inch, 38.9067 for pixel 5836.
+covered pixels are the same set. Its files are classic TIFFs with a resolution of one pixel a unit, so a placement
+reads back as the exact integer; `nona` writes the remap as BigTIFF with its position in inches at 150 pixels an inch,
+38.9067 for pixel 5836.
+
+The renderer writes its files in a compact form. The four coordinate maps and the two placement files are
+Deflate-compressed strips (zlib level 6, no predictor: the stitcher's loader decodes those within 0.05 s of uncompressed
+maps for the reference canvas, and takes twice as long with a predictor), and the seam is one bit a pixel. Nothing that reads a published set needs more:
+the stitcher, calibration's validators, promotion, reframing, the dialogs and the exports read the maps, the seam labels
+and the placement tags, which are the same values in either form. A camera's remapped pixels are not written at all:
+the renderer makes its seam from the stills and the maps, and no reader here or in hm-cupano decodes them. HockeyMON's
+Python blender is the one reader that would, when it rebuilds a seam with `enblend` from the `mapping_000N.tif` files.
+It does that for a missing seam, a forced rebuild, or a seam older than a mapping file, which the order below rules
+out; on a compact generation it must not be forced. `panorama.tif` keeps its uncompressed 16-bit form.
+`HM_STITCH_ARTIFACT_FORMAT=classic` in the environment makes a process write the files as before, uncompressed, with each
+camera's RGBA remap and an 8-bit seam. It is a diagnostic switch for comparing the two forms; any other value than
+`compact` or `classic` fails the calibration before it renders. `nona` and `enblend` output is not rewritten, and a
+generation already on disk keeps its files.
 
 The eight files are written at once, on threads of their own, except the seam: `seam_file.png` is written when the six
 mapping files are complete and synced. HockeyMON's Python blender takes a `mapping_000N.tif` newer than the seam for a
@@ -107,17 +121,30 @@ share is the smaller of the two where the boundary has fewer than 800 pixels.
 
 The pixel bound was chosen, and the share kept, from renders of the reference pair, each view framed as a calibration
 frames it (`pano_modify --rotate=Y,P,R --fov=AUTO --canvas=AUTO`, or `--canvas=N%` for a smaller canvas) and rendered
-with `panorama-render`:
+with `panorama-render`. `pano_modify` reads `N%` as a whole percent and drops a fraction, so the three sizes that were
+asked for as 12.5%, 6.25% and 3.125% are 12%, 6% and 3% of the automatic canvas and are called that here:
 
 - The views that ship have 0 to 4 such pixels at full size: 4 in 7949 for the default project of a new game, 0 in 5457
   for the saved, cropped calibration, 0 to 2 for the baseline rink profiles and 1 for the reference leveling
-  (0, -34, 4.3). Over 208 renders of them at canvas sizes from 6.25% of full size up, 202 have 6 or fewer, and the two
-  largest have 12 and 13: the first baseline rink profile at 20% and at 10%. All 208 render.
+  (0, -34, 4.3). Over 203 renders of them, the five uncropped views at 38 canvas sizes from 6% of full size up and the
+  saved calibration at 13, 197 have 6 or fewer, and the two largest have 12 and 13: the first baseline rink profile,
+  (0, -23.8, 4.3), at 20% and at 10%. All 203 render.
+- Those sizes are samples, and between them a view that ships can have more. In the review of this bound the five
+  uncropped views were scaled as `render_staged_project` scales a canvas under `stitching.max_output_width`, for every
+  cap from 4096 to 16384 in steps of 64, and counted with the renderer's own functions. 960 of the 965 render. The five
+  declined are the first baseline rink profile, at caps 4160, 5184, 6528, 7552 and 7872 with 17 to 27 such pixels; at
+  9216 it has exactly 16 and renders. None of those five caps is a multiple of 256, the step of the Max stitched width
+  control in the desktop and the browser, and no view is declined at a multiple of 256. The other four views have at
+  most 15. A game on that profile can therefore take `nona` and `enblend` under a cap, which costs their time, not the
+  picture. These were projects scaled with `pano_modify`, not calibrations run under a cap.
 - The rolled views looked at have them in one run at a tip of the overlap. Seen at twice full size, runs of 107 and
   150 pixels, the default view rolled by 7 and by 7.5 degrees, cut a post off along a straight line; runs of 36, 56
   and 77 pixels across a beam show a small step; runs of 11 to 44 pixels where the picture is plain, and of 15 and 20
   across the beam, show at most a faint one. Whether a run shows depends on what it crosses, so the bound is on its
-  length.
+  length. The stretch a render has on an image edge is longer than its count by the part beside a thin strip, which is
+  not counted: in the review's recount an accepted render has up to 46 uncounted changes of camera in one run next to
+  its counted ones (45 next to 15 counted, along 57 pixels, in the (0, 10, 6) view at a quarter size; 46 in a
+  variation of the project with the cameras rolled 12 degrees against each other).
 - 86 rotated views, most of them rolled by 3 to 10 degrees at pitches from 0 to -34:
 
   | Canvas | Rendered with the share alone | Rendered now | On an image edge where it renders | Where it no longer does |
@@ -125,20 +152,39 @@ with `panorama-render`:
   | Full size | 58 | 33 | 0 to 16 | 20 to 264 |
   | 50% | 52 | 35 | 0 to 13 | 18 to 122 |
   | 25% | 49 | 32 | 0 to 15 | 21 to 52 |
-  | 12.5% | 44 | 40 | 0 to 13 | 24 to 31 |
-  | 6.25% | 54 | 54 | 0 to 14 | |
-  | 3.125% | 42 | 42 | 0 to 7 | |
+  | 12% | 44 | 40 | 0 to 13 | 24 to 31 |
+  | 6% | 54 | 54 | 0 to 14 | |
+  | 3% | 42 | 42 | 0 to 7 | |
 
-  At 3.125% the share alone declines 28 of them, with 6 to 16 such pixels in 230 to 405. From 6.25% up every view the
-  share declines has more than 16.
+  At 3% the share alone declines 28 of them, with 6 to 16 such pixels in 230 to 405. At the five larger sizes every
+  view the share declines has more than 16. Other sizes give other numbers: at canvases set to 12.5%, 6.25% and 3.125%
+  of the automatic one with `--canvas=WxH`, the review's recount has 42, 47 and 48 of the 86 rendering, and at 6.25%
+  the share alone declines two views, with 14 of 535 and 15 of 529.
 
 The count is a property of where the path happens to end, so it is not the same at every canvas size and near-identical
 views land on either side of the bounds. The default view rolled by 7.5 degrees has 153 such pixels at full size, 94 at
-50%, 28 at 25% and 68 at 12.5%. At full size the (0, -34) leveling has 3 rolled by 7.3 degrees, 50 by 7.4, 264 by 7.65
-and 3 by 7.7. A small roll is not exempt: at full size the default view has 1 rolled by 3 degrees, 25 by 4, 1 by 5 and
-46 by 5.5, so the rolls by 4 and by 5.5 degrees are declined. A declined view costs the time of `nona` and `enblend`,
-not the picture. Drawing the path to the crossing of the two outlines would let these views render in process. That is a
-change to the seam search, and it is not made here.
+50%, 28 at 25% and 68 at 12%. One pixel of canvas height can move it: the (0, -34) leveling rolled by 7.1 degrees has
+42 where the project's canvas is 2799x1915 and, in the review's recount, 3 where it is 2799x1914. At full size the
+(0, -34) leveling has 3 rolled by 7.3 degrees, 50 by 7.4, 264 by 7.65 and 3 by 7.7. A small roll is not exempt: at full
+size the default view has 1 rolled by 3 degrees, 25 by 4, 1 by 5 and 46 by 5.5, so the rolls by 4 and by 5.5 degrees
+are declined. A declined view costs the time of `nona` and `enblend`, not the picture. Drawing the path to the crossing
+of the two outlines would let these views render in process. That is a change to the seam search, and it is not made
+here.
+
+The bounds limit what an accepted render has at such a tip. They do not make it right. A pixel that one camera alone
+covers keeps that camera and, within the blend's reach of the seam, takes that camera's correction. Where it lies on
+the other camera's side of the seam, as it can only where the boundary follows an image edge, that correction is most
+of the difference between the cameras, continued from the nearest lattice cell both cover. Of 202 accepted renders the
+review examined for this, 24 have pixels of single coverage at a tip that are more than 8% of full scale off their
+camera, at most 12.5%, and one has them black: the default view rotated by (0, 10, 6) at a quarter of its automatic
+size, a canvas 4594 pixels wide with 15 of 2076 boundary pixels on an image edge. Its `panorama.tif` has 241 opaque
+black pixels, a patch 21 wide and 16 high at the lower tip of the overlap, where the one camera that covers them has
+10% to 22% of full scale in its brightest channel. They are that camera's pixels on the other camera's side of the
+seam. The rotation is a stress view, not a rink leveling; the 25 renders of the views that ship among the 202 are at
+most 10.5% off there. The live stitcher makes its own blend from the maps and the seam and does not use this
+correction, so the patch is in `panorama.tif` alone; the stitcher's picture of that view was not made. Not carrying
+the correction into pixels one camera covers alone, together with drawing the seam to the crossing of the two outlines,
+is left for a change of its own.
 
 The seam goes down the overlap once, so the box around its label changes is narrow: 497 of 12050 columns on the cropped
 reference project, where enblend's seam with its detours and stray labels gave 6604. hm-cupano's
@@ -178,14 +224,72 @@ reason is one line; what a failing `pano_trafo` printed is cut to its first. Aut
 render with `stitching.canvas_renderer: hugin`, which does not try the in-process renderer at all. Both paths go through
 the same validation, provenance and publication.
 
+The validation before publication holds every staged generation to the same rules: each coordinate pair is mapped or
+unmapped as a whole, a mapped pair addresses a pixel of its still, each camera maps enough of its rectangle, and the
+seam names both cameras. For `nona` and `enblend` output, and for a generation that is promoted from an experiment, it
+decodes the four coordinate maps and the seam from the staged files. For an in-process render it reads them from the
+images the renderer encoded those files from, which it still holds, on up to sixteen threads; of the files it reads
+what places them: that the required ones exist, the project's canvas and projection, each mapping file's header and
+placement tags with its first and last strip, the stills' headers, and that the seam fills the canvas. The files are
+lossless encodings of those images, which `panorama_render_test` holds for both forms. `HM_STITCH_VALIDATE_STAGED_FILES=1`
+in the environment is the diagnostic cross-check: the staged maps and seam are decoded as well, by the same code that
+validates the other path, and each has to equal its image, or publication fails with a data-loss status. Images that
+do not describe the staged placement, or a staged seam that does not fill the canvas, are not used: such a generation
+is validated from its files alone.
+
+The stitcher's first load after such a render does not decode the published files either. Once the generation is
+committed, `HuginProject::Configure` and `Reframe` keep the validated images under the logical id and fingerprint
+written to the generation's sidecar: one offer a process, withdrawn by the next render through either. They keep them
+only for a caller that asked. The stitcher holds a `HuginProject::RenderedImagesRequest` around its own configure and
+reframe calls, because its next load takes the images. A publication for any other caller, a web job's saved-view edit
+or `stitching-replay`, keeps nothing: no load in such a process would take the images, and they are as large as the
+control masks.
+
+Both backends' stitcher stages lock the artifacts with `lock_stitching_artifacts_for_stitcher` and fill hm-cupano's
+`ControlMasks` with `stitching/ControlMaskImages`. Under the artifact lock that call runs the checks on the published
+files that do not decode them (the dependency order, the byte bounds, the placement tags and map headers, the
+provenance against the configuration, the seam's layout) and then reads the sidecar: when it names the offered id and
+fingerprint and the bindings it recorded are the files' bindings now, nobody has published, rolled back or replaced a
+file since the render, and the load takes the images. `FillControlMasks` hands them to hm-cupano as its own loader
+would have left them: the four maps, the positions moved so that the smaller of each coordinate is zero, and the seam
+as 1 where camera 0 is used; `control_mask_images_test` holds that equal to `ControlMasks::load` of the same render's
+files in both forms. No snapshot is made, nothing is hashed before the masks exist, and the images are released when
+the masks are filled, so they are held for the time between publication and the load. A stitcher load that does not
+take them, because the sidecar or a binding has changed, releases them when it returns: they are as large as the
+control masks, and the next render may be hours away.
+
+This changes what the first load proves. A load from the files decodes the bytes whose hash is in the sidecar; this
+one uses the images those bytes were encoded from and never decodes them. What still looks at the published files:
+the checks above before the images are taken, and after the masks are filled the same `verify()` every load ends
+with, which compares the sidecar and every artifact's binding with what they were when the load began and, where
+metadata is not trusted (NFS, SMB, FUSE), hashes the published files against the sidecar's fingerprint. A file that
+was replaced or rewritten is therefore still found; a published file that is intact and does not decode to what was
+rendered is not, which is what the encoder tests and the two cross-checks are for. The hand-over goes to one load.
+Every later load in the process (the rebuild for playback, a seek's reconstruction), every other process, every other
+reader of the load API (`lock_stitching_artifacts_for_load`: the export, the overlap analysis) and every generation
+`nona` and `enblend` rendered load from the files as before. `HM_STITCH_HANDOFF=0` in the environment keeps no
+images, so that the first load reads the files too, and `HM_STITCH_VERIFY_HANDOFF=1` makes the load that takes the
+images also decode the published files and fail with a data-loss status unless they give the same maps, seam and
+positions. The stitcher's `load-masks` record then reads `rendered images and files`, as `canvas-validate` does under
+`HM_STITCH_VALIDATE_STAGED_FILES=1`, so a log shows whether a run compared.
+
+These three switches are `0` or `1`, and unset or empty is the default: `HM_STITCH_VALIDATE_STAGED_FILES` and
+`HM_STITCH_VERIFY_HANDOFF` off, `HM_STITCH_HANDOFF` on. Any other value fails a calibration or a reframe before it
+renders in process, as an unknown `HM_STITCH_ARTIFACT_FORMAT` does: read as unset, a mistyped comparison run would
+pass without having compared anything. A process that renders with `nona` and `enblend`, and a load from the files,
+never read them.
+
 A render that fails without declining takes the same path, after `Native stitch render failed (code: message); rendering
-with nona and enblend`. The code is the status code's name in lower case: the failure synthesis
-(`stitching/CalibrationFailure`) takes a line with a status code in upper case for what may have ended a calibration,
-and this render ended nothing. Both lines name enblend and stay among the diagnostics a later failure shows. The
-renderer is new and the two tools are the reference, so an error inside it (an exception, memory, a file it could not
-write) does not stop a calibration they can finish. What is wrong with the input stops it all the same: a still that
-cannot be read fails `nona`, and a staging directory that cannot be written fails the checks that follow it, as both do
-with `stitching.canvas_renderer: hugin`. A cancelled render is not retried; the calibration ends cancelled.
+with nona and enblend`. The code is the status code's name in lower case, because this render ended nothing and the
+readers of the log take a status code in upper case for what may have ended a calibration: the failure synthesis
+(`stitching/CalibrationFailure`), the Stitching Experiments dialog's scan of a failed candidate's output
+(`candidate_process_error`) and the browser's calibration progress dialog. All three match case. A test replays the
+line through the first; the other two were read, not tested. The declined line and the failed line both name enblend
+and stay among the diagnostics a later failure shows. The renderer is new and the two tools are the reference, so an
+error inside it (an exception, memory, a file it could not write) does not stop a calibration they can finish. What is
+wrong with the input stops it all the same: a still that cannot be read fails `nona`, and a staging directory that
+cannot be written fails the checks that follow it, as both do with `stitching.canvas_renderer: hugin`. A cancelled
+render is not retried; the calibration ends cancelled.
 
 ### Choosing the renderer
 

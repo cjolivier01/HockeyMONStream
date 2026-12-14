@@ -862,6 +862,11 @@ absl::StatusOr<std::vector<FeatureMatch>> FeatureMatcher::SelectControlPoints(
   return selected;
 }
 
+bool FeatureMatcher::InfersConcurrently(ControlPointMatcher matcher, ControlPointFiltering filtering) {
+  return matcher == ControlPointMatcher::kAkazeHamming && !filtering.epipolar_ransac &&
+      !filtering.homography_consistency;
+}
+
 absl::StatusOr<FeatureMatchResult> FeatureMatcher::Infer(
     const cv::Mat& left_bgr,
     const cv::Mat& right_bgr,

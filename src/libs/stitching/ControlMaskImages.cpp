@@ -1,0 +1,185 @@
+#include "hstream/src/libs/stitching/ControlMaskImages.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <system_error>
+#include <thread>
+#include <vector>
+
+#include <opencv2/core.hpp>
+
+#include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/stitching/HuginProject.h"
+
+namespace hm::stitching {
+namespace {
+
+// Runs every task, each on a thread of its own where one can be had.
+void run_together(const std::vector<std::function<void()>>& tasks) {
+  std::vector<std::thread> threads;
+  size_t started = 1;
+  try {
+    for (; started < tasks.size(); ++started)
+      threads.emplace_back(tasks[started]);
+  } catch (const std::system_error&) {
+    // The tasks without a thread run here.
+  }
+  if (!tasks.empty())
+    tasks[0]();
+  for (std::thread& thread : threads)
+    thread.join();
+  for (size_t task = started; task < tasks.size(); ++task)
+    tasks[task]();
+}
+
+// The stitcher uploads a map as one block of rows * cols samples. A renderer's map is a view
+// into the larger area it worked in, whose rows are further apart than that.
+cv::Mat contiguous(const cv::Mat& map) {
+  return map.isContinuous() ? map : map.clone();
+}
+
+// 1 where the labels are 0 and 0 where they are 255, which is what ControlMasks::load makes of
+// a seam whose smaller value is 0. `counts` receives how many labels were 0, 255 and neither.
+void seam_rows(const cv::Mat& labels, int first, int end, cv::Mat* seam, std::array<int64_t, 3>* counts) {
+  int64_t zeros = 0, others = 0;
+  for (int row = first; row < end; ++row) {
+    const uint8_t* const in = labels.ptr<uint8_t>(row);
+    uint8_t* const out = seam->ptr<uint8_t>(row);
+    int row_zeros = 0, row_others = 0;
+    for (int column = 0; column < labels.cols; ++column) {
+      const uint8_t value = in[column];
+      out[column] = value == 0 ? 1 : 0;
+      row_zeros += value == 0;
+      row_others += value != 0 && value != 255;
+    }
+    zeros += row_zeros;
+    others += row_others;
+  }
+  (*counts)[0] = zeros;
+  (*counts)[1] = static_cast<int64_t>(end - first) * labels.cols - zeros - others;
+  (*counts)[2] = others;
+}
+
+bool same_image(const cv::Mat& first, const cv::Mat& second) {
+  return first.type() == second.type() && first.size() == second.size() &&
+      (first.empty() || cv::norm(first, second, cv::NORM_INF) == 0);
+}
+
+bool same_masks(const hm::pano::ControlMasks& first, const hm::pano::ControlMasks& second) {
+  if (first.positions.size() != 2 || second.positions.size() != 2)
+    return false;
+  for (size_t camera = 0; camera < 2; ++camera)
+    if (first.positions[camera].xpos != second.positions[camera].xpos ||
+        first.positions[camera].ypos != second.positions[camera].ypos)
+      return false;
+  return same_image(first.img1_col, second.img1_col) && same_image(first.img1_row, second.img1_row) &&
+      same_image(first.img2_col, second.img2_col) && same_image(first.img2_row, second.img2_row) &&
+      same_image(first.whole_seam_mask_image, second.whole_seam_mask_image);
+}
+
+} // namespace
+
+bool FillControlMasks(const PanoramaRendered& rendered, int max_output_width, hm::pano::ControlMasks* masks) {
+  *masks = hm::pano::ControlMasks();
+  const auto& cameras = rendered.maps.cameras;
+  for (const PanoramaCameraMap& camera : cameras)
+    if (camera.x.empty() || camera.x.type() != CV_16UC1 || camera.y.type() != CV_16UC1 ||
+        camera.x.size() != camera.rectangle.size() || camera.y.size() != camera.rectangle.size())
+      return false;
+  const cv::Rect canvas = cameras[0].rectangle | cameras[1].rectangle;
+  if (max_output_width > 0 && canvas.width > max_output_width)
+    return false;
+  const cv::Mat& labels = rendered.labels;
+  if (labels.type() != CV_8UC1 || labels.size() != canvas.size())
+    return false;
+
+  // The four maps are copied where they have to be and the seam is converted, all at once.
+  std::array<cv::Mat, 4> maps;
+  cv::Mat seam(labels.size(), CV_8UC1);
+  const int bands = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 8);
+  std::vector<std::array<int64_t, 3>> counts(static_cast<size_t>(bands), std::array<int64_t, 3>{0, 0, 0});
+  std::vector<std::function<void()>> tasks;
+  for (size_t camera = 0; camera < 2; ++camera) {
+    tasks.push_back([&maps, &cameras, camera] { maps[2 * camera] = contiguous(cameras[camera].x); });
+    tasks.push_back([&maps, &cameras, camera] { maps[2 * camera + 1] = contiguous(cameras[camera].y); });
+  }
+  for (int band = 0; band < bands; ++band) {
+    const int first = static_cast<int>(static_cast<int64_t>(labels.rows) * band / bands);
+    const int end = static_cast<int>(static_cast<int64_t>(labels.rows) * (band + 1) / bands);
+    tasks.push_back([&labels, &seam, &counts, band, first, end] {
+      seam_rows(labels, first, end, &seam, &counts[static_cast<size_t>(band)]);
+    });
+  }
+  run_together(tasks);
+  int64_t zeros = 0, full = 0, others = 0;
+  for (const auto& count : counts) {
+    zeros += count[0];
+    full += count[1];
+    others += count[2];
+  }
+  // Labels of one camera, or of anything but the two, are not a rendered seam.
+  if (zeros == 0 || full == 0 || others != 0)
+    return false;
+
+  masks->img1_col = maps[0];
+  masks->img1_row = maps[1];
+  masks->img2_col = maps[2];
+  masks->img2_row = maps[3];
+  masks->whole_seam_mask_image = seam;
+  masks->positions = {
+      hm::pano::SpatialTiff{
+          static_cast<float>(cameras[0].rectangle.x - canvas.x), static_cast<float>(cameras[0].rectangle.y - canvas.y)},
+      hm::pano::SpatialTiff{
+          static_cast<float>(cameras[1].rectangle.x - canvas.x), static_cast<float>(cameras[1].rectangle.y - canvas.y)},
+  };
+  return true;
+}
+
+absl::Status LoadControlMasks(
+    LockedStitchingArtifacts* artifacts,
+    const std::string& game_directory,
+    int max_output_width,
+    hm::pano::ControlMasks* masks,
+    bool* cross_checked) {
+  if (cross_checked != nullptr)
+    *cross_checked = false;
+  if (artifacts->rendered == nullptr) {
+    // A lock that handed the images over made no snapshot of the files: its snapshot has no
+    // directory. Once a first call has taken the images there is nothing left to load from,
+    // and an empty directory would make hm-cupano read the process's working directory.
+    if (artifacts->load_snapshot && artifacts->load_snapshot->directory().empty())
+      return absl::FailedPreconditionError(
+          "The rendered images of " + game_directory + " were already taken from this lock");
+    const std::string directory =
+        artifacts->load_snapshot ? artifacts->load_snapshot->directory().string() : game_directory;
+    if (!masks->load(directory, max_output_width))
+      return absl::NotFoundError("Could not load control masks from " + directory);
+    return absl::OkStatus();
+  }
+  // The switch is read before the images are taken: a value that is neither 0 nor 1 is an
+  // error, not a run that passes without having compared.
+  bool verify = false;
+  HM_ASSIGN_OR_RETURN(verify, HuginProject::DiagnosticSwitch("HM_STITCH_VERIFY_HANDOFF", false));
+  // One load gets the images, and they are as large as the masks they fill.
+  const std::shared_ptr<const PanoramaRendered> rendered = std::move(artifacts->rendered);
+  if (!FillControlMasks(*rendered, max_output_width, masks))
+    return absl::NotFoundError("Could not fill control masks from the rendered images of " + game_directory);
+  if (verify) {
+    if (cross_checked != nullptr)
+      *cross_checked = true;
+    hm::pano::ControlMasks published;
+    if (!published.load(hm::game_storage::StateDirectory(game_directory).string(), max_output_width) ||
+        !same_masks(*masks, published)) {
+      *masks = hm::pano::ControlMasks();
+      return absl::DataLossError(
+          "The rendered maps and seam handed to the stitcher differ from the published files of " + game_directory);
+    }
+  }
+  return absl::OkStatus();
+}
+
+} // namespace hm::stitching

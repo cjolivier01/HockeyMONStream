@@ -446,7 +446,14 @@ children remain under their normal QProcess owners. Descendants that detach,
 clear their environment or become unreadable still belong to the guard's kernel
 scope. Native Pause asks the guard to stop its separate worker process group and
 waits for acknowledgment. The guard remains responsive to parent death and
-cancellation throughout. A missing local supervisor or killed guard cannot prove
+cancellation throughout. It reads its control receipt every
+`workflow.poll_interval_ms`, and between readings it sleeps until a child
+exits, stops or continues, so a command is reported complete when its last
+descendant is gone and not a poll interval later. Where a sandbox's system
+call filter refuses that wait, the guard sleeps the whole interval instead and
+reports the command at its next reading. A descendant being retired is
+still signalled once per interval, and at once when the signal changes.
+A missing local supervisor or killed guard cannot prove
 that escaped children died, so ambiguous local shutdown retains ownership and capacity.
 Restoring accounting, the expected deployment, storage or controller is safer
 than discarding durable recovery state.

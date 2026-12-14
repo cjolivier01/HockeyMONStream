@@ -24,7 +24,12 @@ cc_library(
 cc_test(
     name = "calibration_failure_test",
     srcs = ["CalibrationFailureTest.cpp"],
-    deps = [":calibration_failure_protocol"],
+    # :calibration_frame_exif for the line its writer prints when a chapter's own metadata cannot be read.
+    deps = [
+        ":calibration_failure_protocol",
+        ":calibration_frame_exif",
+        "@com_google_absl//absl/status:status",
+    ],
 )
 
 cc_library(
@@ -114,7 +119,7 @@ filegroup(
   name = "runtime_sources",
   srcs = glob(
     ["*.cpp", "*.h"],
-    exclude = ["*Test.cpp"],
+    exclude = ["*Test.cpp", "Test*.h"],
   ),
   visibility = ["//visibility:public"],
 )
@@ -275,6 +280,7 @@ cc_library(
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   implementation_deps = [
+    "//src/libs/common:run_ahead",
     "//src/libs/common:runtime_console",
     "//src/libs/common:step_timing",
     "//src/libs/common:runtime_control_config",
@@ -300,6 +306,7 @@ cc_library(
     ":feature_matcher",
     ":hugin_project",
     ":live_stitching_generation",
+    ":load_snapshot_scratch",
     ":rink_segmentation",
     ":rink_mask_input_store",
     ":transaction_state",
@@ -351,6 +358,21 @@ cc_library(
     "@com_google_absl//absl/status:status",
     "@com_google_absl//absl/status:statusor",
   ],
+)
+
+cc_library(
+  name = "load_snapshot_scratch",
+  srcs = ["LoadSnapshotScratch.cpp"],
+  hdrs = ["LoadSnapshotScratch.h"],
+  include_prefix = INCLUDE_PREFIX,
+  linkopts = ["-lcrypto"],
+  deps = [":canvas_constraint_check"],
+)
+
+cc_test(
+  name = "load_snapshot_scratch_test",
+  srcs = ["LoadSnapshotScratchTest.cpp"],
+  deps = [":load_snapshot_scratch"],
 )
 
 cc_library(
@@ -449,6 +471,25 @@ cc_test(
         "//:use_hip": [":stitching_core"],
         "//conditions:default": [":stitching"],
     }),
+)
+
+cc_test(
+    name = "field_mask_inference_image_test",
+    srcs = ["FieldMaskInferenceImageTest.cpp"],
+    deps = [
+        ":stitching_core",
+        "@opencv_linux//:opencv",
+    ],
+)
+
+cc_test(
+    name = "calibration_progress_record_test",
+    srcs = ["CalibrationProgressRecordTest.cpp"],
+    linkopts = ["-pthread"],
+    deps = [
+        ":stitching_core",
+        "//src/libs/common:step_timing",
+    ],
 )
 
 cc_test(
@@ -602,7 +643,7 @@ cc_library(
   srcs = ["PanoramaRender.cpp"],
   hdrs = ["PanoramaRender.h"],
   include_prefix = INCLUDE_PREFIX,
-  linkopts = ["-ltiff", "-pthread"],
+  linkopts = ["-ltiff", "-lz", "-pthread"],
   visibility = ["//visibility:public"],
   deps = [
     ":canvas_constraint_check",
@@ -655,12 +696,45 @@ cc_library(
   ],
 )
 
+# The live stitcher's control masks from an in-process render's images, for
+# both GPU backends' stitcher stages. See docs/dynamic-one-pass-stitching.md.
+cc_library(
+  name = "control_mask_images",
+  srcs = ["ControlMaskImages.cpp"],
+  hdrs = ["ControlMaskImages.h"],
+  include_prefix = INCLUDE_PREFIX,
+  linkopts = ["-pthread"],
+  visibility = ["//visibility:public"],
+  deps = [
+    ":hugin_project",
+    ":panorama_render",
+    ":stitching_core",
+    "//src/libs/common:game_storage",
+    "//src/libs/common:status_macros",
+    "@hm-cupano//src/pano:canvas",
+    "@opencv_linux//:opencv",
+    "@com_google_absl//absl/status:status",
+  ],
+)
+
+cc_test(
+  name = "control_mask_images_test",
+  srcs = ["ControlMaskImagesTest.cpp"],
+  deps = [
+    ":control_mask_images",
+    ":panorama_render",
+    "//src/libs/common:game_storage",
+    "@hm-cupano//src/pano:canvas",
+    "@opencv_linux//:opencv",
+  ],
+)
+
 # Renders one staged project directory with the native renderer, for
 # comparison with nona/enblend and for timing. See docs/calibration-wall-time.md.
 cc_binary(
   name = "panorama-render",
   srcs = ["PanoramaRenderMain.cpp"],
-  deps = [":canvas_constraint_check", ":hugin_project", ":panorama_render"],
+  deps = [":canvas_constraint_check", ":hugin_project", ":panorama_render", "@opencv_linux//:opencv"],
 )
 
 cc_binary(
@@ -732,6 +806,17 @@ cc_test(
     "//src/libs/media:test_mp4",
     "@yaml-cpp",
   ], testonly = True),
+)
+
+# The same code on every backend: its recordings are written by OpenCV.
+cc_test(
+  name = "orientation_overlap_test",
+  srcs = ["OrientationOverlapTest.cpp"],
+  deps = [
+    ":stitching_core",
+    "@opencv_linux//:opencv",
+    "@yaml-cpp",
+  ],
 )
 
 cc_test(
@@ -876,9 +961,14 @@ sh_test(
 CONFIGURE_STITCHING_TEST_DEPS = [
   "@hm-cupano//src/pano:canvas",
   ":canvas_constraint_check",
+  ":control_mask_images",
+  ":load_snapshot_scratch",
+  ":panorama_render",
   ":player_frame_selection",
   ":stitching",
+  ":transaction_state",
   "//src/libs/common:baseline_config",
+  "//src/libs/common:game_storage",
   "@opencv_linux//:opencv",
 ]
 
@@ -934,6 +1024,16 @@ cc_test(
   ),
 )
 
+# The same code on every backend: its recordings are muxed by the test.
+cc_test(
+  name = "synchronization_ahead_test",
+  srcs = ["SynchronizationAheadTest.cpp"],
+  deps = [
+    ":stitching_core",
+    "@opencv_linux//:opencv",
+  ],
+)
+
 cc_library(
   name = "correlation",
   srcs = [
@@ -959,13 +1059,15 @@ cc_library(
 
 cc_library(
     name = "calibration_frame_exif",
-    srcs = ["CalibrationFrameExif.cpp"],
+    srcs = ["CalibrationFrameExif.cpp", "GoproFrameMetadata.cpp"],
     data = ["@exiftool//:runtime"],
-    hdrs = ["CalibrationFrameExif.h"],
+    hdrs = ["CalibrationFrameExif.h", "GoproFrameMetadata.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
+        ":gopro_frame_document",
         "//src/libs/common:process",
+        "//src/libs/common:step_timing",
         "@bazel_tools//tools/cpp/runfiles",
         "@yaml-cpp",
         "@com_google_absl//absl/status:status",
@@ -973,14 +1075,65 @@ cc_library(
     ],
 )
 
+# A source chapter with camera metadata that ExifTool has to read, for the tests that tag stills.
+cc_library(
+    name = "test_camera_chapter",
+    testonly = True,
+    hdrs = ["TestCameraChapter.h"],
+    include_prefix = INCLUDE_PREFIX,
+)
+
 cc_test(
     name = "calibration_frame_exif_test",
     srcs = ["CalibrationFrameExifTest.cpp"],
     deps = [
         ":calibration_frame_exif",
+        ":test_camera_chapter",
+        ":test_gopro_chapter",
         "//src/libs/common:process",
         "@bazel_tools//tools/cpp/runfiles",
         "@yaml-cpp",
+    ],
+)
+
+# What ExifTool prints for the frames of a GoPro chapter, written without ExifTool. It sits below
+# :calibration_frame_exif, whose GoproFrameMetadata.cpp parses it, so that the frame EXIF writer can use the reader.
+cc_library(
+    name = "gopro_frame_document",
+    srcs = ["GoproFrameDocument.cpp"],
+    hdrs = ["GoproFrameDocument.h"],
+    # The numbers must come out as ExifTool's do: separate IEEE operations, never a fused multiply-add.
+    copts = ["-ffp-contract=off"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:private"],
+    deps = [
+        "@com_google_absl//absl/status:status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# GoPro chapters built byte by byte, which the native reader and ExifTool both read: for the test that compares the
+# two and for the tests that tag stills.
+cc_library(
+    name = "test_gopro_chapter",
+    testonly = True,
+    hdrs = ["TestGoproChapter.h"],
+    include_prefix = INCLUDE_PREFIX,
+)
+
+# Compares the reader with the pinned ExifTool, which :calibration_frame_exif carries; needs perl on PATH. It reads
+# tens of thousands of frames one at a time: about 20 to 25 s on a desktop, 70 to 90 s on the Jetson and four minutes
+# under ASan and UBSan. A busy desktop has taken 67 s and a busy Jetson 163 s.
+cc_test(
+    name = "gopro_frame_metadata_test",
+    timeout = "long",
+    srcs = ["GoproFrameMetadataTest.cpp"],
+    deps = [
+        ":calibration_frame_exif",
+        ":gopro_frame_document",
+        ":test_gopro_chapter",
+        "//src/libs/common:process",
+        "@bazel_tools//tools/cpp/runfiles",
     ],
 )
 
@@ -1184,7 +1337,8 @@ cc_library(
   hdrs = ["RinkMaskInputStore.h"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
-  linkopts = ["-lcrypto", "-ltiff"],
+  linkopts = ["-lcrypto", "-ltiff", "-lz", "-pthread"],
+  implementation_deps = ["//src/libs/common:step_timing"],
   deps = [
     "//src/libs/common:game_storage",
     ":calibration_frame_exif",
@@ -1204,10 +1358,44 @@ cc_test(
   deps = [":rink_mask_input_store"],
 )
 
+# Manual: times one capture on a filesystem of the caller's choice.
+cc_binary(
+  name = "rink_mask_input_store_benchmark",
+  testonly = True,
+  tags = ["manual"],
+  srcs = ["RinkMaskInputStoreBenchmark.cpp"],
+  deps = [":rink_mask_input_store"],
+)
+
 cc_test(
   name = "camera_source_start_test",
   srcs = ["CameraSourceStartTest.cpp"],
   deps = [":game_config"],
+)
+
+# What a game's generated camera roles were inferred from. Portable: it needs no
+# GPU SDK. Only the NVIDIA configurator uses it today.
+cc_library(
+  name = "source_identity",
+  srcs = ["SourceIdentity.cpp"],
+  hdrs = ["SourceIdentity.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  deps = [
+    ":game_config",
+    ":player_frame_selection",
+    "//src/libs/common:status_macros",
+    "//src/libs/media:frame_flip",
+    "@yaml-cpp",
+    "@com_google_absl//absl/status:status",
+    "@com_google_absl//absl/status:statusor",
+  ],
+)
+
+cc_test(
+  name = "source_identity_test",
+  srcs = ["SourceIdentityTest.cpp"],
+  deps = [":source_identity"],
 )
 
 cc_test(
@@ -1231,6 +1419,7 @@ cc_library(
   deps = [
     "//src/libs/common:baseline_config",
     "//src/libs/common:config_layers",
+    "//src/libs/common:config_path",
     "//src/libs/common:user_config",
     "@yaml-cpp",
     "//src/libs/common:status_macros",
@@ -1245,4 +1434,15 @@ cc_test(
     srcs = ["SelectedFrameMaterializationTest.cpp"],
     deps = [":stitching_core", ":game_config", ":auto_input_lens", ":player_frame_input_store", ":player_frame_selection",
         "//src/libs/common:baseline_config", "@opencv_linux//:opencv", "@yaml-cpp"],
+)
+
+# Calibration's stills against scripted Hugin tools, on the CPU: 50 to 70 s on a desktop, 165 s on the Jetson, and
+# 374 s on a busy one.
+cc_test(
+    name = "calibration_stills_test",
+    timeout = "long",
+    srcs = ["CalibrationStillsTest.cpp"],
+    deps = [":stitching_core", ":canvas_constraint_check", ":feature_matcher", ":game_config", ":player_frame_input_store",
+        ":player_frame_selection", ":test_camera_chapter", ":test_gopro_chapter", "//src/libs/common:baseline_config",
+        "//src/libs/common:process", "@opencv_linux//:opencv", "@yaml-cpp"],
 )

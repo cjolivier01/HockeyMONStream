@@ -1,6 +1,7 @@
 #include "hstream/src/libs/common/Process.h"
 
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -13,7 +14,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <spawn.h>
 #include <sys/select.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -22,42 +25,54 @@ namespace fs = std::filesystem;
 
 namespace hm {
 namespace {
-// After fork() in a multi-threaded process, only async-signal-safe operations
-// may run before execve(). Keep child-side diagnostics allocation-free too.
-[[noreturn]] void child_error(const char* message, size_t size) {
-  while (size) {
-    const ssize_t written = ::write(STDERR_FILENO, message, size);
-    if (written > 0) {
-      message += written;
-      size -= written;
-    } else if (written < 0 && errno == EINTR) {
-      continue;
-    } else {
-      break;
-    }
+// Starts the command the way the child of a fork() used to set itself up, and
+// in that order: a process group of its own if asked, the working directory,
+// standard input, the two pipes, exec. posix_spawn() does it without copying
+// the caller's page tables, which is what a fork() of a process holding
+// gigabytes spends its time on. Returns 0 and the child, or the error number
+// of the step that failed, with no child left behind.
+int start_child(
+    const char* executable,
+    char* const* arguments,
+    char* const* environment,
+    const char* directory,
+    bool own_group,
+    int input_fd,
+    int stdout_fd,
+    int stderr_fd,
+    pid_t* child) {
+  posix_spawnattr_t attributes;
+  int error = posix_spawnattr_init(&attributes);
+  if (error != 0)
+    return error;
+  posix_spawn_file_actions_t actions;
+  error = posix_spawn_file_actions_init(&actions);
+  if (error != 0) {
+    posix_spawnattr_destroy(&attributes);
+    return error;
   }
-  _exit(127);
+  // Cancellable commands get their own process group so cancellation also
+  // reaches helper processes spawned by tools such as Hugin and enblend.
+  if (own_group)
+    error = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+  if (error == 0 && directory)
+    error = posix_spawn_file_actions_addchdir_np(&actions, directory);
+  // Onto its own number, this clears close-on-exec instead (glibc 2.29).
+  if (error == 0 && input_fd >= 0)
+    error = posix_spawn_file_actions_adddup2(&actions, input_fd, STDIN_FILENO);
+  if (error == 0)
+    error = posix_spawn_file_actions_adddup2(&actions, stdout_fd, STDOUT_FILENO);
+  if (error == 0)
+    error = posix_spawn_file_actions_adddup2(&actions, stderr_fd, STDERR_FILENO);
+  if (error == 0)
+    error = posix_spawn(child, executable, &actions, &attributes, arguments, environment);
+  posix_spawn_file_actions_destroy(&actions);
+  posix_spawnattr_destroy(&attributes);
+  return error;
 }
 } // namespace
 
-/**
- * @brief Launches a command in a specified working directory with a custom environment.
- *
- * This function forks a child process, changes its working directory (if provided),
- * sets the provided environment variables, and executes the command via execve().
- * The child's stdout and stderr are captured using pipes. As data is received from either
- * stream, it is buffered until a full line (terminated by a newline) is available.
- * Once a full line is captured, the callback is invoked with that line. For output from stdout,
- * the callback is called with the second parameter set, and for stderr, the first parameter is set.
- *
- * @param cmd A vector of strings representing the command line. The first element should be the executable.
- * @param working_dir The directory in which the command should be executed. If empty, no directory change is performed.
- * @param env An unordered_map representing the environment variables for the new process.
- * @param callback A function to be called when a full line is captured from stdout or stderr.
- *        For a stdout line, callback is called as callback("", line); for stderr, as callback(line, "").
- *
- * @return int The exit code of the child process, or -1 on error.
- */
+// The contract is in Process.h.
 int run_command(
     const std::vector<std::string>& cmd,
     const std::string& working_dir,
@@ -70,9 +85,7 @@ int run_command(
     return -1;
   }
 
-  // Build everything that can allocate before fork(). Concurrent callers may
-  // fork while another thread holds a libc/C++ allocator lock, so the child
-  // must not construct strings or vectors before execve().
+  // posix_spawn() takes the environment and the arguments as C string arrays.
   std::vector<std::string> env_strings;
   env_strings.reserve(env.size());
   for (const auto& [name, value] : env)
@@ -112,54 +125,38 @@ int run_command(
     return -1;
   }
 
-  pid_t pid = fork();
-  if (pid < 0) {
-    perror("fork");
+  pid_t pid = -1;
+  const int start_error = start_child(
+      executable, arguments, environment, directory, cancellable, input_fd, pipe_stdout[1], pipe_stderr[1], &pid);
+  if (start_error != 0) {
     close(pipe_stdout[0]);
     close(pipe_stdout[1]);
     close(pipe_stderr[0]);
     close(pipe_stderr[1]);
-    return -1;
+    if (start_error == EAGAIN || start_error == ENOMEM) {
+      // No process could be made, or a step of the child failed with one of
+      // these two: posix_spawn() returns the same number for both.
+      errno = start_error;
+      perror("posix_spawn");
+      return -1;
+    }
+    // The child could not set itself up or exec. posix_spawn() reports that as
+    // an error of its own and has reaped the child. Callers and logs know
+    // these failures as a child that wrote one line and exited 127, so say the
+    // same where the child said it: its steps before the pipes wrote to this
+    // process's standard error, a failed exec into the pipe. Which step it was
+    // is worked out here, afterwards: one that is not tested for, such as the
+    // process group or a pipe, reads as a failed exec.
+    if (directory && access((working_dir + "/.").c_str(), F_OK) != 0)
+      fputs("chdir failed\n", stderr);
+    else if (input_fd >= 0 && fcntl(input_fd, F_GETFD) == -1)
+      fputs("dup2 stdin failed\n", stderr);
+    else
+      callback("execve failed", "");
+    return 127;
   }
-
-  if (pid == 0) {
-    // Child process
-
-    // Cancellable commands get their own process group so cancellation also
-    // reaches helper processes spawned by tools such as Hugin and enblend.
-    if (cancellable && ::setpgid(0, 0) != 0)
-      child_error("setpgid failed\n", sizeof("setpgid failed\n") - 1);
-
-    // Change working directory if provided.
-    if (directory && chdir(directory) != 0)
-      child_error("chdir failed\n", sizeof("chdir failed\n") - 1);
-
-    if (input_fd >= 0 && dup2(input_fd, STDIN_FILENO) == -1)
-      child_error("dup2 stdin failed\n", sizeof("dup2 stdin failed\n") - 1);
-    if (input_fd == STDIN_FILENO && fcntl(STDIN_FILENO, F_SETFD, 0) == -1)
-      child_error("stdin flags failed\n", sizeof("stdin flags failed\n") - 1);
-
-    // Redirect stdout and stderr.
-    // Close the read ends; the child only writes.
-    close(pipe_stdout[0]);
-    close(pipe_stderr[0]);
-    if (dup2(pipe_stdout[1], STDOUT_FILENO) == -1)
-      child_error("dup2 stdout failed\n", sizeof("dup2 stdout failed\n") - 1);
-    if (dup2(pipe_stderr[1], STDERR_FILENO) == -1)
-      child_error("dup2 stderr failed\n", sizeof("dup2 stderr failed\n") - 1);
-    // Close the original write ends.
-    close(pipe_stdout[1]);
-    close(pipe_stderr[1]);
-
-    // Execute the command with the given environment.
-    execve(executable, arguments, environment);
-    child_error("execve failed\n", sizeof("execve failed\n") - 1);
-  }
-  // Parent process
-
-  if (is_cancelled && ::setpgid(pid, pid) != 0 && errno != EACCES && errno != ESRCH) {
-    perror("setpgid");
-  }
+  // A cancellable child leads its process group by now: it made the group
+  // before its exec, and posix_spawn() returns after that.
 
   // Close write ends as we only need to read.
   close(pipe_stdout[1]);
@@ -182,6 +179,17 @@ int run_command(
   int status = 0;
   std::chrono::steady_clock::time_point cancellation_started;
 
+  // A cancellable command is waited for in 100 ms ticks, so that the callback
+  // is asked while the child is quiet. The child's exit as a descriptor
+  // (pidfd, Linux 5.3) ends such a wait when the child goes. Without one, a
+  // child that outlives its two streams is found at the next tick.
+  int exit_fd = is_cancelled ? static_cast<int>(::syscall(SYS_pidfd_open, pid, 0)) : -1;
+  if (exit_fd >= FD_SETSIZE) {
+    // select() cannot watch a descriptor numbered that high.
+    close(exit_fd);
+    exit_fd = -1;
+  }
+
   // Loop while either pipe is open. For cancellable commands, keep polling a
   // child that closed its output streams so cancellation remains observable.
   while (stdout_open || stderr_open || (is_cancelled && !child_exited)) {
@@ -195,6 +203,10 @@ int run_command(
         status = -1;
       }
     }
+    // The child is reaped and both streams have ended: nothing is left, and
+    // the select() below would sleep a whole tick over it.
+    if (child_exited && !stdout_open && !stderr_open)
+      break;
     if (!cancellation_requested && is_cancelled && is_cancelled()) {
       cancellation_requested = true;
       cancellation_started = std::chrono::steady_clock::now();
@@ -223,6 +235,11 @@ int run_command(
       if (pipe_stderr[0] > maxfd)
         maxfd = pipe_stderr[0];
     }
+    if (exit_fd >= 0 && !child_exited) {
+      FD_SET(exit_fd, &readfds);
+      if (exit_fd > maxfd)
+        maxfd = exit_fd;
+    }
     timeval timeout{0, 100000};
     timeval* timeout_ptr = is_cancelled ? &timeout : nullptr;
     int ret = select(maxfd + 1, &readfds, nullptr, nullptr, timeout_ptr);
@@ -231,6 +248,12 @@ int run_command(
         continue;
       perror("select");
       break;
+    }
+    // One wake-up is all the descriptor is for: the next pass reaps the child,
+    // and if it cannot yet, the tick asks again instead of this spinning.
+    if (exit_fd >= 0 && FD_ISSET(exit_fd, &readfds)) {
+      close(exit_fd);
+      exit_fd = -1;
     }
 
     // Check for data from stdout.
@@ -289,6 +312,9 @@ int run_command(
       }
     }
   }
+
+  if (exit_fd >= 0)
+    close(exit_fd);
 
   // Wait for the child process to finish.
   if (!child_exited && waitpid(pid, &status, 0) == -1) {

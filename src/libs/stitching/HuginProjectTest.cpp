@@ -16,9 +16,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -268,6 +271,114 @@ bool test_publication_file_pins(const std::filesystem::path& root, const std::fi
     prepared->Reset();
     fs::remove_all(game);
   }
+  return ok;
+}
+
+// On a filesystem with untrusted metadata every identity query reads the
+// whole generation. These callers read it once where they read it twice: a
+// caller that needs the generation and its fingerprint, and a publication over
+// a generation that already has a version-3 identity.
+bool test_identity_reads_the_generation_once(const std::filesystem::path& root, const std::filesystem::path& source) {
+  namespace fs = std::filesystem;
+  using namespace hm::stitching;
+  bool ok = true;
+  const fs::path game = root / "identity-single-pass";
+  const fs::path sidecar = saved_state(game) / kStitchGenerationArtifact;
+  for (const std::string& name : stitch_artifact_names()) {
+    if (fs::exists(saved_state(source) / name))
+      fs::copy_file(saved_state(source) / name, saved_state(game) / name);
+  }
+  const auto passes = [] { return stitch_artifact_fingerprint_passes_for_testing(); };
+  const auto write_version_2_sidecar = [&]() {
+    const auto bindings = stitch_artifact_binding_revision_locked(game);
+    if (!bindings.ok())
+      return false;
+    const std::string logical_id = "legacy-version-2-generation";
+    std::ofstream output(sidecar, std::ios::binary | std::ios::trunc);
+    output << "version=2\nlogical-size=" << logical_id.size() << "\nbindings-size=" << bindings->size() << '\n'
+           << logical_id << *bindings;
+    output.close();
+    return output.good();
+  };
+  ::setenv("HM_TEST_STITCH_UNRELIABLE_METADATA", "1", 1);
+  auto lock = HuginProject::RecoverAndLock(game);
+  ok &= expect(lock.ok(), "single-pass identity fixture must lock");
+  if (lock.ok()) {
+    // The values a caller got from the two separate queries.
+    const auto generation = HuginProject::GenerationId(game, **lock);
+    const auto content = stitch_artifact_content_identity_locked(saved_state(game));
+    uint64_t before = passes();
+    const auto identity = stitch_artifact_identity_locked(game);
+    ok &= expect(
+        generation.ok() && content.ok() && identity.ok() && identity->generation_id == *generation &&
+            identity->fingerprint == content->fingerprint && passes() - before == 1,
+        "the generation and its fingerprint must come from one pass over a version-3 generation");
+
+    // An older sidecar is upgraded first, and the pair costs what it did.
+    ok &= expect(write_version_2_sidecar(), "single-pass identity fixture must write a version-2 sidecar");
+    before = passes();
+    const auto upgraded = stitch_artifact_identity_locked(game);
+    const uint64_t upgrade_passes = passes() - before;
+    const auto upgraded_generation = HuginProject::GenerationId(game, **lock);
+    ok &= expect(
+        upgraded.ok() && upgraded_generation.ok() && upgraded->generation_id == *upgraded_generation &&
+            upgraded->fingerprint == content->fingerprint && upgrade_passes == 2 &&
+            read_text_file(sidecar).rfind("version=3\n", 0) == 0,
+        "a version-2 sidecar must be upgraded before its content identity is read");
+
+    // A publication reads the staged generation only when the published one has a version-3 identity.
+    const fs::path staging = saved_state(game) / "staging";
+    fs::create_directory(staging);
+    for (const std::string& name : stitch_artifact_names()) {
+      if (name != kStitchGenerationArtifact && fs::exists(saved_state(source) / name))
+        fs::copy_file(saved_state(source) / name, staging / name);
+    }
+    const std::string published_identity = read_text_file(sidecar);
+    before = passes();
+    auto prepared = prepare_stitch_generation_publication(staging, game);
+    ok &= expect(
+        prepared.ok() && passes() - before == 1 && read_text_file(sidecar) == published_identity,
+        "preparing a publication must not read a generation that already has a version-3 identity");
+    if (prepared.ok())
+      prepared->Reset();
+
+    // An older sidecar is still upgraded before its generation is backed up.
+    ok &= expect(write_version_2_sidecar(), "single-pass identity fixture must rewrite a version-2 sidecar");
+    fs::remove(staging / kStitchGenerationArtifact);
+    before = passes();
+    prepared = prepare_stitch_generation_publication(staging, game);
+    ok &= expect(
+        prepared.ok() && passes() - before == 2 && read_text_file(sidecar).rfind("version=3\n", 0) == 0,
+        "preparing a publication must still upgrade an older identity before replacing its generation");
+    if (prepared.ok())
+      prepared->Reset();
+
+    // Contents that no longer match their version-3 sidecar get a new
+    // generation, as the two separate queries gave them.
+    const auto recorded = stitch_artifact_identity_locked(game);
+    std::ofstream(saved_state(game) / "mapping_0000.tif", std::ios::binary | std::ios::app) << "changed";
+    const auto changed = stitch_artifact_identity_locked(game);
+    const auto changed_generation = HuginProject::GenerationId(game, **lock);
+    const auto changed_content = stitch_artifact_content_identity_locked(saved_state(game));
+    ok &= expect(
+        recorded.ok() && changed.ok() && changed_generation.ok() && changed_content.ok() &&
+            changed->generation_id != recorded->generation_id && changed->generation_id == *changed_generation &&
+            changed->fingerprint != recorded->fingerprint && changed->fingerprint == changed_content->fingerprint,
+        "contents that no longer match their sidecar must get a new generation and their own fingerprint");
+
+    // A generation without a sidecar gets the id that resolving it then records.
+    fs::remove(sidecar);
+    const auto unrecorded = stitch_artifact_identity_locked(game);
+    const auto adopted_generation = HuginProject::GenerationId(game, **lock);
+    ok &= expect(
+        changed.ok() && unrecorded.ok() && adopted_generation.ok() &&
+            unrecorded->generation_id == *adopted_generation && unrecorded->fingerprint == changed->fingerprint &&
+            read_text_file(sidecar).rfind("version=3\n", 0) == 0,
+        "a generation without a sidecar must get the identity that resolving it records");
+    lock->reset();
+  }
+  ::unsetenv("HM_TEST_STITCH_UNRELIABLE_METADATA");
+  fs::remove_all(game);
   return ok;
 }
 
@@ -687,6 +798,15 @@ absl::StatusOr<YAML::Node> selected_frame_config(
   return config;
 }
 
+// The identity the published sidecar of `game` names, when its bindings are the files' own.
+std::optional<hm::stitching::StitchArtifactContentIdentity> published_identity(const std::filesystem::path& game) {
+  auto lock = hm::stitching::HuginProject::RecoverAndLock(game);
+  if (!lock.ok())
+    return std::nullopt;
+  auto bound = hm::stitching::stitch_artifact_bound_identity_locked(game);
+  return bound.ok() ? *bound : std::nullopt;
+}
+
 // The same Configure with the native renderer. The fake Hugin tools author the project, a fake
 // pano_trafo is its geometry, and nona and enblend stay out of it until the renderer declines.
 bool test_native_renderer(
@@ -718,9 +838,14 @@ bool test_native_renderer(
   options.mapping_backend = hm::stitching::MappingBackend::kNona;
   options.canvas_renderer = hm::stitching::CanvasRenderer::kNative;
   options.run_autooptimizer = true;
+  // Configure as the stitcher calls it: asking for the images of the render it publishes.
+  const auto configure_asking = [&](const fs::path& target, const HuginProject::Options& how) {
+    const HuginProject::RenderedImagesRequest request;
+    return HuginProject::Configure(target, left, right, matches, how);
+  };
   const fs::path game = root / "native-render-game";
   fs::create_directories(game);
-  const auto rendered = HuginProject::Configure(game, left, right, matches, options);
+  const auto rendered = configure_asking(game, options);
   if (!rendered.ok())
     std::cerr << rendered << '\n';
   ok &= expect(
@@ -749,10 +874,11 @@ bool test_native_renderer(
           TIFFGetField(tiff, TIFFTAG_BITSPERSAMPLE, &bits);
       if (tiff != nullptr)
         TIFFClose(tiff);
+      // The compact form a render has by default: the rectangle over one coverage sample a pixel.
       ok &= expect(
-          tagged && width == 64 && height == 50 && x * xres == 5 + 30 * camera && y * yres == 0 && samples == 4 &&
+          tagged && width == 64 && height == 50 && x * xres == 5 + 30 * camera && y * yres == 0 && samples == 1 &&
               bits == 8,
-          "a native RGBA remap must carry its camera's rectangle");
+          "a native placement file must carry its camera's rectangle over 8-bit coverage");
       const cv::Mat columns = cv::imread((state / (prefix + "_x.tif")).string(), cv::IMREAD_UNCHANGED);
       const cv::Mat rows = cv::imread((state / (prefix + "_y.tif")).string(), cv::IMREAD_UNCHANGED);
       ok &= expect(
@@ -774,6 +900,355 @@ bool test_native_renderer(
             panorama.at<cv::Vec4b>(25, 0) == cv::Vec4b(11, 12, 13, 255) &&
             panorama.at<cv::Vec4b>(25, 93) == cv::Vec4b(21, 22, 23, 255),
         "the native panorama must show each camera's pixels on its own side");
+
+    // The publication offers what it rendered to the stitcher's first load, under the identity
+    // its sidecar carries, and the offer is taken once.
+    lock = absl::UnknownError("released");
+    const auto identity = published_identity(game);
+    ok &= expect(
+        identity.has_value() && HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint) &&
+            !HuginProject::HasRenderedImages(identity->generation_id, std::string(64, '0')),
+        "a native publication must offer its rendered images under its published identity");
+    const auto images = identity ? HuginProject::TakeRenderedImages(identity->generation_id, identity->fingerprint)
+                                 : std::shared_ptr<const hm::stitching::PanoramaRendered>();
+    bool faithful = images != nullptr && images->maps.canvas.size() == cv::Size(94, 50) &&
+        images->labels.size() == seam.size() && cv::norm(images->labels, seam, cv::NORM_INF) == 0;
+    for (int camera = 0; camera < 2 && faithful; ++camera) {
+      const std::string prefix = "mapping_000" + std::to_string(camera);
+      const cv::Mat columns = cv::imread((state / (prefix + "_x.tif")).string(), cv::IMREAD_UNCHANGED);
+      const cv::Mat rows = cv::imread((state / (prefix + "_y.tif")).string(), cv::IMREAD_UNCHANGED);
+      const auto& map = images->maps.cameras[static_cast<size_t>(camera)];
+      faithful = map.x.size() == columns.size() && cv::norm(map.x, columns, cv::NORM_INF) == 0 &&
+          cv::norm(map.y, rows, cv::NORM_INF) == 0;
+    }
+    ok &= expect(faithful, "the offered images must be what the published maps and seam decode to");
+    ok &= expect(
+        identity.has_value() && !HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint) &&
+            HuginProject::TakeRenderedImages(identity->generation_id, identity->fingerprint) == nullptr,
+        "offered images must be taken once");
+  }
+
+  // A caller that did not ask, as a web job's saved-view edit or stitching-replay, publishes
+  // the same generation and keeps nothing: not its own render's images, and not an offer that
+  // was still pending when it rendered. Such a process never runs the load that takes them.
+  {
+    const fs::path unasked_game = root / "native-unasked-game";
+    fs::create_directories(unasked_game);
+    const std::string pending_fingerprint(64, 'a');
+    HuginProject::OfferRenderedImages("pending-generation", pending_fingerprint, hm::stitching::PanoramaRendered{});
+    const bool pending = HuginProject::HasRenderedImages("pending-generation", pending_fingerprint);
+    const auto published = HuginProject::Configure(unasked_game, left, right, matches, options);
+    const auto identity = published.ok() ? published_identity(unasked_game) : std::nullopt;
+    ok &= expect(
+        pending && published.ok() && identity.has_value() &&
+            !HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint) &&
+            !HuginProject::HasRenderedImages("pending-generation", pending_fingerprint),
+        "a native publication for a caller that did not ask must leave no rendered images in the process");
+  }
+
+  // HM_STITCH_HANDOFF=0 keeps nothing of a render: every stitcher load then decodes the files.
+  ::setenv("HM_STITCH_HANDOFF", "0", 1);
+  {
+    const fs::path file_load_game = root / "native-file-load-game";
+    fs::create_directories(file_load_game);
+    const auto published = configure_asking(file_load_game, options);
+    const auto identity = published.ok() ? published_identity(file_load_game) : std::nullopt;
+    ok &= expect(
+        published.ok() && identity.has_value() &&
+            !HuginProject::HasRenderedImages(identity->generation_id, identity->fingerprint),
+        "HM_STITCH_HANDOFF=0 must publish a native render without offering its images");
+  }
+  ::unsetenv("HM_STITCH_HANDOFF");
+
+  // Promotion copies a generation and validates the copy from its files, as an experiment's
+  // selection does: the compact maps, placement files and seam have to pass as nona's do.
+  if (rendered.ok()) {
+    const fs::path promoted_game = root / "native-promoted-game";
+    fs::create_directories(promoted_game);
+    const auto promoted = HuginProject::PromoteArtifacts(game, promoted_game);
+    if (!promoted.ok())
+      std::cerr << promoted << '\n';
+    bool same = promoted.ok() && !fs::exists(forbidden_ran);
+    for (const char* name :
+         {"mapping_0000.tif",
+          "mapping_0000_x.tif",
+          "mapping_0000_y.tif",
+          "mapping_0001.tif",
+          "mapping_0001_x.tif",
+          "mapping_0001_y.tif",
+          "seam_file.png",
+          "panorama.tif"})
+      same = same && !read_binary_file(saved_state(game) / name).empty() &&
+          read_binary_file(saved_state(promoted_game) / name) == read_binary_file(saved_state(game) / name);
+    ok &= expect(same, "a native generation must be promoted with its compact files as they are");
+  }
+
+  // HM_STITCH_ARTIFACT_FORMAT=classic is the diagnostic switch back to the files a render wrote
+  // before the compact form, and any other value is an error before anything is rendered.
+  ::setenv("HM_STITCH_ARTIFACT_FORMAT", "classic", 1);
+  {
+    const fs::path classic_game = root / "native-classic-form-game";
+    fs::create_directories(classic_game);
+    const auto classic = HuginProject::Configure(classic_game, left, right, matches, options);
+    TIFF* tiff = classic.ok() ? TIFFOpen((saved_state(classic_game) / "mapping_0000.tif").c_str(), "r") : nullptr;
+    uint16_t samples = 0, compression = 0;
+    const bool tagged = tiff != nullptr && TIFFGetField(tiff, TIFFTAG_SAMPLESPERPIXEL, &samples) &&
+        TIFFGetField(tiff, TIFFTAG_COMPRESSION, &compression);
+    if (tiff != nullptr)
+      TIFFClose(tiff);
+    if (!classic.ok())
+      std::cerr << classic << '\n';
+    ok &= expect(
+        classic.ok() && !fs::exists(forbidden_ran) && tagged && samples == 4 && compression == COMPRESSION_NONE,
+        "the classic form must publish each camera's uncompressed RGBA remap");
+  }
+  ::setenv("HM_STITCH_ARTIFACT_FORMAT", "tiny", 1);
+  {
+    const fs::path unknown_game = root / "native-unknown-form-game";
+    fs::create_directories(unknown_game);
+    const auto unknown = HuginProject::Configure(unknown_game, left, right, matches, options);
+    ok &= expect(
+        absl::IsInvalidArgument(unknown) &&
+            unknown.message().find("HM_STITCH_ARTIFACT_FORMAT") != std::string_view::npos &&
+            !fs::exists(forbidden_ran) && !fs::exists(saved_state(unknown_game) / "mapping_0000.tif"),
+        "an unknown artifact form must fail the calibration instead of handing it to nona");
+  }
+  ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
+
+  // The three switches that act on what follows a native render are 0 or 1. Any other value
+  // fails the calibration before it renders, where it used to be read as unset and let a run
+  // that was meant to compare pass without comparing. Every tool is the forbidden one here: a
+  // render that began would have run pano_trafo.
+  ::setenv("HM_PANO_TRAFO", forbidden.c_str(), 1);
+  for (const char* name : {"HM_STITCH_VALIDATE_STAGED_FILES", "HM_STITCH_HANDOFF", "HM_STITCH_VERIFY_HANDOFF"}) {
+    ::setenv(name, "true", 1);
+    const fs::path refused_game = root / (std::string("native-refused-") + name);
+    fs::create_directories(refused_game);
+    const auto refused = configure_asking(refused_game, options);
+    ::unsetenv(name);
+    const std::string message =
+        std::string("a value of ") + name + " that is neither 0 nor 1 must fail the calibration before it renders";
+    ok &= expect(
+        absl::IsInvalidArgument(refused) && refused.message().find(name) != std::string_view::npos &&
+            !fs::exists(forbidden_ran) && !fs::exists(saved_state(refused_game) / "mapping_0000.tif"),
+        message.c_str());
+  }
+  ::setenv("HM_PANO_TRAFO", pano_trafo.c_str(), 1);
+  // The switch itself: the caller's default when unset or empty, 0 and 1, and nothing else.
+  {
+    const char* const name = "HM_STITCH_TEST_SWITCH";
+    const auto value = [&](const char* text, bool unset) {
+      if (text == nullptr)
+        ::unsetenv(name);
+      else
+        ::setenv(name, text, 1);
+      return HuginProject::DiagnosticSwitch(name, unset);
+    };
+    bool defaults = true;
+    for (const char* text : {static_cast<const char*>(nullptr), ""})
+      for (const bool unset : {false, true}) {
+        const auto read = value(text, unset);
+        defaults = defaults && read.ok() && *read == unset;
+      }
+    bool spelled = true;
+    for (const bool unset : {false, true}) {
+      const auto off = value("0", unset), on = value("1", unset);
+      spelled = spelled && off.ok() && !*off && on.ok() && *on;
+    }
+    bool refused = true;
+    for (const char* text : {"true", "yes", "01", " 1", "2", "on"}) {
+      const auto read = value(text, false);
+      refused = refused && absl::IsInvalidArgument(read.status()) &&
+          read.status().message().find(name) != std::string_view::npos;
+    }
+    ::unsetenv(name);
+    ok &= expect(defaults, "an unset or empty diagnostic switch must be the caller's default");
+    ok &= expect(spelled, "a diagnostic switch must read 0 as off and 1 as on, whatever the default");
+    ok &= expect(refused, "a diagnostic switch must refuse every other value and name the variable");
+  }
+
+  // Images that are still on their way when Configure is called: it is handed stand-ins and a
+  // function that waits. No pixels come with them here, so the renderer decodes the files, and
+  // has to wait for the images first. These stand-ins are whole pictures of another colour,
+  // which a render that did not wait would show. pto_gen is asked twice, for the stand-ins and
+  // again for the images, each time for the file -o names.
+  {
+    const std::string working_pto_gen = std::getenv("HM_PTO_GEN");
+    const fs::path pto_gen = root / "native-waiting-pto-gen", asked = root / "native-waiting-pto-gen.asked";
+    const std::array<fs::path, 2> stand_ins{
+        root / "private-inputs" / "left.stand-in.png", root / "private-inputs" / "right.stand-in.png"};
+    ok &= expect(
+        write_tool(
+            pto_gen,
+            "echo run >> '" + asked.string() +
+                "'\nwhile [ \"$#\" -gt 0 ]; do case \"$1\" in -o) shift; output=$1 ;; esac; shift; done\n"
+                "printf '%s\\n' '# hugin project file' 'p f2 w100 h50 v180 n\"TIFF_m c:LZW r:CROP\"' "
+                "'# control points' '#hugin_optimizeReferenceImage 0' 'i w64 h48 f0 v108 r0 p0 y10 n\"left.png\"' "
+                "'i w64 h48 f0 v=0 r0 p0 y30 n\"right.png\"' > \"$output\"\n") &&
+            cv::imwrite(stand_ins[0].string(), cv::Mat(48, 64, CV_8UC3, cv::Scalar(1, 2, 3))) &&
+            cv::imwrite(stand_ins[1].string(), cv::Mat(48, 64, CV_8UC3, cv::Scalar(4, 5, 6))),
+        "fixtures for images on their way must be created");
+    ::setenv("HM_PTO_GEN", pto_gen.c_str(), 1);
+    HuginProject::Options waiting = options;
+    int waits = 0;
+    waiting.await_images = [&waits] {
+      ++waits;
+      return absl::OkStatus();
+    };
+    waiting.image_stand_ins = stand_ins;
+    const fs::path waiting_game = root / "native-waiting-game";
+    fs::create_directories(waiting_game);
+    const auto waited = HuginProject::Configure(waiting_game, left, right, matches, waiting);
+    ::setenv("HM_PTO_GEN", working_pto_gen.c_str(), 1);
+    if (!waited.ok())
+      std::cerr << waited << '\n';
+    const cv::Mat panorama = cv::imread((saved_state(waiting_game) / "panorama.tif").string(), cv::IMREAD_UNCHANGED);
+    ok &= expect(
+        waited.ok() && waits > 0 && !fs::exists(forbidden_ran) && panorama.type() == CV_8UC4 &&
+            panorama.size() == cv::Size(94, 50) && panorama.at<cv::Vec4b>(25, 0) == cv::Vec4b(11, 12, 13, 255) &&
+            panorama.at<cv::Vec4b>(25, 93) == cv::Vec4b(21, 22, 23, 255),
+        "a render that decodes its images must wait for them instead of reading their stand-ins");
+    ok &= expect(
+        read_binary_file(saved_state(waiting_game) / "left.png") == read_binary_file(left) &&
+            read_binary_file(saved_state(waiting_game) / "right.png") == read_binary_file(right) &&
+            read_text_file(asked) == "run\nrun\n",
+        "images on their way must be published themselves, once pto_gen has been asked about them too");
+
+    // Scratch images of the caller's are written once: each is published as the caller's file
+    // itself where the file system links, at once or in place of its stand-in, and then with the
+    // stand-in's time, which is not after the project's. Any other image is copied, and so is a
+    // scratch image on another file system than the game.
+    const auto file = [](const fs::path& path) {
+      struct stat status{};
+      if (::stat(path.c_str(), &status) != 0)
+        status = {};
+      return status;
+    };
+    const auto same_file = [](const struct stat& a, const struct stat& b) {
+      return a.st_ino != 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev;
+    };
+    const auto no_later = [&file](const fs::path& first, const fs::path& second) {
+      const struct stat a = file(first), b = file(second);
+      return a.st_mtim.tv_sec < b.st_mtim.tv_sec ||
+          (a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec <= b.st_mtim.tv_nsec);
+    };
+    ::setenv("HM_PTO_GEN", pto_gen.c_str(), 1);
+    // Images on their way without stand-ins: there is nothing to start on, so they are waited
+    // for before pto_gen is asked, and it is asked once.
+    {
+      fs::remove(asked);
+      HuginProject::Options alone = options;
+      alone.await_images = [&asked] {
+        std::ofstream(asked, std::ios::app) << "wait\n";
+        return absl::OkStatus();
+      };
+      const fs::path game = root / "native-waited-first-game";
+      fs::create_directories(game);
+      const auto status = HuginProject::Configure(game, left, right, matches, alone);
+      const std::string order = read_text_file(asked);
+      ok &= expect(
+          status.ok() && order.rfind("wait\nrun\n", 0) == 0 && order.find("run\n", 9) == std::string::npos,
+          "images on their way without stand-ins must be waited for before pto_gen is asked, once");
+    }
+    // An attempt can end before it has a staging directory: cancelled as it begins, here. It
+    // waits for the images on its way out all the same, so that nothing is writing them when
+    // Configure has returned, and reports how it ended, not what the wait gave.
+    {
+      HuginProject::Options early = options;
+      int waits = 0;
+      early.await_images = [&waits] {
+        ++waits;
+        return absl::InternalError("a still could not be written");
+      };
+      early.image_stand_ins = stand_ins;
+      early.is_cancelled = [] { return true; };
+      const fs::path game = root / "native-ended-early-game";
+      fs::create_directories(game);
+      const auto status = HuginProject::Configure(game, left, right, matches, early);
+      ok &= expect(
+          absl::IsCancelled(status) && waits == 1 && !fs::exists(saved_state(game) / "left.png"),
+          "an attempt that ends before its staging directory must wait for images on their way and report its own end");
+    }
+    int case_number = 0;
+    for (const bool on_their_way : {false, true}) {
+      for (const bool scratch : {false, true}) {
+        const fs::path inputs = root / ("native-staged-inputs-" + std::to_string(case_number));
+        const fs::path game = root / ("native-staged-game-" + std::to_string(case_number++));
+        fs::create_directories(inputs);
+        fs::create_directories(game);
+        fs::copy_file(left, inputs / "left.png");
+        fs::copy_file(right, inputs / "right.png");
+        const std::array<fs::path, 2> names{inputs / "left.png", inputs / "right.png"};
+        const std::array<struct stat, 2> given{file(names[0]), file(names[1])};
+        HuginProject::Options staged = options;
+        staged.images_are_scratch = scratch;
+        if (on_their_way) {
+          staged.await_images = [] { return absl::OkStatus(); };
+          staged.image_stand_ins = stand_ins;
+        }
+        // The last thing Configure tells its caller, after publication and with the stitch lock
+        // still held: what the published images and the caller's names of them are then.
+        const fs::path state = saved_state(game);
+        std::array<struct stat, 2> told{};
+        bool names_when_told = false;
+        staged.progress = [&](const std::string& stage, const std::string& phase, const std::string&) {
+          if (stage != "canvas" || phase != "complete")
+            return;
+          told = {file(state / "left.png"), file(state / "right.png")};
+          names_when_told = fs::exists(names[0]) || fs::exists(names[1]);
+        };
+        const auto status = HuginProject::Configure(game, names[0], names[1], matches, staged);
+        if (!status.ok())
+          std::cerr << status << '\n';
+        const std::array<struct stat, 2> published{file(state / "left.png"), file(state / "right.png")};
+        ok &= expect(
+            status.ok() && same_file(given[0], published[0]) == scratch &&
+                same_file(given[1], published[1]) == scratch &&
+                read_binary_file(state / "left.png") == read_binary_file(left) &&
+                read_binary_file(state / "right.png") == read_binary_file(right),
+            "an image must be published as the caller's scratch file itself, and as a copy of any other");
+        // Nothing changes a published file once its transaction has let the stitch lock go: the
+        // caller's name of a scratch image is gone before then, and a copied image keeps its own.
+        bool final_when_told =
+            names_when_told == !scratch && fs::exists(names[0]) == !scratch && fs::exists(names[1]) == !scratch;
+        for (size_t camera = 0; camera < published.size(); ++camera) {
+          final_when_told = final_when_told && told[camera].st_nlink == 1 && published[camera].st_nlink == 1 &&
+              told[camera].st_ctim.tv_sec == published[camera].st_ctim.tv_sec &&
+              told[camera].st_ctim.tv_nsec == published[camera].st_ctim.tv_nsec;
+        }
+        ok &= expect(
+            final_when_told,
+            "a published image must have its one name, and its last change, before the stitch lock is released");
+        ok &= expect(
+            no_later(state / "left.png", state / "hm_project.pto") &&
+                no_later(state / "right.png", state / "hm_project.pto"),
+            "a published image must not be newer than the project made of it");
+      }
+    }
+    // /dev/shm is another file system than the game's where it is one at all.
+    const fs::path elsewhere = fs::path("/dev/shm") / ("hstream-hugin-test-" + std::to_string(::getpid()));
+    std::error_code error;
+    fs::create_directories(elsewhere, error);
+    if (!error && file(elsewhere).st_dev != file(root).st_dev) {
+      fs::copy_file(left, elsewhere / "left.png");
+      fs::copy_file(right, elsewhere / "right.png");
+      const fs::path game = root / "native-staged-game-elsewhere";
+      fs::create_directories(game);
+      HuginProject::Options staged = options;
+      staged.images_are_scratch = true;
+      const auto status =
+          HuginProject::Configure(game, elsewhere / "left.png", elsewhere / "right.png", matches, staged);
+      ok &= expect(
+          status.ok() && !same_file(file(elsewhere / "left.png"), file(saved_state(game) / "left.png")) &&
+              fs::exists(elsewhere / "left.png") && fs::exists(elsewhere / "right.png") &&
+              read_binary_file(saved_state(game) / "left.png") == read_binary_file(left) &&
+              read_binary_file(saved_state(game) / "right.png") == read_binary_file(right),
+          "a scratch image that cannot be linked must be copied, and stays the caller's");
+    } else {
+      std::cout << "SKIP: a scratch image on another file system was NOT staged: /dev/shm is not one here\n";
+    }
+    fs::remove_all(elsewhere, error);
+    ::setenv("HM_PTO_GEN", working_pto_gen.c_str(), 1);
   }
 
   // A renderer that declines hands the same staging directory to nona and enblend.
@@ -797,7 +1272,7 @@ bool test_native_renderer(
     fs::create_directories(fallback_game);
     HuginProject::Options native_options = hugin_options;
     native_options.canvas_renderer = hm::stitching::CanvasRenderer::kNative;
-    const auto declined = HuginProject::Configure(fallback_game, left, right, matches, native_options);
+    const auto declined = configure_asking(fallback_game, native_options);
     ::unsetenv("OMP_WAIT_POLICY");
     if (!declined.ok())
       std::cerr << declined << '\n';
@@ -805,6 +1280,11 @@ bool test_native_renderer(
         declined.ok() && count(nona_invocations) == nona_before + 2 &&
             count(enblend_invocations) == enblend_before + 1 && fs::exists(saved_state(fallback_game) / "panorama.tif"),
         "a declined native render must fall back to one nona pass and one enblend pass");
+    const auto fallback_identity = declined.ok() ? published_identity(fallback_game) : std::nullopt;
+    ok &= expect(
+        fallback_identity.has_value() &&
+            !HuginProject::HasRenderedImages(fallback_identity->generation_id, fallback_identity->fingerprint),
+        "a generation nona and enblend rendered must offer no images");
     const std::string enblend_runs = read_text_file(enblend_invocations);
     const std::string last_run = "run wait=" + policy + "\n";
     ok &= expect(
@@ -1421,7 +1901,11 @@ bool test_native_reframe(const std::filesystem::path& root) {
     return "hstream_ui:\n  stitching_calibration:\n    invalidation_id: reframe-fixture\n    status: complete\n"
            "    rink_mask_status: pending\n";
   };
-  const auto reframed = HuginProject::Reframe(game, request);
+  // Reframed as the stitcher reframes: asking for the images of the render it publishes.
+  const auto reframed = [&] {
+    const HuginProject::RenderedImagesRequest asking;
+    return HuginProject::Reframe(game, request);
+  }();
   if (!reframed.ok())
     std::cerr << reframed << '\n';
   ok &= expect(
@@ -1467,6 +1951,48 @@ bool test_native_reframe(const std::filesystem::path& root) {
             right.size() == left.size() && opaque(left) != opaque(right) &&
             panorama.at<cv::Vec4b>(16, 0) == opaque(left) && panorama.at<cv::Vec4b>(16, 62) == opaque(right),
         "the native panorama of a reframed view must show each camera on its own side");
+
+    // A reframe offers what it rendered as a solve does.
+    const auto reframed_identity = published_identity(game);
+    ok &= expect(
+        reframed_identity.has_value() &&
+            HuginProject::HasRenderedImages(reframed_identity->generation_id, reframed_identity->fingerprint),
+        "a native reframe must offer its rendered images under its published identity");
+
+    // A second reframe starts from the compact generation the first one published: its maps are
+    // not read, and its stills and project are, as they are of any other generation. Its caller
+    // does not ask for the images, as a web job's saved-view edit does not.
+    auto lock = HuginProject::RecoverAndLock(game);
+    const auto native_generation =
+        lock.ok() ? HuginProject::GenerationId(game, **lock) : absl::StatusOr<std::string>(lock.status());
+    if (lock.ok())
+      lock->reset();
+    request.expected_source_generation = native_generation.ok() ? *native_generation : std::string();
+    request.projection_framing.rotation_degrees = {15, 0, 0};
+    const auto again = HuginProject::Reframe(game, request);
+    if (!again.ok())
+      std::cerr << again << '\n';
+    const auto second_pose = HuginProject::ParseCameraPose(read_text_file(state / "autooptimiser_out.pto"), 0);
+    uint16_t samples = 0, compression = 0;
+    TIFF* placement = again.ok() ? TIFFOpen((state / "mapping_0000.tif").c_str(), "r") : nullptr;
+    const bool compact = placement != nullptr && TIFFGetField(placement, TIFFTAG_SAMPLESPERPIXEL, &samples) &&
+        TIFFGetField(placement, TIFFTAG_COMPRESSION, &compression) && samples == 1 &&
+        compression == COMPRESSION_ADOBE_DEFLATE;
+    if (placement != nullptr)
+      TIFFClose(placement);
+    ok &= expect(
+        native_generation.ok() && again.ok() && !fs::exists(forbidden_ran) && second_pose.ok() &&
+            second_pose->yaw == 15 && compact,
+        "a view must reframe again from the compact generation a native render published");
+    // The first reframe's offer was still pending. The second one's render withdrew it and,
+    // for a caller that did not ask, made none of its own.
+    const auto again_identity = again.ok() ? published_identity(game) : std::nullopt;
+    ok &= expect(
+        again_identity.has_value() && reframed_identity.has_value() &&
+            again_identity->generation_id != reframed_identity->generation_id &&
+            !HuginProject::HasRenderedImages(again_identity->generation_id, again_identity->fingerprint) &&
+            !HuginProject::HasRenderedImages(reframed_identity->generation_id, reframed_identity->fingerprint),
+        "a native reframe for a caller that did not ask must leave no rendered images in the process");
   }
   ::setenv("HM_PANO_MODIFY", previous_pano.c_str(), 1);
   ::setenv("HM_PTO_GEN", previous_pto.c_str(), 1);
@@ -1474,6 +2000,239 @@ bool test_native_reframe(const std::filesystem::path& root) {
   ::setenv("HM_NONA", previous_nona.c_str(), 1);
   ::setenv("HM_ENBLEND", previous_enblend.c_str(), 1);
   ::unsetenv("HM_PANO_TRAFO");
+  return ok;
+}
+
+// A staged in-process render and what it was encoded from: two 120x80 cameras side by side on
+// a 200x80 canvas, 40 columns of overlap. The quarter pixel keeps every coordinate off (-1, -1),
+// which is how Hugin says it cannot transform a pixel.
+bool stage_render(const std::filesystem::path& directory, std::optional<hm::stitching::PanoramaRendered>* rendered) {
+  namespace fs = std::filesystem;
+  using namespace hm::stitching;
+  fs::remove_all(directory);
+  fs::create_directories(directory);
+  const std::string project = "p f2 w200 h80 v200\ni w120 h80 f0 v70 n\"left.png\"\ni w120 h80 f0 v70 n\"right.png\"\n";
+  std::ofstream(directory / "autooptimiser_out.pto") << project;
+  std::ofstream(directory / "hm_project.pto") << project;
+  std::ofstream(directory / "stitching_canvas_provenance") << "version=2\n";
+  for (int camera = 0; camera < 2; ++camera) {
+    cv::Mat still(80, 120, CV_8UC3);
+    for (int y = 0; y < still.rows; ++y)
+      for (int x = 0; x < still.cols; ++x)
+        still.at<cv::Vec3b>(y, x) = cv::Vec3b(
+            static_cast<uint8_t>(40 + x + 80 * camera),
+            static_cast<uint8_t>(60 + y),
+            static_cast<uint8_t>(90 + 40 * camera));
+    if (!cv::imwrite((directory / (camera == 0 ? "left.png" : "right.png")).string(), still))
+      return false;
+  }
+  PanoramaArtifactOptions options;
+  options.transform = [](int camera, const std::vector<cv::Point>& panorama, std::vector<cv::Point2d>* source) {
+    source->clear();
+    for (const cv::Point& pixel : panorama)
+      source->emplace_back(pixel.x - 80.0 * camera + 0.25, pixel.y + 0.25);
+    return absl::OkStatus();
+  };
+  options.rendered = &rendered->emplace();
+  const absl::Status status = RenderPanoramaArtifacts(directory, options);
+  if (!status.ok())
+    std::cerr << status << '\n';
+  return status.ok();
+}
+
+// The validation a staged in-process render gets before publication: on the renderer's images,
+// with the rules and statuses the decoded files get.
+bool test_staged_render_validation(const std::filesystem::path& root) {
+  namespace fs = std::filesystem;
+  using hm::stitching::HuginProject;
+  using hm::stitching::PanoramaRendered;
+  bool ok = true;
+  const fs::path directory = root / "staged-render";
+  std::optional<PanoramaRendered> rendered;
+  ::unsetenv("HM_STITCH_VALIDATE_STAGED_FILES");
+  if (!expect(stage_render(directory, &rendered), "the staged render fixture must render"))
+    return false;
+
+  // A sound render passes on its images, without a decode of its seam, and keeps them.
+  uint64_t decodes = HuginProject::SeamDecodesForTesting();
+  absl::Status status = HuginProject::ValidateStagedRender(directory, &rendered);
+  if (!status.ok())
+    std::cerr << status << '\n';
+  ok &= expect(
+      status.ok() && rendered.has_value() && HuginProject::SeamDecodesForTesting() == decodes,
+      "a staged render must validate on its images, without decoding its seam");
+  // The same files alone, as promotion and a Hugin render are validated, decode it.
+  std::optional<PanoramaRendered> none;
+  decodes = HuginProject::SeamDecodesForTesting();
+  status = HuginProject::ValidateStagedRender(directory, &none);
+  ok &= expect(
+      status.ok() && HuginProject::SeamDecodesForTesting() == decodes + 1,
+      "the staged files of a render must validate by themselves, with one decode of the seam");
+
+  // Each rule that rejects decoded maps and a decoded seam rejects the images with the same
+  // status. The defect is put in the images, where the files stay sound, and then in the files.
+  // The images' rows are scanned in bands, one a thread: two bands for these 80 rows on a host
+  // with more than one processor, rows 0 to 39 and 40 to 79. `inside` lies in the first band and
+  // `late` in the second.
+  const cv::Rect inside(10, 10, 1, 1);
+  const cv::Rect late(10, 70, 1, 1);
+  struct Defect {
+    const char* name;
+    const char* message;
+    std::function<void(PanoramaRendered*)> damage;
+  };
+  const std::vector<Defect> defects{
+      {"a pair with one coordinate unmapped",
+       "Hugin remap has inconsistent unmapped coordinates",
+       [&](PanoramaRendered* images) { images->maps.cameras[1].x(inside).setTo(65535); }},
+      {"a coordinate outside the source image",
+       "Hugin remap coordinate lies outside its source image",
+       [&](PanoramaRendered* images) { images->maps.cameras[0].y(inside).setTo(80); }},
+      {"a coordinate outside the source image in the last rows alone",
+       "Hugin remap coordinate lies outside its source image",
+       [&](PanoramaRendered* images) { images->maps.cameras[0].y(late).setTo(80); }},
+      // Two rules broken in rows of different bands: the earlier row decides, as it does when
+      // the rows are decoded one after the other.
+      {"an unmapped coordinate in an early row and one outside the source in a late row",
+       "Hugin remap has inconsistent unmapped coordinates",
+       [&](PanoramaRendered* images) {
+         images->maps.cameras[0].x(inside).setTo(65535);
+         images->maps.cameras[0].y(late).setTo(80);
+       }},
+      {"maps that copy one source pixel",
+       "Hugin remap coordinate coverage is empty or geometrically degenerate for camera 1",
+       [](PanoramaRendered* images) {
+         images->maps.cameras[1].x.setTo(12);
+         images->maps.cameras[1].y.setTo(12);
+       }},
+      {"a seam that names one camera",
+       "PNG seam is uniform",
+       [](PanoramaRendered* images) { images->labels.setTo(255); }},
+  };
+  const auto write_images = [&](const PanoramaRendered& images) {
+    bool written = cv::imwrite((directory / "seam_file.png").string(), images.labels);
+    for (int camera = 0; camera < 2; ++camera) {
+      const std::string prefix = "mapping_000" + std::to_string(camera);
+      written = written && cv::imwrite((directory / (prefix + "_x.tif")).string(), images.maps.cameras[camera].x) &&
+          cv::imwrite((directory / (prefix + "_y.tif")).string(), images.maps.cameras[camera].y);
+    }
+    return written;
+  };
+  // The render's images with pixels of their own, to alter while the staged files stay as they are.
+  const auto copy_of = [](const PanoramaRendered& images) {
+    std::optional<PanoramaRendered> copy = PanoramaRendered{};
+    for (size_t camera = 0; camera < 2; ++camera) {
+      copy->maps.cameras[camera] = images.maps.cameras[camera];
+      copy->maps.cameras[camera].x = images.maps.cameras[camera].x.clone();
+      copy->maps.cameras[camera].y = images.maps.cameras[camera].y.clone();
+    }
+    copy->maps.canvas = images.maps.canvas;
+    copy->labels = images.labels.clone();
+    return copy;
+  };
+  for (const Defect& defect : defects) {
+    if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
+      return false;
+    std::optional<PanoramaRendered> damaged = copy_of(*rendered);
+    defect.damage(&*damaged);
+    const PanoramaRendered kept = *damaged;
+    const absl::Status in_memory = HuginProject::ValidateStagedRender(directory, &damaged);
+    none.reset();
+    const absl::Status files =
+        write_images(kept) ? HuginProject::ValidateStagedRender(directory, &none) : absl::UnknownError("not written");
+    if (in_memory.code() != files.code() || in_memory.message() != files.message())
+      std::cerr << "images: " << in_memory << "\nfiles: " << files << '\n';
+    ok &= expect(
+        absl::IsFailedPrecondition(in_memory) && in_memory.message().find(defect.message) != std::string_view::npos &&
+            in_memory.code() == files.code() && in_memory.message() == files.message(),
+        defect.name);
+  }
+
+  // A camera whose pairs are mapped in the later rows alone covers enough of its still, on the
+  // images as in the files: what the bands after the first count is added to the first's.
+  if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
+    return false;
+  {
+    std::optional<PanoramaRendered> lower = copy_of(*rendered);
+    for (cv::Mat* map : {&lower->maps.cameras[1].x, &lower->maps.cameras[1].y})
+      map->rowRange(0, 40).setTo(65535);
+    const PanoramaRendered kept = *lower;
+    const absl::Status in_memory = HuginProject::ValidateStagedRender(directory, &lower);
+    none.reset();
+    const absl::Status files =
+        write_images(kept) ? HuginProject::ValidateStagedRender(directory, &none) : absl::UnknownError("not written");
+    if (!in_memory.ok() || !files.ok())
+      std::cerr << "images: " << in_memory << "\nfiles: " << files << '\n';
+    ok &= expect(
+        in_memory.ok() && files.ok(),
+        "coverage in the later rows alone must pass on the images as it does in the files");
+  }
+
+  // Cancelled while the pairs are scanned.
+  if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
+    return false;
+  status = HuginProject::ValidateStagedRender(directory, &rendered, [] { return true; });
+  ok &= expect(absl::IsCancelled(status), "a validation cancelled during the scan must report the cancellation");
+
+  // Images that are not the staged files' own are not used, and not kept for anything later.
+  rendered->maps.cameras[1].rectangle.x += 1;
+  decodes = HuginProject::SeamDecodesForTesting();
+  status = HuginProject::ValidateStagedRender(directory, &rendered);
+  ok &= expect(
+      status.ok() && !rendered.has_value() && HuginProject::SeamDecodesForTesting() == decodes + 1,
+      "images placed elsewhere than the staged files must be dropped and the files validated");
+
+  // HM_STITCH_VALIDATE_STAGED_FILES=1 decodes the staged files as well and holds them to the
+  // images. A staged map or seam that is sound by itself and is not what was rendered passes
+  // without the switch and fails with it.
+  for (const char* altered : {"mapping_0001_y.tif", "seam_file.png"}) {
+    if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
+      return false;
+    ::setenv("HM_STITCH_VALIDATE_STAGED_FILES", "1", 1);
+    decodes = HuginProject::SeamDecodesForTesting();
+    status = HuginProject::ValidateStagedRender(directory, &rendered);
+    ok &= expect(
+        status.ok() && rendered.has_value() && HuginProject::SeamDecodesForTesting() > decodes,
+        "the staged-file switch must decode the files of a sound render and pass it");
+    PanoramaRendered other = *rendered;
+    if (std::string(altered) == "seam_file.png") {
+      other.labels = rendered->labels.clone();
+      other.labels(cv::Rect(100, 40, 4, 4)).setTo(rendered->labels.at<uint8_t>(40, 100) == 0 ? 255 : 0);
+    } else {
+      other.maps.cameras[1].y = rendered->maps.cameras[1].y.clone();
+      other.maps.cameras[1].y.at<uint16_t>(20, 30) =
+          static_cast<uint16_t>(other.maps.cameras[1].y.at<uint16_t>(20, 30) + 1);
+    }
+    ok &= expect(write_images(other), "an altered staged file must be written");
+    status = HuginProject::ValidateStagedRender(directory, &rendered);
+    ok &= expect(
+        absl::IsDataLoss(status), "the staged-file switch must catch a staged file that is not the rendered image");
+    ::unsetenv("HM_STITCH_VALIDATE_STAGED_FILES");
+    status = HuginProject::ValidateStagedRender(directory, &rendered);
+    ok &= expect(status.ok(), "without the switch the staged files are not decoded");
+  }
+
+  // The switch is 0 or 1. 0 is the default spelled out. Any other value is an error while there
+  // are images to validate, not a validation without the decode that was asked for. A generation
+  // that is validated from its files never reads it.
+  if (!expect(stage_render(directory, &rendered), "the staged render fixture must render again"))
+    return false;
+  ::setenv("HM_STITCH_VALIDATE_STAGED_FILES", "0", 1);
+  decodes = HuginProject::SeamDecodesForTesting();
+  status = HuginProject::ValidateStagedRender(directory, &rendered);
+  ok &= expect(
+      status.ok() && rendered.has_value() && HuginProject::SeamDecodesForTesting() == decodes,
+      "the staged-file switch at 0 must validate on the images alone");
+  ::setenv("HM_STITCH_VALIDATE_STAGED_FILES", "yes", 1);
+  status = HuginProject::ValidateStagedRender(directory, &rendered);
+  ok &= expect(
+      absl::IsInvalidArgument(status) &&
+          status.message().find("HM_STITCH_VALIDATE_STAGED_FILES") != std::string_view::npos,
+      "the staged-file switch must refuse a value that is neither 0 nor 1");
+  none.reset();
+  status = HuginProject::ValidateStagedRender(directory, &none);
+  ok &= expect(status.ok(), "a generation validated from its files must not read the staged-file switch");
+  ::unsetenv("HM_STITCH_VALIDATE_STAGED_FILES");
   return ok;
 }
 
@@ -1560,6 +2319,8 @@ int main(int argc, char** argv) {
   // of their output, so their options keep the reference renderer the options start with. The
   // two native cases above ask for the native renderer, which has its own test,
   // PanoramaRenderTest.cpp.
+  // The native cases render the form a process gets by default unless they name one.
+  ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
   // The fake tools record the wait policy calibration gives them, not one this test inherited.
   ::unsetenv("OMP_WAIT_POLICY");
   bool ok = true;
@@ -2468,10 +3229,12 @@ int main(int argc, char** argv) {
       "experiment promotion must republish validated maps and seam under a fresh generation without rerendering");
 
   ok &= test_publication_file_pins(root, root / "game");
+  ok &= test_identity_reads_the_generation_once(root, root / "game");
   ok &= test_readonly_source_promotion(root);
   ok &= test_partial_publication_rollback(root, root / "game");
   ok &= test_reframe_publication(root);
   ok &= test_native_reframe(root);
+  ok &= test_staged_render_validation(root);
 
   const std::string config_before_failed_selection = read_text_file(saved_state(promoted_game) / "config.yaml");
   const std::string generation_before_failed_selection = promoted_generation.ok() ? *promoted_generation : "";

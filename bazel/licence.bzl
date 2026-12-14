@@ -28,9 +28,9 @@ There is none. A target tagged `manual` is read when it is built.
 """
 
 # The tagged files a ROCm build may still name, and the targets that may name
-# each. Both are structural configuration that the AMD application and the
-# desktop read today. Nothing compiles them. docs/gpu-backend-parity-design.md
-# says when each exception ends. A target listed here that stops naming its
+# each. The one left is structural configuration that the AMD application and
+# the desktop read today. Nothing compiles it. docs/gpu-backend-parity-design.md
+# says when the exception ends. A target listed here that stops naming its
 # file fails the check, as does a file listed here that loses its tag.
 TAGGED_ALLOWED = {
     "configs/ds_hockey_app_config.yaml": [
@@ -46,12 +46,6 @@ TAGGED_ALLOWED = {
         "//src/libs/program:audio_config_test",
         "//src/libs/program:launch_config_test",
         "//src/libs/program:scoreboard_config_test",
-    ],
-    "configs/ds_hockey_configure_stitching.yaml": [
-        "//src/apps/hstream-ui:defaults_preset_test",
-        "//src/apps/hstream-ui:hstream_ui_test",
-        "//src/apps/hstream-ui:player_analytics_window_test",
-        "//src/apps/hstream-ui:scoreboard_controls_test",
     ],
 }
 

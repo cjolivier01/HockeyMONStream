@@ -13,6 +13,7 @@
 #include "hstream/src/libs/media/CameraDisplayCaps.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/ControlMaskImages.h"
 
 namespace hm::program {
 namespace {
@@ -142,35 +143,60 @@ AmdStitcher::~AmdStitcher() = default;
 absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
     const AmdProgramProcessorConfig& config,
     size_t maximum_frames) {
+  return Create(
+      {config.game_directory,
+       config.detector.device,
+       config.blend,
+       config.minimize_blend,
+       config.compact_workspace,
+       config.flips,
+       config.calibration},
+      maximum_frames,
+      true);
+}
+absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
+    const AmdStitcherConfig& config,
+    size_t maximum_frames,
+    bool load_rink_mask) {
   if (!maximum_frames)
     return absl::InvalidArgumentError("Stitcher requires an explicit panorama frame bound");
   try {
-    // Validate/pin the complete saved artifact set before creating GPU state.
-    auto artifacts = Take(stitching::lock_stitching_artifacts_for_load(config.game_directory, 0));
+    // Validate/pin the complete saved artifact set before creating GPU state. The lock and the
+    // loader are the ones the shared stitcher element uses, so a generation this process
+    // rendered itself is taken from the renderer's images here too.
+    auto artifacts = Take(stitching::lock_stitching_artifacts_for_stitcher(config.game_directory, 0));
     Require(
         artifacts.artifact_lock && artifacts.load_snapshot,
         absl::FailedPreconditionError("Program requires compatible saved stitching artifacts"));
     Status(ValidateLockedProgramCalibration(config.game_directory, config.calibration, *artifacts.artifact_lock));
     pano::ControlMasks masks;
+    const absl::Status loaded = stitching::LoadControlMasks(&artifacts, config.game_directory, 0, &masks);
+    // The hand-over's cross-check reports its own failures: a difference, or a switch value it refuses.
     Require(
-        masks.load(artifacts.load_snapshot->directory().string(), 0),
-        absl::FailedPreconditionError("Cannot load pinned Program control masks"));
+        loaded.ok(),
+        absl::IsDataLoss(loaded) || absl::IsInvalidArgument(loaded)
+            ? loaded
+            : absl::FailedPreconditionError("Cannot load pinned Program control masks"));
     Status(artifacts.load_snapshot->verify());
     Require(
         masks.canvas_width() == artifacts.canvas_size.width && masks.canvas_height() == artifacts.canvas_size.height,
         absl::FailedPreconditionError("Loaded Program control masks changed validated geometry"));
-    auto generation = Take(stitching::stitched_output_generation_id(
-        artifacts.generation_id, 0, masks.canvas_width(), masks.canvas_height()));
+    auto generation = Take(
+        stitching::stitched_output_generation_id(
+            artifacts.generation_id, 0, masks.canvas_width(), masks.canvas_height()));
     const auto loaded_generation = artifacts.generation_id;
     artifacts.artifact_lock.reset();
     artifacts.load_snapshot.reset();
     Require(
         Take(stitching::current_stitched_output_generation_id(config.game_directory)) == generation,
         absl::FailedPreconditionError("AMD Program requires current unrotated saved geometry"));
-    const auto mask = Take(stitching::load_field_mask_for_loaded_generation(
-        config.game_directory, generation, loaded_generation, config.calibration.invalidation_id.value_or("")));
-    DeviceScope device(config.detector.device);
-    auto impl = std::make_unique<Impl>(config.detector.device, maximum_frames);
+    cv::Mat mask;
+    if (load_rink_mask)
+      mask = Take(
+          stitching::load_field_mask_for_loaded_generation(
+              config.game_directory, generation, loaded_generation, config.calibration.invalidation_id.value_or("")));
+    DeviceScope device(config.device);
+    auto impl = std::make_unique<Impl>(config.device, maximum_frames);
     impl->flips = config.flips;
     impl->source_sizes = artifacts.source_sizes;
     impl->generation = std::move(generation);
@@ -182,7 +208,7 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
     impl->width = impl->stitcher->canvas_width();
     impl->height = impl->stitcher->canvas_height();
     Require(
-        impl->width == mask.cols && impl->height == mask.rows,
+        !load_rink_mask || (impl->width == mask.cols && impl->height == mask.rows),
         absl::FailedPreconditionError("Program stitcher and rink mask geometry differ"));
     return std::unique_ptr<AmdStitcher>(new AmdStitcher(std::move(impl)));
   } catch (const Failure& error) {

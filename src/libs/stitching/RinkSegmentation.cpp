@@ -249,6 +249,10 @@ absl::StatusOr<RinkProfile> RinkSegmentation::Postprocess(
   return result;
 }
 
+// Camera roles are inferred from this mask, and a game's source record
+// (SourceIdentity.h) keeps them while its sources are unchanged. A change that
+// gives the same frame another mask has to raise kVersion in
+// SourceIdentity.cpp. Another model file is another record by its name.
 absl::StatusOr<RinkProfile> RinkSegmentation::Infer(
     const cv::Mat& bgr_image,
     double inference_scale,
