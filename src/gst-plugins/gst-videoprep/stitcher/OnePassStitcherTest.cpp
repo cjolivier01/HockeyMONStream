@@ -147,9 +147,10 @@ struct StitcherOutputFailureTestPeer {
     stitcher.cuda_stream_ = stream;
     stitcher.process_pass_ = 1; // Use the prepared context without disk calibration.
     stitcher.hugin_generation_id_ = "one-pass-output-test-generation";
-    auto blender = std::make_unique<AllocationFailureBlender>(masks);
-    const bool allocation_failure_armed = blender->allocation_failure_armed();
-    stitcher.stitcher_rgb10_fp16_ = std::move(blender);
+    AllocationFailureBlender blender(masks);
+    const bool allocation_failure_armed = blender.allocation_failure_armed();
+    // CudaStitchPano has no virtual destructor; transfer its context into base-owned storage.
+    stitcher.stitcher_rgb10_fp16_ = std::make_unique<StitcherPriv::STITCHER_RGB10_FP16>(std::move(blender));
     return allocation_failure_armed && stitcher.stitcher_rgb10_fp16_->status().ok();
   }
 };
