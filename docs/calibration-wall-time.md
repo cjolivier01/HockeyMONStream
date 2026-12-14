@@ -1670,8 +1670,15 @@ stand-ins only for such a solve, 0.2 s. The stills' own records fall under
 The solve holds the pair's two frames, 398 MB for 8K 16-bit, from the end of
 matching until the attempt has returned: 4.3 to 5.8 s on NFS. The base held them
 until they were encoded and its renderer then held the two decoded stills, so
-the amount during the render is the same. The eight-frame bound while pairs
-are matched is unchanged, and one pair's stills are on their way at a time.
+the amount during the render is the same. That holds for 16-bit frames, which
+the renderer shares with the solve, in a run without prompts. Frames of 8-bit
+BGRA are held beside the BGR copy the renderer makes of them, 265 MB beside
+199 MB at 8K, where the base held the 199 MB its renderer decoded. With a
+leveling or a crop prompt the attempt lasts as long as the operator takes, and
+the pair stays in memory for as long as the dialogs are open, where the base
+had released the frames before the attempt began. The eight-frame bound while
+pairs are matched is unchanged, and one pair's stills are on their way at a
+time.
 
 Resident size of `hstream-cli`, sampled every 20 ms: 5.38 to 5.42 GB before
 matching. While the four pairs are matched it peaked at 6.67 to 7.65 GB in
@@ -1679,7 +1686,11 @@ the base's runs and at 6.68 to 7.57 GB in this change's, and that is the
 run's peak in both. From the end of matching to the published generation it
 peaked at 5.85 to 6.05 GB in thirteen base runs and at 5.94 to 6.08 GB in
 sixteen of this change's. In the runs of either build whose matching had
-peaked above 7.4 GB it stayed at 6.7 to 6.85 GB afterwards.
+peaked above 7.4 GB it stayed at 6.7 to 6.85 GB afterwards. In the desktop's
+flow with both prompts and three frames, the `hstream-cli` it launches peaked
+at 6.14 to 6.15 GB with either build, in two runs of the base and one of this
+change: the pair that is held through the dialogs stays under the peak that
+matching sets.
 
 ### The other flows
 
