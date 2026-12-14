@@ -197,7 +197,7 @@ cc_test(
     tags = ["manual", "gpu", "local", "amd-only"],
     timeout = "long",
     target_compatible_with = AMD_ONLY,
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         ":va_hip_frame",
         ":va_import_test_modes",
         ":va_output_pool",

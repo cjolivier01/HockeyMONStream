@@ -2,6 +2,7 @@
 // fixtures there is nothing to compare against upstream here -- plain bilinear
 // has no Pillow-specific behavior to reproduce -- so the reference is written
 // out longhand below and the test needs no fixture files or model bundle.
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/player_analytics/runtime/SemanticGpu.h"
 
 #include <algorithm>
@@ -31,13 +32,13 @@ void Cleanup(cudaError_t status) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t size) {
-    Cuda(cudaMalloc(&data, size));
+    Cuda(hm::gpu::AllocateDeviceReady(&data, size));
   }
   Buffer(const Buffer&) = delete;
   Buffer& operator=(const Buffer&) = delete;
   ~Buffer() {
     if (data)
-      Cleanup(cudaFree(data));
+      Cleanup(hm::gpu::FreeDeviceReady(data));
   }
   template <class T>
   T* as() {
@@ -119,8 +120,8 @@ void Run() {
   const auto pixels = MakeSurface();
   Buffer surface(pixels.size());
   Cuda(cudaMemcpy(surface.data, pixels.data(), pixels.size(), cudaMemcpyHostToDevice));
-  pa::ImageView image{surface.data, static_cast<size_t>(kSurfaceWidth) * 4, kSurfaceWidth, kSurfaceHeight,
-      pa::PixelFormat::kRgba8};
+  pa::ImageView image{
+      surface.data, static_cast<size_t>(kSurfaceWidth) * 4, kSurfaceWidth, kSurfaceHeight, pa::PixelFormat::kRgba8};
 
   // Upscaled, downscaled, hanging off the left/top, and hanging off the
   // right/bottom, so both the clamp and the black padding are exercised.
@@ -135,12 +136,13 @@ void Run() {
   Stream stream;
   Buffer input(batch * pa::kTeamInputElements * sizeof(float));
   Buffer observations(batch * sizeof(pa::TeamObservation));
-  Cuda(pa::PreprocessTeam(
+  Cuda(
+      pa::PreprocessTeam(
       image, crops.data(), batch, input.as<float>(), observations.as<pa::TeamObservation>(), stream.stream));
   std::vector<float> actual(batch * pa::kTeamInputElements);
   std::vector<pa::TeamObservation> actual_lightness(batch);
-  Cuda(cudaMemcpyAsync(
-      actual.data(), input.data, actual.size() * sizeof(float), cudaMemcpyDeviceToHost, stream.stream));
+  Cuda(
+      cudaMemcpyAsync(actual.data(), input.data, actual.size() * sizeof(float), cudaMemcpyDeviceToHost, stream.stream));
   Cuda(cudaMemcpyAsync(
       actual_lightness.data(),
       observations.data,
@@ -185,7 +187,8 @@ void Run() {
   const std::vector<pa::TeamCrop> twice{crops[0], crops[0]};
   Buffer repeat_input(2 * pa::kTeamInputElements * sizeof(float));
   Buffer repeat_observations(2 * sizeof(pa::TeamObservation));
-  Cuda(pa::PreprocessTeam(
+  Cuda(
+      pa::PreprocessTeam(
       image,
       twice.data(),
       twice.size(),
@@ -214,13 +217,15 @@ void Run() {
 
   // Rejections, so a bad crop cannot reach the model as silent garbage.
   Check(
-      pa::PreprocessTeam(image, crops.data(), 0, input.as<float>(), observations.as<pa::TeamObservation>(),
-          stream.stream) == cudaErrorInvalidValue,
+      pa::PreprocessTeam(
+          image, crops.data(), 0, input.as<float>(), observations.as<pa::TeamObservation>(), stream.stream) ==
+          cudaErrorInvalidValue,
       "an empty batch must be rejected");
   const pa::TeamCrop degenerate{10, 10, 0, 40};
   Check(
-      pa::PreprocessTeam(image, &degenerate, 1, input.as<float>(), observations.as<pa::TeamObservation>(),
-          stream.stream) == cudaErrorInvalidValue,
+      pa::PreprocessTeam(
+          image, &degenerate, 1, input.as<float>(), observations.as<pa::TeamObservation>(), stream.stream) ==
+          cudaErrorInvalidValue,
       "a zero-width crop must be rejected");
   Check(
       pa::PreprocessTeam(image, crops.data(), batch, nullptr, observations.as<pa::TeamObservation>(), stream.stream) ==
@@ -233,8 +238,9 @@ void Run() {
   pa::ImageView broken = image;
   broken.data = nullptr;
   Check(
-      pa::PreprocessTeam(broken, crops.data(), batch, input.as<float>(), observations.as<pa::TeamObservation>(),
-          stream.stream) == cudaErrorInvalidValue,
+      pa::PreprocessTeam(
+          broken, crops.data(), batch, input.as<float>(), observations.as<pa::TeamObservation>(), stream.stream) ==
+          cudaErrorInvalidValue,
       "an unmapped surface must be rejected");
 }
 

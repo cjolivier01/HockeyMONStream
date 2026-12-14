@@ -1,3 +1,4 @@
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "kmeans_cuda_simple.h"
 
 #include <iostream>
@@ -104,11 +105,11 @@ void kmeansGPU(
   float *d_points, *d_centroids, *d_old_centroids;
   int *d_assignments, *d_cluster_sizes;
 
-  CHECK_CUDA_ERROR(cudaMalloc(&d_points, n_points * dim * sizeof(float)));
-  CHECK_CUDA_ERROR(cudaMalloc(&d_centroids, n_clusters * dim * sizeof(float)));
-  CHECK_CUDA_ERROR(cudaMalloc(&d_old_centroids, n_clusters * dim * sizeof(float)));
-  CHECK_CUDA_ERROR(cudaMalloc(&d_assignments, n_points * sizeof(int)));
-  CHECK_CUDA_ERROR(cudaMalloc(&d_cluster_sizes, n_clusters * sizeof(int)));
+  CHECK_CUDA_ERROR(hm::gpu::AllocateDeviceReady(&d_points, n_points * dim * sizeof(float)));
+  CHECK_CUDA_ERROR(hm::gpu::AllocateDeviceReady(&d_centroids, n_clusters * dim * sizeof(float)));
+  CHECK_CUDA_ERROR(hm::gpu::AllocateDeviceReady(&d_old_centroids, n_clusters * dim * sizeof(float)));
+  CHECK_CUDA_ERROR(hm::gpu::AllocateDeviceReady(&d_assignments, n_points * sizeof(int)));
+  CHECK_CUDA_ERROR(hm::gpu::AllocateDeviceReady(&d_cluster_sizes, n_clusters * sizeof(int)));
 
   // Copy input data to device
   CHECK_CUDA_ERROR(cudaMemcpy(d_points, h_points, n_points * dim * sizeof(float), cudaMemcpyHostToDevice));
@@ -168,11 +169,11 @@ void kmeansGPU(
   CHECK_CUDA_ERROR(cudaMemcpy(h_centroids, d_centroids, n_clusters * dim * sizeof(float), cudaMemcpyDeviceToHost));
 
   // Free device memory
-  cudaFree(d_points);
-  cudaFree(d_centroids);
-  cudaFree(d_old_centroids);
-  cudaFree(d_assignments);
-  cudaFree(d_cluster_sizes);
+  hm::gpu::FreeDeviceReady(d_points);
+  hm::gpu::FreeDeviceReady(d_centroids);
+  hm::gpu::FreeDeviceReady(d_old_centroids);
+  hm::gpu::FreeDeviceReady(d_assignments);
+  hm::gpu::FreeDeviceReady(d_cluster_sizes);
 }
 
 namespace hm {
@@ -187,7 +188,7 @@ void kmeansCuda(
   const float tolerance = 1e-4;
   std::vector<float> centroids(numClusters);
   const size_t n_points = points.size();
-  
+
   assignments.reserve(n_points);
 
   for (int i = 0; i < numClusters * dim; i++) {

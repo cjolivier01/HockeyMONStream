@@ -2,6 +2,7 @@
 #include "hstream/src/libs/program/VaProgramOutput.h"
 #include <gst/codecparsers/gsth264parser.h>
 #include <gst/codecparsers/gsth265parser.h>
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
@@ -230,7 +231,7 @@ static int Exercise(bool ten_bit) {
       pixels[(y * 768 + x) * 4 + 3] = 255;
     }
   void* source{};
-  Hip(hipMalloc(&source, pixels.size()));
+  Hip(hm::gpu::AllocateDeviceReady(&source, pixels.size()));
   Hip(hipMemcpyAsync(source, pixels.data(), pixels.size(), hipMemcpyHostToDevice, stream));
   const hm::gpu::Image image{source, nullptr, 768 * 4, 0, 768, 192, hm::gpu::PixelFormat::kRgba8, 0, 0, 0, 0, 0, 0, 0};
   for (unsigned sequence = 0; sequence < 32; ++sequence) {
@@ -287,7 +288,7 @@ static int Exercise(bool ten_bit) {
   gst_object_unref(result);
   gst_object_unref(pipeline);
   Hip(hipStreamSynchronize(stream));
-  Hip(hipFree(source));
+  Hip(hm::gpu::FreeDeviceReady(source));
   Hip(hipStreamDestroy(stream));
   // Outstanding surfaces retain their VA allocation after their pool owner dies.
   auto last = pool->Acquire();

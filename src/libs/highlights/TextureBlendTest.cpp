@@ -1,4 +1,5 @@
 #include "hstream/src/libs/highlights/TextureBlend.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <algorithm>
 #include <array>
@@ -19,10 +20,10 @@ void Gpu(cudaError_t error) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t bytes) {
-    Gpu(cudaMalloc(&data, bytes));
+    Gpu(hm::gpu::AllocateDeviceReady(&data, bytes));
   }
   ~Buffer() {
-    cudaFree(data);
+    hm::gpu::FreeDeviceReady(data);
   }
   Buffer(const Buffer&) = delete;
   Buffer& operator=(const Buffer&) = delete;

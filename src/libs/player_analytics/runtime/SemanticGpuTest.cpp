@@ -1,3 +1,4 @@
+#include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/player_analytics/runtime/SemanticRoi.h"
 
 #include <opencv2/imgcodecs.hpp>
@@ -29,11 +30,11 @@ void Cleanup(cudaError_t status) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t size) {
-    Cuda(cudaMalloc(&data, size));
+    Cuda(hm::gpu::AllocateDeviceReady(&data, size));
   }
   ~Buffer() {
     if (data)
-      Cleanup(cudaFree(data));
+      Cleanup(hm::gpu::FreeDeviceReady(data));
   }
   template <class T>
   T* as() {
@@ -140,8 +141,9 @@ void CropTests(const fs::path& path) {
     }
     Cuda(cudaMemcpyAsync(frame.data, pixels.data(), pixels.size(), cudaMemcpyHostToDevice, stream.stream));
     image.format = pa::PixelFormat::kRgba8;
-    Cuda(pa::PreprocessJersey(
-        image, crops.data(), count, scratch.data, pa::JerseyScratchBytes(8), input.as<float>(), stream.stream));
+    Cuda(
+        pa::PreprocessJersey(
+            image, crops.data(), count, scratch.data, pa::JerseyScratchBytes(8), input.as<float>(), stream.stream));
     Cuda(cudaMemcpyAsync(
         tensor.data(),
         input.data,
@@ -168,8 +170,9 @@ void CropTests(const fs::path& path) {
     }
     Cuda(cudaMemcpyAsync(frame.data, packed.data(), packed.size(), cudaMemcpyHostToDevice, stream.stream));
     image.format = pa::PixelFormat::kRgba10A2;
-    Cuda(pa::PreprocessJersey(
-        image, crops.data(), count, scratch.data, pa::JerseyScratchBytes(8), input.as<float>(), stream.stream));
+    Cuda(
+        pa::PreprocessJersey(
+            image, crops.data(), count, scratch.data, pa::JerseyScratchBytes(8), input.as<float>(), stream.stream));
     Cuda(cudaMemcpyAsync(
         ten_tensor.data(),
         input.data,

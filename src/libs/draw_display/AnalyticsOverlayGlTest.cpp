@@ -1,6 +1,7 @@
 #include "hstream/src/libs/draw_display/AnalyticsOverlayGl.h"
 #include "hstream/src/libs/draw_display/AlphaMaskOverlay.h"
 #include "hstream/src/libs/draw_display/Watermark.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #define GL_GLEXT_PROTOTYPES
 #include <GL/gl.h>
@@ -188,7 +189,7 @@ std::vector<uint8_t> CudaReference(
   cudaStream_t stream{};
   void* device{};
   Cuda(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-  Cuda(cudaMalloc(&device, original.size()));
+  Cuda(hm::gpu::AllocateDeviceReady(&device, original.size()));
   std::vector<uint8_t> result(original.size());
   {
     a::Compositor compositor;
@@ -203,7 +204,7 @@ std::vector<uint8_t> CudaReference(
     Cuda(cudaMemcpyAsync(result.data(), device, result.size(), cudaMemcpyDeviceToHost, stream));
     Cuda(cudaStreamSynchronize(stream));
   }
-  Cuda(cudaFree(device));
+  Cuda(hm::gpu::FreeDeviceReady(device));
   Cuda(cudaStreamDestroy(stream));
   return result;
 }
@@ -519,8 +520,8 @@ void MaskPixels() {
   cudaStream_t stream{};
   void *device{}, *device_mask{};
   Cuda(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-  Cuda(cudaMalloc(&device, 128 * 96 * 4));
-  Cuda(cudaMalloc(&device_mask, mask.size()));
+  Cuda(hm::gpu::AllocateDeviceReady(&device, 128 * 96 * 4));
+  Cuda(hm::gpu::AllocateDeviceReady(&device_mask, mask.size()));
   Cuda(cudaMemcpy(device_mask, mask.data(), mask.size(), cudaMemcpyHostToDevice));
   const std::array<d::AlphaMaskMapping, 3> mappings = {{
       {0, 0, 1.0F / width, 0, 0, 1.0F / height},
@@ -579,8 +580,8 @@ void MaskPixels() {
       }
   }
   glDeleteTextures(1, &texture);
-  Cuda(cudaFree(device));
-  Cuda(cudaFree(device_mask));
+  Cuda(hm::gpu::FreeDeviceReady(device));
+  Cuda(hm::gpu::FreeDeviceReady(device_mask));
   Cuda(cudaStreamDestroy(stream));
   GlCheck();
   std::cout << "gl_mask inverse_affine=1 transparent_border=1 letterbox_preserved=1 gpu_rgb_max_error=" << maximum

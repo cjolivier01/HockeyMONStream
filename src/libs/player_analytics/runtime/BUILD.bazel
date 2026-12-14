@@ -13,7 +13,7 @@ cc_library(
     hdrs = ["NativeEngine.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         "//src/libs/player_analytics:model_contract",
         "//src/libs/player_analytics:types",
         "@com_google_absl//absl/status:statusor",
@@ -54,7 +54,7 @@ cc_test(
     name = "pose_gpu_test",
     srcs = ["PoseGpuTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":pose_affine", ":pose_gpu", "@opencv_linux//:opencv"],
+    deps = ["//src/libs/gpu:runtime"] + [":pose_affine", ":pose_gpu", "@opencv_linux//:opencv"],
 )
 
 cc_binary(
@@ -70,7 +70,7 @@ cc_binary(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["PoseFixtureTest.cpp"],
-    deps = cuda_dependencies(
+    deps = ["//src/libs/gpu:runtime"] + cuda_dependencies(
         "pose_fixture_test",
         [":native_engine", ":pose_affine", ":pose_gpu", "@opencv_linux//:opencv"],
     ),
@@ -107,14 +107,14 @@ gpu_library(
 cc_binary(
     name = "semantic_gpu_test",
     srcs = ["SemanticGpuTest.cpp"],
-    deps = [":semantic_roi", ":semantic_gpu", "@opencv_linux//:opencv"],
+    deps = ["//src/libs/gpu:runtime"] + [":semantic_roi", ":semantic_gpu", "@opencv_linux//:opencv"],
 )
 
 cc_test(
     name = "team_gpu_test",
     srcs = ["TeamGpuTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":semantic_gpu"],
+    deps = ["//src/libs/gpu:runtime"] + [":semantic_gpu"],
 )
 
 cc_binary(
@@ -122,7 +122,7 @@ cc_binary(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["SemanticEngineTest.cpp"],
-    deps = cuda_dependencies("semantic_engine_test", [":native_engine", ":semantic_roi", ":semantic_gpu"]),
+    deps = ["//src/libs/gpu:runtime"] + cuda_dependencies("semantic_engine_test", [":native_engine", ":semantic_roi", ":semantic_gpu"]),
 )
 
 cc_binary(
@@ -130,7 +130,7 @@ cc_binary(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["JerseyFixtureTest.cpp"],
-    deps = cuda_dependencies(
+    deps = ["//src/libs/gpu:runtime"] + cuda_dependencies(
         "jersey_fixture_test",
         [":native_engine", ":semantic_roi", ":semantic_gpu", "@opencv_linux//:opencv"],
     ),

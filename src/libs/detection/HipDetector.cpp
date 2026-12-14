@@ -1,4 +1,5 @@
 #include "hstream/src/libs/detection/HipDetector.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <cmath>
 #include <cstdio>
@@ -59,11 +60,11 @@ struct HipDetector::Impl {
         Cleanup(hipStreamSynchronize(stream));
       session.reset();
       if (device_count)
-        Cleanup(hipFree(device_count));
+        Cleanup(hm::gpu::FreeDeviceReady(device_count));
       if (host_count)
         Cleanup(hipHostFree(host_count));
       if (device_proposals)
-        Cleanup(hipFree(device_proposals));
+        Cleanup(hm::gpu::FreeDeviceReady(device_proposals));
       if (host_proposals)
         Cleanup(hipHostFree(host_proposals));
     } catch (const std::exception& error) {
@@ -108,9 +109,9 @@ absl::StatusOr<std::unique_ptr<HipDetector>> HipDetector::Create(const DetectorC
     impl->rows_per_tile = shape[1];
     impl->rows = batch * shape[1];
     impl->session = std::move(*session);
-    Hip(hipMalloc(reinterpret_cast<void**>(&impl->device_count), sizeof(uint32_t)));
+    Hip(hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&impl->device_count), sizeof(uint32_t)));
     Hip(hipHostMalloc(reinterpret_cast<void**>(&impl->host_count), sizeof(uint32_t)));
-    Hip(hipMalloc(reinterpret_cast<void**>(&impl->device_proposals), impl->rows * sizeof(Proposal)));
+    Hip(hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&impl->device_proposals), impl->rows * sizeof(Proposal)));
     Hip(hipHostMalloc(reinterpret_cast<void**>(&impl->host_proposals), impl->rows * sizeof(Proposal)));
     return std::unique_ptr<HipDetector>(new HipDetector(std::move(impl)));
   } catch (const std::exception& error) {

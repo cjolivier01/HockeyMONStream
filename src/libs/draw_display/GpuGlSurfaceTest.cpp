@@ -1,4 +1,5 @@
 #include "hstream/src/libs/draw_display/GpuGlSurface.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <EGL/egl.h>
 #include <GL/gl.h>
@@ -38,7 +39,7 @@ struct Surface {
   Surface(unsigned width, unsigned height)
       : width(width), height(height), pitch((width + 16) * 4), original(pitch * (height + 4), 0xa5) {
     Gpu(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-    Gpu(cudaMalloc(&allocation, original.size()));
+    Gpu(hm::gpu::AllocateDeviceReady(&allocation, original.size()));
     image = {static_cast<uint8_t*>(allocation) + pitch * 2 + 16, pitch, width, height};
     for (unsigned y = 0; y < height; ++y)
       for (unsigned x = 0; x < width; ++x) {
@@ -49,7 +50,7 @@ struct Surface {
   }
   ~Surface() {
     cudaStreamSynchronize(stream);
-    cudaFree(allocation);
+    hm::gpu::FreeDeviceReady(allocation);
     cudaStreamDestroy(stream);
   }
   void Reset() {

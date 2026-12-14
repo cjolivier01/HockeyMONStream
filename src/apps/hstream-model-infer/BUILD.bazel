@@ -10,7 +10,7 @@ cc_binary(
     linkopts = ["-L/usr/local/cuda/lib64", "-lcudart"],
     visibility = ["//visibility:public"],
     target_compatible_with = NVIDIA_ONLY,
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         "@player_tensorrt//:sdk",
         "@local_cuda//:cuda",
         "//toolchains/jetson:cuda_runtime",

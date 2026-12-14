@@ -1,4 +1,5 @@
 #include "hstream/src/libs/gpu/ConvertImage.h"
+#include "hstream/src/libs/gpu/Runtime.h"
 
 #include <opencv2/core.hpp>
 #include <algorithm>
@@ -21,10 +22,10 @@ void Gpu(cudaError_t status) {
 struct Buffer {
   void* data{};
   explicit Buffer(size_t bytes) {
-    Gpu(cudaMalloc(&data, bytes));
+    Gpu(hm::gpu::AllocateDeviceReady(&data, bytes));
   }
   ~Buffer() {
-    (void)cudaFree(data);
+    (void)hm::gpu::FreeDeviceReady(data);
   }
 };
 struct Stream {

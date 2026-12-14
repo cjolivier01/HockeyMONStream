@@ -1461,7 +1461,7 @@ void amd_only() {
   // A runtime call that failed leaves its error with the thread. The
   // transform must not report it as its own launch's.
   void* impossible = nullptr;
-  require(hipMalloc(&impossible, size_t(1) << 60) != hipSuccess, "an impossible allocation succeeded");
+  require(hm::gpu::AllocateDeviceReady(&impossible, size_t(1) << 60) != hipSuccess, "an impossible allocation succeeded");
   require(NvBufSurfTransform(source, target, &whole) == NvBufSurfTransformError_Success,
       "a transform reported an earlier call's failure");
   // A flag that is not implemented is refused, not ignored.

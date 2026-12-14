@@ -16,7 +16,7 @@ cc_library(
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = select({
+    deps = ["//src/libs/gpu:runtime"] + select({
         "//:use_hip": [
             "//src/libs/common:game_storage",
             "//src/libs/common:person_roles",
@@ -130,7 +130,7 @@ cc_test(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["ShadowToneCudaTest.cpp"],
-    deps = cuda_dependencies("shadow_tone_cuda_test", [
+    deps = ["//src/libs/gpu:runtime"] + cuda_dependencies("shadow_tone_cuda_test", [
         ":play_cropper_cuda_lib",
         "//src/libs/program:frame_geometry",
         ":play_cropper_cuda_lib_h",
@@ -146,7 +146,7 @@ cc_test(
     name = "play_cropper_kernel_test",
     srcs = ["ShadowToneCudaTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [
+    deps = ["//src/libs/gpu:runtime"] + [
         ":play_cropper_cuda_lib",
         ":play_cropper_cuda_lib_h",
         ":shadow_tone_curve",

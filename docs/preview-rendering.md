@@ -41,6 +41,16 @@ workflows. Their existing size limits are unchanged. AMD Camera Experiments,
 Highlights and browser hardware preview retain the qualification gaps described
 in [amd-gpu.md](amd-gpu.md).
 
+## Low-memory Program previews
+
+Program playback resolves the machine/session GPU memory profile before sizing desktop
+preview routes. With the low profile, `desktop_preview.low_memory_max_gpu_bytes` caps
+each route at 32 MiB, including its converter pool and renderer texture allowance.
+A smaller explicit `max_gpu_bytes` still wins. Both NVIDIA and AMD use the shared
+resolution calculation. Camera input dimensions, stitching, detection, calibration
+and archive output dimensions remain unchanged; only the desktop display copy is
+scaled on the GPU. The web transport has its own bounded output policy.
+
 ## Network outputs
 
 Browser/WebRTC previews keep their own `web_preview` defaults: 1600×900,
