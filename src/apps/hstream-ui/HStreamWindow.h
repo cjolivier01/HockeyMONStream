@@ -26,6 +26,7 @@
 #include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QWidget>
 
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QList>
 #include <QtCore/QProcess>
@@ -542,6 +543,11 @@ class HStreamWindow : public QMainWindow {
   hm::stitching::ControlPointFiltering controlPointFilteringFromGameConfig(const YAML::Node& config) const;
   void setControlPointFiltering(hm::stitching::ControlPointFiltering filtering);
   QString mappingBackend() const;
+  // stitching.canvas_renderer as the control shows it: who makes the next calibration's or
+  // view change's maps, seam and panorama. Changing it leaves a saved calibration valid.
+  QString canvasRenderer() const;
+  void loadCanvasRenderer(const YAML::Node& config);
+  void updateCanvasRendererAvailability();
   hm::stitching::StitchCameraSelection stitchCameraSelection() const;
   absl::StatusOr<hm::stitching::StitchCameraSelection> stitchCameraSelectionFromGameConfig(
       const YAML::Node& config) const;
@@ -570,11 +576,7 @@ class HStreamWindow : public QMainWindow {
   void storeProjectionParameterControls();
   void updateProjectionCompatibility();
   bool resolveInitialProgramSources();
-  bool prepareStitchingCalibrationRun(
-      const QString& runner,
-      const QString& working_dir,
-      const QProcessEnvironment& env,
-      bool* calibration_required);
+  bool prepareStitchingCalibrationRun(bool* calibration_required);
   std::optional<hm::ui_internal::LockedStitchingCanvasConstraintCheck> lockStitchingCanvasConstraint(
       const QString& game_id);
   bool evaluateStitchingCanvasConstraint(
@@ -582,12 +584,12 @@ class HStreamWindow : public QMainWindow {
       int max_output_width,
       bool width_changed,
       hm::ui_internal::LockedStitchingCanvasConstraintCheck* check);
-  bool runStitchingClean(
-      const QString& runner,
-      const QString& working_dir,
-      const QProcessEnvironment& env,
-      bool from_control_points,
-      const QString& expected_invalidation_id);
+  // Invalidates the game's stitching calibration in this process, through the
+  // library the CLI's own cleanup and the web adapter call. An empty owner is
+  // the operator's Clean Stitching, which also cancels a pending view edit.
+  // Under an admission the window already held, it deletes nothing once that
+  // admission's owner has been asked to stop.
+  bool runStitchingClean(bool from_control_points, const QString& expected_invalidation_id);
   bool saveStitchingCalibrationState(
       const QString& game_id,
       int control_points,
@@ -722,6 +724,12 @@ class HStreamWindow : public QMainWindow {
   QCheckBox* run_autooptimizer_check_{nullptr};
   QComboBox* control_point_matcher_combo_{nullptr};
   QComboBox* mapping_backend_combo_{nullptr};
+  QComboBox* canvas_renderer_combo_{nullptr};
+  // What updateRunControls last gave the mapping backend and the Alignment tab's other next-run
+  // inputs: false while a run, a deferred start, unverified cleanup or another owner holds the
+  // game. The Map renderer is refreshed between those updates too, when the mapping backend
+  // changes or a game loads, and takes this then instead of deciding for itself.
+  bool alignment_inputs_enabled_{true};
   InputLensWidget* input_lens_widget_{nullptr};
   QComboBox* camera_configuration_combo_{nullptr};
   QCheckBox* camera_auto_fov_check_{nullptr};
@@ -1129,6 +1137,14 @@ class HStreamWindow : public QMainWindow {
   QString active_calibration_stage_;
   std::map<QString, QLabel*> calibration_stage_icons_;
   std::map<QString, QLabel*> calibration_stage_labels_;
+  std::map<QString, QLabel*> calibration_stage_durations_;
+  // How long each stage has been the active one in the calibration this dialog
+  // shows: a clock that runs while the stage is active, and its total so far.
+  struct CalibrationStageTime {
+    QElapsedTimer running;
+    qint64 total_ms{0};
+  };
+  std::map<QString, CalibrationStageTime> calibration_stage_times_;
   int dynamic_rtsp_count_{0};
   std::map<QString, QLabel*> output_states_;
   std::map<QString, QCheckBox*> output_toggles_;
@@ -1178,6 +1194,8 @@ class HStreamWindow : public QMainWindow {
   // Seeded from the resolved baseline; configs/baseline.yaml owns the default.
   QString default_control_point_matcher_;
   QString default_mapping_backend_{"nona"};
+  // Resolved from the baseline and the user layer in loadBaselineDefaults; no literal here.
+  QString default_canvas_renderer_;
   std::vector<hm::stitching::StitchCameraConfiguration> camera_configurations_;
   hm::stitching::StitchCameraSelection default_camera_selection_;
   QString default_projection_{"general-panini"};
@@ -1218,6 +1236,7 @@ class HStreamWindow : public QMainWindow {
   double saved_blend_feather_fraction_{0.05};
   QString saved_control_point_matcher_;
   QString saved_mapping_backend_;
+  QString saved_canvas_renderer_;
   hm::stitching::StitchCameraSelection saved_camera_selection_;
   bool saved_auto_input_lens_frozen_{false};
   QString saved_projection_;

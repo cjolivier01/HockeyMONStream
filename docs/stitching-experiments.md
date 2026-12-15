@@ -28,11 +28,40 @@ changes the remap/blend regions, seam buffers and Laplacian workspace allocated
 when the stitcher is constructed. Changing the checkbox does not rebuild an
 active context or invalidate calibration; the next launch reuses the saved maps.
 
+**Map renderer** (`stitching.canvas_renderer`, on the main Stitched tab's
+Alignment controls) is not an experiment setting: the dialog neither shows nor
+freezes it. A candidate's private game copies the game's saved configuration, so
+a candidate solve renders with the game's saved renderer, or with the user's and
+the baseline's when the game names none. In the desktop that is the renderer the
+main window shows, because the dialog opens on saved settings: while Save Preset
+has changes it can save, **Stitching experiments…** asks for them to be saved
+first; for a recording without saved settings it saves the displayed ones; and
+the dialog is window-modal, so the main window cannot be edited under it. Only
+where Save Preset cannot save, as for a game another operation owns, does the
+dialog open over unsaved changes, and a choice that was changed and never saved
+then reaches no candidate. A browser candidate takes it from the configuration
+it is made from instead: the selected source calibration's, with the renderer
+that calibration's launch recorded, or the form's choice when the candidate is
+made from the current recordings. **Use selected in main Program** republishes
+the candidate's maps as they are, without rendering, and leaves the game's own
+renderer setting alone. See `docs/dynamic-one-pass-stitching.md`.
+
 In the workflow graph, running nodes show a spinning green fan, completed/reused
 nodes a green checkmark, and failed/recovery nodes a bold red X. Cards retain
 neutral backgrounds with blue, light green or red state borders. Selection keeps
 its existing outline, and status text remains visible. Hidden workflow tabs pause
 the fan animation.
+
+A stage that has succeeded, failed or reported itself unavailable adds how long
+it ran, as in `succeeded · 3m 08s`. A time
+prints in tenths of a second (`7.2 s`), then in minutes and seconds, then in
+hours and minutes (`1h 02m`), each rounded to its own unit: 59.96 seconds reads
+`1m 00s`. It is the time the stage's worker ran on its computer and leaves out
+the wait for Slurm to start it; [distributed workflows](distributed-workflows.md)
+says exactly what is counted and which stages show one. The time stays on the
+state's line where the card has room, so there a stage that finishes does not
+move the graph, and it takes a line of its own on a narrow card. Hovering the
+card repeats it with that explanation.
 
 The right side has **Stitched preview** and **Workflow** tabs. Preview holds the
 video, passage and blend settings, Play and Stop. Workflow holds execution

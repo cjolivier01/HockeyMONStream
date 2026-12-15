@@ -210,6 +210,13 @@ absl::StatusOr<ControlPointMatcher> resolve_control_point_matcher(
     const YAML::Node& config,
     const YAML::Node& baseline = YAML::Node());
 
+// Resolves stitching.canvas_renderer from the supplied document, or from the
+// bundled baseline when the document has no such key. There is no compiled-in
+// renderer: a baseline without the key is a configuration error, and so is any
+// value but "native" and "hugin", null included. See CanvasRenderer for why
+// this setting belongs to no claim, provenance or reframe identity.
+absl::StatusOr<CanvasRenderer> read_canvas_renderer(const YAML::Node& config);
+
 // Saved UI budgets override the canonical setting; absent overlays inherit the
 // required bundled baseline value. Explicit runtime environment overrides are
 // handled by the caller.

@@ -119,21 +119,56 @@ into the crop dialog. By default it uses one frame at 00:01:24.
 `HSTREAM_UI_E2E_CLEAN_FRAME_COUNT` and `HSTREAM_UI_E2E_CLEAN_REFERENCE_MS`
 replace those, and `HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES=yaw,pitch,roll` makes
 it switch the leveling dialog to posts, type the angles, wait for the dialog's
-own preview and accept it. With the angles set it answers the crop dialog only
-after that dialog's preview and estimate have finished, as an operator must,
-and the case passes only if the saved framing holds the angles, which it
+own preview and accept it. With the angles set it answers the crop dialog as
+soon as that dialog has loaded its snapshot, as an operator can: a solve's Use
+crop waits for neither the preview nor the estimate. The case passes only if
+the saved framing holds the angles, which it
 prints as `clean-leveling-applied=1`. A variable that is set but unusable
 fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS` can raise this case's 300 s limit.
 In Stitching Calibration mode the case accepts a pending Program mask, as the
 fresh case does: a clean run solves again and calibration mode leaves the mask
-for the next Program run. After the Clean click the run log must report
+for the next Program run. Clean Stitching runs in the desktop's own process:
+the log holds `stitching calibration invalidation manual`, then the
+`HSTREAM_TIMING scope=calibration step=invalidate` record with what it took
+and how many files it removed. After the Clean click the run log must report
 `stitching calibration clean complete`, or the case fails at once and prints
-what the log holds instead: a busy admission or a failed helper only writes a
-line there, and a disabled button ignores the click. Only Play opens the
-ownership dialog when the game's admission is busy; the case closes it and
-fails. With the game's own values this is the run
+what the log holds instead: a busy admission or a failed cleanup only writes a
+line there, and a disabled button ignores the click. Where the click was
+ignored, or the game's own operations never retired before it, the failure
+names the window's state, which is `BUSY: game locked` for a game another
+operation owns. Only Play opens the ownership dialog when the game's
+admission is busy; the case closes it and fails. With the game's own values
+this is the run
 `docs/calibration-wall-time.md` times; `scripts/calibration_timeline.py` reads
 the printed log.
+
+Most of the unit suite's clicks go through `activate()`. The window polls the
+game's admission every `workflow.poll_interval_ms` and does not wait for its
+lock, and the window's own work holds that lock for moments at a time: a load
+starts background readers that take it, and a save restarts them. Neither
+claims an owner; the window claims one only for camera playback, Clean
+Stitching and Play. A poll that finds the lock taken shows the game as
+locked until the next poll: `BUSY: game locked`, Review ownership where Play
+was, and Create / Load, Save and most controls disabled. A click made then
+does nothing, or opens the ownership dialog. So where the window shows the
+game locked, and the admission can be inspected and has no owner,
+`activate()` waits for the next poll before it clicks, for up to 10 s, and
+prints a line when it has waited.
+
+The Play clicks of `test_nonzero_user_stitch_frame_default`, where the
+cleanup cases live, and the three Plays that follow a save in
+`test_projection_parameter_persistence` go through `play()` as well. Play
+inspects the admission and then claims it, and waits for the lock neither
+time. So `play()` waits,
+for up to 30 s, until the window shows Play and the admission can be
+inspected and has no owner, and only then clicks. A reader can still take
+the lock after the wait. Play then opens the ownership dialog, which `play()`
+closes, or logs `Game admission is busy` where its claim found the lock
+taken. Either way it started nothing, and `play()` waits and clicks again,
+five clicks at most. An admission that stays busy fails with "The game's
+admission stayed busy when Play was clicked" instead of blocking in the
+dialog until the suite's time limit. The suite's other Play clicks have
+`activate()`'s wait only.
 
 For the focused Drawing/source-seek regression, use
 `HSTREAM_UI_E2E_EFFECTS_OBSERVE_ONLY=1` and an explicit

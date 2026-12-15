@@ -86,7 +86,8 @@ alignment source; `hm_project.pto` is pre-optimization and is retained as proven
 Use `RinkLevelingRotationDelta(published_rotation, {0,0,0})` to remove only the previous shared view rotation from
 a private PTO. This preserves the optimizer's own leveling and both cameras' relative orientation. Apply the
 requested projection/framing through the existing `ProjectionPanoModifyArguments`, then share the existing
-canvas constraints, NONA, full-quality enblend, panorama, validation, and publication code. Preserve all
+canvas constraints, the map, seam and panorama render (`PanoramaRender`, or NONA and full-quality enblend where it
+does not apply or `stitching.canvas_renderer: hugin` asks for them), validation, and publication code. Preserve all
 matching/representative diagnostics. No new leveling/crop handshake runs for saved accepted geometry.
 
 The initial legacy path requires desired `auto_canvas=true` (the current default and the affected game).

@@ -21,6 +21,23 @@ enum class MappingBackend {
 const char* MappingBackendName(MappingBackend backend);
 absl::StatusOr<MappingBackend> ParseMappingBackend(const std::string& value);
 
+// Who makes the maps, seam and panorama of a NONA-backend solve or reframe: this process
+// (PanoramaRender) or Hugin's nona and enblend. A project the in-process renderer declines goes
+// to nona and enblend whichever is chosen; the OpenCV backends never reach either.
+//
+// This is a render-time choice only. Both renderers publish a valid generation from the same
+// solve, so the choice applies to the next render and invalidates nothing: it must stay out of
+// StitchingBackendChoices, generation claims, canvas provenance and reframe identity.
+enum class CanvasRenderer {
+  kNative,
+  kHugin,
+};
+
+const char* CanvasRendererName(CanvasRenderer renderer);
+// "native" or "hugin", case-insensitively. Anything else, an empty string included, is an error:
+// the shipped choice is stitching.canvas_renderer in configs/baseline.yaml, not a literal here.
+absl::StatusOr<CanvasRenderer> ParseCanvasRenderer(const std::string& value);
+
 // How the live CUDA stitcher combines the remapped cameras. This is a render-time choice only; it
 // does not affect calibration, so it must stay out of StitchingBackendChoices.
 //

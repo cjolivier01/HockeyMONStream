@@ -262,6 +262,10 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   std::string field_mask_attempted_authorization_id_;
   bool field_mask_publication_superseded_{false};
   std::unique_ptr<stitching::FieldMaskPublicationAuthorityMonitor> field_mask_authority_monitor_;
+  // The rink model's session of a mask preparation pass, created beside the
+  // capture. It outlives the frame: an attempt that ends without using the
+  // session leaves its creation here, and only destruction waits for it.
+  stitching::RinkModelPrewarm rink_model_;
   bool calibration_completion_reported_{false};
   bool calibration_completion_ready_{false};
   std::atomic_bool calibration_cancelled_{false};
@@ -293,6 +297,9 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   // once the stitcher exists.
   hm::stitching::BlendMode blend_mode_{hm::stitching::BlendMode::kLaplacian};
   float blend_feather_fraction_{hm::pano::BlendSettings::kDefaultFeatherFraction};
+  // The application's resolved stitching.canvas_renderer for what this element calibrates or
+  // reframes. Unset, the game's own configuration and then the baseline decide.
+  std::optional<hm::stitching::CanvasRenderer> canvas_renderer_;
   std::atomic<float> shadow_lift_percent_{0.0f};
   std::atomic_bool lift_shadow_black_point_{false};
   std::atomic<float> exposure_{0.0f};

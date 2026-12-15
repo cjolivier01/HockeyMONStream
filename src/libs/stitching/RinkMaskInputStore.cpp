@@ -7,17 +7,25 @@
 #include <sys/stat.h>
 #include <tiffio.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iomanip>
+#include <new>
 #include <sstream>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 
@@ -38,6 +46,13 @@ constexpr uint32_t kMaximumDimension = 65536;
 constexpr size_t kMaximumManifestBytes = 64 * 1024;
 constexpr const char* kOwnedMarker = ".rink-mask-input";
 constexpr const char* kOwnedContents = "hstream-rink-mask-input-v1\n";
+// What one producer call fills and the encoder holds: this much of the image
+// and zlib's bound on its compressed size, whatever the canvas.
+constexpr uint64_t kMaximumBandBytes = 64ULL * 1024 * 1024;
+constexpr unsigned kMaximumEncoderThreads = 8;
+// zlib's fastest level. The file is 8 to 9% larger than libtiff's default level
+// wrote; the time is saved by compressing rows on several threads.
+constexpr int kDeflateLevel = 1;
 
 struct Descriptor {
   int value{-1};
@@ -249,6 +264,57 @@ absl::Status publish_staging(Staging& staged, Descriptor& payload, const fs::pat
   HM_RETURN_IF_ERROR(sync_path(hm::game_storage::StateDirectory(game), true));
   return hm::game_storage::RefreshManifest(game, "rink-mask-input");
 }
+// HSTREAM_RINK_MASK_INPUT_THREADS is a diagnostic switch: it times one thread
+// against several and lets the test show that the bytes are the same.
+unsigned encoder_threads() {
+  unsigned threads = std::thread::hardware_concurrency();
+  if (const char* forced = std::getenv("HSTREAM_RINK_MASK_INPUT_THREADS"))
+    threads = static_cast<unsigned>(std::strtoul(forced, nullptr, 10));
+  return std::clamp<unsigned>(threads, 1, kMaximumEncoderThreads);
+}
+// HSTREAM_RINK_MASK_INPUT_BAND_BYTES is the other: it can only lower the band,
+// so that a test's small canvas reaches its producer in several.
+uint64_t band_bytes() {
+  uint64_t bytes = kMaximumBandBytes;
+  if (const char* forced = std::getenv("HSTREAM_RINK_MASK_INPUT_BAND_BYTES"))
+    bytes = std::strtoull(forced, nullptr, 10);
+  return std::clamp<uint64_t>(bytes, 1, kMaximumBandBytes);
+}
+// One zlib stream per row is what libtiff's Adobe Deflate codec stores for a
+// one-row strip. Rows are independent, so every thread count writes the same bytes.
+absl::Status deflate_rows(
+    const unsigned char* rows,
+    uint32_t count,
+    size_t row_bytes,
+    size_t bound,
+    unsigned threads,
+    unsigned char* encoded,
+    uint32_t* sizes) {
+  std::atomic<uint32_t> next{0};
+  std::atomic<bool> failed{false};
+  const auto encode = [&] {
+    for (uint32_t row = next.fetch_add(1); row < count && !failed; row = next.fetch_add(1)) {
+      uLongf size = bound;
+      if (::compress2(encoded + size_t(row) * bound, &size, rows + size_t(row) * row_bytes, row_bytes, kDeflateLevel) !=
+          Z_OK)
+        failed = true;
+      sizes[row] = static_cast<uint32_t>(size);
+    }
+  };
+  std::vector<std::thread> helpers;
+  helpers.reserve(kMaximumEncoderThreads);
+  for (unsigned helper = 1; helper < threads && helper < count; ++helper) {
+    try {
+      helpers.emplace_back(encode);
+    } catch (const std::system_error&) {
+      break; // The calling thread takes whatever rows the helpers do not.
+    }
+  }
+  encode();
+  for (std::thread& helper : helpers)
+    helper.join();
+  return failed ? absl::InternalError("Cannot compress rink-mask input rows") : absl::OkStatus();
+}
 absl::Status check_tiff(TIFF* tiff, const RinkMaskInputDescription& d) {
   uint32_t width = 0, height = 0, rows = 0;
   uint16_t samples = 0, bits = 0, planar = 0, sample_format = 0, compression = 0, orientation = 0;
@@ -296,14 +362,25 @@ absl::StatusOr<RinkMaskInputLimits> ReadRinkMaskInputLimits(const YAML::Node& co
   }
 }
 
+namespace {
+// `hashed`, when given, is the payload this process has just written, synced and
+// hashed into the manifest: the same unchanged inode is not read a second time.
+absl::StatusOr<RinkMaskInput> inspect(
+    const fs::path& game,
+    const std::string& id,
+    const RinkMaskInputLimits& limits,
+    const std::function<bool()>& stop,
+    const struct stat* hashed);
+} // namespace
+
 absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
     const fs::path& game,
     const RinkMaskInputDescription& d,
     const RinkMaskInputLimits& limits,
-    const RinkMaskInputReadRow& read_row,
+    const RinkMaskInputReadRows& read_rows,
     const std::function<bool()>& stop) {
   HM_RETURN_IF_ERROR(validate(d, limits));
-  if (!read_row)
+  if (!read_rows)
     return absl::InvalidArgumentError("Rink-mask input row producer is required");
   HM_RETURN_IF_ERROR(cancelled(stop));
   Staging staged;
@@ -318,6 +395,7 @@ absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
   if (!tiff)
     return absl::InternalError("Cannot initialize rink-mask input TIFF");
   uint16_t extra = EXTRASAMPLE_UNASSALPHA;
+  const bool deflate = TIFFIsCODECConfigured(COMPRESSION_ADOBE_DEFLATE);
   if (!TIFFSetField(tiff.get(), TIFFTAG_IMAGEWIDTH, d.width) ||
       !TIFFSetField(tiff.get(), TIFFTAG_IMAGELENGTH, d.height) ||
       !TIFFSetField(tiff.get(), TIFFTAG_SAMPLESPERPIXEL, 4) ||
@@ -328,23 +406,49 @@ absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
       !TIFFSetField(tiff.get(), TIFFTAG_EXTRASAMPLES, 1, &extra) ||
       !TIFFSetField(tiff.get(), TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT) ||
       !TIFFSetField(tiff.get(), TIFFTAG_ROWSPERSTRIP, 1) ||
-      !TIFFSetField(
-          tiff.get(),
-          TIFFTAG_COMPRESSION,
-          TIFFIsCODECConfigured(COMPRESSION_ADOBE_DEFLATE) ? COMPRESSION_ADOBE_DEFLATE : COMPRESSION_NONE))
+      !TIFFSetField(tiff.get(), TIFFTAG_COMPRESSION, deflate ? COMPRESSION_ADOBE_DEFLATE : COMPRESSION_NONE))
     return absl::InternalError("Cannot configure rink-mask input TIFF");
-  std::vector<uint16_t> row((uint64_t(d.width) * pixel_bytes(d) + 1) / 2);
-  for (uint32_t y = 0; y < d.height; ++y) {
+  // The strips are written already encoded, in the file's byte order, which is
+  // the host's: libtiff neither compresses nor swaps a raw strip.
+  const size_t row_bytes = uint64_t(d.width) * pixel_bytes(d);
+  const uint32_t band_rows = static_cast<uint32_t>(std::clamp<uint64_t>(band_bytes() / row_bytes, 1, d.height));
+  const size_t bound = deflate ? ::compressBound(row_bytes) : 0;
+  const std::unique_ptr<unsigned char[]> band(new (std::nothrow) unsigned char[size_t(band_rows) * row_bytes]);
+  const std::unique_ptr<unsigned char[]> encoded(
+      deflate ? new (std::nothrow) unsigned char[size_t(band_rows) * bound] : nullptr);
+  if (!band || (deflate && !encoded))
+    return absl::ResourceExhaustedError("Cannot allocate a rink-mask input band");
+  std::vector<uint32_t> sizes(deflate ? band_rows : 0);
+  const unsigned threads = encoder_threads();
+  using Clock = std::chrono::steady_clock;
+  Clock::duration read_time{}, encode_time{}, write_time{};
+  // libtiff appends each strip after its eight-byte header and the directory last.
+  uint64_t file_bytes = 8;
+  uint32_t bands = 0;
+  for (uint32_t first = 0; first < d.height; first += band_rows, ++bands) {
+    const uint32_t count = std::min(band_rows, d.height - first);
     HM_RETURN_IF_ERROR(cancelled(stop));
-    HM_RETURN_IF_ERROR(read_row(y, row.data(), uint64_t(d.width) * pixel_bytes(d)));
-    if (TIFFWriteScanline(tiff.get(), row.data(), y, 0) < 0)
-      return absl::InternalError("Cannot write rink-mask input row");
-    struct stat size{};
-    if (::fstat(fd.value, &size) != 0)
-      return io_error("Cannot bound rink-mask input");
-    if (static_cast<uint64_t>(size.st_size) > limits.max_file_bytes)
-      return absl::ResourceExhaustedError("Encoded rink-mask input exceeds its byte limit");
+    const auto read_started = Clock::now();
+    HM_RETURN_IF_ERROR(read_rows(first, count, band.get(), row_bytes));
+    const auto encode_started = Clock::now();
+    read_time += encode_started - read_started;
+    if (deflate)
+      HM_RETURN_IF_ERROR(deflate_rows(band.get(), count, row_bytes, bound, threads, encoded.get(), sizes.data()));
+    const auto write_started = Clock::now();
+    encode_time += write_started - encode_started;
+    for (uint32_t row = 0; row < count; ++row) {
+      HM_RETURN_IF_ERROR(cancelled(stop));
+      unsigned char* strip = deflate ? encoded.get() + size_t(row) * bound : band.get() + size_t(row) * row_bytes;
+      const size_t strip_bytes = deflate ? sizes[row] : row_bytes;
+      file_bytes += strip_bytes;
+      if (file_bytes > limits.max_file_bytes)
+        return absl::ResourceExhaustedError("Encoded rink-mask input exceeds its byte limit");
+      if (TIFFWriteRawStrip(tiff.get(), first + row, strip, strip_bytes) != static_cast<tmsize_t>(strip_bytes))
+        return absl::InternalError("Cannot write rink-mask input row");
+    }
+    write_time += Clock::now() - write_started;
   }
+  const auto close_started = Clock::now();
   tiff.reset();
   if (::fsync(fd.value) != 0)
     return io_error("Cannot sync rink-mask input TIFF");
@@ -353,6 +457,16 @@ absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
     return io_error("Cannot stat rink-mask input TIFF");
   if (size.st_size <= 0 || static_cast<uint64_t>(size.st_size) > limits.max_file_bytes)
     return absl::ResourceExhaustedError("Encoded rink-mask input exceeds its byte limit");
+  write_time += Clock::now() - close_started;
+  hm::ReportStepTiming("calibration", "mask-capture-read", read_time, "bands=" + std::to_string(bands));
+  hm::ReportStepTiming(
+      "calibration",
+      "mask-capture-encode",
+      encode_time,
+      deflate ? "deflate level=" + std::to_string(kDeflateLevel) + " threads=" + std::to_string(threads)
+              : std::string("uncompressed"));
+  hm::ReportStepTiming("calibration", "mask-capture-write", write_time, std::to_string(size.st_size) + " bytes");
+  hm::ScopedStepTimer publish_timer("calibration", "mask-capture-publish");
   std::string hash;
   HM_ASSIGN_OR_RETURN(hash, hash_file(fd.value, size, stop));
   YAML::Node manifest;
@@ -379,7 +493,8 @@ absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
   HM_RETURN_IF_ERROR(write_file(staged.path / "manifest.yaml", text));
   HM_RETURN_IF_ERROR(cancelled(stop));
   HM_RETURN_IF_ERROR(publish_staging(staged, fd, game, id));
-  return InspectRinkMaskInput(game, id, limits, stop);
+  // An identical input published earlier owns this id, and is read in full.
+  return inspect(game, id, limits, stop, &size);
 }
 
 absl::StatusOr<RinkMaskInput> InspectRinkMaskInput(
@@ -387,6 +502,16 @@ absl::StatusOr<RinkMaskInput> InspectRinkMaskInput(
     const std::string& id,
     const RinkMaskInputLimits& limits,
     const std::function<bool()>& stop) {
+  return inspect(game, id, limits, stop, nullptr);
+}
+
+namespace {
+absl::StatusOr<RinkMaskInput> inspect(
+    const fs::path& game,
+    const std::string& id,
+    const RinkMaskInputLimits& limits,
+    const std::function<bool()>& stop,
+    const struct stat* hashed) {
   if (!valid_id(id))
     return absl::InvalidArgumentError("Invalid rink-mask input reference");
   auto root = PinnedDirectory::Open(hm::game_storage::StateDirectory(game), "rink-mask input game");
@@ -451,10 +576,12 @@ absl::StatusOr<RinkMaskInput> InspectRinkMaskInput(
     if (!S_ISREG(storage.identity.st_mode) || storage.identity.st_size <= 0 ||
         static_cast<uint64_t>(storage.identity.st_size) != input.file_bytes)
       return absl::DataLossError("Retained rink-mask input size differs from its manifest");
-    std::string actual;
-    HM_ASSIGN_OR_RETURN(actual, hash_file(storage.descriptor, storage.identity, stop));
-    if (actual != hash)
-      return absl::DataLossError("Retained rink-mask input checksum mismatch");
+    if (!hashed || !same_file(*hashed, storage.identity)) {
+      std::string actual;
+      HM_ASSIGN_OR_RETURN(actual, hash_file(storage.descriptor, storage.identity, stop));
+      if (actual != hash)
+        return absl::DataLossError("Retained rink-mask input checksum mismatch");
+    }
     Tiff tiff(TIFFFdOpen(::dup(storage.descriptor), "rink-mask input", "r"), TIFFClose);
     if (!tiff)
       return absl::DataLossError("Cannot read retained rink-mask TIFF");
@@ -464,6 +591,7 @@ absl::StatusOr<RinkMaskInput> InspectRinkMaskInput(
     return absl::InvalidArgumentError("Invalid rink-mask input manifest: " + std::string(e.what()));
   }
 }
+} // namespace
 
 absl::StatusOr<RinkMaskInput> LoadRinkMaskInputForConfig(
     const fs::path& game,
@@ -605,9 +733,16 @@ absl::Status PruneRinkMaskInputs(const fs::path& game, const std::string& keep_i
     auto child = (**store).OpenChild(name, "obsolete rink-mask input");
     if (!child.ok() || !child->has_value())
       continue;
-    Descriptor fd{::openat((**child).descriptor(), "input.tiff", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)};
+    // NFS serves flock with byte-range locks, and an exclusive one needs a
+    // descriptor open for writing: a read-only probe failed there with EBADF
+    // and no bundle was ever pruned.
+    Descriptor fd{::openat((**child).descriptor(), "input.tiff", O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)};
     if (fd.value < 0 || ::flock(fd.value, LOCK_EX | LOCK_NB) != 0)
       continue;
+    // NFS also keeps an unlinked file in its directory while it is open here.
+    // The caller's artifact and config locks keep new readers out meanwhile.
+    if (::close(std::exchange(fd.value, -1)) != 0)
+      return io_error("Cannot release an obsolete rink-mask input");
     HM_RETURN_IF_ERROR(remove_owned_directory((**store).path() / name, kOwnedMarker, kOwnedContents));
   }
   return hm::game_storage::RefreshManifest(game, "rink-mask-input-cleanup");

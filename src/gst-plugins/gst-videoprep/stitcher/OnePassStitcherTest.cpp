@@ -409,6 +409,14 @@ bool expect_high_bit_property_contract(const std::string& config_dir) {
     std::cerr << "High-bit stitcher property validation failed\n";
     return false;
   }
+  // The application's resolved stitching.canvas_renderer: the two renderers, under either spelling
+  // of the property and in any case, and no other value.
+  if (!stitcher.SetProperty({"canvas-renderer", "native"}) || !stitcher.SetProperty({"canvas-renderer", "hugin"}) ||
+      !stitcher.SetProperty({"canvas_renderer", "Hugin"}) || stitcher.SetProperty({"canvas-renderer", "enblend"}) ||
+      stitcher.SetProperty({"canvas-renderer", ""})) {
+    std::cerr << "The stitcher must take canvas-renderer native or hugin and refuse any other value\n";
+    return false;
+  }
 
   hm::DSCustom_CreateParams params{};
   params.config_file = const_cast<char*>(config_dir.c_str());

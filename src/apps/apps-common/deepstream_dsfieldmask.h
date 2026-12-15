@@ -206,6 +206,9 @@ struct HmStitcherConfig : public NvDsHmVideoPrepConfig {
   gulong calibration_sample_span_ns;
   gchar stitch_compute_precision[32];
   gchar blend_mode[32];
+  // stitching.canvas_renderer as the configurator resolved it; empty leaves the solve to the
+  // game's own configuration and the baseline.
+  gchar canvas_renderer[16];
   gfloat blend_feather_fraction;
   // The struct is zero-initialized, so 0 cannot double as "unset": it is a legal width meaning a
   // hard seam. This records whether the key was actually present.

@@ -6,9 +6,36 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
+
+
+# `common/StepTiming` prints one HSTREAM_TIMING record per timed step. Its `ms=` is wall time and differs between
+# two launches of one binary on one input. Which steps a launch timed and with which detail does not, and no detail
+# holds a time. Their order does not either where the steps run one after the other. Steps that run side by side
+# print their records as each ends, in an order that differs from one launch to the next: a start that infers the
+# roles of two cameras prints roles-model, roles-decode, sync-audio and source-format-ahead that way. The state
+# fixture has to keep its saved roles, as the reference calibration does: its launches print none of those records.
+# A fixture whose start infers cannot be compared in order.
+TIMING = re.compile(rb"^(HSTREAM_TIMING scope=\S+ step=\S+) ms=[0-9.]+")
+
+
+def protocol_records(contents):
+    """The HSTREAM_ records of a launch's output, in order, as the comparison keeps them.
+
+    Every byte of a record, but for a timing record's milliseconds.
+    """
+    records = [line for line in contents.splitlines(keepends=True) if line.startswith(b"HSTREAM_")]
+    return [TIMING.sub(rb"\1", line) for line in records]
+
+
+def keep_protocol(report, contents):
+    """Writes the report's `protocol` from a launch's output and returns its records."""
+    records = protocol_records(contents)
+    (report / "protocol").write_bytes(b"".join(records))
+    return records
 
 
 def file_digest(path):
@@ -32,6 +59,16 @@ def snapshot(root):
         else:
             raise ValueError(f"Unexpected file type in capture: {path}")
     return result
+
+
+def compared(report):
+    """What two launches of one case have to agree on: the report but for the full log, kept for diagnosis."""
+    return {key: value for key, value in snapshot(report).items() if key != "cli.log"}
+
+
+def differences(reference, result):
+    """The names of what two reports of one case do not agree on."""
+    return sorted(key for key in reference.keys() | result.keys() if reference.get(key) != result.get(key))
 
 
 def restore(source, destination):
@@ -98,8 +135,7 @@ def capture(work, report, executable, configs, state, chapters, profile, rejecte
     if not resolved.is_file() or not resolved.stat().st_size:
         raise RuntimeError(f"No resolved stage configuration in {report}")
     (report / "exit").write_text(f"{result.returncode}\n")
-    contents = log.read_bytes()
-    records = [line for line in contents.splitlines(keepends=True) if line.startswith(b"HSTREAM_")]
+    records = keep_protocol(report, log.read_bytes())
     if not any(line.startswith(b"HSTREAM_STARTUP stage=stitching ") for line in records):
         raise RuntimeError(f"Missing configuration startup protocol: {log}")
     inference_files = sorted((work / "engines").rglob("*.runtime.yaml"))
@@ -122,10 +158,9 @@ def capture(work, report, executable, configs, state, chapters, profile, rejecte
         if len(tracker_files) != 1 or len(inference_files) != 1:
             raise RuntimeError(f"Expected one generated tracker and inference configuration: {log}")
         shutil.copyfile(tracker_files[0], report / tracker_files[0].name)
-    (report / "protocol").write_bytes(b"".join(records))
     for name, tree in (("game", game), ("output", work / "output")):
         (report / (name + ".json")).write_text(json.dumps(snapshot(tree), indent=2) + "\n")
-    return {key: value for key, value in snapshot(report).items() if key != "cli.log"}
+    return compared(report)
 
 
 def main():
@@ -172,10 +207,9 @@ def main():
                     if name == "base":
                         reference[case] = result
                     else:
-                        differences = sorted(key for key in reference[case].keys() | result.keys()
-                                             if reference[case].get(key) != result.get(key))
-                        if differences:
-                            raise RuntimeError(f"{name} {case} differs in {', '.join(differences)}; see {report}")
+                        differing = differences(reference[case], result)
+                        if differing:
+                            raise RuntimeError(f"{name} {case} differs in {', '.join(differing)}; see {report}")
                     print(f"{name} {case} passed", flush=True)
 
 

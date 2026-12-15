@@ -166,6 +166,15 @@ py_test(
     main = "reference_run_test.py",
 )
 
+# docs/reference-run.md: what the native configurator comparison keeps of a launch's records.
+py_test(
+    name = "configurator_guard_test",
+    size = "small",
+    srcs = ["configurator_guard.py", "configurator_guard_test.py"],
+    imports = ["."],
+    main = "configurator_guard_test.py",
+)
+
 py_test(
     name = "side_by_side_video_test",
     size = "small",
@@ -251,6 +260,21 @@ py_test(
     data = ["//:Makefile"],
     imports = ["."],
     main = "benchmark_stitching_test.py",
+)
+
+# Its waits for a stand-in benchmark run to 30 s, so a failure is reported as one and not as a timeout.
+py_test(
+    name = "benchmark_decode_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = [
+        "benchmark_decode.py",
+        "benchmark_decode_test.py",
+        "benchmark_pipeline.py",
+        "benchmark_stitching.py",
+    ],
+    imports = ["."],
+    main = "benchmark_decode_test.py",
 )
 
 # docs/calibration-wall-time.md: a calibration's phases and timed steps, from its log.

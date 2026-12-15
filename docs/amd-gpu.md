@@ -1167,14 +1167,17 @@ tag. It reads what the configuration selects, so a file that a `select` names
 for NVIDIA alone is not in question, and it follows a generated file to the
 sources of what made it.
 
-Two tagged files are allowed, by name and by target, in `TAGGED_ALLOWED`:
+One tagged file is allowed, by name and by target, in `TAGGED_ALLOWED`:
 `configs/ds_hockey_app_config.yaml`, which the ROCm CLI, `hstream-job`, five
-tests of `src/libs/program` and four of `src/apps/hstream-ui` name as data,
-and `configs/ds_hockey_configure_stitching.yaml`, which those four desktop
-tests name. They are structural configuration that the AMD application and
-the desktop read; nothing compiles them. A target on the list that stops
-naming its file fails the build, and so does a listed file that loses its
-tag, so the list cannot outlive its reasons.
+tests of `src/libs/program` and five of `src/apps/hstream-ui` name as data.
+It is structural configuration that the AMD application and the desktop read;
+nothing compiles it. A target on the list that stops naming its file fails
+the build, and so does a listed file that loses its tag. A target that goes
+on naming a file nobody reads any more is what the check cannot see:
+`configs/ds_hockey_configure_stitching.yaml` was the second allowed file,
+for four of those desktop tests, because the desktop passed it to its
+`hstream-cli --clean` helper. The desktop invalidates in its own process now,
+so the four tests no longer name the file and it is off the list.
 
 What it covers and what it does not:
 
@@ -1426,6 +1429,68 @@ not add AMD live post-stitch rotation: AMD still rejects that unsupported reques
 HIP capture/reload and actual AMD rotated-mask presentation remain unimplemented
 and unqualified. The caller owns source identity, stereo pairing, timestamps,
 output pools and decoder/sink lifecycles.
+
+`AmdStitcher::Create` locks the saved artifacts with
+`lock_stitching_artifacts_for_stitcher` and fills hm-cupano's control masks
+through `stitching::LoadControlMasks`: the lock and the loader of the shared
+`hmstitcher` element (`docs/dynamic-one-pass-stitching.md`). It loads a
+generation in either form `docs/game-storage.md` lists, the uncompressed files
+with RGBA remaps and the compact files of an in-process render. No AMD process
+renders in process, so this stage always loads from the files; a render's
+images would be handed to it as they are to the NVIDIA element.
+
+Checked on `ripper` (RX 9060 XT, `gfx1200`, ROCm 6.4.1, Ubuntu 24.04) on
+2026-12-13 with the default ROCm CLI and two private copies of
+`caha-golden-bears` on the NFS home, calibrated by the NVIDIA CLI on another
+host from the same solve, one in each form. Each run encoded 120 frames at
+3840x2160 with `apply_camera.crop_output_image=0`, so the Program picture is
+the whole 16526x5418 panorama:
+
+```bash
+HM_GAME_DIR=<copy's root> hstream-cli -g caha-golden-bears \
+  --options=telemetry.enabled=0 --options=pipeline.hmplaycropper.show-scoreboard=0 \
+  --options=apply_camera.crop_output_image=0 \
+  --options=video_out.output_video_path=/var/tmp/<run>/program.mp4 \
+  --enable-sinks=ENCODE_FILE -t 2
+```
+
+| Build | Generation | HEVC stream MD5 | Frames, track observations |
+| --- | --- | --- | --- |
+| before the change (`1e6a5f796`), twice | uncompressed | `2f636f641c06f45d2e434156be90153d` | 120, 2,469 |
+| with it (`0922e80be`) | uncompressed | the same | 120, 2,469 |
+| with it, twice | compact | the same | 120, 2,469 |
+
+The encoder repeats itself bit for bit, so equal streams are equal panoramas:
+the stage stitches an uncompressed generation as it did, and a compact one to
+the same picture. The 120 `HSTREAM_AMD_FRAME` records are identical in all
+five runs. `hip_program_fixture --configured ... --verify-reset`, which also
+creates the stitcher by itself, passed on the compact copy on its fifth run.
+The four before it stitched their 60 pairs, closed the MP4 and then stopped at
+the fixture's seek with `Playlist chapter changed after discovery` for one of
+the copy's chapters: the VA playlist's chapter identity check, in code this
+change does not touch. `one_pass_stitcher_hip_test` passes before and after.
+`saved_stitcher_graph_test` fails there with `border[0] == 255` (120) at
+`SavedStitcherGraphTest.cpp:219`, at master (`e443e2b70`), before the change
+and with it alike.
+
+The lock's records, in seconds, over four loads of each copy at load averages
+of 3.3 to 5.8. Each copy's first load on that host, which read the files from
+the server for the first time and rebound the sidecar, is left out: 15.7 s for
+the uncompressed copy, 14.2 s of it the copy to local scratch, and 3.2 s for
+the compact one.
+
+| Record | Uncompressed, 1.3 GB | Compact, 25 MB |
+| --- | ---: | ---: |
+| `load-source-check` | 0.55 to 1.32 | 0.62 to 1.19 |
+| `load-snapshot` | 1.63 to 2.12 | 0.18 to 0.40 |
+| `load-snapshot-check` | 0.44 to 0.54 | 0.23 to 0.34 |
+| `load-identity` | 0.69 to 0.76 | 0.02 to 0.05 |
+| The four | 3.7 to 4.7 | 1.0 to 1.9 |
+
+Both copies kept their generation token and fingerprint on the second host,
+and their artifacts their bytes. Its first load rewrote the sidecar's
+bindings, in which only the device number differs: the same NFS file is
+device 98 on one host and 87 on the other.
 
 `Reset` clears camera/object histories and the last renderable frame after a
 seek, preserving model compilation and stitch allocations. Object IDs are not
@@ -2045,6 +2110,18 @@ solve as complete, and the desktop keeps it when it records that solve's
 finished rink mask, so the flag does not say that a complete calibration cannot
 be played.
 
+The desktop invalidates a calibration in its own process, through
+`clean_stitching_artifacts*` of the shared core, so Clean Stitching and the
+cleanup a Play asks for work in a ROCm build although the AMD application
+knows no `--clean`. They only remove: the AMD application cannot calibrate
+yet, so a game cleaned on an AMD host has to be calibrated on an NVIDIA one
+before it plays again (see the calibration plan in
+[the parity design](gpu-backend-parity-design.md)).
+
+The AMD application prints none of the `HSTREAM_TIMING scope=startup` records
+the NVIDIA one does (`docs/calibration-wall-time.md`): it announces no startup
+stages to time.
+
 `VaProgramSink` observes glimagesink's draw callback and fences the GL thread
 from the processing owner before announcing `ready`. Submitted buffers and
 base-sink render counters alone do not establish that a window frame was drawn.
@@ -2483,6 +2560,37 @@ inherits Playback start, while nonzero references retain their sign. The shared
 CPU reference sampler wraps end-relative samples to the frozen Playback start.
 Fresh automatic AMD calibration remains unavailable; this does not add an AMD
 pipeline calibration path or change saved calibration validation.
+
+The calibration's map renderer, `stitching.canvas_renderer` (**Map renderer** on
+the Stitched Alignment tab), is the same shared Qt control and configuration key
+on both backends. The ROCm desktop shows it, saves it and sends it with its other
+options. Both AMD runners resolve it with the rest of the configuration in
+`ProgramLaunchConfig`, which refuses a value that names no renderer in the NVIDIA
+configurator's words, and read nothing else from it: they play a saved
+calibration with the maps it has, whichever renderer made them, and render none.
+That check is of the canonical key alone. The stitcher's own
+`pipeline.hmstitcher.canvas-renderer`, which the NVIDIA configurator ranks
+against the canonical key by layer and checks when it wins, is not read by the
+AMD launch, so a value there neither selects nor fails anything on AMD.
+That is the calibration gap above and not a second one. The setting has an effect on AMD once AMD calibrates, and
+that path has to take it as the NVIDIA one does, from the stitcher's
+`canvas-renderer` property or from `read_canvas_renderer`. The shared stitcher
+parses the property in a ROCm build; the streaming runner builds its stitcher
+with `one-pass-mode=0` and does not set it.
+
+`create_control_points` is shared, and so is what it does with calibration
+stills on both backends: it reads the frames' metadata ahead of the stills,
+from a GoPro chapter itself and with ExifTool from any other, tags only the
+stills of a pair a solve attempt is given, with their stand-ins where the
+solve matched from memory, or that a plan or inspection keeps, passes ExifTool
+`-fast`, and decodes stills that are files ahead of the matcher.
+`calibration_stills_test`, `calibration_frame_exif_test` and
+`gopro_frame_metadata_test` pass under `--config=rocm` on `rocky`. Matching
+from memory needs a producer that
+gives `CalibrationFrameInput` its image readers. Only `ConfigureStitchingNv`
+does, for NVIDIA surfaces; an AMD capture producer would supply readers of
+its own frames the same way. There is none yet: fresh automatic AMD
+calibration remains unavailable.
 
 Canonical control configuration now resolves `video_out.tone` and `playback`
 instead of independent AMD tone/start/pacing defaults. Legacy AMD keys normalize

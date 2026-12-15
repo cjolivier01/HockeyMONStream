@@ -157,6 +157,11 @@ class FeatureMatcher {
       size_t max_control_points,
       const std::function<void()>& inference_complete = {},
       const std::function<bool()>& is_cancelled = {}) const;
+  // Whether Infer calls on one matcher may run at the same time and still give
+  // and print what they would one after another. AKAZE keeps nothing between
+  // two calls and prints only what a geometric filter rejects. A model session
+  // serves one call at a time.
+  static bool InfersConcurrently(ControlPointMatcher matcher, ControlPointFiltering filtering);
 
  private:
   FeatureMatcher(

@@ -395,6 +395,33 @@ blend_mode: alpha
     return 1;
   }
 
+  // canvas-renderer is the configurator's resolved stitching.canvas_renderer on its way to the
+  // stitcher. It goes through the locator table: either spelling fills the one field the bin
+  // builder serializes, and an absent key leaves that field empty, which leaves the renderer to
+  // the game's own configuration and the baseline.
+  auto dashed_canvas_renderer = std::make_unique<HmStitcherConfig>();
+  if (!parse_hmstitcher_yaml(dashed_canvas_renderer.get(), YAML::Load("canvas-renderer: hugin\n"), "/tmp") ||
+      std::string(dashed_canvas_renderer->canvas_renderer) != "hugin") {
+    std::cerr << "Expected a dashed canvas-renderer to be parsed, got '" << dashed_canvas_renderer->canvas_renderer
+              << "'\n";
+    return 1;
+  }
+
+  auto underscored_canvas_renderer = std::make_unique<HmStitcherConfig>();
+  if (!parse_hmstitcher_yaml(underscored_canvas_renderer.get(), YAML::Load("canvas_renderer: native\n"), "/tmp") ||
+      std::string(underscored_canvas_renderer->canvas_renderer) != "native") {
+    std::cerr << "Expected an underscored canvas_renderer to be parsed, got '"
+              << underscored_canvas_renderer->canvas_renderer << "'\n";
+    return 1;
+  }
+
+  auto absent_canvas_renderer = std::make_unique<HmStitcherConfig>();
+  if (!parse_hmstitcher_yaml(absent_canvas_renderer.get(), YAML::Load("show: 0\n"), "/tmp") ||
+      absent_canvas_renderer->canvas_renderer[0] != '\0') {
+    std::cerr << "Expected an absent canvas-renderer to stay empty\n";
+    return 1;
+  }
+
   // Finite as a double, infinite as the gfloat it is stored in.
   auto float_overflow_feather = std::make_unique<HmStitcherConfig>();
   if (parse_hmstitcher_yaml(float_overflow_feather.get(), YAML::Load("blend-feather-fraction: 1e40\n"), "/tmp")) {

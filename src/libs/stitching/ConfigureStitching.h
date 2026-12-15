@@ -22,7 +22,8 @@ absl::Status create_field_mask(
     const std::string& expected_invalidation_id = {},
     const std::function<bool()>& is_cancelled = {},
     const std::string& expected_output_authorization_id = {},
-    const RinkMaskFrameProvenance& frame = {});
+    const RinkMaskFrameProvenance& frame = {},
+    RinkModelPrewarm* prewarmed_model = nullptr);
 
 absl::Status save_stitched_image(
     const std::string& game_dir,
@@ -46,6 +47,7 @@ absl::Status configure_stitching(
     const std::function<bool()>& is_cancelled = {},
     size_t max_output_width = 0,
     const std::string& captured_frame_selection_fingerprint = {},
-    bool materialize_selected_frames_only = false);
+    bool materialize_selected_frames_only = false,
+    const std::optional<CanvasRenderer>& canvas_renderer = std::nullopt);
 
 } // namespace hm::stitching

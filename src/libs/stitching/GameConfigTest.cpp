@@ -324,6 +324,42 @@ int main() {
   non_scalar_matcher["stitching"]["control_point_matcher"] = YAML::Load("[bad, type]");
   ok &= expect(!resolve_control_point_matcher(non_scalar_matcher).ok(), "a non-scalar matcher must be rejected");
 
+  // The renderer of a calibration's maps, seam and panorama has no compiled-in value either: the
+  // shipped baseline names it, a document that declares one overrides it, and anything that is
+  // not one of the two renderers fails with the key in the message.
+  using hm::stitching::CanvasRenderer;
+  using hm::stitching::read_canvas_renderer;
+  const auto shipped_renderer = read_canvas_renderer(YAML::Node());
+  ok &= expect(
+      shipped_renderer.ok() && *shipped_renderer == CanvasRenderer::kNative,
+      "configs/baseline.yaml must declare the native renderer as the shipped canvas renderer");
+  for (const auto& [text, renderer] :
+       {std::pair{"hugin", CanvasRenderer::kHugin},
+        std::pair{"native", CanvasRenderer::kNative},
+        std::pair{"Hugin", CanvasRenderer::kHugin}}) {
+    const auto declared = read_canvas_renderer(YAML::Load(std::string("stitching: {canvas_renderer: ") + text + "}"));
+    ok &= expect(declared.ok() && *declared == renderer, "a declared canvas renderer must override the baseline");
+  }
+  for (const char* inherits : {"{}", "stitching: {}", "stitching: {blend_mode: alpha}"}) {
+    const auto inherited_renderer = read_canvas_renderer(YAML::Load(inherits));
+    ok &= expect(
+        inherited_renderer.ok() && *inherited_renderer == *shipped_renderer,
+        "a document without a canvas renderer must inherit the baseline's");
+  }
+  for (const char* invalid : {"enblend", "nona", "''", "null", "[native]", "{native: true}"}) {
+    const auto rejected =
+        read_canvas_renderer(YAML::Load(std::string("stitching: {canvas_renderer: ") + invalid + "}"));
+    ok &= expect(
+        absl::IsInvalidArgument(rejected.status()) &&
+            rejected.status().message().find("stitching.canvas_renderer must be \"native\" or \"hugin\"") !=
+                std::string_view::npos,
+        "a canvas renderer that is neither native nor hugin must fail by name instead of choosing one");
+  }
+  ok &= expect(
+      std::string(hm::stitching::CanvasRendererName(CanvasRenderer::kNative)) == "native" &&
+          std::string(hm::stitching::CanvasRendererName(CanvasRenderer::kHugin)) == "hugin",
+      "canvas renderer names must be the values the configuration and both interfaces use");
+
   using hm::stitching::ControlPointResolution;
   YAML::Node resolution_private(YAML::NodeType::Map);
   const auto alternate_resolution = ControlPointResolution::k1K;

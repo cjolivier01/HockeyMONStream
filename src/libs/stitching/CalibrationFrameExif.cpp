@@ -4,11 +4,14 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fstream>
 #include <future>
 #include <iomanip>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -18,6 +21,8 @@
 #include <system_error>
 
 #include "hstream/src/libs/common/Process.h"
+#include "hstream/src/libs/common/StepTiming.h"
+#include "hstream/src/libs/stitching/GoproFrameMetadata.h"
 #include "tools/cpp/runfiles/runfiles.h"
 #include "yaml-cpp/yaml.h"
 
@@ -27,6 +32,9 @@ namespace hm::stitching {
 namespace {
 // Only request useful EXIF counterparts and timing. In particular, do not retain
 // the millions of gyro/accelerometer samples in long action-camera recordings.
+// GoproFrameDocument.cpp writes what ExifTool prints for this list from a GoPro
+// chapter: a tag added here has to be added there. frame_exif::ChapterReadArguments
+// is the one place that asks ExifTool for the list.
 const char* const kTags[] = {
     "Make",
     "Model",
@@ -127,19 +135,33 @@ std::optional<UtcTime> utc_time(const std::string& value, bool require_zone) {
   }
   if (value.substr(end) != "Z" && (require_zone || end != value.size()))
     return std::nullopt;
+  // No stream: std::get_time and std::put_time go through a facet of the locale every stream shares, which
+  // libstdc++ fills in on first use without a lock, and two chapters are parsed at the same time. The loop above
+  // left a digit wherever a field is.
+  const auto field = [&value](size_t at, size_t digits) {
+    int number = 0;
+    for (size_t i = at; i < at + digits; ++i)
+      number = number * 10 + (value[i] - '0');
+    return number;
+  };
   std::tm date{};
-  std::istringstream input(value.substr(0, 19));
-  input >> std::get_time(&date, "%Y:%m:%d %H:%M:%S");
-  if (input.fail() || value.substr(0, 4) == "0000")
+  date.tm_year = field(0, 4) - 1900;
+  date.tm_mon = field(5, 2) - 1;
+  date.tm_mday = field(8, 2);
+  date.tm_hour = field(11, 2);
+  date.tm_min = field(14, 2);
+  date.tm_sec = field(17, 2);
+  // 0000 is how a camera writes no date, and no year before 1000 was ever taken.
+  if (date.tm_year < 1000 - 1900)
     return std::nullopt;
+  const std::tm asked = date;
   const time_t epoch = timegm(&date);
   std::tm utc{};
   if (!gmtime_r(&epoch, &utc))
     return std::nullopt;
-  std::ostringstream normalized;
-  normalized << std::put_time(&utc, "%Y:%m:%d %H:%M:%S");
   // timegm normalizes impossible calendar dates and leap seconds; reject them.
-  if (normalized.str() != value.substr(0, 19))
+  if (utc.tm_year != asked.tm_year || utc.tm_mon != asked.tm_mon || utc.tm_mday != asked.tm_mday ||
+      utc.tm_hour != asked.tm_hour || utc.tm_min != asked.tm_min || utc.tm_sec != asked.tm_sec)
     return std::nullopt;
   return UtcTime{epoch, fraction};
 }
@@ -649,9 +671,19 @@ Tags ForFrame(const Metadata& metadata, double seconds) {
       const time_t epoch = origin->seconds + static_cast<time_t>(std::floor(elapsed));
       std::tm utc{};
       if (gmtime_r(&epoch, &utc)) {
-        std::ostringstream timestamp;
-        timestamp << std::put_time(&utc, "%Y:%m:%d %H:%M:%S");
-        out["DateTimeOriginal"] = timestamp.str();
+        // What std::put_time prints for "%Y:%m:%d %H:%M:%S", without a stream's shared time facet.
+        char timestamp[64];
+        std::snprintf(
+            timestamp,
+            sizeof(timestamp),
+            "%d:%02d:%02d %02d:%02d:%02d",
+            utc.tm_year + 1900,
+            utc.tm_mon + 1,
+            utc.tm_mday,
+            utc.tm_hour,
+            utc.tm_min,
+            utc.tm_sec);
+        out["DateTimeOriginal"] = timestamp;
         out["OffsetTimeOriginal"] = "+00:00";
         std::ostringstream fraction;
         fraction << std::setw(6) << std::setfill('0') << static_cast<int>((elapsed - std::floor(elapsed)) * 1000000);
@@ -661,15 +693,169 @@ Tags ForFrame(const Metadata& metadata, double seconds) {
   }
   return out;
 }
+
+std::vector<std::string> ChapterReadArguments(const std::filesystem::path& video) {
+  std::vector<std::string> arguments{
+      "-ee",
+      "-a",
+      "-j",
+      "-G1:3",
+      "-n",
+      "-api",
+      "IgnoreTags=all",
+      "-api",
+      "LargeFileSupport=1",
+      "-api",
+      "MaxDataLen=268435456"};
+  std::string requested;
+  for (const char* tag : kTags) {
+    arguments.push_back("-" + std::string(tag));
+    if (!requested.empty())
+      requested += ',';
+    requested += tag;
+  }
+  arguments.insert(
+      arguments.end(), {"-api", "RequestTags=" + requested, "--", std::filesystem::absolute(video).string()});
+  return arguments;
+}
+
+std::vector<std::string> StillWriteArguments(const Tags& tags, const std::filesystem::path& png) {
+  // ExifTool rewrites PNG chunks without re-encoding IDAT. Its temporary
+  // file is renamed on success; -overwrite_original suppresses a backup.
+  // Without -fast it checks the CRC of every chunk in Perl, five seconds
+  // for an 8K still; for a still the file it writes is the same either way.
+  std::vector<std::string> arguments{"-overwrite_original", "-fast", "-n"};
+  for (const auto& [name, value] : tags)
+    arguments.push_back("-EXIF:" + name + "=" + value);
+  arguments.insert(arguments.end(), {"--", std::filesystem::absolute(png).string()});
+  return arguments;
+}
+
+std::string NativeReadFailureNotice(const std::filesystem::path& video, const absl::Status& status) {
+  return "Camera metadata of " + video.filename().string() + " could not be read from the chapter's own track (" +
+      std::string(status.message()) + "); ExifTool reads the chapter instead\n";
+}
 } // namespace frame_exif
 
+namespace {
+// Live/test inputs have no physical recording, and an invalid timestamp selects no metadata.
+bool in_a_chapter(const CalibrationFrameSource& source) {
+  return !source.video.empty() && std::isfinite(source.seconds) && source.seconds >= 0;
+}
+
+// HSTREAM_FRAME_EXIF_READER=exiftool in the environment leaves every chapter to ExifTool, as before the native
+// reader. It is for the tests that compare the two readers and for finding which of them a difference comes from.
+// Nothing saves it and no configuration names it.
+bool exiftool_only_requested() {
+  const char* reader = std::getenv("HSTREAM_FRAME_EXIF_READER");
+  return reader && std::string(reader) == "exiftool";
+}
+
+// One frame's tags from its chapter's own metadata track: what ForFrame gives for ExifTool's read of the chapter,
+// where the chapter is a GoPro's laid out as the native reader knows it. nullopt leaves the chapter to ExifTool:
+// when the reader declines the file, and on every error status as well. A reader error says nothing of what
+// ExifTool would give, and ExifTool's read of the same file is what tagged the frame before the reader existed:
+// asking it keeps the tags where it can read what the reader could not, and its own failure, which calibration
+// reports and survives, where it cannot. So no reader status fails the tagging by itself. The reader's
+// InvalidArgument cannot arise: the writer has already refused a frame whose time is not one.
+//
+// A decline is the reader's answer and is in its timing record. An error is not an answer, and ExifTool's read of
+// the whole chapter then costs seconds where the reader takes milliseconds, so stderr says it: one line, and one
+// for the chapter, because Read asks no reader again for a chapter that went to ExifTool.
+std::optional<frame_exif::Tags> read_frame_natively(const CalibrationFrameSource& source) {
+  const auto range = frame_exif::ReadGoproRangeMetadata(source.video, source.seconds, source.seconds);
+  if (!range.ok()) {
+    // One insertion: this may be the read-ahead thread, and the line must not be split by another thread's.
+    std::cerr << frame_exif::NativeReadFailureNotice(source.video, range.status()) << std::flush;
+    return std::nullopt;
+  }
+  if (!range->has_value())
+    return std::nullopt;
+  return (*range)->ForFrame(source.seconds);
+}
+
+// A whole chapter's metadata, from ExifTool. It walks the chapter's telemetry from end to end: seconds for a
+// chapter in the page cache, tens of seconds for one that is not.
+absl::StatusOr<frame_exif::Metadata> read_chapter_metadata(
+    const std::filesystem::path& video,
+    const std::function<bool()>& cancelled) {
+  const auto json = exiftool(frame_exif::ChapterReadArguments(video), cancelled);
+  return json.ok() ? frame_exif::Parse(*json, frame_exif::ReadInsta360Clock(video).value_or(std::nullopt))
+                   : absl::StatusOr<frame_exif::Metadata>(json.status());
+}
+} // namespace
+
 CalibrationFrameExifWriter::CalibrationFrameExifWriter(std::function<bool()> is_cancelled)
-    : is_cancelled_(std::move(is_cancelled)) {}
+    : is_cancelled_(std::move(is_cancelled)), exiftool_only_(exiftool_only_requested()) {}
+
+CalibrationFrameExifWriter::~CalibrationFrameExifWriter() {
+  abandoned_.store(true, std::memory_order_release);
+  if (read_ahead_.valid())
+    read_ahead_.wait();
+}
+
+bool CalibrationFrameExifWriter::Cancelled() {
+  if (abandoned_.load(std::memory_order_acquire))
+    return true;
+  std::lock_guard<std::mutex> lock(cancellation_mutex_);
+  return is_cancelled_ && is_cancelled_();
+}
+
+void CalibrationFrameExifWriter::Read(const std::vector<CalibrationFrameSource>& sources) {
+  // The chapters ExifTool has to read: once one is among them, its other frames wait for that read.
+  std::vector<std::filesystem::path> chapters;
+  for (const auto& source : sources) {
+    if (!in_a_chapter(source) || chapters_.count(source.video) || frames_.count(Frame(source.video, source.seconds)) ||
+        std::find(chapters.begin(), chapters.end(), source.video) != chapters.end())
+      continue;
+    // After cancellation nothing is read: ReadChapters gives the chapter the cancelled status.
+    std::optional<frame_exif::Tags> tags;
+    if (!exiftool_only_ && !Cancelled())
+      tags = read_frame_natively(source);
+    if (tags)
+      frames_.emplace(Frame(source.video, source.seconds), std::move(*tags));
+    else
+      chapters.push_back(source.video);
+  }
+  ReadChapters(chapters);
+}
+
+void CalibrationFrameExifWriter::ReadChapters(const std::vector<std::filesystem::path>& chapters) {
+  two_at_a_time(
+      chapters.size(),
+      [&](size_t i) -> absl::StatusOr<frame_exif::Metadata> {
+        // Nothing uses a read that begins after the operation was cancelled or
+        // left: the chapters that remain get no ExifTool process.
+        if (Cancelled())
+          return absl::CancelledError("PNG EXIF extraction cancelled");
+        hm::ScopedStepTimer timer("calibration", "frame-exif-read", chapters[i].filename().string());
+        return read_chapter_metadata(chapters[i], [this] { return Cancelled(); });
+      },
+      [&](size_t i, absl::StatusOr<frame_exif::Metadata> metadata) {
+        chapters_.emplace(chapters[i], std::move(metadata));
+      });
+}
+
+void CalibrationFrameExifWriter::ReadAhead(const std::vector<CalibrationFrameSource>& sources) {
+  if (read_ahead_.valid())
+    read_ahead_.get();
+  const bool unread = std::any_of(sources.begin(), sources.end(), [this](const CalibrationFrameSource& source) {
+    return in_a_chapter(source) && !chapters_.count(source.video) &&
+        !frames_.count(Frame(source.video, source.seconds));
+  });
+  if (!unread)
+    return;
+  try {
+    read_ahead_ = std::async(std::launch::async, [this, sources] { Read(sources); });
+  } catch (const std::system_error&) {
+    // No thread to spare is not a metadata failure: the write reads these frames itself.
+  }
+}
 
 std::vector<absl::Status> CalibrationFrameExifWriter::WriteAll(
     const std::vector<std::pair<std::filesystem::path, CalibrationFrameSource>>& frames) {
   std::vector<absl::Status> statuses(frames.size());
-  std::vector<std::filesystem::path> videos;
+  std::vector<CalibrationFrameSource> sources;
   for (size_t i = 0; i < frames.size(); ++i) {
     const auto& source = frames[i].second;
     if (source.video.empty())
@@ -678,62 +864,33 @@ std::vector<absl::Status> CalibrationFrameExifWriter::WriteAll(
       statuses[i] = absl::InvalidArgumentError("Invalid calibration frame source timestamp");
       continue;
     }
-    if (cache_.count(source.video) || std::find(videos.begin(), videos.end(), source.video) != videos.end())
-      continue;
-    videos.push_back(source.video);
+    sources.push_back(source);
   }
-
-  std::mutex cancellation_mutex;
-  const auto cancelled = [&] {
-    std::lock_guard<std::mutex> lock(cancellation_mutex);
-    return is_cancelled_ && is_cancelled_();
-  };
-  two_at_a_time(
-      videos.size(),
-      [&](size_t i) -> absl::StatusOr<frame_exif::Metadata> {
-        const auto& video = videos[i];
-        std::vector<std::string> arguments{
-            "-ee",
-            "-a",
-            "-j",
-            "-G1:3",
-            "-n",
-            "-api",
-            "IgnoreTags=all",
-            "-api",
-            "LargeFileSupport=1",
-            "-api",
-            "MaxDataLen=268435456"};
-        std::string requested;
-        for (const char* tag : kTags) {
-          arguments.push_back("-" + std::string(tag));
-          if (!requested.empty())
-            requested += ',';
-          requested += tag;
-        }
-        arguments.insert(
-            arguments.end(), {"-api", "RequestTags=" + requested, "--", std::filesystem::absolute(video).string()});
-        const auto json = exiftool(std::move(arguments), cancelled);
-        return json.ok() ? frame_exif::Parse(*json, frame_exif::ReadInsta360Clock(video).value_or(std::nullopt))
-                         : absl::StatusOr<frame_exif::Metadata>(json.status());
-      },
-      [&](size_t i, absl::StatusOr<frame_exif::Metadata> metadata) { cache_.emplace(videos[i], std::move(metadata)); });
+  // The join comes first: a read that is still running owns both maps, and what it reads is not read again.
+  if (read_ahead_.valid())
+    read_ahead_.get();
+  Read(sources);
 
   std::vector<size_t> writes;
   std::vector<frame_exif::Tags> tags(frames.size());
   for (size_t i = 0; i < frames.size(); ++i) {
-    if (!statuses[i].ok() || frames[i].second.video.empty())
+    const auto& source = frames[i].second;
+    if (!statuses[i].ok() || source.video.empty())
       continue;
-    const auto cached = cache_.find(frames[i].second.video);
-    if (cached == cache_.end()) {
-      statuses[i] = absl::InternalError("Calibration frame metadata cache was not populated");
-      continue;
+    if (const auto frame = frames_.find(Frame(source.video, source.seconds)); frame != frames_.end()) {
+      tags[i] = frame->second;
+    } else {
+      const auto chapter = chapters_.find(source.video);
+      if (chapter == chapters_.end()) {
+        statuses[i] = absl::InternalError("Calibration frame metadata was not read");
+        continue;
+      }
+      if (!chapter->second.ok()) {
+        statuses[i] = chapter->second.status();
+        continue;
+      }
+      tags[i] = frame_exif::ForFrame(*chapter->second, source.seconds);
     }
-    if (!cached->second.ok()) {
-      statuses[i] = cached->second.status();
-      continue;
-    }
-    tags[i] = frame_exif::ForFrame(*cached->second, frames[i].second.seconds);
     if (!tags[i].empty())
       writes.push_back(i);
   }
@@ -741,13 +898,9 @@ std::vector<absl::Status> CalibrationFrameExifWriter::WriteAll(
       writes.size(),
       [&](size_t position) {
         const size_t i = writes[position];
-        // ExifTool rewrites PNG chunks without re-encoding IDAT. Its temporary
-        // file is renamed on success; -overwrite_original suppresses a backup.
-        std::vector<std::string> arguments{"-overwrite_original", "-n"};
-        for (const auto& [name, value] : tags[i])
-          arguments.push_back("-EXIF:" + name + "=" + value);
-        arguments.insert(arguments.end(), {"--", std::filesystem::absolute(frames[i].first).string()});
-        const auto written = exiftool(std::move(arguments), cancelled);
+        hm::ScopedStepTimer timer("calibration", "frame-exif-write", frames[i].first.filename().string());
+        const auto written =
+            exiftool(frame_exif::StillWriteArguments(tags[i], frames[i].first), [this] { return Cancelled(); });
         return written.ok() ? absl::OkStatus() : written.status();
       },
       [&](size_t position, absl::Status status) { statuses[writes[position]] = std::move(status); });

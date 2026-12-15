@@ -30,6 +30,7 @@
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+#include "hstream/src/libs/stitching/SourceIdentity.h"
 
 GST_DEBUG_CATEGORY(NVDS_APP);
 
@@ -1028,6 +1029,7 @@ int main() {
           mapped_defaults["application"]["video-converter"].as<std::string>() == "nvvideoconvert" &&
           !mapped_defaults["hmstitcher"]["properties"]["max-output-width"].IsDefined() &&
           mapped_defaults["hmstitcher"]["stitch-compute-precision"].as<std::string>() == "fp32" &&
+          mapped_defaults["hmstitcher"]["canvas-renderer"].as<std::string>() == "native" &&
           mapped_defaults["hmstitcher"]["blend-mode"].as<std::string>() == "laplacian" &&
           mapped_defaults["hmstitcher"]["blend-feather-fraction"].as<double>() == 0.05 &&
           mapped_defaults["hmplaycropper"]["no-crop"].as<int>() == 0 &&
@@ -1056,6 +1058,271 @@ int main() {
           mapped_defaults["hmplaycropper"]["scoreboard-scale"].as<double>() == 1.0 &&
           !mapped_defaults["hmplaycropper"]["scoreboard-perspective-polygon"].IsDefined(),
       "Every supported non-tracker native default must be filled from the bundled canonical baseline");
+
+  // stitching.canvas_renderer follows baseline -> user -> game -> CLI on its way to the
+  // stitcher's canvas-renderer property, with a native property outranking the canonical key of
+  // its own layer only. Those two keys are its only spellings: the stitcher's underscore and
+  // private-property ones, which the bin builder would serialize after the resolved value, are
+  // dropped whatever they hold. It is a render-time choice: resolving it writes nothing to the
+  // game and is part of nothing the worker's claim binds.
+  {
+    const fs::path hugin_baseline_root = root / "baseline-hugin-renderer";
+    const fs::path missing_baseline_root = root / "baseline-no-renderer";
+    for (const auto& [directory, renderer] :
+         {std::pair{hugin_baseline_root, "hugin"}, std::pair{missing_baseline_root, ""}}) {
+      fs::create_directories(directory);
+      YAML::Node baseline = YAML::Clone(test_baseline);
+      if (*renderer)
+        baseline["stitching"]["canvas_renderer"] = renderer;
+      else
+        baseline["stitching"].remove("canvas_renderer");
+      std::ofstream(directory / "baseline.yaml") << YAML::Dump(baseline) << '\n';
+    }
+    struct RendererCase {
+      const char* name;
+      const fs::path* baseline;
+      const char* user; // YAML for the user layer's stitching/pipeline keys, or empty.
+      const char* game; // The game's config.yaml, or empty for none.
+      const char* cli; // A canonical or native --options value, or empty.
+      const char* cli_key;
+      const char* expected; // The mapped property, or empty when mapping must fail.
+      const char* error;
+    };
+    const char* const canonical = "stitching.canvas_renderer";
+    const char* const native = "pipeline.hmstitcher.canvas-renderer";
+    const char* const private_property = "pipeline.hmstitcher.private-properties.canvas-renderer";
+    const char* const underscored = "pipeline.hmstitcher.canvas_renderer";
+    const char* const invalid = "stitching.canvas_renderer must be \"native\" or \"hugin\"";
+    // A value the stitcher's own key holds is reported under that key: the canonical one may be good.
+    const char* const invalid_native = "pipeline.hmstitcher.canvas-renderer must be \"native\" or \"hugin\"";
+    int renderer_case_index = 0;
+    for (const RendererCase& test : std::vector<RendererCase>{
+             {"the shipped baseline", &baseline_root, "", "", "", canonical, "native", ""},
+             {"another baseline", &hugin_baseline_root, "", "", "", canonical, "hugin", ""},
+             {"user over baseline",
+              &baseline_root,
+              "stitching: {canvas_renderer: hugin}",
+              "",
+              "",
+              canonical,
+              "hugin",
+              ""},
+             {"game over user",
+              &baseline_root,
+              "stitching: {canvas_renderer: hugin}",
+              "stitching: {canvas_renderer: native}",
+              "",
+              canonical,
+              "native",
+              ""},
+             {"game over baseline",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: Hugin}",
+              "",
+              canonical,
+              "hugin",
+              ""},
+             {"CLI over game and user",
+              &baseline_root,
+              "stitching: {canvas_renderer: native}",
+              "stitching: {canvas_renderer: native}",
+              "hugin",
+              canonical,
+              "hugin",
+              ""},
+             {"CLI over a baseline of the other value",
+              &hugin_baseline_root,
+              "",
+              "",
+              "native",
+              canonical,
+              "native",
+              ""},
+             {"a null game value",
+              &baseline_root,
+              "stitching: {canvas_renderer: hugin}",
+              "stitching: {canvas_renderer: null}",
+              "",
+              canonical,
+              "",
+              invalid},
+             {"native property over the canonical key of its layer",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: native}\npipeline: {hmstitcher: {canvas-renderer: hugin}}",
+              "",
+              canonical,
+              "hugin",
+              ""},
+             {"canonical key of a higher layer over a native property",
+              &baseline_root,
+              "",
+              "pipeline: {hmstitcher: {canvas-renderer: hugin}}",
+              "native",
+              canonical,
+              "native",
+              ""},
+             {"native CLI property over the game's canonical key",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: native}",
+              "hugin",
+              native,
+              "hugin",
+              ""},
+             {"an unknown game value",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: enblend}",
+              "",
+              canonical,
+              "",
+              invalid},
+             {"an unknown user value",
+              &baseline_root,
+              "stitching: {canvas_renderer: nona}",
+              "",
+              "",
+              canonical,
+              "",
+              invalid},
+             {"private properties under the game's canonical key",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: native}\n"
+              "pipeline: {hmstitcher: {private-properties: {canvas-renderer: hugin, canvas_renderer: hugin}}}",
+              "",
+              canonical,
+              "native",
+              ""},
+             {"a private property that names no renderer",
+              &hugin_baseline_root,
+              "",
+              "pipeline: {hmstitcher: {private-properties: {canvas-renderer: enblend}}}",
+              "",
+              canonical,
+              "hugin",
+              ""},
+             {"a private CLI property under the user's canonical key",
+              &baseline_root,
+              "stitching: {canvas_renderer: native}",
+              "",
+              "hugin",
+              private_property,
+              "native",
+              ""},
+             {"the underscore spelling in the game",
+              &baseline_root,
+              "",
+              "pipeline: {hmstitcher: {canvas_renderer: hugin}}",
+              "",
+              canonical,
+              "native",
+              ""},
+             {"the underscore spelling on the CLI", &baseline_root, "", "", "hugin", underscored, "native", ""},
+             {"an unknown CLI value", &baseline_root, "", "", "both", canonical, "", invalid},
+             {"an unknown native value",
+              &baseline_root,
+              "",
+              "",
+              "enblend",
+              native,
+              "",
+              "pipeline.hmstitcher.canvas-renderer must be \"native\" or \"hugin\", not \"enblend\""},
+             {"an unknown native value beside the canonical key of its layer",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: native}\npipeline: {hmstitcher: {canvas-renderer: enblend}}",
+              "",
+              canonical,
+              "",
+              invalid_native},
+             {"a null native value",
+              &baseline_root,
+              "",
+              "pipeline: {hmstitcher: {canvas-renderer: null}}",
+              "",
+              canonical,
+              "",
+              invalid_native},
+             {"a value that is no scalar",
+              &baseline_root,
+              "",
+              "stitching: {canvas_renderer: [native]}",
+              "",
+              canonical,
+              "",
+              invalid},
+             {"a baseline without the key",
+              &missing_baseline_root,
+              "",
+              "",
+              "",
+              canonical,
+              "",
+              "Effective baseline is missing supported key stitching.canvas_renderer"},
+         }) {
+      const std::string game = "canvas-renderer-" + std::to_string(renderer_case_index++);
+      fs::create_directories(games / game / "_hockeymon");
+      const fs::path config_path = games / game / "_hockeymon/config.yaml";
+      if (*test.game)
+        std::ofstream(config_path) << test.game << '\n';
+      YAML::Node renderer_user = YAML::Clone(user_overlay);
+      if (*test.user)
+        renderer_user["stitching"]["canvas_renderer"] = YAML::Load(test.user)["stitching"]["canvas_renderer"];
+      std::ofstream(user_config_path) << YAML::Dump(renderer_user) << '\n';
+      hm::Configurator configurator(game, test.baseline->string(), hm::Configurator::kUseConfigFileGpu);
+      bool loaded =
+          configurator.configure().ok() && configurator.underlay_config("pipeline", mapping_structure_path.string());
+      if (loaded && *test.cli)
+        loaded = configurator.apply_config_item(test.cli_key, test.cli).ok();
+      const auto status = loaded ? configurator.apply_supported_baseline_mappings()
+                                 : absl::InternalError("renderer fixture did not load");
+      const std::string label = std::string("canvas renderer: ") + test.name;
+      if (!*test.expected) {
+        if (!absl::IsInvalidArgument(status) || status.message().find(test.error) == std::string_view::npos)
+          std::cerr << label << ": " << status << '\n';
+        ok &= expect(
+            absl::IsInvalidArgument(status) && status.message().find(test.error) != std::string_view::npos,
+            "A canvas renderer that is neither native nor hugin, or a baseline without one, must fail under the "
+            "name of the key that holds it");
+        continue;
+      }
+      // Startup maps twice; the second pass must resolve the same renderer.
+      const auto second = status.ok() ? configurator.apply_supported_baseline_mappings() : status;
+      const YAML::Node mapped = configurator.config()["pipeline"]["hmstitcher"]["canvas-renderer"];
+      if (!second.ok() || !mapped.IsScalar() || mapped.as<std::string>() != test.expected)
+        std::cerr << label << ": " << second << " mapped=" << YAML::Dump(mapped) << '\n';
+      ok &= expect(
+          second.ok() && mapped.IsScalar() && mapped.as<std::string>() == test.expected,
+          "The canvas renderer must resolve baseline, user, game and CLI in that order");
+      const YAML::Node mapped_stitcher = configurator.config()["pipeline"]["hmstitcher"];
+      const YAML::Node mapped_private = mapped_stitcher["private-properties"];
+      ok &= expect(
+          !mapped_stitcher["canvas_renderer"].IsDefined() &&
+              (!mapped_private.IsMap() ||
+               (!mapped_private["canvas-renderer"].IsDefined() && !mapped_private["canvas_renderer"].IsDefined())),
+          "No other spelling of the canvas renderer may reach the bin builder, where it would outrank the layers");
+      // Neither resolving it nor publishing the worker's effective choices may write the
+      // renderer into the game or claim it: the saved calibration stays what it was.
+      const std::string saved_before = *test.game ? std::string(test.game) + "\n" : std::string();
+      const auto persisted = configurator.persist_effective_stitching_backend_choices();
+      std::ifstream saved_stream(config_path);
+      const std::string saved_after{std::istreambuf_iterator<char>(saved_stream), std::istreambuf_iterator<char>()};
+      const YAML::Node saved_config = saved_after.empty() ? YAML::Node() : YAML::Load(saved_after);
+      const YAML::Node saved_stitching = saved_config["stitching"];
+      const bool game_declares = *test.game && YAML::Load(test.game)["stitching"]["canvas_renderer"].IsDefined();
+      ok &= expect(
+          persisted.ok() && (game_declares || !saved_stitching || !saved_stitching["canvas_renderer"]) &&
+              saved_after.find("generated_canvas_renderer") == std::string::npos &&
+              (!game_declares ||
+               YAML::Dump(saved_stitching["canvas_renderer"]) ==
+                   YAML::Dump(YAML::Load(saved_before)["stitching"]["canvas_renderer"])),
+          "Resolving the canvas renderer must not write it to the game or change what the game declares");
+    }
+    std::ofstream(user_config_path) << YAML::Dump(user_overlay) << '\n';
+  }
 
   // Effective leveling overrides every crop-rotation entry point, including
   // stale native overrides, without rewriting the user's saved angles.
@@ -4454,6 +4721,198 @@ game:
       !hm::configurator_internal::refresh_generated_camera_roles(
           auto_game, hm::configurator_internal::select_explicit_stitching_videos(auto_game, false), root_recordings),
       "Explicit sides must survive an orientation change on root vendor recordings");
+
+  {
+    // Generated roles and the offsets saved with them stay valid while the
+    // record of what they were inferred from still describes the game's sources.
+    namespace st = hm::stitching;
+    namespace internal = hm::configurator_internal;
+    const fs::path game = fs::temp_directory_path() / ("hstream-source-identity-" + std::to_string(getpid()));
+    fs::remove_all(game);
+    const std::vector<std::string> left{"GX010101.MP4", "GX020101.MP4"}, right{"GX010102.MP4", "GX020102.MP4"};
+    for (const auto* playlist : {&left, &right})
+      for (const auto& chapter : *playlist) {
+        fs::create_directories(game);
+        std::ofstream(game / chapter) << "recording " << chapter;
+      }
+    const std::string model = "ice-rink-model-0123.onnx";
+    const st::VideosDict cameras{
+        {"101", {{1, "GX010101.MP4"}, {2, "GX020101.MP4"}}}, {"102", {{1, "GX010102.MP4"}, {2, "GX020102.MP4"}}}};
+    YAML::Node saved(YAML::NodeType::Map);
+    saved["game"]["videos"]["left"] = left;
+    saved["game"]["videos"]["right"] = right;
+    // As the configurator saves them: text with six decimals.
+    saved["game"]["stitching"]["frame_offsets"]["left"] = "31.253457";
+    saved["game"]["stitching"]["frame_offsets"]["right"] = "0.000000";
+    const std::array<double, 2> offsets{31.253457, 0};
+    saved["stitching"]["sync_method"] = "audio";
+    saved["hstream_ui"]["stitching_calibration"]["stale_from"] = "input";
+    const auto roles = [&](const YAML::Node& config) {
+      return internal::select_explicit_stitching_videos(config, false);
+    };
+    const auto current = [&](const YAML::Node& config, const st::VideosDict& discovered, const std::string& name) {
+      return internal::saved_camera_roles_are_current(config, roles(config), discovered, game, name);
+    };
+    // What gather_stitching_videos decides: drop the saved roles and offsets, and infer again?
+    const auto reinfers = [&](const YAML::Node& config, const st::VideosDict& discovered) {
+      return internal::generated_camera_roles_expired(config, roles(config), discovered, game, model);
+    };
+
+    ok &= expect(
+        !current(saved, cameras, model) && reinfers(saved, cameras),
+        "A game without a source identity must infer its roles again at a stale input, as before");
+
+    const auto record = st::CurrentSourceIdentity(game, left, right, {}, {}, "audio", model, offsets);
+    ok &= expect(record.ok(), "The fixture's source identity must be readable");
+    if (record.ok())
+      saved["game"]["stitching"]["source_identity"] = st::WriteSourceIdentity(*record);
+    ok &= expect(
+        current(saved, cameras, model) && !reinfers(saved, cameras),
+        "Unchanged sources must keep their generated roles at a stale input");
+    ok &= expect(
+        internal::generated_camera_roles_expired(saved, roles(saved), cameras, game, ""),
+        "A start that cannot name the rink model has no record: its roles expire as before");
+    {
+      auto complete = YAML::Clone(saved);
+      complete["hstream_ui"]["stitching_calibration"].remove("stale_from");
+      ok &= expect(!reinfers(complete, cameras), "Unchanged sources keep their roles when nothing is stale");
+      // Roles that do not expire never consult the record, whatever it says.
+      complete["game"]["stitching"]["source_identity"]["version"] = 0;
+      ok &= expect(!reinfers(complete, cameras), "Roles that do not expire are kept without a record");
+    }
+    {
+      // The record vouches for the offsets it holds and for no others.
+      auto edited = YAML::Clone(saved);
+      edited["game"]["stitching"]["frame_offsets"]["left"] = "30.000000";
+      ok &= expect(
+          !current(edited, cameras, model) && reinfers(edited, cameras),
+          "Offsets another writer saved are not the recorded ones: the start must infer and synchronize again");
+      auto rewritten = YAML::Clone(saved);
+      rewritten["game"]["stitching"]["frame_offsets"]["left"] = 31.253457;
+      rewritten["game"]["stitching"]["frame_offsets"]["right"] = 0;
+      ok &=
+          expect(current(rewritten, cameras, model), "The recorded offsets in another notation are the recorded ones");
+      auto unreadable = YAML::Clone(saved);
+      unreadable["game"]["stitching"]["frame_offsets"]["right"] = "soon";
+      ok &=
+          expect(!current(unreadable, cameras, model), "Saved offsets that are not numbers are not the recorded ones");
+      // A cleanup that removed the offsets left none to differ. The roles are
+      // kept, and gather_stitching_videos synchronizes for want of offsets.
+      auto cleaned = YAML::Clone(saved);
+      cleaned["game"]["stitching"].remove("frame_offsets");
+      ok &= expect(
+          current(cleaned, cameras, model) && !reinfers(cleaned, cameras),
+          "A game whose offsets a cleanup removed must keep its roles");
+      auto half = YAML::Clone(saved);
+      half["game"]["stitching"]["frame_offsets"].remove("right");
+      ok &= expect(current(half, cameras, model), "A game with one offset synchronizes again and keeps its roles");
+      auto null_offset = YAML::Clone(saved);
+      null_offset["game"]["stitching"]["frame_offsets"]["left"] = YAML::Node(YAML::NodeType::Null);
+      ok &= expect(current(null_offset, cameras, model), "A null offset is a missing one");
+    }
+
+    // One changed input at a time; each is undone and the record must hold again.
+    {
+      const fs::path chapter = game / "GX020102.MP4";
+      const auto recorded_time = fs::last_write_time(chapter);
+      // Other bytes under the recorded modification time: only the size differs.
+      std::ofstream(chapter) << "recording GX020102.MP4, replaced by a longer file";
+      fs::last_write_time(chapter, recorded_time);
+      ok &= expect(
+          !current(saved, cameras, model) && reinfers(saved, cameras), "A chapter of another size must re-infer");
+      // The recorded bytes, written later: only the modification time differs.
+      std::ofstream(chapter) << "recording GX020102.MP4";
+      fs::last_write_time(chapter, recorded_time + std::chrono::hours(2));
+      ok &= expect(
+          !current(saved, cameras, model) && reinfers(saved, cameras),
+          "A chapter with another modification time must re-infer");
+      fs::last_write_time(chapter, recorded_time);
+      ok &= expect(
+          current(saved, cameras, model), "The recorded size and modification time are the recorded chapter again");
+    }
+    {
+      auto trimmed = YAML::Clone(saved);
+      trimmed["stitching"]["input_start_times"]["GX010102.MP4"] = 5;
+      ok &= expect(
+          !current(trimmed, cameras, model) && reinfers(trimmed, cameras), "A changed source start must re-infer");
+    }
+    {
+      auto flipped = YAML::Clone(saved);
+      st::StitchCameraOptics optics;
+      optics.horizontal_fov = 100;
+      optics.vertical_fov = 60;
+      optics.flip.horizontal = true;
+      flipped["stitching"]["input_cameras"] = st::WriteStitchInputCameras({{"GX010101.MP4", optics}});
+      const auto flips = st::ReadCameraFrameFlips(flipped["stitching"]["input_cameras"]);
+      ok &= expect(
+          flips.ok() && flips->count("GX010101.MP4") && flips->at("GX010101.MP4").horizontal,
+          "The flip fixture must be a readable camera prescription");
+      ok &= expect(!current(flipped, cameras, model) && reinfers(flipped, cameras), "A changed flip must re-infer");
+    }
+    {
+      auto method = YAML::Clone(saved);
+      method["stitching"]["sync_method"] = "imu";
+      ok &= expect(
+          !current(method, cameras, model) && reinfers(method, cameras),
+          "Another synchronization method must not keep offsets made by the first");
+      auto unset = YAML::Clone(saved);
+      unset["stitching"].remove("sync_method");
+      ok &= expect(!current(unset, cameras, model), "A configuration without a synchronization method has no record");
+    }
+    ok &= expect(
+        !current(saved, cameras, "ice-rink-model-4567.onnx") && !current(saved, cameras, ""),
+        "Another rink model, or none, must re-infer");
+    {
+      auto grown = cameras;
+      grown["102"][3] = "GX030102.MP4";
+      std::ofstream(game / "GX030102.MP4") << "a third chapter";
+      ok &= expect(
+          !current(saved, grown, model) && reinfers(saved, grown), "A camera with another chapter must re-infer");
+      auto third = cameras;
+      third["103"] = {{1, "GX010103.MP4"}};
+      ok &= expect(!current(saved, third, model), "A third camera is another set of sources");
+      fs::remove(game / "GX030102.MP4");
+    }
+    {
+      auto exchanged = YAML::Clone(saved);
+      exchanged["game"]["videos"]["left"] = right;
+      exchanged["game"]["videos"]["right"] = left;
+      ok &= expect(!current(exchanged, cameras, model), "Roles another writer exchanged are not the recorded ones");
+      auto authoritative = YAML::Clone(saved);
+      authoritative["hstream_ui"]["video_roles"] = YAML::Clone(saved["game"]["videos"]);
+      ok &= expect(!current(authoritative, cameras, model), "Roles the operator chose are never inferred");
+      const st::VideosDict named{{"left", cameras.at("101")}, {"right", cameras.at("102")}};
+      ok &= expect(!current(saved, named, model), "Recordings that name their side are never inferred");
+    }
+    {
+      // A camN layout infers its roles on every start without a record.
+      const fs::path cam_game = game / "cam-layout";
+      const std::vector<std::string> cam_left{"cam2/GX010002.MP4"}, cam_right{"cam1/GX010001.MP4"};
+      for (const auto& chapter : {cam_left[0], cam_right[0]}) {
+        fs::create_directories((cam_game / chapter).parent_path());
+        std::ofstream(cam_game / chapter) << "recording " << chapter;
+      }
+      const st::VideosDict cam_cameras{{"cam1", {{1, "cam1/GX010001.MP4"}}}, {"cam2", {{1, "cam2/GX010002.MP4"}}}};
+      YAML::Node cam(YAML::NodeType::Map);
+      cam["game"]["videos"]["left"] = cam_left;
+      cam["game"]["videos"]["right"] = cam_right;
+      cam["stitching"]["sync_method"] = "audio";
+      const auto cam_roles = internal::select_explicit_stitching_videos(cam, false);
+      ok &= expect(
+          internal::refresh_generated_camera_roles(cam, cam_roles, cam_cameras) &&
+              internal::generated_camera_roles_expired(cam, cam_roles, cam_cameras, cam_game, model),
+          "A camN layout without a record must infer its roles on every start, as before");
+      const auto cam_record = st::CurrentSourceIdentity(cam_game, cam_left, cam_right, {}, {}, "audio", model, {});
+      ok &= expect(cam_record.ok(), "The camN fixture's source identity must be readable");
+      if (cam_record.ok())
+        cam["game"]["stitching"]["source_identity"] = st::WriteSourceIdentity(*cam_record);
+      ok &= expect(
+          internal::saved_camera_roles_are_current(cam, cam_roles, cam_cameras, cam_game, model) &&
+              !internal::generated_camera_roles_expired(cam, cam_roles, cam_cameras, cam_game, model),
+          "A camN layout whose sources are unchanged must keep its roles");
+    }
+    fs::remove_all(game);
+  }
 
   YAML::Node saved_uneven_playlists(YAML::NodeType::Map);
   saved_uneven_playlists["game"]["videos"]["left"] = selected.left;

@@ -58,7 +58,10 @@ then reads existing `~/.hstream/hstream.yaml` and
 `~/.config/hstream-ui/defaults.yaml` with their usual precedence, but does not
 create a missing first-run preferences file or its directory. NVIDIA and AMD
 readers use the same policy. Managed jobs own their private runtime scratch;
-execution-host preferences remain owned by the operator.
+execution-host preferences remain owned by the operator. The marker also keeps
+the private copy that a stitcher load makes of a game on shared storage inside
+that scratch or inside the game, never elsewhere on the node; see
+`docs/game-storage.md`.
 
 This also keeps a managed sample from changing preference-file identities used
 by the web service's validated deployment signature. The readiness probes keep
@@ -541,6 +544,18 @@ browser; Save Preset adopts it atomically with the form, matching the desktop
 accept/save boundary. Only an accepted crop's `auto_crop` control changes the
 child's browser geometry snapshot.
 
+That reframe renders in the adapter's own process, so the service tells it
+which renderer to use: `canvas_renderer` in the `calibration-view-save` payload,
+`native` or `hugin`, the form's Map renderer when the operator pressed Use. The
+cloned calibration's own configuration holds the choice of that calibration's
+last launch; the adapter reads it, over the baseline, only for a request without
+the field, as a service older than the setting sends. A value that names no
+renderer, in either place, fails the operation before the view is marked
+pending. The other saved-view operations publish no maps and take no renderer:
+their previews keep using `nona`. Play carries the form's current choice into
+the launched game's configuration, where the configurator maps it for the
+stitcher's solve or reframe.
+
 `calibration-view-reset` stages the main window's Reset Controls in another
 private descendant. Admission validates the ordinary settings form and freezes
 the account defaults separately. The adapter reads default framing from the
@@ -607,7 +622,11 @@ policy in a private successor. Its payload contains the exact `config_sha256`
 and, when saved controls changed since the selected source, paired
 `before_controls` and `desired_controls` objects using the controls-stage schema.
 It calls native artifact cleanup and the same config-pruning function used by
-Qt. Sampling, iteration settings, selected frame plans and frozen optics survive;
+Qt. A view edit that is still pending in the successor, such as a staged Reset,
+is cancelled first through `CancelStitchingReframeIntent`, as the desktop's
+Clean and `hstream-cli --clean` do; the cleanup alone refuses to delete the
+alignment such an edit would reuse, and this operation used to fail there.
+Sampling, iteration settings, selected frame plans and frozen optics survive;
 the solved geometry, crop/leveling review, output identities and scoreboard
 corners do not. Directory/calibration aliases are rejected before deletion;
 only explicitly authorized recording-file aliases may remain. The result binds
@@ -619,7 +638,10 @@ verified publication, while the source/settings admission fences still match.
 Cancellation or newer source/settings choices keep the previous selection.
 Next Play passes `source.cleaned: true` to controls staging only after verifying
 that Clean receipt. Native staging requires absent retired state and solve
-artifacts, then owns a fresh pending input solve. An incomplete source without
+artifacts, then owns a fresh pending input solve. The record
+`game.stitching.source_identity` is left out of that comparison and dropped
+from the staged config where Clean would have removed it, so a source that an
+older adapter cleaned still stages (`docs/camera-source-starts.md`). An incomplete source without
 this explicit receipt-backed marker is still rejected. Historical published
 calibrations are never deleted by cleaning a successor.
 

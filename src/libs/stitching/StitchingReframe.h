@@ -1,7 +1,9 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 #include "absl/status/statusor.h"
@@ -25,6 +27,20 @@ struct StitchingReframeIntent {
 // before any caller attempts ordinary cleanup or matching.
 bool HasStitchingReframeIntent(const YAML::Node& config);
 void ClearStitchingReframeIntent(YAML::Node& config);
+
+// An explicit Clean Stitching or a forced restart supersedes a pending view
+// edit: its caller is about to delete the alignment that edit would have
+// reused, which the cleanup refuses to do while the edit is pending. The
+// desktop's Clean, `hstream-cli --clean` and `--force-reconfigure`, and the
+// browser's Clean all cancel through here. Takes the artifact and config locks
+// itself, in that order. Clears the intent and the cleanup mark its plan
+// recorded, and publishes. `expected_state` is the caller's own reading of
+// hstream_ui.stitching_calibration: when the saved one differs the result is
+// Aborted and nothing is written. Returns the published private config, or
+// nothing when no edit was pending.
+absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
+    const std::filesystem::path& game_directory,
+    const YAML::Node& expected_state);
 
 // All Locked operations require artifact -> config locks held by the caller.
 // Inputs are effective configurations. Missing values inherit the shared
@@ -66,5 +82,15 @@ absl::StatusOr<bool> PrepareResolvedStitchingReframeIntentLocked(
 absl::StatusOr<StitchingReframeIntent> ValidateStitchingReframeIntentLocked(
     const std::filesystem::path& game_directory,
     const YAML::Node& effective_config);
+
+// SHA-256 of a regular file's bytes as lowercase hex: the digest a reframe
+// request records for each still, and the one the leveling and crop dialogs
+// compare. Refuses an empty file, one larger than `maximum_bytes`, anything
+// that is not a regular file and, unless asked to follow it, a symbolic link.
+// Fails when the file changes while it is read.
+absl::StatusOr<std::string> FileSha256(
+    const std::filesystem::path& path,
+    std::optional<uint64_t> maximum_bytes = std::nullopt,
+    bool follow_symlink = false);
 
 } // namespace hm::stitching

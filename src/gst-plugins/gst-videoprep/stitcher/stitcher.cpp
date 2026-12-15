@@ -19,6 +19,7 @@
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
+#include "hstream/src/libs/stitching/ControlMaskImages.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
@@ -170,6 +171,11 @@ NvBufSurfaceParams cuda_mat_surface_params(hm::CudaMat<Pixel>& mat, NvBufSurface
   params.planeParams.psize[0] = params.dataSize;
   params.planeParams.bytesPerPix[0] = sizeof(Pixel);
   return params;
+}
+
+// A smaller angle leaves the stitched output as it is, and needs no scratch.
+bool rotates_stitched_output(double degrees) {
+  return !(std::abs(degrees) < 1e-6);
 }
 
 } // namespace
@@ -667,9 +673,9 @@ absl::Status StitcherPriv::ensure_stitcher() {
 
   // Validate artifacts and normalize the seam in one pass before hm-cupano
   // loading so stale native-over-cap maps are regenerated instead of resized here.
-  hm::ScopedStepTimer validate_timer("stitcher", "load-validate");
-  auto artifacts = hm::stitching::lock_stitching_artifacts_for_load(config_file_, max_output_width_);
-  validate_timer.Stop();
+  // The call reports its own parts as timing records. After an in-process render
+  // it hands over the renderer's images instead of a snapshot of the files.
+  auto artifacts = hm::stitching::lock_stitching_artifacts_for_stitcher(config_file_, max_output_width_);
   if (!artifacts.ok()) {
     return artifacts.status();
   }
@@ -700,7 +706,7 @@ absl::Status StitcherPriv::ensure_stitcher() {
     if (try_seam_repair) {
       const absl::Status seam_status = hm::stitching::maybe_create_default_seam_file(config_file_, max_output_width_);
       if (seam_status.ok()) {
-        artifacts = hm::stitching::lock_stitching_artifacts_for_load(config_file_, max_output_width_);
+        artifacts = hm::stitching::lock_stitching_artifacts_for_stitcher(config_file_, max_output_width_);
         if (!artifacts.ok()) {
           return artifacts.status();
         }
@@ -728,14 +734,38 @@ absl::Status StitcherPriv::ensure_stitcher() {
   absl::MutexLock lk(&stitcher_mu_);
   if (!has_stitcher()) {
     hm::pano::ControlMasks control_masks;
-    const std::string load_directory =
-        artifacts->load_snapshot ? artifacts->load_snapshot->directory().string() : config_file_;
-    hm::ScopedStepTimer masks_timer("stitcher", "load-masks");
-    const bool loaded = control_masks.load(load_directory, max_output_width_);
+    // From the renderer's images when the lock handed them over, else from the snapshot's files.
+    hm::ScopedStepTimer masks_timer("stitcher", "load-masks", artifacts->rendered ? "rendered images" : "");
+    bool cross_checked = false;
+    bool masks_loaded_again = false;
+    const absl::Status masks_status = hm::stitching::LoadControlMasks(
+        &*artifacts, config_file_, max_output_width_, &control_masks, &cross_checked, &masks_loaded_again);
+    // The record says when the images were also held to a decode of the published files, and
+    // when they could not fill the masks and the generation was loaded once more, from its
+    // files: `artifacts` is then that load's, whose own records are printed inside this one.
+    if (cross_checked)
+      masks_timer.set_detail("rendered images and files");
+    else if (masks_loaded_again)
+      masks_timer.set_detail("files, after the rendered images could not fill the masks");
     masks_timer.Stop();
+    // The cross-check of handed-over images against the published files fails these ways: the two
+    // differ, or its switch has a value that is neither 0 nor 1. Any other status, the second
+    // load's own among them where the images could not fill the masks, takes the path below,
+    // which says that the masks could not be loaded and not why.
+    if (absl::IsDataLoss(masks_status) || absl::IsInvalidArgument(masks_status))
+      return masks_status;
+    const bool loaded = masks_status.ok();
     if (loaded && artifacts->load_snapshot) {
       hm::ScopedStepTimer verify_timer("stitcher", "load-verify");
-      const absl::Status snapshot_status = artifacts->load_snapshot->verify();
+      // A load that was handed the images has read the published files once, here. When their
+      // hash does not match, the generation is loaded once more, from the files, before anything
+      // is concluded: `artifacts` and the masks are then that load's, whose own records are
+      // printed inside this one.
+      bool loaded_again = false;
+      const absl::Status snapshot_status = hm::stitching::VerifyLoadedControlMasks(
+          &*artifacts, config_file_, max_output_width_, &control_masks, &loaded_again);
+      if (loaded_again)
+        verify_timer.set_detail("loaded again from the files");
       if (!snapshot_status.ok())
         return snapshot_status;
     }
@@ -1157,7 +1187,9 @@ absl::Status StitcherPriv::initialize_calibration_frame_selection() {
   if (!required_cache.empty() && required_cache != plan.fingerprint)
     return absl::FailedPreconditionError("Selected-frame input cache reference differs from the frame plan");
   std::optional<stitching::PlayerFrameInputSet> cached;
+  hm::ScopedStepTimer retained_timer("calibration", "retained-frames");
   HM_ASSIGN_OR_RETURN(cached, stitching::LoadPlayerFrameInputs(config_file_, plan));
+  retained_timer.Stop();
   if (!cached && !required_cache.empty())
     return absl::FailedPreconditionError("The selected frame inputs were previously retained but are now missing");
   captured_frame_selection_fingerprint_ = plan.fingerprint;
@@ -1338,6 +1370,8 @@ absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
         }
         orientation_ran_ = true;
       }
+      // This element's next load takes what the solve renders in process: ask for its images.
+      const stitching::HuginProject::RenderedImagesRequest rendered_images;
       absl::Status configure_status;
       if (end_relative_calibration_) {
         auto config = stitching::load_game_config_file(hm::game_storage::StatePath(config_file_, "config.yaml"));
@@ -1359,7 +1393,8 @@ absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
             [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
             max_output_width_,
             captured_frame_selection_fingerprint_,
-            materialize_selected_frames_only_);
+            materialize_selected_frames_only_,
+            canvas_renderer_);
       } else {
         configure_status = stitching::configure_stitching(
             config_file_,
@@ -1368,7 +1403,8 @@ absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
             [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
             max_output_width_,
             captured_frame_selection_fingerprint_,
-            materialize_selected_frames_only_);
+            materialize_selected_frames_only_,
+            canvas_renderer_);
       }
       if (!configure_status.ok()) {
         std::cerr << configure_status << "\n" << std::flush;
@@ -1457,11 +1493,14 @@ absl::StatusOr<videoprep::RuntimeOutputSize> StitcherPriv::PrepareRuntimeOutputS
     CalibrationWatchdogSuspension watchdog_suspension(owner_element_);
     {
       std::lock_guard<std::mutex> artifact_lock(process_calibration_artifact_mu);
+      // As for a solve: the load that follows takes the edited view's rendered images.
+      const stitching::HuginProject::RenderedImagesRequest rendered_images;
       const auto status = stitching::reframe_stitching(
           config_file_,
           calibration_invalidation_id_,
           [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
-          max_output_width_);
+          max_output_width_,
+          canvas_renderer_);
       if (!status.ok())
         return absl::IsCancelled(status) ? status : report_fatal_calibration_failure(status);
     }
@@ -1876,6 +1915,13 @@ bool StitcherPriv::SetProperty(const Property& prop) {
       return false;
     }
     blend_feather_fraction_ = static_cast<float>(parsed_fraction);
+  } else if (prop.key == "canvas-renderer" || prop.key == "canvas_renderer") {
+    const absl::StatusOr<hm::stitching::CanvasRenderer> requested = hm::stitching::ParseCanvasRenderer(prop.value);
+    if (!requested.ok()) {
+      std::cerr << requested.status().message() << std::endl;
+      return false;
+    }
+    canvas_renderer_ = *requested;
   } else if (
       prop.key == "post-stitch-rotate-degrees" || prop.key == "post_stitch_rotate_degrees" ||
       prop.key == "stitch-rotate-degrees" || prop.key == "stitch_rotate_degrees") {
@@ -1951,7 +1997,7 @@ absl::Status StitcherPriv::apply_post_stitch_rotation(
     size_t width,
     size_t height,
     double post_stitch_rotate_degrees) {
-  if (std::abs(post_stitch_rotate_degrees) < 1e-6) {
+  if (!rotates_stitched_output(post_stitch_rotate_degrees)) {
     release_rotation_scratch();
     return absl::OkStatus();
   }
@@ -2444,13 +2490,17 @@ absl::Status StitcherPriv::GenerateOutput(
           // resolved Left/Right assignment. Rediscovery here would discard
           // runtime-only scoreboard exclusions and explicit camera roles.
           orientation_ran_ = true;
+          // The stage this process runs next, when there is one, loads what this solve renders.
+          const stitching::HuginProject::RenderedImagesRequest rendered_images;
           absl::Status configure_status = stitching::configure_stitching(
               config_file_,
               batch_calibration_frame_pairs,
               calibration_invalidation_id_,
               [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
               max_output_width_,
-              captured_frame_selection_fingerprint_);
+              captured_frame_selection_fingerprint_,
+              /*materialize_selected_frames_only=*/false,
+              canvas_renderer_);
           if (!configure_status.ok()) {
             std::cerr << configure_status << "\n" << std::flush;
             return to_status(CudaStatus(
@@ -2692,7 +2742,54 @@ absl::Status StitcherPriv::GenerateOutput(
           const auto is_cancelled = [this] { return calibration_cancelled_.load(std::memory_order_acquire); };
           const std::string input_format = stitcher_rgb10_fp16_ ? "half4-bits" : "rgba8";
           const auto input_started = std::chrono::steady_clock::now();
+          // Rink inference reads an 8-bit canvas of its own unless the live
+          // output is that image: on the half-float path, and for a reloaded input.
+          const auto use_mask_canvas = [&]() -> absl::Status {
+            if (!high_bit_field_mask_canvas_ || high_bit_field_mask_canvas_->width() != canvas->width() ||
+                high_bit_field_mask_canvas_->height() != canvas->height()) {
+              high_bit_field_mask_canvas_ = std::make_unique<hm::CudaMat<uchar4>>(
+                  /*batch_size=*/1, canvas->width(), canvas->height(), /*pixel_channels=*/1);
+            }
+            if (!high_bit_field_mask_canvas_ || !high_bit_field_mask_canvas_->is_valid())
+              return report_calibration_failure(
+                  absl::ResourceExhaustedError("Could not allocate the ungraded rink-mask calibration canvas"));
+            high_bit_field_mask_canvas_params_ =
+                cuda_mat_surface_params(*high_bit_field_mask_canvas_, NVBUF_COLOR_FORMAT_RGBA);
+            field_mask_surface = hm::surface::Surface(&high_bit_field_mask_canvas_params_);
+            return absl::OkStatus();
+          };
+          // The preparation pass creates the model's session beside its capture.
+          // A reload after a live rotation creates it afterwards, as it always
+          // did: an attempt there can end before inference, when a newer
+          // authorization owns publication.
+          // However this attempt ends, it does not wait for a session it did
+          // not use: a Stop during the capture is answered when the capture
+          // returns. The thread creating the session drops it, and a later
+          // attempt adopts that creation or the stitcher's destruction waits
+          // for it.
+          const struct DiscardUnusedRinkModel {
+            stitching::RinkModelPrewarm& model;
+            ~DiscardUnusedRinkModel() {
+              model.Discard();
+            }
+          } discard_unused_rink_model{rink_model_};
           if (requested_time != "auto") {
+            if (mask_preparation_) {
+              // What inference allocates on the GPU comes before a session this
+              // attempt starts, as when they were made in turn: a GPU without
+              // room for all of it keeps these and runs the model on the CPU.
+              // A creation adopted from an earlier attempt began after that
+              // attempt's allocations. The rotation scratch stays from one
+              // attempt to the next, so the order holds for it. The 8-bit
+              // canvas does not: the earlier attempt released it after
+              // create_field_mask, and it is allocated again here, when the
+              // adopted creation may already have its memory.
+              if (stitcher_rgb10_fp16_)
+                HM_RETURN_IF_ERROR(use_mask_canvas());
+              else if (rotates_stitched_output(applied_post_stitch_rotation))
+                HM_RETURN_IF_ERROR(ensure_rotation_scratch(field_mask_surface, canvas->width(), canvas->height()));
+              rink_model_.Start();
+            }
             stitching::RinkMaskInputLimits limits;
             if (mask_input_limits_) {
               limits = *mask_input_limits_;
@@ -2703,6 +2800,7 @@ absl::Status StitcherPriv::GenerateOutput(
             // reference, including overrides supplied by the configurator.
             saved_config["stitching"]["rink_mask_input"]["max_raw_bytes"] = limits.max_raw_bytes;
             saved_config["stitching"]["rink_mask_input"]["max_file_bytes"] = limits.max_file_bytes;
+            hm::ScopedStepTimer identity_timer("calibration", "mask-identity");
             auto lock = stitching::HuginProject::RecoverAndLock(config_file_);
             if (!lock.ok())
               return report_calibration_failure(lock.status());
@@ -2712,6 +2810,7 @@ absl::Status StitcherPriv::GenerateOutput(
                 stitching::stitch_artifact_content_identity_locked(hm::game_storage::StateDirectory(config_file_)));
             if (identity.generation_id != hugin_generation)
               return report_calibration_failure(absl::AbortedError("Rink-mask input mapping changed"));
+            identity_timer.Stop();
             if (mask_preparation_ && frame.selection == requested_time && frame.recording_time_ns) {
               stitching::RinkMaskInputDescription description;
               description.width = canvas->width();
@@ -2725,18 +2824,22 @@ absl::Status StitcherPriv::GenerateOutput(
                   : canvas->data_raw();
               const size_t pitch = stitcher_rgb10_fp16_ ? current_high_bit_canvas->pitch() : canvas->pitch();
               // One bounded D2H capture at the selected recording frame, before
-              // rotation/tone. Normal playback never reads pixels back here.
+              // rotation/tone, a band of rows per copy. Normal playback never
+              // reads pixels back here.
               HM_ASSIGN_OR_RETURN(
                   retained,
                   stitching::PublishRinkMaskInput(
                       config_file_,
                       description,
                       limits,
-                      [&](uint32_t y, void* row, size_t bytes) -> absl::Status {
-                        HM_RETURN_IF_ERROR(to_status(cudaMemcpyAsync(
-                            row,
-                            static_cast<const char*>(original) + y * pitch,
-                            bytes,
+                      [&](uint32_t first_row, uint32_t rows, void* pixels, size_t row_bytes) -> absl::Status {
+                        HM_RETURN_IF_ERROR(to_status(cudaMemcpy2DAsync(
+                            pixels,
+                            row_bytes,
+                            static_cast<const char*>(original) + first_row * pitch,
+                            pitch,
+                            row_bytes,
+                            rows,
                             cudaMemcpyDeviceToHost,
                             cuda_stream_)));
                         return to_status(cudaStreamSynchronize(cuda_stream_));
@@ -2762,19 +2865,8 @@ absl::Status StitcherPriv::GenerateOutput(
             }
           }
           const bool reuse_input = retained.has_value() && !mask_preparation_;
-          if (stitcher_rgb10_fp16_ || reuse_input) {
-            if (!high_bit_field_mask_canvas_ || high_bit_field_mask_canvas_->width() != canvas->width() ||
-                high_bit_field_mask_canvas_->height() != canvas->height()) {
-              high_bit_field_mask_canvas_ = std::make_unique<hm::CudaMat<uchar4>>(
-                  /*batch_size=*/1, canvas->width(), canvas->height(), /*pixel_channels=*/1);
-            }
-            if (!high_bit_field_mask_canvas_ || !high_bit_field_mask_canvas_->is_valid())
-              return report_calibration_failure(
-                  absl::ResourceExhaustedError("Could not allocate the ungraded rink-mask calibration canvas"));
-            high_bit_field_mask_canvas_params_ =
-                cuda_mat_surface_params(*high_bit_field_mask_canvas_, NVBUF_COLOR_FORMAT_RGBA);
-            field_mask_surface = hm::surface::Surface(&high_bit_field_mask_canvas_params_);
-          }
+          if (stitcher_rgb10_fp16_ || reuse_input)
+            HM_RETURN_IF_ERROR(use_mask_canvas());
           if (reuse_input) {
             // High-bit live output conversion is already queued on this stream.
             // Its borrowed blend workspace can now hold the retained original;
@@ -2808,13 +2900,19 @@ absl::Status StitcherPriv::GenerateOutput(
           }
           HM_RETURN_IF_ERROR(to_status(cudaStreamSynchronize(cuda_stream_)));
           if (retained) {
-            const auto elapsed =
-                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - input_started)
-                    .count();
+            const auto elapsed = std::chrono::steady_clock::now() - input_started;
+            const uint64_t raw_bytes = uint64_t(canvas->width()) * canvas->height() * (stitcher_rgb10_fp16_ ? 8 : 4);
             std::cout << "Rink-mask input " << (reuse_input ? "reload" : "capture") << ": format=" << input_format
-                      << " raw-bytes=" << uint64_t(canvas->width()) * canvas->height() * (stitcher_rgb10_fp16_ ? 8 : 4)
-                      << " file-bytes=" << retained->file_bytes << " elapsed-ms=" << elapsed << "\n"
+                      << " raw-bytes=" << raw_bytes << " file-bytes=" << retained->file_bytes
+                      << " elapsed-ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()
+                      << "\n"
                       << std::flush;
+            hm::ReportStepTiming(
+                "calibration",
+                reuse_input ? "mask-reload" : "mask-capture",
+                elapsed,
+                TO_STRING(
+                    "format=" << input_format << " raw-bytes=" << raw_bytes << " file-bytes=" << retained->file_bytes));
           }
           const auto inference_started = std::chrono::steady_clock::now();
           absl::Status mask_status = stitching::create_field_mask(
@@ -2824,7 +2922,8 @@ absl::Status StitcherPriv::GenerateOutput(
               calibration_invalidation_id_,
               [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
               output_authorization_id,
-              frame);
+              frame,
+              &rink_model_);
           std::cout << "Rink-mask inference/publication: elapsed-ms="
                     << std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - inference_started)

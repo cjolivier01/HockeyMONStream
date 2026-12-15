@@ -5,6 +5,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -16,9 +17,11 @@
 #include <thread>
 #include <vector>
 
+#include <opencv2/imgcodecs.hpp>
 #include <yaml-cpp/yaml.h>
 
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
 namespace {
 
@@ -238,6 +241,7 @@ class PipelineProcess {
         arguments.push_back(
             "--options=pipeline.tests.pipeline-recreate-sec=" + std::to_string(pipeline_recreate_seconds));
       }
+      arguments.insert(arguments.end(), extra_arguments_.begin(), extra_arguments_.end());
       std::vector<char*> argv;
       argv.reserve(arguments.size() + 1);
       for (std::string& argument : arguments) {
@@ -253,6 +257,11 @@ class PipelineProcess {
     output_ = output_pipe[0];
     const int flags = ::fcntl(output_, F_GETFL, 0);
     return pid_ > 0 && flags >= 0 && ::fcntl(output_, F_SETFL, flags | O_NONBLOCK) == 0;
+  }
+
+  // One more argument for the command line Start builds.
+  void AddArgument(const std::string& argument) {
+    extra_arguments_.push_back(argument);
   }
 
   bool Send(const std::string& command) const {
@@ -383,6 +392,7 @@ class PipelineProcess {
   int input_{-1};
   int output_{-1};
   std::string output_text_;
+  std::vector<std::string> extra_arguments_;
 };
 
 bool write_pipeline_config(const fs::path& path) {
@@ -547,6 +557,37 @@ bool write_nonstitch_peer_pipeline_config(
   }
 }
 
+// The number of bands the capture of a retained rink-mask input reported, or 0.
+int capture_bands(const std::string& output) {
+  const size_t record = output.find("step=mask-capture-read ");
+  if (record == std::string::npos)
+    return 0;
+  const size_t bands = output.find("bands=", record);
+  return bands < output.find('\n', record) ? std::atoi(output.c_str() + bands + 6) : 0;
+}
+
+// On 8-bit cameras without rotation the retained input is the canvas s.png was
+// made from, so every row of the capture's GPU copies has to be in its place.
+bool retained_input_is_the_snapshot(const fs::path& game, const std::string& input_id) {
+  using namespace hm::stitching;
+  // The limits configs/baseline.yaml ships.
+  const auto input = InspectRinkMaskInput(game, input_id, RinkMaskInputLimits{2147483648ULL, 2214592512ULL});
+  const cv::Mat snapshot = cv::imread((game / "_hockeymon/s.png").string(), cv::IMREAD_COLOR);
+  if (!input.ok() || input->description.format != "rgba8" || snapshot.empty() ||
+      snapshot.cols != static_cast<int>(input->description.width) ||
+      snapshot.rows != static_cast<int>(input->description.height))
+    return false;
+  const auto same_row = [&](uint32_t y, const void* row, size_t) -> absl::Status {
+    const auto* rgba = static_cast<const unsigned char*>(row);
+    const cv::Vec3b* bgr = snapshot.ptr<cv::Vec3b>(static_cast<int>(y));
+    for (int x = 0; x < snapshot.cols; ++x)
+      if (bgr[x][0] != rgba[x * 4 + 2] || bgr[x][1] != rgba[x * 4 + 1] || bgr[x][2] != rgba[x * 4])
+        return absl::DataLossError("a retained row differs from s.png");
+    return absl::OkStatus();
+  };
+  return ReadRinkMaskInputRows(*input, same_row).ok();
+}
+
 size_t count_occurrences(const std::string& value, const std::string& needle, size_t begin, size_t end) {
   size_t count = 0;
   size_t position = begin;
@@ -555,6 +596,19 @@ size_t count_occurrences(const std::string& value, const std::string& needle, si
     position += needle.size();
   }
   return count;
+}
+
+// Whether calibration ran this Hugin tool: it prints one timing record for each tool it runs.
+bool tool_ran(const std::string& output, const std::string& tool) {
+  const std::string record = "HSTREAM_TIMING scope=calibration step=tool ";
+  const std::string detail = " detail=" + tool;
+  for (size_t position = output.find(record); position != std::string::npos;
+       position = output.find(record, position + 1)) {
+    const size_t end = std::min(output.find('\n', position), output.size());
+    if (end - position >= detail.size() && output.compare(end - detail.size(), detail.size(), detail) == 0)
+      return true;
+  }
+  return false;
 }
 
 bool write_game_config(
@@ -942,11 +996,21 @@ int main(int argc, char** argv) {
         write_game_config(game / "_hockeymon/config.yaml", 128, "timed-mask", false, 1, "akaze-hamming"),
         "Timed mask fixture must be written");
     YAML::Node config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    // Synthetic rectilinear crops, as in the watchdog fixture: the named lens
+    // profile of the older fixtures needs the NONA backend.
+    config["stitching"]["camera_config"] = "manual";
+    config["stitching"]["camera_automation"]["fov"] = false;
+    config["stitching"]["camera_automation"]["lens"] = false;
+    config["stitching"]["input_lens"] =
+        YAML::Load("{projection: rectilinear, optimization: auto, distortion: [0, 0, 0], center_offset: [0, 0]}");
     config["stitching"]["mapping_backend"] = "opencv-magsac";
     config["stitching"]["projection"] = "rectilinear";
     config["stitching"]["rink_mask_frame_time"] = "-00:00:01";
     config["stitching"]["stitch_frame_time"] = "00:00:59.900";
     std::ofstream(game / "_hockeymon/config.yaml") << YAML::Dump(config) << '\n';
+    // The canvas fits one band of the retained input many times over. A band of
+    // 64 KiB makes the stitcher copy it from the GPU in several.
+    ::setenv("HSTREAM_RINK_MASK_INPUT_BAND_BYTES", "65536", 1);
     std::string first_generation;
     int pass = 0;
     for (const std::string selection : {"-00:00:01", "00:00:05", "00:00:05"}) {
@@ -985,6 +1049,18 @@ int main(int argc, char** argv) {
       const bool prepared = timed.output().find("Preparing mask at recording time") != std::string::npos;
       ok &= expect(prepared == (pass < 2), "Only new mask selections must run preparation");
       if (prepared) {
+        ok &= expect(
+            capture_bands(timed.output()) > 1 &&
+                retained_input_is_the_snapshot(game, frame["input_id"].as<std::string>("")),
+            "The retained input, captured in several bands, must hold the frame the mask was made from");
+        // The forced profile's session is a stand-in, created the way the
+        // model's is: started beside the capture and taken for inference, so
+        // no session is created that does not run one.
+        ok &= expect(
+            timed.output().find("step=rink-session-wait ") != std::string::npos &&
+                count_occurrences(timed.output(), "step=rink-session ", 0, timed.output().size()) ==
+                    count_occurrences(timed.output(), "step=rink-infer ", 0, timed.output().size()),
+            "Mask preparation must take the session it started beside the capture");
         const std::string restart_event = "HSTREAM_CALIBRATION stage=playback-restart status=complete";
         const size_t restart = timed.output().find(restart_event);
         ok &= expect(
@@ -1047,6 +1123,61 @@ int main(int argc, char** argv) {
         "Cancellation must not publish a replacement mask or alter alignment");
     if (!ok) {
       cancelled.DumpOutput("cancelled mask");
+      std::cerr << "fixture retained at " << root << '\n';
+      return 1;
+    }
+    // A Stop while the session is still being created, five seconds here, and
+    // the mask is waiting for it. The stitcher gives its frame up without the
+    // session: its worker reports the cancellation before the creation ends.
+    // The process then waits for the creation where it destroys the stitcher,
+    // and exits.
+    ::setenv("HM_TEST_RINK_SESSION_DELAY_MS", "5000", 1);
+    PipelineProcess creating;
+    int creating_exit = -1;
+    ok &= expect(
+        creating.Start(
+            argv[1], pipeline_config, game_root, plugin_directory, "timed-mask", 128, false, "00:00:59.900", 1),
+        "Mask preparation with a slow session must start");
+    ::unsetenv("HM_TEST_RINK_SESSION_DELAY_MS");
+    ok &= expect(
+        creating.WaitFor("step=mask-readback ", 0, kCalibrationTimeout),
+        "The slow-session fixture must reach the frame its mask is made from");
+    ok &= expect(
+        creating.Interrupt() && creating.WaitForExit(&creating_exit),
+        "A Stop during the session's creation must stop the pipeline");
+    // main returns the code of its status, and a stopped mask preparation ends
+    // CANCELLED, which is 1. Any other exit after the wait is a fault on the
+    // way out: a signal, or the 70 of a teardown watchdog.
+    if (creating_exit != 1)
+      std::cerr << "exit status after a Stop during the session's creation: " << creating_exit << '\n';
+    ok &= expect(creating_exit == 1, "A Stop during the session's creation must exit as a cancelled run");
+    {
+      // The stitcher prints the status twice and its worker once more when the
+      // frame has returned: all three come before the creation's own record.
+      const std::string cancellation = "Rink-mask calibration cancelled before inference";
+      const std::string& output = creating.output();
+      const size_t session = output.find("step=rink-session ");
+      ok &= expect(
+          session != std::string::npos && count_occurrences(output, cancellation, 0, output.size()) == 3 &&
+              count_occurrences(output, cancellation, 0, session) == 3,
+          "A Stop during the session's creation must end the stitcher's frame before the creation ends");
+      // The stitcher's destruction is what waits, and it says so first.
+      const size_t waiting = output.find("Waiting for the rink model's session");
+      ok &= expect(
+          waiting != std::string::npos && waiting < session && count_occurrences(output, cancellation, 0, waiting) == 3,
+          "The stitcher's destruction must say that it waits for the session's creation");
+      ok &= expect(
+          output.find("step=rink-infer ") == std::string::npos &&
+              output.find("stage=playback-restart status=complete") == std::string::npos,
+          "A Stop during the session's creation must not run inference or restart playback");
+    }
+    config = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    ok &= expect(
+        config["rink"]["mask_frame"]["selection"].as<std::string>() == "00:00:05" &&
+            config["rink"]["stitched_output_generation"].as<std::string>() == first_generation,
+        "A Stop during the session's creation must not publish a mask or alter alignment");
+    if (!ok) {
+      creating.DumpOutput("mask stopped during session creation");
       std::cerr << "fixture retained at " << root << '\n';
       return 1;
     }
@@ -2092,6 +2223,45 @@ int main(int argc, char** argv) {
         stop_successfully(&interrupted_rink, "in-progress rink-mask inference must accept Stop/SIGINT");
   }
 
+  // The other renderer, named as the desktop names it: on the command line, over a game that
+  // names none and a baseline that names the in-process one. The option reaches the solve through
+  // the configurator, the private configuration the bin builder writes for the stitcher, and the
+  // property the stitcher keeps for the solve it runs. A link that dropped it would not fail: the
+  // solve would render in process. So nona and enblend have to be seen running.
+  PipelineProcess hugin_renderer;
+  if (ok) {
+    ok = [&] {
+      hugin_renderer.AddArgument("--options=stitching.canvas_renderer=hugin");
+      if (!expect(
+              write_game_config(game / "_hockeymon/config.yaml", 80, "hugin-renderer", false),
+              "renderer config must be written") ||
+          !expect(
+              clean_from_control_points(argv[1], pipeline_config, game_root, "hugin-renderer"),
+              "renderer cleanup must invalidate the maps") ||
+          !expect(
+              hugin_renderer.Start(argv[1], pipeline_config, game_root, plugin_directory, "hugin-renderer", 80, true),
+              "calibration with the Hugin renderer must start") ||
+          !expect(
+              hugin_renderer.WaitFor("HSTREAM_CALIBRATION stage=calibration status=complete", 0, kCalibrationTimeout),
+              "calibration with the Hugin renderer must complete")) {
+        return false;
+      }
+      const std::string& output = hugin_renderer.output();
+      if (!expect(
+              tool_ran(output, "nona") && tool_ran(output, "enblend") &&
+                  output.find("step=render-native") == std::string::npos,
+              "stitching.canvas_renderer=hugin on the command line must render with nona and enblend, not in "
+              "process")) {
+        return false;
+      }
+      mark = hugin_renderer.Mark();
+      return expect(
+                 hugin_renderer.WaitForProgressAtOrBeyond(1, mark),
+                 "the maps nona and enblend rendered must stitch video") &&
+          stop_successfully(&hugin_renderer, "the pipeline calibrated with the Hugin renderer must stop cleanly");
+    }();
+  }
+
   if (!ok) {
     periodic_recreation.DumpOutput("periodic recreation");
     initial.DumpOutput("initial calibration");
@@ -2116,6 +2286,7 @@ int main(int argc, char** argv) {
     interrupted.DumpOutput("interrupted calibration");
     recovered.DumpOutput("recovered calibration");
     interrupted_rink.DumpOutput("interrupted rink-mask calibration");
+    hugin_renderer.DumpOutput("calibration with the Hugin renderer");
     std::cerr << "fixture retained at " << root << '\n';
   } else {
     fs::remove_all(root);

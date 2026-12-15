@@ -442,6 +442,10 @@ class PipelineApplication {
   bool stitch_frame_rewind_cancellation_requested_{false};
   bool stitch_frame_restart_awaiting_playing_{false};
   std::chrono::steady_clock::time_point stitch_frame_rewind_deadline_;
+  // Timing records of the restart after calibration: when the completion was
+  // accepted, and when the step now under way began.
+  std::chrono::steady_clock::time_point stitch_frame_restart_began_;
+  std::chrono::steady_clock::time_point stitch_frame_restart_step_began_;
   bool clean_only_eligible_context_seen_{false};
   bool clean_only_action_completed_{false};
   uint64_t main_loop_generation_{0};
