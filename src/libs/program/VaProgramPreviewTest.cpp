@@ -95,6 +95,20 @@ static int Exercise(bool ten_bit, bool bounded, bool transpose) {
   auto converted = hm::preview::CreateVaCameraPreviewConverter(limits, 128, 64, transpose);
   Check(converted.ok(), converted.status().ToString());
   auto* converter = *converted;
+  // A reduced picture has the VA resizer, and no other does. Where the resizer has a scale method, which is
+  // every driver's under GStreamer 1.24 and Intel's iHD driver's alone under 1.28, it is the one the limits
+  // ask for.
+  auto* resize = gst_bin_get_by_name(GST_BIN(converter), "resize");
+  Check((resize != nullptr) == bounded, "only a reduced preview has the VA resizer");
+  if (resize) {
+    if (auto* method = g_object_class_find_property(G_OBJECT_GET_CLASS(resize), "scale-method")) {
+      gint chosen = -1;
+      g_object_get(resize, "scale-method", &chosen, nullptr);
+      const auto* nick = g_enum_get_value(G_PARAM_SPEC_ENUM(method)->enum_class, chosen);
+      Check(nick && std::string(nick->value_nick) == "hq", "the VA resizer must take the configured scale method");
+    }
+    gst_object_unref(resize);
+  }
   auto* rgba = gst_caps_from_string("video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D");
   g_object_set(filter, "caps", rgba, nullptr);
   gst_caps_unref(rgba);

@@ -25,8 +25,9 @@ Its bounded side branches use area averaging by default. Idle camera reduction
 uses VA postprocessing before GL conversion, so a full-size RGBA intermediate
 is not allocated when the configured preview is smaller. That reduction takes
 its scale method from the configured interpolation where the VA element has the
-property: GStreamer 1.24 gives it to every driver, 1.28 to Intel's alone, and
-an AMD GPU there reduces as its driver does by default. No steady-state video
+property: GStreamer 1.24 gives it to every driver, 1.28 to Intel's iHD driver
+alone, and an AMD GPU there reduces as its driver does by default. No
+steady-state video
 readback or CPU image conversion was added. Explicit diagnostic screenshots
 still read back one bounded window image.
 

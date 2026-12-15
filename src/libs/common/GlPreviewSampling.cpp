@@ -30,7 +30,8 @@ absl::StatusOr<GstElement*> CreateVaCameraPreviewConverter(
   }
   if (resized) {
     // The scale method is set where the element has one. GStreamer 1.24 gives the property to every driver's
-    // element; 1.28 gives it to Intel's alone, and naming it in the description then fails the whole converter.
+    // element; 1.28 gives it to Intel's iHD driver's alone, and naming it in the description then fails the
+    // whole converter.
     // Without it the driver resizes as it does by default.
     if (auto* resize = gst_bin_get_by_name(GST_BIN(result), "resize")) {
       if (g_object_class_find_property(G_OBJECT_GET_CLASS(resize), "scale-method"))

@@ -2163,7 +2163,14 @@ than cached startup; a private virtual X11 display and null ALSA device are
 sufficient for protocol qualification on a host whose software GL takes the
 preview's DMA-BUF pictures. rocky's does, with GStreamer 1.28.2 and Mesa 26.0.
 On ripper, with GStreamer 1.24.2 and Mesa 25.2, the preview's own pipeline ends
-as `not-negotiated` on such a display, and the check gets no picture.
+as `not-negotiated` on such a display, and the check gets no picture. The
+check plays to ALSA's `default` device. Where PipeWire is installed, its
+`alsa.conf.d` file makes itself `default` after anything an `ALSA_CONFIG_PATH`
+file that includes the system configuration says, and the check then needs a
+logged-in session with an output: without one it ends at `Unable to set hw
+params for playback`. A file that holds only `pcm.!default { type null }` and
+`ctl.!default { type null }` gives the check its null device; rocky passes
+with it.
 
 The native NVIDIA CLI's typed `set-tone-controls` transaction and
 `query-tone-controls` capability/readback are not implemented
