@@ -50,16 +50,21 @@ graph plus primary inference on every stitched frame, into a fake sink. Every
 pipeline section with a switch of its own is off, except the camera sources,
 the stitcher, the detector and that sink: the rink filter, tracker, play
 tracker, crop, analytics, audio and every other output are among them, and no
-rink mask is needed. The runner rejects a graph with any other stage. A setting
-that works without a section of its own stays as the game or the launch
+rink mask is needed. The runner rejects a graph with any other stage. The graph
+also fixes a few things that have no switch of their own: the one sink is an
+unsynchronized fake sink, the stitcher opens no window and calibrates no field
+mask, the detector runs on every frame, nothing loops or rebuilds the graph,
+and player analytics and rink framing are out. Beyond those, a setting that
+works without a section of its own can stay as the game or the launch
 configured it, and the runner cannot see it. A stitcher preview
 (`pipeline.hmstitcher.ui-preview`) is one; the directories that make the
 application write a file per frame are others
 (`pipeline.application.bbox-dir-path`,
 `pipeline.application.kitti-track-dir-path`,
 `pipeline.primary-gie.infer-raw-output-dir`), and the last of those took a
-measured case from 166 to 97 FPS. The suite's own launches set none of them. A
-launch with stitching off is refused. AMD runs the same flag on its own CLI:
+measured case from 166 to 97 FPS. The suite's own launches set none of these
+four. A launch with stitching off is refused. AMD runs the same flag on its own
+CLI:
 the Program VA readers, the saved HIP stitcher and the MIGraphX detector on
 every panorama, with the detections discarded.
 
@@ -127,9 +132,10 @@ cases are listed as not run on an AMD host, and the run succeeds.
 A case that fails, such as an engine TensorRT cannot build on this GPU, is
 recorded and not tried again; the other cases continue and the benchmark exits
 with status 1. The failure gives the runtime's exit status, the signal behind it
-and the last line it wrote. A runtime that crashes or is killed cannot release
-its claim on the private copy of the game, so the runner drops that claim before
-the next run, which would otherwise be refused, and every run after it.
+and the last line it wrote. An NVIDIA runtime that crashes or is killed cannot
+release its claim on the private copy of the game, so the runner drops that
+claim before the next run, which would otherwise be refused, and every run
+after it. The AMD benchmark takes no claim.
 
 Runs read the account's preferences and Defaults but never create them: a first
 run on an account would otherwise write `~/.hstream/hstream.yaml` and the suite
@@ -167,12 +173,17 @@ written as `?`.
 
 SIGINT, SIGTERM and SIGHUP stop the active run or preparation, write the
 reports with the suite marked failed, and exit with 128 plus the signal number.
-The suite's controlling terminal closing ends it the same way, as a hangup. A
-terminal that is only its output, such as a pseudo-terminal a wrapper holds,
-sends no signal when it goes away: the next write to it fails, and the suite
-stops with status 1 and that error. A hangup the caller already ignores, as
-under `nohup`, does not stop the suite; if its output is still the terminal
-that closed, the failed write then does, with status 1.
+The suite's controlling terminal closing ends it the same way, as a hangup: a
+draw of the suite's console that fails while the signal is pending is that
+signal. A line another console writes is not handled so. The announcement of
+the build is the stitching benchmark's, and a terminal lost in the instant
+between the suite taking over its signals and that line ends the suite on the
+failed write, with status 1. A terminal that is only its output, such as a
+pseudo-terminal a wrapper holds, sends no signal when it goes away: the next
+write to it fails, and the suite stops with status 1 and that error. A hangup
+the caller already ignores, as under `nohup`, does not stop the suite; if its
+output is still the terminal that closed, the failed write then does, with
+status 1.
 
 The final tables give mean FPS per model and precision with the change against
 FP32, the mean GPU utilization while measuring, and bottleneck evidence.

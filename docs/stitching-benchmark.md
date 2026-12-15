@@ -79,9 +79,10 @@ or increase `--perf-interval` for very slow sources. SIGINT, SIGTERM and SIGHUP
 retire the active run and retain its failed result before the benchmark exits;
 a hangup the caller already ignores, as under `nohup`, does not.
 Loading the calibration before the first frame comes on top of the minute.
-A runtime that crashes or is killed leaves its claim on the private copy of the
-game; the runner drops it, and reports the exit status, the signal behind it
-and the last line the runtime wrote.
+A runtime that crashes or is killed is reported with its exit status, the
+signal behind it and the last line it wrote. An NVIDIA runtime then leaves its
+claim on the private copy of the game, and the runner drops it; the AMD
+benchmark takes none.
 
 ```sh
 make benchmark-stitching GAME_ID=caha-golden-bears \
