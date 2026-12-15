@@ -15,13 +15,19 @@ using Clock = DecodeWindow::Clock;
 using std::chrono::milliseconds;
 
 bool ok = true;
+int checks = 0;
 
 void expect(bool condition, const std::string& message) {
+  ++checks;
   if (!condition) {
     std::cerr << "FAIL: " << message << '\n';
     ok = false;
   }
 }
+
+// The shared start of every run below. It is far from the clock's epoch, so a
+// window that counted from the epoch instead would be more than a month out.
+const Clock::time_point kStart{std::chrono::duration_cast<Clock::duration>(std::chrono::hours(1000))};
 
 DecodeOptions parse(std::initializer_list<const char*> arguments) {
   std::vector<const char*> argv{"hstream-cli", "--benchmark-decode"};
@@ -123,7 +129,20 @@ void test_timing_line_states_the_length_and_its_quarter() {
       DecodeTimingLine(parse({"game", "--seconds=604800"})) ==
           "Timing: 604800 s per camera, the first 151200 s not counted (warmup)",
       "a week, without an exponent");
-  expect(hm::benchmark::DecodeSeconds(2.5) == "2.5" && hm::benchmark::DecodeSeconds(15) == "15", "seconds as written");
+  // A length is stated as it was written, however many digits that takes, and so is its quarter.
+  expect(
+      DecodeTimingLine(parse({"game", "--seconds=1234.567"})) ==
+          "Timing: 1234.567 s per camera, the first 308.64175 s not counted (warmup)",
+      "seven digits are not rounded to six");
+  expect(
+      DecodeTimingLine(parse({"game", "--seconds=0.0003"})) ==
+          "Timing: 0.0003 s per camera, the first 0.000075 s not counted (warmup)",
+      "a short run, without an exponent");
+  using hm::benchmark::DecodeSeconds;
+  expect(DecodeSeconds(2.5) == "2.5" && DecodeSeconds(15) == "15", "seconds as written");
+  expect(DecodeSeconds(1.23456789) == "1.23456789" && DecodeSeconds(0.3086419725) == "0.3086419725", "nine digits");
+  expect(DecodeSeconds(0.000075) == "0.000075" && DecodeSeconds(0.0000001) == "0.0000001", "small numbers in full");
+  expect(DecodeSeconds(604800) == "604800" && DecodeSeconds(151200) == "151200", "large numbers in full");
 }
 
 DecodeOptions timed(double seconds) {
@@ -133,7 +152,7 @@ DecodeOptions timed(double seconds) {
 }
 
 void test_window_counts_between_the_looks_that_found_its_ends() {
-  const Clock::time_point start{};
+  const auto start = kStart;
   DecodeWindow window(start, timed(60));
   expect(!window.open(), "a timed run starts outside its window");
   expect(!window.Observe(start + milliseconds(10000), 3000), "ten seconds in, the run goes on");
@@ -154,7 +173,7 @@ void test_window_counts_between_the_looks_that_found_its_ends() {
 }
 
 void test_window_of_a_run_shorter_than_a_second() {
-  const Clock::time_point start{};
+  const auto start = kStart;
   DecodeWindow window(start, timed(0.8));
   expect(!window.Observe(start + milliseconds(199), 60) && !window.open(), "inside its first fifth of a second");
   expect(!window.Observe(start + milliseconds(200), 60) && window.open(), "the quarter's last instant is its end");
@@ -164,7 +183,7 @@ void test_window_of_a_run_shorter_than_a_second() {
 }
 
 void test_window_without_a_time_is_the_whole_run() {
-  const Clock::time_point start{};
+  const auto start = kStart;
   DecodeWindow window(start, DecodeOptions{});
   expect(window.open(), "no time limit: everything counts");
   expect(!window.Observe(start + milliseconds(500), 100), "and the run goes on");
@@ -181,7 +200,7 @@ void test_window_without_a_time_is_the_whole_run() {
 }
 
 void test_window_that_never_opens() {
-  const Clock::time_point start{};
+  const auto start = kStart;
   // The camera's video ended five seconds into an eighty-second run: that is its last look.
   DecodeWindow window(start, timed(80));
   expect(!window.Observe(start + milliseconds(5000), 1500) && !window.open(), "ended inside the warmup");
@@ -193,7 +212,7 @@ void test_window_that_never_opens() {
 }
 
 void test_wait_stops_at_the_next_instant() {
-  const Clock::time_point start{};
+  const auto start = kStart;
   const auto longest = milliseconds(250);
   DecodeWindow window(start, timed(60));
   expect(window.Wait(start, longest) == longest, "far from the warmup's end, the usual wait");
@@ -221,5 +240,7 @@ int main() {
   test_window_without_a_time_is_the_whole_run();
   test_window_that_never_opens();
   test_wait_stops_at_the_next_instant();
+  // A run that stopped early says so by what it does not print.
+  std::cout << "Ran " << checks << " checks\n" << (ok ? "OK" : "FAILED") << '\n';
   return ok ? 0 : 1;
 }

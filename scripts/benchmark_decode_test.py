@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import contextlib
 import errno
 import io
 import os
@@ -187,6 +188,11 @@ class DecodeDisplayTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, environment(), clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # main() runs in this process in some tests. Reaching its exec would replace the test
+        # run with the stand-in, which exits 0: every test after it would silently not run.
+        patcher = mock.patch.object(decode.os, 'execv', side_effect=AssertionError('main() went on to exec'))
+        self.execv = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def display(self, stream, limit=100, **timing):
         return decode.Display(bench.Console(stream), 'Hardware decode benchmark · example · nvidia · host', limit,
@@ -321,6 +327,61 @@ class DecodeDisplayTest(unittest.TestCase):
                 display.tick(force=True)
             self.assertIn(shown, plain(kept_live(stream.getvalue())))
         display.stop(False)
+
+    def test_a_terminal_too_narrow_for_a_table_gets_the_native_records(self):
+        timing = [TIMING, WARMING, MEASURING]
+        # How wide the results table is when nothing narrows it.
+        stream = Terminal()
+        display = self.display(stream, limit=None, seconds=60)
+        for line in PLAYLISTS + RESULTS:
+            display.line(line)
+        display.stop(True)
+        natural = max(len(line) for line in plain(stream.getvalue()).splitlines() if line.startswith('╭'))
+        self.assertTrue(40 < natural < 60, natural)
+        for width in range(24, 72):
+            with self.subTest(width=width), mock.patch.dict(os.environ, {'COLUMNS': str(width)}):
+                stream = Terminal()
+                display = self.display(stream, limit=None, seconds=60)
+                display.start()
+                for line in PLAYLISTS + timing:
+                    display.line(line)
+                display.tick(force=True)
+                # The rows are a table where it fits and the benchmark's own records where it does not.
+                panel = plain(kept_live(stream.getvalue()))
+                rows = '\n'.join(line for line in panel.splitlines() if 'Ctrl+C' not in line and 'Time ' not in line)
+                self.assertNotIn('…', rows)
+                if width >= 61:
+                    self.assertRegex(rows, r'left +2 +4000 +200\.00 +warming up')
+                    self.assertRegex(rows, r'right +1 +450 +225\.00 +measuring')
+                    self.assertNotIn('decoded', rows)
+                else:
+                    self.assertNotIn('Average FPS', rows)
+                    folded = ' '.join(re.sub(r'[│\s]+', ' ', rows).split())
+                    for record in (WARMING, MEASURING):
+                        self.assertIn(record, folded)
+                mark = len(stream.getvalue())
+                for line in RESULTS:
+                    display.line(line)
+                display.stop(True)
+                final = plain(stream.getvalue()[mark:])
+                final = final[final.rindex('\033[?25h') if '\033[?25h' in final else 0:]
+                self.assertNotIn('…', final)
+                # The results are a table where it fits whole, and the native result lines where it does not.
+                self.assertEqual('Hardware decode results' in final, width >= natural)
+                self.assertEqual(RESULTS[0] in ' '.join(final.split()), width < natural)
+                for cell in ('2.500', '40.00', '2.400', '41.67'):
+                    self.assertIn(cell, final)
+                for line in RESULTS[2:]:
+                    self.assertIn(line, ' '.join(final.split()))
+        # A camera with no record yet is named with its state.
+        with mock.patch.dict(os.environ, {'COLUMNS': '40'}):
+            stream = Terminal()
+            display = self.display(stream, limit=None, seconds=60)
+            display.start()
+            display.line(PLAYLISTS[0])
+            display.tick(force=True)
+            self.assertIn('Camera left: starting', plain(kept_live(stream.getvalue())))
+            display.stop(False)
 
     def test_header_and_panel_draw_the_decoders_as_the_stage_under_test(self):
         stream = Terminal()
@@ -572,6 +633,53 @@ class DecodeDisplayTest(unittest.TestCase):
                 self.assertEqual(display.backend, 'amd')
                 self.assertFalse(hasattr(display, 'warmup'))  # The benchmark's quarter, not the display's.
 
+    def test_a_signal_just_before_the_exec_cancels_a_redirected_run(self):
+        def arriving(number):
+            bench.CANCEL_SIGNAL = number
+
+        @contextlib.contextmanager
+        def redirected(root, drawing):
+            """main()'s surroundings for a run whose output is not a terminal; yields what it writes."""
+            with mock.patch.object(sys, 'argv', script(root)[1:]), \
+                 mock.patch.dict(os.environ, {'GPU_TYPE': 'nvidia'}), \
+                 mock.patch.object(sys, 'stdout', io.StringIO()) as output, \
+                 mock.patch.object(decode, 'terminal_display', side_effect=drawing):
+                yield output
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, COMPLETE)
+            try:
+                # While the script works out whether to draw: the check after it catches the signal.
+                with redirected(root, lambda: arriving(signal.SIGINT)) as output, \
+                     self.assertRaises(bench.Cancelled) as raised:
+                    decode.main()
+                self.assertEqual((raised.exception.number, output.getvalue()), (signal.SIGINT, ''))
+                # Just after that check, while its handlers are still in place: one more check follows them.
+                checks, check = [], bench.check_cancelled
+
+                def checked():
+                    check()
+                    checks.append(1)
+                    if len(checks) == 1:
+                        arriving(signal.SIGTERM)
+
+                with redirected(root, lambda: False) as output, \
+                     mock.patch.object(bench, 'check_cancelled', side_effect=checked), \
+                     self.assertRaises(bench.Cancelled) as raised:
+                    decode.main()
+                self.assertEqual((raised.exception.number, output.getvalue(), len(checks)), (signal.SIGTERM, '', 1))
+            finally:
+                bench.CANCEL_SIGNAL = None
+            self.execv.assert_not_called()
+            # With no signal, the same redirected run prints its header and execs the benchmark.
+            with redirected(root, lambda: False) as output, self.assertRaisesRegex(AssertionError, 'went on to exec'):
+                decode.main()
+            # This stand-in for stdout names no encoding, so the header's arrow is the ASCII one.
+            self.assertEqual(output.getvalue().splitlines(), ['Benchmarking nvidia hardware decode'] + ASCII_HEADER)
+            binary, command = self.execv.call_args.args
+            self.assertEqual(command, [str(binary)] + ARGUMENTS)
+
     def test_a_dead_stream_cannot_change_the_exit_status(self):
         read, write = os.pipe()
         os.close(read)
@@ -644,6 +752,7 @@ class DecodeScriptTest(unittest.TestCase):
             self.assertEqual(launched('--seconds=0.25'), '--benchmark-decode example --seconds=0.25')
             self.assertEqual(launched('--seconds=6e1'), '--benchmark-decode example --seconds=60')
             self.assertEqual(launched('--seconds=604800'), '--benchmark-decode example --seconds=604800')
+            self.assertEqual(launched('--seconds=0.000001'), '--benchmark-decode example --seconds=0.000001')
             # No time limit is the complete playlists, and a frame count is that many frames: both whole.
             self.assertEqual(launched('--seconds=0'), '--benchmark-decode example')
             self.assertEqual(launched('--frames=100'), '--benchmark-decode example --frames=100')
@@ -655,6 +764,10 @@ class DecodeScriptTest(unittest.TestCase):
                                      (('--seconds=nan',), '--seconds must be 0'),
                                      (('--seconds=inf',), '--seconds must be 0'),
                                      (('--seconds=soon',), 'invalid float value'),
+                                     # Too short to write down for the benchmark, which takes no 0.
+                                     (('--seconds=1e-7',), '--seconds must be 0, for the complete playlists, or at '
+                                                           'least 0.000001'),
+                                     (('--seconds=0.0000004',), 'or at least 0.000001'),
                                      # Nobody chooses a warmup: it is a quarter of the run.
                                      (('--warmup=5',), 'unrecognized arguments: --warmup=5'),
                                      (('--seconds=30', '--warmup=0'), 'unrecognized arguments: --warmup=0')):
@@ -769,6 +882,46 @@ class DecodeScriptTest(unittest.TestCase):
                     process.kill()
                     process.wait()
 
+    def test_a_terminal_that_is_not_the_controlling_one_and_goes_away_ends_the_run_with_status_1(self):
+        # No session of its own here: closing this terminal hangs nobody up. The script
+        # learns of it when its next draw fails.
+        for stderr in ('a file', 'the terminal'):
+            with self.subTest(stderr=stderr), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, waiting(root))
+                master, slave = pty.openpty()
+                with (root / 'stderr.txt').open('w') as errors:
+                    process = subprocess.Popen(script(root), cwd=root, env=environment(GPU_TYPE='nvidia'),
+                                               stdin=subprocess.DEVNULL, stdout=slave,
+                                               stderr=errors if stderr == 'a file' else slave)
+                os.close(slave)
+                try:
+                    shown = b''
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline and not ((root / 'fixture.pid').exists() and b'45/100' in shown):
+                        if select.select([master], [], [], 0.1)[0]:
+                            shown += os.read(master, 65536)
+                    self.assertIn(b'45/100', shown)
+                    child = int((root / 'fixture.pid').read_text())
+                    began = time.monotonic()
+                    os.close(master)
+                    master = None
+                    # Not 120, which an interpreter gives when its last flush fails. With stderr on the
+                    # terminal too, nothing is buffered for it and the message itself cannot be written.
+                    self.assertEqual(process.wait(timeout=30), 1)
+                    self.assertLess(time.monotonic() - began, 15)
+                    self.assertTrue(gone(child))
+                    if stderr == 'a file':
+                        errors = (root / 'stderr.txt').read_text()
+                        self.assertIn('Input/output error', errors)
+                        self.assertNotIn('Exception ignored', errors)
+                finally:
+                    if master is not None:
+                        os.close(master)
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+
     def test_redirected_run_cancelled_before_the_benchmark_says_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -785,6 +938,26 @@ class DecodeScriptTest(unittest.TestCase):
             output, errors = process.communicate(timeout=30)
         # As before this change: the status says it, and neither stream gets a new line.
         self.assertEqual((process.returncode, output, errors), (128 + signal.SIGINT, '', ''))
+
+    def test_terminal_run_cancelled_before_the_benchmark_draws_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'checking'
+            fixture(root, COMPLETE, backend=f'import pathlib, time; pathlib.Path({str(marker)!r}).touch(); '
+                                            'time.sleep(1.5)')
+            run = ScriptRun(root)
+            deadline = time.monotonic() + 30
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(marker.exists())
+            run.process.send_signal(signal.SIGINT)
+            status, text = run.finish()
+        # The signal is seen before the display starts: no header, no panel, no child, only the notice.
+        self.assertEqual(status, 128 + signal.SIGINT, text)
+        self.assertNotIn('Hardware decode', text)
+        self.assertNotIn('Pipeline:', text)
+        self.assertNotIn('\033[?25l', text)
+        self.assertIn('Benchmark cancelled by SIGINT', text)
 
     def test_child_ended_by_a_signal_is_reported_as_one(self):
         with tempfile.TemporaryDirectory() as directory:

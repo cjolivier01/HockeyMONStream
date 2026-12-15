@@ -4,7 +4,6 @@
 #include <charconv>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -14,9 +13,8 @@ namespace hm::benchmark {
 
 inline constexpr char kDecodeUsage[] = "Usage: hstream-cli --benchmark-decode GAME_ID [--frames=N | --seconds=S]";
 
-// The part of a timed run, at its start, that no camera's result counts. It is
-// the same first quarter the stitching and detection benchmarks leave out of
-// their runs, and like theirs it is not an option: a run's length is.
+// The part of a timed run, at its start, that no camera's result counts: its
+// first quarter. It is not an option: a run's length is.
 inline constexpr double kDecodeWarmupFraction = 0.25;
 // A week: longer than any recording, and far inside what the clock can hold.
 inline constexpr double kLongestDecodeSeconds = 604800;
@@ -35,11 +33,12 @@ struct DecodeOptions {
   }
 };
 
-// A number of seconds as short as it can be written: 60, 7.5, 0.2.
+// A number of seconds written in full: the fewest digits that read back as the
+// same number, without an exponent. 60, 7.5, 1234.567, 0.000075.
 inline std::string DecodeSeconds(double seconds) {
-  char text[32];
-  std::snprintf(text, sizeof text, "%g", seconds);
-  return text;
+  char text[512]; // The smallest double has 324 places after its point.
+  const auto written = std::to_chars(text, text + sizeof text, seconds, std::chars_format::fixed);
+  return written.ec == std::errc() ? std::string(text, written.ptr) : std::to_string(seconds);
 }
 
 // What a timed run says once, as its decoders start: its length and the part

@@ -75,6 +75,9 @@ def detach_dead_streams():
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
+            # With nothing buffered the flush says nothing, and the interpreter's last write to
+            # the stream fails all the same. A terminal that has hung up refuses a write of nothing.
+            os.write(stream.fileno(), b"")
         except (AttributeError, OSError, ValueError):
             try:
                 os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
@@ -142,9 +145,24 @@ class Display:
             self.live.update(self.render(), refresh=True)
             self.last_refresh = now
 
+    def fits(self, table, width):
+        """Whether a table can be drawn in `width` columns without narrowing a column.
+
+        Rich narrows the widest column first and cuts a word that no longer fits with an
+        ellipsis, a number as readily as a title.
+        """
+        # The table's own measure: Measurement.get() would clamp it to the width asked about.
+        return table.__rich_measure__(self.console, self.console.options.update_width(width)).maximum <= width
+
+    def records(self):
+        """Each camera's last native record, for a terminal too narrow for a table of them."""
+        return [row["last"] or f"Camera {name}: {row['state']}" for name, row in self.cameras.items()]
+
     def render(self):
         # What the GPU is doing: the decoders, in the colour of the stage under test.
-        parts = [pipeline.diagram(stages(self.backend, len(self.cameras)), width=self.console.width - 4),
+        inside = self.console.width - 4  # The panel's border and padding.
+        parts = [pipeline.diagram(stages(self.backend, len(self.cameras)), width=inside,
+                                  encoding=getattr(self.console.file, "encoding", None) or "utf-8"),
                  Text(f"Elapsed {bench.duration(time.monotonic() - self.started)}", style="bold")]
         progress = Progress(TextColumn("{task.description}"), BarColumn(bar_width=None),
                             TextColumn("{task.fields[detail]}"), console=self.console, expand=True)
@@ -169,7 +187,8 @@ class Display:
             table.add_row(name, row["chapters"], frames, row["fps"] or "—", Text(row["state"], style=style))
         if not self.cameras:
             parts.append(Text("Starting the decoders", style="dim"))
-        parts.append(table)
+        # Too narrow for the rows, the panel shows the benchmark's own records: their digits stay whole.
+        parts.append(table if self.fits(table, inside) else Text("\n".join(self.records())))
         return Panel(Group(*parts), title=Text("Hardware decode", style="bold cyan"), border_style="cyan",
                      subtitle="Ctrl+C stops the decoders")
 
@@ -206,7 +225,12 @@ class Display:
             for name, row in self.cameras.items():
                 table.add_row(name, row["chapters"], str(row["frames"]), row["seconds"] or "—", row["fps"] or "—",
                               style="yellow" if name == slowest else None)
-            self.console.print(table)
+            if self.fits(table, self.console.width):
+                self.console.print(table)
+            else:
+                # Too narrow for the table: the native result lines say the same, with whole numbers.
+                for line in self.records():
+                    self.show(line)
         if self.total:
             self.console.print(Text(self.total), soft_wrap=True)
         if self.headline:
@@ -290,6 +314,10 @@ def main():
     seconds = 0 if args.frames is not None else SECONDS if args.seconds is None else args.seconds
     if not 0 <= seconds <= LONGEST_SECONDS:
         parser.error(f"--seconds must be 0, for the complete playlists, or up to {LONGEST_SECONDS}")
+    # Written without an exponent, as the benchmark reads it: 60, 7.5, 0.25.
+    length = f"{seconds:.6f}".rstrip("0").rstrip(".")
+    if seconds and length == "0":
+        parser.error("--seconds must be 0, for the complete playlists, or at least 0.000001")
     if args.build and args.runner:
         parser.error("Use either --build or --runner")
     args.gpu_type = bench.gpu_type(os.environ.get("GPU_TYPE"))
@@ -297,14 +325,15 @@ def main():
         runner = bench.build_runtime(args) if args.build else args.runner or bench.REPO / "run.sh"
         binary = runner.resolve().parent / "bazel-bin/src/apps/hstream-cli/hstream-cli"
         bench.check_backend(binary, args.gpu_type)
-        bench.check_cancelled()
         command = [str(binary), "--benchmark-decode", args.game_id]
         if args.frames is not None:
             command.append(f"--frames={args.frames}")
         elif seconds:
-            # Written without an exponent, as the benchmark reads it: 60, 7.5, 0.25.
-            command.append("--seconds=" + f"{seconds:.6f}".rstrip("0").rstrip("."))
-        if terminal_display():
+            command.append("--seconds=" + length)
+        drawn = terminal_display()
+        # The last check under these handlers. A terminal run goes on checking in supervise().
+        bench.check_cancelled()
+        if drawn:
             title = f"Hardware decode benchmark · {args.game_id} · {args.gpu_type} · {platform.node()}"
             display = Display(bench.CONSOLE, title, args.frames, seconds, args.gpu_type)
             # The child's stderr would be drawn over the table when it is a terminal; sent
@@ -321,6 +350,9 @@ def main():
                 bench.Console(sys.stderr).write(f"hstream-cli exited with status {status}", "1;31")
                 raise SystemExit(status)
             return
+    # A signal that arrived while those handlers were still in place. After this one only the
+    # header and the exec follow, under the dispositions the script was started with.
+    bench.check_cancelled()
     # Redirected output is the native benchmark's own, line for line, under this header.
     print(f"Benchmarking {args.gpu_type} hardware decode")
     for line in pipeline_lines(args.gpu_type, getattr(sys.stdout, "encoding", None)):
@@ -342,4 +374,7 @@ if __name__ == "__main__":
         detach_dead_streams()
         raise SystemExit(128 + error.number) from None
     except (ValueError, OSError, subprocess.SubprocessError) as error:
+        # A terminal that is not the script's controlling one sends no hangup when it goes
+        # away: the next draw fails instead. What is still buffered for it goes nowhere.
+        detach_dead_streams()
         sys.exit(str(error))
