@@ -782,9 +782,11 @@ Missing plugins
                 driver = root / 'driver.py'
                 values = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
                 driver.write_text(textwrap.dedent(f'''
-                    import os, sys
+                    import os, signal, sys
                     from pathlib import Path
                     from types import SimpleNamespace
+                    # The test itself may run under nohup, where a hangup would be left ignored.
+                    signal.signal(signal.SIGHUP, signal.SIG_DFL)
                     sys.path.insert(0, {str(Path(bench.__file__).parent)!r})
                     import benchmark_stitching as bench
                     args = SimpleNamespace(**{values!r})

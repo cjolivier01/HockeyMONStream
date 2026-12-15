@@ -149,7 +149,9 @@ print("HSTREAM_INT8_READY " + json.dumps({"engine": engine, "manifest": bundle +
 
 # The command itself, with the hardware probes a test host does not have stubbed out.
 DRIVER = '''
-import sys
+import signal, sys
+# The test itself may run under nohup, where a hangup would be left ignored.
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
 sys.path.insert(0, {scripts!r})
 import benchmark_detection as detection, benchmark_stitching as bench
 bench.shutil.which = lambda _: None
