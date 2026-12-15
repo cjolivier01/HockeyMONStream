@@ -42,7 +42,7 @@ the harness memory peaks below. It was a scratch program that called
 as a retained plan, with scripts in place of Hugin's tools so that it stopped
 at the first solve attempt, and printed the timing records and its own
 resident size. The time to encode eight stills at once, under "Stills are
-written when something reads them", came from another scratch benchmark and
+written for the pairs a solve tries", came from another scratch benchmark and
 cannot be repeated from a checkout either.
 
 ### 1. A new game, played in Program mode
@@ -302,11 +302,15 @@ what their processes take: see "Starting a tool".
   0.25 s run by hand and in 0.4 to 1.0 s inside calibration, on local disk as
   on NFS. `calibration_frame_exif_test` holds the two rewrites to the same
   bytes for PNGs laid out like the stills.
-- **Stills are written when something reads them.** The four pairs are
+- **Stills are written for the pairs a solve tries.** The four pairs are
   consecutive frames, 50 ms of video: nothing sets
   `calibration-sample-span-ns`. The matcher, which shrinks a frame to 1920
   pixels of 8-bit gray, takes them from memory, and only the pair a Hugin
-  attempt reads is encoded and tagged. A selected-frame plan or match
+  attempt is given is encoded and tagged. That is the pair the solve
+  publishes, and also the pair of any attempt that was turned down first.
+  Since an attempt starts on stand-ins
+  ([handoff](#handoff-the-frames-a-solve-matched-go-straight-on)), nothing
+  opens the stills of one that is turned down. A selected-frame plan or match
   inspection keeps every still: those are encoded on up to eight threads
   (eight at once took 1.4 s on local disk in a benchmark, one took 1.0 s) and
   tagged two at a time, and the matcher takes the frames that were downloaded
@@ -398,12 +402,12 @@ what their processes take: see "Starting a tool".
 | Work | Times | Why |
 | --- | ---: | --- |
 | Full render of maps, seam and panorama | 1 per solve, 1 more per saved leveling or crop edit | The dialogs inside a solve come before the render. An edit saved afterwards is a reframe: maps, seam and panorama are built again and the rink mask and scoreboard are invalidated. Leveling and crop saved separately are two reframes. In the timelines the render is `nona` and `enblend`. |
-| PNG encode | 2 for each pair a solve attempt reads; 8 with a plan or match inspection, and for a writer-made set | A reader's frame becomes a file when an attempt reads it or something keeps it. Writers make their files before matching |
-| ExifTool rewrite | 2 for each pair a solve attempt reads; 8 with a plan or match inspection | A still is tagged before an attempt reads it or before it is kept. The rest stay untagged |
-| Read of a frame's metadata from its GoPro chapter | 8 when the frames come from one chapter of each camera or every still is tagged; otherwise 2 for each pair a solve attempt reads | Milliseconds each. A frame is read once |
-| ExifTool read of a chapter | None for a GoPro chapter the native reader takes. For any other: 2 for frames from one chapter of each camera; otherwise 2 for each pair a solve attempt reads, or every chapter with a plan or match inspection | Only a tagged still needs its chapter |
+| PNG encode | 2 for each pair a solve attempt is given; 8 with a plan or match inspection, and for a writer-made set | A reader's frame becomes a file when an attempt is given its pair or something keeps it. An attempt that is turned down on stand-ins has opened neither still. Writers make their files before matching |
+| ExifTool rewrite | 2 for each pair a solve attempt is given, and 2 more for the pair's stand-ins when the solve matched from memory; 8 with a plan or match inspection | A still is tagged before anything opens it or before it is kept, and a stand-in before `pto_gen` reads it. The rest stay untagged |
+| Read of a frame's metadata from its GoPro chapter | 8 when the frames come from one chapter of each camera or every still is tagged; otherwise 2 for each pair a solve attempt is given | Milliseconds each. A frame is read once |
+| ExifTool read of a chapter | None for a GoPro chapter the native reader takes. For any other: 2 for frames from one chapter of each camera; otherwise 2 for each pair a solve attempt is given, or every chapter with a plan or match inspection | Only a tagged still needs its chapter |
 | GPU download of a calibration frame | 8, and 2 more for each fallback pair that is tried | Only the frames of the pair with the most matches stay in memory for their stills |
-| Decode of `left.png` and `right.png` | 2 per render, 2 in the leveling dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files, and so does the in-process render |
+| Decode of `left.png` and `right.png` | 2 per render that reads the stills, which is `nona` and the in-process render of a reframe or of retained or writer-made stills; 2 in the leveling dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files, and so does the in-process render unless a solve that matched from memory hands it the frames |
 | SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted |
 | Stitcher load with snapshot | 1 in calibration mode where the solve keeps its graph, 2 where playback is rebuilt after it, 3 in Program mode | One per pipeline, counted as `load-snapshot` records. `calibration/restart` says `kept` or `rebuild`. The graph is kept with unrestricted playback where the solve's frames and playback both start at zero, as in the CLI runs under "Target". A playback start or a reference time other than zero rebuilds it, as in timeline 2, and so does playback at normal speed |
 | Pipeline build and configuration | 1 in calibration mode where the solve keeps its graph; 2 builds and 1 configuration where playback is rebuilt after it; 3 of each in Program mode | Alignment, mask, playback. Builds are counted as `startup/pipeline` and `restart-create` records, configurations as `startup/stitching`. A rebuild after the solve replaces the graph in the same pass and does not configure again |
@@ -675,9 +679,11 @@ below and `boundary 5457 px, 0 on an image edge` for the cropped one. The
 table's run is from before that count; with it `render-seam` took 0.05 s in
 the faster of the two later runs.
 
-The render waits first on the two stills, which the same process wrote as PNG
+A render that is not handed its frames (a reframe, retained or writer-made
+stills) waits first on the two stills, which the same process wrote as PNG
 seconds earlier (0.67 s to decode), and on the transform with its maps and
-check (0.58 s). The two RGBA remaps and the panorama are then written at once,
+check (0.58 s). A solve that matched from memory hands it the frames, and
+then nothing is decoded ([handoff](#handoff-the-frames-a-solve-matched-go-straight-on)). The two RGBA remaps and the panorama are then written at once,
 each on four threads, and the render ends with the panorama. The seam is
 encoded meanwhile and written between them: after the mapping files, because
 HockeyMON's blender takes a mapping file newer than the seam for a stale seam,
@@ -1437,7 +1443,8 @@ the dialog computes in that interval. The stills appear in three phases:
 inspection or a writer puts every still; "load stills and match features";
 and "write and tag the solve's stills", the pair written after matching for
 Hugin. The optimizer stage reports that last one as started before Hugin's
-own start.
+own start. For a solve from memory that phase now holds the pair's two
+stand-ins only: the stills are written beside the phases that follow.
 
 The desktop's Stitching calibration dialog prints a time at the right of a
 stage row once that stage has completed or failed, in the same form as the
@@ -2300,3 +2307,427 @@ the probe's figures, frames only: the NVIDIA application was not built or run
 on `ripper`. The ROCm build compiles there and the tests of the frames and of
 the audio pass, the case that holds the pair's reads in turn among them; the
 ROCm application infers no roles, so no start was timed there.
+
+## handoff: the frames a solve matched go straight on
+
+A solve that matched its pairs from memory used to make files of the pair it
+reads before it did anything else with them. It encoded the two frames as
+16-bit PNG, tagged both with ExifTool, copied them into the attempt's staging
+directory and gave `pto_gen` the paths, and the renderer then decoded the two
+PNGs the same process had just encoded. In a run of the build this change
+starts from, with the game on the NFS home and the host at load 1.7, `pto_gen`
+started 1.94 s after the last match, the render spent 0.95 s decoding beside
+its transforms, and `publish-commit` ended 5.99 s after the last match.
+
+The figures of this section are the change against that build, taken while
+other work ran on the host. With the change on `066d9a5f9`, as `55586daa2`,
+and the two run in turns on a quiet host (the command, the host and the
+evening of the runs under [Target](#target)), a complete calibration took
+12.9 and 14.0 s with the game on NFS and 7.4 s twice with it on local disk,
+where `066d9a5f9` took 13.5 and 14.1 s and 8.7 s twice. From the last match
+to the end of `publish-commit` the solve took 4.89 and 5.56 s on NFS against
+5.67 and 5.87 s, and 2.70 and 2.67 s on local disk against 4.05 and 3.90 s.
+
+Three changes, one commit each:
+
+1. The renderer takes the frames. The solve keeps the two frames of the pair
+   an attempt is given and hands them to the in-process renderer
+   (`HuginProject::Options::image_pixels`,
+   `PanoramaArtifactOptions::stills`). A still that was handed over prints no
+   `render-decode` record. A reframe, retained stills and writer-made stills
+   are decoded from their files as before.
+2. Hugin and the render start while the stills are written. The pair is
+   encoded and tagged on other threads. `pto_gen` and `autooptimiser` get two
+   stand-ins, each a PNG header with the still's EXIF and no pixels, which is
+   what they read of a still. The attempt waits for the stills where
+   something opens one: a leveling or crop prompt, `nona`, an OpenCV backend,
+   the validators, publication. `pto_gen` is then asked again with the
+   stills, and a project that differs in a byte gives the pass up for one
+   made from the stills. `docs/calibration-frame-exif.md` has the stand-ins,
+   what the tools read, and each way a pass is given up.
+3. A captured still is published as a hard link to the scratch file instead
+   of a copy of it. The scratch name is removed before the publication, so
+   the published still has one name from the start.
+
+An attempt that the optimizer turns down has run on its stand-ins and opened
+neither still. The two stills are written all the same: the attempt's cleanup
+waits for them before its staging directory goes, and the solve waits for
+them before its next attempt. So a solve whose first pairs are turned down
+encodes and tags two stills for every pair it tries, as it did when a pair's
+stills were written before its attempt began. `calibration_stills_test`
+holds the count with an optimizer that turns every attempt down: every
+pair's two stills are encoded once.
+
+### Before and after
+
+From-scratch runs of `caha-golden-bears` with `hstream-cli`
+(`--stitching-calibration-only --enable-sinks=FAKE -t=1`, canvas 16526x5418),
+that build ("base") and this change in turn under one hold of the host's GPU lock. Times
+are seconds; the columns up to `publish-commit` count from the end of the last
+`feature-match`. Load is the host's one-minute load average when the run
+began: other work ran on the host throughout.
+
+The game on the NFS home:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 3.1 | 1.95 | 2.54 | 4.61 | | | 0.63 | 0.88 | 6.17 |
+| this change | 3.3 | 0.21 | 2.65 | 3.01 | 0.00 | 0.23 | 0.42 | 0.55 | 4.28 |
+| this change | 3.6 | 0.22 | 2.52 | 2.90 | 0.50 | 0.22 | 0.61 | 1.14 | 5.43 |
+| base | 8.2 | 2.03 | 2.81 | 4.95 | | | 0.64 | 0.55 | 6.19 |
+| this change | 8.3 | 0.25 | 2.68 | 3.15 | 0.19 | 0.25 | 0.46 | 0.57 | 4.66 |
+| base | 6.3 | 2.00 | 2.63 | 4.81 | | | 0.63 | 0.94 | 6.44 |
+| this change | 6.5 | 0.23 | 2.66 | 3.10 | 0.19 | 0.23 | 0.42 | 0.55 | 4.54 |
+| base | 7.0 | 2.03 | 2.56 | 4.74 | | | 0.42 | 1.18 | 6.40 |
+| this change | 5.6 | 0.23 | 2.78 | 3.22 | 0.00 | 0.24 | 0.86 | 0.94 | 5.31 |
+
+The game on local disk:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 9.5 | 1.44 | 1.40 | 2.99 | | | 0.42 | 0.57 | 4.27 |
+| this change | 8.7 | 0.22 | 1.41 | 1.77 | 0.00 | 0.02 | 0.44 | 0.57 | 2.99 |
+| base | 7.2 | 1.40 | 1.32 | 2.81 | | | 0.71 | 0.60 | 4.25 |
+| this change | 4.3 | 0.19 | 1.17 | 1.47 | 0.00 | 0.02 | 0.41 | 0.57 | 2.60 |
+
+A second batch the same way, begun with the host idle. On the NFS home:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 0.1 | 2.05 | 2.49 | 4.66 | | | 0.73 | 0.56 | 6.00 |
+| this change | 0.7 | 0.24 | 2.68 | 3.09 | 0.00 | 0.23 | 0.42 | 0.93 | 4.72 |
+| base | 1.0 | 1.99 | 2.69 | 4.79 | | | 0.65 | 1.02 | 6.53 |
+| this change | 3.3 | 0.20 | 2.70 | 3.09 | 0.00 | 0.22 | 0.65 | 0.56 | 4.57 |
+| base | 3.2 | 2.00 | 2.57 | 4.70 | | | 0.65 | 0.55 | 5.96 |
+| this change | 3.0 | 0.21 | 2.68 | 3.08 | 0.00 | 0.23 | 0.61 | 0.55 | 4.52 |
+
+and on local disk:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 3.2 | 1.42 | 1.47 | 2.99 | | | 0.41 | 0.58 | 4.21 |
+| this change | 3.5 | 0.21 | 1.35 | 1.68 | 0.00 | 0.02 | 0.41 | 0.58 | 2.90 |
+
+A third batch, after four corrections to how the stills are handed on (the
+frames the renderer is given, an exception in a writer, a still that cannot
+be dated, the `frame-stage` detail), at load 5 to 7 from other work on the
+host. "Earlier" is this change as it stood before them. On the NFS home:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 5.5 | 1.98 | 2.79 | 5.02 | | | 0.43 | 0.55 | 6.04 |
+| this change | 5.8 | 0.21 | 2.57 | 2.96 | 0.47 | 0.31 | 0.70 | 1.15 | 5.66 |
+| base | 7.4 | 2.00 | 2.59 | 4.73 | | | 0.62 | 0.55 | 5.96 |
+| this change | 7.3 | 0.23 | 2.52 | 2.91 | 0.43 | 0.22 | 1.04 | 1.12 | 5.79 |
+| base | 7.3 | 2.02 | 2.72 | 4.84 | | | 0.66 | 0.55 | 6.11 |
+| earlier | 6.9 | 0.22 | 2.53 | 2.94 | 0.37 | 0.22 | 0.84 | 0.88 | 5.31 |
+| this change | 6.5 | 0.18 | 2.50 | 2.87 | 0.37 | 0.23 | 0.42 | 0.55 | 4.49 |
+| base | 5.4 | 1.97 | 2.56 | 4.68 | | | 0.42 | 0.55 | 5.69 |
+| this change | 5.3 | 0.22 | 2.72 | 3.09 | 0.00 | 0.23 | 0.43 | 0.90 | 4.72 |
+| earlier | 5.5 | 0.21 | 2.51 | 2.90 | 0.38 | 0.22 | 0.82 | 0.90 | 5.27 |
+
+and on local disk:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 6.4 | 1.40 | 1.25 | 2.74 | | | 0.41 | 0.57 | 3.89 |
+| this change | 5.8 | 0.17 | 1.36 | 1.65 | 0.00 | 0.02 | 0.42 | 0.59 | 2.83 |
+
+One more run on the NFS home, of the change as it stands since a still's
+scratch name goes before the publication (below), begun with the host idle.
+No base run was taken beside it:
+
+| Build | Load | `pto_gen` starts | `render-native` | Render ends | `frame-await` | Second `pto_gen` | `canvas-validate` | `publish-prepare` | `publish-commit` ends |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| this change | 1.0 | 0.16 | 2.54 | 2.89 | 0.47 | 0.24 | 0.64 | 0.94 | 5.24 |
+
+From the last match to `publish-commit` the solve takes 4.3 to 5.8 s on the
+NFS home where it took 5.7 to 6.5 s, and 2.6 to 3.0 s on local disk where it
+took 3.9 to 4.3 s. On NFS the render ends 2.9 to 3.2 s after the last match
+where it ended 4.6 to 5.0 s after it, and how much of that reaches
+`publish-commit` varies: between runs taken in turn the solve was 0.2 to
+2.0 s shorter. In the two runs that gained least the attempt waited 0.4 to
+0.5 s for its stills, and the checks and the preparation of the publication
+behind them took 1.9 and 2.2 s, twice what they take in the quickest runs of
+either build. Four runs on local disk are left out of the tables, two of
+each build: the disk stalled under the render's writes in them, 10.5 and
+5.3 s of `render-native` in the base's runs and 15.1 and 3.5 s in this
+change's.
+
+The whole run, by `scripts/calibration_timeline.py`, took 15.2 to 18.7 s on
+NFS where the base took 16.6 to 19.3 s, and 9.7 to 10.4 s on local disk where
+it took 11.3 to 11.8 s. The run's other parts move by more than this change
+saves: the process reached its frames in 5.0 to 7.9 s, and the stitcher
+load's snapshot of an NFS game took 1.5 to 3.8 s in these runs and 6.5 and
+9.8 s in two base runs of an earlier batch.
+
+The published generation of every run, of either build, on NFS or local disk,
+is the same twelve files byte for byte: the two stills with their EXIF, both
+projects, the six maps, the seam and the panorama. The stills have one link
+and mode 664 afterwards, are not newer than `hm_project.pto`, and no scratch
+or staging directory is left in the game.
+
+### Where the stills end
+
+On local disk the stills are done before the render is. Their encoders took
+1.1 to 1.2 s beside the Hugin tools and the render, ExifTool 0.30 to 0.45 s
+after that, and `frame-await`, the time the attempt waits for them once the
+render is done, was 0.00 s in every run. A later run, begun at load 7.2,
+waited 0.12 s: its stills were tagged that long after its render ended.
+
+On NFS everything after the transforms waits for the wire. The render writes
+2.0 GB in 2.0 s, and the two encoders' output queues with it: `frame-encode`
+took 1.3 to 2.9 s where it takes 1.2 s by itself, and ExifTool, which rewrites
+each still, another 0.3 to 1.4 s where it takes 0.4 s. The attempt waited
+0.19, 0.19 and 0.50 s for its stills in three of the five runs of the first
+batch, and not at all in the other two or in the second batch, where the
+stills were tagged 0.02 s before the render ended in all three runs. In the
+third batch it waited 0.37 to 0.47 s in five of six runs.
+The stills cross the wire twice, 346 MB beside the render's 2.0 GB, where
+they crossed it three times before the copy became a link.
+
+`pto_gen` asked about the stills takes 0.22 to 0.25 s on NFS, 0.31 s in one
+run of eighteen, which is two 8K stills walked chunk by chunk, and 0.02 to
+0.03 s on local disk. On NFS it reads
+them over the wire. The client drops a file's cached pages when its
+attributes change under it, and the rename that ends ExifTool's rewrite, the
+link and the time change each do that: in a probe on a loaded host the same
+`pto_gen` took 0.03 to 0.07 s on cached stills and 0.3 to 0.7 s after each of
+the three, also when it was given the scratch stills before they were linked.
+
+`publish-prepare` gives part of the head start back on NFS in most runs. In
+the three batches above it took 0.55 to 0.57 s in some runs of either build
+and 0.88 to 1.18 s in the others: in four of the base's eleven runs and in
+eight of this change's fourteen. Since a still's scratch name goes before
+the publication (below), fourteen runs of this change that render in process
+took 0.94 to 1.57 s in twelve: 0.94 s in the single run of the last table
+above, 0.97 and 1.26 s in the two of the quiet batch under
+[Target](#target), 1.07 to 1.57 s in six runs of `7f2a4279a`, and 1.12, 1.22
+and 1.16 s in three runs of the build of `82e1ea59c`, begun at load 5.0 to
+7.6. The other two took 0.55 s, begun at load 8.8, and 0.56 s, with the
+chapters left to ExifTool (under [The other flows](#the-other-flows)).
+
+Builds without this change ran beside few of those, and about a second is
+not new with it. In the quiet batch `066d9a5f9` took 0.55 s twice, and the
+build under it 0.55 and 0.87 s, and 1.28 s in the batch's warm-up run. In
+the hour of the run at load 8.8 each of the two took 0.55 s once, begun at
+load 1.5 and 4.3. None ran beside the other eleven.
+
+What `publish-prepare` waits for was not traced, and the stills' writes
+beside the render's do not decide it by themselves. With the chapters left
+to ExifTool the stills are encoded seven seconds before the render begins,
+and of two such runs one took 0.56 s and the other 1.40 s. With `nona` the
+stills are half a minute old when the generation is prepared, and of three
+such runs two took 0.56 and 0.57 s and the third 1.52 s. On local disk it
+took 0.57 s twice without this change and 0.58 s twice with it in the quiet
+batch, and 0.68 and 0.93 s in two runs of this change begun at load 7.2 and
+6.6: the host's load moves it as well.
+
+### A published still does not change
+
+A captured still goes into its generation as a second name of the scratch
+file. Its scratch name used to go with the scratch directory, when the solve
+returned, which is after the attempt has released the stitch lock. In review,
+a second process that queued on that lock during a solve on NFS got it with
+both stills at two links, and found them a quarter of a second later at one
+link each, with change times 28 and 29 ms later.
+
+No record made at publication holds a still's link count or change time.
+`stitching_generation_id` binds ten files by device, file number, size and
+both times: the two projects, the six maps, the seam and the provenance, and
+a reviewed crop mask where there is one. The provenance holds the stills'
+dimensions, and the game's inventory their size. What does compare a still's
+change time compares it around its own read: the stable load snapshot of a
+game on NFS, which pins both stills, the reader behind the stills'
+dimensions and the rink-map revision, and the desktop's signature of the
+map's files. The late change could fail only a reader that got the lock
+inside those milliseconds, and the stitcher's own load starts after the
+solve has returned.
+
+`Configure` now removes the scratch name of a still it staged as a link when
+the attempt is about to publish, between `canvas-validate` and
+`publish-prepare` (`docs/calibration-frame-exif.md`). The removals have no
+record of their own. `publish-prepare` began 5.1 ms after `canvas-validate`
+ended in the run above; it began 4.2 to 5.5 ms after it in seven earlier
+runs of this change and 4.3 to 9.8 ms after it in six of the base, which
+removed nothing there.
+
+In that run a second process queued on the stitch lock while the attempt
+held it, and waited 5.1 s. When it got the lock each still had one link and
+the change time of its publication, 15 ms earlier, and the solve's scratch
+directory was still there. It let the lock go at once and looked again every
+5 ms for two seconds: neither still changed, and the scratch directory was
+gone.
+
+The stitcher load that follows the solve is the load it was. Seconds, for
+the run above, for seven earlier runs of this change and for six of the
+base, all on the NFS home:
+
+| Record | The run above | This change before | Base |
+| --- | ---: | ---: | ---: |
+| `load-source-check` | 0.04 | 0.04 to 0.05 | 0.04 to 0.06 |
+| `load-snapshot`, `copy on local scratch` in every run | 1.96 | 1.58 to 3.10 | 1.60 to 3.77 |
+| `load-snapshot-check` | 0.30 | 0.29 to 0.37 | 0.29 |
+| `load-identity` | 0.55 | 0.54 to 0.55 | 0.54 to 0.55 |
+| `load-masks` | 0.45 | 0.43 to 0.46 | 0.43 to 0.46 |
+| `load-verify` | 0.55 | 0.55 to 0.58 | 0.55 |
+| `load-gpu` | 0.09 | 0.08 to 0.10 | 0.09 |
+| **Load** | **3.94** | **3.62 to 5.06** | **3.54 to 5.74** |
+
+Each load made one snapshot, one check of it and one pass for each hash.
+
+`calibration_stills_test` queues a reader on the stitch lock while an attempt
+publishes. From the moment it has the lock each still has to have one name
+and to keep its change time, through the rest of the solve and after it, and
+what the generation recorded of its files has to be what `stat` gives. With
+the scratch names left to the scratch directory, as they were, it failed in
+six runs of six with `left.png had 2 names`. It cannot see a name that goes
+within microseconds of the lock: with the removal moved to just after the
+attempt's return it passed. `hugin_project_test` sees that one too. It looks
+at the published images when `Configure` reports the canvas complete, which
+is inside the lock, and failed in both forms.
+
+### Records
+
+- `frame-stage`: both images, or their stand-ins, put into the staging
+  directory. Its detail is `stand-ins`, `linked` when both images were, or
+  `copied`. A copy of the retained pair took 0.18 s in the desktop flow
+  below, the two links 1 ms.
+- `frame-await`: how long an attempt waited for its stills when it came to
+  need them.
+- `frame-exif-write` is printed for each stand-in as well,
+  `<still>.stand-in.png`: 0.14 to 0.20 s for the pair, ahead of `pto_gen`.
+- `tool pto_gen` appears twice in a solve from memory: for the stand-ins and
+  for the stills.
+- No `render-decode` for a still that was handed over.
+
+In the timeline tool's phases, "write and tag the solve's stills" holds the
+stand-ins only for such a solve, 0.2 s. The stills' own records fall under
+"Hugin project and optimizer" and "maps, seam, panorama, publication".
+
+### Memory
+
+The solve holds the pair's two frames, 398 MB for 8K 16-bit, from the end of
+matching until the attempt has returned: 4.3 to 5.8 s on NFS. The base held them
+until they were encoded and its renderer then held the two decoded stills, so
+the amount during the render is the same. That holds for 16-bit frames, which
+the renderer shares with the solve, in a run without prompts. Frames of 8-bit
+BGRA are held beside the BGR copy the renderer makes of them, 265 MB beside
+199 MB at 8K, where the base held the 199 MB its renderer decoded. With a
+leveling or a crop prompt the attempt lasts as long as the operator takes, and
+the pair stays in memory for as long as the dialogs are open, where the base
+had released the frames before the attempt began. The eight-frame bound while
+pairs are matched is unchanged, and one pair's stills are on their way at a
+time.
+
+Resident size of `hstream-cli`, sampled every 20 ms: 5.38 to 5.42 GB before
+matching. While the four pairs are matched it peaked at 6.67 to 7.65 GB in
+the base's runs and at 6.68 to 7.57 GB in this change's, and that is the
+run's peak in both. From the end of matching to the published generation it
+peaked at 5.85 to 6.05 GB in thirteen base runs and at 5.94 to 6.08 GB in
+sixteen of this change's. In the runs of either build whose matching had
+peaked above 7.4 GB it stayed at 6.7 to 6.85 GB afterwards.
+
+The desktop's flow with both prompts and three frames, sampled the same way
+in two runs of each build taken in turn: the `hstream-cli` it launches peaked
+while the pairs were matched, at 6.07 and 6.92 GB in the base's runs and at
+6.13 and 6.17 GB in this change's. While the two dialogs were open, 4.0 s,
+it stood at 5.20 GB in both of this change's runs and at 4.76 GB in the
+base's run that had peaked lower: the pair that is held, 0.43 GB. The base's
+other run stayed 0.85 GB above its first from matching on, at 5.62 GB during
+the dialogs. Four earlier runs of the flow, without the series, peaked at
+6.14 to 6.15 GB three times, two of the base and one of this change, and at
+7.00 GB once, this change. The pair held through the dialogs stays under
+the peak that matching sets, which moves by more between two runs of one
+build.
+
+### The other flows
+
+- A leveling and a crop prompt: the desktop's Clean and Play in Stitching
+  Calibration mode with three frames, driven through the E2E harness on a
+  private copy. The solve matched from memory, started on stand-ins, waited
+  1.1 s for its stills before the leveling dialog (`frame-await`), linked
+  them, and rendered in process after both dialogs. All thirteen published
+  files, the provenance among them, are the base's of the same flow byte for
+  byte, in three more runs since the scratch names go before the publication
+  as well. In one of those a second process waited on the stitch lock through
+  both dialogs, 7.2 s: it got the lock with both stills at one link, and
+  neither changed in the two seconds after.
+- Retained stills: the same flow with the game's four selected frames. The
+  stills are matched from their files, copied (`frame-stage` `copied`,
+  0.18 s) and decoded by the renderer, and the thirteen files are again the
+  base's.
+- `HM_STITCH_RENDERER=hugin`: the solve waited 1.14 s for its stills before
+  `nona`. The stills, both projects, the four coordinate maps and the
+  provenance are the base's byte for byte. `nona`'s RGBA remaps are not: they
+  differ by one part in 65535 in 36% of their pixels between this change's
+  run and the base's, as between any two runs: six runs of the same stills and
+  project, three of them from before this change, gave six files. `enblend`'s
+  seam and panorama follow them.
+- Chapters left to ExifTool, on the NFS home: the reference game with
+  `HSTREAM_FRAME_EXIF_READER=exiftool`, 21.5 s of machine time. The two
+  chapters were read ahead, `frame-exif-read` 9.7 s each, and the stills were
+  encoded meanwhile, 1.2 s each. The stand-ins were tagged when the reads
+  ended, and `pto_gen` took 0.02 s on them. The render took 2.46 s,
+  `frame-await` 0.00 s, the two links 1 ms, the second `pto_gen` 0.24 s and
+  `publish-prepare` 0.56 s. A second process queued on the stitch lock for
+  3.9 s and got it with both stills at one link and the scratch directory
+  still there; neither still changed in the two seconds after, and the
+  scratch directory was gone. The thirteen published files are the native
+  reader's byte for byte. Frames from more than two chapters, whose chapters
+  are read when a still is tagged, were not run this way.
+- A renderer that declines, Auto Crop's preview, an OpenCV mapping backend, a
+  second attempt after a rejected one, a plan from its captured frames and
+  from its retained bundle, match inspection, manual matches, writer-made
+  stills, 16-bit frames with alpha, a still that cannot be encoded, an
+  encoder that throws, a stand-in that does not serve, an attempt that ends
+  while its stills are tagged, one that is cancelled as it begins, which has
+  to wait for its stills all the same, and cancellation at each new point are
+  held by `calibration_stills_test`, `hugin_project_test` and
+  `configure_stitching_test` with scripted tools, and what the installed
+  tools make of stand-ins by the same test where they exist: `pto_gen`'s
+  project, `autooptimiser` in both modes a solve runs it in, `pano_modify`
+  with a solve's arguments and `pano_trafo` as the renderer asks it.
+  `pipeline_stitching_calibration_lifecycle_test`, which interrupts solves of
+  a synthetic game with the real tools, passed in 111 to 116 s in three runs
+  where the base passed in 133 and 142 s, and in 111 s once more with the
+  scratch names removed before the publication.
+- Two rules were checked by hand. With an exception thrown in the thread
+  that writes the stills, the solve ends with `Unable to write the camera
+  stills`; before the exception was caught there, the attempt's cleanup ended
+  the process. `calibration_stills_test` has since been given an encoder that
+  throws, with its own `cv::imwrite` in OpenCV's place: the solve ends with
+  that failure, and not before the other still is written. With `utimensat`
+  made to fail for a staged still as it does for a file the process does not
+  own, the solve says that the stand-ins did not serve and publishes from the
+  stills; before that pass was given up, the solve failed with `Unable to
+  date staged image`. No test provokes that one.
+
+### Tried and left out
+
+- Asking `pto_gen` about the stills on a thread of its own, beside the checks
+  of the render. On NFS the checks did not start any sooner, and the question
+  took 0.35 to 0.53 s in six runs where it takes 0.22 to 0.25 s asked in turn.
+  On local disk it takes 0.02 s either way.
+- Detecting and describing the two images of an AKAZE pair at the same time.
+  A benchmark of four pairs at once on a loaded host went from 1.13 to 1.39 s
+  a round to 0.75 to 0.80 s with the same matches, and its peak resident size
+  from 2.14 to 2.92 GB. In calibration the four `feature-match` records took
+  0.62 to 0.80 s with it and 0.56 to 0.80 s without, in runs taken in turn:
+  the four pairs already keep the cores busy.
+
+### What it leaves
+
+- ExifTool's pass over the two stills. It is 0.3 to 1.4 s beside the render
+  on NFS, a second 173 MB over the wire, and the attempt waits for it when
+  the render ends first. The `eXIf` chunk it writes into a still is the one it
+  wrote into the stand-in, ahead of the image data, so a still could be
+  written once with that chunk in place. That changes how a published still
+  gets its EXIF and needs its own proof against ExifTool's file for every
+  kind of frame.
+- The stand-ins' own ExifTool run, 0.14 to 0.20 s, is on the path before
+  `pto_gen`.
+- With a shorter render the attempt will wait for its stills on local disk
+  too: they were done within 0.1 s of the render's end in these runs.
+- Before a leveling or crop prompt the attempt still waits for the whole
+  stills, 1.1 s, because the dialogs read them.

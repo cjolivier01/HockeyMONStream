@@ -138,6 +138,47 @@ class HuginProject {
     // The caller can reuse saved geometry and apply operator paint before the
     // crop is installed. Called with the stitch artifact lock already held.
     std::function<absl::StatusOr<PanoramaCropContent>(const std::filesystem::path&, const cv::Mat&)> analyze_crop;
+    // The pixels of left_image and right_image, from a solve that still holds
+    // the frames it encoded them from: each as cv::imwrite was given it, 8-bit
+    // BGR or BGRA or 16-bit BGR. The in-process renderer takes them instead of
+    // decoding the two files. Left empty, it decodes the files.
+    std::array<cv::Mat, 2> image_pixels;
+    // Set by a solve whose left_image and right_image are still being written
+    // when it calls Configure. The two files may then be absent or incomplete
+    // until await_images returns OK. Configure calls it, from the calling
+    // thread, before anything opens them (a leveling or crop prompt, nona, a
+    // renderer that was not given image_pixels, publication). It also calls
+    // it before every return without a published generation, one that
+    // precedes its staging directory as well as one that removes it, so
+    // nothing is writing the images once Configure has returned. It may be
+    // called any number of times and gives the same answer. Where Configure
+    // needs the images, what it returns other than OK ends Configure with
+    // that status; on the way out of an attempt that has failed already, the
+    // attempt's own status stands. It must not throw: one of those calls is
+    // made while Configure cleans up.
+    std::function<absl::Status()> await_images;
+    // Stand-ins for the two files until then: each a PNG with the header and
+    // the EXIF of its image and no pixels, which is all pto_gen and
+    // autooptimiser read of an image. Once the images are complete, pto_gen is
+    // asked again with them. If it then writes another project, or failed on
+    // the stand-ins, or an image cannot be given its stand-in's time, nothing
+    // of the attempt is kept and Configure starts again from the complete
+    // images, as without stand-ins. Left empty, Configure waits for the images
+    // before it does anything else.
+    std::array<std::filesystem::path, 2> image_stand_ins;
+    // left_image and right_image are scratch files of the caller's own: no
+    // one else names them. Configure then puts each into its staging
+    // directory, and so into the generation it publishes, as a second name of
+    // the same file where the file system has hard links, instead of a copy.
+    // It removes the caller's name of such a file itself, before it
+    // publishes: a published file has one name, and nothing changes it once
+    // the transaction that published it has released the stitch lock. Until
+    // then the caller's names stay, for a pass that is given up and for an
+    // attempt that ends earlier, and what is left of them when Configure has
+    // returned is the caller's to remove. Left false, or where a link cannot
+    // be made, it copies: a retained input belongs to its bundle and must not
+    // come to share a file with a generation.
+    bool images_are_scratch{false};
     // Polled from several threads at once while the maps, seam and panorama are rendered: by the
     // in-process renderer's workers and writers, and for nona's two processes. It must be safe
     // to call concurrently.
@@ -358,6 +399,17 @@ class HuginProject {
   // Reads an already pinned flat staging/snapshot bundle. Does not add _hockeymon.
   static absl::StatusOr<std::optional<CanvasProvenance>> ReadCanvasProvenanceAtDirectory(
       const std::filesystem::path& directory);
+
+ private:
+  // One pass of Configure. `stand_ins_refused` is set when the pass ends
+  // because the stand-ins of Options::image_stand_ins did not serve.
+  static absl::Status ConfigureOnce(
+      const std::filesystem::path& game_dir,
+      const std::filesystem::path& left_image,
+      const std::filesystem::path& right_image,
+      const std::vector<FeatureMatch>& matches,
+      const Options& options,
+      bool* stand_ins_refused);
 };
 
 } // namespace hm::stitching

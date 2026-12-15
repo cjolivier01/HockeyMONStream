@@ -189,6 +189,11 @@ absl::StatusOr<cv::Mat> ComposePanorama(
 
 struct PanoramaArtifactOptions {
   PanoramaTransform transform;
+  // The stills' pixels, from a caller that holds them: each as its encoder was given it, 8-bit BGR
+  // or BGRA or 16-bit BGR. A still given here is not read from its file, which need not be
+  // complete or exist yet, and the render writes the bytes it writes from the PNG cv::imwrite
+  // makes of that image. A still left empty is decoded from left.png or right.png.
+  std::array<cv::Mat, 2> stills;
   // Polled from many threads at once: the workers that interpolate, find the seam and fill the
   // strips, and the file writers. It must be safe to call concurrently.
   std::function<bool()> is_cancelled;

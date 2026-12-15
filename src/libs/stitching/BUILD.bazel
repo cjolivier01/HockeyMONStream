@@ -703,7 +703,7 @@ cc_library(
 cc_binary(
   name = "panorama-render",
   srcs = ["PanoramaRenderMain.cpp"],
-  deps = [":canvas_constraint_check", ":hugin_project", ":panorama_render"],
+  deps = [":canvas_constraint_check", ":hugin_project", ":panorama_render", "@opencv_linux//:opencv"],
 )
 
 cc_binary(
@@ -1403,13 +1403,14 @@ cc_test(
         "//src/libs/common:baseline_config", "@opencv_linux//:opencv", "@yaml-cpp"],
 )
 
-# Calibration's stills against scripted Hugin tools, on the CPU: 20 to 45 s on a desktop, 65 s on the Jetson and 135 s
-# on a busy one.
+# Calibration's stills against scripted Hugin tools, on the CPU: 60 to 80 s on a desktop and 190 to 230 s on the
+# Jetson. A busy Jetson took 374 s before the encoder and installed-tools cases were added.
 cc_test(
     name = "calibration_stills_test",
     timeout = "long",
     srcs = ["CalibrationStillsTest.cpp"],
-    deps = [":stitching_core", ":feature_matcher", ":game_config", ":player_frame_input_store", ":player_frame_selection",
-        ":test_camera_chapter", ":test_gopro_chapter", "//src/libs/common:baseline_config", "//src/libs/common:process",
+    deps = [":stitching_core", ":canvas_constraint_check", ":feature_matcher", ":game_config", ":hugin_project",
+        ":panorama_render", ":player_frame_input_store", ":player_frame_selection", ":test_camera_chapter",
+        ":test_gopro_chapter", "//src/libs/common:baseline_config", "//src/libs/common:process",
         "@opencv_linux//:opencv", "@yaml-cpp"],
 )

@@ -1200,6 +1200,124 @@ bool artifact_failure_tests(const fs::path& root) {
   return ok;
 }
 
+// One still of each kind a calibration frame reader returns, with every sample value among its
+// pixels and, for the kind with an alpha channel, every alpha beside the colours.
+cv::Mat frame_of_every_value(const cv::Size& size, int type, int camera) {
+  cv::Mat frame(size, type);
+  for (int y = 0; y < frame.rows; ++y) {
+    for (int x = 0; x < frame.cols; ++x) {
+      const uint32_t n = static_cast<uint32_t>(y) * static_cast<uint32_t>(frame.cols) + static_cast<uint32_t>(x) +
+          7919u * static_cast<uint32_t>(camera);
+      if (type == CV_16UC3)
+        frame.at<cv::Vec3w>(y, x) =
+            cv::Vec3w(static_cast<uint16_t>(n), static_cast<uint16_t>(~n), static_cast<uint16_t>(n * 257u));
+      else if (type == CV_8UC4)
+        frame.at<cv::Vec4b>(y, x) = cv::Vec4b(
+            static_cast<uint8_t>(n),
+            static_cast<uint8_t>(n >> 8),
+            static_cast<uint8_t>(x * 7 + y * 3),
+            static_cast<uint8_t>(x + y));
+      else
+        frame.at<cv::Vec3b>(y, x) =
+            cv::Vec3b(static_cast<uint8_t>(n), static_cast<uint8_t>(n >> 8), static_cast<uint8_t>(x * 7 + y * 3));
+    }
+  }
+  return frame;
+}
+
+// A caller that holds the stills hands them to the render, which then opens no still file. What
+// it writes is what it writes from the PNGs cv::imwrite makes of those images, byte for byte: the
+// same channel order and depth, and an alpha channel dropped as the decoder drops it.
+bool handed_stills_tests(const fs::path& root) {
+  bool ok = true;
+  stitching::PanoramaArtifactOptions options;
+  options.transform = transform_of(scene);
+  const auto stage = [&](const std::string& name) {
+    const fs::path directory = root / name;
+    fs::create_directories(directory);
+    std::ofstream(directory / "autooptimiser_out.pto") << scene_project();
+    return directory;
+  };
+  const auto same_outputs = [&](const fs::path& first, const fs::path& second) {
+    bool same = true;
+    for (const char* name : kOutputs) {
+      const auto bytes = read_bytes(first / name);
+      same = same && !bytes.empty() && bytes == read_bytes(second / name);
+    }
+    return same;
+  };
+  struct Kind {
+    const char* name;
+    int type;
+  };
+  for (const Kind& kind : {Kind{"16-bit BGR", CV_16UC3}, Kind{"8-bit BGRA", CV_8UC4}, Kind{"8-bit BGR", CV_8UC3}}) {
+    const std::string label = std::string(kind.name) + ": ";
+    const std::array<cv::Mat, 2> frames{
+        frame_of_every_value(kSources[0], kind.type, 0), frame_of_every_value(kSources[1], kind.type, 1)};
+    const fs::path from_files = stage(std::string("from-files-") + std::to_string(kind.type));
+    ok &= expect(
+        cv::imwrite((from_files / "left.png").string(), frames[0]) &&
+            cv::imwrite((from_files / "right.png").string(), frames[1]),
+        label + "the stills must be written");
+    const absl::Status decoded = stitching::RenderPanoramaArtifacts(from_files, options);
+    ok &= expect(decoded.ok(), label + "the render from the files must succeed: " + decoded.ToString());
+
+    // No still file at all: a handed still is not looked for.
+    const fs::path handed = stage(std::string("handed-") + std::to_string(kind.type));
+    stitching::PanoramaArtifactOptions with_frames = options;
+    with_frames.stills = frames;
+    const absl::Status rendered = stitching::RenderPanoramaArtifacts(handed, with_frames);
+    ok &= expect(rendered.ok(), label + "the render from handed stills must succeed: " + rendered.ToString());
+    ok &= expect(
+        decoded.ok() && rendered.ok() && same_outputs(from_files, handed),
+        label + "handed stills must render the bytes their PNGs render");
+    ok &= expect(seam_written_last(handed), label + "the seam must be written after the six mapping files");
+
+    // One still handed and the other decoded, each way round. The file of the handed one holds
+    // other pixels, which a render that decoded it would show.
+    for (size_t held = 0; held < 2; ++held) {
+      const fs::path mixed = stage("mixed-" + std::to_string(kind.type) + "-" + std::to_string(held));
+      const char* const names[] = {"left.png", "right.png"};
+      ok &= expect(
+          cv::imwrite((mixed / names[1 - held]).string(), frames[1 - held]) &&
+              cv::imwrite((mixed / names[held]).string(), cv::Mat(kSources[held], kind.type, cv::Scalar::all(7))),
+          label + "the mixed stills must be written");
+      stitching::PanoramaArtifactOptions one = options;
+      one.stills[held] = frames[held];
+      ok &= expect(
+          stitching::RenderPanoramaArtifacts(mixed, one).ok() && same_outputs(from_files, mixed),
+          label + "a handed still must be used instead of its file, beside a still that is decoded");
+    }
+  }
+
+  // What is handed over is checked as a file's header is.
+  const std::array<cv::Mat, 2> frames{
+      frame_of_every_value(kSources[0], CV_8UC3, 0), frame_of_every_value(kSources[1], CV_8UC3, 1)};
+  const auto render_with = [&](const std::string& name, const cv::Mat& left, const cv::Mat& right) {
+    const fs::path directory = stage(name);
+    stitching::PanoramaArtifactOptions with = options;
+    with.stills = {left, right};
+    const absl::Status status = stitching::RenderPanoramaArtifacts(directory, with);
+    return no_outputs(directory) ? status : absl::InternalError("a declined render left artifacts");
+  };
+  ok &= expect(
+      declined(render_with("handed-grey", cv::Mat(kSources[0], CV_8UC1, cv::Scalar(9)), frames[1]), "no still is"),
+      "a handed image no still is encoded from must be declined");
+  ok &= expect(
+      declined(
+          render_with("handed-four-16", cv::Mat(kSources[0], CV_16UC4, cv::Scalar::all(9)), frames[1]), "no still"),
+      "a handed 16-bit image with an alpha channel must be declined");
+  ok &= expect(
+      declined(render_with("handed-small", frames[0](cv::Rect(0, 0, 1600, 1000)).clone(), frames[1]), "not the size"),
+      "a handed still that is not its project line's size must be declined");
+  ok &= expect(
+      declined(
+          render_with("handed-depths", frames[0], frame_of_every_value(kSources[1], CV_16UC3, 1)),
+          "not both 8-bit or both 16-bit"),
+      "handed stills of two depths must be declined");
+  return ok;
+}
+
 bool write_script(const fs::path& path, const std::string& body) {
   std::ofstream(path) << "#!/bin/sh\n" << body;
   return ::chmod(path.c_str(), 0700) == 0;
@@ -1458,6 +1576,7 @@ int main() {
   ok &= artifact_tests<uint8_t>(root);
   ok &= artifact_tests<uint16_t>(root);
   ok &= artifact_failure_tests(root);
+  ok &= handed_stills_tests(root);
   ok &= pano_trafo_tests(root);
   ok &= hugin_comparison(root);
   std::error_code ignored;
