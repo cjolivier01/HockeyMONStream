@@ -264,6 +264,11 @@ def completion(root):
     }
     if receipt is not None:
         value["receipt"] = {key: receipt[key] for key in ("size", "sha256")}
+    # How long the worker ran on its compute host, for display only. A worker
+    # that predates the field, or a malformed value, never delays retirement.
+    elapsed = result.get("elapsed_ms")
+    if type(elapsed) is int and 0 <= elapsed < 2**53:
+        value["elapsed_ms"] = elapsed
     scratch = root / "runtime"
     require(not scratch.is_symlink(), "Runtime cleanup path was replaced")
     if scratch.exists():

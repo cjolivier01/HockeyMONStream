@@ -162,6 +162,23 @@ cc_test(
 )
 
 cc_library(
+    name = "elapsed_text",
+    hdrs = ["ElapsedText.h"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = ["@qt//:qt_core"],
+)
+
+cc_test(
+    name = "elapsed_text_test",
+    size = "small",
+    srcs = ["ElapsedTextTest.cpp"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [":elapsed_text", "@qt//:qt_core"],
+)
+
+cc_library(
     name = "action_icons",
     srcs = ["ActionIcons.cpp"],
     hdrs = ["ActionIcons.h"],
@@ -724,6 +741,7 @@ cc_library(
     deps = [
         "//src/libs/common:runtime_control_config",
         ":camera_chapter_warning",
+        ":elapsed_text",
         ":log_text_edit",
         ":supervised_process",
         ":experiment_task_runtime",
@@ -1069,6 +1087,7 @@ cc_library(
         "//src/libs/common:runtime_control_config",
         "//src/libs/stitching:calibration_failure_protocol",
         ":camera_chapter_warning",
+        ":elapsed_text",
         ":log_text_edit",
         ":supervised_process",
         "//src/libs/common:game_operation_owner","//src/libs/common:game_storage",
