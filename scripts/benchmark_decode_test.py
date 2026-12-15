@@ -102,6 +102,12 @@ def fixture(root, body, backend=''):
     return binary
 
 
+# A start as a shell's, with the hangup at its default. The test itself may run under nohup,
+# and a hangup the caller ignores is one the script leaves ignored.
+SHELL = [sys.executable, '-c',
+         'import os, signal, sys\nsignal.signal(signal.SIGHUP, signal.SIG_DFL)\nos.execv(sys.argv[1], sys.argv[1:])']
+
+
 def script(root, *options):
     """The script itself, pointed at the stand-in build beside root/run.sh, counting frames unless told otherwise."""
     return [sys.executable, decode.__file__, '--game-id', 'example', *(options or ('--frames=100',)), '--runner',
@@ -143,7 +149,7 @@ class ScriptRun:
         self.root = root
         self.master, slave = pty.openpty()
         self.process = subprocess.Popen(
-            script(root, *options), cwd=root, env=environment(GPU_TYPE='nvidia', **changes),
+            SHELL + script(root, *options), cwd=root, env=environment(GPU_TYPE='nvidia', **changes),
             stdin=subprocess.DEVNULL, stdout=slave, stderr=slave if stderr is None else stderr)
         os.close(slave)
         self.chunks = []
@@ -857,7 +863,7 @@ class DecodeScriptTest(unittest.TestCase):
             root = Path(directory)
             fixture(root, waiting(root))
             master, slave = pty.openpty()
-            process = subprocess.Popen([sys.executable, '-c', session] + script(root), cwd=root,
+            process = subprocess.Popen(SHELL + [sys.executable, '-c', session] + script(root), cwd=root,
                                        env=environment(GPU_TYPE='nvidia'), stdin=subprocess.DEVNULL, stdout=slave,
                                        stderr=slave)
             os.close(slave)

@@ -1749,6 +1749,9 @@ absl::Status PipelineApplication::configureInstances(
       if (stitching_player_scan_output_)
         hm::pipeline_internal::configure_stitching_player_scan_pipeline(app_ctx->configurator().config()["pipeline"]);
       if (benchmark_detection_) {
+        // The detector runs on the stitched panorama; a launch without the stitcher has no such frame.
+        if (!hm::pipeline_internal::stage_enabled(app_ctx->configurator().config()["pipeline"]["hmstitcher"]))
+          return absl::FailedPreconditionError("The detection benchmark measures stitched frames");
         if (app_ctx->configurator().stitching_calibration_required())
           return absl::FailedPreconditionError("Complete stitching calibration before the detection benchmark");
         hm::pipeline_internal::configure_detection_benchmark_pipeline(app_ctx->configurator().config()["pipeline"]);

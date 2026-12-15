@@ -20,10 +20,19 @@ so shared checkouts can retain their desktop and Jetson builds.
 Detection, tracking, crop, overlays, audio, display and encoding are disabled.
 The runner checks the enabled stages and rejects an unexpected graph.
 
+The header and `REPORT.md` draw the GPU stages of the suite,
+`DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard`, and list the Program stages
+that are not run. The stitcher is the stage under test: it has a colour of its
+own and, on a plain line, brackets. The live dashboard draws the stages of the
+run in hand as boxes, adds the seam and the minimize setting to the stitcher's,
+and dims that box and marks it off while the source/decode baseline runs
+without it. A terminal with too few rows for the boxes gets the one line in the
+dashboard. `scripts/benchmark_pipeline.py` draws it.
+
 On a terminal, Rich displays a live dashboard with overall progress, the
 current seam and repetition, warmup/measuring status, live FPS, elapsed times,
-and each case's completed runs. Video progress and ETA appear when the native
-runtime reports them. Completed results remain in the scrollback. The final
+and each case's completed runs. A bar shows how far through its minute the
+current run is. Completed results remain in the scrollback. The final
 table shows minimize off/on side by side with their percentage difference,
 followed by bottleneck evidence. Display refreshes are capped at twice per
 second on the log reader thread; they do not change the FPS samples.
@@ -40,25 +49,47 @@ Stitching Calibration first: the benchmark requires existing maps, seam and
 canvas provenance. It keeps the saved panorama size, blend levels, feather width and normal
 user/game configuration layers. NVIDIA also uses the saved compute precision. It changes
 only the benchmark's seam/minimize selection and disables pacing and sinks.
+Runs read the account's preferences and Defaults but never create them.
 
-Each case processes 60 seconds of video three times. The default start is the
-saved Playback start. Runs are sequential, with the case order reversed in
-alternate repetitions. The first five wall seconds after the first positive
-FPS sample and the last sample are excluded. At least three steady samples
-must remain. A fast machine or a short clip may need a longer video interval.
+Each case runs three times. A run lasts 60 wall seconds from its first positive
+FPS sample, however much video that is; the runner then interrupts the runtime,
+which finishes as it does at the end of a recording. `--seconds` sets another
+length. The first quarter of a run is warmup, whatever its length. A sample
+reports the frames since the sample before it, and it is counted when that
+interval began after the warmup: about 45 samples of the default minute, at one
+a second. The comparison allows a tenth of a second, because a sample is
+stamped when the runner reads it. For the same reason the runner asks the
+runtime to finish a tenth of a second after the run's length, so that the
+sample that ends the run is read first, and it counts no sample stamped later
+than that. The default start is the saved Playback start. Runs are sequential,
+with the case order reversed in alternate repetitions. At least three counted
+samples must remain. A coarser `--perf-interval` leaves fewer of them:
+`--seconds=20 --perf-interval=5` counts three, or two and fails, depending on
+where the first sample with frames falls against the interval. A recording
+that ends inside the run ends it early, and the last sample of such a run,
+which the end can cut short, is left out. The one exception is a recording
+that ends so late that its runtime is still exiting when the run is over: the
+runner cannot tell the two ends apart, and counts that sample if it is stamped
+inside the run. A faster case gets further into the recording in its minute
+than a slower one.
 Zero-FPS samples after startup or gaps longer than two sample intervals make a
 window invalid. Native instantaneous FPS already spans a stall on recovery;
 averaging those values would mismeasure throughput. Inspect CPU/I/O contention,
 or increase `--perf-interval` for very slow sources. SIGINT, SIGTERM and SIGHUP
-retire the active run and retain its failed result before the benchmark exits.
-A slow machine may take substantially longer than 60 wall seconds per case.
+retire the active run and retain its failed result before the benchmark exits;
+a hangup the caller already ignores, as under `nohup`, does not.
+Loading the calibration before the first frame comes on top of the minute.
+A runtime that crashes or is killed is reported with its exit status, the
+signal behind it and the last line it wrote. An NVIDIA runtime then leaves its
+claim on the private copy of the game, and the runner drops it; the AMD
+benchmark takes none.
 
 ```sh
 make benchmark-stitching GAME_ID=caha-golden-bears \
-  BENCHMARK_ARGS='--start-time=00:04:30 --seconds=30 --repetitions=3 --warmup=3'
+  BENCHMARK_ARGS='--start-time=00:04:30 --seconds=30 --repetitions=3'
 ```
 
-Additional options include `--gpu-id`, `--timeout` (wall seconds per case),
+Additional options include `--gpu-id`, `--timeout` (wall seconds per run, startup included),
 `--games-root` and `--output` (a new directory). To use an existing build without
 rebuilding, call the script directly. `--runner` selects a `run.sh` next to that
 build's `bazel-bin`, useful for separate build caches on shared source trees:

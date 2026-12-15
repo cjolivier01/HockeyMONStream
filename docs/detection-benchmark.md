@@ -8,14 +8,19 @@ make benchmark-detection GAME_ID=caha-golden-bears
 ```
 
 By default this runs the default detector and its distilled variant
-(`hockey-roles` and `distilled-hockey-roles-s` in the baseline's
-`hstream_ui.detector_models`) at FP32, FP16, BF16 and INT8, plus a stitching
-baseline with no detector. `--models` takes a comma-separated list of catalog
-ids, or `all` for every catalogued model; `--precisions` takes a subset.
+(`hockey-roles` and `distilled-hockey-roles-s` in `hstream_ui.detector_models`
+of `configs/baseline.yaml`) at FP32, FP16, BF16 and INT8, plus a reference run
+with no detector. `--models` takes a comma-separated list of catalog ids, or
+`all` for every catalogued model; `--precisions` takes a subset.
+
+Every case decodes both cameras and stitches them, because the detector runs on
+the stitched panorama. The reference run, shown as **No detector (baseline)**,
+is that same decoding and stitching with the detector off, so a case's distance
+from it is what the detector costs.
 
 ```sh
 make benchmark-detection GAME_ID=caha-golden-bears \
-  BENCHMARK_ARGS='--models=all --precisions=fp32,fp16 --seconds=30 --warmup=3'
+  BENCHMARK_ARGS='--models=all --precisions=fp32,fp16 --seconds=30'
 ```
 
 The target shares its build, backend selection, private game snapshot, timing
@@ -28,31 +33,58 @@ Install Python 3, PyYAML, Rich and `ffprobe` or `gst-discoverer-1.0`.
 
 ## What a run measures
 
-Each case processes 60 seconds of video three times, from the saved Playback
-start, with the case order reversed on alternate repetitions. The steady
-window, the three-sample minimum and the stall and gap rules are the stitching
+Each case runs three times, from the saved Playback start, with the case order
+reversed on alternate repetitions. A run lasts one minute of wall time, counted
+from the first rate sample that shows frames, and `--seconds` sets another
+length. The first quarter of a run is warmup, whatever its length: 15 seconds
+of the default minute. A rate sample reports the frames since the sample before
+it, and it is counted when that interval began after the warmup; with a sample
+a second, about 45 are counted in the default minute. The runner ends the run
+itself, by interrupting the runtime, which finishes as it does at the end of a
+recording. A minute covers more video in a faster case than in a slower one.
+The three-sample minimum and the stall and gap rules are the stitching
 benchmark's.
 
 NVIDIA runs `hstream-cli --benchmark-detection`: the unpaced stitching-only
-graph plus primary inference on every stitched frame, into a fake sink. The
-rink filter, tracker, play tracker, crop, analytics, audio and every other
-output are off, and no rink mask is needed. The runner rejects a graph with any
-other stage. AMD runs the same flag on its own CLI: the Program VA readers, the
-saved HIP stitcher and the MIGraphX detector on every panorama, with the
-detections discarded.
+graph plus primary inference on every stitched frame, into a fake sink. Every
+pipeline section with a switch of its own is off, except the camera sources,
+the stitcher, the detector and that sink: the rink filter, tracker, play
+tracker, crop, analytics, audio and every other output are among them, and no
+rink mask is needed. The runner rejects a graph with any other stage. The graph
+also fixes a few things that have no switch of their own: the one sink is an
+unsynchronized fake sink, the stitcher opens no window and calibrates no field
+mask, the detector runs on every frame, nothing loops or rebuilds the graph,
+and player analytics and rink framing are out. Beyond those, a setting that
+works without a section of its own can stay as the game or the launch
+configured it, and the runner cannot see it. A stitcher preview
+(`pipeline.hmstitcher.ui-preview`) is one; the directories that make the
+application write a file per frame are others
+(`pipeline.application.bbox-dir-path`,
+`pipeline.application.kitti-track-dir-path`,
+`pipeline.primary-gie.infer-raw-output-dir`), and the last of those took a
+measured case from 166 to 97 FPS. The suite's own launches set none of these
+four. A launch with stitching off is refused. AMD runs the same flag on its own
+CLI:
+the Program VA readers, the saved HIP stitcher and the MIGraphX detector on
+every panorama, with the detections discarded.
 
-The detector's inference file and engine are stated on every launch, so a
-detector or a prepared engine saved in the game cannot stand in for the case
-being measured. Each run prints one record of what it measured,
+Every detector launch states its inference file, and on NVIDIA its engine too,
+so a detector or a prepared engine saved in the game cannot stand in for the
+case being measured. AMD compiles the model the inference file names, and the
+baseline states no detector. Each detector run prints one record of what it
+measured,
 
 ```text
 HSTREAM_DETECTION_BENCHMARK backend=nvidia source=uri-playlists config=<file> precision=<p> tiled=<0|1> sink=fake engine=<path>
 ```
 
-and the runner fails the case when the file, the precision or the engine is not
-the one it asked for, or when TensorRT reports that it fell back from FP16. The
-AMD record ends `sink=discard model=<onnx>` instead, and its completion line
-counts the frames and detections.
+and the runner fails the case when the file or the precision is not the one it
+asked for, when an INT8 run loaded another engine than the prepared one, or when
+TensorRT reports that it fell back from FP16. For FP32, FP16 and BF16 the
+runtime resolves the engine's location itself, through the engine cache or the
+`{gpu}` placeholder, so the runner checks only that the engine's name carries
+the precision. The AMD record ends `sink=discard model=<onnx>` instead, and its
+completion line counts the frames and detections.
 `tiled` is the game's `pipeline.primary-gie.tiled-inference` choice, which the
 benchmark leaves alone.
 
@@ -86,33 +118,77 @@ benchmark never edits a game's saved detector.
 
 Preparation decodes and stitches the whole recording once per model, so it can
 take as long as playing the game through. It runs before the measurements, and
-the engine is kept for later runs on that GPU. `--no-prepare-int8` measures INT8
-only where an engine already exists, and `--int8-samples` sets the sample count
-of a new preparation (default: the baseline's
-`hstream_ui.int8_preparation.samples`). Recording preparation supports CUDA
-GPU 0 only.
+the engine is kept for later runs on that GPU. One that writes nothing for an
+hour (`--prepare-timeout`) is stopped, and INT8 fails for that model, as it
+does when the build cannot report its TensorRT version and GPU.
+`--no-prepare-int8` measures INT8 only where an engine already exists, and
+`--int8-samples` sets the sample count of a new preparation (default:
+`hstream_ui.int8_preparation.samples` in `configs/baseline.yaml`). Recording
+preparation supports CUDA GPU 0 only.
 
 AMD has no BF16 or INT8: MIGraphX compiles the detector as FP32 or FP16. Those
 cases are listed as not run on an AMD host, and the run succeeds.
 
 A case that fails, such as an engine TensorRT cannot build on this GPU, is
 recorded and not tried again; the other cases continue and the benchmark exits
-with status 1.
+with status 1. The failure gives the runtime's exit status, the signal behind it
+and the last line it wrote. An NVIDIA runtime that crashes or is killed cannot
+release its claim on the private copy of the game, so the runner drops that
+claim before the next run, which would otherwise be refused, and every run
+after it. The AMD benchmark takes no claim.
+
+Runs read the account's preferences and Defaults but never create them: a first
+run on an account would otherwise write `~/.hstream/hstream.yaml` and the suite
+would stop on a changed configuration.
 
 ## Reading the results
 
+The header and `REPORT.md` draw the GPU stages of the suite, each with what
+runs it on this backend:
+
+```text
+DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ [DETECT (TensorRT)] ━▶ discard · not run: TRACK, CROP, ENC
+```
+
+The detector is the stage under test, so it has a colour of its own and, on a
+plain line, brackets. The live panel draws the stages of the run in hand as
+boxes and adds the model and precision to the detector's. While the baseline
+runs, the panel keeps that box in place, dimmed and marked off. During an INT8
+preparation the drawing is the sampling pass, which has no detector. The
+Program stages a benchmark has no part in are listed as not run. A terminal
+with too few rows for the boxes gets the one line in the panel, where a stage
+that is off is named after the chain (`off: DETECT`), and a stream that cannot
+show the arrow gets `->`.
+
 On a terminal, Rich draws a live panel: suite progress, the current model and
-precision, engine building, warmup and measuring status, live FPS and GPU
-meters, and a row per case with its last FPS and GPU utilization. During an
+precision, engine building, warmup and measuring status, a bar for the run's
+minute, live FPS and GPU meters, and a row per case with its last FPS and GPU
+utilization. During an
 INT8 preparation it shows the stage, the samples taken and how far through the
-recording the pass is. Redirected output, `NO_COLOR` and `TERM=dumb` get plain
-progress lines with no escape sequences, one statement per line; a preparation
-logs each stage and every eighth of its samples.
+recording the pass is. Redirected output, `NO_COLOR`, `TERM=dumb` and a
+terminal Rich cannot redraw (`TERM=unknown`) get plain progress lines with no
+escape sequences, one statement per line; a preparation logs each stage and
+every eighth of its samples. A character the terminal's encoding lacks is
+written as `?`.
+
+SIGINT, SIGTERM and SIGHUP stop the active run or preparation, write the
+reports with the suite marked failed, and exit with 128 plus the signal number.
+The suite's controlling terminal closing ends it the same way, as a hangup: a
+draw of the suite's console that fails while the signal is pending is that
+signal. A line another console writes is not handled so. The announcement of
+the build is the stitching benchmark's, and a terminal lost in the instant
+between the suite taking over its signals and that line ends the suite on the
+failed write, with status 1. A terminal that is only its output, such as a
+pseudo-terminal a wrapper holds, sends no signal when it goes away: the next
+write to it fails, and the suite stops with status 1 and that error. A hangup
+the caller already ignores, as under `nohup`, does not stop the suite; if its
+output is still the terminal that closed, the failed write then does, with
+status 1.
 
 The final tables give mean FPS per model and precision with the change against
 FP32, the mean GPU utilization while measuring, and bottleneck evidence.
 
-A detector case can only be as fast as the stitching baseline. On a fast GPU
+A detector case can only be as fast as the no-detector baseline. On a fast GPU
 with large sources every case may sit at that baseline, because decode and
 stitching limit the pipeline: the frame rate then says nothing about how much
 faster the detector could run. GPU utilization and power are what separate such
