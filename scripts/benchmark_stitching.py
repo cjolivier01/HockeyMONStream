@@ -764,7 +764,7 @@ def steady_samples(samples, warmup, finish=None):
     after the warmup. The stamps are the runner's, so the comparison allows
     STAMP_SLACK_SECONDS. With `finish`, the end of a run the runner ended
     (`run_end`), samples stamped later are left out. A run that ends by itself
-    cuts its last sample short, and that one is left out instead.
+    can cut its last sample short, and that one is left out instead.
     """
     first = next((i for i, r in enumerate(samples) if first_frame(r)), None)
     if first is None:
@@ -780,7 +780,8 @@ def steady_samples(samples, warmup, finish=None):
 
 def measured_rates(steady, columns, interval, backend="nvidia"):
     if len(steady) < 3:
-        raise ValueError("Fewer than three steady FPS samples; use more --seconds or a longer recording")
+        raise ValueError("Fewer than three steady FPS samples; use more --seconds, a smaller --perf-interval "
+                         "or a longer recording")
     if any(len(r["fps"]) != columns for r in steady):
         raise ValueError(f"Expected {columns} FPS columns")
     if any(not math.isfinite(v) or v <= 0 for r in steady for v in r["fps"]):

@@ -51,6 +51,9 @@ pipeline:
   dewarper0: {enable: 1}
   tiled-display: {enable: true}
   some-later-stage: {enable: 1}
+  resource-monitor: {enable: 1}
+  label: a scalar, not a section
+  notes: [not, a, section]
   sink0: {enable: 0, type: 3, sync: 1, sink-id: 4}
   sink1: {enable: 1, type: 2}
   sink2: {enable: 1, type: 3}
@@ -82,9 +85,15 @@ pipeline:
           pipeline["some-later-stage"]["enable"].as<int>() == 0,
       "a stage the stitching-only list does not name stays out of the measured graph too");
   ok &= expect(
+      pipeline["resource-monitor"]["enable"].as<int>() == 0,
+      "only a name that begins with `source` is a camera source");
+  ok &= expect(
       !pipeline["streammux"]["enable"] && !pipeline["tests"]["enable"] &&
           pipeline["streammux"]["batch-size"].as<int>() == 2,
       "a section with no switch of its own is left as it is");
+  ok &= expect(
+      pipeline["label"].as<std::string>() == "a scalar, not a section" && pipeline["notes"].size() == 3,
+      "an entry that is not a section is left as it is");
   // The policy is applied again after configuration completes; it must hold.
   configure_detection_benchmark_pipeline(pipeline);
   ok &= expect(enabled_sections(pipeline).size() == 5, "applying the benchmark graph twice must not change it");

@@ -3,6 +3,7 @@ import json
 import io
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import struct
@@ -276,8 +277,11 @@ Missing plugins
                 console.sample([60], '**PERF: 60.00 (60.00)', 10)
                 console.tick(force=True)
                 # Half a minute after the first frame the warmup is over and the bar is half full.
-                console.first_frame_at -= 30
                 console.sample([61], '**PERF: 61.00 (60.00)', 40)
+                console.first_frame_at = time.monotonic() - 30
+                console.tick(force=True)
+                # Past its length, while the runtime finishes, the bar stays full.
+                console.first_frame_at -= 60
                 console.tick(force=True)
                 console.finish({'case': 'alpha-minimize-off', 'mode': 'alpha', 'minimize_blend': False,
                                 'repetition': 1, 'wall_seconds': 40, 'fps': 60.5, 'valid': True})
@@ -287,9 +291,10 @@ Missing plugins
                 raise ValueError('fixture failure')
         text = stream.getvalue()
         for label in ('Run', 'starting', 'Warmup · 15s left', '0/60 s', 'Measuring steady throughput', '30/60 s',
-                      '60.50', 'failed', '1/14',
+                      '60/60 s', '60.50', 'failed', '1/14',
                       '2 repetitions · each run 60 s from its first frame, the first quarter (15 s) warmup'):
             self.assertIn(label, text)
+        self.assertNotIn('90/60 s', text)
         # The panel draws the stages each run uses: the stitcher is the one under test.
         for label in ('DEC ×2', 'NVDEC', 'CUDA · Alpha · minimize off', 'CUDA · Alpha · minimize on', 'discard',
                       'not run: DETECT, TRACK, CROP, ENC'):
@@ -317,8 +322,10 @@ Missing plugins
             self.assertRegex(tall[2], r'│ DEC ×2 │ ━▶ │ STITCH │ ━▶ discard')
             self.assertRegex(tall[3], r'│ NVDEC  │    │  off   │')
             # The boxes need a row to spare under the panel. Without it the pipeline is one line.
+            # The drawing is the panel's first six rows; a row below them shows a clock.
             console.console.height = len(tall) + 1
-            self.assertEqual(rows(console), tall)
+            spare = rows(console)
+            self.assertEqual((len(spare), spare[:6]), (len(tall), tall[:6]))
             console.console.height = len(tall)
             short = rows(console)
             self.assertEqual(len(short), len(tall) - 4)
@@ -327,6 +334,79 @@ Missing plugins
             console.console.height = 40
             console.case(bench.Case('alpha', True), 1, 1)
             self.assertIn('CUDA · Alpha · minimize on', '\n'.join(rows(console)))
+
+    @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': '100', 'LINES': '40'}, clear=True)
+    def test_panel_boxes_need_the_width_inside_the_border_and_the_streams_own_arrows(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        class Latin(Terminal):
+            encoding = 'latin-1'
+
+        def drawn(console, width):
+            console.console.width = width
+            recorder = bench.RichConsole(width=width, record=True, file=io.StringIO(), color_system=None)
+            recorder.print(console.render())
+            return recorder.export_text()
+
+        args = SimpleNamespace(game_id='example', repetitions=1, seconds=60, warmup=15)
+        console = bench.Console(Terminal())
+        with console.watch(args):
+            console.case(bench.Case('alpha', True), 1, 1)
+            # The boxes of this run are 55 columns wide with their sink, and the panel's border
+            # and padding take four more. One column short of that the pipeline is one line.
+            fits = drawn(console, 59)
+            self.assertIn('┃ CUDA · Alpha · minimize on ┃', fits)
+            self.assertEqual(max(len(row) for row in fits.splitlines()), 59)
+            narrow = drawn(console, 58)
+            self.assertNotIn('┃', narrow)
+            self.assertIn('DEC ×2 (NVDEC) ━▶ [STITCH (CUDA · Alpha', narrow)
+        # A stream that cannot show the arrow gets ASCII ones in both forms. Its boxes are two
+        # columns narrower, a comma for each middle dot with its spaces, and fit two columns sooner.
+        console = bench.Console(Latin())
+        with console.watch(args):
+            console.case(bench.Case('alpha', True), 1, 1)
+            boxes = drawn(console, 57)
+            self.assertIn('┃ CUDA, Alpha, minimize on ┃', boxes)
+            self.assertRegex(boxes, r'DEC x2 . -> . +STITCH +. -> discard')
+            self.assertEqual(max(len(row) for row in boxes.splitlines()), 57)
+            line = drawn(console, 56)
+            self.assertNotIn('┃', line)
+            self.assertIn('DEC x2 (NVDEC) -> [STITCH (CUDA, Alpha', line)
+            # And where the terminal is too short for the boxes, however wide it is.
+            console.console.height = len(drawn(console, 100).splitlines())
+            short = drawn(console, 100)
+            self.assertNotIn('┃', short)
+            self.assertIn('DEC x2 (NVDEC) -> [STITCH (CUDA, Alpha, minimize on)] -> discard', short)
+            for text in (boxes, line, short):
+                self.assertNotIn('━▶', text)
+                self.assertNotIn('×', text)
+
+    def test_amd_suites_draw_amd_stages(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        stream = Terminal()
+        with mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': '100', 'LINES': '40'}, clear=True):
+            console = bench.Console(stream)
+            with console.watch(SimpleNamespace(game_id='example', repetitions=1, seconds=60, warmup=15,
+                                               gpu_type='amd')):
+                console.case(bench.Case('alpha'), 1, 1)
+        text = re.sub(r'\033\[[0-9;?]*[A-Za-z]', '', stream.getvalue())
+        # The header names what runs each stage on this backend, and so does the panel.
+        self.assertIn('Pipeline: DEC ×2 (VA-API) ━▶ [STITCH (HIP)] ━▶ discard · not run: DETECT, TRACK, CROP, ENC', text)
+        for label in ('VA-API', 'HIP · Alpha · minimize off'):
+            self.assertIn(label, text.partition('Pipeline: ')[2].partition('\n')[2])
+        self.assertNotIn('NVDEC', text)
+        with tempfile.TemporaryDirectory() as directory:
+            args = SimpleNamespace(game_id='example', output=Path(directory), seconds=60, warmup=15)
+            bench.write_report(args, [], {'gpu_type': 'amd', 'source_formats': []})
+            report = (Path(directory) / 'REPORT.md').read_text()
+        self.assertIn('Pipeline: `DEC ×2 (VA-API) ━▶ [STITCH (HIP)] ━▶ discard · not run: DETECT, TRACK, CROP, ENC`',
+                      report)
+        self.assertNotIn('NVDEC', report)
 
     def test_a_stream_without_the_arrow_gets_an_ascii_pipeline(self):
         raw = io.BytesIO()
@@ -652,9 +732,9 @@ Missing plugins
             args.seconds, args.warmup = 0.5, 0
             self.assertEqual(bench.FINISH_SECONDS, 30)
             with mock.patch.object(bench.shutil, 'which', return_value=None), \
-                 mock.patch.object(bench, 'FINISH_SECONDS', 0.5), \
+                 mock.patch.object(bench, 'FINISH_SECONDS', 3), \
                  mock.patch.object(bench, 'stop_group', wraps=bench.stop_group) as stop:
-                with self.assertRaisesRegex(ValueError, 'did not finish within 0.5 seconds of being asked to'):
+                with self.assertRaisesRegex(ValueError, 'did not finish within 3 seconds of being asked to'):
                     bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
             # It has had its time: it is killed without a second wait.
             self.assertEqual(stop.call_args.args[1:], (0,))
@@ -662,7 +742,10 @@ Missing plugins
                 os.kill(int((root / 'fixture.pid').read_text()), 0)
             result = json.loads((root / 'alpha-minimize-off-r1/result.json').read_text())
             self.assertFalse(result['valid'])
-            self.assertLess(result['wall_seconds'], 20)
+            # The bound counts from the request, and the run is over when it has passed: neither a
+            # second wait of the same length nor a bound counted twice fits under one and a half.
+            after = result['wall_seconds'] - result['finish_requested']
+            self.assertTrue(3 <= after < 4.5, after)
 
     def test_a_run_that_dies_releases_the_private_copy_and_says_why(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -769,7 +852,8 @@ Missing plugins
                           'ENC`',
                           'Each run lasts 2 wall seconds from its first FPS sample with frames, however much video '
                           'that is. Its first quarter (0 s) is warmup: a sample is counted when the interval it '
-                          'reports began after it.',
+                          'reports began after it. A recording that ends inside the run ends it early, and that '
+                          "run's last sample is left out. Case order reverses on alternate repetitions.",
                           'Source/decode baseline: **102.00 FPS per camera**'):
                 self.assertIn(label, report)
             self.assertEqual(json.loads((output / 'original-state-check.json').read_text()), {'unchanged': True})
@@ -806,7 +890,8 @@ Missing plugins
                 # The stand-in's recording ends at once, inside the warmup of a run this long.
                 error, text = self.run_suite(environment, argv + length, bench.WARMUP_FRACTION)
                 self.assertEqual(str(error),
-                                 'Fewer than three steady FPS samples; use more --seconds or a longer recording')
+                                 'Fewer than three steady FPS samples; use more --seconds, a smaller '
+                                 '--perf-interval or a longer recording')
                 settings = json.loads((root / 'output/metadata.json').read_text())['settings']
                 self.assertEqual((settings['seconds'], settings['warmup'], settings['repetitions'],
                                   settings['timeout']), (seconds, warmup, 3, 3600))
@@ -826,14 +911,18 @@ Missing plugins
     def test_timeout_retires_owned_process(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            claim = root / 'game/_hockeymon/game-operation.yaml'
+            # A runtime that still writes its claim on the game while it is being stopped.
             args = self.run_fixture(root, f'''
-                import os, time
+                import os, signal, sys, time
                 from pathlib import Path
+                def stopped(*_):
+                    Path({str(claim)!r}).write_text('kind: pipeline')
+                    sys.exit(1)
+                signal.signal(signal.SIGINT, stopped)
                 {self.PID}
                 time.sleep(60)
             ''', timeout=2)
-            # The stand-in has no handler: started with interrupts ignored, as a background job of
-            # a script is, it would sit out the whole wait of a stop.
             with mock.patch.object(bench.shutil, 'which', return_value=None), \
                  mock.patch.object(bench, 'FINISH_SECONDS', 1):
                 with self.assertRaisesRegex(ValueError, 'exceeded'):
@@ -843,6 +932,8 @@ Missing plugins
                 os.kill(pid, 0)
             result = json.loads((root / 'alpha-minimize-off-r1/result.json').read_text())
             self.assertFalse(result['valid'])
+            # The claim is dropped once the runtime has gone, so the one it wrote on its way out goes too.
+            self.assertFalse(claim.exists())
 
     def test_termination_and_hangup_retire_active_case(self):
         for number in (signal.SIGTERM, signal.SIGHUP):

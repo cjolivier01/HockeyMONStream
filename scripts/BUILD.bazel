@@ -244,6 +244,9 @@ py_test(
 py_test(
     name = "benchmark_stitching_test",
     size = "small",
+    # Stand-in runtimes on a real clock: under 20 s on an idle desktop, about a minute when
+    # the host is busy.
+    timeout = "moderate",
     srcs = ["benchmark_pipeline.py", "benchmark_stitching.py", "benchmark_stitching_test.py"],
     data = ["//:Makefile"],
     imports = ["."],
@@ -263,8 +266,8 @@ py_test(
 py_test(
     name = "benchmark_detection_test",
     size = "small",
-    # Whole suites against stand-in runtimes, a pseudo-terminal and real signals: 20 s on an
-    # idle desktop, several times that on a loaded Jetson.
+    # Whole suites against stand-in runtimes, pseudo-terminals and real signals: about 30 s on
+    # an idle desktop, several times that on a loaded Jetson.
     timeout = "moderate",
     srcs = [
         "benchmark_detection.py",

@@ -417,8 +417,8 @@ class DetectionBenchmarkTest(unittest.TestCase):
                 console.line("Trying to create engine from model files")  # After the first frame it is ignored.
                 self.assertEqual(console.phase, "Warmup · 15s left")
                 # Half a minute after the first frame the warmup is over and the bar is half full.
-                console.first_frame_at -= 30
                 console.sample([61], "**PERF: 61.00 (60.00)", 40)
+                console.first_frame_at = time.monotonic() - 30
                 console.tick(force=True)
                 console.finish({"case": "hockey-roles-fp32", "repetition": 1, "wall_seconds": 40, "fps": 60.5,
                                 "valid": True})
@@ -444,6 +444,20 @@ class DetectionBenchmarkTest(unittest.TestCase):
         # A failed case leaves the plan: one success, one failure, two cases untouched, one never planned.
         self.assertEqual(sum(row["planned"] for row in console.rows.values()), 2 + 1 + 2 * 2 + 0)
         self.assertIn("Completed 1/8 runs", text)
+
+    def test_a_failed_preparation_takes_int8_out_of_the_plan(self):
+        cases, _ = detection.plan(MODELS[:1], detection.PRECISIONS, "nvidia", Path("/nowhere"), 0)
+        stream = io.StringIO()
+        console, args = self.console(stream, cases)
+        with console.watch(args, cases):
+            planned = sum(row["planned"] for row in console.rows.values())
+            console.prepare(MODELS[0], "sampling stitched frames across the recording")
+            console.prepared(MODELS[0], error="no frames could be sampled")
+            row = console.rows["hockey-roles-int8"]
+            # The case is shown as failed, and its runs are no longer among the ones to come.
+            self.assertEqual((row["status"], row["planned"]), ("failed", 0))
+            self.assertEqual(sum(row["planned"] for row in console.rows.values()), planned - args.repetitions)
+        self.assertIn("✗ INT8 · hockey-roles: no frames could be sampled", stream.getvalue())
 
     def test_redirected_output_is_plain_progress_lines(self):
         cases = [detection.Case()] + [detection.Case(MODELS[0], precision) for precision in detection.PRECISIONS]
@@ -619,7 +633,10 @@ class DetectionBenchmarkTest(unittest.TestCase):
                           "TRACK, CROP, ENC`. [stage] is the one being measured; a baseline runs without it.",
                           "Each run lasts 2 wall seconds from its first FPS sample with frames, however much video "
                           "that is. Its first quarter (0 s) is warmup: a sample is counted when the interval it "
-                          "reports began after it."):
+                          "reports began after it. A recording that ends inside the run ends it early, and that "
+                          "run's last sample is left out. Engine or model compilation happens before the first frame",
+                          "Every case decodes both cameras and stitches them, because the detector runs on the "
+                          "stitched panorama. The baseline is that same graph without the detector"):
                 self.assertIn(label, report)
             self.assertEqual(json.loads((output / "original-state-check.json").read_text()), {"unchanged": True})
             self.assertTrue((output / "games/game/left.mp4").is_symlink())
@@ -641,6 +658,10 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertIn("Completed 6/6 runs", text)
             report = (root / "output/REPORT.md").read_text()
             self.assertIn("MIGraphX compiles FP32 or FP16 only", report)
+            # The drawing names what runs each stage on this backend, in the header and in the report.
+            drawing = "DEC ×2 (VA-API) ━▶ STITCH (HIP) ━▶ [DETECT (MIGraphX)] ━▶ discard · not run: TRACK, CROP, ENC"
+            self.assertIn(f"Pipeline: {drawing}\n", text)
+            self.assertIn(f"Pipeline: `{drawing}`.", report)
             self.assertIn("- Not run: distilled-hockey-roles-s · BF16: AMD detection runs through MIGraphX", report)
             metadata = json.loads((root / "output/metadata.json").read_text())
             self.assertEqual(sorted(metadata["unavailable"]),
@@ -791,7 +812,8 @@ class DetectionBenchmarkTest(unittest.TestCase):
                 self.assertEqual((settings["seconds"], settings["warmup"], settings["repetitions"],
                                   settings["timeout"], settings["prepare_timeout"]), (seconds, warmup, 3, 3600, 3600))
                 self.assertEqual(metadata["failed"]["baseline"],
-                                 "Fewer than three steady FPS samples; use more --seconds or a longer recording")
+                                 "Fewer than three steady FPS samples; use more --seconds, a smaller "
+                                 "--perf-interval or a longer recording")
                 self.assertIn(f"3 repetitions · each run {seconds:g} s from its first frame, the first quarter "
                               f"({warmup:g} s) warmup", text)
         # The warmup is not an option of its own: it follows the length.
@@ -901,8 +923,9 @@ class DetectionBenchmarkTest(unittest.TestCase):
                         parent.kill()
                         parent.wait()
 
-    def test_a_terminal_that_goes_away_exits_as_a_hangup(self):
-        # The pseudo-terminal becomes the command's controlling terminal, as a shell's is.
+    def lose_terminal(self, term, measuring, controlling=True):
+        """Run a suite on a pseudo-terminal, close it during a measured run, and return (status, metadata)."""
+        # With `controlling`, the pseudo-terminal becomes the command's controlling terminal, as a shell's is.
         session = ("import fcntl, os, sys, termios\nos.setsid()\nfcntl.ioctl(1, termios.TIOCSCTTY, 0)\n"
                    "os.execv(sys.argv[1], sys.argv[1:])")
         with tempfile.TemporaryDirectory() as directory:
@@ -910,30 +933,33 @@ class DetectionBenchmarkTest(unittest.TestCase):
             environment, argv = self.fixture(root)
             for tool in (root / "build/run.sh", root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli"):
                 tool.write_text(SLEEPER)
-            environment.update(FIXTURE_PID=str(root / "fixture.pid"), TERM="xterm", COLUMNS="120", LINES="40")
+            environment.update(FIXTURE_PID=str(root / "fixture.pid"), TERM=term, COLUMNS="120", LINES="40")
             driver = root / "driver.py"
             driver.write_text(DRIVER.format(scripts=str(Path(detection.__file__).parent),
                                             argv=argv + ["--precisions=fp32"]))
+            command = [sys.executable, str(driver)]
+            if controlling:
+                command = [sys.executable, "-c", session] + command
             master, slave = pty.openpty()
-            process = subprocess.Popen([sys.executable, "-c", session, sys.executable, str(driver)], env=environment,
-                                       stdin=subprocess.DEVNULL, stdout=slave, stderr=slave)
+            # Without `controlling` the command is a session with no controlling terminal at all.
+            process = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave,
+                                       start_new_session=not controlling)
             os.close(slave)
             try:
                 shown = b""
                 deadline = time.monotonic() + 30
-                while time.monotonic() < deadline and not ((root / "fixture.pid").exists() and b"running" in shown):
+                while time.monotonic() < deadline and not ((root / "fixture.pid").exists() and measuring in shown):
                     if select.select([master], [], [], 0.1)[0]:
                         shown += os.read(master, 65536)
-                self.assertIn(b"running", shown)  # The live panel is up and a run is being measured.
+                self.assertIn(measuring, shown)  # A run is being measured.
                 child = int((root / "fixture.pid").read_text())
                 began = time.monotonic()
-                os.close(master)  # Nobody holds the terminal any more: the kernel hangs the session up.
+                os.close(master)  # Nobody holds the terminal any more.
                 master = None
-                self.assertEqual(process.wait(timeout=30), 128 + signal.SIGHUP)
+                status = process.wait(timeout=30)
                 self.assertLess(time.monotonic() - began, 15)
                 self.assertTrue(gone(child))
-                metadata = json.loads((root / "output/metadata.json").read_text())
-                self.assertEqual((metadata["status"], metadata["error"]), ("failed", "Benchmark cancelled by SIGHUP"))
+                return status, json.loads((root / "output/metadata.json").read_text())
             finally:
                 if master is not None:
                     os.close(master)
@@ -941,38 +967,97 @@ class DetectionBenchmarkTest(unittest.TestCase):
                     process.kill()
                     process.wait()
 
+    def test_a_terminal_that_goes_away_exits_as_a_hangup(self):
+        # With the live panel, and with the plain lines of a terminal that cannot be redrawn.
+        for term, measuring in (("xterm", b"running"), ("dumb", b"Measuring No detector")):
+            with self.subTest(term=term):
+                status, metadata = self.lose_terminal(term, measuring)
+                # The kernel hangs the session up, and the hangup is the whole outcome: the draw that
+                # found the terminal gone does not record the interrupted case as failed.
+                self.assertEqual(status, 128 + signal.SIGHUP)
+                self.assertEqual((metadata["status"], metadata["error"], metadata["failed"]),
+                                 ("failed", "Benchmark cancelled by SIGHUP", {}))
+
+    def test_a_terminal_that_is_only_the_output_ends_the_suite_on_its_failed_write(self):
+        # No signal comes with the loss of a terminal that is not the controlling one.
+        status, metadata = self.lose_terminal("xterm", b"running", controlling=False)
+        self.assertEqual(status, 1)
+        self.assertEqual((metadata["status"], metadata["error"]), ("failed", "[Errno 5] Input/output error"))
+
     def test_a_lost_terminal_leaves_the_signal_as_the_outcome(self):
-        class Hangup(Terminal):
+        class Lost(Terminal):
+            """A terminal that goes away, and hangs the suite up, at the first write that holds `mark`."""
+            mark = None
+
             def write(self, text):
-                # The terminal is lost in the same instant the hangup arrives.
-                if bench.CANCEL_SIGNAL is not None:
+                if self.mark is not None and self.mark in text:
+                    bench.CANCEL_SIGNAL = signal.SIGHUP
                     raise OSError(errno.EIO, "terminal closed")
                 return super().write(text)
 
+        def raised(draw):
+            """What a draw raises: the hangup, or the write error that stood in for it."""
+            try:
+                draw()
+            except (OSError, bench.Cancelled) as error:
+                return type(error), getattr(error, "number", None)
+            finally:
+                bench.CANCEL_SIGNAL = None
+
+        def lost(mark=None):
+            stream = Lost()
+            stream.mark = mark
+            console, args = self.console(stream, cases)
+            return stream, console, args
+
+        hangup = (bench.Cancelled, signal.SIGHUP)
         cases, _ = detection.plan(MODELS[:1], ("fp32",), "nvidia", Path("/nowhere"), 0)
-        console, args = self.console(Hangup(), cases)
+        summary = {"baseline": {"fps": 100, "hardware": {}},
+                   "hockey-roles-fp32": {"fps": 40, "bottleneck": "GPU limited", "hardware": {}}}
         try:
-            with self.assertRaises(bench.Cancelled) as raised:
+            # A line of the log.
+            stream, console, args = lost("a line of its own")
+            self.assertEqual(raised(lambda: console.write("a line of its own")), hangup)
+
+            # The header's pipeline, which is drawn apart from the lines around it.
+            stream, console, args = lost("Pipeline: ")
+
+            def header():
+                with console.watch(args, cases):
+                    self.fail("the header was drawn on a terminal that had gone")
+            self.assertEqual(raised(header), hangup)
+            self.assertNotIn("Pipeline", stream.getvalue())
+
+            # The live panel.
+            stream, console, args = lost()
+            seen = []
+            with console.watch(args, cases):
+                console.case(cases[0], 1, 2)
+                stream.mark = "Ctrl+C stops the active run"
+                seen.append(raised(lambda: console.tick(force=True)))
+                stream.mark = None
+            self.assertEqual(seen, [hangup])
+
+            # The panel is taken down on the way out of the suite.
+            stream, console, args = lost()
+
+            def leave():
                 with console.watch(args, cases):
                     console.case(cases[0], 1, 2)
-                    bench.CANCEL_SIGNAL = signal.SIGHUP
-                    # Every draw now fails; none of them may stand in for the cancellation.
-                    with self.assertRaises(bench.Cancelled):
-                        console.finish({"case": "baseline", "repetition": 1, "wall_seconds": 1, "valid": False,
-                                        "error": "Benchmark cancelled by SIGHUP"})
-                    bench.check_cancelled()
-            self.assertEqual(raised.exception.number, signal.SIGHUP)
+                    stream.mark = ""  # From here on, whatever is written.
+            self.assertEqual(raised(leave), hangup)
             self.assertIsNone(console.live)
-            # The tables after the last run are drawn the same way.
-            summary = {"baseline": {"fps": 100, "hardware": {}},
-                       "hockey-roles-fp32": {"fps": 40, "bottleneck": "GPU limited", "hardware": {}}}
-            with self.assertRaises(bench.Cancelled):
-                console.summary(summary, Path("/tmp/report.md"), args)
+
+            # The tables after the last run: the results and the evidence.
+            for mark in ("Detection results", "Bottleneck evidence"):
+                stream, console, args = lost(mark)
+                self.assertEqual(raised(lambda: console.summary(summary, Path("/tmp/report.md"), args)), hangup, mark)
+                self.assertNotIn("Report:", stream.getvalue())
+
             # Without a signal, a terminal that fails is an error of its own.
-            bench.CANCEL_SIGNAL = None
+            stream, console, args = lost()
             with mock.patch.object(console.console, "print", side_effect=OSError(errno.EIO, "terminal closed")):
-                with self.assertRaises(OSError):
-                    console.write("a line")
+                self.assertEqual(raised(lambda: console.write("a line")), (OSError, None))
         finally:
             bench.CANCEL_SIGNAL = None
 
@@ -1025,8 +1110,10 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertRegex(tall[3], r"│ NVDEC  │    │  CUDA  │    │  off   │")
             self.assertTrue([row for row in tall if "No detector (baseline)" in row and "running" in row], tall)
             # The boxes need a row to spare under the panel. Without it the pipeline is one line.
+            # The drawing is the panel's first six rows; a row below them shows a clock.
             console.console.height = len(tall) + 1
-            self.assertEqual(rows(console), tall)
+            spare = rows(console)
+            self.assertEqual((len(spare), spare[:6]), (len(tall), tall[:6]))
             console.console.height = len(tall)
             short = rows(console)
             self.assertEqual(len(short), len(tall) - 4)
