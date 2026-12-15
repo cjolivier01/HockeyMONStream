@@ -116,6 +116,12 @@ class HuginProject {
     std::string calibration_frame_diagnostics;
     std::string manual_control_point_fingerprint;
     MappingBackend mapping_backend{MappingBackend::kNona};
+    // Required: callers set this from the resolved stitching.canvas_renderer.
+    // Left engaged with the reference renderer so a forgotten assignment runs
+    // nona and enblend, which the timing records show, rather than an
+    // indeterminate one; it is not the shipped default, which lives in
+    // configs/baseline.yaml.
+    CanvasRenderer canvas_renderer{CanvasRenderer::kHugin};
     bool run_autooptimizer{true};
     std::optional<StitchProjection> projection;
     std::vector<double> projection_parameters;
@@ -192,6 +198,9 @@ class HuginProject {
     StitchProjection projection{StitchProjection::kGeneralPanini};
     std::vector<double> projection_parameters;
     StitchProjectionFraming projection_framing;
+    // Required, as Options::canvas_renderer is: the renderer of the edited view.
+    // It is today's setting, not the one the source generation was made with.
+    CanvasRenderer canvas_renderer{CanvasRenderer::kHugin};
     std::optional<size_t> max_canvas_dimension;
     std::optional<size_t> max_output_width;
     Options::ProgressCallback progress;
@@ -344,10 +353,10 @@ class HuginProject {
   // compared anything. Configure and Reframe refuse such a value of any of
   // the three, and an unknown HM_STITCH_ARTIFACT_FORMAT, where they begin:
   // before anything is solved and before the operator's dialogs, for every
-  // NONA solve and reframe of a process whose renderer is the in-process one.
-  // An Auto Crop solve is refused too, although nona and enblend render it. A
-  // process started with HM_STITCH_RENDERER=hugin and a solve with an OpenCV
-  // mapping backend never read the four.
+  // NONA solve and reframe whose renderer is the in-process one. An Auto Crop
+  // solve is refused too, although nona and enblend render it. A solve or a
+  // reframe whose renderer is nona and enblend, and a solve with an OpenCV
+  // mapping backend, never read the four.
   static absl::StatusOr<bool> DiagnosticSwitch(const char* name, bool unset);
 
   // Asks Configure and Reframe, called on this thread while the object lives,

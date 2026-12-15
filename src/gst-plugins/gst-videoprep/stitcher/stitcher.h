@@ -297,6 +297,9 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   // once the stitcher exists.
   hm::stitching::BlendMode blend_mode_{hm::stitching::BlendMode::kLaplacian};
   float blend_feather_fraction_{hm::pano::BlendSettings::kDefaultFeatherFraction};
+  // The application's resolved stitching.canvas_renderer for what this element calibrates or
+  // reframes. Unset, the game's own configuration and then the baseline decide.
+  std::optional<hm::stitching::CanvasRenderer> canvas_renderer_;
   std::atomic<float> shadow_lift_percent_{0.0f};
   std::atomic_bool lift_shadow_black_point_{false};
   std::atomic<float> exposure_{0.0f};

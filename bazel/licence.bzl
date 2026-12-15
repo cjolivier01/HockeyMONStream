@@ -37,6 +37,7 @@ TAGGED_ALLOWED = {
     "configs/ds_hockey_app_config.yaml": [
         "//src/apps/hstream-cli:hstream-cli",
         "//src/apps/hstream-job:hstream-job",
+        "//src/apps/hstream-ui:canvas_renderer_control_test",
         "//src/apps/hstream-ui:defaults_preset_test",
         "//src/apps/hstream-ui:hstream_ui_test",
         "//src/apps/hstream-ui:player_analytics_window_test",

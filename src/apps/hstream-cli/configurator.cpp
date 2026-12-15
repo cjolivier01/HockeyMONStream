@@ -5708,6 +5708,47 @@ absl::Status Configurator::map_common_config_keys() {
         return absl::InvalidArgumentError("stitching.dtype must be float32 or float16");
     }
 
+    // Who renders a calibration's maps, seam and panorama. It applies to the next render and is
+    // part of no claim, so nothing is persisted or invalidated here: the stitcher hands the
+    // resolved value to the solve or the reframe it runs.
+    std::optional<YAML::Node> canvas_renderer;
+    HM_ASSIGN_OR_RETURN(
+        canvas_renderer,
+        canonical_source(
+            "stitching.canvas_renderer", "pipeline.hmstitcher.canvas-renderer", stitcher["canvas-renderer"], true));
+    // A native value that outranks the canonical one is checked as well: either names a renderer.
+    // One that names none is reported under the key that holds it, as the output width's is: the
+    // canonical key can hold a renderer while the stitcher's own does not.
+    const bool native_canvas_renderer = !canvas_renderer.has_value();
+    const YAML::Node selected_canvas_renderer =
+        native_canvas_renderer ? YAML::Node(stitcher["canvas-renderer"]) : *canvas_renderer;
+    const std::string canvas_renderer_rule =
+        std::string(native_canvas_renderer ? "pipeline.hmstitcher.canvas-renderer" : "stitching.canvas_renderer") +
+        " must be \"native\" or \"hugin\"";
+    if (!selected_canvas_renderer.IsScalar())
+      return absl::InvalidArgumentError(canvas_renderer_rule);
+    const std::string selected_canvas_renderer_text = selected_canvas_renderer.as<std::string>();
+    const absl::StatusOr<hm::stitching::CanvasRenderer> parsed_canvas_renderer =
+        hm::stitching::ParseCanvasRenderer(selected_canvas_renderer_text);
+    if (!parsed_canvas_renderer.ok())
+      return absl::InvalidArgumentError(canvas_renderer_rule + ", not \"" + selected_canvas_renderer_text + "\"");
+    stitcher["canvas-renderer"] = hm::stitching::CanvasRendererName(*parsed_canvas_renderer);
+    // Those two keys are the setting's only spellings. The bin builder serializes private
+    // properties after the resolved value and the parser reads either top-level spelling into one
+    // field, so another spelling left here would outrank every layer, a CLI override and the
+    // desktop's choice included. It is dropped, and said.
+    const auto drop_canvas_renderer_spelling = [](YAML::Node owner, const char* key, const char* path) {
+      if (!owner.IsMap() || !owner[key].IsDefined())
+        return;
+      std::cerr << "Warning: ignoring " << path << "; stitching.canvas_renderer chooses the renderer\n";
+      owner.remove(key);
+    };
+    drop_canvas_renderer_spelling(stitcher, "canvas_renderer", "pipeline.hmstitcher.canvas_renderer");
+    drop_canvas_renderer_spelling(
+        stitcher["private-properties"], "canvas-renderer", "pipeline.hmstitcher.private-properties.canvas-renderer");
+    drop_canvas_renderer_spelling(
+        stitcher["private-properties"], "canvas_renderer", "pipeline.hmstitcher.private-properties.canvas_renderer");
+
     // Resolve each spelling in its explicit layer before validating the winner. Private
     // properties are serialized last by the bin builder, so leaving a losing alias there
     // would bypass both CLI precedence and validation.

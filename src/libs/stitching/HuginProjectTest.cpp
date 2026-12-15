@@ -840,12 +840,12 @@ bool test_native_renderer(
           "LC_ALL=C awk -v camera=\"$3\" '{ printf \"%.6f %.6f\\n\", $1 - 5 - 30 * camera, 0.9 * $2 + 1 }'\n") &&
           write_tool(forbidden, "touch '" + forbidden_ran.string() + "'\nexit 1\n"),
       "native renderer tool fixtures must be created");
-  ::unsetenv("HM_STITCH_RENDERER");
   ::setenv("HM_PANO_TRAFO", pano_trafo.c_str(), 1);
   ::setenv("HM_NONA", forbidden.c_str(), 1);
   ::setenv("HM_ENBLEND", forbidden.c_str(), 1);
   HuginProject::Options options;
   options.mapping_backend = hm::stitching::MappingBackend::kNona;
+  options.canvas_renderer = hm::stitching::CanvasRenderer::kNative;
   options.run_autooptimizer = true;
   // Configure as the stitcher calls it: asking for the images of the render it publishes.
   const auto configure_asking = [&](const fs::path& target, const HuginProject::Options& how) {
@@ -1287,7 +1287,9 @@ bool test_native_renderer(
     const auto nona_before = count(nona_invocations), enblend_before = count(enblend_invocations);
     const fs::path fallback_game = root / ("native-fallback-game-" + std::to_string(fallback++));
     fs::create_directories(fallback_game);
-    const auto declined = configure_asking(fallback_game, hugin_options);
+    HuginProject::Options native_options = hugin_options;
+    native_options.canvas_renderer = hm::stitching::CanvasRenderer::kNative;
+    const auto declined = configure_asking(fallback_game, native_options);
     ::unsetenv("OMP_WAIT_POLICY");
     if (!declined.ok())
       std::cerr << declined << '\n';
@@ -1420,31 +1422,40 @@ bool test_native_renderer(
         "Auto Crop must render with one nona process, without asking the native renderer");
   }
 
-  ::setenv("HM_STITCH_RENDERER", "enblend", 1);
-  const fs::path invalid_game = root / "native-invalid-renderer-game";
-  fs::create_directories(invalid_game);
-  const auto invalid = HuginProject::Configure(invalid_game, left, right, matches, hugin_options);
-  ok &= expect(
-      absl::IsInvalidArgument(invalid) && invalid.message().find("HM_STITCH_RENDERER") != std::string_view::npos &&
-          !fs::exists(saved_state(invalid_game) / "mapping_0000.tif"),
-      "an unknown renderer must fail instead of choosing one");
-  ::setenv("HM_STITCH_RENDERER", "hugin", 1);
+  // With nona and enblend chosen the native renderer is not asked at all, whatever it would have
+  // made of the project: the same pano_trafo that would mark its run stays unrun.
+  {
+    const auto nona_before = count(nona_invocations), enblend_before = count(enblend_invocations);
+    HuginProject::Options chosen = hugin_options;
+    chosen.canvas_renderer = hm::stitching::CanvasRenderer::kHugin;
+    absl::Status status;
+    const std::string log = configure_logged(root / "native-hugin-chosen-game", chosen, &status);
+    if (!status.ok())
+      std::cerr << status << '\n';
+    ok &= expect(
+        status.ok() && !fs::exists(marked) && count(nona_invocations) == nona_before + 2 &&
+            count(enblend_invocations) == enblend_before + 1 && log.find("Native stitch render") == std::string::npos &&
+            fs::exists(saved_state(root / "native-hugin-chosen-game") / "panorama.tif"),
+        "choosing nona and enblend must render with them without asking the native renderer");
+  }
   ::unsetenv("HM_PANO_TRAFO");
-  // A process whose renderer is nona and enblend never reads the in-process render's switches:
+  // A solve whose renderer is nona and enblend never reads the in-process render's switches:
   // values that render refuses stop nothing here.
   {
     for (const auto& [name, value] : kUnknownRenderSwitches)
       ::setenv(name, value, 1);
     const fs::path hugin_game = root / "hugin-renderer-unread-switches-game";
     fs::create_directories(hugin_game);
-    const auto published = HuginProject::Configure(hugin_game, left, right, matches, hugin_options);
+    HuginProject::Options chosen = hugin_options;
+    chosen.canvas_renderer = hm::stitching::CanvasRenderer::kHugin;
+    const auto published = HuginProject::Configure(hugin_game, left, right, matches, chosen);
     for (const auto& [name, value] : kUnknownRenderSwitches)
       ::unsetenv(name);
     if (!published.ok())
       std::cerr << published << '\n';
     ok &= expect(
         published.ok() && fs::exists(saved_state(hugin_game) / "mapping_0000.tif"),
-        "a process that renders with nona and enblend must not read the native render's switches");
+        "a solve that renders with nona and enblend must not read the native render's switches");
   }
   return ok;
 }
@@ -1768,7 +1779,7 @@ bool test_reframe_publication(const std::filesystem::path& root) {
   ok &= expect(
       absl::IsCancelled(HuginProject::Reframe(game, cancelled_review)) && review_order == 2 && unchanged(),
       "Cancelling crop after edited leveling must preserve promoted maps, config and retained review");
-  // This process renders with nona and enblend, so a reframe never reads the native render's
+  // This request's renderer is nona and enblend, so the reframe never reads the native render's
   // switches: with values that render refuses it still reaches the crop dialog.
   for (const auto& [name, value] : kUnknownRenderSwitches)
     ::setenv(name, value, 1);
@@ -1884,9 +1895,9 @@ bool test_reframe_publication(const std::filesystem::path& root) {
   return ok;
 }
 
-// The same reframe with the renderer a process gets by default. Reframe shares its render with a
-// solve; here it also runs under a canvas cap, which scales the project before the render, and
-// nona and enblend must stay out of it.
+// The same reframe with the in-process renderer, which its request names. Reframe shares its
+// render with a solve; here it also runs under a canvas cap, which scales the project before the
+// render, and nona and enblend must stay out of it.
 bool test_native_reframe(const std::filesystem::path& root) {
   namespace fs = std::filesystem;
   using hm::stitching::HuginProject;
@@ -1921,9 +1932,9 @@ bool test_native_reframe(const std::filesystem::path& root) {
   ::setenv("HM_PANO_TRAFO", pano_trafo.c_str(), 1);
   for (const char* tool : {"HM_NONA", "HM_ENBLEND", "HM_PTO_GEN", "HM_AUTOOPTIMISER"})
     ::setenv(tool, forbidden.c_str(), 1);
-  ::unsetenv("HM_STITCH_RENDERER");
 
   HuginProject::ReframeOptions request;
+  request.canvas_renderer = hm::stitching::CanvasRenderer::kNative;
   request.expected_source_generation = *source_generation;
   request.projection = hm::stitching::StitchProjection::kGeneralPanini;
   request.projection_parameters = {100, 0, 0};
@@ -2067,7 +2078,6 @@ bool test_native_reframe(const std::filesystem::path& root) {
   ::setenv("HM_NONA", previous_nona.c_str(), 1);
   ::setenv("HM_ENBLEND", previous_enblend.c_str(), 1);
   ::unsetenv("HM_PANO_TRAFO");
-  ::setenv("HM_STITCH_RENDERER", "hugin", 1);
   return ok;
 }
 
@@ -2384,8 +2394,9 @@ int main(int argc, char** argv) {
     return write_native_enblend_fixture() ? 0 : 1;
   ::setenv("HM_TEST_FORCE_TRANSACTION_RECOVERY_SCAN", "1", 1);
   // These cases drive nona and enblend through fake tools and check what the Hugin path makes
-  // of their output. The native renderer has its own test, PanoramaRenderTest.cpp.
-  ::setenv("HM_STITCH_RENDERER", "hugin", 1);
+  // of their output, so their options keep the reference renderer the options start with. The
+  // two native cases above ask for the native renderer, which has its own test,
+  // PanoramaRenderTest.cpp.
   // The native cases render the form a process gets by default unless they name one.
   ::unsetenv("HM_STITCH_ARTIFACT_FORMAT");
   // The fake tools record the wait policy calibration gives them, not one this test inherited.

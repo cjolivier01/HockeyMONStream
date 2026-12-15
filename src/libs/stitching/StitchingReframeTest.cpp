@@ -1135,6 +1135,8 @@ class ReviewReplies : public std::stringbuf {
   std::streambuf* previous_;
 };
 
+// configured_renderer, when given, is written to the game's configuration after the view was
+// requested and claimed, and the reframe is then called as a caller that names no renderer.
 bool test_review_publication(
     const fs::path& root,
     bool leveling,
@@ -1142,7 +1144,8 @@ bool test_review_publication(
     bool inherited,
     bool supersede = false,
     bool cancel = false,
-    bool reserved = true) {
+    bool reserved = true,
+    const char* configured_renderer = nullptr) {
   auto before = fixture(root);
   auto framing = value(read_stitch_projection_framing(before));
   framing.rotation_degrees = {0, 0, 0};
@@ -1185,6 +1188,9 @@ bool test_review_publication(
     if (reserved)
       require(reserve_stitching_backend_generation_in_config(desired, "review-owner", choices(desired)));
   }
+  // The renderer is no part of the request or of its claim: setting it now must leave both valid.
+  if (configured_renderer)
+    desired["stitching"]["canvas_renderer"] = configured_renderer;
   const auto pending_config = YAML::Dump(desired) + "\n";
   write(saved_state(root) / "config.yaml", pending_config);
   const auto old_project = read_bytes(saved_state(root) / "autooptimiser_out.pto");
@@ -1242,27 +1248,46 @@ awk -v yaw="$yaw" -v crop="$crop" '
   }
   cv::imwrite((tools / "panorama.tif").string(), cv::Mat(32, 64, CV_8UC3, cv::Scalar(4, 5, 6)));
   // One camera's files when asked with -i, as calibration asks, so two processes never share one.
+  const auto nona_ran = tools / "nona.ran";
   const auto nona = script(
       "nona",
-      "cameras='0000 0001'\nif [ \"${1:-}\" = -i ]; then cameras=000$2; fi\n"
-      "for camera in $cameras; do\ncp '" +
+      "touch '" + nona_ran.string() +
+          "'\ncameras='0000 0001'\nif [ \"${1:-}\" = -i ]; then cameras=000$2; fi\n"
+          "for camera in $cameras; do\ncp '" +
           (tools / "rgba.tif").string() + "' mapping_$camera.tif\ncp '" + (tools / "x.tif").string() +
           "' mapping_${camera}_x.tif\ncp '" + (tools / "y.tif").string() + "' mapping_${camera}_y.tif\ndone\n");
   const auto enblend = script(
       "enblend",
       "cp '" + (tools / "seam.tif").string() + "' seam_file.tif\ncp '" + (tools / "panorama.tif").string() +
           "' panorama.tif\n");
-  // The fake nona and enblend stand for the render, so it must go through them.
+  // The native renderer's geometry tool. It gives none, so that the renderer cannot finish and
+  // the fake nona and enblend stand for the render either way; whether the renderer was asked is
+  // what calibration logs.
+  const auto pano_trafo = script("pano_trafo", "exit 1\n");
   ScopedEnvironment pano_env("HM_PANO_MODIFY", pano.c_str()), nona_env("HM_NONA", nona.c_str()),
-      enblend_env("HM_ENBLEND", enblend.c_str()), renderer_env("HM_STITCH_RENDERER", "hugin"),
+      enblend_env("HM_ENBLEND", enblend.c_str()), trafo_env("HM_PANO_TRAFO", pano_trafo.c_str()),
       leveling_env("HSTREAM_RINK_LEVELING_FLOW", "1"), crop_env("HSTREAM_PROJECTION_CROP_FLOW", "1");
   ReviewReplies replies(root, leveling, crop, supersede, cancel);
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-  const auto status = reframe_stitching(
-      root.string(),
-      "review-owner",
-      [&] { return replies.cancelled || std::chrono::steady_clock::now() >= deadline; },
-      0);
+  const auto cancelled = [&] { return replies.cancelled || std::chrono::steady_clock::now() >= deadline; };
+  // The caller's renderer, as the stitcher passes the configurator's, or none: the game's then.
+  std::ostringstream log;
+  std::streambuf* const previous_log = std::clog.rdbuf(log.rdbuf());
+  const auto status = configured_renderer
+      ? reframe_stitching(root.string(), "review-owner", cancelled, 0)
+      : reframe_stitching(root.string(), "review-owner", cancelled, 0, CanvasRenderer::kHugin);
+  std::clog.rdbuf(previous_log);
+  const bool native_asked = log.str().find("Native stitch render") != std::string::npos;
+  const std::string renderer = configured_renderer ? configured_renderer : "hugin";
+  if (renderer != "hugin" && renderer != "native")
+    return expect(
+        absl::IsInvalidArgument(status) &&
+            status.message().find("stitching.canvas_renderer must be \"native\" or \"hugin\"") !=
+                std::string_view::npos &&
+            !native_asked && !fs::exists(nona_ran) && read_bytes(saved_state(root) / "config.yaml") == pending_config &&
+            read_bytes(saved_state(root) / "autooptimiser_out.pto") == old_project &&
+            read_bytes(saved_state(root) / "mapping_0000.tif") == old_map,
+        "a game whose renderer is neither native nor hugin fails by name before any tool runs");
   bool ok = expect(replies.replies == 2 && replies.untouched, "review choices stay private until publication");
   if (supersede || cancel) {
     ok &= expect(supersede ? absl::IsAborted(status) : absl::IsCancelled(status), "superseded/cancelled review fails");
@@ -1278,6 +1303,13 @@ awk -v yaw="$yaw" -v crop="$crop" '
     return false;
   }
   const auto committed = YAML::LoadFile((saved_state(root) / "config.yaml").string());
+  // An unchanged review renders nothing. Otherwise nona renders, after the native renderer was
+  // asked only where the game names it.
+  const bool rendered = leveling || crop;
+  ok &= expect(
+      fs::exists(nona_ran) == rendered && native_asked == (rendered && renderer == "native") &&
+          (!configured_renderer || committed["stitching"]["canvas_renderer"].as<std::string>("") == renderer),
+      "the edited view is rendered by the caller's renderer, or by the game's own, which the reframe keeps");
   const auto actual = value(read_stitch_projection_framing(committed));
   if (leveling) {
     framing.rotation_degrees = {25, 0, 0};
@@ -1341,6 +1373,11 @@ int main() {
     ok &= test_review_publication(root / "review-unreserved-unchanged", false, false, true, false, false, false);
     ok &= test_review_publication(root / "review-superseded", true, true, false, true);
     ok &= test_review_publication(root / "review-cancelled", true, true, false, false, true);
+    // A setting changed on a game whose view is already requested: the request stays valid and
+    // the next render uses the new value.
+    for (const char* renderer : {"hugin", "native", "enblend"})
+      ok &= test_review_publication(
+          root / (std::string("review-renderer-") + renderer), true, true, false, false, false, true, renderer);
     fs::remove_all(root);
     return ok ? 0 : 1;
   } catch (const std::exception& error) {

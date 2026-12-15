@@ -28,11 +28,15 @@ namespace hm {
 namespace stitching {
 // Rebuild only the stitched view from the saved optimized alignment. Requires
 // a validated pending reframe intent; errors never authorize a new solve.
+// canvas_renderer is the caller's resolved stitching.canvas_renderer: the
+// Configurator's layered value reaches here through the stitcher. A caller that
+// names none gets the game's own configuration and then the bundled baseline.
 absl::Status reframe_stitching(
     const std::string& game_dir,
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled,
-    size_t max_output_width);
+    size_t max_output_width,
+    const std::optional<CanvasRenderer>& canvas_renderer = std::nullopt);
 
 struct RinkProfile;
 
@@ -578,6 +582,7 @@ absl::Status configure_scoreboard(
 // The fingerprint is frozen before frame capture. Empty explicitly identifies ordinary
 // frame spacing; a changed, cleared, or newly added selection aborts before extraction
 // and is checked again at publication.
+// canvas_renderer is resolved as for reframe_stitching above.
 
 absl::Status configure_stitching(
     const std::string& game_dir,
@@ -586,7 +591,8 @@ absl::Status configure_stitching(
     const std::function<bool()>& is_cancelled = {},
     size_t max_output_width = 0,
     const std::string& captured_frame_selection_fingerprint = {},
-    bool materialize_selected_frames_only = false);
+    bool materialize_selected_frames_only = false,
+    const std::optional<CanvasRenderer>& canvas_renderer = std::nullopt);
 
 // Validate that `${game_dir}/_hockeymon/seam_file.png` exists.
 //

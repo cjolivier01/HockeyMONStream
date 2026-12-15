@@ -1393,7 +1393,8 @@ absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
             [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
             max_output_width_,
             captured_frame_selection_fingerprint_,
-            materialize_selected_frames_only_);
+            materialize_selected_frames_only_,
+            canvas_renderer_);
       } else {
         configure_status = stitching::configure_stitching(
             config_file_,
@@ -1402,7 +1403,8 @@ absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
             [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
             max_output_width_,
             captured_frame_selection_fingerprint_,
-            materialize_selected_frames_only_);
+            materialize_selected_frames_only_,
+            canvas_renderer_);
       }
       if (!configure_status.ok()) {
         std::cerr << configure_status << "\n" << std::flush;
@@ -1497,7 +1499,8 @@ absl::StatusOr<videoprep::RuntimeOutputSize> StitcherPriv::PrepareRuntimeOutputS
           config_file_,
           calibration_invalidation_id_,
           [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
-          max_output_width_);
+          max_output_width_,
+          canvas_renderer_);
       if (!status.ok())
         return absl::IsCancelled(status) ? status : report_fatal_calibration_failure(status);
     }
@@ -1912,6 +1915,13 @@ bool StitcherPriv::SetProperty(const Property& prop) {
       return false;
     }
     blend_feather_fraction_ = static_cast<float>(parsed_fraction);
+  } else if (prop.key == "canvas-renderer" || prop.key == "canvas_renderer") {
+    const absl::StatusOr<hm::stitching::CanvasRenderer> requested = hm::stitching::ParseCanvasRenderer(prop.value);
+    if (!requested.ok()) {
+      std::cerr << requested.status().message() << std::endl;
+      return false;
+    }
+    canvas_renderer_ = *requested;
   } else if (
       prop.key == "post-stitch-rotate-degrees" || prop.key == "post_stitch_rotate_degrees" ||
       prop.key == "stitch-rotate-degrees" || prop.key == "stitch_rotate_degrees") {
@@ -2488,7 +2498,9 @@ absl::Status StitcherPriv::GenerateOutput(
               calibration_invalidation_id_,
               [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
               max_output_width_,
-              captured_frame_selection_fingerprint_);
+              captured_frame_selection_fingerprint_,
+              /*materialize_selected_frames_only=*/false,
+              canvas_renderer_);
           if (!configure_status.ok()) {
             std::cerr << configure_status << "\n" << std::flush;
             return to_status(CudaStatus(

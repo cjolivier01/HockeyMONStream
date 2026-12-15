@@ -3794,7 +3794,8 @@ absl::Status create_control_points(
     const std::function<bool()>& is_cancelled,
     size_t max_output_width,
     const std::string& captured_frame_selection_fingerprint,
-    bool materialize_selected_frames_only) {
+    bool materialize_selected_frames_only,
+    const std::optional<CanvasRenderer>& canvas_renderer) {
   if (frame_pairs.empty()) {
     return absl::InvalidArgumentError("Stitching calibration requires at least one synchronized frame pair");
   }
@@ -3863,6 +3864,10 @@ absl::Status create_control_points(
   size_t max_control_points = 0;
   const auto max_canvas_dimension = live_stitch_max_canvas_dimension();
   StitchingBackendChoices backend_choices;
+  // The caller's layered choice, or the game's own configuration and then the baseline. Resolved
+  // with the other settings so that a value which names no renderer fails before any frame is
+  // written. It is not a backend choice: it binds no claim and no provenance.
+  std::optional<CanvasRenderer> renderer = canvas_renderer;
   bool display_oriented = false;
   std::optional<std::array<StitchCameraOptics, 2>> ordered_input_cameras;
   std::optional<PlayerFrameSelectionPlan> selected_plan;
@@ -3891,6 +3896,8 @@ absl::Status create_control_points(
       if (private_stitching && !private_stitching.IsNull() && !private_stitching.IsMap())
         return absl::InvalidArgumentError("stitching must be a map");
       HM_ASSIGN_OR_RETURN(backend_choices, read_stitching_backend_choices(effective_config));
+      if (!renderer.has_value())
+        HM_ASSIGN_OR_RETURN(renderer, read_canvas_renderer(config));
       if (!backend_choices.camera.input_cameras.empty()) {
         std::array<StitchCameraOptics, 2> ordered;
         HM_ASSIGN_OR_RETURN(
@@ -3914,6 +3921,8 @@ absl::Status create_control_points(
       HM_ASSIGN_OR_RETURN(limit, read_control_point_limit(baseline->values));
       max_control_points = utils::getenv("HM_MAX_CONTROL_POINTS", static_cast<size_t>(limit));
       HM_ASSIGN_OR_RETURN(backend_choices, read_stitching_backend_choices(baseline->values));
+      if (!renderer.has_value())
+        HM_ASSIGN_OR_RETURN(renderer, read_canvas_renderer(baseline->values));
     }
   } catch (const YAML::Exception& exception) {
     return absl::InvalidArgumentError(TO_STRING(
@@ -4639,6 +4648,7 @@ absl::Status create_control_points(
   StitchProjection projection;
   HM_ASSIGN_OR_RETURN(projection, ParseStitchProjection(backend_choices.projection));
   options.mapping_backend = mapping_backend;
+  options.canvas_renderer = *renderer;
   options.run_autooptimizer = backend_choices.run_autooptimizer;
   options.projection = projection;
   options.projection_parameters = backend_choices.projection_parameters;
@@ -7555,13 +7565,16 @@ absl::Status reframe_stitching(
     const std::string& game_dir,
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled,
-    size_t max_output_width) {
+    size_t max_output_width,
+    const std::optional<CanvasRenderer>& canvas_renderer) {
   if (expected_invalidation_id.empty())
     return absl::FailedPreconditionError("Reusing the saved alignment requires a pending calibration owner");
   const fs::path config_path = hm::game_storage::StateDirectory(game_dir) / "config.yaml";
   StitchingReframeIntent intent;
   std::string request;
   bool review_pending = false;
+  // Today's setting renders the edited view, whichever renderer made the saved one.
+  std::optional<CanvasRenderer> renderer = canvas_renderer;
   {
     auto artifacts = HuginProject::RecoverAndLock(game_dir);
     if (!artifacts.ok())
@@ -7574,6 +7587,8 @@ absl::Status reframe_stitching(
       HM_ASSIGN_OR_RETURN(intent, ValidateStitchingReframeIntentLocked(game_dir, config));
       request = YAML::Dump(config["hstream_ui"]["stitching_calibration"]["reframe"]);
       review_pending = config["hstream_ui"]["stitching_calibration"]["review_pending"].as<bool>(false);
+      if (!renderer.has_value())
+        HM_ASSIGN_OR_RETURN(renderer, read_canvas_renderer(config));
     } catch (const YAML::Exception& error) {
       return absl::InvalidArgumentError("Cannot read saved alignment request: " + std::string(error.what()));
     }
@@ -7586,6 +7601,7 @@ absl::Status reframe_stitching(
   HM_ASSIGN_OR_RETURN(options.projection, ParseStitchProjection(intent.desired_choices.projection));
   options.projection_parameters = intent.desired_choices.projection_parameters;
   options.projection_framing = intent.desired_choices.projection_framing;
+  options.canvas_renderer = *renderer;
   if (intent.desired_max_output_width)
     options.max_output_width = intent.desired_max_output_width;
   if (intent.runtime_max_canvas_dimension)
@@ -7674,13 +7690,14 @@ absl::Status configure_stitching(
     const std::function<bool()>& is_cancelled,
     size_t max_output_width,
     const std::string& captured_frame_selection_fingerprint,
-    bool materialize_selected_frames_only) {
+    bool materialize_selected_frames_only,
+    const std::optional<CanvasRenderer>& canvas_renderer) {
   std::optional<YAML::Node> config;
   HM_ASSIGN_OR_RETURN(config, load_game_config_file(hm::game_storage::StateDirectory(game_dir) / "config.yaml"));
   if (materialize_selected_frames_only && config && HasStitchingReframeIntent(*config))
     return absl::FailedPreconditionError("Frame materialization cannot execute a pending view edit");
   if (config && HasStitchingReframeIntent(*config))
-    return reframe_stitching(game_dir, expected_invalidation_id, is_cancelled, max_output_width);
+    return reframe_stitching(game_dir, expected_invalidation_id, is_cancelled, max_output_width, canvas_renderer);
   HM_RETURN_IF_ERROR(create_control_points(
       game_dir,
       frame_pairs,
@@ -7688,7 +7705,8 @@ absl::Status configure_stitching(
       is_cancelled,
       max_output_width,
       captured_frame_selection_fingerprint,
-      materialize_selected_frames_only));
+      materialize_selected_frames_only,
+      canvas_renderer));
   return absl::OkStatus();
 }
 

@@ -2546,8 +2546,8 @@ absl::Status render_staged_project(
     const std::function<absl::Status()>& stage_images = {});
 
 // Refuses an unknown value of the four diagnostic switches of an in-process render, where a
-// solve or a reframe with this mapping backend begins. Defined beside the renderer's choice.
-absl::Status refuse_unknown_render_switches(MappingBackend mapping_backend);
+// solve or a reframe with this mapping backend and this renderer begins.
+absl::Status refuse_unknown_render_switches(MappingBackend mapping_backend, CanvasRenderer canvas_renderer);
 
 absl::Status publish_artifacts(
     const fs::path& staging,
@@ -3575,7 +3575,7 @@ absl::Status HuginProject::ConfigureOnce(
   }
   // Before the project is made and the operator is asked anything. Configure still waits for
   // images that are being written before it returns this status, as for any pass that ends here.
-  HM_RETURN_IF_ERROR(refuse_unknown_render_switches(options.mapping_backend));
+  HM_RETURN_IF_ERROR(refuse_unknown_render_switches(options.mapping_backend, options.canvas_renderer));
   StitchProjectionFraming effective_projection_framing = options.projection_framing;
   std::optional<StitchingBackendChoices> effective_expected_backend_choices = options.expected_backend_choices;
   // Images that are still being written have two small files standing in for them until
@@ -4057,19 +4057,6 @@ absl::Status apply_panorama_content_crop(const fs::path& staging, const HuginPro
   return write_file(staging / "autooptimiser_out.pto", *cropped);
 }
 
-// The published maps, seam and panorama come from the in-process renderer unless
-// HM_STITCH_RENDERER=hugin selects nona and enblend, the reference they are checked against. The
-// variable is the interim switch: a renderer setting backed by a baseline key, with a control in
-// the desktop and the browser, follows as a change of its own.
-absl::StatusOr<bool> native_stitch_renderer() {
-  const char* value = std::getenv("HM_STITCH_RENDERER");
-  if (value == nullptr || *value == '\0' || std::strcmp(value, "native") == 0)
-    return true;
-  if (std::strcmp(value, "hugin") == 0)
-    return false;
-  return absl::InvalidArgumentError("HM_STITCH_RENDERER must be \"native\" or \"hugin\"");
-}
-
 // HM_STITCH_ARTIFACT_FORMAT, HM_STITCH_VALIDATE_STAGED_FILES, HM_STITCH_HANDOFF and
 // HM_STITCH_VERIFY_HANDOFF act on an in-process render and on what follows it: the form of its
 // files, the validation of what it staged, and the hand-over to the stitcher's first load. An
@@ -4077,19 +4064,16 @@ absl::StatusOr<bool> native_stitch_renderer() {
 // that nona finishes, it would let a run that was meant to compare pass without comparing.
 //
 // ConfigureOnce and Reframe call this where they begin, before anything is solved and before the
-// operator's dialogs. Every NONA solve and reframe of a process whose renderer is the in-process
-// one is refused on such a value, an Auto Crop solve included, although nona and enblend render
-// it: what a project renders with is not settled where it begins, and a refusal there costs
-// neither a solve nor an answered dialog. A process whose renderer is nona and enblend, and a
+// operator's dialogs. Every NONA solve and reframe whose renderer is the in-process one is
+// refused on such a value, an Auto Crop solve included, although nona and enblend render it:
+// what a project renders with is not settled where it begins, and a refusal there costs neither
+// a solve nor an answered dialog. A solve or a reframe whose renderer is nona and enblend, and a
 // solve with an OpenCV mapping backend, never read the four.
 //
-// The renderer is read here as render_staged_project reads it, from native_stitch_renderer. Its
-// own unknown value stays the render's to refuse.
-absl::Status refuse_unknown_render_switches(MappingBackend mapping_backend) {
-  if (mapping_backend != MappingBackend::kNona)
-    return absl::OkStatus();
-  const absl::StatusOr<bool> native = native_stitch_renderer();
-  if (!native.ok() || !*native)
+// The renderer is the one render_staged_project takes: the options' in a solve, the request's in
+// a reframe.
+absl::Status refuse_unknown_render_switches(MappingBackend mapping_backend, CanvasRenderer canvas_renderer) {
+  if (mapping_backend != MappingBackend::kNona || canvas_renderer != CanvasRenderer::kNative)
     return absl::OkStatus();
   HM_RETURN_IF_ERROR(PanoramaArtifactFormatFromEnvironment().status());
   for (const char* name : {"HM_STITCH_VALIDATE_STAGED_FILES", "HM_STITCH_HANDOFF", "HM_STITCH_VERIFY_HANDOFF"})
@@ -4239,8 +4223,9 @@ absl::Status render_staged_project(
   // What an in-process render encoded the staged maps and seam from.
   std::optional<PanoramaRendered> rendered;
   if (options.mapping_backend == MappingBackend::kNona) {
-    bool native = false;
-    HM_ASSIGN_OR_RETURN(native, native_stitch_renderer());
+    // stitching.canvas_renderer, resolved by the caller: the in-process renderer, or nona and
+    // enblend, the reference it is checked against, which are then the only ones tried.
+    bool native = options.canvas_renderer == CanvasRenderer::kNative;
     // The renderer asks the environment for the form of its files, and what follows a native
     // render reads three switches. ConfigureOnce and Reframe refused an unknown value of any of
     // the four where they began (refuse_unknown_render_switches): an unknown form would
@@ -4703,7 +4688,7 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
     return absl::CancelledError("Reframing cancelled before source validation");
   // A reframe is a NONA render. Before the source is locked or read and the operator is asked
   // anything, as for a solve.
-  HM_RETURN_IF_ERROR(refuse_unknown_render_switches(MappingBackend::kNona));
+  HM_RETURN_IF_ERROR(refuse_unknown_render_switches(MappingBackend::kNona, request.canvas_renderer));
   auto artifact_lock = RecoverAndLock(game_dir);
   if (!artifact_lock.ok())
     return artifact_lock.status();
@@ -4779,6 +4764,7 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   options.calibration_frame_diagnostics = provenance->calibration_frame_diagnostics;
   options.manual_control_point_fingerprint = provenance->manual_control_point_fingerprint;
   options.mapping_backend = MappingBackend::kNona;
+  options.canvas_renderer = request.canvas_renderer;
   options.projection = request.projection;
   options.projection_parameters = parameters;
   options.projection_framing = request.projection_framing;

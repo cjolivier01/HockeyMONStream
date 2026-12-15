@@ -345,7 +345,7 @@ what their processes take: see "Starting a tool".
   coordinate maps. The remapped RGBA pixels, two thirds of the bytes, are read
   by `enblend` only: the stitcher reads the placement tags, the maps and the
   seam. A calibration now runs `nona` and `enblend` only where the in-process
-  renderer does not apply.
+  renderer does not apply or `stitching.canvas_renderer: hugin` asks for them.
 - **`enblend`, 10 to 30 s.** Nearly all of it is OpenMP threads spinning
   while they wait, and how long that takes depends on what else wants the
   cores. Calibration now starts it with `OMP_WAIT_POLICY=passive`, unless the
@@ -620,13 +620,14 @@ in the second graph.
 file, the seam and `panorama.tif` inside the calibration process, and a
 calibration uses it by default. In the timelines above that work is `nona` and `enblend`: 55 s
 of timeline 3, 36 s of timeline 2, 22 and 52 s of timeline 1. Both tools stay.
-`HM_STITCH_RENDERER=hugin` in the environment selects them for a process, and
-a project the renderer declines, or fails on, falls back to them by itself.
-The environment variable is the interim switch: a renderer setting backed by
-a `configs/baseline.yaml` key, with a control in the desktop and the browser,
-follows as a change of its own.
+`stitching.canvas_renderer: hugin` selects them, in a configuration layer, as
+`--options=stitching.canvas_renderer=hugin` or as **Map renderer** in the
+desktop and the browser, and a project the renderer declines, or fails on,
+falls back to them by itself. The runs below that name the setting were made
+with the environment variable that was the switch before it, on the same
+path.
 `docs/dynamic-one-pass-stitching.md` describes the artifacts, how the renderer
-gets nona's maps from `pano_trafo`, and what it declines.
+gets nona's maps from `pano_trafo`, what it declines, and the setting.
 
 ### The same solve as timeline 3
 
@@ -638,7 +639,7 @@ from the projection to the published generation.
 | Run | Canvas | Render | Validate, hash, publish | Phase |
 | --- | --- | ---: | ---: | ---: |
 | Timeline 3: `nona`, `enblend`, game on NFS | 16673x5418 | 55.5 s | 1.5 s | 57.0 s |
-| `HM_STITCH_RENDERER=hugin`, game on NFS | 16673x5418 | 30.9 s | 1.3 s | 32.2 s |
+| `stitching.canvas_renderer: hugin`, game on NFS | 16673x5418 | 30.9 s | 1.3 s | 32.2 s |
 | In process, game on NFS | 16526x5418 | 2.6 s | 1.4 s | 4.0 s |
 | In process, local disk | 16526x5418 | 1.5 s | 1.1 s | 2.7 s |
 
@@ -790,7 +791,7 @@ and publishes, not the project's crop. Two such projects at full size:
   on local disk without a width cap. The project asks for 22421x15219 and the
   cameras cover 21471x11612. One run each way: in process `render-native`
   3.7 s, `canvas-validate` 1.5 s, publication 1.7 s and 7.4 s for the whole
-  solve; with `HM_STITCH_RENDERER=hugin` 53.0 s of `nona`, 38.6 s of
+  solve; with `stitching.canvas_renderer: hugin` 53.0 s of `nona`, 38.6 s of
   `enblend` and 97.9 s for the solve, which published 21549x11607. Against
   `nona`'s published maps 33 and 33 of 81.5 and 92.5 million coordinates
   differ, each by one pixel, and inside nona's rectangles the covered pixels
@@ -1641,8 +1642,8 @@ both chapters with ExifTool instead, which is what a chapter the native reader
 does not take costs.
 
 That run renders its maps, seam and panorama in process. With
-`HM_STITCH_RENDERER=hugin` in its environment the same command renders them
-with `nona` and `enblend`, as timeline 3 did. The render alone, without a
+`--options=stitching.canvas_renderer=hugin` added, the same command renders
+them with `nona` and `enblend`, as timeline 3 did. The render alone, without a
 pipeline, is `bazel-bin/src/libs/stitching/panorama-render DIRECTORY` on a
 directory that holds `autooptimiser_out.pto`, `left.png` and `right.png`: copy
 those three out of a game's `_hockeymon` first, because the tool writes into
@@ -2688,8 +2689,8 @@ build.
   stills are matched from their files, copied (`frame-stage` `copied`,
   0.18 s) and decoded by the renderer, and the thirteen files are again the
   base's.
-- `HM_STITCH_RENDERER=hugin`: the solve waited 1.14 s for its stills before
-  `nona`. The stills, both projects, the four coordinate maps and the
+- `stitching.canvas_renderer: hugin`: the solve waited 1.14 s for its stills
+  before `nona`. The stills, both projects, the four coordinate maps and the
   provenance are the base's byte for byte. `nona`'s RGBA remaps are not: they
   differ by one part in 65535 in 36% of their pixels between this change's
   run and the base's, as between any two runs: six runs of the same stills and
@@ -3149,8 +3150,8 @@ Four environment variables, all diagnostic, none a `configs/baseline.yaml` key:
 
 The format is `compact` or `classic`, and the other three are `0` or `1`; unset
 or empty is the default. Any other value fails a NONA solve or a reframe where
-it begins, before anything is solved and before the operator's dialogs, in a
-process whose renderer is the in-process one, an Auto Crop solve included.
+it begins, before anything is solved and before the operator's dialogs, where
+its renderer is the in-process one, an Auto Crop solve included.
 Until the pull request's first review round the refusal came at the render,
 after the solve and the dialogs. The three switches used to read every value
 but their one as unset, so that a comparison run started with `=true` passed

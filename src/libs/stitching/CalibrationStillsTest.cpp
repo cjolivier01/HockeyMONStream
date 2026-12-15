@@ -11,7 +11,7 @@
 // the attempt runs. Its tools are handed stand-ins, the attempt waits for the
 // stills where something opens one, and a second set of scripts carries such a
 // solve to publication: what a dialog, nona and publication find is checked
-// there.
+// there, and that a solve whose caller names a renderer renders with that one.
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/Process.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
@@ -1718,13 +1718,16 @@ struct Solved {
   // std::clog.
   std::string log;
 };
+// `renderer` is the one the caller names, as the stitcher names the configurator's. Without one
+// the solve reads the game's own configuration and then the baseline.
 Solved solve(
     Fixture& fixture,
     const fs::path& game,
     const std::vector<Pair>& pairs,
     bool from_memory,
     const std::string& owner = {},
-    const std::function<bool()>& cancelled = {}) {
+    const std::function<bool()>& cancelled = {},
+    const std::optional<CanvasRenderer>& renderer = std::nullopt) {
   Calls calls;
   Solved solved;
   CapturedLog log;
@@ -1738,7 +1741,11 @@ Solved solve(
           {game / "left.mp4", game / "right.mp4"},
           from_memory ? std::set<size_t>{} : kEveryPair),
       owner,
-      cancelled);
+      cancelled,
+      /*max_output_width=*/0,
+      /*captured_frame_selection_fingerprint=*/{},
+      /*materialize_selected_frames_only=*/false,
+      renderer);
   solved.output = capture.take();
   solved.log = log.take();
   return solved;
@@ -2021,12 +2028,13 @@ void test_attempt_waits_for_its_stills_before_they_are_read(Fixture& fixture, co
     if (!test.asked_for && !test.crop_preview)
       scripts["HM_PANO_TRAFO"] = "cat > /dev/null\nexit 4\n";
     PublishingTools tools(fixture.root / (name + "-tools"), scripts);
-    ScopedEnvironment renderer;
-    if (test.asked_for)
-      renderer.Set("HM_STITCH_RENDERER", "hugin");
     YAML::Node config;
     const fs::path game = fixture.make_game(name, kGopro, &config);
     config["stitching"]["projection_framing"]["auto_crop"] = test.crop_preview;
+    // Asked for with the setting, in the game's own configuration: this solve's caller names no
+    // renderer, so the solve reads it there.
+    if (test.asked_for)
+      config["stitching"]["canvas_renderer"] = "hugin";
     write_file(game / "_hockeymon/config.yaml", YAML::Dump(config));
     const Solved solved = solve(fixture, game, pairs, true);
     require(
@@ -2134,6 +2142,66 @@ void test_attempt_waits_for_its_stills_before_they_are_read(Fixture& fixture, co
         std::string(prompt.name) + ": the stills must be staged as second names of the scratch stills, not as copies");
     require_same_generation(reference, game, std::string("A solve with a ") + prompt.name + " prompt");
     require(scratch_removed(game) && staging_removed(game), "The solve must leave no scratch behind");
+  }
+}
+
+// A solve renders with the renderer its caller names, whatever the game's own configuration
+// says. The stitcher is such a caller: it names what the configurator resolved from every layer,
+// and the game's file is only one of those, under the command line. Each game here is solved by
+// a caller that names the renderer the game does not: a game without the key, which would get
+// the baseline's, and a game that names each of the two. nona leaves a note and fails, so a
+// solve that is given to nona ends there, and a solve that renders in process never runs it and
+// publishes.
+void test_a_solve_renders_with_the_renderer_its_caller_names(Fixture& fixture, const std::vector<Pair>& pairs) {
+  struct Case {
+    const char* name;
+    // stitching.canvas_renderer in the game's configuration, or null for a game without the key.
+    const char* named;
+    // The renderer of that game's solve when its caller names none.
+    CanvasRenderer games;
+  };
+  for (const Case& test :
+       {Case{"none", nullptr, take(read_canvas_renderer(YAML::Node()))},
+        Case{"native", "native", CanvasRenderer::kNative},
+        Case{"hugin", "hugin", CanvasRenderer::kHugin}}) {
+    const std::string name = std::string("caller-over-game-") + test.name;
+    const CanvasRenderer callers =
+        test.games == CanvasRenderer::kNative ? CanvasRenderer::kHugin : CanvasRenderer::kNative;
+    PublishingTools tools(
+        fixture.root / (name + "-tools"),
+        {{"HM_NONA", ": > \"$HM_TEST_TOOLS_LOG/$$.nona\"\nexit 7\n"}, {"HM_ENBLEND", "exit 7\n"}});
+    YAML::Node config;
+    const fs::path game = fixture.make_game(name, {}, &config);
+    // The fixture's configuration is a copy of the baseline, which names a renderer.
+    if (test.named)
+      config["stitching"]["canvas_renderer"] = test.named;
+    else
+      config["stitching"].remove("canvas_renderer");
+    write_file(game / "_hockeymon/config.yaml", YAML::Dump(config));
+    const Solved solved = solve(fixture, game, pairs, true, {}, {}, callers);
+    size_t nona_runs = 0;
+    for (const auto& entry : fs::directory_iterator(tools.log))
+      nona_runs += entry.path().extension() == ".nona";
+    if (callers == CanvasRenderer::kHugin) {
+      require(
+          absl::IsInternal(solved.status) && solved.status.message().find("exit code 7") != std::string::npos,
+          name + ": a caller that names nona and enblend must get them, and the solve end with nona's failure: " +
+              solved.status.ToString());
+      require(
+          nona_runs > 0 && count_records(solved.output, "step=render-transform") == 0,
+          name + ": nona must run without the in-process renderer being asked");
+      require(!fs::exists(game / "_hockeymon/left.png"), name + ": nothing may be published");
+    } else {
+      require(
+          solved.status.ok(),
+          name + ": a caller that names the in-process renderer must get it, and the solve publish: " +
+              solved.status.ToString());
+      require(
+          nona_runs == 0 && count_records(solved.output, "step=render-native") == 1,
+          name + ": the solve must render in process, without nona");
+      require(fs::exists(game / "_hockeymon/panorama.tif"), name + ": the render must be published");
+    }
+    require(scratch_removed(game) && staging_removed(game), name + ": the solve must leave no scratch behind");
   }
 }
 
@@ -2735,6 +2803,7 @@ int main() {
     test_attempt_runs_while_its_stills_are_written(fixture, three);
     test_published_stills_are_final_when_the_lock_is_released(fixture, three);
     test_attempt_waits_for_its_stills_before_they_are_read(fixture, three);
+    test_a_solve_renders_with_the_renderer_its_caller_names(fixture, three);
     test_stand_ins_that_do_not_serve(fixture, three);
     test_a_still_that_cannot_be_encoded_ends_the_solve(fixture, three);
     test_an_encoder_that_throws_ends_the_solve_once_both_are_over(fixture, three);

@@ -273,7 +273,8 @@ call. It then stays as it is when the streaming runner becomes the ROCm CLI.
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
-(`stitching/PanoramaRender`, which builds for both backends) does not apply.
+(`stitching/PanoramaRender`, which builds for both backends) does not apply
+or `stitching.canvas_renderer: hugin` asks for them.
 rocky has `hugin-tools` 2025.0.1 and `enblend` 4.2 since December 7; ripper
 already had them.
 
@@ -1259,10 +1260,10 @@ launch passes, so the cases that qualify its previews launch it themselves.
 
   | File | Targets of a ROCm build that name it | Carry it in their runfiles through those | Other consumers |
   | --- | --- | --- | --- |
-  | `configs/ds_hockey_app_config.yaml` | 11: the ROCm CLI, `hstream-job`, five tests in `src/libs/program`, four in `src/apps/hstream-ui` | Three: the desktop, `job_script_test` and `no_python_runtime_test` | The AMD application's default path (`AmdPipelineApp.cpp:165`); the desktop, which passes it with `-c` and reads it; `run.sh` and the installed launcher that packaging generates; `WebJobMain.cpp` and workflow setup by name; packaging, which copies `configs/` whole |
+  | `configs/ds_hockey_app_config.yaml` | 12: the ROCm CLI, `hstream-job`, five tests in `src/libs/program`, five in `src/apps/hstream-ui` | Three: the desktop, `job_script_test` and `no_python_runtime_test` | The AMD application's default path (`AmdPipelineApp.cpp:165`); the desktop, which passes it with `-c` and reads it; `run.sh` and the installed launcher that packaging generates; `WebJobMain.cpp` and workflow setup by name; packaging, which copies `configs/` whole |
 
   There were two. `configs/ds_hockey_configure_stitching.yaml` was allowed to
-  the same four desktop tests, for the `-c` the desktop gave its clean helper.
+  four of those desktop tests, for the `-c` the desktop gave its clean helper.
   The desktop invalidates in process and passes the file to nothing, so the
   tests stopped naming it and the exception ended; `run.sh`, the installed
   launcher and packaging still use the file, outside any ROCm target.

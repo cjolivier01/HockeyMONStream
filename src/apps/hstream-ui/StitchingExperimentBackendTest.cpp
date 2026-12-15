@@ -467,6 +467,32 @@ bool in_game_input_aliases(const fs::path& root) {
               validate_player_frame_selection_sources(YAML::Load(*promoted)).ok(),
           "alias-bound selected inputs must copy and promote without changing their frozen context"))
     return false;
+  // The map renderer is no experiment setting. A candidate copies the game's saved renderer with
+  // the rest of its configuration, and promotion leaves the game's own choice alone, also when
+  // the game changed it after the candidate was made.
+  config["stitching"]["canvas_renderer"] = "hugin";
+  if (!write(game / "_hockeymon/config.yaml", YAML::Dump(config)))
+    return false;
+  const auto rendered = CreateStitchingExperimentWorkspace(game, experiments, settings, 9);
+  if (!expect(
+          rendered.ok() &&
+              YAML::LoadFile(
+                  (rendered->game_directory / "_hockeymon/config.yaml").string())["stitching"]["canvas_renderer"]
+                      .as<std::string>("") == "hugin",
+          "a candidate must solve with the game's saved map renderer"))
+    return false;
+  config["stitching"]["canvas_renderer"] = "native";
+  if (!write(game / "_hockeymon/config.yaml", YAML::Dump(config)))
+    return false;
+  const auto kept = BuildStitchingExperimentSelectionConfig(
+      rendered->game_directory / "_hockeymon/config.yaml", game / "_hockeymon/config.yaml");
+  if (!expect(
+          kept.ok() && YAML::Load(*kept)["stitching"]["canvas_renderer"].as<std::string>("") == "native",
+          "promotion must leave the game's own map renderer as it is"))
+    return false;
+  config["stitching"].remove("canvas_renderer");
+  if (!write(game / "_hockeymon/config.yaml", YAML::Dump(config)))
+    return false;
   const auto clone = CreateStitchingExperimentEditableCopy(*selected, experiments, 3);
   if (!expect(
           clone.ok() && fs::is_symlink(clone->game_directory / "left_calibration.json"),

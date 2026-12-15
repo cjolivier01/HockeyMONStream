@@ -1169,13 +1169,13 @@ sources of what made it.
 
 One tagged file is allowed, by name and by target, in `TAGGED_ALLOWED`:
 `configs/ds_hockey_app_config.yaml`, which the ROCm CLI, `hstream-job`, five
-tests of `src/libs/program` and four of `src/apps/hstream-ui` name as data.
+tests of `src/libs/program` and five of `src/apps/hstream-ui` name as data.
 It is structural configuration that the AMD application and the desktop read;
 nothing compiles it. A target on the list that stops naming its file fails
 the build, and so does a listed file that loses its tag. A target that goes
 on naming a file nobody reads any more is what the check cannot see:
 `configs/ds_hockey_configure_stitching.yaml` was the second allowed file,
-for the same four desktop tests, because the desktop passed it to its
+for four of those desktop tests, because the desktop passed it to its
 `hstream-cli --clean` helper. The desktop invalidates in its own process now,
 so the four tests no longer name the file and it is off the list.
 
@@ -2560,6 +2560,23 @@ inherits Playback start, while nonzero references retain their sign. The shared
 CPU reference sampler wraps end-relative samples to the frozen Playback start.
 Fresh automatic AMD calibration remains unavailable; this does not add an AMD
 pipeline calibration path or change saved calibration validation.
+
+The calibration's map renderer, `stitching.canvas_renderer` (**Map renderer** on
+the Stitched Alignment tab), is the same shared Qt control and configuration key
+on both backends. The ROCm desktop shows it, saves it and sends it with its other
+options. Both AMD runners resolve it with the rest of the configuration in
+`ProgramLaunchConfig`, which refuses a value that names no renderer in the NVIDIA
+configurator's words, and read nothing else from it: they play a saved
+calibration with the maps it has, whichever renderer made them, and render none.
+That check is of the canonical key alone. The stitcher's own
+`pipeline.hmstitcher.canvas-renderer`, which the NVIDIA configurator ranks
+against the canonical key by layer and checks when it wins, is not read by the
+AMD launch, so a value there neither selects nor fails anything on AMD.
+That is the calibration gap above and not a second one. The setting has an effect on AMD once AMD calibrates, and
+that path has to take it as the NVIDIA one does, from the stitcher's
+`canvas-renderer` property or from `read_canvas_renderer`. The shared stitcher
+parses the property in a ROCm build; the streaming runner builds its stitcher
+with `one-pass-mode=0` and does not set it.
 
 `create_control_points` is shared, and so is what it does with calibration
 stills on both backends: it reads the frames' metadata ahead of the stills,

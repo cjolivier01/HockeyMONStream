@@ -51,9 +51,9 @@ preserved aligned PTO, applies the same projection, parameters, rotation, FOV, c
 calibration, then downscales that framed PTO and runs `nona`. This keeps automatic framing in the preview identical to
 the approved final view. Only after **Use angles** or **Skip leveling** does calibration render the final
 full-resolution maps, seam and panorama (`stitching/PanoramaRender` in process, or `nona` and `enblend` where it does
-not apply). If the rotation changed, HStream reapplies only the inexpensive
-projection/framing step before those final outputs. If the calibration backend terminates while selection is open,
-the selector closes without returning a stale Skip response.
+not apply or `stitching.canvas_renderer: hugin` asks for them). If the rotation changed, HStream reapplies only the
+inexpensive projection/framing step before those final outputs. If the calibration backend terminates while selection
+is open, the selector closes without returning a stale Skip response.
 
 **Stitched → Rink → Level rink…** remains available for an already calibrated game. That version uses **Cancel**
 instead of **Skip leveling** and returns the accepted angles to the controls; choose **Save Preset** to apply them and

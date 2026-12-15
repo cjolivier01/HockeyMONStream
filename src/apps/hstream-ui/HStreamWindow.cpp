@@ -5237,6 +5237,10 @@ void HStreamWindow::loadBaselineDefaults() {
   if (!minimize.ok())
     throw std::invalid_argument(minimize.status().ToString());
   default_minimize_blend_ = *minimize;
+  const auto canvas_renderer = hm::stitching::read_canvas_renderer(baseline_config_);
+  if (!canvas_renderer.ok())
+    throw std::invalid_argument(canvas_renderer.status().ToString());
+  default_canvas_renderer_ = hm::stitching::CanvasRendererName(*canvas_renderer);
   const auto selection = hm::stitching::read_control_point_selection(baseline_config_);
   if (!selection.ok())
     throw std::invalid_argument(selection.status().ToString());
@@ -6107,6 +6111,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
       if (input_lens_widget_)
         input_lens_widget_->setEnabled(!running);
     }
+    updateCanvasRendererAvailability();
     updateProjectionCompatibility();
     updatePresetDirtyState();
   });
@@ -6115,6 +6120,25 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
     run_autooptimizer_check_->setChecked(nona);
     run_autooptimizer_check_->setEnabled(nona);
   }
+
+  canvas_renderer_combo_ = new QComboBox();
+  canvas_renderer_combo_->setObjectName("canvasRendererCombo");
+  canvas_renderer_combo_->setAccessibleName("Map renderer");
+  canvas_renderer_combo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  canvas_renderer_combo_->setMinimumContentsLength(12);
+  canvas_renderer_combo_->setMinimumWidth(220);
+  canvas_renderer_combo_->addItem("Built-in", "native");
+  canvas_renderer_combo_->addItem("Hugin (nona + enblend)", "hugin");
+  set_control_help(
+      canvas_renderer_combo_,
+      "Makes the stitch maps, seam and panorama of a NONA calibration. Built-in renders them in the calibration "
+      "process itself; Hugin runs nona and enblend, which takes much longer. A view Built-in cannot render uses "
+      "the Hugin tools either way. Takes effect at the next calibration or view change and keeps a saved "
+      "calibration as it is: to render one again, change its projection, leveling or crop, or calibrate again "
+      "with Clean Stitching.");
+  loadCanvasRenderer(YAML::Node(YAML::NodeType::Map));
+  connect(canvas_renderer_combo_, &QComboBox::currentIndexChanged, this, [this]() { updatePresetDirtyState(); });
+  updateCanvasRendererAvailability();
 
   camera_configuration_combo_ = new QComboBox();
   camera_configuration_combo_->setObjectName("stitchCameraConfigurationCombo");
@@ -8358,6 +8382,9 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     auto* mapping_label = new QLabel("Mapping backend");
     mapping_label->setObjectName("mappingBackendLabel");
     mapping_label->setBuddy(mapping_backend_combo_);
+    auto* renderer_label = new QLabel("Map renderer");
+    renderer_label->setObjectName("canvasRendererLabel");
+    renderer_label->setBuddy(canvas_renderer_combo_);
     auto* camera_configuration_label = new QLabel("Camera / recording-mode defaults");
     camera_configuration_label->setObjectName("stitchCameraConfigurationLabel");
     camera_configuration_label->setBuddy(camera_configuration_combo_);
@@ -8389,6 +8416,7 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     max_width_label->setBuddy(stitch_max_output_width_spin_);
     control_point_matcher_combo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     mapping_backend_combo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    canvas_renderer_combo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     camera_configuration_combo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     camera_horizontal_fov_spin_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     camera_vertical_fov_spin_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -8426,7 +8454,9 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
     alignment_layout->addWidget(control_point_selection_combo_, 5, 1);
     alignment_layout->addWidget(mapping_label, 6, 0);
     alignment_layout->addWidget(mapping_backend_combo_, 6, 1);
-    alignment_layout->addWidget(run_autooptimizer_check_, 7, 0, 1, 2);
+    alignment_layout->addWidget(renderer_label, 7, 0);
+    alignment_layout->addWidget(canvas_renderer_combo_, 7, 1);
+    alignment_layout->addWidget(run_autooptimizer_check_, 8, 0, 1, 2);
     auto* filtering_toggle = new QToolButton();
     filtering_toggle->setObjectName("geometricFilteringToggle");
     filtering_toggle->setText("Advanced geometric filtering");
@@ -8444,10 +8474,10 @@ void HStreamWindow::buildCameraControls(QVBoxLayout* parent, bool program_stage)
           filtering_toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
           filtering_controls->setVisible(open);
         });
-    alignment_layout->addWidget(filtering_toggle, 8, 0, 1, 2);
-    alignment_layout->addWidget(filtering_controls, 9, 0, 1, 2);
-    alignment_layout->addWidget(clean_stitching_button_, 10, 0, 1, 2);
-    alignment_layout->setRowStretch(11, 1);
+    alignment_layout->addWidget(filtering_toggle, 9, 0, 1, 2);
+    alignment_layout->addWidget(filtering_controls, 10, 0, 1, 2);
+    alignment_layout->addWidget(clean_stitching_button_, 11, 0, 1, 2);
+    alignment_layout->setRowStretch(12, 1);
 
     auto* projection_layout = add_stitching_tab("stitchingProjection", "Projection");
     auto* camera_group = new QGroupBox("Camera defaults");
@@ -9218,6 +9248,30 @@ void HStreamWindow::setControlPointFiltering(hm::stitching::ControlPointFilterin
 
 QString HStreamWindow::mappingBackend() const {
   return mapping_backend_combo_ ? mapping_backend_combo_->currentData().toString() : default_mapping_backend_;
+}
+
+QString HStreamWindow::canvasRenderer() const {
+  return canvas_renderer_combo_ ? canvas_renderer_combo_->currentData().toString() : default_canvas_renderer_;
+}
+
+void HStreamWindow::loadCanvasRenderer(const YAML::Node& config) {
+  if (!canvas_renderer_combo_)
+    return;
+  // The game's own value, or the baseline and user layers' when it names none. A value that is
+  // no renderer is a configuration error here as it is for the runner.
+  const auto resolved = hm::stitching::read_canvas_renderer(merge_yaml_maps(baseline_config_, config));
+  if (!resolved.ok())
+    throw std::invalid_argument(resolved.status().ToString());
+  const QSignalBlocker blocker(canvas_renderer_combo_);
+  set_combo_to_data(canvas_renderer_combo_, hm::stitching::CanvasRendererName(*resolved));
+}
+
+void HStreamWindow::updateCanvasRendererAvailability() {
+  if (!canvas_renderer_combo_)
+    return;
+  // A next-run choice like the mapping backend beside it, enabled when that is, and one only the
+  // NONA backend reads.
+  canvas_renderer_combo_->setEnabled(alignment_inputs_enabled_ && mappingBackend() == "nona");
 }
 
 hm::stitching::StitchCameraSelection HStreamWindow::stitchCameraSelection() const {
@@ -11764,6 +11818,8 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     // config, preserving its exact fractional and inherited values.
     args << QString("--options=stitching.post_stitch_rotate_degrees=%1").arg(*stitch_rotation);
   }
+  // The visible renderer, saved or not, makes whatever this run calibrates or reframes.
+  args << QString("--options=stitching.canvas_renderer=%1").arg(canvasRenderer());
   // A mode the live path cannot run stays whatever the config layers resolve to; overriding it
   // here would silently run something else.
   args << QString("--options=stitching.minimize_blend=%1").arg(minimizeBlend() ? "true" : "false");
@@ -20091,6 +20147,8 @@ void HStreamWindow::updateRunControls() {
   if (mapping_backend_combo_) {
     mapping_backend_combo_->setEnabled(!running && !finalizing);
   }
+  alignment_inputs_enabled_ = !running && !finalizing;
+  updateCanvasRendererAvailability();
   if (camera_configuration_combo_)
     camera_configuration_combo_->setEnabled(!running && !finalizing);
   if (camera_horizontal_fov_spin_)
@@ -21043,6 +21101,8 @@ void HStreamWindow::resetCameraControls() {
   if (!pipeline_running && mapping_backend_combo_) {
     set_combo_to_data(mapping_backend_combo_, default_mapping_backend_);
   }
+  if (!pipeline_running && canvas_renderer_combo_)
+    set_combo_to_data(canvas_renderer_combo_, default_canvas_renderer_);
   if (!pipeline_running && camera_configuration_combo_) {
     const QSignalBlocker profile_blocker(camera_configuration_combo_), policy_blocker(camera_auto_fov_check_);
     set_combo_to_data(camera_configuration_combo_, QString::fromStdString(default_camera_selection_.configuration));
@@ -21303,6 +21363,7 @@ void HStreamWindow::captureSavedControlState() {
   saved_blend_mode_ = blendMode();
   saved_blend_feather_fraction_ = blendFeatherFraction();
   saved_mapping_backend_ = mappingBackend();
+  saved_canvas_renderer_ = canvasRenderer();
   saved_camera_selection_ = stitchCameraSelection();
   saved_auto_input_lens_frozen_ = autoInputLensFrozen();
   saved_projection_ = stitchProjection();
@@ -21374,7 +21435,7 @@ void HStreamWindow::updatePresetDirtyState() {
        saved_control_point_resolution_ != control_point_resolution_ ||
        saved_control_point_filtering_ != control_point_filtering_) ||
       saved_minimize_blend_ != minimizeBlend() || saved_blend_mode_ != blendMode() ||
-      saved_blend_feather_fraction_ != blendFeatherFraction() ||
+      saved_blend_feather_fraction_ != blendFeatherFraction() || saved_canvas_renderer_ != canvasRenderer() ||
       saved_control_point_matcher_ != controlPointMatcher() || saved_mapping_backend_ != mappingBackend() ||
       !saved_camera_selection_.same_automation(stitchCameraSelection(), true) ||
       saved_camera_selection_ != stitchCameraSelection() || saved_projection_ != stitchProjection() ||
@@ -21568,6 +21629,7 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
   setControlPointFiltering(default_control_point_filtering_);
   loadDetectorPrecision(YAML::Node(YAML::NodeType::Map));
   loadBlendMode(YAML::Node(YAML::NodeType::Map));
+  loadCanvasRenderer(YAML::Node(YAML::NodeType::Map));
   loadPlayerAnalyticsConfig(YAML::Node(YAML::NodeType::Map));
   updateDefaultGpuMemoryProfile(YAML::Node(YAML::NodeType::Map));
   setStitchingIterationSettings(default_iteration_settings_);
@@ -21683,6 +21745,8 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
     const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
     run_autooptimizer_check_->setEnabled(!running && mappingBackend() == "nona");
   }
+  // The mapping backend was set above with its signal blocked, so nothing told the renderer.
+  updateCanvasRendererAvailability();
   if (stitch_frame_time_edit_) {
     const bool blocked = stitch_frame_time_edit_->blockSignals(true);
     setStitchFrameTime(default_stitch_frame_time_);
@@ -22415,6 +22479,7 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
       const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
       run_autooptimizer_check_->setEnabled(!running && mappingBackend() == "nona");
     }
+    updateCanvasRendererAvailability();
     updateStitchFrameTimeAvailability();
     for (const auto& [id, value] : staged_controls) {
       const auto double_spin = camera_double_spinboxes_.find(id);
@@ -22472,6 +22537,7 @@ void HStreamWindow::loadSavedControlConfig(bool baseline_only) {
                     .arg(unavailable_playtracker_config_error_));
     loadDetectorPrecision(config);
     loadBlendMode(config);
+    loadCanvasRenderer(config);
     loadPlayerAnalyticsConfig(config);
     saved_control_config_load_error_.clear();
     captureSavedControlState();
@@ -22926,6 +22992,13 @@ bool HStreamWindow::applySavedControlConfig(
   remove_yaml_path(config, {"hstream_ui", "generated_control_point_selection"});
   remove_yaml_path(config, {"hstream_ui", "generated_control_point_resolution"});
   config["stitching"]["mapping_backend"] = selected_mapping_backend.toStdString();
+  // A render-time choice: it joins none of the changes below that mark a calibration stale.
+  const auto selected_canvas_renderer = hm::stitching::ParseCanvasRenderer(canvasRenderer().toStdString());
+  if (!selected_canvas_renderer.ok()) {
+    appendLog(QString("could not save preset: %1").arg(selected_canvas_renderer.status().ToString().c_str()));
+    return false;
+  }
+  config["stitching"]["canvas_renderer"] = hm::stitching::CanvasRendererName(*selected_canvas_renderer);
   hm::stitching::write_stitch_camera_selection(config, selected_camera);
   config["stitching"]["auto_input_lens_frozen"] = autoInputLensFrozen();
   config["stitching"]["run_autooptimizer"] = selected_run_autooptimizer;

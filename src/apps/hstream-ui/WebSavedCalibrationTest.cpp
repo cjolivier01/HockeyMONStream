@@ -5,6 +5,7 @@
 #include <QtCore/QProcess>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QGuiApplication>
+#include <array>
 #include <fstream>
 #include <iostream>
 #include "hstream/src/libs/common/BaselineConfig.h"
@@ -1168,6 +1169,91 @@ void promoted_review_staging(const QString& binary, const fs::path& source) {
   }
 }
 
+// Who renders a saved view. The service names the renderer with the save, the operator's choice
+// at that moment; the cloned calibration's own configuration decides only for a request that
+// names none. Wrappers around the real tools leave a marker each: pano_trafo is the in-process
+// renderer's, nona and enblend are the Hugin path's. The preview a save also makes runs nona by
+// name and not through HM_NONA, so it leaves none.
+void saved_view_renderer(const QString& binary, const fs::path& source) {
+  QTemporaryDir temporary;
+  const fs::path root(temporary.path().toStdString()), game = root / "game";
+  fs::copy(source, game, fs::copy_options::recursive);
+  const fs::path config_path = game / "_hockeymon/config.yaml", marks = root / "marks";
+  const std::array<const char*, 3> tools{"pano_trafo", "nona", "enblend"};
+  // HM_PANO_TRAFO, HM_NONA and HM_ENBLEND: where the calibration looks for each tool first.
+  const auto variable = [](const char* tool) { return "HM_" + QString::fromLatin1(tool).toUpper().toStdString(); };
+  for (const char* tool : tools) {
+    const fs::path script = marks / (std::string(tool) + ".sh");
+    write(script, "#!/bin/sh\ntouch '" + (marks / tool).string() + ".ran'\nexec " + tool + " \"$@\"\n");
+    fs::permissions(script, fs::perms::owner_all);
+    qputenv(variable(tool).c_str(), QByteArray::fromStdString(script.string()));
+  }
+  const auto ran = [&] {
+    std::string names;
+    for (const char* tool : tools)
+      if (fs::exists(marks / (std::string(tool) + ".ran")))
+        names += (names.empty() ? "" : " ") + std::string(tool);
+    return names;
+  };
+  // Two crops the in-process renderer takes for this fixture. A save alternates between them,
+  // because one that changes nothing renders nothing.
+  double inset = 0.12;
+  // The editor's snapshot names the published artifacts, not config.yaml, so each save's own
+  // answer opens the next one and the game's renderer can change in between.
+  auto snapshot = invoke(binary, root, "calibration-view-read", {{"kind", "crop"}}).value("snapshot");
+  // Saves another crop with `configured` in the game's configuration and `requested`, when
+  // defined, in the request. Returns the tools the reframe ran, or "refused".
+  const auto save = [&](const char* configured, const QJsonValue& requested, bool success) {
+    auto config = YAML::LoadFile(config_path.string());
+    config["stitching"]["canvas_renderer"] = configured;
+    write(config_path, YAML::Dump(config));
+    for (const char* tool : tools)
+      fs::remove(marks / (std::string(tool) + ".ran"));
+    QJsonObject request{
+        {"kind", "crop"},
+        {"snapshot", snapshot},
+        {"crop", QJsonArray{inset, 1 - inset, inset, 1 - inset}},
+        {"automatic", false}};
+    if (!requested.isUndefined())
+      request.insert("canvas_renderer", requested);
+    const auto before = read(config_path);
+    const auto result = invoke(binary, root, "calibration-view-save", request, success);
+    if (success) {
+      expect(
+          result.value("saved").toBool() && result.value("alignment_reused").toBool(),
+          "A changed crop must reframe the saved alignment");
+      snapshot = result.value("snapshot");
+      inset = inset == 0.12 ? 0.16 : 0.12;
+      return ran();
+    }
+    const auto error = hm::web::ReadObject(root / "operation-result.json").value("error").toString();
+    expect(
+        error.contains("stitching.canvas_renderer must be \"native\" or \"hugin\""),
+        "A renderer that names none must fail the save by name");
+    expect(
+        read(config_path) == before && ran().empty(),
+        "A refused renderer must leave the view as it was: nothing pending and nothing rendered");
+    return std::string("refused");
+  };
+  expect(
+      save("native", QJsonValue::Undefined, true) == "pano_trafo",
+      "A save that names no renderer must use the cloned calibration's own: here the in-process one");
+  expect(
+      save("native", "hugin", true) == "nona enblend",
+      "The renderer named with the save must win over the calibration's: nona and enblend, with no in-process attempt");
+  expect(
+      save("hugin", "native", true) == "pano_trafo",
+      "The renderer named with the save must win over the calibration's: in process, without nona or enblend");
+  expect(
+      save("hugin", QJsonValue::Undefined, true) == "nona enblend",
+      "A save that names no renderer must use the Hugin tools the cloned calibration names");
+  save("native", "enblend", false);
+  save("native", 7, false);
+  save("enblend", QJsonValue::Undefined, false);
+  for (const char* tool : tools)
+    qunsetenv(variable(tool).c_str());
+}
+
 void saved_view_controls_staging(const QString& binary, const fs::path& source) {
   const auto original = read(source / "_hockeymon/config.yaml");
   const auto saved = YAML::Load(original);
@@ -1792,6 +1878,7 @@ esac
     expect(
         final.value("saved").toBool() && final.value("calibration_complete").toBool(),
         "Crop save must publish a new view");
+    saved_view_renderer(argv[1], game);
     saved_view_controls_staging(argv[1], game);
     const auto hugin = [&]() {
       auto lock = value(lock_canvas_constraint_artifacts(game));
