@@ -21019,7 +21019,10 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
   }
   render->setChecked(true);
   tabs->setCurrentIndex(0);
-  activate(start);
+  // Through play(): loading the game started short operations of the window's own, and a Play clicked during
+  // one opens the ownership dialog, which nothing here answers.
+  if (!play(window, start))
+    return false;
   const auto ready = [&] { return surface->property("previewRendererState").toString() == "ready"; };
   if (!expect(
           QTest::qWaitFor([&] { return ready() || window->pipelineStateText() == "STOPPED"; }, 120000) && ready(),

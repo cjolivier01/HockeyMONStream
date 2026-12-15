@@ -13,9 +13,10 @@ absl::StatusOr<GstElement*> CreateVaCameraPreviewConverter(
     return size.status();
   const unsigned output_width = transpose ? size->second : size->first;
   const unsigned output_height = transpose ? size->first : size->second;
+  const bool resized = output_width != width || output_height != height;
   std::string graph;
-  if (output_width != width || output_height != height)
-    graph = std::string("vapostproc scale-method=") + (limits.interpolation == 0 ? "fast" : "hq") + " ! ";
+  if (resized)
+    graph = "vapostproc name=resize ! ";
   graph += "capsfilter caps=\"video/x-raw(memory:DMABuf),width=" + std::to_string(output_width) +
       ",height=" + std::to_string(output_height) + "\" ! glupload ! glcolorconvert";
   GError* error{};
@@ -26,6 +27,17 @@ absl::StatusOr<GstElement*> CreateVaCameraPreviewConverter(
     if (result)
       gst_object_unref(result);
     return status;
+  }
+  if (resized) {
+    // The scale method is set where the element has one. GStreamer 1.24 gives the property to every driver's
+    // element; 1.28 gives it to Intel's iHD driver's alone, and naming it in the description then fails the
+    // whole converter.
+    // Without it the driver resizes as it does by default.
+    if (auto* resize = gst_bin_get_by_name(GST_BIN(result), "resize")) {
+      if (g_object_class_find_property(G_OBJECT_GET_CLASS(resize), "scale-method"))
+        gst_util_set_object_arg(G_OBJECT(resize), "scale-method", limits.interpolation == 0 ? "fast" : "hq");
+      gst_object_unref(resize);
+    }
   }
   return result;
 }
