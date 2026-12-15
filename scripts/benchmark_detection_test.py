@@ -567,10 +567,11 @@ class DetectionBenchmarkTest(unittest.TestCase):
                 ["baseline"] + [f"{m.id}-{p}" for m in MODELS for p in detection.PRECISIONS]))
             self.assertEqual(len(summary["runs"]), 18)
             self.assertTrue(all(run["valid"] for run in summary["runs"]))
-            # The stand-in's second repetition of a case is 1 FPS faster than its first.
+            # The stand-in's second repetition of a case is 1 FPS faster than its first. Of its five
+            # samples the first only says that frames have started and the last is cut short.
             fp16 = summary["summary"]["hockey-roles-fp16"]
-            self.assertEqual((fp16["fps"], fp16["min_fps"], fp16["max_fps"], fp16["runs"]), (62.0, 61.5, 62.5, 2))
-            self.assertEqual(summary["summary"]["baseline"]["fps"], 102.0)
+            self.assertEqual((fp16["fps"], fp16["min_fps"], fp16["max_fps"], fp16["runs"]), (62.5, 62, 63, 2))
+            self.assertEqual(summary["summary"]["baseline"]["fps"], 102.5)
             metadata = json.loads((output / "metadata.json").read_text())
             self.assertEqual(metadata["status"], "complete")
             self.assertEqual((metadata["unavailable"], metadata["failed"]), ({}, {}))
@@ -605,12 +606,18 @@ class DetectionBenchmarkTest(unittest.TestCase):
             self.assertIn("--stitching-calibration-only", launches[0])
             self.assertIn("--stitching-calibration-only", launches[17])
             report = (output / "REPORT.md").read_text()
-            # Mean, range, share of the baseline, change against FP32 (42.00) and the added frame period.
-            for label in ("| hockey-roles | FP16 | 62.00 | 61.50–62.50 | 60.8% | +47.6% | — | — | 6.33 | "
+            # Mean, range, share of the baseline, change against FP32 (42.50) and the added frame period.
+            for label in ("| hockey-roles | FP16 | 62.50 | 62.00–63.00 | 61.0% | +47.1% | — | — | 6.24 | "
                           "Below the no-detector baseline; GPU utilization was not measured",
-                          "| hockey-roles | FP32 | 42.00 | 41.50–42.50 | 41.2% | +0.0% | — | — | 14.01 |",
-                          "Baseline with no detector (decode and stitching only): **102.00 FPS**",
-                          f"INT8 engine for `hockey-roles`: `{built}`"):
+                          "| hockey-roles | FP32 | 42.50 | 42.00–43.00 | 41.5% | +0.0% | — | — | 13.77 |",
+                          "Baseline with no detector (decode and stitching only): **102.50 FPS**",
+                          f"INT8 engine for `hockey-roles`: `{built}`",
+                          # What the suite ran and how a run is counted are in the report too.
+                          "Pipeline: `DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ [DETECT (TensorRT)] ━▶ discard · not run: "
+                          "TRACK, CROP, ENC`. [stage] is the one being measured; a baseline runs without it.",
+                          "Each run lasts 2 wall seconds from its first FPS sample with frames, however much video "
+                          "that is. Its first quarter (0 s) is warmup: a sample is counted when the interval it "
+                          "reports began after it."):
                 self.assertIn(label, report)
             self.assertEqual(json.loads((output / "original-state-check.json").read_text()), {"unchanged": True})
             self.assertTrue((output / "games/game/left.mp4").is_symlink())
@@ -755,8 +762,11 @@ class DetectionBenchmarkTest(unittest.TestCase):
             environment, argv = self.fixture(root)
             (root / "preparer.py").write_text(SLEEPER)
             environment["FIXTURE_PID"] = str(root / "fixture.pid")
-            code, text = self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=fp32,int8",
-                                                             "--repetitions=1", "--prepare-timeout=1"])
+            # The stand-in has no handler: started with interrupts ignored, as a background job of
+            # a script is, it would sit out the whole wait of a stop.
+            with mock.patch.object(bench, "FINISH_SECONDS", 1):
+                code, text = self.run_suite(environment, argv + ["--models=hockey-roles", "--precisions=fp32,int8",
+                                                                 "--repetitions=1", "--prepare-timeout=1"])
             self.assertEqual(code, 1, text)
             self.assertIn("Failed: hockey-roles · INT8: INT8 preparation: INT8 preparation wrote nothing for 1 "
                           "seconds", text)
@@ -951,6 +961,11 @@ class DetectionBenchmarkTest(unittest.TestCase):
                     bench.check_cancelled()
             self.assertEqual(raised.exception.number, signal.SIGHUP)
             self.assertIsNone(console.live)
+            # The tables after the last run are drawn the same way.
+            summary = {"baseline": {"fps": 100, "hardware": {}},
+                       "hockey-roles-fp32": {"fps": 40, "bottleneck": "GPU limited", "hardware": {}}}
+            with self.assertRaises(bench.Cancelled):
+                console.summary(summary, Path("/tmp/report.md"), args)
             # Without a signal, a terminal that fails is an error of its own.
             bench.CANCEL_SIGNAL = None
             with mock.patch.object(console.console, "print", side_effect=OSError(errno.EIO, "terminal closed")):
@@ -980,6 +995,60 @@ class DetectionBenchmarkTest(unittest.TestCase):
             detection.Console(legacy).write("  ✓ Round 1 · hockey-roles · FP32: 60.00 FPS")
         legacy.flush()
         self.assertEqual(raw.getvalue(), b"  ? Round 1 \xb7 hockey-roles \xb7 FP32: 60.00 FPS\n")
+        # The header's pipeline has arrows such a stream can show.
+        raw = io.BytesIO()
+        legacy = io.TextIOWrapper(raw, encoding="latin-1")
+        with mock.patch.dict(os.environ, {"TERM": "xterm"}, clear=True):
+            console = detection.Console(legacy)
+            with console.watch(args, cases):
+                pass
+        legacy.flush()
+        self.assertIn(b"Pipeline: DEC x2 (NVDEC) -> STITCH (CUDA) -> [DETECT (TensorRT)] -> discard, not run: "
+                      b"TRACK, CROP, ENC", raw.getvalue())
+
+    @mock.patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "100", "LINES": "40"}, clear=True)
+    def test_panel_marks_the_detector_off_in_the_baseline_and_fits_a_short_terminal(self):
+        def rows(console):
+            recorder = bench.RichConsole(width=100, record=True, file=io.StringIO(), color_system=None)
+            recorder.print(console.render())
+            return recorder.export_text().splitlines()
+
+        cases = [detection.Case()] + [detection.Case(MODELS[0], precision) for precision in ("fp32", "fp16")]
+        console, args = self.console(Terminal(), cases)
+        with console.watch(args, cases):
+            # The baseline runs without the detector: its box stays, marked off.
+            console.case(cases[0], 1, 2)
+            tall = rows(console)
+            self.assertRegex(tall[2], r"│ DEC ×2 │ ━▶ │ STITCH │ ━▶ │ DETECT │ ━▶ discard")
+            self.assertRegex(tall[3], r"│ NVDEC  │    │  CUDA  │    │  off   │")
+            self.assertTrue([row for row in tall if "No detector (baseline)" in row and "running" in row], tall)
+            # The boxes need a row to spare under the panel. Without it the pipeline is one line.
+            console.console.height = len(tall) + 1
+            self.assertEqual(rows(console), tall)
+            console.console.height = len(tall)
+            short = rows(console)
+            self.assertEqual(len(short), len(tall) - 4)
+            self.assertIn("DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ discard · off: DETECT · not run: TRACK, CROP, ENC",
+                          short[1])
+            self.assertNotIn("│ DETECT │", "\n".join(short))
+            # The sampling pass of an INT8 preparation has no detector in its graph at all.
+            console.console.height = 40
+            console.prepare(MODELS[0], "sampling stitched frames across the recording")
+            preparing = "\n".join(rows(console))
+            self.assertIn("INT8 sample stills", preparing)
+            self.assertIn("not run: DETECT, TRACK, CROP, ENC", preparing)
+
+    def test_results_tables_keep_their_titles_on_one_line(self):
+        cases = [detection.Case(), detection.Case(MODELS[0], "fp32")]
+        stream = io.StringIO()
+        console = detection.Console(stream)
+        args = SimpleNamespace(cases=cases, model_list=MODELS[:1], unavailable={}, failed={})
+        # One model at one precision makes a table narrower than its title.
+        console.summary({"baseline": {"fps": 100, "hardware": {"gpu_percent": 31}},
+                         "hockey-roles-fp32": {"fps": 40, "bottleneck": "GPU limited",
+                                               "hardware": {"gpu_percent": 84}}}, Path("/tmp/report.md"), args)
+        for title in ("Detection results · mean FPS on stitched frames", "GPU utilization while measuring"):
+            self.assertIn(title, stream.getvalue())
 
     def test_make_target_builds_and_requires_a_game(self):
         makefile = (detection.REPO / "Makefile").read_text()

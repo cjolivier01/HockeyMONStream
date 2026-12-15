@@ -18,9 +18,7 @@ import sys
 import time
 
 from rich import box
-from rich.console import Group
 from rich.live import Live
-from rich.panel import Panel
 from rich.progress import BarColumn, Progress, TextColumn
 from rich.table import Table
 from rich.text import Text
@@ -218,9 +216,8 @@ class Console(bench.Console):
         self.write(f"\nDetection benchmark · {args.game_id} · {platform.node()}", "1;36")
         self.write(f"GPU: {args.gpu_name} ({args.gpu_type}). Models: {', '.join(m.id for m in args.model_list)}.")
         self.write(bench.timing(args))
-        encoding = getattr(self.stream, "encoding", None) or "utf-8"
-        self.drawn(lambda: self.console.print(Text("Pipeline: ") + pipeline.line(stages(self.backend),
-                                                                                 encoding=encoding), soft_wrap=True))
+        self.drawn(lambda: self.console.print(
+            Text("Pipeline: ") + pipeline.line(stages(self.backend), encoding=self.encoding), soft_wrap=True))
         self.write(f"          {pipeline.LEGEND}.")
         for name, reason in args.unavailable.items():
             self.write(f"Not run: {self.rows[name]['case'].title}: {reason}", "33")
@@ -354,12 +351,10 @@ class Console(bench.Console):
         # What the GPU is doing in this run: the detector's box is coloured as the stage
         # under test, and dimmed and marked off while the baseline runs without it.
         if self.preparation:
-            drawing = pipeline.diagram(stages(self.backend, preparing=True), "INT8 sample stills",
-                                       self.console.width - 4)
-        else:
-            drawing = pipeline.diagram(stages(self.backend, self.current), width=self.console.width - 4)
-        return Panel(Group(drawing, status, progress, table), title=Text("Detection benchmark", style="bold cyan"),
-                     border_style="cyan", subtitle="Ctrl+C stops the active run and saves diagnostics")
+            return self.panel("Detection benchmark", stages(self.backend, preparing=True), "INT8 sample stills",
+                              status, progress, table)
+        return self.panel("Detection benchmark", stages(self.backend, self.current), "discard",
+                          status, progress, table)
 
     def summary(self, summary, report, args):
         precisions = [p for p in PRECISIONS if any(case.precision == p for case in args.cases)]
@@ -375,7 +370,7 @@ class Console(bench.Console):
                 reference = summary.get(Case(model, "fp32").name)
                 table.add_row(model.id, *(cell(row, reference, precision) if row else Text("—", style="dim")
                                           for row, precision in zip(rows, precisions)))
-            self.console.print(table)
+            self.drawn(lambda: self.console.print(table))
 
         def rate(row, reference, precision):
             cell = Text(f"{row['fps']:.2f}")
@@ -406,7 +401,7 @@ class Console(bench.Console):
             row = summary.get(case.name)
             if case.model and row:
                 evidence.add_row(case.model.id, case.precision.upper(), row["bottleneck"])
-        self.console.print(evidence)
+        self.drawn(lambda: self.console.print(evidence))
         for case in args.cases:
             if case.name in args.unavailable:
                 self.write(f"Not run: {case.title}: {args.unavailable[case.name]}", "33")
@@ -720,10 +715,8 @@ def write_report(args, runs, metadata):
     if args.int8_engines:
         lines += [""] + [f"- INT8 engine for `{model}`: `{engine}`" for model, engine in args.int8_engines.items()]
     amd = args.gpu_type == "amd"
-    lines += ["", f"Each run lasts {args.seconds:g} wall seconds from its first positive FPS sample, however much "
-              f"video that is; its first quarter ({args.warmup:g} s) and the final sample are excluded. Engine or "
-              "model compilation happens before the first frame and is outside the measurement. Case order reverses "
-              "on alternate repetitions.", "",
+    lines += ["", bench.run_sentence(args) + " Engine or model compilation happens before the first frame and is "
+              "outside the measurement. Case order reverses on alternate repetitions.", "",
               ("AMD reads synchronized camera pairs through the Program VA readers, stitches each with the saved HIP "
                "stitcher and runs the MIGraphX detector on every panorama; the detections are discarded. "
                "MIGraphX compiles FP32 or FP16 only." if amd else

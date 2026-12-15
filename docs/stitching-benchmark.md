@@ -20,12 +20,14 @@ so shared checkouts can retain their desktop and Jetson builds.
 Detection, tracking, crop, overlays, audio, display and encoding are disabled.
 The runner checks the enabled stages and rejects an unexpected graph.
 
-The header, the live dashboard and `REPORT.md` draw the GPU stages of a run,
-`DEC ×2 (NVDEC) ━▶ [STITCH (CUDA · Laplacian · minimize on)] ━▶ discard`, and
-list the Program stages that are not run. The stitcher is the stage under
-test: it has a colour of its own and, on a plain line, brackets, and the
-dashboard dims it and marks it off while the source/decode baseline runs
-without it. `scripts/benchmark_pipeline.py` draws this for every benchmark.
+The header and `REPORT.md` draw the GPU stages of the suite,
+`DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard`, and list the Program stages
+that are not run. The stitcher is the stage under test: it has a colour of its
+own and, on a plain line, brackets. The live dashboard draws the stages of the
+run in hand as boxes, adds the seam and the minimize setting to the stitcher's,
+and dims that box and marks it off while the source/decode baseline runs
+without it. A terminal with too few rows for the boxes gets the one line in the
+dashboard. `scripts/benchmark_pipeline.py` draws it.
 
 On a terminal, Rich displays a live dashboard with overall progress, the
 current seam and repetition, warmup/measuring status, live FPS, elapsed times,
@@ -52,18 +54,22 @@ Runs read the account's preferences and Defaults but never create them.
 Each case runs three times. A run lasts 60 wall seconds from its first positive
 FPS sample, however much video that is; the runner then interrupts the runtime,
 which finishes as it does at the end of a recording. `--seconds` sets another
-length. The first quarter of a run is warmup, whatever its length: it and the
-last sample are excluded, which leaves about 45 seconds of samples in the
-default minute. The default start is the saved Playback start. Runs are
-sequential, with the case order reversed in alternate repetitions. At least
-three steady samples must remain; a recording that ends inside the run ends it
-early. A faster case gets further into the recording in its minute than a
-slower one.
+length. The first quarter of a run is warmup, whatever its length. A sample
+reports the frames since the sample before it, and it is counted when that
+interval began after the warmup: about 45 samples of the default minute, at one
+a second. The comparison allows a tenth of a second, because a sample is
+stamped when the runner reads it. The default start is the saved Playback
+start. Runs are sequential, with the case order reversed in alternate
+repetitions. At least three counted samples must remain. A recording that ends
+inside the run ends it early, and the last sample of such a run, which the end
+cuts short, is left out. A faster case gets further into the recording in its
+minute than a slower one.
 Zero-FPS samples after startup or gaps longer than two sample intervals make a
 window invalid. Native instantaneous FPS already spans a stall on recovery;
 averaging those values would mismeasure throughput. Inspect CPU/I/O contention,
 or increase `--perf-interval` for very slow sources. SIGINT, SIGTERM and SIGHUP
-retire the active run and retain its failed result before the benchmark exits.
+retire the active run and retain its failed result before the benchmark exits;
+a hangup the caller already ignores, as under `nohup`, does not.
 Loading the calibration before the first frame comes on top of the minute.
 A runtime that crashes or is killed leaves its claim on the private copy of the
 game; the runner drops it, and reports the exit status, the signal behind it

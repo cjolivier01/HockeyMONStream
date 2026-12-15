@@ -98,15 +98,39 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(bench.parse_perf('**PERF:  17.50 (16.00) 17.25 (15.00) | Video 00:01'), [17.5, 17.25])
         self.assertEqual(bench.parse_perf('**PERF: Output FPS (Avg)'), [])
         self.assertEqual(bench.parse_perf('decoder 17.50 (16.00)'), [])
-        samples = [{'elapsed': t, 'fps': [fps]} for t, fps in ((0, 0), (10, 80), (11, 70), (15, 60), (16, 20))]
-        self.assertEqual(bench.steady_samples(samples, 5), [{'elapsed': 15, 'fps': [60]}])
+        def stamps(counted):
+            return [sample['elapsed'] for sample in counted]
+
+        # A sample reports the frames since the one before it, so the sample that ends the
+        # warmup still reports warmup. Here the first frames are seen at 10 and the warmup is 5:
+        # the sample at 15 covers 11 to 15, and the last one is cut short by the end of the run.
+        samples = [{'elapsed': t, 'fps': [fps]}
+                   for t, fps in ((0, 0), (10, 80), (11, 70), (15, 60), (16, 61), (17, 62), (18, 20))]
+        self.assertEqual(stamps(bench.steady_samples(samples, 5)), [16, 17])
+        self.assertEqual(bench.steady_samples(samples[:4], 5), [])
+        # A run eight seconds long that is slow for its first quarter: none of the slow samples
+        # is counted, and the sample that ends the run is, because the runner asked for the end.
+        slow = [{'elapsed': t, 'fps': [10 if t <= 2 else 60]} for t in range(9)]
+        self.assertEqual(stamps(bench.steady_samples(slow, 2, 8.1)), [3, 4, 5, 6, 7, 8])
+        self.assertEqual(stamps(bench.steady_samples(slow, 2)), [3, 4, 5, 6, 7])
+        # With a sample every five seconds, the one stamped at the end of a ten-second warmup
+        # reports its second half.
+        coarse = [{'elapsed': t, 'fps': [60]} for t in range(0, 45, 5)]
+        self.assertEqual(stamps(bench.steady_samples(coarse, 10, 40.1)), [15, 20, 25, 30, 35, 40])
         # What arrives after the runner asked the runtime to finish is its shutdown.
         samples = [{'elapsed': t, 'fps': [fps]}
                    for t, fps in ((0, 0), (10, 80), (30, 70), (50, 60), (70, 61), (71, 9), (72, 9))]
-        self.assertEqual([r['elapsed'] for r in bench.steady_samples(samples, 20)], [30, 50, 70, 71])
-        self.assertEqual([r['elapsed'] for r in bench.steady_samples(samples, 20, 70)], [30, 50, 70])
-        self.assertEqual([r['elapsed'] for r in bench.steady_samples(samples, 20, 70.5)], [30, 50, 70])
+        self.assertEqual(stamps(bench.steady_samples(samples, 20)), [50, 70, 71])
+        self.assertEqual(stamps(bench.steady_samples(samples, 20, 70)), [50, 70])
+        self.assertEqual(stamps(bench.steady_samples(samples, 20, 70.5)), [50, 70])
         self.assertEqual(bench.steady_samples(samples[:1], 0), [])
+        # The stamps are the runner's own: one a few hundredths early still ends the warmup,
+        # one further off does not.
+        self.assertEqual(bench.STAMP_SLACK_SECONDS, 0.1)
+        jitter = [{'elapsed': t, 'fps': [60]} for t in (0, 14.95, 16, 17, 18)]
+        self.assertEqual(stamps(bench.steady_samples(jitter, 15, 18.1)), [16, 17, 18])
+        jitter[1]['elapsed'] = 14.85
+        self.assertEqual(stamps(bench.steady_samples(jitter, 15, 18.1)), [17, 18])
         # A run's clock starts at the first sample in which every camera has frames.
         self.assertFalse(bench.first_frame({'fps': [60, 0]}))
         self.assertFalse(bench.first_frame({'fps': []}))
@@ -127,7 +151,7 @@ class BenchmarkTest(unittest.TestCase):
     def test_midrun_stalls_remain_in_measurement(self):
         samples = [{'elapsed': i, 'fps': [fps]} for i, fps in enumerate((0, 60, 60, 60, 0, 0, 20, 60, 60, 60))]
         measured = bench.steady_samples(samples, 0)
-        self.assertEqual(len(measured), 8)
+        self.assertEqual([sample['fps'][0] for sample in measured], [60, 60, 0, 0, 20, 60, 60])
         # Native rates after a zero span the stall. Neither excluding the zero
         # nor averaging it with the recovery rate reconstructs wall throughput.
         native = [{'elapsed': i, 'fps': [rate]} for i, rate in enumerate((60, 0, 30, 60))]
@@ -174,14 +198,15 @@ Missing plugins
         self.assertEqual(info['r_frame_rate'], '60000/1001')
         self.assertEqual(bench.display_size(info), (2160, 3840))
 
+    # Lines are wrapped at this width, whatever terminal the test itself runs in.
+    @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': '120', 'LINES': '40'}, clear=True)
     def test_terminal_grouping_and_plain_redirects(self):
         class Terminal(io.StringIO):
             def isatty(self):
                 return True
 
         for stream, color in ((Terminal(), True), (io.StringIO(), False)):
-            with mock.patch.dict(os.environ, {'TERM': 'xterm'}, clear=True):
-                console = bench.Console(stream)
+            console = bench.Console(stream)
             console.case(bench.Case('alpha', False), 1, 3)
             console.case(bench.Case('alpha', True), 1, 3)
             text = stream.getvalue()
@@ -266,6 +291,70 @@ Missing plugins
             self.assertIn(label, text)
         self.assertIsNone(console.live)
         self.assertIn('\033[?25h', text)  # Cursor restored even when the suite raises.
+
+    @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': '100', 'LINES': '40'}, clear=True)
+    def test_panel_marks_the_stage_off_in_the_baseline_and_fits_a_short_terminal(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        def rows(console):
+            recorder = bench.RichConsole(width=100, record=True, file=io.StringIO(), color_system=None)
+            recorder.print(console.render())
+            return recorder.export_text().splitlines()
+
+        console = bench.Console(Terminal())
+        args = SimpleNamespace(game_id='example', repetitions=1, seconds=60, warmup=15)
+        with console.watch(args):
+            # The source baseline runs without the stitcher: its box stays, marked off.
+            console.case(bench.Case('decode'), 1, 1)
+            tall = rows(console)
+            self.assertRegex(tall[2], r'│ DEC ×2 │ ━▶ │ STITCH │ ━▶ discard')
+            self.assertRegex(tall[3], r'│ NVDEC  │    │  off   │')
+            # The boxes need a row to spare under the panel. Without it the pipeline is one line.
+            console.console.height = len(tall) + 1
+            self.assertEqual(rows(console), tall)
+            console.console.height = len(tall)
+            short = rows(console)
+            self.assertEqual(len(short), len(tall) - 4)
+            self.assertIn('DEC ×2 (NVDEC) ━▶ discard · off: STITCH · not run: DETECT, TRACK, CROP, ENC', short[1])
+            self.assertNotIn('│ STITCH │', '\n'.join(short))
+            console.console.height = 40
+            console.case(bench.Case('alpha', True), 1, 1)
+            self.assertIn('CUDA · Alpha · minimize on', '\n'.join(rows(console)))
+
+    def test_a_stream_without_the_arrow_gets_an_ascii_pipeline(self):
+        raw = io.BytesIO()
+        legacy = io.TextIOWrapper(raw, encoding='latin-1')
+        with mock.patch.dict(os.environ, {'TERM': 'xterm'}, clear=True):
+            console = bench.Console(legacy)
+            with console.watch(SimpleNamespace(game_id='example', repetitions=1, seconds=60, warmup=15)):
+                pass
+        legacy.flush()
+        self.assertIn(b'Pipeline: DEC x2 (NVDEC) -> [STITCH (CUDA)] -> discard, not run: DETECT, TRACK, CROP, ENC',
+                      raw.getvalue())
+
+    def test_a_suite_under_nohup_outlives_a_hangup(self):
+        def signalled(number):
+            os.kill(os.getpid(), number)
+            return bench.CANCEL_SIGNAL
+
+        before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        try:
+            # nohup hands the suite an ignored hangup: closing its terminal is then not a cancellation.
+            with bench.cancellation_handlers():
+                self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+                self.assertIsNone(signalled(signal.SIGHUP))
+                self.assertEqual(signalled(signal.SIGTERM), signal.SIGTERM)
+            self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+            # Without nohup a hangup cancels, as an interrupt does.
+            signal.signal(signal.SIGHUP, signal.SIG_DFL)
+            with bench.cancellation_handlers():
+                self.assertEqual(signalled(signal.SIGHUP), signal.SIGHUP)
+            self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_DFL)
+        finally:
+            signal.signal(signal.SIGHUP, before)
+            bench.CANCEL_SIGNAL = None
 
     def test_redirected_suite_and_summary_never_animate(self):
         args = SimpleNamespace(game_id='example', repetitions=1, seconds=60, warmup=5)
@@ -410,7 +499,8 @@ Missing plugins
             with mock.patch.object(bench.shutil, 'which', return_value=None):
                 result = bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
             self.assertTrue(result['valid'])
-            self.assertEqual(result['fps'], 61.5)
+            # The first sample only says that frames have started, and the last is cut short.
+            self.assertEqual(result['fps'], 62)
             self.assertEqual(result['hardware'], {})
             self.assertTrue((root / 'alpha-minimize-off-r1/result.json').is_file())
 
@@ -425,15 +515,26 @@ Missing plugins
                 start = ("print('HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=alpha minimize=0 "
                          "sink=discard', flush=True)" if backend == 'amd' else self.GRAPH)
                 done = 'HSTREAM_STITCH_BENCHMARK_COMPLETE frames=30' if backend == 'amd' else 'App run successful'
-                # Loads for half a second, then produces frames until it is interrupted, as a
-                # runtime does with a recording far longer than the run.
-                args = self.run_fixture(root, f'''
+                # The NVIDIA runtime is a child of its launcher, run.sh, which does not act on the
+                # interrupt itself: the request has to reach the whole session, not its leader.
+                launcher = '''
+                    import os, signal, sys
+                    if os.fork():
+                        signal.signal(signal.SIGINT, signal.SIG_IGN)
+                        sys.exit(os.waitstatus_to_exitcode(os.wait()[1]))
+                ''' if backend == 'nvidia' else ''
+                # Loads for half a second, starts slowly, then produces frames until it is
+                # interrupted, as a runtime does with a recording far longer than the run.
+                args = self.run_fixture(root, textwrap.dedent(launcher) + textwrap.dedent(f'''
                     import signal, time
                     asked = []
                     signal.signal(signal.SIGINT, lambda *_: asked.append(1))
                     {start}
                     print('**PERF: 0.00 (0.00){tail}', flush=True)
                     time.sleep(0.5)
+                    for _ in range(3):
+                        print('**PERF: 10.00 (10.00){tail}', flush=True)
+                        time.sleep(0.1)
                     while not asked:
                         print('**PERF: 60.00 (60.00){tail}', flush=True)
                         time.sleep(0.1)
@@ -441,12 +542,13 @@ Missing plugins
                     print('**PERF: 999.00 (60.00){tail}', flush=True)
                     print('**PERF: 999.00 (60.00){tail}', flush=True)
                     print('{done}', flush=True)
-                ''', timeout=30)
+                '''), timeout=30)
                 args.gpu_type, args.binary, args.seconds = backend, args.runner, 1.6
                 args.warmup = bench.WARMUP_FRACTION * args.seconds  # 0.4 s, as main() sets it.
                 with mock.patch.object(bench.shutil, 'which', return_value=None):
                     result = bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
                 self.assertTrue(result['valid'], result)
+                # Neither the slow start, which is warmup, nor the shutdown is in the rate.
                 self.assertEqual(result['fps'], 60)
                 self.assertEqual(result['returncode'], 0)
                 # The minute counts from the first frame, not from the launch.
@@ -473,10 +575,14 @@ Missing plugins
                     time.sleep(0.1)
             ''', timeout=30)
             args.seconds, args.warmup = 0.5, 0
+            self.assertEqual(bench.FINISH_SECONDS, 30)
             with mock.patch.object(bench.shutil, 'which', return_value=None), \
-                 mock.patch.object(bench, 'FINISH_SECONDS', 0.5):
+                 mock.patch.object(bench, 'FINISH_SECONDS', 0.5), \
+                 mock.patch.object(bench, 'stop_group', wraps=bench.stop_group) as stop:
                 with self.assertRaisesRegex(ValueError, 'did not finish within 0.5 seconds of being asked to'):
                     bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
+            # It has had its time: it is killed without a second wait.
+            self.assertEqual(stop.call_args.args[1:], (0,))
             with self.assertRaises(ProcessLookupError):
                 os.kill(int((root / 'fixture.pid').read_text()), 0)
             result = json.loads((root / 'alpha-minimize-off-r1/result.json').read_text())
@@ -575,8 +681,8 @@ Missing plugins
             self.assertEqual(sorted(summary['summary']), sorted(case.name for case in bench.cases()))
             self.assertTrue(all(run['valid'] for run in summary['runs']))
             # The source baseline reports a rate per camera; a stitched case reports one.
-            self.assertEqual(summary['summary']['decode']['fps'], 101.5)
-            self.assertEqual(summary['summary']['alpha-minimize-on']['fps'], 61.5)
+            self.assertEqual(summary['summary']['decode']['fps'], 102)
+            self.assertEqual(summary['summary']['alpha-minimize-on']['fps'], 62)
             self.assertEqual(json.loads((output / 'metadata.json').read_text())['status'], 'complete')
             launches = (root / 'launches.log').read_text().splitlines()
             self.assertEqual(len(launches), 7)
@@ -586,9 +692,10 @@ Missing plugins
             report = (output / 'REPORT.md').read_text()
             for label in ('Pipeline: `DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard · not run: DETECT, TRACK, CROP, '
                           'ENC`',
-                          'Each run lasts 2 wall seconds from its first positive FPS sample',
-                          'its first quarter (0 s) and the final sample are excluded',
-                          'Source/decode baseline: **101.50 FPS per camera**'):
+                          'Each run lasts 2 wall seconds from its first FPS sample with frames, however much video '
+                          'that is. Its first quarter (0 s) is warmup: a sample is counted when the interval it '
+                          'reports began after it.',
+                          'Source/decode baseline: **102.00 FPS per camera**'):
                 self.assertIn(label, report)
             self.assertEqual(json.loads((output / 'original-state-check.json').read_text()), {'unchanged': True})
 
@@ -650,7 +757,10 @@ Missing plugins
                 {self.PID}
                 time.sleep(60)
             ''', timeout=2)
-            with mock.patch.object(bench.shutil, 'which', return_value=None):
+            # The stand-in has no handler: started with interrupts ignored, as a background job of
+            # a script is, it would sit out the whole wait of a stop.
+            with mock.patch.object(bench.shutil, 'which', return_value=None), \
+                 mock.patch.object(bench, 'FINISH_SECONDS', 1):
                 with self.assertRaisesRegex(ValueError, 'exceeded'):
                     bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
             pid = int((root / 'fixture.pid').read_text())

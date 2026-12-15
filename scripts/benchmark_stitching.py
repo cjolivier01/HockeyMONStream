@@ -56,6 +56,9 @@ NATIVE_TIME_LIMIT_SECONDS = 24 * 3600
 FINISH_SECONDS = 30
 # The first quarter of every run is warmup and is not counted, whatever --seconds is.
 WARMUP_FRACTION = 0.25
+# A sample is stamped when the runner reads its line, a little after the runtime printed
+# it. Two stamps that should be a whole number of intervals apart can differ by this much.
+STAMP_SLACK_SECONDS = 0.1
 
 
 class Cancelled(RuntimeError):
@@ -80,7 +83,9 @@ def cancellation_handlers():
         global CANCEL_SIGNAL
         CANCEL_SIGNAL = number
 
-    previous = {number: signal.signal(number, requested) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    # A hangup the caller already ignores stays ignored: a suite under nohup outlives its terminal.
+    previous = {number: signal.signal(number, requested) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+                if number != signal.SIGHUP or signal.getsignal(number) is not signal.SIG_IGN}
     try:
         yield
     finally:
@@ -98,6 +103,14 @@ def timing(args):
     """What a run is, for the header."""
     return (f"{args.repetitions} repetitions · each run {args.seconds:g} s from its first frame, "
             f"the first quarter ({args.warmup:g} s) warmup")
+
+
+def run_sentence(args):
+    """What a run is and what of it is counted, for the report."""
+    return (f"Each run lasts {args.seconds:g} wall seconds from its first FPS sample with frames, however much video "
+            f"that is. Its first quarter ({args.warmup:g} s) is warmup: a sample is counted when the interval it "
+            "reports began after it. A recording that ends inside the run ends it early, and that run's last sample "
+            "is left out.")
 
 
 def stages(backend, case=None):
@@ -128,6 +141,25 @@ class Console:
                   "33": "yellow", "1;31": "bold red"}
         self.console.print(Text(text, style=styles.get(color, "")))
 
+    @property
+    def encoding(self):
+        return getattr(self.stream, "encoding", None) or "utf-8"
+
+    def panel(self, title, stage_list, sink, *parts):
+        """The live panel: the run's pipeline above `parts`.
+
+        The pipeline is drawn as boxes where the terminal has the rows for them, and
+        on one line where the panel would otherwise not fit and Rich would cut it.
+        """
+        def build(drawing):
+            return Panel(Group(drawing, *parts), title=Text(title, style="bold cyan"), border_style="cyan",
+                         subtitle="Ctrl+C stops the active run and saves diagnostics")
+
+        full = build(pipeline.diagram(stage_list, sink, self.console.width - 4, self.encoding))
+        if len(self.console.render_lines(full)) < self.console.height:
+            return full
+        return build(pipeline.line(stage_list, sink, self.encoding))
+
     @contextmanager
     def watch(self, args):
         self.rows = {case.name: {"case": case, "done": 0, "fps": None, "seconds": 0, "status": "queued"}
@@ -142,8 +174,8 @@ class Console:
         self.write(f"GPU: {getattr(args, 'gpu_name', 'unavailable')}. "
                    f"Calibrated overlap: {format_overlap(getattr(args, 'overlap', None))}.")
         self.write(timing(args))
-        encoding = getattr(self.stream, "encoding", None) or "utf-8"
-        self.console.print(Text("Pipeline: ") + pipeline.line(stages(self.backend), encoding=encoding), soft_wrap=True)
+        self.console.print(Text("Pipeline: ") + pipeline.line(stages(self.backend), encoding=self.encoding),
+                           soft_wrap=True)
         self.write(f"          {pipeline.LEGEND}.")
         # Manual refresh stays on the reader thread and is capped at 2 Hz. No
         # rendering thread competes with the workload or survives cancellation.
@@ -256,10 +288,8 @@ class Console:
                           duration(seconds), Text(state, style=style))
         # What the GPU is doing in this run: the stitcher's box is coloured as the stage
         # under test, and dimmed and marked off while the source baseline runs without it.
-        drawing = pipeline.diagram(stages(getattr(self, "backend", "nvidia"), self.current),
-                                   width=self.console.width - 4)
-        return Panel(Group(drawing, status, progress, table), title=Text("Stitching Calibration", style="bold cyan"),
-                     border_style="cyan", subtitle="Ctrl+C stops the active run and saves diagnostics")
+        return self.panel("Stitching Calibration", stages(getattr(self, "backend", "nvidia"), self.current),
+                          "discard", status, progress, table)
 
     def summary(self, summary, report):
         table = Table(title="Stitching results · mean FPS", box=box.ROUNDED, header_style="bold cyan")
@@ -719,18 +749,24 @@ def first_frame(sample):
 def steady_samples(samples, warmup, finish=None):
     """The samples a run is measured on.
 
-    The window opens `warmup` seconds after the first sample with frames and
-    closes when the runner asked the runtime to finish, at `finish`. The last
-    sample is left out as well: it is the one a run that ends by itself cuts short.
+    A sample reports the frames since the sample before it. It is counted when
+    that earlier sample was stamped at or after the end of the warmup, `warmup`
+    seconds after the first sample with frames, so that what it reports began
+    after the warmup. The stamps are the runner's, so the comparison allows
+    STAMP_SLACK_SECONDS. With `finish`, the moment the runner asked the runtime
+    to stop, later samples are left out. A run that ends by itself cuts its
+    last sample short, and that one is left out instead.
     """
     first = next((i for i, r in enumerate(samples) if first_frame(r)), None)
     if first is None:
         return []
-    start = samples[first]["elapsed"] + warmup
+    start = samples[first]["elapsed"] + warmup - STAMP_SLACK_SECONDS
+    end = len(samples) if finish is not None else len(samples) - 1
     # Keep mid-window zeros so the validator rejects interrupted measurements.
     # Native FPS after a stall already spans that gap; averaging the zero too
     # would count the stall twice, while dropping it would hide the interruption.
-    return [r for r in samples[first:-1] if r["elapsed"] >= start and (finish is None or r["elapsed"] <= finish)]
+    return [r for previous, r in zip(samples[first:end], samples[first + 1:end])
+            if previous["elapsed"] >= start and (finish is None or r["elapsed"] <= finish)]
 
 
 def measured_rates(steady, columns, interval, backend="nvidia"):
@@ -803,14 +839,15 @@ def release_private_copy(game):
     (game / "_hockeymon/game-operation.yaml").unlink(missing_ok=True)
 
 
-def stop_group(process):
-    # The benchmark created this session. Never signal other games or launches.
+def stop_group(process, grace=None):
+    """Interrupt the session the benchmark created, give it `grace` seconds (FINISH_SECONDS), then kill it."""
+    # Never signal other games or launches: this is the benchmark's own session.
     try:
         os.killpg(process.pid, signal.SIGINT)
     except ProcessLookupError:
         pass
     try:
-        process.wait(timeout=FINISH_SECONDS)
+        process.wait(timeout=FINISH_SECONDS if grace is None else grace)
     except subprocess.TimeoutExpired:
         pass
     try:
@@ -1048,7 +1085,9 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     A run lasts `args.seconds` of wall time from its first sample with frames,
     however much video that is. The runner then interrupts the runtime, which
     finishes as it does at the end of a recording: it drains, reports and
-    exits with status 0. A recording that ends sooner ends the run sooner.
+    exits with status 0. The request goes out STAMP_SLACK_SECONDS after the
+    run's length, so that the sample that ends the run is read first. A
+    recording that ends sooner ends the run sooner.
     """
     run_env = dict(env, GST_DEBUG_DUMP_DOT_DIR=str(out), GST_DEBUG_NO_COLOR="1")
     telemetry = Telemetry(out, args.gpu_id, args.gpu_type)
@@ -1057,6 +1096,7 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     began = time.monotonic()
     error = None
     started = finish = None  # Seconds into the run of its first frame and of the request to finish.
+    grace = None  # How long a stop waits; nothing more once the runtime has had its time to finish.
     try:
         telemetry.start()
         with (out / "stdout.log").open("w") as log, (out / "events.jsonl").open("w") as events:
@@ -1072,13 +1112,14 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
                     now = time.monotonic() - began
                     if now > args.timeout:
                         raise ValueError(f"Run exceeded {args.timeout:g} seconds of wall time")
-                    if finish is None and started is not None and now - started >= args.seconds:
+                    if finish is None and started is not None and now - started >= args.seconds + STAMP_SLACK_SECONDS:
                         finish = result["finish_requested"] = now
                         try:
                             os.killpg(process.pid, signal.SIGINT)
                         except ProcessLookupError:
                             pass  # It ended by itself in this instant.
                     if finish is not None and now - finish > FINISH_SECONDS:
+                        grace = 0
                         raise ValueError(f"Runtime did not finish within {FINISH_SECONDS} seconds of being asked to")
                     for key, _ in selector.select(timeout=0.25):
                         data = os.read(key.fileobj.fileno(), 65536)
@@ -1120,7 +1161,8 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
             result["fps_per_pair"] = rates[0]
         else:
             result["fps_per_source"] = rates
-        low, high = began + steady[0]["elapsed"], began + steady[-1]["elapsed"]
+        # The hardware counters of the same span: from the end of the warmup to the last counted sample.
+        low, high = began + started + args.warmup, began + steady[-1]["elapsed"]
         with telemetry.lock:
             all_hardware = list(telemetry.samples)
         hardware = [r for r in all_hardware if low <= r["timestamp"] <= high]
@@ -1136,7 +1178,7 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
         result["error"] = str(exc) or type(exc).__name__
     finally:
         if process is not None:
-            stop_group(process)
+            stop_group(process, grace)
             process.stdout.close()
             release_private_copy(args.game)
         telemetry.close()
@@ -1196,9 +1238,7 @@ def write_report(args, runs, metadata):
         lines.append(f"| {case.mode} | {'on' if case.minimize else 'off'} | {row['fps']:.2f} | "
                      f"{row['min_fps']:.2f}–{row['max_fps']:.2f} | {percentage:.1f}% | {row['bottleneck']} |")
     amd = metadata.get("gpu_type") == "amd"
-    lines += ["", f"Each run lasts {args.seconds:g} wall seconds from its first positive FPS sample, however much "
-              f"video that is; its first quarter ({args.warmup:g} s) and the final sample are excluded. "
-              "Case order reverses on alternate repetitions.", "",
+    lines += ["", run_sentence(args) + " Case order reverses on alternate repetitions.", "",
               ("AMD reads synchronized camera pairs through the Program VA readers. The baseline discards each pair "
                "after VA conversion. Each stitching case also runs the saved HIP FP16 stitcher and releases its "
                "completed panorama. All cases use the same camera alignment, geometry and start. "

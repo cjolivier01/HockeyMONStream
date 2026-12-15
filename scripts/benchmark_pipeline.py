@@ -48,51 +48,62 @@ def not_run(stages):
     return [name for name in STAGES if name not in drawn]
 
 
+def marks(encoding):
+    """The arrow, the separator and the multiplication sign, or their ASCII stand-ins.
+
+    A stream that cannot encode them would show `?` in their place.
+    """
+    try:
+        "━▶·×".encode(encoding or "ascii")
+        return "━▶", " · ", "×"
+    except (LookupError, UnicodeError):
+        return "->", ", ", "x"
+
+
 def line(stages, sink="discard", encoding="utf-8"):
     """The pipeline on one line, for a header or a log.
 
     `DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ [DETECT (TensorRT)] ━▶ discard · not run: TRACK, CROP, ENC`.
-    The measured stage is in brackets as well as in its colour, and is left out
-    of the line when it is off. A stream that cannot show the arrow gets `->`.
+    The measured stage is in brackets as well as in its colour. Switched off, it
+    leaves the chain and is named after it: `… ━▶ discard · off: DETECT · not run: …`.
+    A stream that cannot show the arrow gets `->`.
     """
-    try:
-        "━▶·×".encode(encoding or "ascii")
-        arrow, dot, times = " ━▶ ", " · ", "×"
-    except (LookupError, UnicodeError):
-        arrow, dot, times = " -> ", ", ", "x"
+    arrow, dot, times = marks(encoding)
     text = Text()
     for item in stages:
         if item.role == "off":
             continue
         words = item.label.replace("×", times) + (f" ({item.note.replace(' · ', dot)})" if item.note else "")
         text.append(f"[{words}]" if item.role == "measured" else words, style=STYLES[item.role])
-        text.append(arrow, style="dim")
+        text.append(f" {arrow} ", style="dim")
     text.append(sink)
-    left_out = not_run(stages)
-    if left_out:
-        text.append(f"{dot}not run: {', '.join(left_out)}", style="dim")
+    for title, names in (("off", [item.name for item in stages if item.role == "off"]), ("not run", not_run(stages))):
+        if names:
+            text.append(f"{dot}{title}: {', '.join(names)}", style="dim")
     return text
 
 
-def diagram(stages, sink="discard", width=None):
+def diagram(stages, sink="discard", width=None, encoding="utf-8"):
     """A box per stage with arrows between them, and the stages left out underneath.
 
     The measured stage's box has its own colour; switched off, it stays in its
     place, dimmed and marked off. Where the boxes would not fit in `width`
     columns, the one line is drawn instead.
     """
-    needed = sum(max(len(item.label), len(item.note)) + 4 for item in stages) + 4 * len(stages) + len(sink)
+    arrow, dot, times = marks(encoding)
+    labels = [(item.label.replace("×", times), item.note.replace(" · ", dot)) for item in stages]
+    needed = sum(max(len(label), len(note)) + 4 for label, note in labels) + 4 * len(stages) + len(sink)
     if width is not None and needed > width:
-        return line(stages, sink)
+        return line(stages, sink, encoding)
     grid = Table.grid(padding=(0, 1))
     cells = []
-    for item in stages:
+    for item, (label, note) in zip(stages, labels):
         style = STYLES[item.role]
-        content = Text(item.label, style=style if item.role == "off" else f"bold {style}", justify="center")
-        content.append("\n" + item.note, style="dim" if item.role == "off" else "default")
+        content = Text(label, style=style if item.role == "off" else f"bold {style}", justify="center")
+        content.append("\n" + note, style="dim" if item.role == "off" else "default")
         cells += [Panel(content, box=box.HEAVY if item.role == "measured" else box.ROUNDED, border_style=style,
                         padding=(0, 1), expand=False),
-                  Text("━▶", style="dim" if item.role == "off" else "bold")]
+                  Text(arrow, style="dim" if item.role == "off" else "bold")]
     cells.append(Text(sink))
     for _ in cells:
         grid.add_column(vertical="middle", no_wrap=True)

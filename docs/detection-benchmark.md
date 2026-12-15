@@ -35,9 +35,11 @@ Install Python 3, PyYAML, Rich and `ffprobe` or `gst-discoverer-1.0`.
 
 Each case runs three times, from the saved Playback start, with the case order
 reversed on alternate repetitions. A run lasts one minute of wall time, counted
-from its first frame, and `--seconds` sets another length. The first quarter of
-a run is warmup and is not counted, whatever its length: 15 seconds of the
-default minute, which leaves 45 seconds of measurement. The runner ends the run
+from the first rate sample that shows frames, and `--seconds` sets another
+length. The first quarter of a run is warmup, whatever its length: 15 seconds
+of the default minute. A rate sample reports the frames since the sample before
+it, and it is counted when that interval began after the warmup; with a sample
+a second, about 45 are counted in the default minute. The runner ends the run
 itself, by interrupting the runtime, which finishes as it does at the end of a
 recording. A minute covers more video in a faster case than in a slower one.
 The three-sample minimum and the stall and gap rules are the stitching
@@ -46,8 +48,8 @@ benchmark's.
 NVIDIA runs `hstream-cli --benchmark-detection`: the unpaced stitching-only
 graph plus primary inference on every stitched frame, into a fake sink. The
 rink filter, tracker, play tracker, crop, analytics, audio, every other output
-and any other stage the game or the launch switches on are off, and no rink
-mask is needed. The runner rejects a graph with any other stage. A launch with
+and any other stage the game or the launch switches on, camera sources apart,
+are off, and no rink mask is needed. The runner rejects a graph with any other stage. A launch with
 stitching off is refused. AMD runs the same flag on its own CLI: the Program VA
 readers, the saved HIP stitcher and the MIGraphX detector on every panorama,
 with the detections discarded.
@@ -55,7 +57,8 @@ with the detections discarded.
 Every detector launch states its inference file, and on NVIDIA its engine too,
 so a detector or a prepared engine saved in the game cannot stand in for the
 case being measured. AMD compiles the model the inference file names, and the
-baseline states no detector. Each run prints one record of what it measured,
+baseline states no detector. Each detector run prints one record of what it
+measured,
 
 ```text
 HSTREAM_DETECTION_BENCHMARK backend=nvidia source=uri-playlists config=<file> precision=<p> tiled=<0|1> sink=fake engine=<path>
@@ -125,18 +128,22 @@ would stop on a changed configuration.
 
 ## Reading the results
 
-The header, the live panel and `REPORT.md` draw the GPU stages of a run, each
-with what runs it on this backend:
+The header and `REPORT.md` draw the GPU stages of the suite, each with what
+runs it on this backend:
 
 ```text
-DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ [DETECT (TensorRT · hockey-roles · FP16)] ━▶ discard · not run: TRACK, CROP, ENC
+DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ [DETECT (TensorRT)] ━▶ discard · not run: TRACK, CROP, ENC
 ```
 
 The detector is the stage under test, so it has a colour of its own and, on a
-plain line, brackets. While the baseline runs, the panel keeps its box in
-place, dimmed and marked off. During an INT8 preparation the drawing is the
-sampling pass, which has no detector. The Program stages a benchmark has no
-part in are listed as not run.
+plain line, brackets. The live panel draws the stages of the run in hand as
+boxes and adds the model and precision to the detector's. While the baseline
+runs, the panel keeps that box in place, dimmed and marked off. During an INT8
+preparation the drawing is the sampling pass, which has no detector. The
+Program stages a benchmark has no part in are listed as not run. A terminal
+with too few rows for the boxes gets the one line in the panel, where a stage
+that is off is named after the chain (`off: DETECT`), and a stream that cannot
+show the arrow gets `->`.
 
 On a terminal, Rich draws a live panel: suite progress, the current model and
 precision, engine building, warmup and measuring status, a bar for the run's
@@ -151,7 +158,8 @@ written as `?`.
 
 SIGINT, SIGTERM and SIGHUP stop the active run or preparation, write the
 reports with the suite marked failed, and exit with 128 plus the signal number.
-A terminal that closes ends the suite the same way, as a hangup.
+A terminal that closes ends the suite the same way, as a hangup. A hangup the
+caller already ignores, as under `nohup`, does not stop the suite.
 
 The final tables give mean FPS per model and precision with the change against
 FP32, the mean GPU utilization while measuring, and bottleneck evidence.
