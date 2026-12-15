@@ -48,8 +48,11 @@ benchmark's.
 NVIDIA runs `hstream-cli --benchmark-detection`: the unpaced stitching-only
 graph plus primary inference on every stitched frame, into a fake sink. The
 rink filter, tracker, play tracker, crop, analytics, audio, every other output
-and any other stage the game or the launch switches on, camera sources apart,
-are off, and no rink mask is needed. The runner rejects a graph with any other stage. A launch with
+and any other stage the game or the launch switches on are off, and no rink
+mask is needed. Two things stay as configured: camera sources, and a stitcher
+preview that a configuration switches on (`pipeline.hmstitcher.ui-preview`),
+which adds a branch to the graph without a stage of its own. The runner rejects
+a graph with any other stage; it cannot see that branch. A launch with
 stitching off is refused. AMD runs the same flag on its own CLI: the Program VA
 readers, the saved HIP stitcher and the MIGraphX detector on every panorama,
 with the detections discarded.
@@ -162,7 +165,8 @@ The suite's controlling terminal closing ends it the same way, as a hangup. A
 terminal that is only its output, such as a pseudo-terminal a wrapper holds,
 sends no signal when it goes away: the next write to it fails, and the suite
 stops with status 1 and that error. A hangup the caller already ignores, as
-under `nohup`, does not stop the suite.
+under `nohup`, does not stop the suite; if its output is still the terminal
+that closed, the failed write then does, with status 1.
 
 The final tables give mean FPS per model and precision with the change against
 FP32, the mean GPU utilization while measuring, and bottleneck evidence.
