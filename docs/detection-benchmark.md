@@ -158,8 +158,11 @@ written as `?`.
 
 SIGINT, SIGTERM and SIGHUP stop the active run or preparation, write the
 reports with the suite marked failed, and exit with 128 plus the signal number.
-A terminal that closes ends the suite the same way, as a hangup. A hangup the
-caller already ignores, as under `nohup`, does not stop the suite.
+The suite's controlling terminal closing ends it the same way, as a hangup. A
+terminal that is only its output, such as a pseudo-terminal a wrapper holds,
+sends no signal when it goes away: the next write to it fails, and the suite
+stops with status 1 and that error. A hangup the caller already ignores, as
+under `nohup`, does not stop the suite.
 
 The final tables give mean FPS per model and precision with the change against
 FP32, the mean GPU utilization while measuring, and bottleneck evidence.
