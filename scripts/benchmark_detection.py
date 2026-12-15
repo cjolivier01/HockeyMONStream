@@ -224,7 +224,7 @@ class Console(bench.Console):
         # As in the stitching benchmark: manual refresh on the reader thread, at most 2 Hz.
         if self.color:
             self.live = Live(self.render(), console=self.console, auto_refresh=False, transient=True)
-            self.live.start(refresh=True)
+            self.drawn(lambda: self.live.start(refresh=True))
         try:
             yield
         finally:

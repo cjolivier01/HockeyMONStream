@@ -408,6 +408,11 @@ class DetectionBenchmarkTest(unittest.TestCase):
                 console.prepare(MODELS[0], "sampling stitched frames across the recording: 12/64")
                 console.recording(0.1875, 2470.2)
                 console.tick(force=True)
+                # The panel is redrawn at most twice a second: a tick right after a draw draws nothing.
+                drawn, console.last_refresh = len(stream.getvalue()), time.monotonic() + 3600
+                console.tick()
+                self.assertEqual(len(stream.getvalue()), drawn)
+                console.last_refresh = 0
                 console.prepared(MODELS[0], "/bundle/detector_int8.engine", built=True)
                 console.case(cases[1], 1, 2)
                 console.line("0:00:13 INFO nvinfer: Trying to create engine from model files")
@@ -423,6 +428,11 @@ class DetectionBenchmarkTest(unittest.TestCase):
                 console.finish({"case": "hockey-roles-fp32", "repetition": 1, "wall_seconds": 40, "fps": 60.5,
                                 "valid": True})
                 console.case(cases[2], 1, 2)
+                # The next run's bar starts over.
+                recorder = bench.RichConsole(width=120, record=True, file=io.StringIO(), color_system=None)
+                recorder.print(console.render())
+                self.assertIn("starting", next(row for row in recorder.export_text().splitlines()
+                                               if row.startswith("│ Run")))
                 console.finish({"case": "hockey-roles-fp16", "repetition": 1, "wall_seconds": 3, "valid": False,
                                 "error": "fixture failure"})
                 raise ValueError("fixture failure")
@@ -502,7 +512,8 @@ class DetectionBenchmarkTest(unittest.TestCase):
 
     def test_bottleneck_evidence_does_not_overclaim(self):
         self.assertIn("no valid no-detector baseline", detection.bottleneck(60, 0, {}))
-        self.assertIn("not the detector", detection.bottleneck(96, 100, {"gpu_percent": 99}))
+        self.assertEqual(detection.bottleneck(96, 100, {"gpu_percent": 99}),
+                         "At the no-detector baseline: decode and stitching limit this case, not the detector")
         # At the baseline the frame rate cannot rank detectors; the added load can.
         self.assertIn("; GPU 55% against 31% without it",
                       detection.bottleneck(96, 100, {"gpu_percent": 55.4}, {"gpu_percent": 31.2}))
@@ -510,8 +521,8 @@ class DetectionBenchmarkTest(unittest.TestCase):
         self.assertNotIn("against", detection.bottleneck(60, 100, {"gpu_percent": 95}, {"gpu_percent": 31}))
         self.assertIn("GPU limited", detection.bottleneck(60, 100, {"gpu_percent": 95}))
         self.assertIn("GPU limited", detection.bottleneck(60, 100, {"gpu_percent": 90}))
-        self.assertIn("with GPU headroom; CPU, parsing or synchronization needs profiling",
-                      detection.bottleneck(60, 100, {"gpu_percent": 89.9}))
+        self.assertEqual(detection.bottleneck(60, 100, {"gpu_percent": 89.9}), "Below the no-detector baseline with "
+                         "GPU headroom; CPU, parsing or synchronization needs profiling")
         # Without a GPU counter there is no headroom to speak of.
         self.assertEqual(detection.bottleneck(60, 100, {}),
                          "Below the no-detector baseline; GPU utilization was not measured, so the limit is unresolved")
@@ -627,6 +638,8 @@ class DetectionBenchmarkTest(unittest.TestCase):
                           "Below the no-detector baseline; GPU utilization was not measured",
                           "| hockey-roles | FP32 | 42.50 | 42.00–43.00 | 41.5% | +0.0% | — | — | 13.77 |",
                           "Baseline with no detector (decode and stitching only): **102.50 FPS**",
+                          "| Model | Precision | FPS | Run range | % of baseline | vs FP32 | GPU | Power | "
+                          "Added ms/frame | Evidence |",
                           f"INT8 engine for `hockey-roles`: `{built}`",
                           # What the suite ran and how a run is counted are in the report too.
                           "Pipeline: `DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ [DETECT (TensorRT)] ━▶ discard · not run: "
@@ -923,7 +936,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
                         parent.kill()
                         parent.wait()
 
-    def lose_terminal(self, term, measuring, controlling=True):
+    def lose_terminal(self, term, measuring, controlling=True, ignore_hangup=False):
         """Run a suite on a pseudo-terminal, close it during a measured run, and return (status, metadata)."""
         # With `controlling`, the pseudo-terminal becomes the command's controlling terminal, as a shell's is.
         session = ("import fcntl, os, sys, termios\nos.setsid()\nfcntl.ioctl(1, termios.TIOCSCTTY, 0)\n"
@@ -935,8 +948,12 @@ class DetectionBenchmarkTest(unittest.TestCase):
                 tool.write_text(SLEEPER)
             environment.update(FIXTURE_PID=str(root / "fixture.pid"), TERM=term, COLUMNS="120", LINES="40")
             driver = root / "driver.py"
-            driver.write_text(DRIVER.format(scripts=str(Path(detection.__file__).parent),
-                                            argv=argv + ["--precisions=fp32"]))
+            text = DRIVER.format(scripts=str(Path(detection.__file__).parent), argv=argv + ["--precisions=fp32"])
+            if ignore_hangup:
+                default = "signal.signal(signal.SIGHUP, signal.SIG_DFL)"
+                self.assertEqual(text.count(default), 1)
+                text = text.replace(default, "signal.signal(signal.SIGHUP, signal.SIG_IGN)")
+            driver.write_text(text)
             command = [sys.executable, str(driver)]
             if controlling:
                 command = [sys.executable, "-c", session] + command
@@ -984,6 +1001,15 @@ class DetectionBenchmarkTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual((metadata["status"], metadata["error"]), ("failed", "[Errno 5] Input/output error"))
 
+    def test_an_ignored_hangup_leaves_the_failed_write_to_end_the_suite(self):
+        # The caller ignores the hangup, as under nohup, but the suite's output is still the
+        # terminal that closes: nothing cancels the suite, and its next write fails.
+        status, metadata = self.lose_terminal("xterm", b"running", ignore_hangup=True)
+        self.assertEqual(status, 1)
+        self.assertEqual((metadata["status"], metadata["error"]), ("failed", "[Errno 5] Input/output error"))
+
+    # The panel is drawn at this size, whatever terminal the test itself runs in.
+    @mock.patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "120", "LINES": "40"}, clear=True)
     def test_a_lost_terminal_leaves_the_signal_as_the_outcome(self):
         class Lost(Terminal):
             """A terminal that goes away, and hangs the suite up, at the first write that holds `mark`."""
@@ -1021,14 +1047,21 @@ class DetectionBenchmarkTest(unittest.TestCase):
 
             # The header's pipeline, which is drawn apart from the lines around it.
             stream, console, args = lost("Pipeline: ")
+            started = []
 
-            def header():
+            def start():
                 with console.watch(args, cases):
-                    self.fail("the header was drawn on a terminal that had gone")
-            self.assertEqual(raised(header), hangup)
+                    started.append(stream.mark)
+            self.assertEqual(raised(start), hangup)
             self.assertNotIn("Pipeline", stream.getvalue())
 
-            # The live panel.
+            # The panel's first draw, which comes before any run: the suite never starts.
+            stream, console, args = lost("Ctrl+C stops the active run")
+            self.assertEqual(raised(start), hangup)
+            self.assertIn("Pipeline: ", stream.getvalue())
+            self.assertEqual(started, [])
+
+            # The live panel, redrawn.
             stream, console, args = lost()
             seen = []
             with console.watch(args, cases):
@@ -1138,6 +1171,13 @@ class DetectionBenchmarkTest(unittest.TestCase):
                                                "hardware": {"gpu_percent": 84}}}, Path("/tmp/report.md"), args)
         for title in ("Detection results · mean FPS on stitched frames", "GPU utilization while measuring"):
             self.assertIn(title, stream.getvalue())
+        # The second table is the detectors' load: the baseline's counter alone does not draw it.
+        stream = io.StringIO()
+        detection.Console(stream).summary(
+            {"baseline": {"fps": 100, "hardware": {"gpu_percent": 31}},
+             "hockey-roles-fp32": {"fps": 40, "bottleneck": "GPU limited", "hardware": {}}}, Path("/tmp/report.md"), args)
+        self.assertIn("Detection results", stream.getvalue())
+        self.assertNotIn("GPU utilization while measuring", stream.getvalue())
 
     def test_make_target_builds_and_requires_a_game(self):
         makefile = (detection.REPO / "Makefile").read_text()

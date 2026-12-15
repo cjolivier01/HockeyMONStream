@@ -17,7 +17,8 @@ bool expect(bool condition, const char* message) {
 std::set<std::string> enabled_sections(const YAML::Node& pipeline) {
   std::set<std::string> names;
   for (const auto& entry : pipeline) {
-    if (entry.second.IsMap() && entry.second["enable"] && entry.second["enable"].as<int>() != 0)
+    if (entry.first.IsScalar() && entry.second.IsMap() && entry.second["enable"] &&
+        entry.second["enable"].as<int>() != 0)
       names.insert(entry.first.as<std::string>());
   }
   return names;
@@ -35,6 +36,7 @@ int main() {
 pipeline:
   source0: {enable: 1}
   source1: {enable: 1}
+  source2: {enable: 1}
   streammux: {batch-size: 2}
   hmstitcher: {enable: 1, show: 1}
   primary-gie: {enable: 0, interval: 4, config-file: detector.yaml}
@@ -52,6 +54,9 @@ pipeline:
   tiled-display: {enable: true}
   some-later-stage: {enable: 1}
   resource-monitor: {enable: 1}
+  hmnew-stage: {enable: 1}
+  ? [not, a, name]
+  : {enable: 1}
   label: a scalar, not a section
   notes: [not, a, section]
   sink0: {enable: 0, type: 3, sync: 1, sink-id: 4}
@@ -64,8 +69,9 @@ pipeline:
   YAML::Node pipeline = config["pipeline"];
   configure_detection_benchmark_pipeline(pipeline);
   ok &= expect(
-      enabled_sections(pipeline) == std::set<std::string>({"source0", "source1", "hmstitcher", "primary-gie", "sink0"}),
-      "the benchmark graph is the cameras, the stitcher, the detector and one sink");
+      enabled_sections(pipeline) ==
+          std::set<std::string>({"source0", "source1", "source2", "hmstitcher", "primary-gie", "sink0"}),
+      "the benchmark graph is the cameras as configured, the stitcher, the detector and one sink");
   ok &= expect(
       pipeline["primary-gie"]["interval"].as<int>() == 0 &&
           pipeline["primary-gie"]["config-file"].as<std::string>() == "detector.yaml",
@@ -87,6 +93,11 @@ pipeline:
   ok &= expect(
       pipeline["resource-monitor"]["enable"].as<int>() == 0,
       "only a name that begins with `source` is a camera source");
+  ok &= expect(pipeline["hmnew-stage"]["enable"].as<int>() == 0, "only the stitcher itself is kept among `hm` stages");
+  bool unnamed = false;
+  for (const auto& entry : pipeline)
+    unnamed |= entry.first.IsSequence() && entry.second["enable"].as<int>() == 1;
+  ok &= expect(unnamed, "an entry whose key is not a name is left as it is");
   ok &= expect(
       !pipeline["streammux"]["enable"] && !pipeline["tests"]["enable"] &&
           pipeline["streammux"]["batch-size"].as<int>() == 2,
@@ -96,7 +107,7 @@ pipeline:
       "an entry that is not a section is left as it is");
   // The policy is applied again after configuration completes; it must hold.
   configure_detection_benchmark_pipeline(pipeline);
-  ok &= expect(enabled_sections(pipeline).size() == 5, "applying the benchmark graph twice must not change it");
+  ok &= expect(enabled_sections(pipeline).size() == 6, "applying the benchmark graph twice must not change it");
   YAML::Node none;
   configure_detection_benchmark_pipeline(none);
   ok &= expect(!none.IsMap(), "a pipeline that is not a map is left as it is");

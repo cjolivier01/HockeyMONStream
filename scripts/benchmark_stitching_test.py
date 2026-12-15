@@ -137,6 +137,11 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(stamps(bench.steady_samples(jitter, 15, 18.1)), [16, 17, 18])
         jitter[1]['elapsed'] = 14.85
         self.assertEqual(stamps(bench.steady_samples(jitter, 15, 18.1)), [17, 18])
+        # Three counted samples are the least a run is measured on.
+        three = [{'elapsed': t, 'fps': [60.0]} for t in (1, 2, 3)]
+        self.assertEqual(bench.measured_rates(three, 1, 1), [60.0])
+        with self.assertRaisesRegex(ValueError, 'Fewer than three steady FPS samples'):
+            bench.measured_rates(three[:2], 1, 1)
         # A run's clock starts at the first sample in which every camera has frames.
         self.assertFalse(bench.first_frame({'fps': [60, 0]}))
         self.assertFalse(bench.first_frame({'fps': []}))
@@ -267,6 +272,12 @@ Missing plugins
             def isatty(self):
                 return True
 
+        def run_row(console):
+            """The panel's row for the run in hand, without colour: only the filled part of its bar is drawn."""
+            recorder = bench.RichConsole(width=100, record=True, file=io.StringIO(), color_system=None)
+            recorder.print(console.render())
+            return next(row for row in recorder.export_text().splitlines() if row.startswith('│ Run'))
+
         stream = Terminal()
         args = SimpleNamespace(game_id='example', repetitions=2, seconds=60, warmup=15)
         console = bench.Console(stream)
@@ -280,12 +291,20 @@ Missing plugins
                 console.sample([61], '**PERF: 61.00 (60.00)', 40)
                 console.first_frame_at = time.monotonic() - 30
                 console.tick(force=True)
+                half = run_row(console)
                 # Past its length, while the runtime finishes, the bar stays full.
                 console.first_frame_at -= 60
                 console.tick(force=True)
+                full = run_row(console)
+                self.assertIn('30/60 s', half)
+                self.assertIn('60/60 s', full)
+                self.assertGreater(full.count('━'), 20)
+                self.assertTrue(abs(2 * half.count('━') - full.count('━')) <= 2, (half, full))
                 console.finish({'case': 'alpha-minimize-off', 'mode': 'alpha', 'minimize_blend': False,
                                 'repetition': 1, 'wall_seconds': 40, 'fps': 60.5, 'valid': True})
                 console.case(bench.Case('alpha', True), 1, 2)
+                # The next run's bar starts over.
+                self.assertIn('starting', run_row(console))
                 console.finish({'case': 'alpha-minimize-on', 'mode': 'alpha', 'minimize_blend': True,
                                 'repetition': 1, 'wall_seconds': 3, 'valid': False, 'error': 'fixture failure'})
                 raise ValueError('fixture failure')
@@ -407,6 +426,7 @@ Missing plugins
         self.assertIn('Pipeline: `DEC ×2 (VA-API) ━▶ [STITCH (HIP)] ━▶ discard · not run: DETECT, TRACK, CROP, ENC`',
                       report)
         self.assertNotIn('NVDEC', report)
+        self.assertIn('All cases use the same camera alignment, geometry and start.', report)
 
     def test_a_stream_without_the_arrow_gets_an_ascii_pipeline(self):
         raw = io.BytesIO()
@@ -437,6 +457,15 @@ Missing plugins
             with bench.cancellation_handlers():
                 self.assertEqual(signalled(signal.SIGHUP), signal.SIGHUP)
             self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_DFL)
+            # Only the hangup is left as it was found: an interrupt the caller ignores, as a
+            # background job of a script has it, still cancels the suite, and is ignored again after it.
+            interrupt = signal.signal(signal.SIGINT, signal.SIG_IGN)
+            try:
+                with bench.cancellation_handlers():
+                    self.assertEqual(signalled(signal.SIGINT), signal.SIGINT)
+                self.assertIs(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+            finally:
+                signal.signal(signal.SIGINT, interrupt)
         finally:
             signal.signal(signal.SIGHUP, before)
             bench.CANCEL_SIGNAL = None
@@ -574,6 +603,8 @@ Missing plugins
             args = self.run_fixture(root, '''
                 import os, time
                 assert os.environ['GST_DEBUG_NO_COLOR'] == '1'
+                # It runs beside the game and leaves its claim on it, although it ends well.
+                open('game/_hockeymon/game-operation.yaml', 'w').write('kind: pipeline')
                 print('HSTREAM_PIPELINE_MODE mode=stitching-calibration-only', flush=True)
                 print('Enabled bins: \\n  hmstitcher\\n  source0\\n  source1\\n  sink0', flush=True)
                 for fps in (60, 61, 62, 63, 1):
@@ -584,6 +615,8 @@ Missing plugins
             with mock.patch.object(bench.shutil, 'which', return_value=None):
                 result = bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
             self.assertTrue(result['valid'])
+            # The claim is dropped after every run, not only after one that died.
+            self.assertFalse((root / 'game/_hockeymon/game-operation.yaml').exists())
             # The first sample only says that frames have started, and the last is cut short.
             self.assertEqual(result['fps'], 62)
             self.assertEqual(result['hardware'], {})
@@ -628,8 +661,8 @@ Missing plugins
                     print('**PERF: 999.00 (60.00){tail}', flush=True)
                     print('{done}', flush=True)
                 '''), timeout=30)
-                args.gpu_type, args.binary, args.seconds = backend, args.runner, 1.6
-                args.warmup = bench.WARMUP_FRACTION * args.seconds  # 0.4 s, as main() sets it.
+                args.gpu_type, args.binary, args.seconds = backend, args.runner, 1.8
+                args.warmup = bench.WARMUP_FRACTION * args.seconds  # 0.45 s, as main() sets it.
                 with mock.patch.object(bench.shutil, 'which', return_value=None):
                     result = bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
                 self.assertTrue(result['valid'], result)
@@ -639,9 +672,16 @@ Missing plugins
                 # The minute counts from the first frame, not from the launch.
                 ran = result['finish_requested'] - result['first_frame']
                 self.assertGreaterEqual(result['first_frame'], 0.5)
-                self.assertTrue(1.6 <= ran < 6, ran)  # Generous above: the host may be busy.
+                self.assertTrue(1.8 <= ran < 6, ran)  # Generous above: the host may be busy.
                 window = [sample['elapsed'] for sample in result['steady_samples']]
-                self.assertGreaterEqual(window[0], result['first_frame'] + 0.4)
+                # The interval the first counted sample reports began after the warmup, within the
+                # stamps' slack, and it is the first one that did.
+                stamps = [sample['elapsed'] for sample in result['samples']]
+                first = stamps.index(window[0])
+                warm = result['first_frame'] + args.warmup - bench.STAMP_SLACK_SECONDS
+                self.assertGreaterEqual(stamps[first - 1], warm)
+                self.assertLess(stamps[first - 2], warm)
+                self.assertGreater(stamps[first - 2], result['first_frame'])
                 # The run's end decides what is counted, not the moment the request went out: the
                 # stand-in's samples come fast enough for one to be read between the two.
                 end = bench.run_end(result['first_frame'], args.seconds)
@@ -743,9 +783,9 @@ Missing plugins
             result = json.loads((root / 'alpha-minimize-off-r1/result.json').read_text())
             self.assertFalse(result['valid'])
             # The bound counts from the request, and the run is over when it has passed: neither a
-            # second wait of the same length nor a bound counted twice fits under one and a half.
+            # second wait of the same length, nor a bound counted twice, nor one a second longer.
             after = result['wall_seconds'] - result['finish_requested']
-            self.assertTrue(3 <= after < 4.5, after)
+            self.assertTrue(3 <= after < 3.75, after)
 
     def test_a_run_that_dies_releases_the_private_copy_and_says_why(self):
         with tempfile.TemporaryDirectory() as directory:
