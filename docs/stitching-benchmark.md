@@ -61,11 +61,14 @@ a second. The comparison allows a tenth of a second, because a sample is
 stamped when the runner reads it. For the same reason the runner asks the
 runtime to finish a tenth of a second after the run's length, so that the
 sample that ends the run is read first, and it counts no sample stamped later
-than that. The default start is the saved Playback start. Runs are sequential, with the case order reversed in alternate
-repetitions. At least three counted samples must remain. A recording that ends
-inside the run ends it early, and the last sample of such a run, which the end
-cuts short, is left out. A faster case gets further into the recording in its
-minute than a slower one.
+than that. The default start is the saved Playback start. Runs are sequential,
+with the case order reversed in alternate repetitions. At least three counted
+samples must remain. A recording that ends inside the run ends it early, and
+the last sample of such a run, which the end cuts short, is left out. The one
+exception is a recording that ends in the run's last instants, while the runner
+is already asking the runtime to finish: the runner cannot tell the two ends
+apart, and counts that sample if it is stamped inside the run. A faster case
+gets further into the recording in its minute than a slower one.
 Zero-FPS samples after startup or gaps longer than two sample intervals make a
 window invalid. Native instantaneous FPS already spans a stall on recovery;
 averaging those values would mismeasure throughput. Inspect CPU/I/O contention,
