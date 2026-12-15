@@ -26,6 +26,7 @@
 #include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QWidget>
 
+#include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QList>
 #include <QtCore/QProcess>
@@ -1136,6 +1137,14 @@ class HStreamWindow : public QMainWindow {
   QString active_calibration_stage_;
   std::map<QString, QLabel*> calibration_stage_icons_;
   std::map<QString, QLabel*> calibration_stage_labels_;
+  std::map<QString, QLabel*> calibration_stage_durations_;
+  // How long each stage has been the active one in the calibration this dialog
+  // shows: a clock that runs while the stage is active, and its total so far.
+  struct CalibrationStageTime {
+    QElapsedTimer running;
+    qint64 total_ms{0};
+  };
+  std::map<QString, CalibrationStageTime> calibration_stage_times_;
   int dynamic_rtsp_count_{0};
   std::map<QString, QLabel*> output_states_;
   std::map<QString, QCheckBox*> output_toggles_;
