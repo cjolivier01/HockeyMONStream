@@ -71,7 +71,9 @@ struct StitcherOutputFailureTestPeer {
       stitch_context_->cudaBlendLoneTaps.reset();
       auto& levels = *stitch_context_->laplacian_blend_context;
       if (levels.d_maskPyr.size() > 1 && levels.d_maskPyr[1]) {
-        allocation_failure_armed_ = cudaFree(levels.d_maskPyr[1]) == cudaSuccess;
+        // The buffer is released the way the blender allocated it: the plain free is no part of the
+        // stream-ordered allocator, and a HIP build has no name for it.
+        allocation_failure_armed_ = hm::gpu::FreeDeviceReady(levels.d_maskPyr[1]) == cudaSuccess;
         levels.d_maskPyr[1] = nullptr;
       }
     }
