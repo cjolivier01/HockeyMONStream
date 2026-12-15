@@ -18,6 +18,7 @@
 #include "hstream/src/libs/common/pipeline_utils.h"
 #include "hstream/src/libs/stitching/CalibrationFailure.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
+#include "hstream/src/libs/stitching/Orientation.h"
 #include "hstream/src/libs/stitching/RinkSegmentation.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 
@@ -359,10 +360,10 @@ class Configurator {
   std::map<std::string, int> playtracker_runtime_lock_fds_;
 
   bool set_stream_offsets_{false};
-  // Test seam. Where set, it stands in for the rink model when
-  // gather_stitching_videos infers camera roles, so that a test can take a
-  // start through an inference without the model.
-  std::function<absl::StatusOr<stitching::RinkProfile>(const cv::Mat&)> infer_rink_for_test_;
+  // Test seam. Where set, it stands in for creating the rink model's session
+  // when gather_stitching_videos infers camera roles, so that a test can take
+  // a start through an inference without the model.
+  std::function<absl::StatusOr<stitching::RinkOrientationInference>()> create_rink_inference_for_test_;
 };
 
 template <typename T_ENUM>

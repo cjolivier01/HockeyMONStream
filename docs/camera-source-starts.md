@@ -163,6 +163,79 @@ does for its sources, and never reads a recording's content. A game moved or
 copied with its timestamps keeps its record, and so does a copy made of hard
 links, because neither the game's location nor an inode is in it.
 
+## A start that infers and synchronizes
+
+A game of two cameras with nothing saved infers its roles and synchronizes its
+cameras in one start, and the parts that do not need each other do not wait
+for each other. While the rink model's session is created, each camera's
+frame is read on a thread of its own, and so is each camera's audio for
+synchronization, which is the same audio whichever camera turns out to be
+Left. Once the session exists the two frames are inferred one after the other
+and the roles are saved, and the audio already read is correlated with Left's
+first. Every chapter's track format, which the start reads next for the frame
+size and rate, is read on one more thread meanwhile; `ReadCameraTrackFormat`
+remembers a chapter, so the pass that follows opens none again. A start that
+keeps its roles and synchronizes again has nothing to read ahead of: it reads
+Left's audio and then Right's, and the formats in their pass, as before.
+
+Only a pair is read ahead. Each recording number in a game's root and each
+`camN` directory is a camera, so a folder can hold any number of them, and
+only two can be given sides. With one camera, or with more than two, each
+frame is read when its camera's turn comes, one at a time, and no audio or
+track format is read: the start fails as it always did, when a camera finds
+its side taken, the third at the latest, or a single one has no partner.
+
+The frame is the one at the camera's source start. A camera without a start
+is read from its file's first frame with one decoder thread. By default OpenCV
+gives FFmpeg's decoder a thread for each processor, sixteen at most from 4.7,
+each working on a frame of its own, so they decode that many frames to return
+the first; one thread returns it sooner and leaves the cores to the session.
+A camera with a start
+is another matter: OpenCV reaches the start by decoding forward from a
+keyframe before it, dozens of frames of a recording that has a keyframe every
+second, and one thread is then the slowest way there. Such a read uses six
+threads: on a host of eight cores a start with six is within 0.3 s of one with
+four, either way, and on the Jetson's twelve the frame comes seconds sooner.
+The frame's bytes are the same whatever the count.
+[calibration-wall-time.md](calibration-wall-time.md) has the figures.
+
+The count is a setting OpenCV has from 4.7. A build against an older one,
+Ubuntu 24.04's 4.6 among them, has no way to set it, and 4.6 gives a decoder a
+thread for each processor however many there are. Two such decoders at once
+would hold a frame for every one of their threads, twice what the frames held
+when they were read one after the other. Such a build therefore reads the
+pair's two frames one after the other, in camera order, on one thread, still
+beside the session.
+
+The start returns and saves what doing these in turn gave: the session, each
+camera's frame and its inference before the next camera's, then Left's audio
+and Right's. Whatever fails first in that order is what is reported, whichever
+thread met its failure first, and nothing is saved that the same failure left
+unsaved before: a start whose session cannot be created saves no roles, and
+one whose cameras cannot be synchronized keeps the roles it inferred. Audio
+read ahead is taken only where it is of the very window and length
+synchronization is about to read; a camera whose audio is not is read again.
+That happens when one camera has less than fifteen seconds left after its
+start, which shortens what is read of both. With `sync_method` `imu` or `auto`
+no audio is read ahead.
+
+Every return waits for frames, audio and formats that are being read; none of
+them is interrupted, and no thread outlives the start. A start whose session
+cannot be created therefore says so once the frames are read: a quarter of a
+second later than it did without a camera start, and over two seconds later
+with starts of 5 s. A build against an OpenCV before 4.7, which reads the two
+frames one after the other, also begins the second read after the session has
+failed and waits for it; `docs/calibration-wall-time.md` has one such start.
+`common/RunAhead` starts each of them and its future waits
+for it; the two frames read on one thread are begun with `RunAheadInTurn`,
+whose last future waits for both. The session is created and used on the
+thread that called. hstream-cli
+installs its interrupt handler when its first pipeline exists, so a Stop or a
+signal during a first start ends the process and its threads at once. What it
+leaves is what a start interrupted there always left: no roles before they are
+saved, the roles without offsets after, and the game owned by the ended
+process ([ownership-recovery.md](ownership-recovery.md)).
+
 ## Seeking and backends
 
 NVIDIA playback and synchronization use video-track chapter durations, excluding audio tails. NVIDIA playback skips complete chapters by that duration, requests the preceding

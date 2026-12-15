@@ -4,11 +4,14 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <future>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <string_view>
 
 #include <sys/stat.h>
@@ -22,10 +25,21 @@ extern "C" {
 #include <libswresample/swresample.h>
 }
 
+#include "hstream/src/libs/common/RunAhead.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/stitching/CrossCorrelation.h"
 
 namespace hm::stitching {
 namespace {
+// How much of each camera's window audio synchronization correlates, and the
+// least it can do with.
+constexpr double kAudioSeconds = 15;
+constexpr double kMinimumAudioSeconds = 0.5;
+
+absl::Status sample_rate_mismatch() {
+  return absl::FailedPreconditionError("Synchronization audio tracks must have matching sample rates");
+}
+
 struct AudioInput {
   AVFormatContext* format{nullptr};
   AVCodecContext* codec{nullptr};
@@ -127,7 +141,7 @@ absl::StatusOr<std::vector<float>> ReadAudio(const CameraRecordingWindow& window
     if (rate == 0)
       rate = input.codec->sample_rate;
     if (rate <= 0 || input.codec->sample_rate != rate)
-      return absl::FailedPreconditionError("Synchronization audio tracks must have matching sample rates");
+      return sample_rate_mismatch();
 #if LIBAVUTIL_VERSION_MAJOR >= 57
     AVChannelLayout mono = AV_CHANNEL_LAYOUT_MONO;
     if (swr_alloc_set_opts2(
@@ -209,7 +223,90 @@ absl::StatusOr<std::vector<float>> ReadAudio(const CameraRecordingWindow& window
   }
   return output;
 }
+
+// One camera's audio as one read found it.
+struct AudioRead {
+  // The window read and how much of it.
+  CameraRecordingWindow window;
+  double seconds{0};
+  // The sample rate: the one the read was given, or that of the camera's
+  // first chapter once a read that was given none has got that far.
+  int rate{0};
+  absl::StatusOr<std::vector<float>> samples = absl::UnknownError("The synchronization audio was not read");
+};
+
+// Reads `seconds` of a window at `rate`, where zero stands for the rate the read finds.
+AudioRead read_audio(const CameraRecordingWindow& window, double seconds, int rate = 0) {
+  AudioRead read{window, seconds, rate};
+  hm::ScopedStepTimer timer(
+      "startup",
+      "sync-audio",
+      window.chapters.empty() ? std::string()
+                              : std::filesystem::path(window.chapters.front().file).filename().string());
+  read.samples = ReadAudio(window, seconds, read.rate);
+  return read;
+}
+
+// Whether two windows are the same audio: ReadAudio reads nothing else of a window.
+bool same_audio(const CameraRecordingWindow& one, const CameraRecordingWindow& other) {
+  return std::equal(
+      one.chapters.begin(),
+      one.chapters.end(),
+      other.chapters.begin(),
+      other.chapters.end(),
+      [](const CameraChapterSlice& a, const CameraChapterSlice& b) {
+        return std::filesystem::path(a.file).lexically_normal() == std::filesystem::path(b.file).lexically_normal() &&
+            a.start_seconds == b.start_seconds && a.duration_seconds == b.duration_seconds;
+      });
+}
 } // namespace
+
+struct SynchronizationAudioAhead::Impl {
+  // Reads on their way, and the ones that have ended and nobody has taken.
+  std::vector<std::future<std::optional<AudioRead>>> begun;
+  std::vector<AudioRead> ended;
+
+  // The read begun for this window at this length, where there is one. Waits for every read begun.
+  std::optional<AudioRead> Take(const CameraRecordingWindow& window, double seconds) {
+    for (auto& reading : begun)
+      if (auto read = reading.get())
+        ended.push_back(std::move(*read));
+    begun.clear();
+    for (auto read = ended.begin(); read != ended.end(); ++read) {
+      if (read->seconds != seconds || !same_audio(read->window, window))
+        continue;
+      std::optional<AudioRead> taken(std::move(*read));
+      ended.erase(read);
+      return taken;
+    }
+    return std::nullopt;
+  }
+};
+
+SynchronizationAudioAhead::SynchronizationAudioAhead() : impl_(std::make_unique<Impl>()) {}
+
+SynchronizationAudioAhead::~SynchronizationAudioAhead() = default;
+
+void SynchronizationAudioAhead::Begin(std::vector<std::string> files, double start_seconds) {
+  impl_->begun.push_back(hm::RunAhead([files = std::move(files), start_seconds]() -> std::optional<AudioRead> {
+    // A camera this cannot read is left to the call that synchronizes: it
+    // meets the same obstacle and reports it in its own turn. What a read
+    // throws is left to it too: asked for here, it would be rethrown when the
+    // first camera is taken, whichever camera's read it was.
+    try {
+      const auto window = CameraRecordingWindowAt(files, start_seconds, kSynchronizationWindowSeconds);
+      if (!window.ok())
+        return std::nullopt;
+      // As long as synchronization reads unless the other camera has less to give, which a read here cannot know.
+      const double seconds = std::min(kAudioSeconds, window->duration_seconds);
+      if (seconds < kMinimumAudioSeconds)
+        return std::nullopt;
+      return read_audio(*window, seconds);
+    } catch (...) {
+      return std::nullopt;
+    }
+  }));
+}
 
 absl::StatusOr<media::DisplayTransform> ReadCameraDisplayTransform(const std::string& file) {
   AudioInput input;
@@ -375,15 +472,31 @@ absl::StatusOr<CameraRecordingWindow> CameraRecordingWindowAt(
 
 absl::StatusOr<std::pair<double, double>> synchronize_by_audio(
     const CameraRecordingWindow& left,
-    const CameraRecordingWindow& right) {
-  const double seconds = std::min({15.0, left.duration_seconds, right.duration_seconds});
-  if (seconds < 0.5)
+    const CameraRecordingWindow& right,
+    SynchronizationAudioAhead* ahead) {
+  const double seconds = std::min({kAudioSeconds, left.duration_seconds, right.duration_seconds});
+  if (seconds < kMinimumAudioSeconds)
     return absl::FailedPreconditionError("Camera starts leave less than half a second for audio synchronization");
+  // A camera's audio at `rate`, which the first camera read sets: read here,
+  // or taken from a read that began ahead of this call with no rate. Such a
+  // read whose first chapter has another rate than `rate` would have failed
+  // there, on the rate, had it begun with it. One that has the same rate, or
+  // that never got as far as its rate, did what a read at `rate` does.
   int rate = 0;
-  auto a = ReadAudio(left, seconds, rate);
+  const auto audio = [&](const CameraRecordingWindow& window) -> absl::StatusOr<std::vector<float>> {
+    auto read = ahead ? ahead->impl_->Take(window, seconds) : std::nullopt;
+    if (!read)
+      read = read_audio(window, seconds, rate);
+    else if (rate != 0 && read->rate > 0 && read->rate != rate)
+      return sample_rate_mismatch();
+    if (rate == 0)
+      rate = read->rate;
+    return std::move(read->samples);
+  };
+  auto a = audio(left);
   if (!a.ok())
     return a.status();
-  auto b = ReadAudio(right, seconds, rate);
+  auto b = audio(right);
   if (!b.ok())
     return b.status();
   if (a->size() != b->size() || a->empty())
@@ -393,7 +506,9 @@ absl::StatusOr<std::pair<double, double>> synchronize_by_audio(
     for (auto& value : *samples)
       value -= mean;
   }
+  hm::ScopedStepTimer correlate_timer("startup", "sync-correlate");
   const auto correlation = full_correlate_fft(*a, *b);
+  correlate_timer.Stop();
   const auto peak = std::max_element(correlation.begin(), correlation.end());
   const auto lag = int64_t(a->size()) - 1 - std::distance(correlation.begin(), peak);
   double aa = 0, bb = 0, ab = 0;

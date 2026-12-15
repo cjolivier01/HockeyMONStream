@@ -95,13 +95,15 @@ bool test_unsaved_scoreboard_exclusion(const fs::path& root) {
     int calls = 0;
     const auto status = hm::stitching::configure_game_orientation(
         game.string(),
-        [&](const cv::Mat& image) -> absl::StatusOr<hm::stitching::RinkProfile> {
-          if (image.empty())
-            return absl::InternalError("Missing game-camera frame");
-          hm::stitching::RinkProfile profile;
-          profile.combined_mask = cv::Mat::zeros(40, 80, CV_8U);
-          profile.combined_mask(cv::Rect(calls++ == 0 ? 70 : 0, 0, 10, 40)).setTo(255);
-          return profile;
+        [&]() -> absl::StatusOr<hm::stitching::RinkOrientationInference> {
+          return [&](const cv::Mat& image) -> absl::StatusOr<hm::stitching::RinkProfile> {
+            if (image.empty())
+              return absl::InternalError("Missing game-camera frame");
+            hm::stitching::RinkProfile profile;
+            profile.combined_mask = cv::Mat::zeros(40, 80, CV_8U);
+            profile.combined_mask(cv::Rect(calls++ == 0 ? 70 : 0, 0, 10, 40)).setTo(255);
+            return profile;
+          };
         },
         {},
         {},

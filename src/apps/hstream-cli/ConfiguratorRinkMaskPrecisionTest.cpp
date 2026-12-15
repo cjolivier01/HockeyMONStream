@@ -13,6 +13,7 @@
 #include <iterator>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 extern "C" {
@@ -38,10 +39,19 @@ struct ConfiguratorTestAccess {
   static void isolate_user_config(Configurator& config) {
     config.user_config_snapshot_ = YAML::Node(YAML::NodeType::Map);
   }
-  static void infer_rink_with(
+  static void create_rink_inference_with(
       Configurator& config,
-      std::function<absl::StatusOr<stitching::RinkProfile>(const cv::Mat&)> infer) {
-    config.infer_rink_for_test_ = std::move(infer);
+      std::function<absl::StatusOr<stitching::RinkOrientationInference>()> create) {
+    config.create_rink_inference_for_test_ = std::move(create);
+  }
+  // The step of a start that settles the cameras' roles and offsets, alone,
+  // with `stitching.input_cameras` as given: the steps before it in a start
+  // read the same map and would have refused one they cannot read.
+  static absl::Status gather_stitching_videos_with(Configurator& config, const YAML::Node& input_cameras) {
+    config.config_["stitching"]["input_cameras"] = input_cameras;
+    std::vector<std::string> left, right;
+    YAML::Node offsets(YAML::NodeType::Map);
+    return config.gather_stitching_videos(config.resolved_game_dir(), false, left, right, offsets);
   }
 };
 } // namespace hm
@@ -104,6 +114,16 @@ std::string startup_detail(const std::string& output, const std::string& step) {
   }
   require(records == 1, "expected one startup record for " + step + ", found " + std::to_string(records));
   return detail;
+}
+// How many timing records a start wrote for one step.
+int startup_records(const std::string& output, const std::string& step) {
+  const std::string record = "HSTREAM_TIMING scope=startup step=" + step + " ms=";
+  std::istringstream lines(output);
+  std::string line;
+  int records = 0;
+  while (std::getline(lines, line))
+    records += line.rfind(record, 0) == 0;
+  return records;
 }
 void mapping(const fs::path& path) {
   TIFF* tiff = TIFFOpen(path.c_str(), "w");
@@ -506,12 +526,30 @@ int main(int argc, char** argv) {
         profile.combined_mask.colRange(is_white ? 0 : 56, is_white ? 8 : 64).setTo(255);
         return profile;
       };
+      // The sessions starts have created, and what stands between a start and
+      // its session: the model's session takes its time, and may not come.
+      int sessions = 0;
+      std::function<absl::Status()> while_creating;
+      const auto create = [&]() -> absl::StatusOr<RinkOrientationInference> {
+        ++sessions;
+        if (while_creating) {
+          const absl::Status status = while_creating();
+          if (!status.ok())
+            return status;
+        }
+        return RinkOrientationInference(infer);
+      };
       struct Saved {
         absl::Status status;
         YAML::Node roles, offsets, record;
         // What the start's timing records say of its roles and of its
         // synchronization, for a start that got as far as both.
         std::string roles_from, synchronized_by;
+        // How many times the start read a camera's audio to synchronize, how
+        // many times it read the chapters' track formats ahead of their pass,
+        // how many frames it read to infer from, and how many times it came
+        // to settling the roles.
+        int audio_reads{0}, formats_ahead{0}, frames_read{0}, roles_timed{0};
         std::string text() const {
           return YAML::Dump(roles) + "\n" + YAML::Dump(offsets) + "\n" + YAML::Dump(record);
         }
@@ -519,11 +557,15 @@ int main(int argc, char** argv) {
       const auto start = [&](const std::string& name, bool force = false) {
         hm::Configurator configurator(name, baseline.root.string(), hm::Configurator::kUseConfigFileGpu);
         hm::ConfiguratorTestAccess::isolate_user_config(configurator);
-        hm::ConfiguratorTestAccess::infer_rink_with(configurator, infer);
+        hm::ConfiguratorTestAccess::create_rink_inference_with(configurator, create);
         require(configurator.configure());
         Saved saved;
         const std::string output =
             standard_output_of(root, [&] { saved.status = configurator.complete_configuration(force); });
+        saved.audio_reads = startup_records(output, "sync-audio");
+        saved.formats_ahead = startup_records(output, "source-format-ahead");
+        saved.frames_read = startup_records(output, "roles-decode");
+        saved.roles_timed = startup_records(output, "roles");
         if (saved.status.ok()) {
           saved.roles_from = startup_detail(output, "roles");
           saved.synchronized_by = startup_detail(output, "sync");
@@ -559,10 +601,32 @@ int main(int argc, char** argv) {
       };
 
       fixture(root / "roles", baseline.values, black, "rgba8", "auto", false, names, white);
-      // No record yet: the start infers, synchronizes and writes one.
+      // No record yet: the start infers, synchronizes and writes one. While
+      // its session is being created it reads both cameras' frames, both
+      // cameras' audio and every chapter's track format: here the session
+      // comes only once it has seen all of them read, so a start that waited
+      // for the session first would never get it.
+      while_creating = [&]() -> absl::Status {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (;;) {
+          std::ifstream stream(root / "captured-stdout.txt", std::ios::binary);
+          const std::string written((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+          if (startup_records(written, "roles-decode") == 2 && startup_records(written, "sync-audio") == 2 &&
+              startup_records(written, "source-format-ahead") == 1)
+            return absl::OkStatus();
+          if (std::chrono::steady_clock::now() > deadline)
+            return absl::DeadlineExceededError(
+                "The frames, the audio and the track formats were not read while the session was being created");
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+      };
       const Saved first = start("roles");
+      while_creating = nullptr;
       require(first.status);
+      require(sessions == 1, "a start that infers creates one session");
       require(inferences == 2, "a camN game without a record infers a role for each camera");
+      require(first.audio_reads == 2, "each camera's audio is read once, before its role is known");
+      require(first.formats_ahead == 1, "the track formats are read ahead once");
       require(
           first.roles["left"].as<std::vector<std::string>>() == std::vector<std::string>{names[0]} &&
               first.roles["right"].as<std::vector<std::string>>() == std::vector<std::string>{names[1]},
@@ -588,6 +652,9 @@ int main(int argc, char** argv) {
           inferences == 2 && second.text() == first.text(),
           "a camN game whose record is current keeps its roles, offsets and record: " + second.text());
       require(
+          sessions == 1 && second.audio_reads == 0 && second.formats_ahead == 0,
+          "a start that keeps both creates no session and reads nothing ahead");
+      require(
           second.roles_from == "reused" && second.synchronized_by == "reused",
           "the second start's records say it kept both: " + second.roles_from + ", " + second.synchronized_by);
 
@@ -604,6 +671,7 @@ int main(int argc, char** argv) {
         require(
             inferences == 2 && cleaned.text() == first.text(),
             "a game whose offsets were removed keeps its roles and record and synchronizes again: " + cleaned.text());
+        require(sessions == 1 && cleaned.audio_reads == 2, "kept roles are synchronized from one read of each camera");
         require(
             cleaned.roles_from == "reused" && cleaned.synchronized_by == "audio",
             "its records say the roles were kept and the cameras synchronized: " + cleaned.roles_from + ", " +
@@ -809,6 +877,240 @@ int main(int argc, char** argv) {
                 forced.synchronized_by == "audio",
             "a forced start whose recording changed infers, synchronizes and keeps no earlier record: " +
                 forced.text());
+      }
+
+      // A start whose session cannot be created says so and keeps no roles,
+      // whatever it read of the cameras meanwhile.
+      fixture(root / "no-session", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const int inferred = inferences, created = sessions;
+        while_creating = [] { return absl::UnavailableError("no rink session"); };
+        const Saved no_session = start("no-session");
+        while_creating = nullptr;
+        require(
+            absl::IsUnavailable(no_session.status) && no_session.status.message() == "no rink session" &&
+                sessions == created + 1 && inferences == inferred && !no_session.roles.IsDefined() &&
+                !no_session.offsets.IsDefined() && !no_session.record.IsDefined(),
+            "a start without a session reports the session and saves nothing: " + no_session.status.ToString() + " " +
+                no_session.text());
+      }
+
+      // Cameras without sound cannot be synchronized. The roles are inferred
+      // and saved first, as they were when the audio was read after them, and
+      // the camera named is Left, the first to be read in turn, although the
+      // other was found first.
+      const fs::path white_mute = root / "white-mute.mp4", black_mute = root / "black-mute.mp4";
+      for (bool dark : {false, true}) {
+        const std::string command =
+            "ffmpeg -nostdin -loglevel error -f lavfi -i color=" + std::string(dark ? "black" : "white") +
+            ":s=64x64:r=2 -t 4 -threads 1 -c:v libx265 -x265-params pools=1:frame-threads=1:log-level=error "
+            "-pix_fmt yuv420p " +
+            (dark ? black_mute : white_mute).string();
+        require(std::system(command.c_str()) == 0, "encode silent camera fixture");
+      }
+      fixture(root / "silent", baseline.values, black_mute, "rgba8", "auto", false, names, white_mute);
+      {
+        const int inferred = inferences;
+        const Saved silent = start("silent");
+        require(
+            absl::IsFailedPrecondition(silent.status) &&
+                silent.status.message() ==
+                    "Synchronization requires video and audio tracks: " + (root / "silent" / names[0]).string() &&
+                inferences == inferred + 2 && silent.roles.IsDefined() &&
+                silent.roles["left"].as<std::vector<std::string>>() == std::vector<std::string>{names[0]} &&
+                !silent.offsets.IsDefined() && !silent.record.IsDefined(),
+            "silent cameras keep their inferred roles and report Left's missing sound: " + silent.status.ToString() +
+                " " + silent.text());
+      }
+
+      // Cameras with a source start are inferred and synchronized from it.
+      // Half a second is one frame of these recordings: the audio read ahead
+      // of the roles is the audio after each start, so each camera is read
+      // once, and the saved offsets are the first game's with the start added.
+      fixture(root / "starts", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path config_path = root / "starts/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        for (const auto& name : names)
+          config["stitching"]["input_start_times"][name] = 0.5;
+        std::ofstream(config_path) << config << '\n';
+        const int inferred = inferences;
+        const Saved starts = start("starts");
+        require(starts.status);
+        require(
+            inferences == inferred + 2 && starts.frames_read == 2 && starts.audio_reads == 2 &&
+                starts.formats_ahead == 1,
+            "cameras with source starts are read ahead once each: " + std::to_string(starts.frames_read) + " frames, " +
+                std::to_string(starts.audio_reads) + " audio reads");
+        require(
+            starts.roles["left"].as<std::vector<std::string>>() == std::vector<std::string>{names[0]} &&
+                std::abs(starts.offsets["left"].as<double>() - 2) < 0.05 && starts.offsets["right"].as<double>() == 1 &&
+                ParseSourceIdentity(starts.record).has_value(),
+            "cameras with source starts keep their sides, and their offsets hold the starts: " + starts.text());
+      }
+
+      // A third camera leaves no side to give, so the start fails at its
+      // inference, as it did. Nothing of such a game is read ahead: each
+      // frame at its camera's turn, no audio and no track format.
+      fixture(root / "three", baseline.values, black, "rgba8", "auto", false, names, white);
+      fs::create_directories(root / "three/cam3");
+      fs::copy_file(white, root / "three/cam3/GX010003.MP4");
+      {
+        const int inferred = inferences;
+        int read_ahead = -1;
+        while_creating = [&]() -> absl::Status {
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+          std::ifstream stream(root / "captured-stdout.txt", std::ios::binary);
+          const std::string written((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+          read_ahead = startup_records(written, "roles-decode") + startup_records(written, "sync-audio") +
+              startup_records(written, "source-format-ahead");
+          return absl::OkStatus();
+        };
+        const Saved three = start("three");
+        while_creating = nullptr;
+        require(
+            absl::IsFailedPrecondition(three.status) &&
+                three.status.message() == "Multiple cameras classified as right" && inferences == inferred + 3 &&
+                !three.roles.IsDefined() && !three.offsets.IsDefined() && !three.record.IsDefined(),
+            "a third camera is refused at its inference and nothing is saved: " + three.status.ToString() + " " +
+                three.text());
+        require(
+            read_ahead == 0 && three.frames_read == 3 && three.audio_reads == 0 && three.formats_ahead == 0,
+            "three cameras are read in turn and nothing of them ahead: " + std::to_string(read_ahead) + " ahead, " +
+                std::to_string(three.frames_read) + " frames, " + std::to_string(three.audio_reads) + " audio reads, " +
+                std::to_string(three.formats_ahead) + " format passes");
+      }
+
+      // Recordings that name their side are not inferred: no session, and the
+      // offsets of the same two recordings, from one read of each.
+      fixture(root / "named", baseline.values, black, "rgba8", "auto", false, {"left.mp4", "right.mp4"}, white);
+      {
+        const fs::path config_path = root / "named/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["game"].remove("videos");
+        config["game"]["stitching"].remove("frame_offsets");
+        std::ofstream(config_path) << config << '\n';
+        const int inferred = inferences, created = sessions;
+        const Saved named = start("named");
+        require(named.status);
+        require(
+            inferences == inferred && sessions == created && named.roles_from == "named" &&
+                named.synchronized_by == "audio" && named.audio_reads == 2 && !named.record.IsDefined() &&
+                named.offsets["left"].as<std::string>() == first.offsets["left"].as<std::string>() &&
+                named.offsets["right"].as<std::string>() == first.offsets["right"].as<std::string>(),
+            "recordings that name their side are synchronized without a session: " + named.roles_from + ", " +
+                named.synchronized_by + " " + named.text());
+      }
+
+      // Only audio synchronization reads the cameras ahead of their roles. A
+      // start that tries the gyroscopes first reads the frames and the track
+      // formats meanwhile and no audio. Its session fails here, so nothing
+      // reads any afterwards either: whatever audio was read was read ahead.
+      fixture(root / "gyroscopes", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path config_path = root / "gyroscopes/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["stitching"]["sync_method"] = "auto";
+        std::ofstream(config_path) << config << '\n';
+        while_creating = [] { return absl::UnavailableError("no rink session"); };
+        const Saved gyroscopes = start("gyroscopes");
+        while_creating = nullptr;
+        require(
+            absl::IsUnavailable(gyroscopes.status) && gyroscopes.frames_read == 2 && gyroscopes.formats_ahead == 1 &&
+                gyroscopes.audio_reads == 0,
+            "a start that tries the gyroscopes reads no audio ahead: " + gyroscopes.status.ToString() + ", " +
+                std::to_string(gyroscopes.frames_read) + " frames, " + std::to_string(gyroscopes.formats_ahead) +
+                " format passes, " + std::to_string(gyroscopes.audio_reads) + " audio reads");
+      }
+
+      // A game that keeps its offsets is not synchronized again, so the audio
+      // nobody would take is not read: the roles are inferred from the frames
+      // and the offsets stay as they were.
+      fixture(root / "kept-offsets", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path config_path = root / "kept-offsets/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["game"].remove("videos");
+        std::ofstream(config_path) << config << '\n';
+        const int inferred = inferences;
+        const Saved kept = start("kept-offsets");
+        require(kept.status);
+        require(
+            inferences == inferred + 2 && kept.roles_from == "inferred" && kept.synchronized_by == "reused" &&
+                kept.frames_read == 2 && kept.formats_ahead == 1 && kept.audio_reads == 0 &&
+                kept.offsets["left"].as<double>() == 0 && kept.offsets["right"].as<double>() == 0,
+            "a game that keeps its offsets infers its roles and reads no audio: " + kept.roles_from + ", " +
+                kept.synchronized_by + ", " + std::to_string(kept.audio_reads) + " audio reads " + kept.text());
+      }
+
+      // One camera has no other to be Left or Right of. The start fails once
+      // its frame is inferred, as it did, and nothing of it is read ahead: no
+      // audio and no track format, and its frame at its turn.
+      fixture(root / "alone", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        fs::remove_all(root / "alone" / fs::path(names[1]).parent_path());
+        const fs::path config_path = root / "alone/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["game"].remove("videos");
+        config["game"]["stitching"].remove("frame_offsets");
+        std::ofstream(config_path) << config << '\n';
+        const int inferred = inferences;
+        const Saved alone = start("alone");
+        require(
+            absl::IsFailedPrecondition(alone.status) &&
+                alone.status.message() == "Native orientation did not identify exactly one left and one right camera" &&
+                inferences == inferred + 1 && !alone.roles.IsDefined(),
+            "one camera alone is inferred and cannot be given a side: " + alone.status.ToString() + " " + alone.text());
+        require(
+            alone.frames_read == 1 && alone.audio_reads == 0 && alone.formats_ahead == 0,
+            "nothing of one camera is read ahead: " + std::to_string(alone.frames_read) + " frames, " +
+                std::to_string(alone.audio_reads) + " audio reads, " + std::to_string(alone.formats_ahead) +
+                " format passes");
+      }
+
+      // A map of the cameras' optics that cannot be read ends a start before
+      // anything of the cameras is read. A whole start meets it in its optics
+      // step, before the roles are looked at.
+      const YAML::Node unreadable_cameras("not a map");
+      const std::string unreadable_message = "stitching.input_cameras supports at most two source cameras";
+      fixture(root / "unreadable-optics", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        const fs::path config_path = root / "unreadable-optics/_hockeymon/config.yaml";
+        auto config = YAML::LoadFile(config_path.string());
+        config["stitching"]["input_cameras"] = unreadable_cameras;
+        std::ofstream(config_path) << config << '\n';
+        const int created = sessions;
+        const Saved unreadable = start("unreadable-optics");
+        require(
+            absl::IsInvalidArgument(unreadable.status) && unreadable.status.message() == unreadable_message &&
+                unreadable.roles_timed == 0 && sessions == created && unreadable.frames_read == 0 &&
+                unreadable.audio_reads == 0 && unreadable.formats_ahead == 0,
+            "a start refuses optics it cannot read before it looks at the roles: " + unreadable.status.ToString() +
+                ", " + std::to_string(unreadable.roles_timed) + " roles records");
+      }
+      // The step that settles the roles reads the same map for the cameras'
+      // flips, and reads it before it begins the audio and the track formats:
+      // taken alone with such a map, it returns with nothing read and no
+      // session. A step that read the map after it began them would return
+      // once two audio reads and a format pass had ended.
+      fixture(root / "unreadable-flips", baseline.values, black, "rgba8", "auto", false, names, white);
+      {
+        hm::Configurator configurator("unreadable-flips", baseline.root.string(), hm::Configurator::kUseConfigFileGpu);
+        hm::ConfiguratorTestAccess::isolate_user_config(configurator);
+        hm::ConfiguratorTestAccess::create_rink_inference_with(configurator, create);
+        require(configurator.configure());
+        const int created = sessions;
+        absl::Status status;
+        const std::string output = standard_output_of(root, [&] {
+          status = hm::ConfiguratorTestAccess::gather_stitching_videos_with(configurator, unreadable_cameras);
+        });
+        const int ahead = startup_records(output, "roles-decode") + startup_records(output, "sync-audio") +
+            startup_records(output, "source-format-ahead");
+        require(
+            absl::IsInvalidArgument(status) && status.message() == unreadable_message &&
+                startup_detail(output, "roles") == "inferred" && sessions == created && ahead == 0,
+            "the roles step reads the cameras' flips before it reads anything ahead: " + status.ToString() + ", " +
+                std::to_string(ahead) + " records of reads");
       }
       ::unsetenv("HM_NATIVE_MODEL_DIR");
       std::cout << "PASS: camera roles through inference, record, reuse and expiry\n";

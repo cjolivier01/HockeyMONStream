@@ -13,8 +13,12 @@ import tempfile
 
 
 # `common/StepTiming` prints one HSTREAM_TIMING record per timed step. Its `ms=` is wall time and differs between
-# two launches of one binary on one input. Which steps a launch timed, in which order and with which detail does
-# not, and no detail holds a time.
+# two launches of one binary on one input. Which steps a launch timed and with which detail does not, and no detail
+# holds a time. Their order does not either where the steps run one after the other. Steps that run side by side
+# print their records as each ends, in an order that differs from one launch to the next: a start that infers the
+# roles of two cameras prints roles-model, roles-decode, sync-audio and source-format-ahead that way. The state
+# fixture has to keep its saved roles, as the reference calibration does: its launches print none of those records.
+# A fixture whose start infers cannot be compared in order.
 TIMING = re.compile(rb"^(HSTREAM_TIMING scope=\S+ step=\S+) ms=[0-9.]+")
 
 

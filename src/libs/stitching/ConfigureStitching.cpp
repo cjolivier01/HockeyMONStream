@@ -1,5 +1,6 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/RunAhead.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/StepTiming.h"
@@ -3394,10 +3395,11 @@ absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     const std::vector<std::string>& left,
     const std::vector<std::string>& right,
     const std::array<double, 2>& source_starts,
-    SynchronizationMethod method) {
+    SynchronizationMethod method,
+    SynchronizationAudioAhead* audio_ahead) {
   CameraRecordingWindow a, b;
-  HM_ASSIGN_OR_RETURN(a, CameraRecordingWindowAt(left, source_starts[0], 35));
-  HM_ASSIGN_OR_RETURN(b, CameraRecordingWindowAt(right, source_starts[1], 35));
+  HM_ASSIGN_OR_RETURN(a, CameraRecordingWindowAt(left, source_starts[0], kSynchronizationWindowSeconds));
+  HM_ASSIGN_OR_RETURN(b, CameraRecordingWindowAt(right, source_starts[1], kSynchronizationWindowSeconds));
   auto effective = [&](const std::pair<double, double>& residual) {
     return Synchronization{(source_starts[0] + residual.first) * a.fps, (source_starts[1] + residual.second) * b.fps};
   };
@@ -3428,7 +3430,7 @@ absl::StatusOr<Synchronization> calculate_stitching_synchronization(
     std::cerr << "IMU synchronization unavailable: " << residual.status() << "; falling back to audio" << std::endl;
   }
   std::pair<double, double> residual;
-  HM_ASSIGN_OR_RETURN(residual, synchronize_by_audio(a, b));
+  HM_ASSIGN_OR_RETURN(residual, synchronize_by_audio(a, b, audio_ahead));
   return effective(residual);
 }
 
@@ -3628,16 +3630,6 @@ absl::Status write_calibration_still(const cv::Mat& image, const fs::path& path)
   if (!cv::imwrite(path.string(), image))
     return absl::FailedPreconditionError("Unable to write image to file");
   return absl::OkStatus();
-}
-
-// Runs work on another thread, or on the thread that asks for its result when none can be started.
-template <typename Work>
-auto run_ahead(Work work) -> std::future<decltype(work())> {
-  try {
-    return std::async(std::launch::async, work);
-  } catch (const std::system_error&) {
-    return std::async(std::launch::deferred, std::move(work));
-  }
 }
 
 // One frame pair on its way to the matcher.
@@ -3977,7 +3969,7 @@ absl::Status create_control_points(
         const fs::path& file = camera == 0 ? input_files[index].first : input_files[index].second;
         if (hold_frames)
           held_frames[index][camera] = *still;
-        encoding.push_back(run_ahead([still = std::move(*still), file]() mutable {
+        encoding.push_back(hm::RunAhead([still = std::move(*still), file]() mutable {
           absl::Status status = write_calibration_still(still, file);
           still.release();
           return status;
@@ -4127,7 +4119,7 @@ absl::Status create_control_points(
     LoadedFramePair pair;
     {
       hm::ScopedStepTimer load_timer("calibration", "feature-load", TO_STRING("pair " << index));
-      auto right = run_ahead([&input_files, index] { return load_feature_image(input_files[index].second); });
+      auto right = hm::RunAhead([&input_files, index] { return load_feature_image(input_files[index].second); });
       auto left = load_feature_image(input_files[index].first);
       auto loaded_right = right.get();
       if (!left.ok()) {
@@ -4170,7 +4162,7 @@ absl::Status create_control_points(
   };
   const auto match_ahead_of_turn = [&](LoadedFramePair pair, size_t index) -> std::future<LoadedFramePair> {
     if (pair.status.ok() && match_ahead) {
-      return run_ahead([&match_pair, index, pair]() mutable {
+      return hm::RunAhead([&match_pair, index, pair]() mutable {
         pair.matches = match_pair(pair.left, pair.right, index);
         return std::move(pair);
       });
@@ -4190,10 +4182,10 @@ absl::Status create_control_points(
   const size_t pairs_in_memory = download_frames && !match_ahead ? 1 : kMaximumStillsInMemory / 2;
   // The tasks behind these futures use what is declared above them: load_pair
   // and match_pair, and through those the matcher, input_files and the
-  // cancellation mutex. A future from run_ahead waits for its task when it is
-  // destroyed, and this vector is declared after everything the tasks use, so
-  // on every return below the tasks are over before any of it goes. Declare
-  // nothing a task uses after this line, and keep run_ahead on std::async.
+  // cancellation mutex. A future from hm::RunAhead waits for its task when it
+  // is destroyed, and this vector is declared after everything the tasks use,
+  // so on every return below the tasks are over before any of it goes. Declare
+  // nothing a task uses after this line, and keep hm::RunAhead on std::async.
   std::vector<std::future<LoadedFramePair>> loading(input_files.size());
   size_t begun = 0;
   // Nothing after a frame that could not be read is going to be matched.
@@ -4209,7 +4201,7 @@ absl::Status create_control_points(
         downloaded.emplace_back(begun, read_pair(begun));
         download_failed = !downloaded.back().second.status.ok();
       } else {
-        loading[begun] = run_ahead([&load_pair, begun] { return load_pair(begun); });
+        loading[begun] = hm::RunAhead([&load_pair, begun] { return load_pair(begun); });
       }
       ++begun;
     }
@@ -4380,7 +4372,7 @@ absl::Status create_control_points(
       kept_stills.reset();
       if (stills[0].empty())
         HM_ASSIGN_OR_RETURN(stills, read_stills(index));
-      auto right = run_ahead(
+      auto right = hm::RunAhead(
           [&stills, &input_files, index] { return write_calibration_still(stills[1], input_files[index].second); });
       const absl::Status left_status = write_calibration_still(stills[0], input_files[index].first);
       const absl::Status right_status = right.get();
@@ -7254,19 +7246,24 @@ absl::Status configure_orientation(
     const YAML::Node* effective_config) {
   fs::path model_path;
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
-  std::unique_ptr<RinkSegmentation> model;
-  hm::ScopedStepTimer model_timer("startup", "roles-model");
-  HM_ASSIGN_OR_RETURN(model, RinkSegmentation::Create(model_path.string(), [] {
-                        report_calibration_progress(
-                            "orientation",
-                            "started",
-                            "GPU memory exhausted; finding the rink for camera orientation on CPU (may take longer)");
-                      }));
-  model_timer.Stop();
   return configure_game_orientation(
       game_dir,
-      [&](const cv::Mat& image) {
-        return model->Infer(image, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled);
+      // Called while the cameras' frames are read beside it.
+      [&]() -> absl::StatusOr<RinkOrientationInference> {
+        std::unique_ptr<RinkSegmentation> model;
+        hm::ScopedStepTimer model_timer("startup", "roles-model");
+        HM_ASSIGN_OR_RETURN(
+            model, RinkSegmentation::Create(model_path.string(), [] {
+              report_calibration_progress(
+                  "orientation",
+                  "started",
+                  "GPU memory exhausted; finding the rink for camera orientation on CPU (may take longer)");
+            }));
+        model_timer.Stop();
+        return RinkOrientationInference(
+            [model = std::shared_ptr<RinkSegmentation>(std::move(model)), is_cancelled](const cv::Mat& image) {
+              return model->Infer(image, RinkSegmentation::kHockeyMomInferenceScale, is_cancelled);
+            });
       },
       expected_invalidation_id,
       is_cancelled,
