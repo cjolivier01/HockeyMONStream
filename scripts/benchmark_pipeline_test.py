@@ -35,21 +35,28 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(pipeline.not_run(DETECTION[:1]), ["STITCH", "DETECT", "TRACK", "CROP", "ENC"])
         self.assertEqual(pipeline.not_run([pipeline.stage(name, "nvidia") for name in pipeline.STAGES]), [])
 
-    def test_one_line_brackets_the_measured_stage_and_drops_it_when_off(self):
+    def test_one_line_brackets_the_measured_stage_and_names_it_when_off(self):
         self.assertEqual(pipeline.line(DETECTION).plain,
                          "DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ [DETECT (TensorRT · hockey-roles · FP16)] ━▶ discard"
                          " · not run: TRACK, CROP, ENC")
+        # Switched off, the stage leaves the chain and is still named: it is the benchmark's own.
         self.assertEqual(pipeline.line(BASELINE).plain,
-                         "DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ discard · not run: TRACK, CROP, ENC")
+                         "DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ discard · off: DETECT · not run: TRACK, CROP, ENC")
         self.assertEqual(pipeline.line(DETECTION[:2], "INT8 sample stills").plain,
                          "DEC ×2 (NVDEC) ━▶ STITCH (CUDA) ━▶ INT8 sample stills · not run: DETECT, TRACK, CROP, ENC")
+        everything = [pipeline.stage(name, "nvidia") for name in pipeline.STAGES]
+        self.assertTrue(pipeline.line(everything).plain.endswith("ENC ━▶ discard"))
         # A stream without the arrow's characters gets ASCII ones.
         for encoding in ("latin-1", "ascii", "no-such-encoding", None):
             text = pipeline.line(DETECTION, encoding=encoding).plain
             self.assertEqual(text, "DEC x2 (NVDEC) -> STITCH (CUDA) -> [DETECT (TensorRT, hockey-roles, FP16)] -> "
                                    "discard, not run: TRACK, CROP, ENC")
             text.encode("ascii")
+            self.assertEqual(pipeline.line(BASELINE, encoding=encoding).plain,
+                             "DEC x2 (NVDEC) -> STITCH (CUDA) -> discard, off: DETECT, not run: TRACK, CROP, ENC")
         self.assertIn("━▶", pipeline.line(DETECTION, encoding="UTF-8").plain)
+        self.assertEqual(pipeline.marks("utf-8"), ("━▶", " · ", "×"))
+        self.assertEqual(pipeline.marks("cp1252"), ("->", ", ", "x"))
 
     def test_the_measured_stage_has_a_colour_of_its_own(self):
         colours = {name: re.search(r"\033\[([\d;]+)m[\[]?" + name, drawn(pipeline.line(DETECTION), color=True))[1]
@@ -85,6 +92,28 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(narrow.strip(), pipeline.line(DETECTION).plain)
         self.assertIn("┏", drawn(pipeline.diagram(DETECTION, width=80)))
         self.assertIn("┏", drawn(pipeline.diagram(DETECTION, width=None)))
+        # The boxes of this pipeline are 73 columns wide with their sink: they are drawn where
+        # they fit to the column, and the estimate is the width they really take.
+        boxes = drawn(pipeline.diagram(DETECTION, width=73), width=73).splitlines()
+        self.assertEqual((max(len(row.rstrip()) for row in boxes[:4]), boxes[1].rstrip()[-7:]), (73, "discard"))
+        self.assertEqual(drawn(pipeline.diagram(DETECTION, width=72), width=200).strip(), pipeline.line(DETECTION).plain)
+        # A longer sink needs its own room.
+        stills = "INT8 sample stills"
+        self.assertIn("╭", drawn(pipeline.diagram(DETECTION[:2], stills, width=46), width=46))
+        self.assertEqual(drawn(pipeline.diagram(DETECTION[:2], stills, width=45), width=200).strip(),
+                         pipeline.line(DETECTION[:2], stills).plain)
+        # The fallback keeps the stream's encoding and names a stage that is off.
+        self.assertEqual(drawn(pipeline.diagram(BASELINE, width=30, encoding="ascii"), width=200).strip(),
+                         "DEC x2 (NVDEC) -> STITCH (CUDA) -> discard, off: DETECT, not run: TRACK, CROP, ENC")
+
+    def test_diagram_draws_ascii_arrows_on_a_stream_without_the_arrow(self):
+        for encoding in ("latin-1", "ascii", None):
+            text = drawn(pipeline.diagram(DETECTION, encoding=encoding))
+            self.assertNotIn("━▶", text)
+            self.assertNotIn("×", text)
+            self.assertRegex(text.splitlines()[1], r"DEC x2 . -> . STITCH . -> . +DETECT +. -> discard")
+            self.assertIn("TensorRT, hockey-roles, FP16", text)
+        self.assertIn("━▶", drawn(pipeline.diagram(DETECTION, encoding="utf-8")))
 
 
 if __name__ == "__main__":
