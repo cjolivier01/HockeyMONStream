@@ -488,6 +488,12 @@ class Worker {
     result.Set("stopped", stopped);
     result.Set("error", error);
     result.Set("ok", stopped && error.empty());
+    // How long this session ran on its host. It starts after any scheduler has
+    // placed the worker, so a controller can report work time without queue time.
+    result.Set(
+        "elapsed_ms",
+        static_cast<int64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - session_started_).count()));
     Json tasks;
     for (const auto& entry : tasks_)
       tasks.Set(entry.first.c_str(), TaskState(entry.second));
@@ -1181,6 +1187,7 @@ class Worker {
   std::string id_, token_;
   int64_t poll_ms_, grace_ms_, timeout_ms_, client_ms_, max_bytes_, max_log_, max_tasks_, next_ = 1;
   int64_t started_ms_ = WallTimeMs();
+  Clock::time_point session_started_ = Clock::now();
   Clock::time_point deadline_, last_client_;
   int64_t client_sequence_ = -1;
   bool lease_started_ = false;

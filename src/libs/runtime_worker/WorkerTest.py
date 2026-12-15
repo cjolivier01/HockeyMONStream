@@ -132,6 +132,26 @@ class WorkerTest(unittest.TestCase):
         )
         self.assertEqual((self.workspace / "task.log").read_text(), "done\n")
 
+    def session_time(self, script):
+        self.batch(script)
+        began = time.monotonic()
+        self.start()
+        result = self.batch_result()
+        ceiling = (time.monotonic() - began) * 1000
+        # The task alone accounts for 300 ms, and the session cannot outlast
+        # the process this test started and waited for.
+        self.assertIs(type(result["elapsed_ms"]), int)
+        self.assertGreaterEqual(result["elapsed_ms"], 300)
+        self.assertLessEqual(result["elapsed_ms"], ceiling)
+        return result
+
+    def test_batch_reports_how_long_the_session_ran(self):
+        self.assertTrue(self.session_time("import time; time.sleep(0.3)")["ok"])
+
+    def test_failed_batch_still_reports_how_long_it_ran(self):
+        result = self.session_time("import sys, time; time.sleep(0.3); sys.exit(3)")
+        self.assertFalse(result["ok"])
+
     def test_batch_rotates_noisy_output_and_preserves_final_diagnostic(self):
         self.request["limits"].update(max_log_bytes=4096, poll_ms=1000, retire_ms=1000)
         self.batch("import sys; sys.stdout.write('x'*10000000+'final diagnostic\\n')")
