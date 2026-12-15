@@ -924,8 +924,8 @@ class Controller:
 
         The worker starts counting once the scheduler has placed it, so this
         excludes queue and submission time. It is added to an attempt's details
-        when the attempt ends and never to an adoption intent, whose exact bytes
-        an interrupted controller compares on its next pass.
+        when the attempt ends and never to an adoption intent, which an
+        interrupted controller requires to equal the one it would write.
         """
         return (
             {"elapsed_ms": completion["elapsed_ms"]}

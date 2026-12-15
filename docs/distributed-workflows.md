@@ -409,7 +409,8 @@ profile, scheduler submission intent, launch identity, native receipt, completio
 proof, logs and private work directory. Keep these files for recovery; deleting a
 PID, lock file or reservation is not proof that work stopped. The completion
 proof also keeps the worker's `elapsed_ms`; the adoption intent beside it does
-not, because an interrupted controller compares that intent byte for byte.
+not, because an interrupted controller requires the intent it finds to equal the
+one it would write.
 
 `recovery` means HStream cannot safely decide whether an external effect happened
 or all descendants stopped. A lost `sbatch` response is reconciled by the exact
