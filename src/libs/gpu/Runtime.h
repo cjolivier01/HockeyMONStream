@@ -96,8 +96,10 @@ inline cudaError_t AllocateDeviceReady(T** pointer, size_t bytes) {
     return status;
   status = cudaStreamSynchronize(cudaStreamLegacy);
   if (status != cudaSuccess) {
-    cudaFreeAsync(*pointer, cudaStreamLegacy);
-    cudaStreamSynchronize(cudaStreamLegacy);
+    // The caller gets this failure. Giving the storage back is best effort, and said so: HIP marks
+    // these results nodiscard, and a target built with -Werror does not compile without it.
+    (void)cudaFreeAsync(*pointer, cudaStreamLegacy);
+    (void)cudaStreamSynchronize(cudaStreamLegacy);
     *pointer = nullptr;
   }
   return status;
@@ -124,8 +126,9 @@ inline cudaError_t FreeDeviceReady(void* pointer) {
   const auto completed = released == cudaSuccess ? cudaStreamSynchronize(cudaStreamLegacy) : released;
   if (status == cudaSuccess)
     status = completed;
+  // The release's status is the one reported. Going back to the caller's device is best effort.
   if (previous != device)
-    cudaSetDevice(previous);
+    (void)cudaSetDevice(previous);
   return status;
 }
 } // namespace gpu
