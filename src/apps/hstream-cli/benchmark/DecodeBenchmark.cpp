@@ -1,15 +1,15 @@
 #include "DecodeBenchmark.h"
 #include "DecodeSource.h"
+#include "DecodeTiming.h"
 
 #include <algorithm>
 #include <atomic>
-#include <charconv>
 #include <chrono>
 #include <future>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
-#include <string_view>
+#include <string>
 #include <vector>
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
@@ -64,12 +64,8 @@ struct Camera {
   std::vector<fs::path> files;
   std::unique_ptr<Chapter> active;
   size_t next = 0;
-  uint64_t frames = 0;
-  double elapsed = 0;
-
-  double fps() const {
-    return frames / elapsed;
-  }
+  uint64_t frames = 0; // Of the chapters that are complete.
+  DecodeWindow window;
 
   void Open(const YAML::Node& config, int limit) {
     active = std::make_unique<Chapter>();
@@ -104,9 +100,11 @@ struct Camera {
     if (gst_element_set_state(active->pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
       throw std::runtime_error("Cannot start decoder for " + files[next - 1].string());
   }
-  bool Finished() {
+  bool Finished(Clock::duration wait) {
     auto* msg = gst_bus_timed_pop_filtered(
-        active->bus, 250 * GST_MSECOND, GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR | GST_MESSAGE_APPLICATION));
+        active->bus,
+        GstClockTime(std::chrono::duration_cast<std::chrono::nanoseconds>(wait).count()),
+        GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR | GST_MESSAGE_APPLICATION));
     if (!msg)
       return false;
     if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_ERROR) {
@@ -133,7 +131,9 @@ struct Camera {
   }
 };
 
-void Run(const fs::path& id, int limit) {
+void Run(const DecodeOptions& options) {
+  const fs::path id = options.game;
+  const int limit = options.frames;
   const auto baseline = Take(baseline_config::load());
   const auto user = Take(user_config::load_snapshot());
   const auto root = Take(user_config::game_root(config::MergeNodes(YAML::Clone(baseline.values), user.values, false)));
@@ -165,32 +165,58 @@ void Run(const fs::path& id, int limit) {
   std::vector<YAML::Node> configs;
   for (size_t i = 0; i < cameras.size(); ++i)
     configs.push_back(YAML::Clone(settings.values));
+  if (options.seconds > 0)
+    g_print("%s\n", DecodeTimingLine(options).c_str());
   std::atomic<bool> stop{false};
   std::vector<std::future<void>> workers;
   const auto start = Clock::now();
+  for (auto& camera : cameras)
+    camera.window = DecodeWindow(start, options);
   try {
     for (size_t i = 0; i < cameras.size(); ++i) {
       workers.push_back(std::async(std::launch::async, [&, i] {
         auto& camera = cameras[i];
+        auto& window = camera.window;
         try {
           auto last = start;
-          while (!stop && camera.next < camera.files.size() && (!limit || camera.frames < uint64_t(limit))) {
+          // Notes where the camera is, reports it every two seconds, and says when the run's time is up.
+          const auto look = [&] {
+            const auto now = Clock::now();
+            const bool counted = window.open();
+            if (window.Observe(now, camera.frames + (camera.active ? camera.active->frames() : 0)))
+              return true;
+            if (window.open() != counted) {
+              last = now; // The warmup just ended. Report again one interval into what is counted.
+            } else if (now - last >= std::chrono::seconds(2)) {
+              g_print(
+                  "Camera %s: decoded %" G_GUINT64_FORMAT " frames, %.2f FPS%s\n",
+                  camera.name.c_str(),
+                  window.frames(),
+                  window.fps(),
+                  window.open() ? "" : " (warmup)");
+              last = now;
+            }
+            return false;
+          };
+          bool expired = false;
+          while (!stop && !expired && camera.next < camera.files.size() &&
+                 (!limit || camera.frames < uint64_t(limit))) {
             camera.Open(configs[i], limit);
             camera.Play();
-            while (!stop && !camera.Finished()) {
-              const auto now = Clock::now();
-              if (now - last >= std::chrono::seconds(2)) {
-                const auto count = camera.frames + camera.active->frames();
-                g_print(
-                    "Camera %s: decoded %" G_GUINT64_FORMAT " frames, %.2f FPS\n",
-                    camera.name.c_str(),
-                    count,
-                    count / std::chrono::duration<double>(now - start).count());
-                last = now;
-              }
+            // Look after every wait, whether or not it ended a chapter: a short chapter can end inside each one.
+            for (bool complete = false; !stop && !expired && !complete;) {
+              complete = camera.Finished(window.Wait(Clock::now(), std::chrono::milliseconds(250)));
+              expired = look();
             }
           }
-          camera.elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+          if (expired)
+            camera.active.reset(); // The run's time is up: this camera stops where it is.
+          // Its video ended inside the warmup, or it decoded nothing in what the run counts.
+          if (!stop && (!window.open() || !window.frames())) {
+            const std::string when =
+                options.seconds > 0 ? " after the " + DecodeSeconds(options.warmup()) + " s warmup" : "";
+            throw std::runtime_error("Camera " + camera.name + ": nothing decoded" + when);
+          }
         } catch (...) {
           stop = true;
           throw;
@@ -209,36 +235,24 @@ void Run(const fs::path& id, int limit) {
     g_print(
         "Camera %s: %" G_GUINT64_FORMAT " frames in %.3f s, %.2f FPS\n",
         camera.name.c_str(),
-        camera.frames,
-        camera.elapsed,
-        camera.fps());
-    elapsed = std::max(elapsed, camera.elapsed);
-    total += camera.frames;
+        camera.window.frames(),
+        camera.window.seconds(),
+        camera.window.fps());
+    elapsed = std::max(elapsed, camera.window.seconds());
+    total += camera.window.frames();
   }
   g_print("Total: %zu cameras, %" G_GUINT64_FORMAT " frames in %.3f s\n", cameras.size(), total, elapsed);
   const auto slowest = std::min_element(
-      cameras.begin(), cameras.end(), [](const Camera& a, const Camera& b) { return a.fps() < b.fps(); });
-  g_print("Simultaneous decode: %.2f FPS (slowest camera: %s)\n", slowest->fps(), slowest->name.c_str());
+      cameras.begin(), cameras.end(), [](const Camera& a, const Camera& b) { return a.window.fps() < b.window.fps(); });
+  g_print("Simultaneous decode: %.2f FPS (slowest camera: %s)\n", slowest->window.fps(), slowest->name.c_str());
 }
 } // namespace
 
 int Decode(int argc, char** argv) {
   try {
-    int limit = 0;
-    const std::string_view option = argc == 4 ? argv[3] : "";
-    constexpr std::string_view prefix = "--frames=";
-    const fs::path id = argc >= 3 ? argv[2] : "";
-    if (argc < 3 || argc > 4 || id.empty() || id != id.filename() || id == "." || id == ".." ||
-        (argc == 4 && option.substr(0, prefix.size()) != prefix))
-      throw std::invalid_argument("Usage: hstream-cli --benchmark-decode GAME_ID [--frames=N]");
-    if (argc == 4) {
-      const auto value = option.substr(prefix.size());
-      const auto parsed = std::from_chars(value.data(), value.data() + value.size(), limit);
-      if (parsed.ec != std::errc() || parsed.ptr != value.data() + value.size() || limit < 1)
-        throw std::invalid_argument("--frames requires a positive integer per camera");
-    }
+    const auto options = ParseDecodeOptions(argc, argv);
     gst_init(nullptr, nullptr);
-    Run(id, limit);
+    Run(options);
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "Decode benchmark: " << error.what() << '\n';

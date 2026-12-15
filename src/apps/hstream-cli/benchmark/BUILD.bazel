@@ -1,9 +1,9 @@
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
 
 cc_library(
     name = "decode_benchmark",
-    srcs = ["DecodeBenchmark.cpp", "DecodeSource.h"] + select({
+    srcs = ["DecodeBenchmark.cpp", "DecodeSource.h", "DecodeTiming.h"] + select({
         "//:use_hip": ["AmdDecodeSource.cpp"],
         "//conditions:default": ["NvidiaDecodeSource.cpp"],
     }),
@@ -21,6 +21,14 @@ cc_library(
         "//:use_hip": ["//src/libs/gpu/vaapi:va_video_reader", "//src/libs/media:mp4_video_track", "//src/libs/gpu:runtime"],
         "//conditions:default": ["//src/apps/apps-common:deepstream_apps_common"],
     }),
+)
+
+# The benchmark's command line and what a camera's result counts. The header
+# needs neither GStreamer nor a GPU, so this test builds and runs everywhere.
+cc_test(
+    name = "decode_timing_test",
+    size = "small",
+    srcs = ["DecodeTiming.h", "DecodeTimingTest.cpp"],
 )
 
 py_test(

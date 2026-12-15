@@ -28,6 +28,7 @@
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
 #include "src/apps/hstream-ui/CameraPercentSpinBox.h"
 #include "src/apps/hstream-ui/ClusterPreferences.h"
+#include "src/apps/hstream-ui/ElapsedText.h"
 #include "src/apps/hstream-ui/ExperimentTaskRuntime.h"
 #include "src/apps/hstream-ui/LogTextEdit.h"
 #include "src/apps/hstream-ui/SupervisedProcess.h"
@@ -11123,11 +11124,17 @@ void HStreamWindow::showStitchingCalibrationDialog() {
       icon->setFixedWidth(20);
       auto* label = new QLabel(QString::fromLatin1(spec.label), dialog);
       label->setObjectName(QString("stitchCalibrationStage_%1").arg(id));
+      // How long the stage took, once it has ended.
+      auto* duration = new QLabel(dialog);
+      duration->setObjectName(QString("stitchCalibrationStageDuration_%1").arg(id));
+      duration->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
       row->addWidget(icon);
       row->addWidget(label, 1);
+      row->addWidget(duration);
       stage_box->addLayout(row);
       calibration_stage_icons_[id] = icon;
       calibration_stage_labels_[id] = label;
+      calibration_stage_durations_[id] = duration;
     }
     root->addLayout(stage_box);
 
@@ -11183,6 +11190,12 @@ void HStreamWindow::showStitchingCalibrationDialog() {
     label->setText(QString::fromLatin1(spec.label));
     label->setToolTip({});
     apply_state(label, "pending");
+  }
+  calibration_stage_times_.clear();
+  for (const auto& [id, duration] : calibration_stage_durations_) {
+    (void)id;
+    duration->clear();
+    apply_state(duration, "pending");
   }
   calibration_icon_->setPixmap(style()->standardIcon(QStyle::SP_MessageBoxInformation).pixmap(32, 32));
   apply_state(calibration_icon_, "active");
@@ -11296,6 +11309,24 @@ void HStreamWindow::setStitchingCalibrationStage(const QString& stage, const QSt
     label->style()->unpolish(label);
     label->style()->polish(label);
   };
+  // The time printed beside a row is how long that stage was the active one,
+  // as this window saw its lines arrive: from its start to its completion, or
+  // to the start of the stage that replaced it. A stage that becomes active
+  // again adds to its total. A stage that never started here has none, which
+  // covers the ones a resumed calibration reuses and the ones marked complete
+  // together when the calibration ends.
+  auto stop_clock = [&](const QString& id, const QString& state) {
+    const auto duration = calibration_stage_durations_.find(id);
+    const auto time = calibration_stage_times_.find(id);
+    if (duration == calibration_stage_durations_.end() || time == calibration_stage_times_.end())
+      return;
+    if (time->second.running.isValid()) {
+      time->second.total_ms += time->second.running.elapsed();
+      time->second.running.invalidate();
+    }
+    duration->second->setText(hm::ui::elapsed_text(time->second.total_ms));
+    apply_state(duration->second, state);
+  };
   auto mark_complete = [&](const QString& id) {
     const auto previous_icon = calibration_stage_icons_.find(id);
     const auto previous_label = calibration_stage_labels_.find(id);
@@ -11304,6 +11335,7 @@ void HStreamWindow::setStitchingCalibrationStage(const QString& stage, const QSt
     previous_icon->second->setText(QString::fromUtf8("\u2713"));
     apply_state(previous_icon->second, "complete");
     apply_state(previous_label->second, "complete");
+    stop_clock(id, "complete");
   };
 
   if (status == "started") {
@@ -11314,6 +11346,13 @@ void HStreamWindow::setStitchingCalibrationStage(const QString& stage, const QSt
       icon->setText(QString::fromUtf8("\u25cf"));
     apply_state(icon, "active");
     apply_state(label, "active");
+    const auto duration = calibration_stage_durations_.find(stage);
+    if (duration != calibration_stage_durations_.end()) {
+      auto& time = calibration_stage_times_[stage];
+      if (!time.running.isValid())
+        time.running.start();
+      duration->second->clear();
+    }
   } else if (status == "complete") {
     mark_complete(stage);
     if (active_calibration_stage_ == stage)
@@ -11324,6 +11363,7 @@ void HStreamWindow::setStitchingCalibrationStage(const QString& stage, const QSt
       icon->setText(QString::fromUtf8("\u2715"));
     apply_state(icon, "failed");
     apply_state(label, "failed");
+    stop_clock(stage, "failed");
   } else if (status == "skipped") {
     if (icon)
       icon->setText(QString::fromUtf8("\u2014"));
@@ -11333,6 +11373,11 @@ void HStreamWindow::setStitchingCalibrationStage(const QString& stage, const QSt
     }
     apply_state(icon, "skipped");
     apply_state(label, "skipped");
+    const auto duration = calibration_stage_durations_.find(stage);
+    if (duration != calibration_stage_durations_.end()) {
+      calibration_stage_times_.erase(stage);
+      duration->second->clear();
+    }
   }
   if (update_detail && calibration_detail_ && !calibration_dialog_failed_ && !pipeline_stop_requested_ &&
       !calibration_waiting_for_playback_restart_)

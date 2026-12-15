@@ -1427,6 +1427,35 @@ and "write and tag the solve's stills", the pair written after matching for
 Hugin. The optimizer stage reports that last one as started before Hugin's
 own start.
 
+The desktop's Stitching calibration dialog prints a time at the right of a
+stage row once that stage has completed or failed, in the same form as the
+experiment workflow graph. It is how long that stage was the active one as the
+window saw its `HSTREAM_CALIBRATION` lines arrive: from its `started` line to
+its `complete` or `failed` line, to the `started` line of whatever replaced it,
+or to the end of the calibration. The stage a calibration begins with is active
+from the moment the dialog
+opens. When Play opens the dialog, that is before the runner has printed
+anything, so that stage's time includes starting the pipeline. It is a reading
+for the operator and not a measurement to quote.
+A leveling, crop or mask dialog answered during a stage is inside that stage's
+time. A step without a row, such as `projection`, ends the row before it and is
+counted in none, so the rows can add up to less than the run. A stage a resumed
+calibration reuses, one that is only marked complete when the whole calibration
+ends, and a skipped one have no time. A stage that becomes active again adds to
+its total; the runner prints a stage's `started` line again when it has a new
+message, as it does when a stage falls back to the CPU, and only the first
+begins its time. A calibration that begins after the last one ended starts with
+no times. The browser's dialog shows what its
+supervisor measures instead: from a stage's `started` line to that stage's own
+`complete` or `failed` line, or to the end of the calibration, as fine as the
+supervisor's passes over the log. It has no dialog-opening moment, so the
+pipeline's start-up is in none of its rows: the stitcher prints `input` started
+and complete together once both cameras have delivered frames, and the
+browser's `input` row reads `0.0 s` where the desktop's reads that wait. The
+desktop dialog closes a quarter of a
+second after a calibration succeeds, so the times are for watching a run, and
+the records and the tool above remain the reference.
+
 A log is read as one run. The desktop opens a run with an `archive job log:`
 line, the line that opens a cleanup or a `pipeline command` line, and the
 clock starts at the first of them. A cleanup opens with
