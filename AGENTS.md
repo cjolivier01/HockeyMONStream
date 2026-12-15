@@ -38,7 +38,7 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   rate so NFS cached misses cannot hide commands or cancellation markers.
   A session's `result.json` reports `elapsed_ms`, how long the worker ran once
   it had started; `scripts/hstream_workflow` copies it into the details of an
-  attempt that ends with such a result, and the experiment workflow graph prints
+  attempt that ends on a result proving its task stopped, and the experiment workflow graph prints
   it for a succeeded, failed or unavailable stage. It is for display and never
   decides adoption or cleanup. See `docs/distributed-workflows.md`.
 

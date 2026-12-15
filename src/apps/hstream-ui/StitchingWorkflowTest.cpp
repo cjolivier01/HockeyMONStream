@@ -1230,9 +1230,10 @@ void ui(const QString& root, const StitchingExperimentStore& store, YAML::Node b
     entries[0] = entry;
     snapshot.insert("nodes", entries);
     write(root + "/state.json", QJsonDocument(snapshot).toJson());
+    // Wait first: the message names what the card says once the wait is over.
+    const bool announced = wait([&] { return first_button()->accessibleName().endsWith(" · " + value.status); });
     require(
-        wait([&] { return first_button()->accessibleName().endsWith(" · " + value.status); }),
-        qPrintable("Stage did not announce \"" + value.status + "\": " + first_button()->accessibleName()));
+        announced, qPrintable("Stage did not announce \"" + value.status + "\": " + first_button()->accessibleName()));
     return first_button();
   };
   for (const auto& value : std::vector<WorkTime>{
@@ -1256,6 +1257,9 @@ void ui(const QString& root, const StitchingExperimentStore& store, YAML::Node b
            {"cancelled", "cancelled", 188620, "cancelled"},
            {"succeeded", "succeeded", 188620, "succeeded · 3m 09s"},
            {"blocked", "failed", 188620, "blocked"},
+           {"succeeded", "succeeded", 188620, "succeeded · 3m 09s"},
+           // 2^53: past the whole numbers a JSON reader is sure to keep exact.
+           {"succeeded", "succeeded", 9007199254740992.0, "succeeded"},
            {"succeeded", "succeeded", 188620, "succeeded · 3m 09s"},
            {"succeeded", "", QJsonValue(QJsonValue::Undefined), "succeeded"}}) {
     auto* button = show_work_time(value);

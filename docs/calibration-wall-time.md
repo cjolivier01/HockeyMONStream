@@ -204,10 +204,17 @@ time. A step without a row, such as `projection`, ends the row before it and is
 counted in none, so the rows can add up to less than the run. A stage a resumed
 calibration reuses, one that is only marked complete when the whole calibration
 ends, and a skipped one have no time. A stage that becomes active again adds to
-its total. The browser's dialog shows what its
+its total; the runner prints a stage's `started` line again when it has a new
+message, as it does when a stage falls back to the CPU, and only the first
+begins its time. A calibration that begins after the last one ended starts with
+no times. The browser's dialog shows what its
 supervisor measures instead: from a stage's `started` line to that stage's own
 `complete` or `failed` line, or to the end of the calibration, as fine as the
-supervisor's passes over the log. The desktop dialog closes a quarter of a
+supervisor's passes over the log. It has no dialog-opening moment, so the
+pipeline's start-up is in none of its rows: the stitcher prints `input` started
+and complete together once both cameras have delivered frames, and the
+browser's `input` row reads `0.0 s` where the desktop's reads that wait. The
+desktop dialog closes a quarter of a
 second after a calibration succeeds, so the times are for watching a run, and
 the records and the tool above remain the reference.
 

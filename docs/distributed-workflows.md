@@ -103,10 +103,12 @@ last attempt's `elapsed_ms` detail: the time
 its worker ran on the computer that executed the stage, from the worker starting
 to its result. Waiting in the Slurm queue, Dagster's observation and the controller's
 own polling and artifact checks are not in it. The controller copies it from the
-worker's result when an attempt ends with one, whatever the outcome. An attempt whose
-worker left no result, because it never started or the scheduler killed it, and
-one whose worker predates the field have none, and the card shows the state
-alone. Only the attempt that ended a stage speaks for it, so a stage waiting on
+worker's result when that result proves the worker's task stopped, whatever the
+task's outcome. An attempt that ends any other way has none, and the card shows
+the state alone: its worker left no result, because it never started or the
+scheduler killed it; its result says the task had not stopped, and Slurm's own
+record ended the attempt; or its worker predates the field.
+Only the attempt that ended a stage speaks for it, so a stage waiting on
 a retry shows no time until the new attempt ends. The card prints the time for a
 succeeded, failed or unavailable stage. It prints none for a cancelled one, which
 can be cancelled again after a retry without having run again.
