@@ -5,6 +5,7 @@ cc_library(
     name = "device_ownership",
     hdrs = ["kmcuda/wrappers.h"],
     include_prefix = "hstream/src/libs/k-means",
+    tags = ["nvidia-only"],
     deps = ["//src/libs/gpu:runtime"],
     target_compatible_with = NVIDIA_ONLY,
 )
@@ -12,7 +13,7 @@ cc_library(
 cc_test(
     name = "device_ownership_test",
     srcs = ["DeviceOwnershipTest.cpp"],
-    tags = ["manual", "requires-gpu"],
+    tags = ["manual", "requires-gpu", "nvidia-only"],
     deps = [":device_ownership"],
     target_compatible_with = NVIDIA_ONLY,
 )
