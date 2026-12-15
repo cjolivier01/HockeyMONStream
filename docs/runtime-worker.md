@@ -104,7 +104,11 @@ traversal pins directory descriptors and tolerates concurrent native cleanup.
 
 `state.json` includes host, boot, PID/start identity, architecture, allocated node,
 tasks and optional leased port. `result.json` binds terminal success/error and
-retirement proof to the admitted session. A scheduler's state alone cannot
+retirement proof to the admitted session. Its `elapsed_ms` is how long the
+session ran, from the worker process starting to this result, on a steady clock:
+the worker starts after any scheduler has placed it, so the number holds no
+queue time. It is reported whatever the outcome and is for display; a
+controller must not make adoption or cleanup depend on it. A scheduler's state alone cannot
 authorize artifact adoption; controllers must verify their native/application
 receipts after descendant retirement. Loss of proof must retain reservations.
 

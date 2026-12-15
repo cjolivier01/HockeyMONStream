@@ -5,6 +5,7 @@
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/AnsiLogFormat.h"
 #include "src/apps/hstream-ui/ClusterPreferences.h"
+#include "src/apps/hstream-ui/ElapsedText.h"
 #include "src/apps/hstream-ui/ExperimentTaskRuntime.h"
 #include "src/apps/hstream-ui/LogTextEdit.h"
 #include "src/apps/hstream-ui/WorkflowSetupDialog.h"
@@ -43,7 +44,9 @@
 #include <QtWidgets/QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -118,6 +121,33 @@ QString stagePurpose(const QJsonObject& node) {
   if (kind == "experiment-run")
     return "Calibrate this candidate using its selected frames and control-point limit.";
   return {};
+}
+// How long a finished stage ran on its computer, in milliseconds. The worker
+// starts counting once the scheduler has placed it, so time spent waiting in
+// the queue is not part of it. Only the attempt that ended the stage speaks for
+// it, and these three states are the ones only an attempt can give a stage. A
+// stage that was reused or blocked, or is waiting on a retry, has no time, and
+// neither has a cancelled one: a retried stage can be cancelled again before it
+// runs, with nothing but its earlier attempt to show.
+std::optional<qint64> stageWorkTime(const QJsonObject& node) {
+  const auto state = node.value("state").toString();
+  const auto attempts = node.value("attempts").toArray();
+  if (attempts.isEmpty() || !QStringList{"succeeded", "failed", "unavailable"}.contains(state))
+    return std::nullopt;
+  const auto attempt = attempts.last().toObject();
+  const auto elapsed = attempt.value("details").toObject().value("elapsed_ms");
+  if (attempt.value("state").toString() != state || !elapsed.isDouble())
+    return std::nullopt;
+  const double milliseconds = elapsed.toDouble();
+  if (milliseconds < 0 || milliseconds != std::floor(milliseconds) || milliseconds >= 9007199254740992.0)
+    return std::nullopt;
+  return static_cast<qint64>(milliseconds);
+}
+// A stage's state as its card and its accessible name give it.
+QString stageStatus(const QJsonObject& node) {
+  const auto state = node.value("state").toString();
+  const auto work_time = stageWorkTime(node);
+  return work_time ? state + " · " + hm::ui::elapsed_text(*work_time) : state;
 }
 QString stageDescription(const QJsonObject& node, const QJsonArray& nodes) {
   QStringList lines{stagePurpose(node)};
@@ -195,8 +225,11 @@ class StageGraph final : public QWidget {
         running_.push_back(button);
       button->setObjectName("stitchWorkflowNode_" + id);
       button->setProperty("workflowState", node.value("state").toString());
-      button->setAccessibleName(stageLabel(node) + " · " + node.value("state").toString());
-      button->setToolTip(stageDescription(node, nodes_) + "\nOpen the stage log to read diagnostics.");
+      button->setAccessibleName(stageLabel(node) + " · " + stageStatus(node));
+      QString tip = stageDescription(node, nodes_);
+      if (const auto work_time = stageWorkTime(node))
+        tip += "\nRan for " + hm::ui::elapsed_text(*work_time) + "; time waiting in the queue is not counted.";
+      button->setToolTip(tip + "\nOpen the stage log to read diagnostics.");
       button->setStyleSheet("padding-right: 30px;");
       button->setCheckable(true);
       button->setChecked(id == current);
@@ -367,7 +400,13 @@ class StageGraph final : public QWidget {
               line = next;
             }
           }
-          lines << line << node.value("state").toString();
+          // A finished stage adds how long it ran. Keep it beside the state
+          // where the card is wide enough, so finishing does not move the graph.
+          const auto status = stageStatus(node);
+          if (button->fontMetrics().horizontalAdvance(status) > card_width - 70)
+            lines << line << status.split(" · ");
+          else
+            lines << line << status;
           button->setText(lines.join("\n"));
           row_height = std::max(row_height, int(lines.size()) * button->fontMetrics().lineSpacing() + 18);
           const QRect bounds(left + column * (card_width + 20), top, card_width, row_height);

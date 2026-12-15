@@ -919,6 +919,21 @@ class Controller:
             return copy.deepcopy(details) if response["adopted"] else None
 
     @staticmethod
+    def _work_time(completion):
+        """The time an attempt ran on its compute host, when its worker reported it.
+
+        The worker starts counting once the scheduler has placed it, so this
+        excludes queue and submission time. It is added to an attempt's details
+        when the attempt ends and never to an adoption intent, whose exact bytes
+        an interrupted controller compares on its next pass.
+        """
+        return (
+            {"elapsed_ms": completion["elapsed_ms"]}
+            if "elapsed_ms" in completion
+            else {}
+        )
+
+    @staticmethod
     def _finish_from_receipt(plan, state, stage, attempt, committed):
         if not committed.get("verified"):
             return graph.update_attempt(
@@ -1023,7 +1038,11 @@ class Controller:
                     # response was lost. Restore that order before cancelling the
                     # remaining graph; this never re-adopts or reads output files.
                     state = self._finish_from_receipt(
-                        plan, state, stage, attempt, committed
+                        plan,
+                        state,
+                        stage,
+                        attempt,
+                        {**committed, **self._work_time(complete)},
                     )
                     self._save(directory, plan, state)
                     self.registry.release(
@@ -1163,6 +1182,7 @@ class Controller:
                             for key, value in observation.items()
                             if key in {"scheduler_id", "cluster", "host"}
                         },
+                        **self._work_time(complete),
                     )
                     state = graph.update_attempt(
                         plan, state, stage["id"], attempt["id"], outcome, details

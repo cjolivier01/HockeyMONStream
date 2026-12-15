@@ -189,6 +189,23 @@ mask prints just that. Operator time in the leveling, crop and scoreboard
 dialogs is shown and kept out of the machine total, together with whatever
 the dialog computes in that interval.
 
+The desktop's Stitching calibration dialog prints a time at the right of each
+stage row once the stage has ended, in the same form as the experiment workflow
+graph. It is how long that stage was the active one as the window saw its
+`HSTREAM_CALIBRATION` lines arrive: from its `started` line to its `complete`
+line, or to the `started` line of whatever replaced it. It is a reading for
+the operator and not a measurement to quote. A leveling, crop or mask dialog
+answered during a stage is inside that stage's time. A step without a row, such
+as `projection`, ends the row before it and is counted in none, so the rows add
+up to less than the run. A stage a resumed calibration reuses, and one that is
+only marked complete when the whole calibration ends, has no time. A stage that
+becomes active again adds to its total. The browser's dialog shows what its
+supervisor measures instead: from a stage's `started` line to that stage's own
+`complete` or `failed` line, or to the end of the calibration, as fine as the
+supervisor's passes over the log. The desktop dialog closes a quarter of a
+second after a calibration succeeds, so the times are for watching a run, and
+the records and the tool above remain the reference.
+
 A log is read as one run. The desktop opens a run with an `archive job log:`,
 `stitching calibration clean command` or `pipeline command` line, and the
 clock starts at the first of them. A run log begins with its

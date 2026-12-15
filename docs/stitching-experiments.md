@@ -34,6 +34,14 @@ neutral backgrounds with blue, light green or red state borders. Selection keeps
 its existing outline, and status text remains visible. Hidden workflow tabs pause
 the fan animation.
 
+A stage that has ended adds how long it ran, as in `succeeded · 3m 08s`: tenths
+of a second under a minute, minutes and seconds under an hour, hours and minutes
+beyond. It is the time the stage's worker ran on its computer and leaves out the
+wait for Slurm to start it; [distributed workflows](distributed-workflows.md)
+says exactly what is counted. The time stays on the state's line where the card
+has room, so a stage that finishes does not move the graph, and takes a line of
+its own on a narrow card. Hovering the card repeats it with that explanation.
+
 The right side has **Stitched preview** and **Workflow** tabs. Preview holds the
 video, passage and blend settings, Play and Stop. Workflow holds execution
 profiles, parallelism, the dependency graph, attempt details and runner output.

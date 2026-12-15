@@ -36,6 +36,10 @@ the existing detector/tracker plugins. See `docs/telemetry-reuse.md`.
   See `docs/runtime-worker.md`.
   Mailbox polling forces directory metadata revalidation at the configured poll
   rate so NFS cached misses cannot hide commands or cancellation markers.
+  A session's `result.json` reports `elapsed_ms`, how long the worker ran once
+  it had started; `scripts/hstream_workflow` copies it into a finished attempt's
+  details, and the experiment workflow graph prints it. It is for display and
+  never decides adoption or cleanup. See `docs/distributed-workflows.md`.
 
 - `common/RuntimeConsole` frames native `HSTREAM_` stdout records against
   fragmented SDK stderr diagnostics, and `WriteRuntimeRecord` frames a record
@@ -129,6 +133,8 @@ Notes:
   a control to that table in the same change that adds it to the specs;
   `camera_control_specs_test` fails otherwise, and `sync_stream_contract.py`
   carries the table to the browser.
+
+- `ElapsedText.h` owns the text of a finished step's time (`7.2 s`, `3m 08s`, `1h 02m`). The experiment workflow graph prints it on a stage that has ended, from that attempt's `elapsed_ms`, and the Stitching calibration dialog prints it at the right of each stage row that has ended, from the time the window saw the stage active. HockeyMONWeb's `stream-elapsed.js` prints the same text and its test holds the same table as `elapsed_text_test`; the generated contract fingerprints the header. See `docs/distributed-workflows.md` and `docs/calibration-wall-time.md` for what each time counts.
 
 - Every log view, including Workflow and dialog logs, follows the main runtime log's scrolling behavior: open at the newest output, keep following while at the bottom, preserve the reader's position when they scroll up, and resume following when they return to the bottom. Polls with unchanged text must not reset the document or selection. Appends, bounded-history trimming, resizing and tab switches must not reset scrolling to the top or disable tail following; selecting a different run/stage/attempt starts at its tail. Cover these behaviors in Qt and browser regressions.
 

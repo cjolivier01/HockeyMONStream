@@ -5443,19 +5443,64 @@ bool test_calibration_progress_caption() {
   }
   HStreamWindowTestAccess::showCalibrationProgress(&window, "features");
   auto* detail = require_child<QLabel>(&window, "stitchCalibrationDetail");
+  // Each row prints how long its stage was active once the stage has ended.
+  const auto duration = [&window](const char* stage) {
+    auto* label = window.findChild<QLabel*>(QString("stitchCalibrationStageDuration_%1").arg(stage));
+    return label ? label->text() : QString("missing");
+  };
+  // Tenths of a second from the "7.2 s" form, or -1 without one. Every time in
+  // this test is under a minute.
+  const auto tenths = [&duration](const char* stage) {
+    static const QRegularExpression form(R"(^(\d+)\.(\d) s$)");
+    const auto match = form.match(duration(stage));
+    return match.hasMatch() ? match.captured(1).toInt() * 10 + match.captured(2).toInt() : -1;
+  };
+  if (!expect(
+          duration("input").isEmpty() && duration("orientation").isEmpty() && duration("features").isEmpty(),
+          "Stages a resumed calibration reuses, and the active stage, must not print a time"))
+    return false;
+  QTest::qWait(120);
   HStreamWindowTestAccess::calibrationOutput(&window, "HSTREAM_CALIBRATION stage=matching status=started");
   if (!expect(
           detail->text() == "Control-point matching…",
           "An event without a message must replace the previous stage caption"))
     return false;
+  const int features_tenths = tenths("features");
+  if (!expect(
+          features_tenths >= 1 && duration("matching").isEmpty(),
+          "A stage replaced by the next one must print the time it was active: " + duration("features").toStdString()))
+    return false;
+  QTest::qWait(120);
   HStreamWindowTestAccess::calibrationOutput(
       &window, "HSTREAM_CALIBRATION stage=features status=complete message=Old control points are ready");
   if (!expect(detail->text() == "Control-point matching…", "Late completion must preserve the active stage caption"))
+    return false;
+  if (!expect(
+          tenths("features") == features_tenths,
+          "A late completion must not extend a stage that the next stage already ended"))
     return false;
   HStreamWindowTestAccess::calibrationOutput(&window, "HSTREAM_CALIBRATION stage=matching status=complete");
   if (!expect(
           detail->text().startsWith("Control-point matching complete."),
           "A message-less completion must stop describing completed work as active"))
+    return false;
+  const int matching_tenths = tenths("matching");
+  auto* matching_duration = window.findChild<QLabel*>("stitchCalibrationStageDuration_matching");
+  if (!expect(
+          matching_tenths >= 1 && matching_duration &&
+              matching_duration->property("calibrationState").toString() == "complete" &&
+              matching_duration->alignment().testFlag(Qt::AlignRight),
+          "A completed stage must print its time, right-aligned in the completed row's colour"))
+    return false;
+  HStreamWindowTestAccess::calibrationOutput(&window, "HSTREAM_CALIBRATION stage=matching status=started");
+  if (!expect(duration("matching").isEmpty(), "A stage that becomes active again must not show a finished time"))
+    return false;
+  QTest::qWait(120);
+  HStreamWindowTestAccess::calibrationOutput(&window, "HSTREAM_CALIBRATION stage=matching status=complete");
+  const int repeated_tenths = tenths("matching");
+  if (!expect(
+          repeated_tenths >= matching_tenths + 1,
+          "A stage that ran twice must print its total: " + duration("matching").toStdString()))
     return false;
   HStreamWindowTestAccess::calibrationOutput(
       &window, "HSTREAM_CALIBRATION stage=optimizer status=started message=Preparing a native OpenCV project");
@@ -5468,9 +5513,30 @@ bool test_calibration_progress_caption() {
           detail->text() == "Projection and crop preparation…",
           "Substeps without stage rows must also have current captions"))
     return false;
+  if (!expect(tenths("optimizer") >= 0, "A substep without a row must end the row stage before it"))
+    return false;
   HStreamWindowTestAccess::calibrationOutput(&window, "HSTREAM_CALIBRATION stage=canvas status=started");
   if (!expect(detail->text() == "Stitch map and panorama generation…", "Canvas generation must replace projection"))
     return false;
+  // A time that has just appeared needs room: once the dialog has laid itself
+  // out again, each one is as wide as its text and inside its row.
+  QApplication::processEvents();
+  for (const char* stage : {"features", "matching", "optimizer"}) {
+    auto* time = window.findChild<QLabel*>(QString("stitchCalibrationStageDuration_%1").arg(stage));
+    auto* row = window.findChild<QLabel*>(QString("stitchCalibrationStage_%1").arg(stage));
+    if (!expect(
+            time && row && !time->text().isEmpty() &&
+                time->width() >= time->fontMetrics().horizontalAdvance(time->text()) &&
+                time->geometry().left() >= row->geometry().right() &&
+                time->geometry().right() <= time->parentWidget()->rect().right(),
+            std::string("A stage's time must be fully visible at the right of its row: ") + stage))
+      return false;
+  }
+  if (const auto screenshot = qEnvironmentVariable("HSTREAM_UI_CALIBRATION_TIMES_SCREENSHOT"); !screenshot.isEmpty()) {
+    auto* dialog = require_child<QDialog>(&window, "stitchCalibrationDialog");
+    if (!dialog || !dialog->grab().save(screenshot))
+      return false;
+  }
   HStreamWindowTestAccess::calibrationOutput(&window, "HSTREAM_CALIBRATION stage=calibration status=complete");
   const QString restarting = detail->text();
   HStreamWindowTestAccess::calibrationOutput(
@@ -5479,6 +5545,25 @@ bool test_calibration_progress_caption() {
   if (!expect(
           detail->text() == restarting && restarting.contains("Starting playback"),
           "Late stage or diagnostic output must not overwrite the playback-restart caption"))
+    return false;
+  if (!expect(
+          tenths("canvas") >= 0 && duration("leveling").isEmpty() && duration("input").isEmpty(),
+          "Calibration completion must time the stage it ended and leave stages that never ran without one"))
+    return false;
+  HStreamWindowTestAccess::calibrationOutput(&window, "HSTREAM_CALIBRATION stage=matching status=started");
+  QTest::qWait(120);
+  HStreamWindowTestAccess::calibrationOutput(
+      &window, "HSTREAM_CALIBRATION stage=matching status=failed message=No usable matches");
+  auto* failed_duration = window.findChild<QLabel*>("stitchCalibrationStageDuration_matching");
+  if (!expect(
+          tenths("matching") >= repeated_tenths + 1 && failed_duration &&
+              failed_duration->property("calibrationState").toString() == "failed",
+          "A failed stage must print how long it ran before failing: " + duration("matching").toStdString()))
+    return false;
+  HStreamWindowTestAccess::showCalibrationProgress(&window, "matching");
+  if (!expect(
+          duration("features").isEmpty() && duration("matching").isEmpty() && duration("canvas").isEmpty(),
+          "A new calibration must not show the previous calibration's stage times"))
     return false;
   HStreamWindowTestAccess::showCalibrationProgress(&window, "features");
   HStreamWindowTestAccess::setPipelineStopRequested(&window, true);
