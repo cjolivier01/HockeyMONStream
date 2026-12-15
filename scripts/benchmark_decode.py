@@ -351,7 +351,9 @@ def main():
                 raise SystemExit(status)
             return
     # A signal that arrived while those handlers were still in place. After this one only the
-    # header and the exec follow, under the dispositions the script was started with.
+    # header and the exec follow, under the dispositions the interpreter runs the script with:
+    # the ones it was started with, except SIGPIPE and SIGXFSZ, which Python ignores and the
+    # benchmark therefore inherits ignored.
     bench.check_cancelled()
     # Redirected output is the native benchmark's own, line for line, under this header.
     print(f"Benchmarking {args.gpu_type} hardware decode")
