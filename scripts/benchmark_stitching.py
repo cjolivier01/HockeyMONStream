@@ -746,6 +746,15 @@ def first_frame(sample):
     return bool(sample["fps"]) and all(value > 0 for value in sample["fps"])
 
 
+def run_end(started, seconds):
+    """When a run whose first sample with frames was stamped at `started` is over.
+
+    Its length later, plus the slack that lets the sample that ends the run be
+    read and counted before the runtime is asked to finish.
+    """
+    return started + seconds + STAMP_SLACK_SECONDS
+
+
 def steady_samples(samples, warmup, finish=None):
     """The samples a run is measured on.
 
@@ -753,9 +762,9 @@ def steady_samples(samples, warmup, finish=None):
     that earlier sample was stamped at or after the end of the warmup, `warmup`
     seconds after the first sample with frames, so that what it reports began
     after the warmup. The stamps are the runner's, so the comparison allows
-    STAMP_SLACK_SECONDS. With `finish`, the moment the runner asked the runtime
-    to stop, later samples are left out. A run that ends by itself cuts its
-    last sample short, and that one is left out instead.
+    STAMP_SLACK_SECONDS. With `finish`, the end of a run the runner ended
+    (`run_end`), samples stamped later are left out. A run that ends by itself
+    cuts its last sample short, and that one is left out instead.
     """
     first = next((i for i, r in enumerate(samples) if first_frame(r)), None)
     if first is None:
@@ -1085,8 +1094,9 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     A run lasts `args.seconds` of wall time from its first sample with frames,
     however much video that is. The runner then interrupts the runtime, which
     finishes as it does at the end of a recording: it drains, reports and
-    exits with status 0. The request goes out STAMP_SLACK_SECONDS after the
-    run's length, so that the sample that ends the run is read first. A
+    exits with status 0. The request goes out at `run_end`, a little after the
+    run's length, so that the sample that ends the run is read first; nothing
+    stamped after that end is counted, whenever the request itself went out. A
     recording that ends sooner ends the run sooner.
     """
     run_env = dict(env, GST_DEBUG_DUMP_DOT_DIR=str(out), GST_DEBUG_NO_COLOR="1")
@@ -1095,7 +1105,7 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     process = None
     began = time.monotonic()
     error = None
-    started = finish = None  # Seconds into the run of its first frame and of the request to finish.
+    started = finish = None  # Seconds into the launch of the run's first frame and of the run's end.
     grace = None  # How long a stop waits; nothing more once the runtime has had its time to finish.
     try:
         telemetry.start()
@@ -1112,13 +1122,14 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
                     now = time.monotonic() - began
                     if now > args.timeout:
                         raise ValueError(f"Run exceeded {args.timeout:g} seconds of wall time")
-                    if finish is None and started is not None and now - started >= args.seconds + STAMP_SLACK_SECONDS:
-                        finish = result["finish_requested"] = now
+                    if finish is None and started is not None and now >= run_end(started, args.seconds):
+                        finish = result["run_end"] = run_end(started, args.seconds)
+                        result["finish_requested"] = now
                         try:
                             os.killpg(process.pid, signal.SIGINT)
                         except ProcessLookupError:
                             pass  # It ended by itself in this instant.
-                    if finish is not None and now - finish > FINISH_SECONDS:
+                    if finish is not None and now - result["finish_requested"] > FINISH_SECONDS:
                         grace = 0
                         raise ValueError(f"Runtime did not finish within {FINISH_SECONDS} seconds of being asked to")
                     for key, _ in selector.select(timeout=0.25):

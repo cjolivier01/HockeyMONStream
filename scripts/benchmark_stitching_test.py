@@ -124,6 +124,10 @@ class BenchmarkTest(unittest.TestCase):
         self.assertEqual(stamps(bench.steady_samples(samples, 20, 70)), [50, 70])
         self.assertEqual(stamps(bench.steady_samples(samples, 20, 70.5)), [50, 70])
         self.assertEqual(bench.steady_samples(samples[:1], 0), [])
+        # A run is over its length after its first sample with frames, and a tenth of a second,
+        # so that the sample that ends it is read before the runtime is asked to finish.
+        self.assertEqual(bench.run_end(8.25, 60), 68.35)
+        self.assertEqual(stamps(bench.steady_samples(slow, 2, bench.run_end(0, 7))), [3, 4, 5, 6, 7])
         # The stamps are the runner's own: one a few hundredths early still ends the warmup,
         # one further off does not.
         self.assertEqual(bench.STAMP_SLACK_SECONDS, 0.1)
@@ -557,7 +561,12 @@ Missing plugins
                 self.assertTrue(1.6 <= ran < 6, ran)  # Generous above: the host may be busy.
                 window = [sample['elapsed'] for sample in result['steady_samples']]
                 self.assertGreaterEqual(window[0], result['first_frame'] + 0.4)
-                self.assertLessEqual(window[-1], result['finish_requested'])
+                # The run's end decides what is counted, not the moment the request went out: the
+                # stand-in's samples come fast enough for one to be read between the two.
+                end = bench.run_end(result['first_frame'], args.seconds)
+                self.assertEqual(result['run_end'], end)
+                self.assertLessEqual(window[-1], end)
+                self.assertGreaterEqual(result['finish_requested'], end)
                 self.assertLess(result['wall_seconds'], 20)
                 self.assertIn('--time-limit=86400', result['command'])
 

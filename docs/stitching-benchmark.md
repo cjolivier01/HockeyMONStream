@@ -58,8 +58,10 @@ length. The first quarter of a run is warmup, whatever its length. A sample
 reports the frames since the sample before it, and it is counted when that
 interval began after the warmup: about 45 samples of the default minute, at one
 a second. The comparison allows a tenth of a second, because a sample is
-stamped when the runner reads it. The default start is the saved Playback
-start. Runs are sequential, with the case order reversed in alternate
+stamped when the runner reads it. For the same reason the runner asks the
+runtime to finish a tenth of a second after the run's length, so that the
+sample that ends the run is read first, and it counts no sample stamped later
+than that. The default start is the saved Playback start. Runs are sequential, with the case order reversed in alternate
 repetitions. At least three counted samples must remain. A recording that ends
 inside the run ends it early, and the last sample of such a run, which the end
 cuts short, is left out. A faster case gets further into the recording in its
