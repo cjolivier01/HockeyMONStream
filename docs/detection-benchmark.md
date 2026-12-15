@@ -46,16 +46,22 @@ The three-sample minimum and the stall and gap rules are the stitching
 benchmark's.
 
 NVIDIA runs `hstream-cli --benchmark-detection`: the unpaced stitching-only
-graph plus primary inference on every stitched frame, into a fake sink. The
-rink filter, tracker, play tracker, crop, analytics, audio, every other output
-and any other stage the game or the launch switches on are off, and no rink
-mask is needed. Two things stay as configured: camera sources, and a stitcher
-preview that a configuration switches on (`pipeline.hmstitcher.ui-preview`),
-which adds a branch to the graph without a stage of its own. The runner rejects
-a graph with any other stage; it cannot see that branch. A launch with
-stitching off is refused. AMD runs the same flag on its own CLI: the Program VA
-readers, the saved HIP stitcher and the MIGraphX detector on every panorama,
-with the detections discarded.
+graph plus primary inference on every stitched frame, into a fake sink. Every
+pipeline section with a switch of its own is off, except the camera sources,
+the stitcher, the detector and that sink: the rink filter, tracker, play
+tracker, crop, analytics, audio and every other output are among them, and no
+rink mask is needed. The runner rejects a graph with any other stage. A setting
+that works without a section of its own stays as the game or the launch
+configured it, and the runner cannot see it. A stitcher preview
+(`pipeline.hmstitcher.ui-preview`) is one; the directories that make the
+application write a file per frame are others
+(`pipeline.application.bbox-dir-path`,
+`pipeline.application.kitti-track-dir-path`,
+`pipeline.primary-gie.infer-raw-output-dir`), and the last of those took a
+measured case from 166 to 97 FPS. The suite's own launches set none of them. A
+launch with stitching off is refused. AMD runs the same flag on its own CLI:
+the Program VA readers, the saved HIP stitcher and the MIGraphX detector on
+every panorama, with the detections discarded.
 
 Every detector launch states its inference file, and on NVIDIA its engine too,
 so a detector or a prepared engine saved in the game cannot stand in for the

@@ -63,12 +63,15 @@ runtime to finish a tenth of a second after the run's length, so that the
 sample that ends the run is read first, and it counts no sample stamped later
 than that. The default start is the saved Playback start. Runs are sequential,
 with the case order reversed in alternate repetitions. At least three counted
-samples must remain. A recording that ends inside the run ends it early, and
-the last sample of such a run, which the end can cut short, is left out. The
-one exception is a recording that ends so late that its runtime is still
-exiting when the run is over: the runner cannot tell the two ends apart, and
-counts that sample if it is stamped inside the run. A faster case gets further
-into the recording in its minute than a slower one.
+samples must remain. A coarser `--perf-interval` leaves fewer of them:
+`--seconds=20 --perf-interval=5` counts three, or two and fails, depending on
+where the first sample with frames falls against the interval. A recording
+that ends inside the run ends it early, and the last sample of such a run,
+which the end can cut short, is left out. The one exception is a recording
+that ends so late that its runtime is still exiting when the run is over: the
+runner cannot tell the two ends apart, and counts that sample if it is stamped
+inside the run. A faster case gets further into the recording in its minute
+than a slower one.
 Zero-FPS samples after startup or gaps longer than two sample intervals make a
 window invalid. Native instantaneous FPS already spans a stall on recovery;
 averaging those values would mismeasure throughput. Inspect CPU/I/O contention,
