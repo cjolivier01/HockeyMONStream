@@ -97,12 +97,13 @@ dependents, allocation and attempts. The **Expand workflow** icon gives the
 monitor the available window area; Restore or closing the expanded monitor
 returns to the experiment controls without stopping the workflow.
 
-A stage that has ended shows how long it ran beside its state, for example
-`succeeded · 3m 08s`. The number is the attempt's `elapsed_ms` detail: the time
+A stage that has succeeded, failed or reported itself unavailable shows how long
+it ran beside its state, for example `succeeded · 3m 08s`. The number is its
+last attempt's `elapsed_ms` detail: the time
 its worker ran on the computer that executed the stage, from the worker starting
 to its result. Waiting in the Slurm queue, Dagster's observation and the controller's
 own polling and artifact checks are not in it. The controller copies it from the
-worker's result when the attempt ends, whatever the outcome. An attempt whose
+worker's result when an attempt ends with one, whatever the outcome. An attempt whose
 worker left no result, because it never started or the scheduler killed it, and
 one whose worker predates the field have none, and the card shows the state
 alone. Only the attempt that ended a stage speaks for it, so a stage waiting on
