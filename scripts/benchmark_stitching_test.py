@@ -9,6 +9,7 @@ import struct
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -569,6 +570,71 @@ Missing plugins
                 self.assertGreaterEqual(result['finish_requested'], end)
                 self.assertLess(result['wall_seconds'], 20)
                 self.assertIn('--time-limit=86400', result['command'])
+
+    def test_hardware_counters_are_those_from_the_end_of_the_warmup_to_the_last_counted_sample(self):
+        made = []
+
+        class Counters(bench.Telemetry):
+            """Stands in for the GPU's counters: a reading every few milliseconds, each under a name of its own."""
+
+            def __init__(self, *arguments):
+                super().__init__(*arguments)
+                self.done = threading.Event()
+                made.append(self)
+                self.created = time.monotonic()  # The launch's clock starts right after this.
+
+            def start(self):
+                self.kind = 'test'
+                self.thread = threading.Thread(target=self.read, daemon=True)
+                self.thread.start()
+
+            def read(self):
+                while not self.done.wait(0.01):
+                    with self.lock:
+                        self.samples.append({'timestamp': time.monotonic(), f'reading{len(self.samples)}': 1.0})
+
+            def close(self):
+                self.done.set()
+                self.thread.join()
+                super().close()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # A rate sample every 0.4 s, so that the warmup ends well inside an interval.
+            args = self.run_fixture(root, f'''
+                import signal, time
+                asked = []
+                signal.signal(signal.SIGINT, lambda *_: asked.append(1))
+                {self.GRAPH}
+                while not asked:
+                    print('**PERF: 60.00 (60.00)', flush=True)
+                    time.sleep(0.4)
+                print('App run successful', flush=True)
+            ''', timeout=30)
+            args.seconds = 2.4
+            args.warmup = bench.WARMUP_FRACTION * args.seconds  # 0.6 s, as main() sets it.
+            with mock.patch.object(bench, 'Telemetry', Counters), \
+                 mock.patch.object(bench.shutil, 'which', return_value=None):
+                result = bench.run_case(args, bench.Case('alpha'), 1, os.environ, root / 'decode.yaml', {})
+            self.assertTrue(result['valid'], result)
+            taken = {name: reading['timestamp'] - made[0].created
+                     for reading in made[0].samples for name in reading if name != 'timestamp'}
+            self.assertEqual(set(result['hardware'].values()), {1.0})
+            averaged = sorted(taken[name] for name in result['hardware'])
+            warm = result['first_frame'] + args.warmup
+            first, last = (result['steady_samples'][index]['elapsed'] for index in (0, -1))
+            # The first counted sample is stamped at the end of the interval it reports, and that
+            # interval began once the warmup was over.
+            self.assertGreater(first, warm + 0.2)
+            # Readings from the warmup and from the shutdown are left out ...
+            self.assertLess(min(taken.values()), warm - 0.2)
+            self.assertGreater(max(taken.values()), last + 0.005)
+            self.assertGreaterEqual(averaged[0], warm - 0.005)
+            self.assertLessEqual(averaged[-1], last + 0.005)
+            # ... and the ones in between are all there, the first counted interval's among them.
+            self.assertLess(averaged[0], first - 0.1)
+            self.assertGreater(averaged[-1], last - 0.1)
+            self.assertEqual(averaged, sorted(moment for moment in taken.values() if averaged[0] <= moment <= averaged[-1]))
 
     def test_a_runtime_that_does_not_finish_when_asked_is_stopped(self):
         with tempfile.TemporaryDirectory() as directory:
