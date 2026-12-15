@@ -58,7 +58,10 @@ then reads existing `~/.hstream/hstream.yaml` and
 `~/.config/hstream-ui/defaults.yaml` with their usual precedence, but does not
 create a missing first-run preferences file or its directory. NVIDIA and AMD
 readers use the same policy. Managed jobs own their private runtime scratch;
-execution-host preferences remain owned by the operator.
+execution-host preferences remain owned by the operator. The marker also keeps
+the private copy that a stitcher load makes of a game on shared storage inside
+that scratch or inside the game, never elsewhere on the node; see
+`docs/game-storage.md`.
 
 This also keeps a managed sample from changing preference-file identities used
 by the web service's validated deployment signature. The readiness probes keep
@@ -607,7 +610,11 @@ policy in a private successor. Its payload contains the exact `config_sha256`
 and, when saved controls changed since the selected source, paired
 `before_controls` and `desired_controls` objects using the controls-stage schema.
 It calls native artifact cleanup and the same config-pruning function used by
-Qt. Sampling, iteration settings, selected frame plans and frozen optics survive;
+Qt. A view edit that is still pending in the successor, such as a staged Reset,
+is cancelled first through `CancelStitchingReframeIntent`, as the desktop's
+Clean and `hstream-cli --clean` do; the cleanup alone refuses to delete the
+alignment such an edit would reuse, and this operation used to fail there.
+Sampling, iteration settings, selected frame plans and frozen optics survive;
 the solved geometry, crop/leveling review, output identities and scoreboard
 corners do not. Directory/calibration aliases are rejected before deletion;
 only explicitly authorized recording-file aliases may remain. The result binds
@@ -619,7 +626,10 @@ verified publication, while the source/settings admission fences still match.
 Cancellation or newer source/settings choices keep the previous selection.
 Next Play passes `source.cleaned: true` to controls staging only after verifying
 that Clean receipt. Native staging requires absent retired state and solve
-artifacts, then owns a fresh pending input solve. An incomplete source without
+artifacts, then owns a fresh pending input solve. The record
+`game.stitching.source_identity` is left out of that comparison and dropped
+from the staged config where Clean would have removed it, so a source that an
+older adapter cleaned still stages (`docs/camera-source-starts.md`). An incomplete source without
 this explicit receipt-backed marker is still rejected. Historical published
 calibrations are never deleted by cleaning a successor.
 

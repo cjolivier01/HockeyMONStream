@@ -35,9 +35,9 @@ pipeline's; nobody is operating it.*
 ![Two fisheye camera views of the same rink, each covering one half and overlapping at center ice, above the single wide panorama they combine into, which shows both goals at once](docs/assets/screenshots/two-cameras-one-panorama.webp)
 
 *Both cameras see center ice and the painted "GHOST" wordmark; that shared region is
-what calibration solves for. The panorama here is the enblend reference blend written
-during calibration, which is how alignment gets checked — live frames take the
-hm-cupano GPU path instead.*
+what calibration solves for. The panorama here is the reference blend written during
+calibration, which is how alignment gets checked — live frames take the hm-cupano GPU
+path instead. This one is enblend's; a calibration now renders that still itself.*
 
 The implementation is a DeepStream-style C++17 application (`hstream-cli`)
 with custom GStreamer, CUDA, and ONNX plugins for multi-camera synchronization,

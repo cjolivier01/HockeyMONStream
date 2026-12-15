@@ -216,7 +216,9 @@ What is already there:
 - An ONNX session asked for on the GPU runs on the CPU in a ROCm build, so the
   rink model loads on an AMD host.
 - `clean_stitching_artifacts` and `clean_stitching_artifacts_from_control_points`
-  are in the shared core.
+  are in the shared core, and the desktop calls them in its own process: Clean
+  Stitching and the cleanup a Play's calibration plan asks for work in a ROCm
+  build.
 - The AMD check of a saved calibration accepts what the solver writes when it
   commits a solve: `status: complete` with `artifacts_invalidated: true`.
 
@@ -224,12 +226,16 @@ What is missing is the application's half. The desktop has no branch for AMD
 here: it sends the NVIDIA application's arguments and reads its records. In
 the order planned:
 
-1. **The clean helper.** `--clean` and `--clean-from-control-points`, with
-   `--clean-expected-invalidation-id` and the configure-stitching YAML as the
-   one `-c`. The desktop runs it as a process of its own before a calibration
-   that needs it. The AMD options parser knows neither option, so on a game
-   that was never calibrated the desktop stops at "Could not prepare the game
-   for stitching calibration" and the record stays pending.
+1. **The clean helper.** Not needed any more. The desktop used to run
+   `hstream-cli --clean` or `--clean-from-control-points` as a process of its
+   own before a calibration that needed it, and the AMD options parser knows
+   neither option, so on a game that was never calibrated the desktop stopped
+   at "Could not prepare the game for stitching calibration". It now
+   invalidates in process, on both backends, and goes on to launch the
+   application with the pending owner. The AMD application cannot calibrate
+   yet, so that launch is where a calibration stops on an AMD host until the
+   items below exist, and a Clean there removes a calibration the host cannot
+   rebuild.
 2. **The models.** The rink model is an asset the application YAML declares
    and the repository may not redistribute. The AMD application has to ensure
    it before a calibration, as the NVIDIA application does.
@@ -265,9 +271,11 @@ The calibration graph is a stage of its own on NVIDIA too, so the plan is a
 library that builds it from the shared elements and that both AMD entry points
 call. It then stays as it is when the streaming runner becomes the ROCm CLI.
 
-Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify`, `nona` and
-`enblend`. rocky has `hugin-tools` 2025.0.1 and `enblend` 4.2 since December 7;
-ripper already had them.
+Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
+`pano_trafo`, and `nona` and `enblend` where the in-process renderer
+(`stitching/PanoramaRender`, which builds for both backends) does not apply.
+rocky has `hugin-tools` 2025.0.1 and `enblend` 4.2 since December 7; ripper
+already had them.
 
 ### Seen along the way
 
@@ -985,8 +993,11 @@ What is shared, and what it costs:
   `video_out`, move into the configurator's mapping where NVIDIA's rules
   already are.
 - **The structural YAML.** `configs/ds_hockey_app_config.yaml` and
-  `configs/ds_hockey_configure_stitching.yaml` are both tagged, and both have
-  AMD consumers today; [Build rules](#build-rules) lists them. The AMD build
+  `configs/ds_hockey_configure_stitching.yaml` are both tagged. The first has
+  AMD consumers today; [Build rules](#build-rules) lists them. The second had
+  one, the desktop's clean helper, until the desktop invalidated in process,
+  and no ROCm target names it now; `run.sh` and the installed launcher still
+  pass it for the two-stage flow. The AMD build
   gets first-party structural files for both at milestone 7. They are not
   derived from the tagged ones: they are written from the keys the
   configurator and the readers consume, with values from the baseline, and a
@@ -1242,21 +1253,26 @@ launch passes, so the cases that qualify its previews launch it themselves.
   not there to include, and reading every declared source covers it. The HIP
   kernels are compiled in the sandbox for the same reason, below. The check of
   a staged package comes with the package, at milestone 8.
-- **The licence check has two stated exceptions**, both tagged structural YAML
-  files that today's ROCm targets take as data. `TAGGED_ALLOWED` in
-  `bazel/licence.bzl` holds them, by file and by target:
+- **The licence check has one stated exception**, a tagged structural YAML
+  file that today's ROCm targets take as data. `TAGGED_ALLOWED` in
+  `bazel/licence.bzl` holds it, by file and by target:
 
   | File | Targets of a ROCm build that name it | Carry it in their runfiles through those | Other consumers |
   | --- | --- | --- | --- |
   | `configs/ds_hockey_app_config.yaml` | 11: the ROCm CLI, `hstream-job`, five tests in `src/libs/program`, four in `src/apps/hstream-ui` | Three: the desktop, `job_script_test` and `no_python_runtime_test` | The AMD application's default path (`AmdPipelineApp.cpp:165`); the desktop, which passes it with `-c` and reads it; `run.sh` and the installed launcher that packaging generates; `WebJobMain.cpp` and workflow setup by name; packaging, which copies `configs/` whole |
-  | `configs/ds_hockey_configure_stitching.yaml` | Four tests in `src/apps/hstream-ui` | None | The desktop, for Clean; `run.sh` and the installed launcher; packaging |
+
+  There were two. `configs/ds_hockey_configure_stitching.yaml` was allowed to
+  the same four desktop tests, for the `-c` the desktop gave its clean helper.
+  The desktop invalidates in process and passes the file to nothing, so the
+  tests stopped naming it and the exception ended; `run.sh`, the installed
+  launcher and packaging still use the file, outside any ROCm target.
 
   A target on the list that stops naming its file fails the build, and so
-  does a listed file that loses its tag. Both exceptions end at milestone 7,
+  does a listed file that loses its tag. The exception ends at milestone 7,
   before the package gate at milestone 8: under route 2 with the first-party
   structural files, and the launchers selecting them on AMD while NVIDIA keeps
   its own; under route 1 with the owner's answer. Nothing is exempt after
-  that, and the exceptions never allow a tagged file into a package: the two
+  that, and the exception never allows a tagged file into a package: the two
   tagged sample configs that packaging also copies today leave the AMD package
   at milestone 8.
 - **Fences come off bottom-up.** A plugin cannot be portable while it sits on
@@ -1588,7 +1604,8 @@ The legacy AMD CLI stays tested through cutover.
      `make build-rocm` and `make test-rocm`;
    - the licence check, with its two exceptions and their consumers listed
      from the configured build, data and runfiles included. Done:
-     `bazel/licence.bzl` and `scripts/check_licence_tags.py`;
+     `bazel/licence.bzl` and `scripts/check_licence_tags.py`. One exception
+     has ended since, with the desktop's clean helper;
    - the provenance audit of every file that set compiles, and its outcomes.
      Done: `docs/gpu-backend-provenance-audit.md`. The ten sample-derived files listed in
      `LICENSING.md` are admitted with the bundled MIT notice.
@@ -1650,7 +1667,7 @@ The legacy AMD CLI stays tested through cutover.
    archives, audio, publication including the telemetry database and
    telemetry's application half, watermark, encoded rink map, single-panorama
    playback, runs with a stage off, and the options this milestone owns. The
-   licence check loses its exceptions.
+   licence check loses its last exception.
 8. **Preview and control,** then the **cutover gate**:
    - Every row with M of 8 or less passes in the streaming application, the
      "Have" rows among them, including ice-mask review with the lifecycle

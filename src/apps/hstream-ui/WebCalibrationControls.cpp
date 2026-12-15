@@ -54,6 +54,12 @@ YAML::Node at(const YAML::Node& root, std::initializer_list<const char*> path) {
   }
   return value;
 }
+// Removes the record of what the camera roles were inferred from, and says
+// whether there was one. Empty parents stay, as Clean leaves them.
+bool remove_source_record(YAML::Node& config) {
+  auto stitching = at(config, {"game", "stitching"});
+  return stitching.IsMap() && stitching.remove("source_identity");
+}
 void merge(YAML::Node target, const YAML::Node& source) {
   for (const auto& entry : source) {
     const auto key = entry.first.as<std::string>();
@@ -537,6 +543,7 @@ QJsonObject RunCalibrationControlsStage(const Request& request, const std::funct
       require(
           item.first.as<std::string>().rfind("stitched_output_pending_", 0) != 0,
           "Calibration staging cannot adopt a pending live authorization");
+    bool drop_source_record = false;
     if (cleaned_source) {
       for (const char* name :
            {"stitching_generation_id",
@@ -550,7 +557,16 @@ QJsonObject RunCalibrationControlsStage(const Request& request, const std::funct
             "Cleaned calibration still contains retired solve artifacts");
       auto pruned = YAML::Clone(original);
       st::RemoveManualStitchingCleanConfigKeys(pruned);
-      require(YAML::Dump(pruned) == YAML::Dump(original), "Cleaned calibration still contains retired solve state");
+      // Clean also removes the record of what the camera roles were inferred
+      // from, unless it retains a frame selection. An adapter built before the
+      // record existed leaves it, and a newer hstream-cli on a compute node
+      // can have written one. Such a source is a cleaned one all the same, so
+      // the record stays out of the comparison, and the staged config goes on
+      // without it where this build's Clean would have removed it.
+      auto cleaned = YAML::Clone(original);
+      const bool recorded = remove_source_record(cleaned);
+      drop_source_record = recorded && !remove_source_record(pruned);
+      require(YAML::Dump(pruned) == YAML::Dump(cleaned), "Cleaned calibration still contains retired solve state");
     } else if (!fresh_source && !pending_reset) {
       const auto generation = take(st::stitch_artifact_preflight_generation_id_locked(request.game));
       if (source_generation)
@@ -607,6 +623,8 @@ QJsonObject RunCalibrationControlsStage(const Request& request, const std::funct
     }
     before_effective["stitching"]["calibration_frame_count"] = before.controls.frame_count;
     prepared = YAML::Clone(original);
+    if (drop_source_record)
+      remove_source_record(prepared);
     const auto previous_stitching = previous_controls.value("stitching").toObject();
     const auto desired_stitching = desired_controls.value("stitching").toObject();
     // Restore the user's inherited/explicit choice before changing its rink or

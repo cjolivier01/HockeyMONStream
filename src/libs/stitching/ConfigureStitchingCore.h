@@ -38,6 +38,12 @@ struct RinkProfile;
 
 // Advisory desktop/browser preview reads reuse the exact saved generation and
 // output geometry when available.
+// `cancelled` is first consulted after `project`, `preview` and, for a saved
+// game, its saved masks have been read and the artifact lock that read takes
+// has been released; none of them is touched again afterwards.
+// ProjectionCropDialog relies on that order: once the estimate has asked, the
+// dialog lets it go on alone and removes the preview files, and whoever saves
+// or reopens the editor next takes the lock.
 absl::StatusOr<std::array<double, 4>> EstimatePanoramaCrop(
     const std::filesystem::path& game,
     const std::filesystem::path& project,
@@ -118,6 +124,16 @@ struct CalibrationFrameInput {
   std::filesystem::path right_image;
   // Seeked offline writers report the physical PTS of the frame they decoded.
   std::shared_ptr<std::array<CalibrationFrameSource, 2>> decoded_sources;
+  // The image a writer would encode, as cv::imwrite takes it (8-bit BGR or
+  // BGRA, 16-bit BGR), without the file. When every captured pair of a set has
+  // its two readers, calibration matches from memory, encodes only the stills
+  // something reads and calls no writer, so those pairs need none. It calls a
+  // reader on the thread that called configure_stitching, never on a worker,
+  // and again when a still it did not keep has to be written. Any other set
+  // goes through the writers and the files, and needs both writers of every
+  // captured pair.
+  CalibrationImageReader left_reader;
+  CalibrationImageReader right_reader;
   const CalibrationFrameSource& source(size_t camera) const {
     return decoded_sources ? decoded_sources->at(camera) : camera == 0 ? left_source : right_source;
   }
@@ -163,6 +179,13 @@ absl::StatusOr<LockedStitchingArtifacts> lock_validated_stitching_artifacts(
 absl::StatusOr<LockedStitchingArtifacts> lock_stitching_artifacts_for_load(
     const std::string& game_dir,
     size_t max_output_width = 0);
+
+// How many times a load snapshot in this process emptied a copy it had begun
+// in order to start it again. Tests only. That happens only after the
+// filesystem was asked to make the copy and did not finish it; a file that
+// was just created is never truncated (expose_regular_snapshot_artifact says
+// why).
+uint64_t stitch_snapshot_destination_resets_for_testing();
 
 // Performs metadata/header preflight for Configurator sizing and field-mask
 // planning. The plugin must still call lock_validated_stitching_artifacts
@@ -251,10 +274,15 @@ absl::StatusOr<std::string> current_stitched_output_generation_id_locked(
 // Validates that a completion event describes the current Hugin artifacts and
 // calibration owner without requiring a downstream rink mask. The rotation in
 // the reported generation is the authoritative live hmstitcher value.
+// `validated_hugin_generation` receives the Hugin generation this call
+// resolved, for a caller that goes on to check the rink mask against it
+// (is_field_mask_configured_for_validated_generation) without reading the
+// artifacts a second time.
 absl::Status validate_stitched_output_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,
-    const std::string& expected_invalidation_id = {});
+    const std::string& expected_invalidation_id = {},
+    std::string* validated_hugin_generation = nullptr);
 
 // Validates the Hugin component embedded in a stitched-output generation when
 // the caller already holds the corresponding Hugin artifact lock.
@@ -284,6 +312,18 @@ bool is_field_mask_configured_for_loaded_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,
     const std::string& loaded_hugin_generation,
+    const std::string& expected_invalidation_id = {});
+
+// is_field_mask_configured for a caller that has just had
+// validate_stitched_output_generation resolve the Hugin generation from the
+// artifacts: the mask is checked against that generation, and the artifacts
+// are not read a second time. A mask still saved under a legacy generation
+// label is the exception. Only a check that validates the artifacts under its
+// own lock rewrites that label, so is_field_mask_configured runs for it.
+bool is_field_mask_configured_for_validated_generation(
+    const std::string& game_dir,
+    const std::string& expected_output_generation,
+    const std::string& validated_hugin_generation,
     const std::string& expected_invalidation_id = {});
 
 bool is_field_mask_configured_for_stitching_config(
@@ -354,14 +394,85 @@ absl::Status review_saved_field_mask(
     const std::string& expected_owner,
     const std::function<bool()>& cancelled);
 
+// One calibration progress record on stdout, framed like every HSTREAM_ line:
+//
+//   HSTREAM_CALIBRATION stage=<stage> status=<status>[ message=<text>]
+//
+// It is written whole, so records from several threads do not run into each
+// other or into a timing record.
+void report_calibration_progress(const std::string& stage, const std::string& status, const std::string& message = {});
+
+// The image the rink model is given, and the one saved as s.png: what
+// cv::imread(IMREAD_COLOR) returned for the PNG cv::imwrite made of a stitched
+// frame. 8-bit BGR is itself, BGRA drops its alpha, and a 16-bit BGR sample
+// keeps its high byte.
+absl::StatusOr<cv::Mat> field_mask_inference_image(const cv::Mat& frame);
+
+// The rink model as create_field_mask uses it: the rink in one image. It owns
+// its session, which goes when the last copy of it does.
+using RinkInference =
+    std::function<absl::StatusOr<RinkProfile>(const cv::Mat& image, const std::function<bool()>& is_cancelled)>;
+
+// Creates the rink model's session on a thread of its own, named
+// "rink-session", for a caller with work to do before create_field_mask: the
+// session is then ready, or nearly, when inference needs it. It lives longer
+// than one attempt at a mask, so that no attempt has to wait for a session it
+// will not use. One owner calls it, from one thread at a time. Under the
+// forced test profile the session is a stand-in that draws the forced profile,
+// created the same way.
+class RinkModelPrewarm {
+ public:
+  // Creates a session, on a thread with no attempt at a mask to speak for:
+  // the one that asked may have ended. So a creator writes no progress
+  // record. When the GPU has no room and the session runs on the CPU, at its
+  // creation or later at inference, it calls `on_cpu_fallback`, and the
+  // attempt that takes the session reports it.
+  using Creator = std::function<absl::StatusOr<RinkInference>(const std::function<void()>& on_cpu_fallback)>;
+
+  // The rink model's session.
+  RinkModelPrewarm();
+  // Any session, for tests.
+  explicit RinkModelPrewarm(Creator create);
+  // Waits for a creation that is still running, after a line on stdout that
+  // says so, and drops a session nobody took.
+  ~RinkModelPrewarm();
+  RinkModelPrewarm(const RinkModelPrewarm&) = delete;
+  RinkModelPrewarm& operator=(const RinkModelPrewarm&) = delete;
+
+  // Starts creating a session and returns. A creation that is still running
+  // after Discard serves this call: there is never more than one. Without a
+  // thread to spare nothing is pending, and the caller creates its own.
+  void Start();
+  // Whether Start has a session to Take, ready or not.
+  bool pending() const;
+  // The session, once it exists; Cancelled as soon as `is_cancelled` says so,
+  // which leaves the creation to Discard. Only while pending. A session that
+  // went to the CPU while it was created has that written here, as the
+  // caller's progress, before it is returned.
+  absl::StatusOr<RinkInference> Take(const std::function<bool()>& is_cancelled = {});
+  // Nobody will take the session. One that exists is dropped here; one still
+  // being created is dropped by its thread when it has it. Never waits for the
+  // creation: the next Start adopts it, or the destructor waits for it.
+  void Discard();
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// `read_image` is called once, after the generation checks: 8-bit BGR or BGRA,
+// or 16-bit BGR. Without a mask review nothing is written before publication.
+// A pending session of `prewarmed_model` is taken for inference; otherwise the
+// session is created here.
 absl::Status create_field_mask(
     const std::string& game_dir,
-    const CalibrationImageWriter& write_image,
+    const CalibrationImageReader& read_image,
     const std::string& expected_output_generation = {},
     const std::string& expected_invalidation_id = {},
     const std::function<bool()>& is_cancelled = {},
     const std::string& expected_output_authorization_id = {},
-    const RinkMaskFrameProvenance& frame = {});
+    const RinkMaskFrameProvenance& frame = {},
+    RinkModelPrewarm* prewarmed_model = nullptr);
 
 absl::Status save_rink_profile(
     const std::string& game_dir,
@@ -400,13 +511,19 @@ absl::StatusOr<bool> is_stitching_invalidation_cleanup_applied(
     const std::string& game_dir,
     const std::string& expected_invalidation_id);
 
-absl::Status clean_stitching_artifacts(const std::string& game_dir, const std::string& expected_invalidation_id = {});
+// Both cleanups report how many artifact files they removed, where asked, also
+// when they fail after removing some.
+absl::Status clean_stitching_artifacts(
+    const std::string& game_dir,
+    const std::string& expected_invalidation_id = {},
+    size_t* removed_files = nullptr);
 
 // Invalidates control-point generation and every artifact that depends on it,
 // while preserving camera orientation and synchronization results.
 absl::Status clean_stitching_artifacts_from_control_points(
     const std::string& game_dir,
-    const std::string& expected_invalidation_id = {});
+    const std::string& expected_invalidation_id = {},
+    size_t* removed_files = nullptr);
 
 absl::Status configure_orientation(
     const std::string& game_dir,

@@ -668,6 +668,18 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# With --benchmark the test binary times run_command instead of testing it.
+# linkstatic puts the runner inside the binary, so that a copy of it can be
+# kept to compare two builds on one host.
+cc_test(
+    name = "process_test",
+    size = "small",
+    srcs = ["ProcessTest.cpp"],
+    linkopts = ["-pthread"],
+    linkstatic = True,
+    deps = [":process"],
+)
+
 cc_library(
     name = "runtime_console",
     srcs = ["RuntimeConsole.cpp"],

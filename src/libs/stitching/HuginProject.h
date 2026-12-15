@@ -33,6 +33,9 @@ class HuginProject {
   // Legacy remaps address pixels of their representative PNGs. Inspect only
   // the 33-byte PNG headers so this also works during saved-preview admission.
   static std::optional<StitchSourceSizes> ReadSourceImageSizes(const std::filesystem::path& artifact_directory);
+  // The same from descriptors of the two stills, for a caller that has pinned
+  // them. The descriptors stay open and their offsets do not move.
+  static std::optional<StitchSourceSizes> ReadSourceImageSizes(int left_descriptor, int right_descriptor);
 
   static absl::Status CheckSavedRecordingGeometry(const std::filesystem::path& game, const YAML::Node& config);
   static absl::Status CheckSavedRecordingGeometry(
@@ -126,7 +129,7 @@ class HuginProject {
     std::function<void()> alignment_complete;
     // Optional interactive boundary used by the desktop configuration flow.
     // It runs after alignment and an initial projection have succeeded, but
-    // before full-resolution Nona maps and the Enblend seam are generated.
+    // before the full-resolution maps, seam and panorama are rendered.
     // nullopt keeps the configured rotation; a value replaces it.
     LevelingSelectionCallback select_leveling;
     // Runs after leveling, before maps, against the final projected geometry.
@@ -135,6 +138,9 @@ class HuginProject {
     // The caller can reuse saved geometry and apply operator paint before the
     // crop is installed. Called with the stitch artifact lock already held.
     std::function<absl::StatusOr<PanoramaCropContent>(const std::filesystem::path&, const cv::Mat&)> analyze_crop;
+    // Polled from several threads at once while the maps, seam and panorama are rendered: by the
+    // in-process renderer's workers and writers, and for nona's two processes. It must be safe
+    // to call concurrently.
     std::function<bool()> is_cancelled;
   };
 
@@ -150,6 +156,7 @@ class HuginProject {
     Options::LevelingSelectionCallback select_leveling;
     decltype(Options::select_crop) select_crop;
     decltype(Options::analyze_crop) analyze_crop;
+    // Called from several threads at once during the render, as Options::is_cancelled is.
     std::function<bool()> is_cancelled;
     // Both callbacks run with artifact -> config locks already held. They
     // must not reacquire either lock. Source validation runs before staging
@@ -243,6 +250,13 @@ class HuginProject {
       int effective_canvas_width,
       int effective_canvas_height,
       double scale);
+  // ValidateAndNormalizeSeam for a seam whose layout needs it: an offset, or a
+  // size other than the canvas. A seam that already fills the canvas is left
+  // undecoded, for a caller that checks its pixels with
+  // ValidateSeamForConfiguredArtifacts on the private copy it loads.
+  static absl::Status NormalizeSeamLayout(const std::filesystem::path& seam_path, int canvas_width, int canvas_height);
+  // How many seams this process has decoded to check them. Tests only.
+  static uint64_t SeamDecodesForTesting();
   static absl::Status ValidateSeamLayout(
       const std::filesystem::path& seam_path,
       int native_canvas_width,

@@ -72,20 +72,23 @@ recorded URI-MULTIPLE cameras with known durations — need
 
 ## Where a timed frame cannot be reached
 
-Only the startup preparation below can sample a chosen frame. Every other path
-that needs a new mask builds it from the frame in hand, and `create_field_mask`
-rejects that rather than saving a mask from the wrong moment. Since the shipped
-default is now a time, these two cases reach every game instead of only the
-venues that chose one:
+Only the startup preparation below can sample a chosen frame. A running graph
+does not need to sample it again for the one change it makes itself: changing
+the final stitched-output rotation during playback invalidates the mask's
+output generation, and the stitcher then rebuilds the mask from the selected
+frame's retained input. The preparation pass kept that panorama as it was
+before rotation and tone (`rink-mask-input/`, described in
+`docs/web-preview.md`); the stitcher reloads it, applies the new rotation and
+publishes the replacement with the same `rink.mask_frame` provenance, and
+playback goes on. A timed mask saved without a retained input, by a build
+older than the store, gets one from the preparation pass at its next startup.
 
-- Changing the final stitched-output rotation during playback invalidates the
-  mask's output generation. The running stitcher rebuilds the mask from the
-  current frame and publication fails with "The selected rink mask time
-  requires a mask preparation pass; restart playback", which ends the run.
-  The restart repairs it: the saved rotation makes the old mask unusable, so
-  startup runs the mask pass alone — no new solve — and builds the mask at the
-  configured frame from the canvas with that rotation applied. Selecting
-  Automatic for the game avoids the interruption instead.
+Any other path that needs a new mask could only build it from the frame in
+hand, and `create_field_mask` rejects that rather than saving a mask from the
+wrong moment: "The selected rink mask time requires a mask preparation pass;
+restart playback". Since the shipped default is now a time, this case reaches
+every game instead of only the venues that chose one:
+
 - A stitching-experiment baseline prepared before the selection changed keeps a
   mask the player-frame scan cannot load, and that scan deliberately creates no
   mask (`PlayerFrameScan::Create`). Prepare that baseline again before resuming
@@ -93,7 +96,7 @@ venues that chose one:
   private copy of the game, so changing the source game's selection only
   affects baselines created after it.
 
-Closing these would mean letting a running graph schedule its own timed
+Closing it would mean letting a running graph schedule its own timed
 sampling pass, which is a larger change than the selection itself.
 
 The shared baseline remains byte-for-byte synchronized with HockeyMON. This is
@@ -119,7 +122,9 @@ preparation phases within its existing stage lifecycle:
 This reuses the calibration graph and paired-source positioning also used by
 stitching experiments. `StitchingCalibrationMode.h` configures the preparation
 as GPU `hmstitcher → FAKE`, with no detector, tracking, audio, preview, or archive
-branches. Only the existing bounded segmentation readback occurs. The normal
+branches. Two bounded transfers to the host occur, both of the one selected
+frame: the panorama before rotation and tone, kept as the mask's retained
+input (`docs/web-preview.md`), and the frame the rink model reads. The normal
 video path gains no frame copies. Preparation does not consume timed playback.
 
 Each pass has a fresh run generation. Existing completion scopes, cancellation,
@@ -143,6 +148,8 @@ media duration.
 - `selection`: normalized requested time or `auto`.
 - `recording_time_ns`: resolved common position for explicit selections.
 - `sources`: both physical chapter paths and camera-local seconds.
+- `input_id`: the retained input of an explicit selection, adopted with the
+  mask (`rink-mask-input/<id>/`, `docs/web-preview.md`).
 
 The mask remains tied to its existing stitched-output generation. Reuse checks
 the effective selection, and explicit selections require complete sampled-frame

@@ -14,9 +14,36 @@ RTX 5090, Hugin 2025.0.1, enblend 4.2. Timeline 1 is read from two earlier
 desktop runs of an installed package. Games are two GoPro cameras, 7680x4320
 HEVC 10-bit at 59.94 fps, seven chapters each, on an NFS 4.2 home over a
 20 Gbit link (1.0 GB/s sequential write). Each timeline is one run, taken
-while other jobs used some of the CPU.
+while other jobs used some of the CPU. The stitcher load was changed after
+those runs and timed again on master `e443e2b70`, that day and the next: the
+last row of timeline 3 and "The stitcher load on NFS" are from those runs.
+
+The three timelines were taken before the maps, the seam and the panorama
+were rendered in process. Their `nona` and `enblend` rows are what
+[Maps, seam and panorama in process](#maps-seam-and-panorama-in-process)
+replaces, and that section holds the runs made since.
 
 ## Three timelines
+
+Timelines 1 and 2 were taken before the stills path changed (timeline 3). Their
+rows for writing, tagging and reloading the stills are what that change removed
+from a solve that captures its frames. A solve from retained PNGs, as in
+timeline 2, now decodes them four pairs at a time. That flow has not been run
+again in the desktop. A CPU harness around `configure_stitching`, with eight
+retained 8K stills on NFS and the page cache dropped, spent 3.1 and 3.2 s in
+two runs where timeline 2 has 9.9 s: 0.8 s decoding, 0.7 s in AKAZE, and
+1.7 s on the inspection images and the published match inputs, one pair after
+another.
+
+That harness is not in the repository, so its three figures here cannot be
+repeated from a checkout: this one, the cost of retaining a plan's stills and
+the harness memory peaks below. It was a scratch program that called
+`configure_stitching` with copies of two real 8K stills, as image readers or
+as a retained plan, with scripts in place of Hugin's tools so that it stopped
+at the first solve attempt, and printed the timing records and its own
+resident size. The time to encode eight stills at once, under "Stills are
+written when something reads them", came from another scratch benchmark and
+cannot be repeated from a checkout either.
 
 ### 1. A new game, played in Program mode
 
@@ -51,6 +78,10 @@ answered, which timeline 2 measures.
 Three whole pipelines are built in one process: alignment, the mask pass at
 `-00:00:01`, and playback.
 
+The capture and mask rows are from before the changes described under
+[The mask pass](#the-mask-pass), and each teardown in these timelines still
+waited out its fixed second.
+
 ### 2. Clean, then Play, in Stitching Calibration mode on caha-golden-bears
 
 The real desktop UI, driven by `hstream_ui_test`, on a private copy of the game
@@ -72,7 +103,7 @@ the target counts is the last 93 s.
 | 21.4 s | 1.1 s | `pto_gen`, `autooptimiser`, `pano_modify` |
 | 22.5 s | 7.1 s | Leveling dialog: hash, copy and decode the stills (3.7 s), preview `nona` (2.4 s) |
 | 29.6 s | 0.5 s | `pano_modify` for the leveling |
-| 30.1 s | 15.2 s | Crop dialog: hash, copy, decode, `pano_modify` (3.3 s), preview `nona` (3.0 s), ice and scoreboard models on the CPU (8.8 s) |
+| 30.1 s | 15.2 s | Crop dialog: hash, copy, `pano_modify` (3.3 s), preview `nona` (3.0 s), ice and scoreboard models on the CPU (8.8 s) |
 | 45.2 s | 0.4 s | `pano_modify` for the crop |
 | 45.6 s | 21.6 s | `nona` |
 | 67.2 s | 14.7 s | `enblend` |
@@ -83,13 +114,114 @@ the target counts is the last 93 s.
 | 95.4 s | | First stitched frame |
 
 An earlier run of the same flow on a quieter host took `nona` 16.5 s and
-`enblend` 14.7 s.
+`enblend` 14.7 s. The two stitcher loads of this timeline, 8.9 s and 1.7 s,
+were measured before the load was changed, and this flow was not timed again.
+
+The two `pano_modify` rows are records of 0.45 s and 0.37 s, and most of each
+was the way tools were started and waited for: see "Starting a tool". The same
+two commands, on a project of this game on NFS and from a caller that holds
+5.5 GB, take 0.06 s each as tools are started now and took 0.40 s and 0.23 s
+as they were started then. This flow has not been run again in the desktop
+since that changed.
+
+The two dialog rows are that run's. Since then the dialogs time their own
+work, a solve's Use crop no longer waits for the crop preview or the Auto
+estimate, and the dialogs' digests of the stills come from OpenSSL instead of
+QCryptographicHash. The same flow on the same host later that day, from the
+dialogs' own records, in a build that only adds the records and in the build
+with both changes (one run each, load averages 6 to 12 from other jobs):
+
+| Step | Records only | Now |
+| --- | ---: | ---: |
+| **Leveling dialog, from ready to answered** | **6.3 s** | **5.0 s** |
+| Snapshot: hash, copy, hash the copy, decode both stills (`leveling-open`) | 3.09 s | 2.28 s |
+| Preview: two `pano_modify`, `nona` on the full-size stills (`leveling-preview`) | 2.52 s | 2.51 s |
+| Check at Use angles: hash (`leveling-accept`) | 0.54 s | 0.08 s |
+| **Crop dialog, from ready to answered** | **13.7 s** | **0.4 s** |
+| Snapshot: hash, copy, hash the copy (`crop-open`) | 1.17 s | 0.23 s |
+| Preview: `pano_modify`, `nona` (`crop-preview`) | 2.52 s | not waited for |
+| Auto estimate, two models on the CPU (`crop-estimate`) | 9.38 s | not waited for |
+| Answer at Use crop: check (hash), stop the render (`crop-accept`) | 0.55 s | 0.11 s |
+| Calibration applying an answer (`prompt-apply`), each | 0.03 s | 0.03 s |
+
+What is left of the leveling row is the copy and decode of both stills in its
+snapshot, and `nona` reading them again for the preview that Use angles
+requires.
+
+The crop row is the solve's prompt, which is the one the target counts. The
+same dialog opened on a saved game, from **Adjust crop…** or for the crop
+review before Play, still keeps Use crop disabled while its preview is
+rendered and while its estimate runs, as it did before and as the browser's
+saved editor does: the two steps that took 2.52 s and 9.38 s in the solve's
+dialog above. Of the time before it can be answered, only the digests are
+faster there. That editor was not timed on its own.
+
+A second pair of runs that evening, on another private copy while other jobs
+loaded the host more (load averages 16 to 28), took 8.5 s and 15.6 s for the
+two rows on the unchanged master and 5.1 s and 0.4 s with the changes.
+
+The tool splits the first row: Clean Stitching 2.0 s, 0.5 s between Clean and
+Play that it counts as the operator's, then Play, 0.2 s before its helper and
+1.1 s for the helper and the launch.
+
+That row is gone since. The desktop invalidates in its own process,
+through the library the helper called. The same flow on private copies of the
+game, two runs with the helpers and ten without, with other jobs on the host:
+
+| Interval | With the helpers | In process |
+| --- | ---: | ---: |
+| Clean click to `stitching calibration clean complete` | 2.08 and 2.12 s | 0.15 to 0.60 s |
+| Play to the pipeline command | 1.29 and 1.25 s | 0.30 to 0.55 s |
+| of which the cleanup itself, Clean and Play | inside the helpers | 0.13 to 0.57 s; 0.03 to 0.05 s |
+
+Clean removes 14 files on NFS; Play then finds nothing left to remove. The
+rest of Play's time is the saved rink map's validation and the calibration
+plan. The saved configuration afterwards is the same but for the owner's
+identifier, and so are the published project, stills and coordinate maps;
+`nona`'s remapped pixels and `enblend`'s seam and panorama differ from run to
+run with either desktop.
+
+Clean's figure is the NFS server's time, which the helper paid as well: the
+cleanup takes the game's locks, deletes those 14 files and writes the
+configuration and the inventory there. It is not a bound. An eleventh run of
+the flow, at a load average of 23 falling to 7, met a busy server: its
+stitcher load took 68 s where it took 6 to 8 then, Clean's cleanup 3.4 s and
+Play's 0.10 s. These runs were made without the changes to the load:
+"The stitcher load on NFS" has what a load takes with them.
+
+Each helper lasted a whole number of seconds because the process guard noticed
+its exit only at its next one-second poll: `/bin/true` under the guard took
+1.01 s. The guard now wakes when a child exits, and the same command takes
+0.01 s. That matters for Stop and for the commands that are still processes.
+
+The records of "Timing records" below split the two rows that follow it in the
+table above. From the first of the runs in process, in seconds after the
+Clean click:
+
+| At | Took | Record |
+| ---: | ---: | --- |
+| 1.16 | 0.48 | `startup/process` |
+| 1.64 | 1.01 | `startup/runtime-init` |
+| 2.65 | 0.13 | `startup/assets`: the 281 MB rink model's hash |
+| 2.78 | 0.10 | `startup/configuration` |
+| 2.88 | 3.32 | `startup/stitching`: `roles` inferred 2.83 (`roles-model` 1.15, `roles-decode` 0.51 and 0.53, `roles-infer` 0.41 and 0.10), `sync` audio 0.33, `source-format` 0.04 |
+| 6.21 | 0.08 | `startup/pipeline` |
+| 6.29 | 3.42 | `startup/video`, of which `calibration/retained-frames` 3.21 |
+| 9.71 | 0.30 | `startup/first-batch` |
+| 95.34 | 0.29 | `calibration/completion` |
+| 95.63 | 3.19 | `calibration/restart` rebuild: `restart-pause` 0.01, `restart-destroy` 1.04, `restart-create` 2.00, `restart-preroll` 0.14 |
+
+The CLI start row is that run's. Since then a start whose sources are
+unchanged keeps the saved camera roles and offsets, so a Play that follows a
+Clean no longer loads the rink model or synchronizes: from its start to the
+retained frames the CLI took 2.0 s in a later run of this flow, and 6.0 and
+7.1 s in two runs of master beside it ("The start of the process").
 
 ### 3. Inside one solve
 
 A new game with `hstream-cli --stitching-calibration-only --enable-sinks=FAKE`,
 default framing (uncropped 16673x5418 canvas, no dialogs), game on NFS. These
-are the `HSTREAM_TIMING` records described below.
+are the `HSTREAM_TIMING` records described below. At `2d24e2302`:
 
 | At | Took | Step |
 | ---: | ---: | --- |
@@ -101,58 +233,1056 @@ are the `HSTREAM_TIMING` records described below.
 | 52.3 s | 32.2 s | `nona` |
 | 84.4 s | 22.8 s | `enblend` |
 | 107.8 s | 1.5 s | Validate the staged maps, hash, publish |
-| 109.4 s | 8.4 s | Load the stitcher: validation with snapshot 5.9 s, masks 0.4 s, verification 1.9 s, GPU 0.1 s |
+| 109.4 s | 3.7 s | Load the stitcher: checks on the published files 0.1 s, snapshot on local scratch 1.5 s, its checks and hash 0.9 s, masks 0.5 s, verification 0.6 s, GPU 0.1 s |
 
-The same run on local disk loads the stitcher in 0.9 s; everything else is
-within a few seconds of the NFS figures.
+The load row is from a later run of the same command. In the run of the rows
+above it the load took 8.4 s: validation with snapshot 5.9 s, masks 0.4 s,
+verification 1.9 s, GPU 0.1 s. The same run on local disk loads the stitcher
+in 0.9 s; everything else is within a few seconds of the NFS figures.
+`enblend` took between 10 and 30 s over nine runs with the same stills and
+control points.
+
+The first four rows are the 46.0 s from the captured frames to Hugin's first
+tool; a run of the same command just before the stills path changed took
+46.9 s there. They now take 3.0 s, in each of two runs, and the solve
+publishes the same bytes: `left.png`, `right.png`, `hm_project.pto` and
+`autooptimiser_out.pto` have the SHA-256 of the earlier run's. Counted from
+the captured frames:
+
+| At | Took | Step |
+| ---: | ---: | --- |
+| 0.0 s | 8 ms | Read the configuration. The eight frames' metadata is read from their two chapters on another thread, 0.3 to 1.0 ms a frame |
+| 0.0 s | 0.35 s | Eight GPU downloads, 41 to 45 ms each |
+| 0.4 s | 0.7 s | AKAZE on the four pairs at once (0.29 s for a pair on its own) |
+| 1.1 s | 1.2 s | Encode the representative pair's two PNGs, side by side |
+| 2.3 s | 0.7 s | Tag the two PNGs, side by side |
+
+The two chapters are GoPro's, so each frame's metadata comes from its chapter
+(`frame-exif-native`) and nothing waits for ExifTool. A chapter the native
+reader does not take is read by ExifTool beside the same steps, and the first
+tagged still waits for that read: with both chapters forced through ExifTool
+(`HSTREAM_FRAME_EXIF_READER=exiftool`) the same run took 9.9 s here, with
+the read at 9.1 and 9.2 s. Earlier runs of that path took 9.7 to 10.5 s
+undisturbed and 13.9 to 22.6 s on a busier host, everything but the wait
+being 3.1 to 4.2 s. Both paths publish the same bytes.
+
+The three short tools of the 51.4 s row now take 0.16 s together, which is
+what their processes take: see "Starting a tool".
 
 ## What the time is spent on
 
-- **ExifTool, about 30 s.** Each PNG rewrite takes 5 to 6 s because ExifTool
-  checks every chunk's CRC in Perl; `-fast` gives the same bytes in 0.3 s. The
-  `-ee` read parses a whole chapter's telemetry to tag one frame.
-- **Six stills nobody keeps.** The four pairs are consecutive frames, 50 ms of
-  video: nothing sets `calibration-sample-span-ns`. All eight are encoded,
-  tagged, read back and decoded for a matcher that shrinks them to 1920 pixels
-  of 8-bit gray. Only the best pair goes on to Hugin; the rest are deleted.
-  AKAZE itself is 0.29 s a pair.
+- **Frame metadata: milliseconds from a GoPro chapter.**
+  `frame_exif::ReadGoproRangeMetadata` reads one frame's metadata from the
+  chapter's own metadata track and gives the tags ExifTool's read gives. The
+  eight frames of timeline 3 took 0.3 to 1.0 ms each, on another thread
+  while the frames were downloaded. `docs/calibration-frame-exif.md` says what
+  the reader takes and how it was compared.
+- **ExifTool's metadata read, for every other chapter: 7 to 10 s cached, up
+  to minutes not.** The `-ee` read parses a whole chapter's telemetry to tag
+  one frame. It is one thread of Perl: 7.6 s of CPU for 30 MB read from the
+  11 GB file on an idle core. For frames from one chapter of each camera it
+  starts with calibration and runs beside the downloads, the matching and the
+  encode. It is slower beside them than alone: 9.0 s of wall time and 8.4 s
+  of CPU for each chapter's process in the quietest run, against 7.7 s and
+  7.6 s when nothing else ran, and 21.5 s of wall time in the run taken while
+  the host was busiest. A chapter that has not been read recently makes it
+  wait for the data, which is what a first calibration meets: eight such
+  chapters, read three at a time while other jobs ran, took 9.8, 11.0, 21.1,
+  24.6, 34.9, 62.9, 72.8 and 108.5 s. The writer stops a read at 90 s and
+  leaves that chapter's stills untagged. Frames from more chapters, as
+  end-relative samples are, are read ahead only when every still is tagged:
+  a plain solve reads the two chapters of the pair it publishes once that
+  pair is known. With four samples from four chapter pairs that ExifTool
+  read, writing and tagging the solve's stills took 12.1 s that way, and
+  46.6 s when all eight chapters were read. With the native reader that step
+  takes 0.6 s: two reads of under a millisecond and the tag. The eight seeked
+  stills of such a run take 31 to 40 s to write, which nothing here changes.
+- **ExifTool's PNG rewrite, 0.6 s.** It took 5 to 6 s a still because ExifTool
+  checked every chunk's CRC in Perl. With `-fast` it writes the same bytes in
+  0.25 s run by hand and in 0.4 to 1.0 s inside calibration, on local disk as
+  on NFS. `calibration_frame_exif_test` holds the two rewrites to the same
+  bytes for PNGs laid out like the stills.
+- **Stills are written when something reads them.** The four pairs are
+  consecutive frames, 50 ms of video: nothing sets
+  `calibration-sample-span-ns`. The matcher, which shrinks a frame to 1920
+  pixels of 8-bit gray, takes them from memory, and only the pair a Hugin
+  attempt reads is encoded and tagged. A selected-frame plan or match
+  inspection keeps every still: those are encoded on up to eight threads
+  (eight at once took 1.4 s on local disk in a benchmark, one took 1.0 s) and
+  tagged two at a time, and the matcher takes the frames that were downloaded
+  for them. A larger set is matched from its stills, decoded four pairs at a
+  time, as retained and writer-made stills are.
+- **Host memory, 0.4 to 1.7 GiB more at the peak of a plain run.** At most
+  eight frames are in memory: 1.6 GB of 16-bit frames, or 1.1 GB of 8-bit
+  frames with their alpha channel and 0.8 GB of the matcher's copies without
+  it. The four matchers that run beside each other allocate on top of that.
+  `hstream-cli`'s resident size went from 4.1 GiB with the frames captured to
+  6.3 GiB during matching. Its peak over a whole run, from the process
+  sampler: 5.25 and 5.81 GiB in two runs before the change; after it 6.22,
+  6.27, 6.31 and 6.90 GiB in four plain runs, 6.31 and 7.12 GiB
+  end-relative, whose file-backed pairs are now decoded four at a time where
+  it was one, and 6.84 and 6.85 GiB with both chapters forced through
+  ExifTool. In the CPU harness the peak was 2.8 GiB above the process before
+  calibration for a plain solve and 3.0 GiB with every still kept or retained.
+  The bound is the same on every host. `runtime.gpu_memory_profile` does not
+  lower it: the CLI's configurator resolves the profile and hands the
+  stitcher the settings it implies (buffer counts, the compact workspace),
+  and `create_control_points`, three calls below the stitcher, is given
+  neither the profile nor any of them. A small unified-memory device, which
+  resolves the profile to `low`, therefore takes the same eight frames and
+  four matchers. No calibration of 8K sources was run on one: the Jetson
+  these changes were built and tested on is an AGX Orin with 61 GB, and its
+  tests use small frames.
+- **Retaining a plan's stills, 6 to 20 s.** `PublishPlayerFrameInputs` copies,
+  hashes, decodes for a thumbnail and syncs the eight stills one after
+  another. In the CPU harness that took 6 s on local disk and 20 s on NFS,
+  after 1.8 s for the downloads and encodes.
 - **`nona`, 16 to 32 s.** About 11 s of every run is one thread writing the
   coordinate maps. The remapped RGBA pixels, two thirds of the bytes, are read
   by `enblend` only: the stitcher reads the placement tags, the maps and the
-  seam.
-- **`enblend`, 15 to 25 s.** Nearly all of it is OpenMP threads spinning
-  while they wait. With `OMP_WAIT_POLICY=passive` in its environment the same
-  cropped render takes 4.3 s instead of 15.6 s (7.8 CPU-seconds instead of
-  177) and writes the same seam mask for the same inputs. `nona` does not
-  change with it.
-- **NFS, 7 to 11 s per stitcher load.** A game on NFS never takes the
-  bindings fast path, so each identity check hashes 624 MB again, and a load
-  clones the artifacts into a snapshot and reads the clone back over the wire.
-  The work needed is about 0.5 s. A calibration loads two or three times, and
-  every later Play loads once.
-- **The mask pass, 22 to 28 s.** A second pipeline for one frame. The frame
-  is copied to the host a row at a time into a one-row-per-strip Deflate TIFF
-  with an `fstat` per row (6 to 24 s in the logs); `s.png` is encoded twice
-  and decoded twice; the 281 MB rink model is loaded again.
+  seam. A calibration now runs `nona` and `enblend` only where the in-process
+  renderer does not apply.
+- **`enblend`, 10 to 30 s.** Nearly all of it is OpenMP threads spinning
+  while they wait, and how long that takes depends on what else wants the
+  cores. Calibration now starts it with `OMP_WAIT_POLICY=passive`, unless the
+  process was started with a policy of its own. The cropped blend took 4.4 to
+  4.8 s and 7.7 to 7.9 CPU-seconds in five runs with it, against 5.4 to 15.3 s
+  and 20 to 153 CPU-seconds in five runs without, taken in turns on the same
+  busy machine, and wrote the same seam mask in all ten. `panorama.tif`
+  differs between any two `enblend` runs either way. `nona` does not change
+  with it.
+- **NFS, 3.5 to 3.7 s for the stitcher load after a solve, down from 8 to 11 s.**
+  A game on NFS never takes the bindings fast path, so each identity check
+  hashes the generation again (1.32 GB on the uncropped canvas, 624 MB on the
+  cropped one), and a load decodes a private copy of the artifacts. What is
+  left is one read of the generation from the server, two hashes from memory,
+  one seam decode by the checks, and hm-cupano's own decode of the seam and
+  the maps; see "The stitcher load on NFS" below. The work needed is about
+  0.5 s. A calibration loads once where the solve keeps its graph, twice
+  where playback is rebuilt after it and three times in Program mode ("What
+  runs more than once"), 2.2 to 2.3 s each after the first, and every later
+  Play loads once. Two things can still add seconds.
+  When the host has to reclaim memory to make room for the load's own pages,
+  it can give up the published files before the verification, which then
+  reads them from the server again: a load of 7.2 s was recorded that way. In
+  that load and in one of 5.4 s the copy itself also took 2.3 and 2.8 s where
+  it usually takes 1.5 s, while the host reclaimed; what waited there was not
+  traced. And the copy waits when the scratch disk stops taking writes. A managed run on shared
+  storage keeps its copy in the game and takes 5.2 to 7.4 s.
+- **The mask pass, 22 to 28 s in those logs.** A second pipeline for one
+  frame: about 10 s to tear down, configure and build its graph, then the
+  capture of the frame and the mask. Those two took 12 to 13 s in the logs
+  and 16 s on a 16673x5418 canvas, where they take about 6 s now
+  ([The mask pass](#the-mask-pass)). The rink model's session is created
+  again, beside the capture.
 - **Graph and configuration passes.** Each pass configures again (2 to 17 s
-  in the logs) and waits out a fixed second at teardown.
-- **Dialogs, 22 s.** Each one hashes, copies and decodes both 16-bit stills
-  on the UI thread, then runs `nona` on the full-size stills for a 1600 pixel
-  preview. The crop dialog also keeps Accept disabled until a CPU run of two
-  models finishes (8.8 s), even for a manual crop.
+  in the logs). Every teardown also waited out a fixed second, which is gone
+  ([Teardown](#teardown)).
+- **Dialogs, 22 s then and 5.4 s now.** Each one hashes and copies both
+  16-bit stills on the UI thread, and the leveling dialog decodes them. Each
+  pass over the stills took 0.55 s with QCryptographicHash and takes 0.08 s
+  with OpenSSL. The leveling dialog then runs `nona` on the full-size stills
+  for a 1600 pixel preview, which Use angles requires. The crop dialog kept Use
+  crop disabled until its own preview (3.0 s) and a CPU run of two models
+  (8.8 s) had finished, even for a manual crop. In a solve it no longer waits
+  for either: its row is the snapshot it loads before it can be answered, the
+  check it makes at Use crop and stopping its render. Opened on a saved game
+  it still waits for both.
+- **Starting a tool, 0.2 to 0.4 s a call in these timelines, now under a
+  millisecond.** Every Hugin tool the solver runs and every ExifTool run paid
+  for a copy of the calling process's page tables and for one or two 100 ms
+  waits after the tool had gone. See "Starting a tool".
 
 ## What runs more than once
 
 | Work | Times | Why |
 | --- | ---: | --- |
-| Full `nona` and `enblend` | 1 per solve, 1 more per saved leveling or crop edit | The dialogs inside a solve come before the render. An edit saved afterwards is a reframe: maps, seam and panorama are built again and the rink mask and scoreboard are invalidated. Leveling and crop saved separately are two reframes. |
-| PNG encode, ExifTool rewrite, PNG decode | 8 each | Four pairs, six of the eight discarded |
-| Decode of `left.png` and `right.png` | 2 in the matcher, 2 per `nona` run, 2 per dialog | Every tool starts from the files |
-| SHA-256 of the 624 MB generation | 6 per solve, 17 with the mask and playback passes, 8 per reframe | NFS only |
-| Stitcher load with snapshot | 2 in calibration mode, 3 in Program mode | One per pipeline |
-| Pipeline build and configuration | 2 in calibration mode, 3 in Program mode | Alignment, mask, playback |
-| `hstream-cli --clean` | 1 per Play that calibrates, 1 more per Clean | The main CLI cleans a pending generation itself |
-| Rink model session | 1 for camera roles, 1 in the crop dialog (CPU), 1 for the mask | Never kept |
+| Full render of maps, seam and panorama | 1 per solve, 1 more per saved leveling or crop edit | The dialogs inside a solve come before the render. An edit saved afterwards is a reframe: maps, seam and panorama are built again and the rink mask and scoreboard are invalidated. Leveling and crop saved separately are two reframes. In the timelines the render is `nona` and `enblend`. |
+| PNG encode | 2 for each pair a solve attempt reads; 8 with a plan or match inspection, and for a writer-made set | A reader's frame becomes a file when an attempt reads it or something keeps it. Writers make their files before matching |
+| ExifTool rewrite | 2 for each pair a solve attempt reads; 8 with a plan or match inspection | A still is tagged before an attempt reads it or before it is kept. The rest stay untagged |
+| Read of a frame's metadata from its GoPro chapter | 8 when the frames come from one chapter of each camera or every still is tagged; otherwise 2 for each pair a solve attempt reads | Milliseconds each. A frame is read once |
+| ExifTool read of a chapter | None for a GoPro chapter the native reader takes. For any other: 2 for frames from one chapter of each camera; otherwise 2 for each pair a solve attempt reads, or every chapter with a plan or match inspection | Only a tagged still needs its chapter |
+| GPU download of a calibration frame | 8, and 2 more for each fallback pair that is tried | Only the frames of the pair with the most matches stay in memory for their stills |
+| Decode of `left.png` and `right.png` | 2 per render, 2 in the leveling dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files, and so does the in-process render |
+| SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted |
+| Stitcher load with snapshot | 1 in calibration mode where the solve keeps its graph, 2 where playback is rebuilt after it, 3 in Program mode | One per pipeline, counted as `load-snapshot` records. `calibration/restart` says `kept` or `rebuild`. The graph is kept with unrestricted playback where the solve's frames and playback both start at zero, as in the CLI runs under "Target". A playback start or a reference time other than zero rebuilds it, as in timeline 2, and so does playback at normal speed |
+| Pipeline build and configuration | 1 in calibration mode where the solve keeps its graph; 2 builds and 1 configuration where playback is rebuilt after it; 3 of each in Program mode | Alignment, mask, playback. Builds are counted as `startup/pipeline` and `restart-create` records, configurations as `startup/stitching`. A rebuild after the solve replaces the graph in the same pass and does not configure again |
+| Cleanup of the stale calibration | 1 per Play that calibrates, 1 more per Clean | In the desktop's own process: 0.03 to 0.05 s where nothing is left to delete and 0.13 to 0.57 s for 14 files on NFS, in ten runs; 0.10 s and 3.4 s on a busy server. It was an `hstream-cli --clean` process, 1 to 3 s each. The main CLI cleans a pending generation itself |
+| Rink model session | 1 for camera roles unless the game's source record still vouches for them, 1 in the crop dialog (CPU), 1 for the mask | Never kept. The mask's is created while its frame is captured |
+| SHA-256 of the two stills in a dialog | 3 per dialog; 1 per Play of a calibrated game whose crop is not yet reviewed | The snapshot, its copy and the check at accept. Play used to hash before it looked whether the crop was reviewed, on every Play. |
+
+## The mask pass
+
+A Program run whose timed rink mask is missing builds a pipeline of its own
+for one frame. It stitches the pair at `stitching.rink_mask_frame_time`, keeps
+that frame's panorama as it is before rotation and tone, the mask's retained
+input (`_hockeymon/rink-mask-input/<id>/input.tiff`), runs the rink model on
+it and publishes the mask. The pipeline figures below are from clones of one
+calibrated copy of caha-golden-bears with default framing (16673x5418 canvas,
+722 MB of half-float pixels), game on NFS, run with
+`hstream-cli --enable-sinks=FAKE -t=1`, so that the mask is the only thing
+missing; `HM_NO_SCOREBOARD=1` keeps such a run from waiting at the scoreboard
+dialog. Other jobs were using the host; a figure is the range over at least
+three runs, and every run published the same `rink_mask_0.png` and `s.png`,
+byte for byte. The earlier column is master before the change, at `5349c064e`
+and at `e443e2b70`, whose mask code is the same. Later runs spread wider: of
+six, three took 6.14 to 6.41 s from the mask frame to the mask and three took
+10.35 to 12.53 s with every step slower, while other jobs were building and
+running on the host.
+
+### Capture
+
+| | Before | Now |
+| --- | ---: | ---: |
+| `Rink-mask input capture` in the pipeline, 16673x5418 (722 MB) | 6.9 to 7.2 s | 1.6 to 2.1 s |
+| The store alone, 12050x3259 (314 MB), local disk | 2.5 s | 0.5 s |
+| The store alone, 12050x3259 (314 MB), NFS | 3.1 to 3.3 s | 0.5 s |
+
+The capture copied the canvas to the host a row at a time, each row a
+synchronized GPU copy of its own, wrote it through libtiff's Deflate encoder
+at its default level on one thread, called `fstat` after every row to bound
+the file, which on NFS writes the row out to the server first, and read the
+finished file twice to hash it. It now copies a band of at most 64 MiB per GPU
+call, compresses the band's rows at level 1 on up to eight threads, writes
+them as the same strips with `TIFFWriteRawStrip`, bounds the file by adding up
+the strips, and hashes it once. The file is the TIFF it was, one Adobe Deflate
+strip per row with the same tags, so a build from before reads it and this one
+reads theirs. It decodes to the same pixels and is 8 to 9% larger: 112 MB
+instead of 103 MB at 12050x3259. Host memory holds one band and zlib's bound
+on its compressed size, about 128 MiB whatever the canvas: the bound adds
+0.03% and 13 bytes a row to the band, which makes 128.0 MiB together at 16673
+pixels a row and 128.8 MiB if rows were 1 KiB. The benchmark's resident size
+grew by 100 MB.
+
+Inside 1.6 s of capture: the artifact identity the input is bound to, which
+hashes the whole generation, 0.57 s; GPU copies 0.05 s; compression 0.6 to
+0.75 s; strip writes and the final sync 0.25 s for 239 MB; the hash, manifest
+and publication of the bundle 0.12 s.
+
+The two store rows are `//src/libs/stitching:rink_mask_input_store_benchmark`
+on the retained input of the user's game, three runs each. It times the store
+without a GPU on the filesystem it is pointed at and compares what it reads
+back with the source. An earlier pass of the same benchmark, while other jobs
+were building, took 5.1 to 6.6 s and 0.9 to 1.5 s on local disk, 4.4 to 6.0 s
+and 0.7 s on NFS; the load average was about 20 during both passes.
+`HSTREAM_RINK_MASK_INPUT_THREADS` sets the number of compression threads for
+such a measurement: one thread compresses that input in 2.0 s, eight in
+0.3 s, and with one thread the store takes 2.2 s on NFS where it took 3.1 to
+3.3 s. Most of the gain is the threads. `HSTREAM_RINK_MASK_INPUT_BAND_BYTES`
+is the other diagnostic switch. It can only lower the 64 MiB band: the store's
+test uses it, and the timed-mask lifecycle case sets it to 64 KiB so that its
+small canvas reaches the stitcher's GPU copy in several bands. Neither changes
+the bytes written.
+
+### The mask
+
+| | Before | Now |
+| --- | ---: | ---: |
+| `Rink-mask inference/publication`, 16673x5418 | 8.6 to 9.2 s | 4.0 to 4.5 s |
+| Mask frame to published mask | 15.6 to 16.1 s | 5.6 to 6.3 s |
+
+`create_field_mask` wrote the frame as a PNG into a scratch directory in the
+game and decoded it again to hand it to the model, and publication decoded
+`s.png` and every mask it had just written to check them. The model now gets
+the downloaded frame, converted in memory to what that round trip produced:
+8-bit BGR, with alpha dropped and the high byte of a 16-bit sample kept.
+`field_mask_inference_image_test` compares the two bit for bit for each frame
+a stitched surface downloads to, so the mask and `s.png` are the bytes they
+were. A staged PNG is encoded in memory and written through one descriptor,
+with the write, the sync and the size checked, instead of being decoded
+again. The scratch directory, and the inventory refresh that followed its
+removal, remain for the mask review only.
+
+The model's session takes 1.0 to 1.2 s to create on a calm host and was
+created after the capture, for 4.9 to 5.3 s of inference and publication. The
+preparation pass creates it on another thread now, from the moment the mask
+frame arrives, and on a calm host it is ready before inference asks for it.
+Evicting the 281 MB model file from the page cache first did not change that
+in one run: 1.07 s, the file reading back from the NFS home in 0.25 s. A busy
+host does. In two runs while the host and its NFS home were loaded the
+creation took 8.9 and 13.2 s, and inference waited 2.0 and 6.2 s for what was
+left of it, which `rink-session-wait` reports. What inference allocates on the
+GPU, its 8-bit canvas on the half-float path and the rotation scratch on the
+8-bit one, is allocated before the attempt starts a session: a GPU without
+room for all of it keeps those and runs the model on the CPU, as it did. That
+order has one gap. An attempt that is superseded before inference releases
+its 8-bit canvas, and if it is tried again while its session is still being
+created, it takes that creation over and allocates the canvas after it. On a
+GPU without room for both, the second attempt fails with "Could not allocate
+the ungraded rink-mask calibration canvas", where creating them in turn, as
+master does, keeps the canvas and runs the model on the CPU. The rotation
+scratch stays allocated between attempts and has no such gap. No run has
+reached this. The reload after a live rotation is as it was, with the session
+created after the reload: an attempt there can end before inference, when a
+newer rotation owns publication.
+
+A session that finds no room on the GPU says so twice: in
+`HSTREAM_ONNX_FALLBACK` on stderr when it happens, and in a progress record,
+"GPU memory exhausted; finding the ice surface on CPU (may take longer)". The
+attempt that takes the session writes that record: as it takes it when the
+session went to the CPU while it was created, and at once when the GPU runs
+out during inference. The thread that creates the session does not write it:
+the desktop and the browser read the last progress record as the state of the
+run, and a creation can meet the GPU's limit after the attempt that asked for
+it has failed. A session nobody takes never writes it. The stderr line still comes
+from the creating thread when it happens, so it can follow the failed record
+of an attempt that gave its session up. The failure synthesis reads that line
+as a recovered out-of-memory condition and drops the allocation evidence and
+the recent diagnostic lines it had collected; the failed stage and its message
+stay.
+
+A Stop does not wait for that session. The stitcher keeps its creation in an
+object that outlives the frame (`RinkModelPrewarm`). A capture or a mask that
+is cancelled or fails gives the session up and returns, the wait for a session
+that is not ready yet ends at a Stop too, and the thread creating the session,
+which is named `rink-session`, drops it when it has it. Creating a session
+cannot be interrupted, so the process still exits only when that thread has
+ended, where the stitcher is destroyed: it prints "Waiting for the rink
+model's session, which is still being created and cannot be interrupted" and
+waits. That wait is in the disposal of the pipeline, whose watchdog allows
+30 s, and no longer in the stop, where a cancellation has 5 s during preroll
+and the graceful stop 13 s. A creation that outlasts the 30 s ends the process
+through that watchdog: status 70 and "FATAL: Pipeline dispose did not finish
+within 30 s; shutdown is wedged", followed by the name of every thread and the
+kernel routine it waits in, the creating thread among them as
+`name=rink-session`. Like any exit through a shutdown watchdog, on master too,
+it leaves the recording's ownership record behind: a run from the command line
+that ended that way left `_hockeymon/game-operation.yaml`, and the next run on
+the game was refused with "Game is owned by pipeline ..." until the ownership
+review of `docs/ownership-recovery.md`; the desktop's supervised launch was not
+tried. On master a Stop during the capture finds no session in progress. The longest creation of the real model in any run is the 13.2 s
+above, so that exit was provoked: with `HM_SHUTDOWN_WATCHDOG_SECONDS=2` and
+the timed-mask lifecycle test's stand-in session, which takes 5 s to create,
+the stopped run printed the line, then "Pipeline dispose did not finish within
+2 s" with `name=rink-session wchan=hrtimer_nanosleep` in its list, and exited
+70. `/proc` showed the thread under that name in each of the seven samples taken
+before the process was gone. With the real model a second thread carries the
+name, and keeps it: ONNX Runtime starts a thread of its own with the first
+session of a process, from the thread that creates that session, and it stays
+until the process ends. A `rink-session` that waits in a futex while no
+session is being created is that one. Interrupted Program runs on the
+16673x5418 canvas, master and this build taking turns, nine runs each for the
+first Stop and four for the second:
+
+| | master `e443e2b70` | Now |
+| --- | ---: | ---: |
+| Stop 0.06 to 0.13 s after the mask frame, to the stitcher's cancellation | 0.51 to 0.95 s | 0.49 to 0.91 s |
+| The same Stop, to the exit of the process | 1.63 to 2.20 s | 1.14 to 2.90 s |
+| Stop 0.73 to 0.78 s after the mask frame, to the stitcher's cancellation | 0.12 to 0.25 s | 0.24 to 0.37 s |
+| The same Stop, to the exit of the process | 1.31 to 1.38 s | 0.51 to 1.48 s |
+
+The first Stop arrives during the artifact identity, which neither build
+interrupts. The second arrives during the capture's compression, where this
+build finishes the band in hand before it looks. master's exit holds its fixed
+second. This build's exit is the end of the session's creation, which took
+1.0 to 2.4 s in these runs, and 0.16 to 0.54 s after it: later than master's
+when the session is slow to create.
+
+Inside 4.0 s: the generation identity 0.56 s; the GPU download and its
+conversion 0.2 s; inference 0.5 to 0.7 s; encoding and writing `s.png`,
+75 MB, 1.5 s, and the mask 0.1 s; and the check that binds the retained input
+to the mask, which hashes the input and the generation again, 0.9 s. Of the
+5.6 s from frame to mask, 2.0 s are those three identity checks, 1.5 s is
+`s.png`, and 1.0 s is the capture's own compression and writes.
+
+### Teardown
+
+| | Before | Now |
+| --- | ---: | ---: |
+| `App run successful` of one pass to the run's next record | 1.02 to 1.05 s | 0.02 to 0.03 s |
+| Last record of a run to the exit of the process | 1.3 s | 0.25 to 0.3 s |
+
+`destroy_pipeline` waited on a condition until one second after it had been
+entered. The wait came with NVIDIA's sample application, where a one-second
+sleep for EOS stood in front of it and used up the deadline. When the sleep
+became a wait for the EOS message itself, the condition began to run out what
+was left of the second in every teardown: twice in a Program run that
+prepares a mask, three times when it calibrates first. Nothing could end it
+early. Only the bus callback signals that condition, on the pipeline's change
+to NULL, and a pipeline flushes its bus on the way to NULL, so the message is
+never delivered. The change to NULL is synchronous, which is the ordering the
+rest of the teardown needs, and the wait is deleted. Five Program runs with
+an encoder in the playback graph and five calibration runs with a mask pass,
+two pipelines each, ended with status 0 and opened their decoders and encoder
+in the second graph.
+
+## Maps, seam and panorama in process
+
+`stitching/PanoramaRender` makes the coordinate maps, their RGBA remaps, the
+seam and `panorama.tif` inside the calibration process, and a calibration uses
+it by default. In the timelines above that work is `nona` and `enblend`: 55 s
+of timeline 3, 36 s of timeline 2, 22 and 52 s of timeline 1. Both tools stay.
+`HM_STITCH_RENDERER=hugin` in the environment selects them for a process, and
+a project the renderer declines, or fails on, falls back to them by itself.
+The environment variable is the interim switch: a renderer setting backed by
+a `configs/baseline.yaml` key, with a control in the desktop and the browser,
+follows as a change of its own.
+`docs/dynamic-one-pass-stitching.md` describes the artifacts, how the renderer
+gets nona's maps from `pano_trafo`, and what it declines.
+
+### The same solve as timeline 3
+
+A new game, default framing, `hstream-cli --stitching-calibration-only
+--enable-sinks=FAKE`, one run each on `mini` while other jobs used the machine.
+The phase is `calibration_timeline.py`'s "maps, seam, panorama, publication",
+from the projection to the published generation.
+
+| Run | Canvas | Render | Validate, hash, publish | Phase |
+| --- | --- | ---: | ---: | ---: |
+| Timeline 3: `nona`, `enblend`, game on NFS | 16673x5418 | 55.5 s | 1.5 s | 57.0 s |
+| `HM_STITCH_RENDERER=hugin`, game on NFS | 16673x5418 | 30.9 s | 1.3 s | 32.2 s |
+| In process, game on NFS | 16526x5418 | 2.6 s | 1.4 s | 4.0 s |
+| In process, local disk | 16526x5418 | 1.5 s | 1.1 s | 2.7 s |
+
+The three runs below timeline 3 each went on to "Playback restarted". Two
+earlier in-process runs with the game on NFS gave 4.6 and 4.0 s for the phase,
+and one on local disk 2.8 s. Two later ones on local disk, with the seam's
+edge count and the bounds on what is published in place, gave 2.4 and 4.8 s
+for the phase and 1.22 and 2.85 s for the render. The eight files the second
+of them published are byte-identical to the ones the two in-process runs in
+the table published. A third, started with the machine's load near 50, spent
+9.6 s in the write of `panorama.tif` alone.
+
+The stitcher load that follows the phase is not part of this change, and it
+does not care which renderer made the files: 12.3 s after the in-process run
+on NFS, 12.5 s after the reference run on NFS, 1.0 s on local disk.
+
+### Inside the render
+
+From the local-disk run's records:
+
+| Took | Step |
+| ---: | --- |
+| 0.47 and 0.48 s | `render-transform`: one `pano_trafo -r` a camera, 380,646 grid points each, both at once |
+| 0.67 s each | `render-decode`: `left.png` and `right.png`, while the transforms run |
+| 0.04 s each | `render-maps`: interpolate and round one camera's maps |
+| 0.03 s | `render-guard`: 7,745 and 7,753 exact evaluations against the interpolation |
+| 0.04 s | `render-seam` |
+| 0.01 s | `render-blend` |
+| 0.11 s | `render-encode`: the seam as PNG |
+| 0.15 s each | `render-write`: the four coordinate maps |
+| 0.62 and 0.66 s | `render-write`: the two RGBA remaps |
+| 0.01 s | `render-write`: `seam_file.png`, once those six are complete |
+| 0.75 s | `render-write`: `panorama.tif` |
+| 1.50 s | `render-native`: the whole render |
+
+These are `HSTREAM_TIMING` records of scope `calibration` like the others.
+`render-native` carries the canvas and the grid step; a render that declines
+or fails prints none. `render-seam` carries the length of the camera boundary
+and how much of it lies on a camera's image edge, the two numbers a layout is
+declined by: `boundary 7949 px, 4 on an image edge` for the uncropped project
+below and `boundary 5457 px, 0 on an image edge` for the cropped one. The
+table's run is from before that count; with it `render-seam` took 0.05 s in
+the faster of the two later runs.
+
+The render waits first on the two stills, which the same process wrote as PNG
+seconds earlier (0.67 s to decode), and on the transform with its maps and
+check (0.58 s). The two RGBA remaps and the panorama are then written at once,
+each on four threads, and the render ends with the panorama. The seam is
+encoded meanwhile and written between them: after the mapping files, because
+HockeyMON's blender takes a mapping file newer than the seam for a stale seam,
+and before the panorama is done, so the order costs nothing. In the run on NFS
+the published seam is 0.6 s newer than the newest mapping file. The eight
+files are 2.0 GB, of which the two RGBA remaps are 867 MB that nothing reads:
+the renderer makes the seam from the stills and the maps. The publication
+that follows is unchanged code: `canvas-validate` 0.41 s, `publish-prepare`
+0.57 s and `publish-commit` 0.16 s.
+
+`panorama-render DIRECTORY` runs the render alone on a staged directory
+(`autooptimiser_out.pto`, `left.png`, `right.png`). Eight runs each on local
+disk, at load averages of 6 to 19 on the machine's 16 threads: 1.4 to
+2.8 s for the cropped project below, peak resident memory 0.8 GB, and 1.4 to
+2.8 s for the uncropped one, 1.1 GB. Three earlier runs each took 1.30 to
+1.44 s and 1.30 to 1.32 s. The spread is the stills' PNG decode, one thread a
+still, which took 0.7 to 1.3 s. Repeated renders are byte-identical, and so
+were the artifacts the local-disk and NFS runs published.
+
+`hstream-cli` peaked at 5.2 to 5.6 GB resident on the reference path, beside
+enblend's own process of 4.1 GB and two `nona` processes of 0.6 GB. With the
+render in process it peaked at 5.4 to 5.9 GB on local disk and at 5.8 to 6.7
+GB with the game on NFS, over five runs. Sampled five times a second in one of
+the NFS runs, the process stood at 4.7 GB when the render began, reached 5.7
+GB during it and was back at 4.8 GB once the generation was published: the
+render adds about 1 GB for three seconds.
+
+### The reference path
+
+`nona` and `enblend` are faster than in timeline 3 as well, for two reasons.
+
+`nona` runs as one process a camera: 18.8 s for the pair in the run above,
+where the single process of timeline 3 took 32.2 s. Back to back on the same
+project and local disk, with the machine as loaded as in these runs, the pair
+took 16.9 and 17.4 s against 31.0 and 32.1 s for the single process; on a
+quieter machine 8.9 s against 15.8 to 16.5 s. The coordinate maps are
+byte-identical. The remapped pixels are not, between any two `nona` runs of
+either kind: it dithers them, and a tenth of the samples come out one 16-bit
+level apart. Auto Crop keeps the single process, because a process asked for a
+camera that lies outside the crop fails.
+
+`enblend` is started with `OMP_WAIT_POLICY=passive`: 11.6 s and 18
+CPU-seconds for the uncropped blend in the run above, where it took 26.6 s
+and 200 CPU-seconds in a run before the policy and 22.8 s in timeline 3. The
+five runs each way on the cropped project are under
+[What the time is spent on](#what-the-time-is-spent-on). enblend 4.2 accepts
+`--compression=NONE` and still writes LZW, so that flag was not added.
+
+### Against nona and enblend
+
+Two projects of caha-golden-bears, each with its own pair of 7680x4320 stills:
+its saved calibration, which has the leveling and manual crop of timeline 2,
+and the default uncropped framing a new game gets.
+
+| | Cropped | Uncropped |
+| --- | ---: | ---: |
+| Canvas | 12050x3259+5836+7203 | 16526x5418+598+0 |
+| nona's canvas | the same | 16673x5418+592+0 |
+| Mapped coordinates, camera 0 and 1 | 22,664,969 and 25,658,211 | 48,344,327 and 48,083,528 |
+| Coordinates that differ from nona's | 11 and 10 | 24 and 18 |
+| Largest difference | 1 | 1 |
+| Pixels mapped by one renderer only | 0 | 0 |
+| Seam cost, in process | 0.0499 over 3055 px | 0.0625 over 4390 px |
+| Seam cost, enblend | 0.1214 over 5940 px | 0.0749 over 9540 px |
+| Seam pixels given to a camera without the pixel | 0, enblend 1 | 0, enblend 4 |
+
+Seam cost is the mean difference between the two remapped stills along the
+seam, after a gain per channel, as a fraction of full scale summed over the
+channels. enblend's seam is twice as long because it wanders; the renderer's
+goes down the overlap once. Looked at full size, neither panorama shows a seam
+on the ice; near objects that the two cameras see from different places (the
+railing and cables in front of the lens) break across both seams, enblend's
+along its detours.
+
+"Pixels mapped by one renderer only" is zero on these two projects, not by
+construction. `nona` places a camera by its own estimate of the image's
+outline, and in one of four reduced, rotated projects of the same pair that
+estimate left out 5 pixels the renderer maps. None went the other way.
+
+Sixteen of the UI's 22 projections render in process on this rig. Solved
+through `HuginProject::Configure` at a 3840 pixel width and compared with
+`nona` on the published project, each has 0 to 7 differing coordinates a
+camera and the same covered pixels. Rectilinear, orthographic, Thoby, Albers
+conic, biplane and triplane are declined by the interpolation check and
+rendered by the two tools; the first three miss the 0.02 pixel bound by less
+than a factor of two, and a finer grid would admit them.
+
+An automatic canvas can be larger than the 268,435,456 pixels an image may
+have while the cameras cover less, and the renderer bounds what it computes
+and publishes, not the project's crop. Two such projects at full size:
+
+- A leveled view without a crop: the reference leveling (0, -34, 4.3) with an
+  automatic field of view and canvas, solved through `HuginProject::Configure`
+  on local disk without a width cap. The project asks for 22421x15219 and the
+  cameras cover 21471x11612. One run each way: in process `render-native`
+  3.7 s, `canvas-validate` 1.5 s, publication 1.7 s and 7.4 s for the whole
+  solve; with `HM_STITCH_RENDERER=hugin` 53.0 s of `nona`, 38.6 s of
+  `enblend` and 97.9 s for the solve, which published 21549x11607. Against
+  `nona`'s published maps 33 and 33 of 81.5 and 92.5 million coordinates
+  differ, each by one pixel, and inside nona's rectangles the covered pixels
+  are the same. Those rectangles leave out 20 and 611 pixels at one corner of
+  each camera's image; `pano_trafo` puts all of them inside the image, on the
+  source pixel the renderer's map holds. `panorama.tif` is 1.99 GB, under the
+  2 GiB a TIFF artifact may have. The solving process peaked at 2.1 GB
+  resident with the render in process, and enblend's own process at 11.3 GB
+  on the reference path. From scratch through `hstream-cli` on local disk the
+  same view reached "Playback restarted" in one run: `render-native` 3.8 s,
+  8.4 s for "maps, seam, panorama, publication", and 2.4 s for the stitcher
+  to load the 21471x11612 canvas. `hstream-cli` peaked at 7.0 GB resident,
+  where a default-framing run beside it peaked at 5.9 GB. The stitcher of
+  that run took the half-precision path: `hmstitcher` logged `using RGB10A2
+  input with fp16 stitch compute`. A canvas of this size is not shown to
+  stitch in FP32. hm-cupano's still tool, `test_cuda_blend --levels 11
+  --minimize 0`, ends with "an illegal memory access was encountered" on it,
+  with the renderer's 21471x11612 artifacts and with `nona`'s and
+  `enblend`'s 21549x11607 ones alike, on a card with 32 GB. That is
+  hm-cupano's to look at, and this change does not touch it.
+- Stereographic with an automatic canvas asks for 17756x17753 and the cameras
+  cover 15867x7863. `panorama-render` took 3.3 s for it in one run and peaked
+  at 1.4 GB; 21 and 17 of 50.8 and 50.4 million coordinates differ from
+  `nona`'s, each by one pixel, with the same covered pixels.
+
+The same view rolled further, (0, -34, 12), asks for 25032x17168 and its
+cameras cover 21929x13252, more than an image may have, so it is declined by
+size. At a quarter of that size it is declined by its seam, with 770 of 4200
+boundary pixels on an image edge.
+
+A leveling can be declined for its seam well before that. The seam search
+does not draw its path to the crossing of the two cameras' outlines, and a
+render with more than 16 boundary pixels on an image edge is declined: of 86
+rotated views of this pair at full size, most of them rolled by 3 to 10
+degrees, 33 render in process and the others take `nona` and `enblend`. The
+default framing, the baseline rink profiles, the reference leveling and the
+saved calibration render at every canvas size sampled, 203 renders at 38
+sizes from 6% of full size up. The smallest was asked for as 6.25%;
+`pano_modify --canvas=N%` reads a whole percent. The samples are not every
+size. Scaled as a stitched-width cap scales a canvas, the first baseline rink
+profile, (0, -23.8, 4.3), is declined at 5 of the 193 caps from 4096 to 16384
+in steps of 64, in a sweep made in review, and takes `nona` and `enblend`
+there. None of the five is a multiple of 256, the step of the Max stitched
+width control. `docs/dynamic-one-pass-stitching.md` has the counts.
+
+### Against the live stitcher
+
+`panorama.tif` exists so that a person can see what the calibration will look
+like, and what it will look like is the live stitcher's picture. `nona` scales
+each camera by its EXIF exposure difference, 0.978 and 1.021 on the cropped
+project's pair, so enblend blended equalised cameras. The live stitcher applies
+no per-camera exposure: hm-cupano remaps and blends the pixels as recorded, and
+`hmstitcher` parses `stitch-auto-adjust-exposure` and never uses it. The
+renderer copies the pixels as recorded too.
+
+hm-cupano's own still tool, `test_cuda_blend --levels 11` with the plugin's
+level count, stitches the two stills through a set of published maps and seam
+as the live stitcher would. The tool minimizes the blend unless told otherwise
+and the baseline ships `stitching.minimize_blend: false`, which makes no
+difference on these two canvases: `--minimize 0` gives the same bytes, for the
+reason given at the end of this section. Each panorama of the cropped project
+against that picture of its own maps and seam, as 8-bit pixels:
+
+| | In process | enblend |
+| --- | ---: | ---: |
+| Pixels identical to the live picture | 83.9% | 2.0% |
+| Within one level of 255 | 89.1% | 9.2% |
+| Mean difference | 0.46 | 3.87 |
+| Beyond 2048 px from the seam | identical | left camera 3 darker, right 3 brighter |
+| Within 512 px of the seam, mean difference | 3.5 to 4.0 | 5.2 to 6.3 |
+
+On the uncropped project the renderer's panorama has 87.9% of its pixels
+identical to the live picture, 95.4% within one level and a mean difference of
+0.21. The live stitcher took both sets of the renderer's artifacts as they
+are and built the same canvas from them, 12050x3259 and 16526x5418.
+
+hm-cupano blends within 2048 pixels of the seam at 11 levels and copies camera
+pixels beyond; the renderer has the same shape, with its own blend inside.
+There the two differ by a few levels because they weigh the cameras
+differently where the cameras disagree, around near objects most of all. Two
+wider versions of the renderer's blend were tried against the live picture and
+both were further from it, so its reach stays as it is.
+
+Where the camera boundary follows an image edge, `panorama.tif` can be wrong
+in a way of its own. A pixel one camera alone covers on the other camera's
+side of the seam takes the renderer's correction for that side, which the
+live stitcher does not use. In one accepted render found in review, the
+default view rotated by (0, 10, 6) at a quarter of its automatic size, 241
+such pixels of `panorama.tif` are black at a tip of the overlap where their
+camera is not. That rotation is a stress view, and the stitcher's picture of
+it was not made. The seam bounds keep such a stretch short;
+`docs/dynamic-one-pass-stitching.md` describes the case and what is left to
+change.
+
+With `stitching.minimize_blend` on, hm-cupano blends only inside the box around
+the seam's label changes plus 128 pixels, and copies camera pixels everywhere
+else. It drops that mode when a pixel outside the box carries the label of a
+camera that does not cover it, and an uncovered pixel does: its label names a
+camera all the same. The cropped project has 182,781 uncovered pixels and the
+uncropped one 5.2 million, so there the still tool's picture is byte-identical
+with the option on and off: for the renderer's seam on both projects and for
+enblend's on the cropped one. On a canvas the cameras cover completely the mode
+engages; a 13300x4300 crop of the default view is one. The renderer's seam goes
+down the overlap once, so its box is 763 columns wide there and the blended
+band 1019. enblend's seam has stray labels out to the canvas edge and a band of
+7767 columns. Inside the band both pictures equal the full blend. Outside it
+the minimized picture has lost the slow part of the blend: with the renderer's
+seam it is up to 6 of 255 from the full blend, on average 2.0 in the 16 columns
+left of the band and 0.4 right of it; with enblend's seam up to 3, on average
+1.65 left of the band, which ends at the canvas edge on the right. That is what
+the option trades, with either seam; the baseline ships it off.
+
+### In the desktop
+
+Timeline 2's flow with the render in process: the real desktop driven by
+`hstream_ui_test` on a private copy of caha-golden-bears on NFS, Clean and
+then Play in Stitching Calibration mode, four pairs at 00:04:30, the leveling
+typed into its dialog and the saved crop into the crop dialog. The case
+passed. From the Clean click to the first stitched frame it took 55.7 s, where
+timeline 2 took 95.4 s. "Maps, seam, panorama, publication" is 2.3 s of that
+(`render-native` 1.68 s for the 12050x3258 canvas, `canvas-validate` 0.21 s,
+publication 0.33 s), where timeline 2 has 21.6 s of `nona`, 14.7 s of
+`enblend` and 0.8 s of checks. The two dialogs took 7.0 and 10.8 s to become
+answerable, which was still `nona` on a reduced project and the crop dialog's
+two models. The stitcher load after the solve (10.5 s) and reading the
+retained stills back (10.0 s) were then the two largest machine costs of the
+flow. That run had none of the changes to those three. The dialogs' times
+with them are under timeline 2's table and a load's in "The stitcher load on
+NFS"; retained stills are decoded four pairs at a time ("Three timelines").
+
+A saved leveling edit on the calibration that run left is a reframe, and the
+desktop's saved-leveling case drove one: the Level rink dialog was given four
+corners of a rectangle on the ice, its estimate (0, -34.03, 4.475, against
+the 0, -33.968, 4.298 the game had) was accepted and saved with Save Preset,
+and Play regenerated the view. The case passed. The saved alignment was kept:
+two `pano_modify` runs and one in-process render (`render-native` 1.66 s,
+canvas 12051x3258), no `nona`, no `enblend` and no new solve. The stitched
+preview was running 19.5 s after Play. The render and publication are 4.3 s of
+that; process start and the projection are 6.0 s before them, and the stitcher
+loads and the rebuild 9.2 s after. The four corners were constructed from the
+two blue lines and the far boards for this run. They are not a reviewed
+leveling of the game.
+
+## The stitcher load on NFS
+
+One load of the uncropped generation from timeline 3's command, game on the
+NFS home: 1.32 GB hashed, 1.49 GB with the two stills. "Before" is unchanged
+master, twice: timeline 3's run and a second run of the same day. "Now" is a
+run of the day after.
+
+| Part | Record | Before, timeline 3 | Before, second run | Now |
+| --- | --- | ---: | ---: | ---: |
+| Artifact lock and checks on the published files | `load-source-check` | | | 0.09 s |
+| Private snapshot: one read of the generation from the server | `load-snapshot` | | | 1.53 s |
+| The checks again on the snapshot, with the seam's one decode | `load-snapshot-check` | | | 0.31 s |
+| SHA-256 of the snapshot | `load-identity` | | | 0.57 s |
+| The four above | `load-validate` | 5.92 s | 8.90 s | 2.50 s |
+| hm-cupano reads the maps and the seam | `load-masks` | 0.44 s | 0.49 s | 0.48 s |
+| SHA-256 of the published files | `load-verify` | 1.90 s | 1.92 s | 0.60 s |
+| GPU | `load-gpu` | 0.10 s | 0.11 s | 0.13 s |
+| **Load** | | **8.36 s** | **11.43 s** | **3.71 s** |
+
+The two runs before the change differ by the wait described first below. The
+NFS client's counters (`/proc/self/mountstats`) show where the bytes of the
+last column came from: 1.32 GB from the server while the snapshot was made,
+none during either hash or hm-cupano's decode. Five more loads after a solve
+took 3.47, 3.72 and 3.74 s, and 5.39 and 7.17 s while the host reclaimed
+gigabytes of memory during the load; "What a load still depends on" below has
+those two.
+
+A Program-mode run loads three times, once per pipeline. Only the first load
+reads from the server; the published files are then in the page cache and the
+snapshot of the second and third is a copy from memory:
+
+| Load | Before | Now | Of which the snapshot |
+| --- | ---: | ---: | ---: |
+| After the solve | 12.6 s | 3.7 s | 1.52 s |
+| Mask pass | 9.9 s | 2.2 s | 0.20 s |
+| Playback | 14.3 s | 2.3 s | 0.23 s |
+
+The kernel reclaimed no page during that run (`pgsteal` in `/proc/vmstat` did
+not move), and it built no TensorRT engine; the run before the change built
+one in its playback pass. The client's counters agree with the table: 1.3 GB
+from the server during the first load, nothing during the other two.
+
+Three things went.
+
+The first is a wait of 3 s and more. The snapshot used to be made beside the
+artifacts with reflinks. The server refuses to clone a file whose blocks it
+has not committed yet, and the Linux client retries inside the ioctl, sleeping
+twice as long each time. The seam, the provenance file and the identity file
+are written 0.1 to 2 s before the load. Measured in isolation on this server:
+a reflink of a 116 KB file written 0.5 s earlier took 3.1 s and 6.5 s, of a
+440 MB file 6.5 s at 0.5 s old, 3.2 s at 5 s and 29 ms at 20 s; copying the
+116 KB file took 0.1 ms. A load no longer reflinks at all, so it does not
+depend on how old the artifacts are, and rollback copies copy any file of
+16 MiB or less (`kMaximumCopiedSnapshotBytes`).
+
+The second is two reads of the generation from the server. Publication's
+rename makes the client drop its cached pages of every artifact. A snapshot
+cloned on the server was then read back over the wire to be hashed, and the
+published files were read over the wire again for the verification. The
+snapshot is now a copy on local disk (`stitching/LoadSnapshotScratch`,
+docs/game-storage.md): the one read that fills it also fills the page cache,
+and both hashes run from memory at 2.3 GB/s. Reading the published files in
+parallel does not shorten that read: four threads took 1.29 s where one took
+1.41 s for the same 1.49 GB.
+
+The third is work the load did twice or for nothing. The seam was decoded
+for the checks on the published files and again for the same checks on the
+snapshot; it is now decoded once, on the bytes that are loaded, and the
+published seam is only normalized when its layout needs it. The two stills,
+173 MB that the stitcher never reads, were copied into the snapshot for the
+dependency check, which needs their timestamps; the snapshot now links them to
+their pinned files.
+
+Outside the load, three callers read the whole generation twice where once
+gives the same answer, and now read it once. The configurator, when a timed
+rink mask is configured, asked for the generation and then for its
+fingerprint; one pass returns both (`stitch_artifact_identity_locked`). The
+completion handler checked the generation and then the rink mask, each with
+its own pass on the GLib main loop; the mask is now checked against the
+generation the first check resolved. A mask still saved under a legacy
+generation label keeps the second pass, because that pass is what rewrites
+the label. Publication read the generation it was about to replace; a
+version-3 identity needs nothing before it is replaced, and a rollback
+fingerprints the restored files again as it always did. That is one pass of
+0.55 s each for the uncropped generation once its pages are in memory.
+
+A probe mode of `configure_stitching_test` holds the first point. It publishes
+a copy of a generation into a private game and loads it at once, then
+publishes it again over the first and loads again:
+
+```
+HSTREAM_TEST_LOAD_PROBE_DIR=<a directory on the NFS home> \
+HSTREAM_TEST_LOAD_PROBE_GENERATION=<a calibrated game>/_hockeymon \
+  bazel-bin/src/libs/stitching/configure_stitching_test
+```
+
+It fails when a load asks for a reflink, and when the directory it is given,
+which is on the game's filesystem, is taken as snapshot scratch. Its loads
+are of files written 0 to 3 s earlier, and the second table below is from it.
+With the snapshot kept in the game and its large files reflinked again, the
+probe's first load took 14.1 s, 9.6 s of it in the snapshot.
+
+### The copy stays in memory
+
+The copy needs no durability, and it is gone a few seconds after it is made.
+So nothing on scratch is synced, and each copy is written once into a file
+that was just created and is never truncated. The second rule is there
+because ext4 takes a truncate to nothing followed by writes for a file that is
+being replaced, and at `close()` allocates its blocks and starts writing them
+out (`auto_da_alloc`). The first version of this change emptied each new file
+with `ftruncate` before it copied into it, and every load sent its whole copy
+to the scratch disk and waited in `close()` for the disk to take it. A copy is
+now truncated only after the filesystem was asked to make it and stopped
+part-way, which does not happen on scratch, and `configure_stitching_test`
+counts the truncations. What background writeback has not reached when the
+snapshot is removed is dropped unwritten.
+
+A build with the truncate and one without it, in turns, in the probe:
+
+| | With the truncate | Without |
+| --- | ---: | ---: |
+| Loads with no other writer started, ten each | 3.80 to 4.70 s | 3.21 to 3.74 s |
+| While another process wrote 270 MB/s to the scratch disk through the page cache, six each | 3.73 to 21.6 s | 3.21 to 4.05 s |
+| While it wrote to another disk instead, four each, at a load average of 22 to 27 | 3.99 to 15.3 s | 3.85 to 5.26 s |
+| `close()` of the copies, per load, in the sixteen of those traced with `strace` | 0.35 to 17.6 s | 0.03 s at most |
+| Of the copy's 1.32 GB, dropped unwritten with the snapshot, first row | none | 0.96 to 1.32 GB |
+| Allocated on disk 1.5 s after the copy (`filefrag`), two loads each | all of it | none and 0.25 GB |
+
+A single `close()` took up to 10.4 s with the truncate. The loads of the
+"Without" column were timed on a build that removes the truncate and nothing
+else; the last row, and the loads after a solve in the table at the top, are
+of the code as it is. A busy host alone costs little: the loads of the first
+row ran at a load average of 11 to 15.
+
+On the Jetson used for build checks the truncate was most of the load. Its
+home is the same NFS export, which it reads at about 140 MB/s, `TMPDIR` is
+unset, and the copy goes to `/var/tmp`: ext4 on the SD card. With the truncate
+four probe loads took 39.95 to 40.74 s, 35 to 37 s of each in the snapshot:
+1.3 GB written to the card inside `close()` at about 36 MB/s. Without it four
+took 13.16 to 13.41 s, 9.2 s of each in the snapshot, which is the read from
+the server; 0.2 to 0.3 GB reached the card during a load, and 1.5 s after the
+copy `filefrag` found 1.1 to 1.2 GB of it still unallocated where it had found
+none. A second session, while other jobs built and wrote on that Jetson, gave
+45.7 to 56.5 s and 13.3 to 21.5 s.
+
+### What a load still depends on
+
+The page cache, first. Between the copy and the verification a load counts on
+the kernel keeping the published files, 1.32 GB for this generation; when
+they are gone the verification reads them from the server a second time. The
+load can bring that on itself. The published files and the copy are 2.6 GB of
+new pages, and when the host has to reclaim to make room for them, pages that
+were read once and never mapped, as the published files just were, are among
+the first it gives up. It is not a shortage: 34 GB and more were available in
+both slow loads after a solve above. In the 7.17 s one the kernel reclaimed
+1.5 million pages (6.2 GB) while the copy was being made and 0.8 million more
+during the verification, which, by the client's counters, fetched 1.25 GB
+from the server again and took 3.0 s instead of 0.6 s; the copy took 2.3 s
+instead of 1.5 s. The hash of the copy took 0.64 s, close to its usual 0.57 s:
+most of the copy has not been written at that point, and a page that has not
+been written cannot be given up. In the 5.39 s one 1.7 million pages were
+reclaimed, the copy took 2.8 s and the two hashes 0.70 and 0.85 s; that run
+sampled no server counters, so nothing shows a second fetch in it. In both
+loads the copy itself was slower than its usual 1.5 s, and what it waited for
+was not traced: it is a third effect beside the two named here. A load
+during which 0.9 million pages were reclaimed took 3.74 s, as long as loads
+during which none were. With the probe confined to 2.5 GB and to 1.5 GB
+(`systemd-run --user --scope -p MemoryMax=...`), eight loads took 4.4 to
+6.1 s: the verification fetched the published files again (1.2 to 1.8 s
+instead of 0.56 s), and under the tighter limit the hash read the copy back
+from disk (1.1 to 1.2 s instead of 0.57 s). That was measured with the
+truncate, which had put the copy on disk. Hashing the bytes while they are
+copied would take the verification's second pass out of this dependence.
+
+Loads of 6 to 19 s were recorded for this change before the truncate was
+found, and all of them were put down to reclaim. They were both things. The
+logs that were kept hold fourteen such probe loads on an unconfined host. Two
+have the snapshot at 3.9 and 6.5 s with both hashes at 0.6 to 0.7 s, which is
+`close()` waiting for the disk: pages that were lost would have slowed the
+hashes. The Program-mode run that overlapped a job writing 270 MB/s to local
+disk is of that kind too: its first and third loads took 10.1 and 8.1 s with
+the snapshot at 7.9 and 6.0 s and the hashes at 0.55 to 0.6 s. The other
+twelve, eleven of them recorded while other jobs made the host reclaim 57 to
+147 thousand pages a second, have the verification at 1.6 to 3.3 s and the
+hash of the copy at 0.9 to 4.7 s: lost pages, and with the copy written out
+at `close()` the kernel could give up the copy as well.
+
+The scratch disk, second, when it stops taking writes. An `O_DIRECT` writer
+asking 500 MB/s of the scratch disk, a QLC drive, brought it down to 7 to
+90 MB/s twice within a minute. The three loads without the truncate that ran
+in those windows took 6.4, 8.2 and 11.3 s with `close()` at 0.00 s: the writes
+into the copy and the reads of it were slow, and which call waited was not
+traced. The four loads with the truncate in that minute ran while the drive
+kept up and took 3.8 to 5.2 s, so the minute compares nothing. The Jetson's
+second session shows the same on its card: without the truncate a load took
+13.3 s when 0.1 GB reached the card while it ran and 21.5 s when 0.8 GB did.
+
+Without usable scratch the copy stays in the game. That is the case on a host
+that has none, and in a managed run (`HSTREAM_JOB_MANAGED_RUNTIME=1`) whose
+runtime directory is on shared storage, because such a run is offered no
+other place (docs/game-storage.md). Ten such loads in the probe took 5.0 to
+8.2 s, the six of them that ran as a managed run 5.2 to 7.4 s: the server
+copies the large files in 0.8 to 1.35 s, and both hashes then read from the
+server, as before.
+
+A game on local disk is loaded as before, from links to its pinned files.
+One calibrated game loaded in turns by unchanged master and with the change
+took 0.87 and 0.90 s against 0.87 and 0.86 s (checks 0.30 to 0.33 s, links
+0.02 s, map decode 0.45 to 0.46 s, GPU 0.09 to 0.11 s); eleven earlier loads
+with the change took 0.84 to 0.90 s. A busy host shows more here: either
+build took 1.0 to 1.2 s at a load average of 20, and 1.4 and 2.1 s were
+recorded when the maps had left the page cache and were read from disk.
+
+## The start of the process
+
+Before its first frame a start reads GStreamer's plugin registry, decides
+which camera is Left, synchronizes the two and reads every chapter's format
+and bit depth. Each of these was done again by starts that had nothing new to
+find, and three changes stop that. The figures are from 2026-12-12 and 13 on
+`mini`, on private copies of caha-golden-bears, fourteen chapters. "Before" is
+master `e443e2b70`, built from `fdb78dbda`, which has the same code. "After"
+is the same tree with the changes. Other jobs shared the host throughout. The
+load beside a run is the one-minute average when it began, and several runs
+in a row are listed in order.
+
+**The plugin registry of a managed run.** A desktop run that writes an archive
+or telemetry stages its runtime inside the run. Its registry was created
+there, empty, so the first process of every such run scanned all 312 plugin
+files. The desktop now names the registry directory of its other launches to
+that process ([user-storage.md](user-storage.md#plugin-registries)). "First
+record" runs from the CLI's first line, `HStream diagnostics`, to its first
+startup record. The scanner's columns are how long the plugin scanner lived
+and the CPU time it used.
+
+| Launch | Load | First record | Scanner | Scanner CPU |
+| --- | --- | ---: | ---: | ---: |
+| Managed desktop run, before | 12.7, 11.7, 11.5 | 2.27, 2.02, 1.67 s | 2.2, 2.0, 1.6 s | 2.6, 2.5, 2.3 s |
+| Managed desktop run, after | 18.0, 26.6, 21.3 | 1.75, 0.47, 0.24 s | 1.6, 0.4, 0.1 s | 1.0, 0.4, 0.4 s |
+| The same in turns, before | 10.4, 12.0, 20.7 | 2.72, 1.93, 2.21 s | 2.7, 1.9, 2.2 s | 2.4, 2.3, 2.3 s |
+| The same in turns, after | 9.9, 16.5, 22.9 | 0.70, 0.15, 1.12 s | 0.6, 0.1, 1.0 s | 1.2, 0.1, 0.6 s |
+| CLI alone with a new runtime cache, before | 6.2, 8.1, 7.7 | 1.70, 1.81, 3.32 s | 1.7, 1.8, 3.3 s | 2.3, 2.2, 2.4 s |
+| The same with the directory named, after | 8.9, 7.7, 11.3 | 0.19, 0.18, 0.41 s | 0.1, 0.1, 0.2 s | 0.3, 0.1, 0.3 s |
+
+The kernel starts the process before that first line: exec, dynamic linking
+and the re-exec, which are the same before and after. Counted from there, the
+six runs that took turns reached their first record after 2.94, 2.17 and
+2.53 s before and 1.00, 0.41 and 1.60 s after.
+
+A whole scan is 2.2 to 2.6 CPU-seconds, so its wall time follows the load.
+What a source build has left to scan is the five plugins it stages again for
+each launch, 0.1 to 0.4 CPU-seconds. The first managed run of each "after" row
+used more, 1.0 and 1.2 CPU-seconds. The `vaapi` plugin names `DISPLAY` among
+the things it depends on, and GStreamer scans such a plugin again when the
+variable differs from the last writer's; a probe on a copy of the registry
+showed that. It fits both runs, each the first under its Xvfb display after
+launches under another or none, but what they scanned was not logged. A
+desktop session launches all its runs with one `DISPLAY`, and the runs in
+turns were each given one X display number for that reason. The last of them
+still scanned for 0.6 CPU-seconds, at a load of 23, and what it scanned was
+not looked into: other checkouts on this host launch the same build
+configuration and share the registry file. With GStreamer's plugin loading
+log on, the CLI of a managed run loaded the same sixteen plugin files before
+and after; its scanner loaded 312 files before and the five staged ones
+after.
+
+**Camera roles and offsets.** Clean, then Play, as in timeline 2. A Play that
+followed a Clean loaded the rink model, decoded a frame from each camera and
+synchronized again, whatever the game had saved. With
+`game.stitching.source_identity`
+([camera-source-starts.md](camera-source-starts.md#what-saved-roles-were-inferred-from))
+a start whose sources are unchanged keeps the saved roles and offsets. The
+stage is the time between the CLI's `stitching` and `models` breadcrumbs:
+
+| Start | Load | Roles | Synchronization | Stage |
+| --- | --- | ---: | ---: | ---: |
+| Before | 4.4, 8.6, 3.5, 5.1 | inferred | audio | 3.62, 3.47, 3.52, 4.75 s |
+| After, no record yet | 5.8, 10.2, 23.6, 11.4 | 3.04, 2.69, 4.39, 3.34 s | 0.15, 0.51, 1.10, 0.16 s | 3.38, 3.44, 5.74, 3.67 s |
+| After, the next Clean and Play | 11.5, 6.8, 26.9, 6.5, 6.7 | 18, 20, 66, 35, 26 ms | none | 0.19, 0.30, 0.40, 0.25, 0.18 s |
+
+The last two runs of the first row and the last of each other row are one
+batch: two Clean and Play in a row on master, then two with the change, each
+pair on its own copy. Master inferred and synchronized in both of its runs.
+With the change the first run did and wrote the record, and the second kept
+the roles and the offsets `1.062687` and `0` and left the record as it was.
+`scripts/calibration_timeline.py` puts "start to captured or retained frames"
+at 6.0 and 7.1 s for master's two runs, and at 6.3 and 2.0 s with the change.
+The `roles` figures of the first two runs in the second and third rows leave
+out the search for the game's recordings, which the record counts since.
+
+A new game does the work of the second row once: 2.50, 2.95, 3.83 and 2.76 s
+for the roles and 0.47, 0.14, 0.52 and 0.48 s to synchronize, at loads of 7.4,
+5.9, 6.7 and 6.0. A second start of the third of those games kept them in
+18 ms. Its resolved pipeline configuration is the first start's.
+
+The test's Clean keeps the game's frame selection, so the record stays. A
+Clean with no selection to keep removes it with the offsets, and the next
+start does the work of the second row. The runs that kept their results for
+comparison, three before and eight after, have one hash each for the Hugin
+project, the coordinate maps, both stills and the canvas provenance. The
+remapped images, the seam and the panorama differ between any two runs, two
+of one build included.
+
+**Source bit depth.** With the stitcher's precision on `auto`, every
+configuration pass asked GStreamer's discoverer for each chapter's bit depth,
+and the discoverer builds a decoder to answer. The depth is in the track
+header that `ReadCameraTrackFormat` already reads for the frame size and
+rate, and a chapter's header is now read once per process. Master prints no
+record of this step, so "before" here is the changed tree made to ask the
+discoverer about every chapter, as master does:
+
+| Run | Load | `source-format` | `bit-depth` | Decoders built to decide |
+| --- | --- | ---: | ---: | ---: |
+| New game, one pass, before | 16.5, 10.1, 13.8 | 54, 134, 129 ms | 1331, 1303, 1362 ms | 14 |
+| New game, one pass, after | 10.0, 6.9, 13.2, 5.9, 7.4, 6.7 | 122, 46, 103, 43, 42, 121 ms | 0.1 ms | 0 |
+| One game in turns, before | 14.7, 14.7, 15.5 | 68, 58, 61 ms | 1404, 1407, 1374 ms | 14 |
+| One game in turns, after | 15.8, 14.7, 15.5 | 159, 61, 55 ms | 0.2, 0.1, 0.1 ms | 0 |
+| Program mode, three passes, before | 8.7 | 122 + 360 + 101 ms | 1337 + 2549 + 1357 ms | 42 |
+| Program mode, three passes, after | 4.4 | 139 + 0.1 + 0.1 ms | 0.1 + 0.1 + 0.1 ms | 0 |
+
+The decision line and the resolved pipeline configuration are the same before
+and after. A new game calibrated from the command line reached its frames in
+5.9 s on master, with fourteen decoders opened before the precision was
+decided, and in 4.9 s with the change, with none. A game whose precision is
+saved as on or off never asked: caha-golden-bears as its owner left it is one,
+so the desktop runs above print `detail=forced`. Only the configurator
+changed. Camera Experiments decides the precision of its original-camera
+graph by itself and still asks the discoverer about every chapter.
+
+The header's depth is taken for H.264 and HEVC only, which is what the
+cameras record, and only where FFmpeg has a decoder of its own for the codec.
+Any other recording is put to the discoverer as before. The Jetson's FFmpeg
+has no HEVC or H.264 decoder of its own and its header names a hardware
+wrapper's 8-bit output for a 10-bit chapter, so there the discoverer answers
+every time and nothing is saved.
+
+`configurator_rink_mask_precision_test --compare-source-bit-depth FILE...`
+prints both answers for each file and fails if any differ. It was run over
+every video file under `~/Videos`, 1,463 after links to one file are counted
+once, at loads of 5 to 12. The two agree on 1,401: 1,148 HEVC files, 405 of
+them 10-bit, and 253 H.264 files. All 185 chapters in `camN` directories are
+among them. For 34 files of other codecs the header states no depth and the
+discoverer says 8 bits. Neither reads 27. The one difference is an 8-bit HEVC
+clip, not a camera chapter, for which the discoverer has no answer: it gives
+up at its three-second limit, three times of three when asked again by
+itself.
+
+A source the discoverer gives up on counts as unknown, and one unknown source
+turns the automatic choice off. For a recording the discoverer never reads
+the two now differ: an 8-bit one leaves the choice off either way, as that
+clip does, and a 10-bit one would turn it on where it used to stay off. None
+of the 405 10-bit files is one. The tool's discoverer uses software decoders.
+In an earlier pass over part of the files, 1,061 paths three directories
+deep, at loads of 19 to 59, it gave up on 13 more that it reads on a quieter
+host, five of them 10-bit GoPro chapters, while the header's answers stayed
+the same. The application's discoverer plugs the hardware decoder and was not
+put under that load.
+
+The four steps have records under `scope=startup`. `roles` says where Left
+and Right came from: `inferred`, `reused` for saved roles the start keeps,
+`explicit` for the operator's, or `named` for recordings that name their side.
+It runs from the saved selection to the settled roles, so it holds the search
+for the game's recordings as well as the record's check or the inference.
+`sync` has the method that ran, or `reused`. `source-format` has no detail.
+`bit-depth` has `header`, `probed N` for the chapters the discoverer was asked
+about, or `forced`.
 
 ## Timing records
 
@@ -167,27 +1297,135 @@ are framed like every other `HSTREAM_` line. The Qt and browser progress
 readers anchor `HSTREAM_CALIBRATION stage=` and do not match them. The failure
 synthesis keeps any line that names enblend or autooptimiser, which a tool's
 timing does, so `stitching/CalibrationFailure` drops `HSTREAM_TIMING` lines by
-name; a new reader that filters on text has to do the same. Timed today: each
-calibration still written (`frame-write`), EXIF tagging (`frame-exif`), each
-pair's reload and match (`feature-load`, `feature-match`), every Hugin tool
-(`tool`), staged-map validation (`canvas-validate`), publication
-(`publish-prepare`, `publish-commit`) and the four parts of a stitcher load
-(`stitcher/load-validate`, `load-masks`, `load-verify`, `load-gpu`). Process
-start to the first frame, pipeline teardown and rebuild, the mask pass and the
-dialogs' own work have phase boundaries only.
+name; a new reader that filters on text has to do the same. A reader that
+compares two runs has to leave `ms=` out: `scripts/configurator_guard.py`
+keeps each record's scope, step and detail, in order, and no detail holds a
+time. Timed today: each
+calibration frame downloaded (`frame-download`), each still encoded
+(`frame-encode`) or produced by a writer (`frame-write`), each frame's
+metadata read from its chapter (`frame-exif-native`, which says why when it
+leaves the chapter to ExifTool), each chapter ExifTool reads
+(`frame-exif-read`), each still tagged (`frame-exif-write`),
+each pair decoded from files (`feature-load`) and matched (`feature-match`),
+every Hugin tool (`tool`), the in-process render (`render-native`) and its
+parts (`render-transform`, `render-decode`, `render-maps`, `render-guard`,
+`render-seam`, `render-blend`, `render-encode`, `render-write`), staged-map
+validation (`canvas-validate`), publication (`publish-prepare`,
+`publish-commit`), the parts of a stitcher load
+(`stitcher/load-source-check`, `load-snapshot`, `load-snapshot-check`,
+`load-identity`, `load-masks`, `load-verify`, `load-gpu`) and what
+calibration does with a dialog's answer before it goes on (`prompt-apply`,
+with `leveling` or `crop` as its detail). The parts of a render overlap, so
+their sum is more than `render-native`. On the reference path the two `nona`
+processes, one a camera, are one `tool` record for the pair. Records from
+worker threads overlap: an ExifTool read ends long after the steps it ran
+beside. The first four parts of a load tile the call that `load-validate`
+used to time as one; a game on a filesystem with trusted metadata prints the
+first two of them. The detail of `load-snapshot` says where the snapshot is:
+`copy on local scratch`, `pinned files`, or `copy in the game: ` followed by
+why scratch was not used: what is wrong with each candidate directory in the
+order they were tried, or that the copy on scratch failed, or that the
+diagnostic switch kept it in the game. Nothing else in a log says either. A
+load whose copy does not have the fingerprint its identity records prints the
+three records after `load-source-check` twice, the second `load-snapshot`
+with `second copy on local scratch` or `second copy in the game`
+(docs/game-storage.md). A load that finds nothing configured prints
+`load-source-check` alone: every from-scratch log has one such record before
+the solve.
+
+The mask pass reports its capture as `mask-capture`, the interval the
+`Rink-mask input capture` line measures, and inside it the artifact identity
+(`mask-identity`), the GPU copies (`mask-capture-read`, with the number of
+bands), the compression
+(`mask-capture-encode`), the strip writes with the final sync
+(`mask-capture-write`) and the hash, manifest and publication of the bundle
+(`mask-capture-publish`). A reload of the retained input after a live rotation
+is `mask-reload`. The mask reports the generation identity
+(`mask-generation`), the GPU download and conversion of the frame
+(`mask-readback`), the rink model's session (`rink-session`, which the
+preparation pass ends on its own thread, during the capture, and which a
+stopped run still prints when the creation ends), what inference waited for
+it (`rink-session-wait`), inference (`rink-infer`), the session's
+release (`rink-session-release`) and publication (`mask-publish`), which holds
+each PNG's encode and write (`mask-encode`) and the retained input's binding
+check (`mask-input-check`).
+
+The leveling and crop dialogs time their own work. They run in the desktop,
+whose log is not its stdout, so the desktop writes their records into its run
+log, with scope `dialog`: loading the snapshot (`leveling-open`, `crop-open`),
+each preview from its request to the picture (`leveling-preview`,
+`crop-preview`, with the seam as detail), the crop dialog's Auto estimate
+(`crop-estimate`) and what each does when it is answered (`leveling-accept`,
+`crop-accept`): the check of its snapshot and, in the crop dialog, the wait
+for a running estimate's first read and stopping the render. A snapshot that
+could not be loaded and an estimate that returned no rectangle are timed too,
+with `no-snapshot`, `no-preview` or `no-estimate` as detail. The desktop's log
+view colours a line that says "failed" as an error, so no dialog record says
+it. A dialog opened outside a run, from **Level rink…** or **Adjust crop…**,
+logs the same records.
+
+The time around the solve has records too. The NVIDIA hstream-cli prints them
+whether or not the desktop launched it, so a desktop log, a capture of the CLI
+and a browser session hold the same rows. Its five query modes
+(`--benchmark-backend`, `--program-batch-capabilities`,
+`--tensorrt-runtime-info`, `--resolve-engine-path`, `--int8-sample-verify`)
+print what their callers parse and no record, and neither does a launch it
+refuses before the application starts (exit 78). The decode benchmark,
+`--benchmark-decode` (`docs/decode-benchmark.md`), returns before the first
+stage opens as well: it prints its own lines and no record. A launch that ends
+before its first stage has ended prints none either: `--help`, `--version`, an
+option the parser does not know, and the combinations the application refuses
+right after parsing. The ROCm build's hstream-cli is another application and
+prints none of them (`docs/amd-gpu.md`):
+
+| Record | What it times |
+| --- | --- |
+| `startup/process` | From the kernel's start of the process to the start of `runtime-init`: exec, dynamic linking, the re-exec. The kernel counts the start in 10 ms ticks. The application holds the record until its options have parsed and prints it just ahead of `runtime-init`'s, so this one line is later than the end of what it times; the tool ends the row where `runtime-init` begins. |
+| `startup/runtime-init`, `assets`, `configuration`, `stitching`, `models`, `pipeline`, `video`, `decoding` | Each startup stage, printed when the next begins. All but `runtime-init`, which the application's own start opens, are the stages `HSTREAM_STARTUP` names for the desktop. `video` holds the PAUSED preroll, so the stitcher's start is inside it. `decoding` ends at the request to play and reads near zero: the wait it announces is `first-batch`. |
+| `startup/first-batch` | From the request to play to the first batch that leaves the sources. |
+| `startup/optics`, `artifacts`, `roles`, `sync`, `source-format`, `bit-depth` | Inside `stitching`. `roles` says where Left and Right came from: `inferred` by the rink model, `named` by recordings that name their side, `explicit` for the operator's lists, or `reused` for saved ones the start keeps; a start that settles neither side leaves the initial `reused`. `sync` says `reused`, or the configured `stitching.sync_method` when the cameras are synchronized again: `audio`, `imu` or `auto`. `auto` tries the gyroscopes and falls back to audio, and the record does not say which of the two ran. `source-format` has no detail. `bit-depth` says `header`, `probed N` for the chapters the discoverer was asked about, or `forced`. See "The start of the process". |
+| `startup/roles-model`, `roles-decode`, `roles-infer` | When the rink model decides the roles: the session, then each camera's frame and its inference. |
+| `startup/teardown` | From the end of one pass's main loop to the next pass's configuration, where a run builds more than one pipeline: the graceful stop, the destruction of the graph and the reload of the configuration. The last pass of a run prints none. |
+| `calibration/invalidate` | The cleanup of a stale calibration, detail `all` or `control-points`. The desktop writes the same record into its own log for a cleanup it runs itself, with `manual` for Clean Stitching and the number of files removed, also by a cleanup that then failed. |
+| `calibration/retained-frames` | The check of retained stills when the stitcher starts. |
+| `calibration/completion` | The check of the stitcher's completion message against the published generation. |
+| `calibration/restart` | From that message to playback restarted, detail `kept` where the graph continues and `rebuild` where it is replaced. A rebuild also prints `restart-pause`, `restart-destroy`, `restart-create` and `restart-preroll`; `restart-create` holds the second stitcher load. |
+
+A Program run of a new game builds three pipelines and prints `startup/teardown`
+twice. One such run of the CLI at `08bb1f21a`, with the game on NFS and the
+host quiet, in seconds:
+
+| Between | `teardown` | `stitching` | `pipeline` | `video` | `first-batch` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Alignment and the mask pass | 0.17 | 1.01 | 0.14 | 2.28 | 0.11 |
+| The mask pass and playback | 0.16 | 2.19 | 0.08 | 2.48 | 0.04 |
+
+A teardown no longer holds a fixed second ([Teardown](#teardown)).
+`stitching` is the configuration again: 0.92 and 2.05 s of it are the check
+of the saved artifacts (`artifacts`), and the bit depth of the fourteen
+chapters (`bit-depth`) comes from their track headers and reads 0.00 s.
+`video` holds the stitcher's load.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
-of each step; `--steps` lists every record in time order. It reads a desktop
-run log, the desktop's diagnostics `events.log`, or a capture of the CLI's
-stdout whose lines begin with epoch seconds and a fraction. hstream-cli's own
-diagnostics `events.log` is not enough: it holds only what passes GLib's print
-handler, which leaves out most stage records, the dialog records and every
+of each step; `--steps` lists every record in time order and `--run N` reads
+the Nth run of a log that holds several. Under a dialog's row it prints what
+was timed inside that row, the dialog's records and `prompt-apply`; the rest
+of the row is the operator's. It reads a desktop run log, the desktop's
+diagnostics `events.log`, or a capture of the CLI's stdout whose lines begin
+with epoch seconds and a fraction. hstream-cli's own diagnostics `events.log`
+is not enough: it holds only what passes GLib's print handler, which leaves
+out most stage records, the dialog records and every
 `HSTREAM_TIMING` record. Its lines are filed under `stdout` and `stderr`; the
 tool knows it by that and says so. A finished calibration without a feature
 or canvas record is no sign of one: a Program run that only makes its rink
 mask prints just that. Operator time in the leveling, crop and scoreboard
 dialogs is shown and kept out of the machine total, together with whatever
-the dialog computes in that interval.
+the dialog computes in that interval. The stills appear in three phases:
+"write and tag calibration stills" before matching, which is where a plan, an
+inspection or a writer puts every still; "load stills and match features";
+and "write and tag the solve's stills", the pair written after matching for
+Hugin. The optimizer stage reports that last one as started before Hugin's
+own start.
 
 The desktop's Stitching calibration dialog prints a time at the right of a
 stage row once that stage has completed or failed, in the same form as the
@@ -218,16 +1456,115 @@ desktop dialog closes a quarter of a
 second after a calibration succeeds, so the times are for watching a run, and
 the records and the tool above remain the reference.
 
-A log is read as one run. The desktop opens a run with an `archive job log:`,
-`stitching calibration clean command` or `pipeline command` line, and the
-clock starts at the first of them. A run log begins with its
-`archive job log:` line, written at Play; whatever a session logged before
-its run is the operator's. Clean and the Play that follows are one run, so a
-pause between them is counted. The next such line after the run's pipeline
-command opens another run. The desktop's `events.log` covers a whole session
-and can hold several: the tool shows the first and says how many there are. A
-log without these lines, such as a capture of the CLI, is one run from its
-first line.
+A log is read as one run. The desktop opens a run with an `archive job log:`
+line, the line that opens a cleanup or a `pipeline command` line, and the
+clock starts at the first of them. A cleanup opens with
+`stitching calibration invalidation`, or with
+`stitching calibration clean command` in the log of an older desktop, which
+ran `hstream-cli --clean` for it; both read the same way. A run log begins
+with its `archive job log:` line, written at Play; whatever a session logged
+before its run is the operator's. Clean and the Play that follows are one
+run. The next such line after the run's pipeline command opens another run.
+The desktop's `events.log` covers a whole session and can hold several: the
+tool shows the first, lists the line and the time at which each one opens,
+and reads another with `--run N`. A log without these lines, such as a
+capture of the CLI, is one run from its first line.
+
+Before the pipeline command the phases are the desktop's. `Clean Stitching`
+runs to the `stitching calibration clean complete` line. From there to the
+first line of Play is `between Clean and Play`: the operator's, and left out
+of the machine total. The first line of Play is one that opens a run, or
+`pipeline start waiting` or `stitching calibration required:`, which a Play
+logs before it cleans. Clean reloads the controls after its last line, about
+0.2 s that this counts as the operator's. Play is `Play before its cleanup`
+up to the line that opens its cleanup and `Play's cleanup and launch` from
+there, or `Play up to the pipeline launch` when it cleans nothing.
+
+## Starting a tool
+
+The Hugin tools a solve or a reframe runs (`HuginProject.cpp`), every ExifTool
+run, the `ffmpeg` that writes end-relative stills, the playback rink map's
+`pano_trafo`, the `hstream-cli` run that prepares a mask for the Rink map
+editor and for the browser's rink map, and `v4l2-ctl` go through
+`hm::run_command` (`common/Process`). The leveling and crop dialogs, the Rink
+map editor and the browser's saved-view adapter start their own `pano_modify`,
+`nona` and `pano_trafo` with `QProcess`, which this does not change: the
+dialog rows of timeline 2 stand. In the timelines above a call through the runner took 0.2 to
+0.4 s longer than its tool, for two reasons:
+
+- It forked the caller. A fork copies the caller's page tables, which the
+  child's exec then discards: together 89 ms for a caller with 4 GB resident,
+  and `hstream-cli` reaches 5.5 GB while it calibrates.
+- A call that can be cancelled, which every calibration tool is, waits in
+  100 ms ticks so that the cancellation callback is asked while the tool is
+  quiet. It slept one such tick after it had reaped the tool, and another
+  before that when the tool was not a zombie yet as its streams closed.
+
+It now starts the tool with `posix_spawn()`, which copies no page tables, and
+a pidfd in its `select()` ends the wait when the tool exits. Milliseconds for
+one call around `/bin/true`, the median of 50, on `mini` at a load of 6 to 7:
+
+| Caller's resident memory | Cancellation callback | Before | Now |
+| --- | --- | ---: | ---: |
+| 4 MB | no | 0.19 | 0.16 |
+| 4 MB | yes | 100.7 | 0.16 |
+| 4 GB | no | 89.0 | 0.18 |
+| 4 GB | yes | 197.6 | 0.16 |
+
+Around `pano_modify --canvas`, which runs for 6 ms, the same four cases were
+5.8, 208, 120 and 321 ms and are 5.6 to 5.8 ms.
+
+The same solve as timeline 3, one run of each build while other jobs used the
+machine. These are the `calibration/tool` records:
+
+| Tool | Before | Now |
+| --- | ---: | ---: |
+| `pto_gen` | 0.34 s | 0.03 s |
+| `autooptimiser` | 0.39 s | 0.09 s |
+| `pano_modify` | 0.22 s | 0.03 s |
+
+From the last matched pair to the start of `nona` the first run took 1.2 s and
+the second 0.4 s. `nona`, `enblend` and the ten ExifTool runs of the solve
+lose the same 0.2 to 0.3 s a call, which is less than they vary from one run
+to the next. A process sampler with 50 ms steps saw ExifTool's rewrites, two
+at a time, 0.16 to 0.18 s apart in the first run and at most 0.02 s apart in
+the second. The `pano_modify` rows after each dialog of timeline 2 are the
+solver's and go through the same runner; the tools a dialog starts itself do
+not.
+
+A second pair of runs, with the machine busier under the first of them, gave
+0.45, 0.56 and 0.39 s for the three tools and then 0.04, 0.09 and 0.03 s, and
+1.7 s and 0.4 s up to `nona`.
+
+All four runs published the same stills, the same two projects and the same
+four coordinate maps, byte for byte. Within each pair the remapped pixels
+differ, and with them the panorama and 0.07% and 0.02% of the seam's pixels:
+`nona` does not write the same pixels twice. Run twice by hand on one run's
+project and stills, it wrote those coordinate maps again and two more versions
+of the pixels.
+
+One thing is given up. `posix_spawn()` returns once the tool has been
+exec'ed, and the cancellation callback is first asked after that. A start
+that blocks, such as a working directory or an executable on storage that
+does not answer, is no longer cut short by a cancellation or by a caller's
+time limit. The runner that forked ended such a child at the request, or
+500 ms later when the caller handles SIGTERM: with the tool's exec held for
+3 s and a limit of 200 ms in the callback it returned after 0.3 s and 0.8 s,
+and this one first asks at 3.0 s. The solver's tools start in the game's
+staging directory, which the solver itself reads and writes before and after
+each tool; ExifTool and ffmpeg start without a working directory and
+`pano_trafo` in a private temporary one. The mask run for the Rink map editor
+is the one start whose executable and working directory can both be on shared
+storage. A tool that hangs once it runs is cancelled as before.
+
+`process_test --benchmark` prints the first table's numbers for the build it
+belongs to: add `--resident-mb=4096` for the larger caller, and a command
+after the options to time something other than `/bin/true`. It asserts
+nothing. The test is built with `linkstatic`, which puts the runner inside
+the binary: a copy of `bazel-bin/src/libs/common/process_test` kept from one
+revision can be run beside the next one on the same host, at a low load. The
+Before columns are this test's source built against the runner of master
+`e443e2b70`, which has no such target.
 
 ## Reproducing
 
@@ -267,6 +1604,42 @@ HSTREAM_DIAGNOSTICS_DIR=$out/diagnostics \
 scripts/calibration_timeline.py $out/cli.log --steps
 ```
 
+The game's chapters are GoPro's, so the run reads its frames' metadata from
+them. With `HSTREAM_FRAME_EXIF_READER=exiftool` in the environment it reads
+both chapters with ExifTool instead, which is what a chapter the native reader
+does not take costs.
+
+That run renders its maps, seam and panorama in process. With
+`HM_STITCH_RENDERER=hugin` in its environment the same command renders them
+with `nona` and `enblend`, as timeline 3 did. The render alone, without a
+pipeline, is `bazel-bin/src/libs/stitching/panorama-render DIRECTORY` on a
+directory that holds `autooptimiser_out.pto`, `left.png` and `right.png`: copy
+those three out of a game's `_hockeymon` first, because the tool writes into
+the directory it is given and refuses one that holds a published calibration.
+
+The mask pass is timed on the game that run calibrated. Its solve made no
+rink mask, so a Program run has that one thing to prepare before it plays, and
+`HM_NO_SCOREBOARD=1` keeps the run from waiting at the scoreboard dialog once
+it does. A game with its mask has no mask pass: keep the calibrated state and
+put it back before each repeat. The first run may also build the detector's
+TensorRT engine, which holds playback back and not the mask pass.
+
+```
+cp -rp $new/_hockeymon $HOME/calperf/calibrated
+out=/var/tmp/calperf/mask-1
+mkdir -p $out/output $out/diagnostics
+HM_NO_SCOREBOARD=1 HM_GAME_DIR=$HOME/calperf/new HM_OUTPUT_WORK_DIR=$out/output \
+HSTREAM_DIAGNOSTICS_DIR=$out/diagnostics \
+  ./run.sh --game-id=$game --enable-sinks=FAKE -t=1 |
+  python3 -c 'import sys, time; [sys.stdout.write(f"{time.time():.3f} {line}") for line in sys.stdin]' \
+  > $out/cli.log
+scripts/calibration_timeline.py $out/cli.log --steps
+rm -rf $new/_hockeymon && cp -rp $HOME/calperf/calibrated $new/_hockeymon
+```
+
+`//src/libs/stitching:rink_mask_input_store_benchmark` times the retained
+input's store alone, without a GPU, on the filesystem of its first argument.
+
 Timeline 2 is the desktop on the copy with the saved state. A saved
 configuration holds absolute paths, so the copy is bound over the game's own
 path in a private mount namespace, and an empty directory over the game's
@@ -302,59 +1675,125 @@ scripts/calibration_timeline.py $out/ui.log --steps
 `ui.log` is the desktop's own log, which the test prints. A run that passed
 holds `clean-leveling-applied=1` and
 `Real cached calibration UI completion (stitch-calibration): PASS`. The split
-inside each dialog in timeline 2 is not in that log: it came from sampling the
-run's process tree in `/proc` every 50 ms.
+inside each dialog in timeline 2 came from sampling the run's process tree in
+`/proc` every 50 ms; the dialogs' own records, which that build did not have,
+now put it in the log.
+
+A Program-mode run with `-t=1` on a game without saved scoreboard corners does
+not end by itself. Once playback starts, the cropper opens the scoreboard
+selector, which waits for an operator with no deadline. The run timed before
+this change ended only because its rebuild for playback, with a TensorRT
+engine to build, took more than the 60 s a timed run allows without progress.
+Stop such a run once `stage=playback-restart status=complete` is printed, or
+bound it.
 
 `hstream_ui_test` takes three more variables in its clean-calibration case:
 `HSTREAM_UI_E2E_CLEAN_FRAME_COUNT`, `HSTREAM_UI_E2E_CLEAN_REFERENCE_MS` and
 `HSTREAM_UI_E2E_CLEAN_LEVELING_ANGLES=yaw,pitch,roll`, which types the angles
 into the leveling dialog and accepts its preview instead of skipping. With the
-angles set the case also answers the crop dialog only once its preview and
-estimate have finished, and requires the saved framing to hold the angles. A
+angles set the case also answers the crop dialog when an operator could, as
+soon as the dialog has loaded its snapshot, without waiting for its preview or
+its estimate, and requires the saved framing to hold the angles. It
+looks at the dialogs every 20 ms, so its polling adds little to their rows. A
 variable that is set but unusable fails the case. `HSTREAM_UI_E2E_TIMEOUT_MS`
 can raise the case's 300 s limit. The case waits for the operations a game
 load starts before it clicks Clean, and fails at once unless the log then
 reports `stitching calibration clean complete`: a busy admission or a failed
-helper only leaves a line in the log, a disabled button ignores the click, and
+cleanup only leaves a line in the log, a disabled button ignores the click, and
 Play would then run on a game that was never cleaned. If Play opens the
 ownership dialog, the case closes it and fails instead of blocking in the
 click.
+
+"The start of the process" uses the same runs. Run the desktop script twice
+on one copy without restoring its state: the first start writes the game's
+source record, and the second prints `HSTREAM_TIMING scope=startup step=roles`
+with `detail=reused`. The CLI's own `breadcrumbs.log`, in its directory under
+`$out/diagnostics`, stamps `process started` and each `startup` stage in epoch
+milliseconds: the first of them after `process started` is the first startup
+record, and `stitching` to `models` is the stage the roles and offsets are
+settled in. A managed run is the same script without the completion and
+clean variables, with `HSTREAM_UI_E2E_OUTPUTS=archive-stitched`,
+`HSTREAM_UI_E2E_RECORD_MS=1500` and `HSTREAM_UI_E2E_VISUAL_VERIFIER` naming
+the built `hstream_ui_visual_verifier`. The header and the discoverer are
+compared by
+`bazel-bin/src/apps/hstream-cli/configurator_rink_mask_precision_test --compare-source-bit-depth FILE...`,
+which only reads.
 
 ## Target
 
 A full stitching calibration as close to 5 s as possible. The interval is the
 one this document opens with: from pressing Play on an uncalibrated game to
 the first stitched frame, without the time the operator spends answering
-dialogs. What each step has to become:
+dialogs. What each step has to become, and what it takes at `08bb1f21a`,
+which is master `85b5af7d0` with the changes described above:
 
 | Step | Today | Budget |
 | --- | ---: | ---: |
-| `hstream-cli --clean` helper process | 1.0 to 3.2 s | 0, removed |
-| Process start to the captured frames | 5.2 to 13.0 s | 2.0 s |
-| Stills: download, encode what is kept, tag | 39.8 s | 1.5 s |
-| Match features | 6.2 s | 1.0 s |
-| Hugin project, optimizer, projection | 1.1 s | 0.5 s |
-| Leveling dialog's own work | 7.1 s | 0.5 s |
-| Crop dialog's own work | 15.2 s | 0.5 s |
-| Maps, seam, panorama | 55.0 s | 1.5 s |
-| Validate, hash, publish | 1.5 s | 0.3 s |
-| Load the stitcher | 8.4 s | 0.5 s |
-| Tear down and rebuild after the solve | 3.3 to 14.9 s | 0, no rebuild |
-| Program mode: the timed mask pass | 22 to 28 s | 3.0 s |
+| `hstream-cli --clean` helper process | removed; Play's cleanup in process takes 0.03 to 0.05 s | 0, removed |
+| Process start to the captured frames | 4.1 s on NFS; 3.9 and 3.8 s on local disk | 2.0 s |
+| Stills: download, encode what is kept, tag | 1.8 s on NFS; 1.6 s on local disk | 1.5 s |
+| Match features | 0.7 s on NFS and on local disk | 1.0 s |
+| Hugin project, optimizer, projection | 0.5 s on NFS; 0.1 and 0.2 s on local disk | 0.5 s |
+| Leveling dialog's own work | 5.0 s | 0.5 s |
+| Crop dialog's own work | 0.4 s | 0.5 s |
+| Maps, seam, panorama | 2.68 and 2.64 s on NFS; 1.25 and 1.24 s on local disk | 1.5 s |
+| Validate, hash, publish | 1.20 and 1.53 s on NFS; 1.15 and 1.14 s on local disk | 0.3 s |
+| Load the stitcher | 3.3 s on NFS; 0.9 s on local disk | 0.5 s |
+| Tear down and rebuild after the solve | none in these runs of Stitching Calibration mode, which keep their graph; 5.0 s in Program mode on NFS | 0, no rebuild |
+| Program mode: the timed mask pass | 8.8 s on NFS | 3.0 s |
 
 The budgets add up to 8.3 s in Stitching Calibration mode and 11.3 s in
 Program mode, not to 5 s. The table says where each step has to go. It does
 not claim that 5 s is reached. The six rows of the solve (stills, features,
 Hugin, maps, publication, stitcher load) are 5.3 s of it.
 
-The budgets of the other six rows are provisional. Those steps have phase
-boundaries only, and each needs its own records before it can be held to a
-number.
+The budgets of the other six rows are provisional. The start of the process
+and the restart after the solve have their own records now, and so have the
+two dialogs and the mask pass, for its capture and its mask and for the
+teardown, the configuration and the graph in front of them.
 
-Today's column is not one run. The solve's rows are timeline 3's and the
-dialog rows timeline 2's. The ranges span the timelines: the helper at Play
-took 1.0 s in timeline 2 and 3.2 s in timeline 1 (the Clean click's own helper
-comes before Play), the process reached its frames in 5.2 s in
-timeline 3 and in 13.0 s in timeline 1, and the rebuild took 3.3 s in timeline
-2 and 14.9 s for the playback graph in timeline 1. The mask pass is the range
-given under "What the time is spent on".
+Today's column is not one run. The start of the process and the solve's rows
+are two runs of timeline 3's command with the game on NFS and two with it on
+local disk, on 2026-12-13 while the host was quiet (one-minute load 1.5 to
+4.3, the runs' own). They took 15.0 and 15.3 s of machine time on NFS and 9.8
+and 9.7 s on local disk, where timeline 3's run took 117.8 s. A cell with one
+figure for a filesystem had it in both runs. "Process start to the captured
+frames", "Hugin project, optimizer, projection" and "Load the stitcher" are
+the tool's phases "start to captured or retained frames", "Hugin project and
+optimizer" and "up to calibration complete". "Stills" is the eight downloads,
+0.3 s, and the phase "write and tag the solve's stills", 1.5 s on NFS and
+1.3 s on local disk. "Match features" is the longest of the four
+`feature-match` records, which run side by side. "Maps, seam, panorama" is
+`render-native`, and "Validate, hash, publish" is `canvas-validate`,
+`publish-prepare` and `publish-commit` together. On local disk the render is
+under its budget; the 1.4 s more on NFS is 2.0 GB going over the wire. The
+start is a new game's: it infers the camera roles and synchronizes. In the
+later Clean and Play under timeline 2's table, whose roles and offsets were
+kept and whose stills were retained, the process reached its frames in 2.0 s.
+A load on NFS can still take longer when the host reclaims memory during it:
+5.4 and 7.2 s were recorded ("The stitcher load on NFS").
+
+Those four runs keep their graph after the solve: `calibration/restart` says
+`kept`, as it does with unrestricted playback where the solve's frames and
+playback both start at zero. Timeline 2's run, at 00:04:30, rebuilt its graph
+in 3.3 s, with the second a teardown used to wait ([Teardown](#teardown)).
+What follows the load in the four runs is the check of the completion
+message: 0.56 s on NFS, where it hashes the generation again and the tool
+prints it as "tear down and rebuild for playback", and 0.01 s on local disk.
+
+The two Program rows are one Program run of a new game on NFS that evening,
+30.2 s of machine time up to "Playback restarted". The mask pass is its 3.7 s
+from the teardown of the alignment graph to the mask frame (`teardown` 0.17 s,
+`stitching` 1.01 s, `pipeline` 0.14 s, `video` 2.28 s, `first-batch` 0.11 s)
+and the 5.1 s from that frame to the published mask
+([The mask pass](#the-mask-pass)). The rebuild is the tool's "tear down and
+rebuild for playback" after the mask.
+
+The two dialog rows are the later run under timeline 2's table; the runs
+above open no dialog.
+
+The helper's row holds what replaced it. The helper at Play took 1.0 s in
+timeline 2 and 3.2 s in timeline 1. Play's own cleanup in the desktop's
+process took 0.03 to 0.05 s in ten runs of timeline 2's flow, where the Clean
+before it had left nothing to delete. The Clean click's cleanup, 0.13 to
+0.57 s in those runs, comes before Play and is outside the interval.

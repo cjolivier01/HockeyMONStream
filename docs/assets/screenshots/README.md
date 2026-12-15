@@ -75,7 +75,7 @@ are embedded in the repository [README](../../../README.md).
 Every frame in them was produced by this project: video frames from Program and
 stitched-archive output, and, in `two-cameras-one-panorama.webp`, three artifacts
 written by the stitching calibration (see that asset's note — `panorama.tif` is the
-enblend reference blend, not a runtime frame). Processing was limited to trimming,
+calibration's reference blend, not a runtime frame). Processing was limited to trimming,
 scaling, compositing onto a solid background, adding text labels, and WebP
 compression. No frame was retouched, and no detection box, overlay, or UI control
 was drawn or fabricated.
@@ -169,13 +169,15 @@ yet reprojected) above `panorama.tif` (13891 × 3388). The same center-ice logo 
 painted "GHOST" wordmark appear in both camera views, which is the overlap the
 calibration solves.
 
-`panorama.tif` is the **enblend calibration reference blend, not hm-cupano GPU
-output**. Per `AGENTS.md`, it is deliberately retained as the manual visual sanity
-check for a calibration, and enblend's blend quality is kept high precisely so it
-does not show seams the real hm-cupano path would not. It is representative of the
-live result but is not a frame the runtime produced, which is why the label in the
-image reads "CALIBRATION REFERENCE BLEND". For a still from the live GPU stitcher,
-use a frame of `whole-rink-live.webp` instead.
+`panorama.tif` is the **calibration reference blend, not hm-cupano GPU output**.
+The one in this asset was written by enblend. A calibration now renders the still in
+process (`stitching/PanoramaRender`) and runs enblend only where that renderer does
+not apply or `HM_STITCH_RENDERER=hugin` asks for it. Per `AGENTS.md`, the still is
+deliberately retained as the manual visual sanity check for a calibration, and its
+blend quality is kept high precisely so it does not show seams the real hm-cupano path
+would not. It is representative of the live result but is not a frame the runtime
+produced, which is why the label in the image reads "CALIBRATION REFERENCE BLEND". For
+a still from the live GPU stitcher, use a frame of `whole-rink-live.webp` instead.
 
 Camera views were scaled to 788 × 444 and the panorama to 1600 × 390 onto a solid
 `#0B1220` canvas at WebP quality 88. The three images are unmodified apart from

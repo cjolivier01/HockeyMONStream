@@ -5,15 +5,20 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <string_view>
+
+#include <sys/stat.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/parseutils.h>
+#include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 }
 
@@ -217,7 +222,44 @@ absl::StatusOr<media::DisplayTransform> ReadCameraDisplayTransform(const std::st
   return media::StreamDisplayTransform(*input.format->streams[index]);
 }
 
-absl::StatusOr<CameraTrackFormat> ReadCameraTrackFormat(const std::string& file) {
+// libavformat learns a track's pixel format from a decoder. Only FFmpeg's own
+// decoder for the codec reads it from the recording. A build whose decoders for
+// the codec all wrap a hardware API, as the Jetson's do for H.264 and HEVC,
+// reports that API's output format instead: 8 bits for a 10-bit recording.
+//
+// The two codecs are what the cameras record, and what the comparison with the
+// discoverer covers (configurator_rink_mask_precision_test
+// --compare-source-bit-depth). For any other codec the discoverer is asked, as
+// it was before the header was.
+bool TrackHeaderStatesBitDepth(int codec_id, const AVCodec* decoder) {
+  if (codec_id != AV_CODEC_ID_H264 && codec_id != AV_CODEC_ID_HEVC)
+    return false;
+  return decoder && decoder->id == codec_id && !decoder->wrapper_name;
+}
+
+namespace {
+// Luma and chroma precision of the track's pixel format. An alpha plane is not
+// source precision, and a format the header does not name has none to report.
+// Nor has a header this FFmpeg cannot vouch for: the caller asks the discoverer.
+int header_bit_depth(const AVCodecParameters& parameters) {
+  if (!TrackHeaderStatesBitDepth(
+          parameters.codec_id, avcodec_find_decoder_by_name(avcodec_get_name(parameters.codec_id))))
+    return 0;
+  const auto* description = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(parameters.format));
+  if (!description)
+    return 0;
+  int depth = 0;
+  for (int component = 0; component < std::min<int>(description->nb_components, 3); ++component) {
+    const int bits = description->comp[component].depth;
+    depth = depth == 0 ? bits : std::min(depth, bits);
+  }
+  // Where the parser counted the bits itself, the two have to agree.
+  if (parameters.bits_per_raw_sample > 0 && parameters.bits_per_raw_sample != depth)
+    return 0;
+  return depth;
+}
+
+absl::StatusOr<CameraTrackFormat> read_track_format(const std::string& file) {
   AudioInput input;
   const auto status = input.Open(file);
   if (!status.ok())
@@ -238,7 +280,43 @@ absl::StatusOr<CameraTrackFormat> ReadCameraTrackFormat(const std::string& file)
       fps.num,
       fps.den,
       av_cmp_q(fps, stream->r_frame_rate) == 0,
-      av_rescale_q_rnd(1, stream->time_base, {1, 1000000000}, AV_ROUND_UP)};
+      av_rescale_q_rnd(1, stream->time_base, {1, 1000000000}, AV_ROUND_UP),
+      header_bit_depth(*stream->codecpar)};
+}
+
+// What identifies a chapter's bytes without reading them: the key
+// read_cached_metadata builds in VideoLensMetadata.cpp, whose cache this one
+// follows in its bound and in reading the file's state again after the read.
+std::string file_identity(const struct stat& info) {
+  return std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino) + ":" + std::to_string(info.st_size) + ":" +
+      std::to_string(info.st_mtim.tv_sec) + ":" + std::to_string(info.st_mtim.tv_nsec) + ":" +
+      std::to_string(info.st_ctim.tv_sec) + ":" + std::to_string(info.st_ctim.tv_nsec);
+}
+} // namespace
+
+absl::StatusOr<CameraTrackFormat> ReadCameraTrackFormat(const std::string& file) {
+  struct stat before{};
+  if (::stat(file.c_str(), &before) != 0 || !S_ISREG(before.st_mode))
+    return read_track_format(file);
+  const std::string key = file_identity(before);
+  static std::mutex mutex;
+  static std::map<std::string, CameraTrackFormat> remembered;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto found = remembered.find(key);
+    if (found != remembered.end())
+      return found->second;
+  }
+  auto format = read_track_format(file);
+  struct stat after{};
+  // Remember only what was read from a file that stayed the same while it was read.
+  if (format.ok() && ::stat(file.c_str(), &after) == 0 && file_identity(after) == key) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (remembered.size() >= 256)
+      remembered.erase(remembered.begin());
+    remembered.insert_or_assign(key, *format);
+  }
+  return format;
 }
 
 absl::StatusOr<CameraRecordingWindow> CameraRecordingWindowAt(

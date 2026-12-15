@@ -1167,14 +1167,17 @@ tag. It reads what the configuration selects, so a file that a `select` names
 for NVIDIA alone is not in question, and it follows a generated file to the
 sources of what made it.
 
-Two tagged files are allowed, by name and by target, in `TAGGED_ALLOWED`:
+One tagged file is allowed, by name and by target, in `TAGGED_ALLOWED`:
 `configs/ds_hockey_app_config.yaml`, which the ROCm CLI, `hstream-job`, five
-tests of `src/libs/program` and four of `src/apps/hstream-ui` name as data,
-and `configs/ds_hockey_configure_stitching.yaml`, which those four desktop
-tests name. They are structural configuration that the AMD application and
-the desktop read; nothing compiles them. A target on the list that stops
-naming its file fails the build, and so does a listed file that loses its
-tag, so the list cannot outlive its reasons.
+tests of `src/libs/program` and four of `src/apps/hstream-ui` name as data.
+It is structural configuration that the AMD application and the desktop read;
+nothing compiles it. A target on the list that stops naming its file fails
+the build, and so does a listed file that loses its tag. A target that goes
+on naming a file nobody reads any more is what the check cannot see:
+`configs/ds_hockey_configure_stitching.yaml` was the second allowed file,
+for the same four desktop tests, because the desktop passed it to its
+`hstream-cli --clean` helper. The desktop invalidates in its own process now,
+so the four tests no longer name the file and it is off the list.
 
 What it covers and what it does not:
 
@@ -2045,6 +2048,18 @@ solve as complete, and the desktop keeps it when it records that solve's
 finished rink mask, so the flag does not say that a complete calibration cannot
 be played.
 
+The desktop invalidates a calibration in its own process, through
+`clean_stitching_artifacts*` of the shared core, so Clean Stitching and the
+cleanup a Play asks for work in a ROCm build although the AMD application
+knows no `--clean`. They only remove: the AMD application cannot calibrate
+yet, so a game cleaned on an AMD host has to be calibrated on an NVIDIA one
+before it plays again (see the calibration plan in
+[the parity design](gpu-backend-parity-design.md)).
+
+The AMD application prints none of the `HSTREAM_TIMING scope=startup` records
+the NVIDIA one does (`docs/calibration-wall-time.md`): it announces no startup
+stages to time.
+
 `VaProgramSink` observes glimagesink's draw callback and fences the GL thread
 from the processing owner before announcing `ready`. Submitted buffers and
 base-sink render counters alone do not establish that a window frame was drawn.
@@ -2483,6 +2498,19 @@ inherits Playback start, while nonzero references retain their sign. The shared
 CPU reference sampler wraps end-relative samples to the frozen Playback start.
 Fresh automatic AMD calibration remains unavailable; this does not add an AMD
 pipeline calibration path or change saved calibration validation.
+
+`create_control_points` is shared, and so is what it does with calibration
+stills on both backends: it reads the frames' metadata ahead of the stills,
+from a GoPro chapter itself and with ExifTool from any other, tags only the
+stills a solve attempt reads or a plan or inspection keeps, passes ExifTool
+`-fast`, and decodes stills that are files ahead of the matcher.
+`calibration_stills_test`, `calibration_frame_exif_test` and
+`gopro_frame_metadata_test` pass under `--config=rocm` on `rocky`. Matching
+from memory needs a producer that
+gives `CalibrationFrameInput` its image readers. Only `ConfigureStitchingNv`
+does, for NVIDIA surfaces; an AMD capture producer would supply readers of
+its own frames the same way. There is none yet: fresh automatic AMD
+calibration remains unavailable.
 
 Canonical control configuration now resolves `video_out.tone` and `playback`
 instead of independent AMD tone/start/pacing defaults. Legacy AMD keys normalize

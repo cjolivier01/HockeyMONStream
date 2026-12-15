@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <charconv>
@@ -24,6 +25,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -42,6 +44,7 @@
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HomographyMaps.h"
+#include "hstream/src/libs/stitching/PanoramaRender.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/RinkLeveling.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
@@ -615,19 +618,27 @@ absl::StatusOr<std::string> executable(const char* override_name, const char* na
   return absl::NotFoundError(std::string("Required Hugin executable not found: ") + name);
 }
 
-absl::Status run_checked(
+// enblend's OpenMP threads spin while they wait for work. That is most of its CPU time and, when
+// other work wants the cores, most of its wall time: the cropped 8K blend takes a steady 4.5 s
+// with a passive wait policy where it took 5 to 15 s without, and writes the same seam mask
+// (docs/calibration-wall-time.md). A policy the process was started with is kept.
+std::map<std::string, std::string> enblend_environment() {
+  std::map<std::string, std::string> values = environment();
+  values.emplace("OMP_WAIT_POLICY", "passive");
+  return values;
+}
+
+// Runs one Hugin tool without a timing record of its own.
+absl::Status run_tool(
     const std::vector<std::string>& command,
     const fs::path& working_dir,
-    std::string* captured = nullptr,
-    const std::function<bool()>& is_cancelled = {}) {
-  // Every Hugin tool is timed here: the whole optimizer, projection and canvas
-  // stages are these processes and little else.
-  hm::ScopedStepTimer timer(
-      "calibration", "tool", command.empty() ? std::string() : fs::path(command.front()).filename().string());
+    std::string* captured,
+    const std::function<bool()>& is_cancelled,
+    const std::map<std::string, std::string>& tool_environment) {
   const int exit_code = hm::run_command(
       command,
       working_dir.string(),
-      environment(),
+      tool_environment,
       [captured](const std::string& error, const std::string& output) {
         if (captured != nullptr) {
           captured->append(error);
@@ -652,6 +663,19 @@ absl::Status run_checked(
     return absl::InternalError(message.str());
   }
   return absl::OkStatus();
+}
+
+absl::Status run_checked(
+    const std::vector<std::string>& command,
+    const fs::path& working_dir,
+    std::string* captured = nullptr,
+    const std::function<bool()>& is_cancelled = {},
+    const std::map<std::string, std::string>& tool_environment = environment()) {
+  // Every Hugin tool is timed here: the whole optimizer, projection and canvas
+  // stages are these processes and little else.
+  hm::ScopedStepTimer timer(
+      "calibration", "tool", command.empty() ? std::string() : fs::path(command.front()).filename().string());
+  return run_tool(command, working_dir, captured, is_cancelled, tool_environment);
 }
 
 absl::Status validate_nonempty_file(const fs::path& path) {
@@ -951,7 +975,10 @@ bool is_empty_crop_remap(const fs::path& path) {
       std::strcmp(description, kEmptyCropRemap) == 0;
 }
 
+std::atomic<uint64_t> seam_decodes{0};
+
 absl::StatusOr<cv::Mat> decode_seam_image(const fs::path& path, const PngLayout& layout, bool allow_uniform = false) {
+  seam_decodes.fetch_add(1, std::memory_order_relaxed);
   cv::Mat seam;
   HM_ASSIGN_OR_RETURN(seam, decode_bounded_image(path, cv::IMREAD_GRAYSCALE, kMaximumParserPngBytes));
   if (seam.empty() || seam.type() != CV_8UC1 || seam.cols != layout.width || seam.rows != layout.height)
@@ -2102,6 +2129,70 @@ absl::Status write_crop_seam(const fs::path& path, bool keep_enblend_weights, co
   return absl::OkStatus();
 }
 
+// nona remaps the cameras one after the other, and most of each camera's time is one thread
+// writing its coordinate maps. A process a camera writes the same six files in about half the
+// time. Either failure stops the other process and fails the step.
+absl::Status run_nona_per_camera(
+    const std::string& nona,
+    const fs::path& directory,
+    const std::function<bool()>& is_cancelled) {
+  // One record for the pair: the processes overlap, and a record each would count nona twice.
+  hm::ScopedStepTimer timer("calibration", "tool", fs::path(nona).filename().string());
+  const std::map<std::string, std::string> tool_environment = environment();
+  std::atomic<bool> failed{false};
+  const auto stopped = [&] { return failed.load() || (is_cancelled && is_cancelled()); };
+  const auto remap = [&](const char* camera) {
+    const std::vector<std::string> command = {
+        nona, "-i", camera, "-m", "TIFF_m", "-z", "NONE", "--bigtiff", "-c", "-o", "mapping_", "autooptimiser_out.pto"};
+    absl::Status status = run_tool(command, directory, nullptr, stopped, tool_environment);
+    if (!status.ok())
+      failed = true;
+    return status;
+  };
+  // Starting a tool allocates. What that throws becomes the camera's status on either thread: an
+  // exception that left the second thread, or unwound this function past it, would end the
+  // process.
+  const auto checked = [&](const char* camera) {
+    try {
+      return remap(camera);
+    } catch (const std::exception& thrown) {
+      failed = true;
+      try {
+        return absl::InternalError(std::string("Unable to run nona for camera ") + camera + ": " + thrown.what());
+      } catch (const std::exception&) {
+        // Out of memory for the message too: the code alone needs none.
+        return absl::Status(absl::StatusCode::kResourceExhausted, "");
+      }
+    }
+  };
+  absl::Status second;
+  struct Joined {
+    std::thread thread;
+    ~Joined() {
+      if (thread.joinable())
+        thread.join();
+    }
+  } other;
+  try {
+    other.thread = std::thread([&] { second = checked("1"); });
+  } catch (const std::system_error&) {
+    // Without a second thread the cameras are remapped one after the other.
+  }
+  const absl::Status first = checked("0");
+  if (other.thread.joinable())
+    other.thread.join();
+  else if (first.ok())
+    second = checked("1");
+  if (is_cancelled && is_cancelled())
+    return absl::CancelledError("Hugin calibration command cancelled");
+  // The camera that failed by itself explains the step; the other was only stopped.
+  if (!first.ok() && !absl::IsCancelled(first))
+    return first;
+  if (!second.ok() && !absl::IsCancelled(second))
+    return second;
+  return first.ok() ? second : first;
+}
+
 absl::Status run_nona(
     const std::string& nona,
     const fs::path& directory,
@@ -2109,11 +2200,17 @@ absl::Status run_nona(
     std::optional<int>& sole_camera,
     const std::function<bool()>& is_cancelled) {
   remove_mapping_outputs(directory);
-  HM_RETURN_IF_ERROR(run_checked(
-      {nona, "-m", "TIFF_m", "-z", "NONE", "--bigtiff", "-c", "-o", "mapping_", "autooptimiser_out.pto"},
-      directory,
-      nullptr,
-      is_cancelled));
+  if (crop) {
+    // A content crop can leave a camera out. One process skips that camera; a process asked
+    // for it alone fails.
+    HM_RETURN_IF_ERROR(run_checked(
+        {nona, "-m", "TIFF_m", "-z", "NONE", "--bigtiff", "-c", "-o", "mapping_", "autooptimiser_out.pto"},
+        directory,
+        nullptr,
+        is_cancelled));
+  } else {
+    HM_RETURN_IF_ERROR(run_nona_per_camera(nona, directory, is_cancelled));
+  }
   const std::array<std::string, 2> prefixes{"mapping_0000", "mapping_0001"};
   std::array<bool, 2> have_map{};
   for (size_t i = 0; i < prefixes.size(); ++i) {
@@ -2423,17 +2520,24 @@ absl::StatusOr<std::string> HuginProject::ReadProject(const fs::path& path) {
 }
 
 std::optional<StitchSourceSizes> HuginProject::ReadSourceImageSizes(const fs::path& directory) {
+  const int left = ::open((directory / "left.png").c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  const int right = ::open((directory / "right.png").c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  auto sizes = ReadSourceImageSizes(left, right);
+  if (left >= 0)
+    ::close(left);
+  if (right >= 0)
+    ::close(right);
+  return sizes;
+}
+
+std::optional<StitchSourceSizes> HuginProject::ReadSourceImageSizes(int left_descriptor, int right_descriptor) {
   StitchSourceSizes sizes{};
   for (size_t i = 0; i < sizes.size(); ++i) {
-    const auto path = directory / (i ? "right.png" : "left.png");
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0)
-      return std::nullopt;
+    const int fd = i ? right_descriptor : left_descriptor;
     std::array<unsigned char, 33> header{};
     struct stat info {};
-    const bool read = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
+    const bool read = fd >= 0 && ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) &&
         ::pread(fd, header.data(), header.size(), 0) == static_cast<ssize_t>(header.size());
-    ::close(fd);
     constexpr unsigned char signature[] = {137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
     const auto integer = [&](size_t pos) -> uint32_t {
       return (uint32_t(header[pos]) << 24) | (uint32_t(header[pos + 1]) << 16) | (uint32_t(header[pos + 2]) << 8) |
@@ -2558,6 +2662,23 @@ absl::Status HuginProject::ValidateAndNormalizeSeam(
     double scale) {
   return validate_and_normalize_seam(
       seam_path, native_canvas_width, native_canvas_height, effective_canvas_width, effective_canvas_height, scale);
+}
+
+absl::Status HuginProject::NormalizeSeamLayout(const fs::path& seam_path, int canvas_width, int canvas_height) {
+  if (canvas_width <= 0 || canvas_height <= 0)
+    return absl::InvalidArgumentError("Seam canvas dimensions must be positive");
+  auto layout = read_png_layout(seam_path);
+  if (!layout.ok())
+    return layout.status();
+  if (layout->offset_x == 0 && layout->offset_y == 0 && layout->width == canvas_width &&
+      layout->height == canvas_height) {
+    return absl::OkStatus();
+  }
+  return validate_and_normalize_seam(seam_path, canvas_width, canvas_height);
+}
+
+uint64_t HuginProject::SeamDecodesForTesting() {
+  return seam_decodes.load(std::memory_order_relaxed);
 }
 
 absl::Status HuginProject::ValidateSeamLayout(
@@ -3185,6 +3306,8 @@ absl::Status HuginProject::Configure(
       return status;
   }
   if (options.progress) {
+    // scripts/calibration_timeline.py ends the phase of the solve's stills at this record, which it knows by a
+    // message that begins "Preparing": both messages have to keep beginning so.
     options.progress(
         "optimizer",
         "started",
@@ -3548,6 +3671,56 @@ absl::Status apply_panorama_content_crop(const fs::path& staging, const HuginPro
   return write_file(staging / "autooptimiser_out.pto", *cropped);
 }
 
+// The published maps, seam and panorama come from the in-process renderer unless
+// HM_STITCH_RENDERER=hugin selects nona and enblend, the reference they are checked against. The
+// variable is the interim switch: a renderer setting backed by a baseline key, with a control in
+// the desktop and the browser, follows as a change of its own.
+absl::StatusOr<bool> native_stitch_renderer() {
+  const char* value = std::getenv("HM_STITCH_RENDERER");
+  if (value == nullptr || *value == '\0' || std::strcmp(value, "native") == 0)
+    return true;
+  if (std::strcmp(value, "hugin") == 0)
+    return false;
+  return absl::InvalidArgumentError("HM_STITCH_RENDERER must be \"native\" or \"hugin\"");
+}
+
+// A status message as one log line: an OpenCV error brings its own line breaks.
+std::string one_line(std::string text) {
+  for (char& character : text)
+    if (character == '\n' || character == '\r')
+      character = ' ';
+  while (!text.empty() && text.back() == ' ')
+    text.pop_back();
+  return text;
+}
+
+// The status of a render the calibration recovered from, for its log line: the code's name in
+// lower case and the message. The readers of the log take a line with a status code in upper case
+// for what ended a calibration, and this status ended nothing. They are the failure synthesis
+// (stitching/CalibrationFailure), the Stitching Experiments dialog's scan of a failed candidate's
+// output (candidate_process_error) and the browser's calibration progress dialog. All three match
+// case.
+std::string recovered_status(const absl::Status& status) {
+  std::string code = absl::StatusCodeToString(status.code());
+  for (char& character : code)
+    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+  return code + ": " + one_line(std::string(status.message()));
+}
+
+// Maps, their RGBA remaps, the seam and the panorama in one pass. A declined project is left
+// without any of them for nona and enblend.
+absl::Status render_natively(const fs::path& staging, const std::function<bool()>& is_cancelled) {
+  auto pano_trafo = executable("HM_PANO_TRAFO", "pano_trafo");
+  if (!pano_trafo.ok())
+    return PanoramaRenderDeclined(std::string(pano_trafo.status().message()));
+  remove_mapping_outputs(staging);
+  PanoramaArtifactOptions render;
+  render.transform = PanoTrafoTransform(*pano_trafo, staging / "autooptimiser_out.pto", is_cancelled);
+  render.is_cancelled = is_cancelled;
+  HM_RETURN_IF_ERROR(RenderPanoramaArtifacts(staging, render));
+  return fsync_stitch_path(staging, true);
+}
+
 absl::Status render_staged_project(
     const fs::path& staging,
     const std::vector<FeatureMatch>& matches,
@@ -3634,18 +3807,50 @@ absl::Status render_staged_project(
   std::optional<int> sole_camera;
   std::optional<cv::Rect> crop;
   const bool content_crop = options.mapping_backend == MappingBackend::kNona && effective_projection_framing.auto_crop;
+  bool rendered_natively = false;
   if (options.mapping_backend == MappingBackend::kNona) {
+    bool native = false;
+    HM_ASSIGN_OR_RETURN(native, native_stitch_renderer());
+    // A content crop pads its canvas with margins no camera covers and can leave a camera out.
+    // nona and enblend keep that case.
+    native = native && !content_crop;
     if (content_crop)
       HM_RETURN_IF_ERROR(apply_panorama_content_crop(staging, options));
-    auto nona = executable("HM_NONA", "nona");
-    if (!nona.ok())
-      return nona.status();
     for (int attempt = 0; attempt < 3; ++attempt) {
       if (content_crop)
         HM_ASSIGN_OR_RETURN(crop, read_content_crop(staging));
-      status = run_nona(*nona, staging, crop, sole_camera, options.is_cancelled);
-      if (!status.ok())
-        return status;
+      rendered_natively = false;
+      if (native) {
+        status = render_natively(staging, options.is_cancelled);
+        if (status.ok()) {
+          rendered_natively = true;
+        } else if (absl::IsCancelled(status)) {
+          return status;
+        } else if (IsPanoramaRenderDeclined(status)) {
+          std::clog << "Native stitch render declined (" << one_line(std::string(status.message()))
+                    << "); rendering with nona and enblend\n";
+          native = false;
+        } else {
+          // The renderer is new, and nona and enblend are the reference: an error inside it must
+          // not stop a calibration they can finish. Stills that cannot be read and a staging
+          // directory that cannot be written fail that path as well, with its own message.
+          std::clog << "Native stitch render failed (" << recovered_status(status)
+                    << "); rendering with nona and enblend\n";
+          // A render that fails removes its files; a failure after it would leave these two.
+          for (const char* name : {"seam_file.png", "panorama.tif"})
+            fs::remove(staging / name, error);
+          error.clear();
+          native = false;
+        }
+      }
+      if (!rendered_natively) {
+        auto nona = executable("HM_NONA", "nona");
+        if (!nona.ok())
+          return nona.status();
+        status = run_nona(*nona, staging, crop, sole_camera, options.is_cancelled);
+        if (!status.ok())
+          return status;
+      }
       bool mappings_valid = true;
       const auto& required_artifacts = required_stitch_artifact_names();
       for (size_t index = 2; index + 1 < required_artifacts.size(); ++index) {
@@ -3744,9 +3949,11 @@ absl::Status render_staged_project(
                std::to_string(crop->y)});
     }
   }
-  if (enblend.ok() && sole_camera) {
+  if (rendered_natively) {
+    // The native renderer wrote the seam and the panorama with the maps.
+  } else if (enblend.ok() && sole_camera) {
     blend_command.push_back(*sole_camera == 0 ? "mapping_0000.tif" : "mapping_0001.tif");
-    status = run_checked(blend_command, staging, nullptr, options.is_cancelled);
+    status = run_checked(blend_command, staging, nullptr, options.is_cancelled, enblend_environment());
     if (!status.ok()) {
       if (absl::IsCancelled(status) || !hard_seam_fallback_enabled())
         return status;
@@ -3757,7 +3964,7 @@ absl::Status render_staged_project(
     HM_RETURN_IF_ERROR(write_crop_seam(staging / "seam_file.png", false, options.is_cancelled));
   } else if (enblend.ok()) {
     blend_command.insert(blend_command.end(), {"--save-masks=seam_file.tif", "mapping_0000.tif", "mapping_0001.tif"});
-    status = run_checked(blend_command, staging, nullptr, options.is_cancelled);
+    status = run_checked(blend_command, staging, nullptr, options.is_cancelled, enblend_environment());
     if (status.ok()) {
       // Enblend can crop its mask more tightly than the output panorama. PNG
       // drops the explicit zero origin, making that crop indistinguishable from

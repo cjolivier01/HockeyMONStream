@@ -15,9 +15,25 @@ separate local mount. `XDG_CACHE_HOME` does not redirect these HStream defaults.
 | `gstva-*`, `migraphx-core-*` | Private AMD runtimes, selected against the installed SDK |
 | `gstreamer-1.0` | Host-specific plugin registries |
 | `gst-plugin-path`, `runtime-lib-path` | Per-launch native library staging |
+| `hstream-stitch-load-<uid>-<host>` | Private copies of a game's stitching artifacts, each for the seconds one stitcher load lasts |
+
+The last row is not persistent. An ordinary launch uses `~/.hstream` as its
+runtime cache, and the stitcher loads a game on NFS, SMB or FUSE from a private
+copy that it puts under the launch's runtime cache when that is on local disk
+(`docs/game-storage.md`). A copy is as large as the game's stitch maps, 1.3 GB
+for an uncropped 8K pair, and is removed when the load releases it. One left
+by a killed process is removed by that user's next such load on the host that
+is offered the directory it lies under, wherever that load puts its own copy:
+an ordinary load is offered its runtime cache, `TMPDIR` and `/var/tmp`, a
+managed run its runtime directory alone. The empty directory stays. A home on
+a shared filesystem never holds one: the copy then goes to `TMPDIR` or
+`/var/tmp`.
 
 Native library staging includes the host identity and process ID so simultaneous
-launches on different hosts cannot replace one another's files. Managed jobs keep
+launches on different hosts cannot replace one another's files. The host
+identity is the first 16 hexadecimal digits of the SHA-256 of the host's name,
+and it is the `<host>` of the snapshot directory too: hosts that share a
+scratch filesystem each keep their own. Managed jobs keep
 their explicitly owned `HSTREAM_RUNTIME_CACHE_DIR`; they do not stage libraries in
 another job's directory. The browser binds only the `models` and `player-models`
 children into a private run home and passes an explicit shared TensorRT directory.
@@ -37,6 +53,53 @@ readable.
 Shared storage does not make an engine portable to every GPU or SDK. Engine
 compatibility, model digests and GPU-specific cache identities still apply.
 Prepared INT8 bundles retain their calibration samples and immutable provenance.
+
+## Plugin registries
+
+A registry in `gstreamer-1.0` is a cache that GStreamer checks on every start.
+It keeps an entry only while the plugin file the entry describes has the same
+path, size and modification time; a file that moved or changed is scanned
+again, and an entry whose file is not in the directories searched is dropped.
+The file name carries the architecture, the host and the build configuration
+(`registry.hstream.native-onnx-v1.<arch>.<host>.<configuration>.bin`), so a
+build for another of those keeps its own file. Checkouts built with one
+configuration share a file: each start scans the plugins at its own paths, and
+the rest of the entries serve both. A plugin can also name what else it
+depends on. `vaapi` names `DISPLAY` and `WAYLAND_DISPLAY` among others, and a
+start whose display differs from the last writer's scans that one plugin
+again. A plugin that failed to load is kept too, as blacklisted, for as long
+as its file is unchanged, even after the library it lacked has been installed.
+Deleting the registry file makes the next start scan everything again.
+
+`hstream-cli` keeps its registry in `gstreamer-1.0` under its runtime cache. A
+launcher that gives a run a private runtime cache can name another directory in
+`HSTREAM_GST_REGISTRY_DIR`; the file name is still the CLI's own. The desktop
+does this for the runs it manages, those that write an archive or telemetry:
+their libraries are staged in the run's `runtime/` directory as before, and the
+registry is the one in `gstreamer-1.0` here, which the desktop's other launches
+already use. A registry inside the run starts empty, so the first process of
+every such run scanned every plugin. That scan also found a plugin again that
+an earlier start had blacklisted; a managed run now shares the blacklist with
+the desktop's other launches, as an ordinary Play always has. A name that is
+not absolute, or a directory that neither exists nor can be created, is
+ignored and the launch keeps its own registry.
+
+The registry is the one part of a managed run's launch runtime that is not
+kept in the run's own directory. The run can add to it or rewrite it, and
+GStreamer replaces the file by rename, as it does for every other launch.
+
+Exported jobs, workflow stages and browser sessions name no directory. Their
+registry stays in their own runtime cache, which also works when HOME is unset
+or unwritable. Where that cache is new, as it is for each browser session, the
+first process still scans every plugin; whatever launches them would have to
+name a directory to avoid that. The AMD desktop needed no change: it selects
+its registry at startup and its children, managed or not, inherit that
+selection.
+
+A source build stages its own plugins under a per-launch directory, so their
+paths change with every launch and GStreamer scans those few again each time.
+An installed build keeps its plugins at fixed paths, where an unchanged entry
+needs no scan.
 
 ## Moving existing files
 

@@ -76,6 +76,8 @@ bool check_materialized_panorama() {
       fs::remove_all(path);
     }
   } cleanup{root};
+  // The stable load snapshot below goes to local scratch: keep it in this test's directory.
+  setenv("HSTREAM_RUNTIME_CACHE_DIR", root.c_str(), 1);
   const fs::path pto_gen = root / "pto_gen";
   std::ofstream(pto_gen) << R"(#!/bin/sh
 cat > hm_project.pto <<PTO

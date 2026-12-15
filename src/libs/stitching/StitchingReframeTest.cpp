@@ -97,6 +97,37 @@ void write(const fs::path& path, const std::string& bytes) {
   std::ofstream(path, std::ios::binary) << bytes;
 }
 
+// The digest recorded for a still, which the leveling and crop dialogs also
+// compare: what it is for known bytes and what it refuses.
+bool test_file_digest(const fs::path& root) {
+  fs::create_directories(root);
+  write(root / "abc", "abc");
+  write(root / "million", std::string(1000000, 'a'));
+  write(root / "empty", "");
+  fs::create_symlink(root / "abc", root / "link");
+  const auto digest = FileSha256(root / "abc");
+  bool ok = expect(
+      digest.ok() && *digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "The digest is the SHA-256 of the file's bytes in lowercase hex");
+  // Longer than the read buffer, so several updates make up one digest.
+  const auto million = FileSha256(root / "million");
+  ok &= expect(
+      million.ok() && *million == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+      "A file read in several pieces has the digest of all its bytes");
+  ok &= expect(
+      FileSha256(root / "abc", 3).ok() && !FileSha256(root / "abc", 2).ok() &&
+          FileSha256(root / "million", 1000000).ok() && !FileSha256(root / "million", 999999).ok(),
+      "A file at its bound is hashed, and one that is a byte larger is refused");
+  ok &= expect(
+      !FileSha256(root / "empty").ok() && !FileSha256(root / "missing").ok() && !FileSha256(root).ok(),
+      "An empty file, a missing one and a directory have no digest");
+  const auto followed = FileSha256(root / "link", std::nullopt, true);
+  ok &= expect(
+      !FileSha256(root / "link").ok() && followed.ok() && *followed == *digest,
+      "A symbolic link is refused unless the caller asks to follow it");
+  return ok;
+}
+
 StitchingBackendChoices choices(const YAML::Node& config) {
   StitchingBackendChoices result;
   result.control_point_matcher = ControlPointMatcherName(value(resolve_control_point_matcher(config)));
@@ -201,6 +232,103 @@ YAML::Node desired_view(const YAML::Node& before) {
   framing.crop = {0.1, 0.9, 0.05, 0.95};
   write_stitch_projection_framing(desired, framing);
   return desired;
+}
+
+// What the desktop's Clean, `hstream-cli --clean` and the browser's Clean all do
+// before they delete the alignment a pending view edit would have reused.
+bool test_explicit_clean_cancels_a_pending_view_edit(const fs::path& game) {
+  const auto config_path = saved_state(game) / "config.yaml";
+  const auto alignment = saved_state(game) / "autooptimiser_out.pto";
+  YAML::Node config;
+  auto state = config["hstream_ui"]["stitching_calibration"];
+  state["status"] = "pending";
+  state["stale_from"] = "canvas";
+  state["artifacts_invalidated"] = true; // a reframe deletes nothing, so its plan marks cleanup done
+  state["invalidation_id"] = "view-edit-owner";
+  state["reframe"] = "a pending view edit, valid or not";
+  config["stitching"]["projection"] = "general-panini";
+  require(publish_game_config(game, YAML::Dump(config) + "\n"));
+  write(alignment, "the alignment the edit would reuse\n");
+  const std::string saved = [&] {
+    std::ifstream input(config_path);
+    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  }();
+  const auto read = [&] { return YAML::LoadFile(config_path.string()); };
+
+  bool ok = expect(
+      !clean_stitching_artifacts(game.string()).ok() && fs::exists(alignment),
+      "the cleanup alone refuses to delete the source of a pending view edit");
+  // A caller that read an older state cancels nothing and writes nothing.
+  YAML::Node older = YAML::Clone(state);
+  older["invalidation_id"] = "an-earlier-owner";
+  const auto stale = CancelStitchingReframeIntent(game, older);
+  std::ifstream after_stale_input(config_path);
+  const std::string after_stale((std::istreambuf_iterator<char>(after_stale_input)), std::istreambuf_iterator<char>());
+  ok &= expect(
+      absl::IsAborted(stale.status()) && after_stale == saved && HasStitchingReframeIntent(read()),
+      "a changed calibration state aborts the cancellation and leaves the edit pending");
+
+  const auto cancelled = CancelStitchingReframeIntent(game, read()["hstream_ui"]["stitching_calibration"]);
+  ok &= expect(cancelled.ok() && cancelled->has_value(), "the pending edit is cancelled for the state the caller read");
+  const YAML::Node published = read();
+  const auto published_state = published["hstream_ui"]["stitching_calibration"];
+  ok &= expect(
+      !HasStitchingReframeIntent(published) && !published_state["artifacts_invalidated"].as<bool>() &&
+          published_state["status"].as<std::string>() == "pending" &&
+          published_state["invalidation_id"].as<std::string>() == "view-edit-owner" &&
+          published["stitching"]["projection"].as<std::string>() == "general-panini",
+      "cancelling clears the edit and its cleanup mark and nothing else");
+  ok &= expect(
+      cancelled.ok() && cancelled->has_value() && YAML::Dump(**cancelled) == YAML::Dump(published),
+      "the caller gets the document that was published");
+  // The cleanup with the edit's own owner is no longer refused as already applied.
+  ok &= expect(
+      clean_stitching_artifacts(game.string(), "view-edit-owner").ok() && !fs::exists(alignment),
+      "after the cancellation the cleanup deletes the alignment");
+
+  // Nothing pending: nothing written, nothing returned.
+  std::ifstream before_idle_input(config_path);
+  const std::string before_idle((std::istreambuf_iterator<char>(before_idle_input)), std::istreambuf_iterator<char>());
+  const auto idle = CancelStitchingReframeIntent(game, read()["hstream_ui"]["stitching_calibration"]);
+  std::ifstream after_idle_input(config_path);
+  const std::string after_idle((std::istreambuf_iterator<char>(after_idle_input)), std::istreambuf_iterator<char>());
+  ok &=
+      expect(idle.ok() && !idle->has_value() && after_idle == before_idle, "without a pending edit nothing is written");
+  return ok;
+}
+
+// The desktop runs the cleanup in its own process, where an exception would
+// end the window. A saved configuration the cleanup cannot inspect is a failed
+// status, and it comes before anything is deleted.
+bool test_cleanup_reports_a_config_it_cannot_inspect(const fs::path& game) {
+  const auto config_path = saved_state(game) / "config.yaml";
+  const auto artifact = saved_state(game) / "seam_file.png";
+  write(artifact, "an artifact the cleanup deletes\n");
+  // A link to itself. Its status is an error, where a missing file's is not.
+  fs::create_symlink("config.yaml", config_path);
+  const auto names_config = [](const absl::Status& status) {
+    return !status.ok() && std::string(status.message()).find("config.yaml") != std::string::npos;
+  };
+  bool ok = true;
+  try {
+    size_t removed = 7;
+    ok &= expect(
+        names_config(clean_stitching_artifacts(game.string(), "", &removed)) && removed == 0 && fs::exists(artifact),
+        "a full cleanup reports the config it cannot inspect and deletes nothing");
+    ok &= expect(
+        names_config(clean_stitching_artifacts_from_control_points(game.string(), "an-owner")) && fs::exists(artifact),
+        "a cleanup from the control points reports the config it cannot inspect and deletes nothing");
+    ok &= expect(
+        names_config(is_stitching_invalidation_cleanup_applied(game.string(), "an-owner").status()),
+        "the check of an applied cleanup reports the config it cannot inspect");
+  } catch (const std::exception& error) {
+    ok = expect(false, std::string("the cleanup threw where it returns a status: ") + error.what());
+  }
+  fs::remove(config_path);
+  ok &= expect(
+      clean_stitching_artifacts(game.string()).ok() && !fs::exists(artifact),
+      "without the link the same cleanup deletes the artifact");
+  return ok;
 }
 
 bool test_serialized_intent(const fs::path& root) {
@@ -1113,18 +1241,21 @@ awk -v yaw="$yaw" -v crop="$crop" '
       throw std::runtime_error("Cannot add TIFF placement to review fixture");
   }
   cv::imwrite((tools / "panorama.tif").string(), cv::Mat(32, 64, CV_8UC3, cv::Scalar(4, 5, 6)));
+  // One camera's files when asked with -i, as calibration asks, so two processes never share one.
   const auto nona = script(
       "nona",
-      "for camera in 0000 0001; do\ncp '" + (tools / "rgba.tif").string() + "' mapping_$camera.tif\ncp '" +
-          (tools / "x.tif").string() + "' mapping_${camera}_x.tif\ncp '" + (tools / "y.tif").string() +
-          "' mapping_${camera}_y.tif\ndone\n");
+      "cameras='0000 0001'\nif [ \"${1:-}\" = -i ]; then cameras=000$2; fi\n"
+      "for camera in $cameras; do\ncp '" +
+          (tools / "rgba.tif").string() + "' mapping_$camera.tif\ncp '" + (tools / "x.tif").string() +
+          "' mapping_${camera}_x.tif\ncp '" + (tools / "y.tif").string() + "' mapping_${camera}_y.tif\ndone\n");
   const auto enblend = script(
       "enblend",
       "cp '" + (tools / "seam.tif").string() + "' seam_file.tif\ncp '" + (tools / "panorama.tif").string() +
           "' panorama.tif\n");
+  // The fake nona and enblend stand for the render, so it must go through them.
   ScopedEnvironment pano_env("HM_PANO_MODIFY", pano.c_str()), nona_env("HM_NONA", nona.c_str()),
-      enblend_env("HM_ENBLEND", enblend.c_str()), leveling_env("HSTREAM_RINK_LEVELING_FLOW", "1"),
-      crop_env("HSTREAM_PROJECTION_CROP_FLOW", "1");
+      enblend_env("HM_ENBLEND", enblend.c_str()), renderer_env("HM_STITCH_RENDERER", "hugin"),
+      leveling_env("HSTREAM_RINK_LEVELING_FLOW", "1"), crop_env("HSTREAM_PROJECTION_CROP_FLOW", "1");
   ReviewReplies replies(root, leveling, crop, supersede, cancel);
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
   const auto status = reframe_stitching(
@@ -1181,6 +1312,7 @@ int main() {
   try {
     ScopedEnvironment no_platform_limit("HM_ALLOW_OVERSIZED_LIVE_STITCH", "1");
     bool ok = test_optional_presence();
+    ok &= test_file_digest(root / "digest");
     ok &= test_serialized_intent(root / "serialized");
     for (int version : {10, 16, 17})
       ok &= test_camera_start_reframe(root / ("camera-start-" + std::to_string(version)), version);
@@ -1190,6 +1322,8 @@ int main() {
             root / (std::string(legacy ? "legacy-auto" : "auto") + (camera_directories ? "-dirs" : "-root")),
             legacy,
             camera_directories);
+    ok &= test_explicit_clean_cancels_a_pending_view_edit(root / "explicit-clean");
+    ok &= test_cleanup_reports_a_config_it_cannot_inspect(root / "uninspectable-config");
     ok &= test_ownership_and_edits(root / "ownership");
     ok &= test_capture_guards(root / "capture");
     ok &= test_environment_canvas_limit(root / "environment");

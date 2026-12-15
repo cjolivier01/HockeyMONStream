@@ -32,6 +32,50 @@ after opening the dialog. If the estimate is still being calculated, it replaces
 ready.
 Black corners can remain when retaining the full ice and scoreboard. The rectangle shows the retained area.
 
+A trim you are typing in stays as you typed it. The editor writes a number into that field in two cases. One is
+that the trim itself changes: when the estimate replaces the untouched rectangle, or when you drag the rectangle
+on the preview, which leaves the keyboard in the field. A render or an estimate that ends in the meantime does not
+put the old number back into a field you have emptied. The number gets its four decimals, and an emptied field its
+trim again, when you press Return or leave the field.
+
+The other case is a number the field does not keep. Undo and redo can bring back a number that is above the field's
+limit by now, because the opposite edge has moved since. The field does not take it and the trim stays what it was.
+The editor writes the trim over that number the next time it redraws the trims, which it does when the rectangle or
+the mode changes, when a render starts or fails, when a rerender ends and when the estimate ends. It writes the trim
+also when the opposite edge has moved back by then and the number would fit again. Until that redraw the field shows
+the number, unless you press Return or leave the field first, which shows the trim again as well.
+
+Two things the field does by itself are outside this rule, and neither changes a trim: it can write a trim that
+was set with the arrow keys or the field's buttons back over what you are typing when the opposite edge is brought
+right up to its own, and a field cleared with Ctrl+U can stay empty at Return and after you leave it, until the
+next redraw.
+
+Return in a trim field also presses **Use crop** when it is available. Only a trim that changes is an edit: Return
+in a field whose number you did not change, emptied or not, leaves the rectangle untouched.
+
+During setup, **Use crop** is available from the moment the dialog opens. It waits for neither the preview nor the
+estimate: Manual saves the rectangle shown, Full canvas the whole canvas, and Auto only its choice, which calibration
+turns into a rectangle. The one exception is that untouched Manual rectangle taken from Auto before the estimate is
+ready: the estimate is about to replace it, so **Use crop** waits for the estimate and the line under the trims says
+so. Editing the rectangle makes it yours and ends the wait. So does a preview that fails or an estimate that finds
+nothing.
+
+Outside setup, in **Adjust crop…** and in the crop review before playback, **Use crop** waits as it always has, and
+as the browser's saved editor does: while the preview is being rendered, a blended rerender included, and while the
+estimate runs. It is available until the render starts, and again once the render has failed or the estimate has
+ended. The line under the trims names an untouched rectangle that Auto is about to replace there too. Editing it
+keeps your rectangle. **Use crop** still waits for the render and the estimate.
+
+Answering or cancelling stops a render and cancels an estimate that is still running. Neither waits for a model that
+is still loading. A dialog that goes away does wait, once and for at most two seconds, while a running estimate reads
+its first files: the rendered preview and, for a saved calibration, its saved masks, which are read under the lock
+that saving takes.
+
+A choice is bound to its calibration as soon as the dialog has checked its snapshot, before the preview is drawn,
+and **Use crop** refuses it if the calibration has changed since. A refused answer leaves the dialog as it was: a
+render or an estimate that is running goes on, and the refusal stays in the status line while they do. Asking for a
+rerender afterwards puts that render's progress, or its failure, in the line again.
+
 ![Manual crop retaining the full rink width](images/projection-crop/manual.jpg)
 
 **Use crop** returns the selection to the main controls. **Save Preset** saves it in the game's private config and

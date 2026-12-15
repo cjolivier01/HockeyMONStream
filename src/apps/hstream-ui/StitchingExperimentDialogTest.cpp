@@ -3817,6 +3817,16 @@ void exercise_preview_and_promotion_failure(const QString& game, const QString& 
     require(
         wait_until([&] { return QFile::exists(preview_started) && stop->isEnabled(); }, 10000),
         "Preview fixture did not start");
+    // The dialog records the process session when it handles the start, an
+    // event pass after the runner may already have written its file.
+    require(
+        wait_until(
+            [&] {
+              const auto current = LoadStitchingExperimentStore(*store);
+              return current.ok() && current->experiments.front().process_session_id > 0;
+            },
+            10000),
+        "Started preview did not persist its process session");
     require(video->winId() == target, "Starting a preview must preserve its native target");
     require(!remove->isEnabled(), "Removal must be disabled during playback");
     const auto owner_before_tabs = hm::game_operation::Inspect(store->game_directory);
@@ -3859,8 +3869,13 @@ void exercise_preview_and_promotion_failure(const QString& game, const QString& 
     require(video->winId() == target, "Finishing a preview must preserve its native target");
   }
 #ifdef Q_OS_LINUX
-  // An unreadable descendant cannot be signalled by token. Its eventual exit
-  // must release preview ownership without invalidating the completed solve.
+  // A descendant that outlives the preview's runner keeps the preview's
+  // ownership, and its exit must release that ownership without invalidating
+  // the completed solve. Stop asks a running preview to finish on its standard
+  // input, which this runner does not read: the release file written after
+  // Stop is what ends the runner here. The process guard then retires what the
+  // runner left with SIGTERM, which the descendant ignores, so the guard has
+  // nothing to report until the descendant is released.
   struct ReleaseChild {
     QString path;
     ~ReleaseChild() {
@@ -3875,9 +3890,14 @@ void exercise_preview_and_promotion_failure(const QString& game, const QString& 
       wait_until([&] { return QFile::exists(child_started) && stop->isEnabled(); }, 10000),
       "Delayed preview child did not start");
   stop->click();
+  // The runner ends here. The descendant it left stays until it is released.
+  write(preview_release, "0");
   QElapsedTimer cleanup_wait;
   cleanup_wait.start();
-  require(wait_until([&] { return cleanup_wait.elapsed() >= 4000; }, 6000), "Cleanup wait stalled");
+  // Looked at with the runner gone and the descendant alive, well before the
+  // dialog's forced stop: a timer asks the guard for it about three seconds
+  // after Stop, 2.85 s at the earliest, and it would end the descendant.
+  require(wait_until([&] { return cleanup_wait.elapsed() >= 1000; }, 2500), "Cleanup wait stalled");
   auto* apply = widget<QPushButton>(dialog, "applyStitchExperimentButton");
   require(
       !play->isEnabled() && !apply->isEnabled() && preview_owned(),
@@ -4900,6 +4920,9 @@ int main(int argc, char** argv) {
     // finishes. A separate process keeps this permission change out of Qt.
     if (::prctl(PR_SET_DUMPABLE, 0) != 0)
       return 2;
+    // The process guard retires what a finished runner leaves with SIGTERM.
+    // Outlive that, so that only the release below ends this process.
+    std::signal(SIGTERM, SIG_IGN);
     write(QString::fromLocal8Bit(argv[2]), "ready");
     for (int attempt = 0; attempt < 3000 && ::access(argv[3], F_OK) != 0; ++attempt)
       ::usleep(10000);

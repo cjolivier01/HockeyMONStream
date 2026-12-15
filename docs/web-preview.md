@@ -151,9 +151,19 @@ camera samples and encoded-payload checksum. `rink.mask_frame.input_id` is
 adopted with the mask/provenance transaction; the large TIFF stays outside its
 rollback snapshot. Private copies preserve manifest bytes and historical source
 paths. Failed or cancelled publication preserves the previous reference.
+Adopting a reference prunes the bundles it replaces, except any that another
+producer or reader still leases. The lease probe takes an exclusive lock, for
+which NFS wants a descriptor open for writing, and it is released before the
+bundle is removed because NFS keeps an unlinked file in its directory while it
+is open; with a read-only probe nothing was ever pruned on NFS, so a game
+there holds its earlier inputs until its next mask is published.
 
-The selected-time preparation pass captures one panorama through bounded row
-buffers: RGBA8, or exact half4 encodings before rotation and tone conversion.
+The selected-time preparation pass captures one panorama, a band of rows of at
+most 64 MiB per GPU copy: RGBA8, or exact half4 encodings before rotation and
+tone conversion. The TIFF keeps one Adobe Deflate strip per row, which is what
+every build with the store checks and reads; the rows of a band are compressed
+at the fastest level on up to eight threads, and the bytes do not depend on
+how many.
 Live rotation reloads that original and uses the existing GPU rotation and
 calibration conversion before inference. Repeated angles never resample an
 already rotated mask. This requires one D2H capture per retained input generation
@@ -162,7 +172,8 @@ the GPU. The half4 path reuses the completed live frame's blend workspace after
 its output conversion; RGBA8 uses a separate calibration canvas. Required
 `stitching.rink_mask_input` limits come from the shared baseline. Capture/reload
 logs report raw bytes, TIFF bytes and elapsed milliseconds; inference/publication
-has a separate timing. Legacy timed masks without valid retained input enter
+has a separate timing, and `HSTREAM_TIMING` records split both
+(`docs/calibration-wall-time.md`). Legacy timed masks without valid retained input enter
 the existing selected-time preparation pass before normal playback. Runs that
 do not need a rink mask skip this work. Superseded publication drops output
 batches until a valid mask owns the advertised generation. Property acknowledgments

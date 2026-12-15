@@ -2,15 +2,20 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 
 #include <fcntl.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <cerrno>
 #include <chrono>
+#include <cstddef>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -152,9 +157,59 @@ void resumed_fixture(int) {
   if (::write(resume_output, &state, 1) != 1)
     ::_exit(126);
 }
+// Makes the kernel refuse sigtimedwait() to this process and to what it
+// launches, as a sandbox's system call filter can. False where this process
+// may not install a filter.
+bool refuse_sigtimedwait() {
+  sock_filter filter[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_rt_sigtimedwait, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  const sock_fprog program{sizeof(filter) / sizeof(filter[0]), filter};
+  return ::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 && ::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0;
+}
+int cadence_output = -1;
+volatile sig_atomic_t cadence_signals = 0;
+// Reports when each SIGTERM arrives, and leaves at the second.
+void cadence_fixture(int) {
+  timespec now{};
+  ::clock_gettime(CLOCK_MONOTONIC, &now);
+  const int64_t arrived = static_cast<int64_t>(now.tv_sec) * 1000000000LL + now.tv_nsec;
+  if (::write(cadence_output, &arrived, sizeof(arrived)) != sizeof(arrived))
+    ::_exit(126);
+  if (++cadence_signals == 2)
+    ::_exit(0);
+}
 
 int worker(int argc, char** argv) {
   const int output = std::stoi(argv[2]);
+  if (std::string(argv[1]) == "--worker-cadence") {
+    // Leaves the guard two descendants and exits. The first dies of its first
+    // SIGTERM; the second, forked with the handler in place, reports its two.
+    const pid_t mortal = ::fork();
+    require(mortal >= 0, "cannot fork the mortal cadence descendant");
+    if (!mortal)
+      for (;;)
+        ::pause();
+    cadence_output = output;
+    ::signal(SIGTERM, cadence_fixture);
+    const pid_t reporter = ::fork();
+    require(reporter >= 0, "cannot fork the reporting cadence descendant");
+    if (!reporter)
+      for (;;)
+        ::pause();
+    return 3;
+  }
+  if (std::string(argv[1]) == "--worker-mask") {
+    // Whether the guard handed its own SIGCHLD mask to the command.
+    sigset_t mask;
+    require(::sigprocmask(SIG_BLOCK, nullptr, &mask) == 0, "cannot read the worker signal mask");
+    const char blocked = ::sigismember(&mask, SIGCHLD) ? '1' : '0';
+    require(::write(output, &blocked, 1) == 1, "worker mask report failed");
+    return 0;
+  }
   const pid_t own = ::getpid();
   ::signal(SIGTERM, signal_fixture);
   if (argc > 3 && std::string(argv[1]) == "--worker-wait") {
@@ -483,6 +538,98 @@ int main(int argc, char** argv) {
       require(proof >= 0, "cannot read descriptor retirement proof");
       require(take(hm::process_guard::ReadReceipt(proof, receipt, header)) == 'C', "descriptor task did not retire");
       ::close(proof);
+    }
+    {
+      // The guard sleeps between readings of its control receipt, ten seconds
+      // here. A child's exit must end that sleep: the root's, and an adopted
+      // descendant's during retirement. Completion is still the kernel's
+      // answer that no children remain.
+      const std::string token(32, 'c'), nonce(32, 'd');
+      const auto header = hm::process_guard::ReceiptHeader(token, nonce);
+      int index = 0;
+      int64_t poll_ms = 10000;
+      bool refuse_wait = false;
+      const auto prompt = [&](const std::vector<std::string>& command, int expected, const char* message) {
+        const auto receipt = root / ("prompt-exit-" + std::to_string(index++));
+        std::ofstream(receipt) << header << "0P";
+        require(::chmod(receipt.c_str(), 0600) == 0, "cannot prepare prompt-exit receipt");
+        const auto parent = ::getpid();
+        const auto started = std::chrono::steady_clock::now();
+        Child child;
+        child.pid = ::fork();
+        require(child.pid >= 0, "cannot launch prompt-exit guard");
+        if (!child.pid) {
+          if (refuse_wait && !refuse_sigtimedwait())
+            ::_exit(124);
+          const auto result = hm::process_guard::Run(receipt, token, nonce, parent, 20000, poll_ms, command);
+          ::_exit(result.ok() ? *result : 125);
+        }
+        int status = 0;
+        pid_t reaped = 0;
+        while (reaped == 0 && std::chrono::steady_clock::now() - started < std::chrono::seconds(4)) {
+          reaped = ::waitpid(child.pid, &status, WNOHANG);
+          if (reaped == 0)
+            ::poll(nullptr, 0, 10);
+        }
+        require(reaped == child.pid, message);
+        child.pid = -1;
+        require(
+            WIFEXITED(status) && WEXITSTATUS(status) == expected, "prompt guard must preserve the root exit status");
+        const int proof = ::open(receipt.c_str(), O_RDONLY | O_CLOEXEC);
+        require(proof >= 0, "cannot read prompt-exit proof");
+        require(take(hm::process_guard::ReadReceipt(proof, receipt, header)) == 'C', "prompt exit did not retire");
+        ::close(proof);
+      };
+      prompt({"/bin/sh", "-c", "sleep 0.2; exit 7"}, 7, "guard waited out its poll interval after its root had exited");
+      // The shell exits at once and leaves a descendant, which the guard adopts and retires.
+      prompt(
+          {"/bin/sh", "-c", "sleep 30 & exit 3"},
+          3,
+          "guard waited out its poll interval after an adopted descendant had exited");
+      // The command must not inherit the mask the guard waits with.
+      Pipe mask;
+      prompt({self, "--worker-mask", std::to_string(mask.descriptors[1])}, 0, "guard did not report its mask worker");
+      require(mask.receive<char>() == '0', "guard handed its blocked SIGCHLD to the command");
+      // A child's exit must not bring the next retirement signal forward over
+      // a descendant that already has it. The worker leaves two: one dies of
+      // its first SIGTERM, which wakes the guard, and the other reports when
+      // its first two arrive. They stay a poll interval apart, one second here.
+      Pipe cadence;
+      poll_ms = 1000;
+      prompt(
+          {self, "--worker-cadence", std::to_string(cadence.descriptors[1])},
+          3,
+          "guard did not retire its cadence descendants");
+      const auto first = cadence.receive<int64_t>();
+      const auto second = cadence.receive<int64_t>();
+      require(second - first >= 500000000LL, "guard hurried a retirement signal after a descendant had exited");
+      // Where the kernel refuses sigtimedwait() the guard must still sleep
+      // between its readings and report its command. Its command sleeps a
+      // second here; a guard that spun instead would burn that second.
+      Child probe;
+      probe.pid = ::fork();
+      require(probe.pid >= 0, "cannot probe for system call filters");
+      if (!probe.pid)
+        ::_exit(refuse_sigtimedwait() ? 0 : 1);
+      int filters = 0;
+      require(::waitpid(probe.pid, &filters, 0) == probe.pid, "cannot reap the system call filter probe");
+      probe.pid = -1;
+      if (WIFEXITED(filters) && WEXITSTATUS(filters) == 0) {
+        const auto used = [] {
+          rusage usage{};
+          require(::getrusage(RUSAGE_CHILDREN, &usage) == 0, "cannot read the guard's processor time");
+          return std::chrono::seconds(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) +
+              std::chrono::microseconds(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec);
+        };
+        poll_ms = 200;
+        refuse_wait = true;
+        const auto before = used();
+        prompt({"/bin/sh", "-c", "sleep 1; exit 5"}, 5, "guard did not report its command without sigtimedwait");
+        refuse_wait = false;
+        require(used() - before < std::chrono::milliseconds(300), "guard spun while sigtimedwait was refused");
+      } else {
+        std::cout << "No system call filter may be installed here: the refused sigtimedwait case did not run\n";
+      }
     }
     std::cout << "Process guard kernel shutdown and receipt checks passed\n";
     return 0;
