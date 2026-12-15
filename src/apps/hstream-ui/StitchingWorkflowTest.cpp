@@ -1197,6 +1197,154 @@ void ui(const QString& root, const StitchingExperimentStore& store, YAML::Node b
         }),
         "Terminal workflow icon observation stalled");
   }
+  // A finished stage prints how long its worker ran, taken from the attempt
+  // that ended it. Each case differs from the one before it, so every card
+  // text below belongs to the snapshot just written.
+  struct WorkTime {
+    QString state, attempt_state;
+    QJsonValue elapsed;
+    QString status;
+  };
+  const auto show_work_time = [&](const WorkTime& value) {
+    auto snapshot = original_state;
+    auto entries = snapshot.value("nodes").toArray();
+    auto entry = entries[0].toObject();
+    entry.insert("state", value.state);
+    QJsonObject details{{"host", "compute-a"}};
+    if (!value.elapsed.isUndefined())
+      details.insert("elapsed_ms", value.elapsed);
+    // An older attempt never speaks for the stage. An empty attempt state
+    // stands for a stage with no attempt at all.
+    entry.insert(
+        "attempts",
+        value.attempt_state.isEmpty()
+            ? QJsonArray{}
+            : QJsonArray{
+                  QJsonObject{
+                      {"id", "attempt-older"},
+                      {"epoch", 0},
+                      {"state", "failed"},
+                      {"details", QJsonObject{{"elapsed_ms", 1000}}}},
+                  QJsonObject{
+                      {"id", "attempt-current"}, {"epoch", 0}, {"state", value.attempt_state}, {"details", details}}});
+    entries[0] = entry;
+    snapshot.insert("nodes", entries);
+    write(root + "/state.json", QJsonDocument(snapshot).toJson());
+    // Wait first: the message names what the card says once the wait is over.
+    const bool announced = wait([&] { return first_button()->accessibleName().endsWith(" · " + value.status); });
+    require(
+        announced, qPrintable("Stage did not announce \"" + value.status + "\": " + first_button()->accessibleName()));
+    return first_button();
+  };
+  for (const auto& value : std::vector<WorkTime>{
+           {"succeeded", "succeeded", 188620, "succeeded · 3m 09s"},
+           {"running", "running", 188620, "running"},
+           {"failed", "failed", 7249, "failed · 7.2 s"},
+           {"succeeded", "failed", 188620, "succeeded"},
+           {"unavailable", "unavailable", 0, "unavailable · 0.0 s"},
+           {"succeeded", "succeeded", -1, "succeeded"},
+           {"unavailable", "unavailable", 3750000, "unavailable · 1h 03m"},
+           {"succeeded", "succeeded", 1.5, "succeeded"},
+           {"succeeded", "succeeded", 59950, "succeeded · 1m 00s"},
+           {"succeeded", "succeeded", "188620", "succeeded"},
+           {"failed", "failed", 59949, "failed · 59.9 s"},
+           {"succeeded", "succeeded", QJsonValue(QJsonValue::Undefined), "succeeded"},
+           {"succeeded", "succeeded", 188620, "succeeded · 3m 09s"},
+           {"waiting", "succeeded", 188620, "waiting"},
+           {"succeeded", "succeeded", 188620, "succeeded · 3m 09s"},
+           {"reused", "reused", 188620, "reused"},
+           {"succeeded", "succeeded", 188620, "succeeded · 3m 09s"},
+           {"cancelled", "cancelled", 188620, "cancelled"},
+           {"succeeded", "succeeded", 188620, "succeeded · 3m 09s"},
+           {"blocked", "failed", 188620, "blocked"},
+           {"succeeded", "succeeded", 188620, "succeeded · 3m 09s"},
+           // 2^53: past the whole numbers a JSON reader is sure to keep exact.
+           {"succeeded", "succeeded", 9007199254740992.0, "succeeded"},
+           {"succeeded", "succeeded", 188620, "succeeded · 3m 09s"},
+           {"succeeded", "", QJsonValue(QJsonValue::Undefined), "succeeded"}}) {
+    auto* button = show_work_time(value);
+    const bool timed = value.status != value.state;
+    const auto duration = value.status.mid(value.state.size() + 3);
+    require(
+        button->text().endsWith("\n" + value.status) || button->text().endsWith("\n" + value.state + "\n" + duration),
+        qPrintable("Stage card does not end with its state and run time: " + button->text()));
+    require(
+        button->toolTip().contains("Ran for " + duration + "; time waiting in the queue is not counted.") == timed &&
+            button->toolTip().contains("Ran for") == timed,
+        qPrintable("Stage tooltip misreports its run time: " + button->toolTip()));
+  }
+  if (const auto screenshots = qEnvironmentVariable("HSTREAM_WORKFLOW_STATUS_SCREENSHOT_DIR"); !screenshots.isEmpty()) {
+    // A batch part-way through, for the picture in a change description: every
+    // stage before the calibrations has ended, one calibration has failed and
+    // the rest are running.
+    auto snapshot = original_state;
+    auto entries = snapshot.value("nodes").toArray();
+    int calibrations = 0;
+    QString failed;
+    for (int index = 0; index < entries.size(); ++index) {
+      auto entry = entries[index].toObject();
+      const auto kind = entry.value("kind").toString();
+      QString state = "succeeded";
+      int elapsed = kind == "experiment-create"  ? 2140 + 890 * index
+          : kind == "experiment-baseline"        ? 254280
+          : kind == "experiment-scan"            ? 133160
+          : kind == "experiment-materialize"     ? 103120
+          : kind == "experiment-reuse-selection" ? 18300
+                                                 : 188230;
+      if (kind == "experiment-run" && ++calibrations == 2) {
+        state = "failed";
+        elapsed = 41210;
+        failed = entry.value("id").toString();
+      } else if (kind == "experiment-run" && calibrations > 2) {
+        state = "running";
+        elapsed = -1;
+      }
+      QJsonObject details{{"host", "compute-a"}};
+      if (elapsed >= 0)
+        details.insert("elapsed_ms", elapsed);
+      entry.insert("state", state);
+      entry.insert(
+          "attempts",
+          QJsonArray{QJsonObject{{"id", "attempt-current"}, {"epoch", 0}, {"state", state}, {"details", details}}});
+      entries[index] = entry;
+    }
+    snapshot.insert("nodes", entries);
+    write(root + "/state.json", QJsonDocument(snapshot).toJson());
+    require(
+        wait([&] {
+          auto* button = graph->findChild<QPushButton*>("stitchWorkflowNode_" + failed);
+          return button && button->accessibleName().contains(" · failed");
+        }),
+        "The pictured batch did not arrive");
+    require(graph->grab().save(screenshots + "/work-time.png"), "Could not capture finished stages' run times");
+  }
+  // The time stays beside the state where the card has room for both, so a
+  // stage that finishes does not move the graph, and takes its own line where
+  // it does not. Two font sizes make each case certain at any card width.
+  const auto original_font = QApplication::font();
+  for (const bool roomy : {true, false}) {
+    auto font = original_font;
+    font.setPixelSize(roomy ? 7 : 22);
+    QApplication::setFont(font);
+    auto* running = show_work_time({"running", "running", QJsonValue(QJsonValue::Undefined), "running"});
+    require(running->font().pixelSize() == font.pixelSize(), "Workflow stage cards ignored the application font");
+    const int running_lines = running->text().count('\n');
+    auto* button = show_work_time({"unavailable", "unavailable", 3599499, "unavailable · 59m 59s"});
+    const int area = button->width() - 70;
+    require(
+        (button->fontMetrics().horizontalAdvance("unavailable · 59m 59s") <= area) == roomy,
+        "The font sizes chosen for this check no longer decide whether a run time fits its card");
+    require(
+        button->text().endsWith(roomy ? "\nunavailable · 59m 59s" : "\nunavailable\n59m 59s"),
+        qPrintable("Run time is on the wrong line for its card: " + button->text()));
+    require(
+        button->text().count('\n') == running_lines + (roomy ? 0 : 1),
+        "A run time that fits beside the state must not add a line to the card");
+    if (!roomy)
+      for (const auto* line : {"unavailable", "59m 59s"})
+        require(button->fontMetrics().horizontalAdvance(line) <= area, "A wrapped run time still overflows its card");
+  }
+  QApplication::setFont(original_font);
   write(root + "/state.json", QJsonDocument(original_state).toJson());
   require(
       wait([&] { return first_button()->accessibleName().endsWith(" · running"); }), "Running state was not restored");
