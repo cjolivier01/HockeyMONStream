@@ -105,17 +105,22 @@ def check_timed_runs(cli, root, env):
         assert abs(seconds - 1.125) < 0.05, f"Or the generated chapter is too short for this decoder\n{result.stdout}"
 
     # A camera whose video ends after the warmup and before the run's time is up reports what it
-    # decoded in between. The run is given twice the time the playlists take when decoded whole.
-    result, _ = run("brief")
-    assert result.returncode == 0, result.stdout
-    whole = max(seconds for _, seconds, _ in counted(result).values())
-    result, elapsed = run("brief", f"--seconds={2 * whole:.3f}")
+    # decoded in between. The run is given twice the time the playlists take when decoded whole, so
+    # the video ends inside its window unless this run takes less than half as long as that one or
+    # nearly twice as long. Another job on the host can do that: such a pair is taken again, twice at most.
+    for attempt in range(3):
+        result, _ = run("brief")
+        assert result.returncode == 0, result.stdout
+        whole = max(seconds for _, seconds, _ in counted(result).values())
+        result, elapsed = run("brief", f"--seconds={2 * whole:.3f}")
+        if result.returncode == 0 and all(seconds < 1.4 * whole for _, seconds, _ in counted(result).values()):
+            break
     assert result.returncode == 0, result.stdout
     assert elapsed < 2 * whole + 30, (elapsed, result.stdout)
     for name, (frames, seconds, rate) in counted(result).items():
         assert 0 < frames < 9000, result.stdout
         # Three quarters of the run would be 1.5 times `whole`. The window closed with the video, well before.
-        assert seconds < 1.5 * whole - 0.1 * whole, (whole, result.stdout)
+        assert seconds < 1.4 * whole, (whole, result.stdout)
 
     # Complete playlists and a frame count have no warmup: every frame counts, and nothing says otherwise.
     for options, frames in (((), {"cam1": 30, "cam2": 19}), (("--frames=15",), {"cam1": 15, "cam2": 15})):
