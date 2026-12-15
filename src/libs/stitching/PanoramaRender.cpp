@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <fstream>
@@ -26,9 +27,11 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <tiffio.h>
 #include <unistd.h>
+#include <zlib.h>
 
 #include "absl/strings/numbers.h"
 #include "hstream/src/libs/common/StepTiming.h"
@@ -72,7 +75,18 @@ constexpr int kBlendReductions = 5;
 // Detail finer than the lattice cross-fades over this many pixels on each side of the seam.
 constexpr int kSeamRamp = 4;
 constexpr size_t kStripBytes = 4ULL * 1024 * 1024;
-constexpr char kSoftware[] = "hstream panorama render 1";
+// The classic form's files are the ones release 1 of the renderer wrote, byte for byte.
+constexpr char kClassicSoftware[] = "hstream panorama render 1";
+constexpr char kCompactSoftware[] = "hstream panorama render 2";
+// zlib's level for the coordinate maps and the coverage samples of the compact form.
+constexpr int kMapDeflateLevel = 6;
+// Threads that fill and compress the strips of one coordinate map. Four maps are written at once.
+constexpr int kMapWorkers = 2;
+// Threads that compose the strips of the panorama. The classic form writes two RGBA remaps on
+// four threads each beside it; the compact form has none, and the panorama, which the render
+// ends with, takes those threads.
+constexpr int kClassicPanoramaWorkers = 4;
+constexpr int kCompactPanoramaWorkers = 8;
 constexpr const char* kOutputs[] = {
     "mapping_0000.tif",
     "mapping_0000_x.tif",
@@ -1654,13 +1668,16 @@ struct TiffImage {
   fs::path path;
   int width{0};
   int height{0};
-  // 1: a coordinate map. 4: RGB with unassociated alpha.
+  // 1: a coordinate map, or a camera's coverage. 4: RGB with unassociated alpha.
   int samples{1};
   int bits{16};
   // The panorama pixel of the image's corner.
   cv::Point position;
   // Strips filled at once.
   int workers{1};
+  // zlib's level for the strips, or 0 for uncompressed strips.
+  int deflate_level{0};
+  const char* software{kClassicSoftware};
   // Fills `rows` rows from `first` into a contiguous buffer.
   std::function<void(int first, int rows, uint8_t* out)> fill;
 
@@ -1669,8 +1686,10 @@ struct TiffImage {
   }
 };
 
-// Uncompressed strips, written in order by one thread while `workers` threads fill them, and
-// synced: the validators that follow compare timestamps, which NFS only settles on commit.
+// Strips written in order by one thread while `workers` threads fill them, and synced: the
+// validators that follow compare timestamps, which NFS only settles on commit. With a deflate
+// level each worker also compresses its strip, as the one zlib stream libtiff's Adobe Deflate
+// codec stores for it, so the file's bytes do not depend on the number of workers.
 absl::Status write_tiff(const TiffImage& image, const std::function<bool()>& stopped) {
   hm::ScopedStepTimer timer("calibration", "render-write", image.path.filename().string());
   TIFF* const tiff = TIFFOpen(image.path.c_str(), "w");
@@ -1690,7 +1709,8 @@ absl::Status write_tiff(const TiffImage& image, const std::function<bool()>& sto
   TIFFSetField(tiff, TIFFTAG_BITSPERSAMPLE, image.bits);
   TIFFSetField(tiff, TIFFTAG_SAMPLESPERPIXEL, image.samples);
   TIFFSetField(tiff, TIFFTAG_SAMPLEFORMAT, SAMPLEFORMAT_UINT);
-  TIFFSetField(tiff, TIFFTAG_COMPRESSION, COMPRESSION_NONE);
+  const bool deflate = image.deflate_level > 0;
+  TIFFSetField(tiff, TIFFTAG_COMPRESSION, deflate ? COMPRESSION_ADOBE_DEFLATE : COMPRESSION_NONE);
   TIFFSetField(tiff, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT);
   TIFFSetField(tiff, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
   TIFFSetField(tiff, TIFFTAG_PHOTOMETRIC, image.samples == 1 ? PHOTOMETRIC_MINISBLACK : PHOTOMETRIC_RGB);
@@ -1702,37 +1722,65 @@ absl::Status write_tiff(const TiffImage& image, const std::function<bool()>& sto
   TIFFSetField(tiff, TIFFTAG_YRESOLUTION, 1.0);
   TIFFSetField(tiff, TIFFTAG_XPOSITION, static_cast<double>(image.position.x));
   TIFFSetField(tiff, TIFFTAG_YPOSITION, static_cast<double>(image.position.y));
-  TIFFSetField(tiff, TIFFTAG_SOFTWARE, kSoftware);
+  TIFFSetField(tiff, TIFFTAG_SOFTWARE, image.software);
   if (image.samples == 4) {
     const uint16_t alpha = EXTRASAMPLE_UNASSALPHA;
     TIFFSetField(tiff, TIFFTAG_EXTRASAMPLES, 1, &alpha);
   }
   const int strips = (image.height + rows_per_strip - 1) / rows_per_strip;
   const int workers = std::clamp(image.workers, 1, strips);
-  std::vector<std::vector<uint8_t>> buffers;
+  const size_t strip_bytes = stride * static_cast<size_t>(rows_per_strip);
+  // The strips are written as they will be stored, in the file's byte order, which is the host's:
+  // libtiff neither compresses nor swaps a raw strip.
+  std::vector<std::vector<uint8_t>> buffers, compressed;
+  std::vector<uLongf> compressed_bytes(static_cast<size_t>(workers), 0);
   try {
-    buffers.assign(static_cast<size_t>(workers), std::vector<uint8_t>(stride * static_cast<size_t>(rows_per_strip)));
+    buffers.assign(static_cast<size_t>(workers), std::vector<uint8_t>(strip_bytes));
+    if (deflate)
+      compressed.assign(static_cast<size_t>(workers), std::vector<uint8_t>(::compressBound(strip_bytes)));
   } catch (const std::bad_alloc&) {
     return absl::ResourceExhaustedError("Unable to allocate panorama strips");
   }
+  std::atomic<bool> failed{false};
   for (int strip = 0; strip < strips; strip += workers) {
     if (stopped && stopped())
       return Cancelled();
     const int group = std::min(workers, strips - strip);
     parallel_for(group, group, [&](int index) {
+      const size_t worker = static_cast<size_t>(index);
       const int first = (strip + index) * rows_per_strip;
-      image.fill(first, std::min(rows_per_strip, image.height - first), buffers[static_cast<size_t>(index)].data());
+      const int rows = std::min(rows_per_strip, image.height - first);
+      image.fill(first, rows, buffers[worker].data());
+      if (!deflate)
+        return;
+      compressed_bytes[worker] = compressed[worker].size();
+      if (::compress2(
+              compressed[worker].data(),
+              &compressed_bytes[worker],
+              buffers[worker].data(),
+              stride * static_cast<size_t>(rows),
+              image.deflate_level) != Z_OK)
+        failed = true;
     });
+    if (failed.load())
+      return absl::InternalError("Unable to compress " + image.path.string());
     for (int index = 0; index < group; ++index) {
+      const size_t worker = static_cast<size_t>(index);
       const int first = (strip + index) * rows_per_strip;
-      const tmsize_t bytes = static_cast<tmsize_t>(stride) * std::min(rows_per_strip, image.height - first);
+      const tmsize_t bytes = deflate ? static_cast<tmsize_t>(compressed_bytes[worker])
+                                     : static_cast<tmsize_t>(stride) * std::min(rows_per_strip, image.height - first);
       if (TIFFWriteRawStrip(
-              tiff, static_cast<uint32_t>(strip + index), buffers[static_cast<size_t>(index)].data(), bytes) != bytes)
+              tiff,
+              static_cast<uint32_t>(strip + index),
+              deflate ? compressed[worker].data() : buffers[worker].data(),
+              bytes) != bytes)
         return absl::InternalError("Unable to write " + image.path.string());
     }
   }
-  if (TIFFFlush(tiff) != 1 || ::fsync(TIFFFileno(tiff)) != 0)
+  struct stat written{};
+  if (TIFFFlush(tiff) != 1 || ::fsync(TIFFFileno(tiff)) != 0 || ::fstat(TIFFFileno(tiff), &written) != 0)
     return absl::InternalError("Unable to finish " + image.path.string() + ": " + std::strerror(errno));
+  timer.set_detail(image.path.filename().string() + " " + std::to_string(written.st_size) + " bytes");
   close.tiff = nullptr;
   TIFFClose(tiff);
   return absl::OkStatus();
@@ -1758,10 +1806,13 @@ absl::Status write_file(const fs::path& path, const std::vector<unsigned char>& 
   return ok ? absl::OkStatus() : absl::InternalError("Unable to write " + path.string() + ": " + message);
 }
 
-absl::Status encode_seam(const cv::Mat& labels, std::vector<unsigned char>* encoded) {
+// 8-bit grey, or one bit a pixel for labels that are 0 and 255: every reader expands those to
+// the same two values.
+absl::Status encode_seam(const cv::Mat& labels, bool bilevel, std::vector<unsigned char>* encoded) {
   hm::ScopedStepTimer timer("calibration", "render-encode", "seam_file.png");
   try {
-    if (!cv::imencode(".png", labels, *encoded) || encoded->empty())
+    const std::vector<int> parameters = bilevel ? std::vector<int>{cv::IMWRITE_PNG_BILEVEL, 1} : std::vector<int>{};
+    if (!cv::imencode(".png", labels, *encoded, parameters) || encoded->empty())
       return absl::InternalError("Unable to encode seam_file.png");
   } catch (const cv::Exception& error) {
     return absl::InternalError(std::string("Unable to encode seam_file.png: ") + error.what());
@@ -1770,7 +1821,8 @@ absl::Status encode_seam(const cv::Mat& labels, std::vector<unsigned char>* enco
 }
 
 absl::Status write_seam(const fs::path& path, const std::vector<unsigned char>& encoded) {
-  hm::ScopedStepTimer timer("calibration", "render-write", path.filename().string());
+  hm::ScopedStepTimer timer(
+      "calibration", "render-write", path.filename().string() + " " + std::to_string(encoded.size()) + " bytes");
   return write_file(path, encoded);
 }
 
@@ -1822,6 +1874,7 @@ void remove_outputs(const fs::path& directory) {
 absl::Status render_artifacts(
     const fs::path& directory,
     const PanoramaArtifactOptions& options,
+    bool compact,
     hm::ScopedStepTimer* total) {
   std::string project;
   {
@@ -1916,13 +1969,14 @@ absl::Status render_artifacts(
   }
   total->set_detail(
       "canvas " + size_text(maps.canvas.width, maps.canvas.height) + "+" + std::to_string(maps.canvas.x) + "+" +
-      std::to_string(maps.canvas.y) + " grid " + std::to_string(maps.grid_step));
+      std::to_string(maps.canvas.y) + " grid " + std::to_string(maps.grid_step) + (compact ? " compact" : " classic"));
 
   // Declared before the writers: their threads read both until they are joined.
   PanoramaSeam seam;
   std::optional<Composer> composer;
   Tasks writers(options.is_cancelled);
   const auto stopped = [&writers] { return writers.stopped(); };
+  const char* const software = compact ? kCompactSoftware : kClassicSoftware;
   for (size_t camera = 0; camera < 2; ++camera) {
     const std::string prefix = "mapping_000" + std::to_string(camera);
     for (const bool vertical : {false, true}) {
@@ -1931,6 +1985,11 @@ absl::Status render_artifacts(
       image.width = maps.cameras[camera].rectangle.width;
       image.height = maps.cameras[camera].rectangle.height;
       image.position = maps.cameras[camera].rectangle.tl();
+      image.software = software;
+      if (compact) {
+        image.deflate_level = kMapDeflateLevel;
+        image.workers = kMapWorkers;
+      }
       const cv::Mat values = vertical ? maps.cameras[camera].y : maps.cameras[camera].x;
       image.fill = [values, bytes = image.stride()](int first, int rows, uint8_t* out) {
         for (int row = 0; row < rows; ++row)
@@ -1938,6 +1997,28 @@ absl::Status render_artifacts(
       };
       writers.Start([image, stopped] { return write_tiff(image, stopped); });
     }
+    if (!compact)
+      continue;
+    // The compact mapping_000N.tif: the camera's rectangle and placement over one sample a pixel,
+    // which says where the camera has a source pixel. It needs the maps alone, so all six
+    // mapping files are under way before the stills have decoded.
+    TiffImage image;
+    image.path = directory / (prefix + ".tif");
+    image.width = maps.cameras[camera].rectangle.width;
+    image.height = maps.cameras[camera].rectangle.height;
+    image.bits = 8;
+    image.position = maps.cameras[camera].rectangle.tl();
+    image.software = software;
+    image.deflate_level = kMapDeflateLevel;
+    const cv::Mat columns = maps.cameras[camera].x;
+    image.fill = [columns](int first, int rows, uint8_t* out) {
+      for (int row = first; row < first + rows; ++row) {
+        const uint16_t* const x = columns.ptr<uint16_t>(row);
+        for (int column = 0; column < columns.cols; ++column)
+          *out++ = x[column] == kUnmapped ? 0 : 255;
+      }
+    };
+    writers.Start([image, stopped] { return write_tiff(image, stopped); });
   }
 
   for (size_t camera = 0; camera < 2; ++camera) {
@@ -1950,7 +2031,8 @@ absl::Status render_artifacts(
   }
   if (writers.stopped())
     return writers.Wait().ok() ? Cancelled() : writers.Wait();
-  for (size_t camera = 0; camera < 2; ++camera) {
+  // The classic mapping_000N.tif: the camera's still through its maps.
+  for (size_t camera = 0; camera < 2 && !compact; ++camera) {
     TiffImage image;
     image.path = directory / ("mapping_000" + std::to_string(camera) + ".tif");
     image.width = maps.cameras[camera].rectangle.width;
@@ -1996,7 +2078,8 @@ absl::Status render_artifacts(
     image.samples = 4;
     image.bits = bits;
     image.position = maps.canvas.tl();
-    image.workers = 4;
+    image.workers = compact ? std::min(kCompactPanoramaWorkers, machine_threads()) : kClassicPanoramaWorkers;
+    image.software = software;
     const Composer* const rows_of = &*composer;
     image.fill = [rows_of, bits](int first, int rows, uint8_t* out) {
       if (bits == 8)
@@ -2006,11 +2089,15 @@ absl::Status render_artifacts(
     };
     writers.Start([image, stopped] { return write_tiff(image, stopped); });
   }
+  // One bit a pixel in the compact form, when the labels hold both cameras: a uniform seam
+  // keeps the 8-bit form its readers require of one.
+  const int right_pixels = compact ? cv::countNonZero(seam.labels) : 0;
+  const bool bilevel = right_pixels > 0 && static_cast<size_t>(right_pixels) < seam.labels.total();
   // HockeyMON's blender takes a mapping file newer than the seam for a stale seam and builds its
   // own. The seam is therefore written once all six mapping files are complete and synced. It is
   // encoded meanwhile, and the panorama is still being written when it lands.
   std::vector<unsigned char> encoded_seam;
-  absl::Status status = encode_seam(seam.labels, &encoded_seam);
+  absl::Status status = encode_seam(seam.labels, bilevel, &encoded_seam);
   const absl::Status mapped = writers.WaitFor(mapping_writers);
   if (status.ok())
     status = mapped;
@@ -2021,6 +2108,11 @@ absl::Status render_artifacts(
     status = finished;
   if (status.ok() && options.is_cancelled && options.is_cancelled())
     status = Cancelled();
+  // Every writer has ended: nothing reads the maps or the labels any more.
+  if (status.ok() && options.rendered != nullptr) {
+    options.rendered->maps = std::move(maps);
+    options.rendered->labels = std::move(seam.labels);
+  }
   return status;
 }
 
@@ -2367,13 +2459,33 @@ absl::StatusOr<cv::Mat> ComposePanorama(
   return panorama;
 }
 
+absl::StatusOr<PanoramaArtifactFormat> PanoramaArtifactFormatFromEnvironment() {
+  const char* const value = std::getenv("HM_STITCH_ARTIFACT_FORMAT");
+  if (value == nullptr || *value == '\0' || std::strcmp(value, "compact") == 0)
+    return PanoramaArtifactFormat::kCompact;
+  if (std::strcmp(value, "classic") == 0)
+    return PanoramaArtifactFormat::kClassic;
+  return absl::InvalidArgumentError("HM_STITCH_ARTIFACT_FORMAT must be \"compact\" or \"classic\"");
+}
+
 absl::Status RenderPanoramaArtifacts(const std::filesystem::path& directory, const PanoramaArtifactOptions& options) {
   if (!options.transform)
     return absl::InvalidArgumentError("Rendering panorama artifacts needs a transform");
+  PanoramaArtifactFormat format = PanoramaArtifactFormat::kCompact;
+  if (options.format.has_value()) {
+    format = *options.format;
+  } else {
+    auto chosen = PanoramaArtifactFormatFromEnvironment();
+    if (!chosen.ok())
+      return chosen.status();
+    format = *chosen;
+  }
+  // A libtiff built without the Deflate codec could not read the compact maps back.
+  const bool compact = format == PanoramaArtifactFormat::kCompact && TIFFIsCODECConfigured(COMPRESSION_ADOBE_DEFLATE);
   hm::ScopedStepTimer total("calibration", "render-native");
   absl::Status status;
   try {
-    status = render_artifacts(directory, options, &total);
+    status = render_artifacts(directory, options, compact, &total);
   } catch (const std::bad_alloc&) {
     status = absl::ResourceExhaustedError("Unable to allocate the panorama render");
   } catch (const std::exception& error) {

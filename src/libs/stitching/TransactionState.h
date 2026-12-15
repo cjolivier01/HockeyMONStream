@@ -123,13 +123,19 @@ absl::Status remove_owned_directory(
 // 1.4 s, and of a 440 MB one 6.5 s at 0.5 s old and 3.2 s at 5 s old. Copying
 // the 116 KB file took 0.1 ms and 3 ms to flush; copying 16.7 MB took 2 ms and
 // 16 ms to flush. The files that are written moments before they are
-// snapshotted are all far below this size: the Hugin projects, the seam, the
-// provenance and generation files, the crop mask, config.yaml and the rink
-// masks. A larger rollback copy keeps its reflink, which takes 29 ms for
-// 440 MB once the server has committed it, 20 s after the write in the same
-// measurement. A load snapshot asks for none at any size: its large files are
-// read once into local scratch, or copied by the server when kept in the game.
-inline constexpr uint64_t kMaximumCopiedSnapshotBytes = 16ULL * 1024ULL * 1024ULL;
+// snapshotted are all below this size: the Hugin projects, the seam, the
+// provenance and generation files, the crop mask, config.yaml, the rink
+// masks, and the coordinate maps and placement files of an in-process render,
+// which are compressed (docs/game-storage.md). Such a map is 8.8 MB for a
+// camera rectangle of 54 megapixels and 39.6 MB for one of 153, the largest
+// measured, in a leveled view without a crop; a rectangle near the 268
+// megapixels an image may have could still pass the limit, and is then
+// reflinked as every map was. A larger rollback copy keeps its reflink, which
+// takes 29 ms for 440 MB once the server has committed it, 20 s after the
+// write in the same measurement. A load snapshot asks for none at any size:
+// its large files are read once into local scratch, or copied by the server
+// when kept in the game.
+inline constexpr uint64_t kMaximumCopiedSnapshotBytes = 64ULL * 1024ULL * 1024ULL;
 
 // Asks the filesystem to reflink the whole of `source` into the empty
 // `destination`. False, with errno set, when it did not. Every reflink that

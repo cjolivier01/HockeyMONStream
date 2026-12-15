@@ -50,8 +50,8 @@ A NONA-backend generation publishes, for camera `N` of 0 and 1:
 | File | Content |
 | --- | --- |
 | `mapping_000N_x.tif`, `mapping_000N_y.tif` | One 16-bit sample a pixel: the source column and row that pixel copies, 65535 where the camera does not cover it. |
-| `mapping_000N.tif` | The camera's still through those maps, RGBA in the still's depth. Its TIFF position and resolution tags place the camera in the panorama, and they are what calibration and the stitcher read; only `enblend` reads its pixels. |
-| `seam_file.png` | 8-bit, the size of the canvas, the union of the two placements: 0 where camera 0 is used and 255 where camera 1 is. |
+| `mapping_000N.tif` | Its TIFF size, position and resolution tags place the camera in the panorama, and they are what calibration and the stitcher read. From `nona` its pixels are the camera's still through those maps, RGBA in the still's depth, which only `enblend` reads. From `PanoramaRender` they are one 8-bit sample a pixel, 255 where the camera has a source pixel and 0 elsewhere. |
+| `seam_file.png` | Grey, the size of the canvas, the union of the two placements: 0 where camera 0 is used and 255 where camera 1 is. 8 bits a pixel from `enblend`, 1 bit from `PanoramaRender`; both decode to the same two values. |
 | `panorama.tif` | The blended still on that canvas, RGBA. Nothing at run time reads it; it is the picture a person checks a calibration with. |
 
 `stitching/PanoramaRender` renders all of them in one pass, and it is the renderer a calibration uses unless told
@@ -60,9 +60,23 @@ evaluates the project's panorama-to-image transform at a grid of panorama pixels
 on a small one, a cubic interpolates between the nodes in double precision, and the coordinate is rounded half up and
 kept when it is a source pixel, which is nona's rule. Against `nona` on the two 8K projects in
 `docs/calibration-wall-time.md`, 10 to 24 coordinates in 22 to 48 million differ in each map, all by one pixel, and the
-covered pixels are the same set. Its files are uncompressed classic TIFFs with a resolution of one pixel a unit, so a
-placement reads back as the exact integer; `nona` writes the remap as BigTIFF with its position in inches at 150 pixels
-an inch, 38.9067 for pixel 5836.
+covered pixels are the same set. Its files are classic TIFFs with a resolution of one pixel a unit, so a placement
+reads back as the exact integer; `nona` writes the remap as BigTIFF with its position in inches at 150 pixels an inch,
+38.9067 for pixel 5836.
+
+The renderer writes its files in a compact form. The four coordinate maps and the two placement files are
+Deflate-compressed strips (zlib level 6, no predictor: the stitcher's loader decodes those within 0.05 s of uncompressed
+maps for the reference canvas, and takes twice as long with a predictor), and the seam is one bit a pixel. Nothing that reads a published set needs more:
+the stitcher, calibration's validators, promotion, reframing, the dialogs and the exports read the maps, the seam labels
+and the placement tags, which are the same values in either form. A camera's remapped pixels are not written at all:
+the renderer makes its seam from the stills and the maps, and no reader here or in hm-cupano decodes them. HockeyMON's
+Python blender is the one reader that would, when it rebuilds a seam with `enblend` from the `mapping_000N.tif` files.
+It does that for a missing seam, a forced rebuild, or a seam older than a mapping file, which the order below rules
+out; on a compact generation it must not be forced. `panorama.tif` keeps its uncompressed 16-bit form.
+`HM_STITCH_ARTIFACT_FORMAT=classic` in the environment makes a process write the files as before, uncompressed, with each
+camera's RGBA remap and an 8-bit seam. It is a diagnostic switch for comparing the two forms; any other value than
+`compact` or `classic` is refused where a solve or a reframe begins, with the three switches described below.
+`nona` and `enblend` output is not rewritten, and a generation already on disk keeps its files.
 
 The eight files are written at once, on threads of their own, except the seam: `seam_file.png` is written when the six
 mapping files are complete and synced. HockeyMON's Python blender takes a `mapping_000N.tif` newer than the seam for a
@@ -208,6 +222,94 @@ unless the process was started with a policy of its own, because its OpenMP thre
 reason is one line; what a failing `pano_trafo` printed is cut to its first. Auto Crop always takes that path, with
 `nona` as a single process, because its canvas carries margins no camera covers and can leave one camera out. So does a
 process started with `HM_STITCH_RENDERER=hugin`. Both paths go through the same validation, provenance and publication.
+
+The validation before publication holds every staged generation to the same rules: each coordinate pair is mapped or
+unmapped as a whole, a mapped pair addresses a pixel of its still, each camera maps enough of its rectangle, and the
+seam names both cameras. For `nona` and `enblend` output, and for a generation that is promoted from an experiment, it
+decodes the four coordinate maps and the seam from the staged files. For an in-process render it reads them from the
+images the renderer encoded those files from, which it still holds, on up to sixteen threads. Of the files it reads
+what places them: that the required ones exist, the project's canvas and projection, the stills' sizes, each placement
+file's (`mapping_000N.tif`) size and placement tags with its first row and its last strip, and from the seam's PNG
+chunks that it fills the canvas. Of the four coordinate maps (`mapping_000N_x.tif`, `mapping_000N_y.tif`) it reads the
+header alone, their size and their one 16-bit sample a pixel: no strip of a map is decoded. The files are lossless
+encodings of those images, which `panorama_render_test` holds for both forms. `HM_STITCH_VALIDATE_STAGED_FILES=1` in
+the environment is the diagnostic cross-check: the staged maps and seam are decoded as well, by the same code that
+validates the other path, and each has to equal its image, or publication fails with a data-loss status. Images that
+do not describe the staged placement are dropped before anything is read from them, and such a generation is validated
+from its files. A staged seam that does not fill the canvas is decoded from its file and the images are dropped then,
+so that no load is handed them; the coordinate pairs have been checked on the images by that point, and the map files
+are not decoded for it. A render's own seam always fills its canvas, so a render does not get there.
+
+The stitcher's first load after such a render does not decode the published files either. Once the generation is
+committed, `HuginProject::Configure` and `Reframe` keep the validated images under the logical id and fingerprint
+written to the generation's sidecar: one offer a process, withdrawn by the next render through either. They keep them
+only for a caller that asked. The stitcher holds a `HuginProject::RenderedImagesRequest` around its own configure and
+reframe calls, because its next load takes the images. A publication for any other caller, a web job's saved-view edit
+or `stitching-replay`, keeps nothing: no load in such a process would take the images, and they are as large as the
+control masks.
+
+Both backends' stitcher stages lock the artifacts with `lock_stitching_artifacts_for_stitcher` and fill hm-cupano's
+`ControlMasks` with `stitching/ControlMaskImages`. Under the artifact lock that call runs the checks on the published
+files that do not decode them (the dependency order, the byte bounds, the placement tags and map headers, the
+provenance against the configuration, the seam's layout) and then reads the sidecar: when it names the offered id and
+fingerprint and the bindings it recorded are the files' bindings now, nobody has published, rolled back or replaced a
+file since the render, and the load takes the images. `FillControlMasks` hands them to hm-cupano as its own loader
+would have left them: the four maps, the positions moved so that the smaller of each coordinate is zero, and the seam
+as 1 where camera 0 is used; `control_mask_images_test` holds that equal to `ControlMasks::load` of the same render's
+files in both forms. No snapshot is made, nothing is hashed before the masks exist, and the images are released when
+the masks are filled, so they are held for the time between publication and the load. A stitcher load that does not
+take them, because the sidecar or a binding has changed, releases them when it returns: they are as large as the
+control masks, and the next render may be hours away.
+
+This changes what the first load proves. A load from the files decodes the bytes whose hash is in the sidecar; this
+one uses the images those bytes were encoded from and never decodes them. What still looks at the published files:
+the checks above before the images are taken, and after the masks are filled the same `verify()` every load ends
+with. Where metadata is trusted it compares the sidecar and every artifact's binding with what they were when the load
+began, and reads no contents. Where it is not (NFS, SMB, FUSE) it hashes the published files and compares that hash
+and the sidecar's id with the load's, and reads no binding. A file that was replaced or rewritten is therefore still
+found, on untrusted metadata unless it has the same bytes; a published file that is intact and does not decode to
+what was rendered is not, which is what the encoder tests and the two cross-checks are for.
+
+That hash is the one reading such a load makes of the published bytes, and a load from the files does not believe one
+reading: it makes its copy a second time before it concludes anything from a hash that does not match
+(`docs/game-storage.md`). So both stages verify through `VerifyLoadedControlMasks`. When the hash does not match after
+a hand-over, the masks are dropped, the artifact lock is released and the generation is locked and loaded once more
+through `lock_stitching_artifacts_for_stitcher`. No images are left to hand over, so that load copies and reads the
+files, with the second reading it has. When it finds the generation and the artifact revision the first lock
+described, the first reading was wrong: the stage goes on with that load, and a line on stderr says so, without a
+status code that the failure synthesis would take for a cause. Files that did change have another revision by then,
+and the calibration fails with the status `verify()` gave, as it did before there was a second load. The second load
+is a load from the files in every respect, so it has given such files a new generation identity by then, which the
+next load would have done; the failure used to leave the sidecar as it was. Nothing is loaded a third time, and a
+failure where metadata is trusted, which read no contents, is not loaded again at all. The stitcher's `load-verify`
+record then reads `loaded again from the files` and covers the second load, whose own records are printed before it.
+
+`LoadControlMasks` loads once more in the same way when the images cannot fill the masks: a copy of a map that could
+not be allocated, which `FillControlMasks` reports instead of throwing from one of its threads, or images that are not
+what a render leaves. The masks then come from the files, the stitcher's `load-masks` record reads `files, after the
+rendered images could not fill the masks`, and a line on stderr says so. The stitcher element has no later retry on
+this path: a first load that fails right after its own solve ends the calibration.
+
+The hand-over goes to one load.
+Every later load in the process (the rebuild for playback, a seek's reconstruction), every other process, every other
+reader of the load API (`lock_stitching_artifacts_for_load`: the export, the overlap analysis) and every generation
+`nona` and `enblend` rendered load from the files as before. `HM_STITCH_HANDOFF=0` in the environment keeps no
+images, so that the first load reads the files too, and `HM_STITCH_VERIFY_HANDOFF=1` makes the load that takes the
+images also decode the published files and fail with a data-loss status unless they give the same maps, seam and
+positions. The stitcher's `load-masks` record then reads `rendered images and files`, as `canvas-validate` does under
+`HM_STITCH_VALIDATE_STAGED_FILES=1`, so a log shows whether a run compared.
+
+These three switches are `0` or `1`, and unset or empty is the default: `HM_STITCH_VALIDATE_STAGED_FILES` and
+`HM_STITCH_VERIFY_HANDOFF` off, `HM_STITCH_HANDOFF` on. Any other value of one of them, or of
+`HM_STITCH_ARTIFACT_FORMAT`, is refused with `INVALID_ARGUMENT` naming the variable: read as unset, a mistyped
+comparison run would pass without having compared anything. `HuginProject::Configure` and `Reframe` refuse it where
+they begin, before `pto_gen` or `pano_modify` is asked and before the operator's leveling and crop dialogs. A solve
+whose stills are still being written returns the refusal once their writers are done, as it returns every pass that
+ends early. Every NONA solve and every reframe is refused in a process whose renderer is the in-process
+one, `HM_STITCH_RENDERER` being unset, empty or `native`. An Auto Crop solve is refused too, although `nona` and
+`enblend` render it: what a project renders with is not settled where a solve begins. A process started with
+`HM_STITCH_RENDERER=hugin` and a solve with an OpenCV mapping backend never read the four, and neither does a load
+from the files; a load that is handed the images refuses an unknown `HM_STITCH_VERIFY_HANDOFF` itself.
 
 A render that fails without declining takes the same path, after `Native stitch render failed (code: message); rendering
 with nona and enblend`. The code is the status code's name in lower case, because this render ended nothing and the

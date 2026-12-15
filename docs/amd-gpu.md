@@ -1430,6 +1430,68 @@ HIP capture/reload and actual AMD rotated-mask presentation remain unimplemented
 and unqualified. The caller owns source identity, stereo pairing, timestamps,
 output pools and decoder/sink lifecycles.
 
+`AmdStitcher::Create` locks the saved artifacts with
+`lock_stitching_artifacts_for_stitcher` and fills hm-cupano's control masks
+through `stitching::LoadControlMasks`: the lock and the loader of the shared
+`hmstitcher` element (`docs/dynamic-one-pass-stitching.md`). It loads a
+generation in either form `docs/game-storage.md` lists, the uncompressed files
+with RGBA remaps and the compact files of an in-process render. No AMD process
+renders in process, so this stage always loads from the files; a render's
+images would be handed to it as they are to the NVIDIA element.
+
+Checked on `ripper` (RX 9060 XT, `gfx1200`, ROCm 6.4.1, Ubuntu 24.04) on
+2026-12-13 with the default ROCm CLI and two private copies of
+`caha-golden-bears` on the NFS home, calibrated by the NVIDIA CLI on another
+host from the same solve, one in each form. Each run encoded 120 frames at
+3840x2160 with `apply_camera.crop_output_image=0`, so the Program picture is
+the whole 16526x5418 panorama:
+
+```bash
+HM_GAME_DIR=<copy's root> hstream-cli -g caha-golden-bears \
+  --options=telemetry.enabled=0 --options=pipeline.hmplaycropper.show-scoreboard=0 \
+  --options=apply_camera.crop_output_image=0 \
+  --options=video_out.output_video_path=/var/tmp/<run>/program.mp4 \
+  --enable-sinks=ENCODE_FILE -t 2
+```
+
+| Build | Generation | HEVC stream MD5 | Frames, track observations |
+| --- | --- | --- | --- |
+| before the change (`1e6a5f796`), twice | uncompressed | `2f636f641c06f45d2e434156be90153d` | 120, 2,469 |
+| with it (`0922e80be`) | uncompressed | the same | 120, 2,469 |
+| with it, twice | compact | the same | 120, 2,469 |
+
+The encoder repeats itself bit for bit, so equal streams are equal panoramas:
+the stage stitches an uncompressed generation as it did, and a compact one to
+the same picture. The 120 `HSTREAM_AMD_FRAME` records are identical in all
+five runs. `hip_program_fixture --configured ... --verify-reset`, which also
+creates the stitcher by itself, passed on the compact copy on its fifth run.
+The four before it stitched their 60 pairs, closed the MP4 and then stopped at
+the fixture's seek with `Playlist chapter changed after discovery` for one of
+the copy's chapters: the VA playlist's chapter identity check, in code this
+change does not touch. `one_pass_stitcher_hip_test` passes before and after.
+`saved_stitcher_graph_test` fails there with `border[0] == 255` (120) at
+`SavedStitcherGraphTest.cpp:219`, at master (`e443e2b70`), before the change
+and with it alike.
+
+The lock's records, in seconds, over four loads of each copy at load averages
+of 3.3 to 5.8. Each copy's first load on that host, which read the files from
+the server for the first time and rebound the sidecar, is left out: 15.7 s for
+the uncompressed copy, 14.2 s of it the copy to local scratch, and 3.2 s for
+the compact one.
+
+| Record | Uncompressed, 1.3 GB | Compact, 25 MB |
+| --- | ---: | ---: |
+| `load-source-check` | 0.55 to 1.32 | 0.62 to 1.19 |
+| `load-snapshot` | 1.63 to 2.12 | 0.18 to 0.40 |
+| `load-snapshot-check` | 0.44 to 0.54 | 0.23 to 0.34 |
+| `load-identity` | 0.69 to 0.76 | 0.02 to 0.05 |
+| The four | 3.7 to 4.7 | 1.0 to 1.9 |
+
+Both copies kept their generation token and fingerprint on the second host,
+and their artifacts their bytes. Its first load rewrote the sidecar's
+bindings, in which only the device number differs: the same NFS file is
+device 98 on one host and 87 on the other.
+
 `Reset` clears camera/object histories and the last renderable frame after a
 seek, preserving model compilation and stitch allocations. Object IDs are not
 reused. Processing failures retire the owner; a reset cannot revive failed GPU

@@ -13,6 +13,7 @@
 #include "hstream/src/libs/media/CameraDisplayCaps.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/ControlMaskImages.h"
 
 namespace hm::program {
 namespace {
@@ -160,17 +161,33 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
   if (!maximum_frames)
     return absl::InvalidArgumentError("Stitcher requires an explicit panorama frame bound");
   try {
-    // Validate/pin the complete saved artifact set before creating GPU state.
-    auto artifacts = Take(stitching::lock_stitching_artifacts_for_load(config.game_directory, 0));
+    // Validate/pin the complete saved artifact set before creating GPU state. The lock and the
+    // loader are the ones the shared stitcher element uses, so a generation this process
+    // rendered itself is taken from the renderer's images here too.
+    auto artifacts = Take(stitching::lock_stitching_artifacts_for_stitcher(config.game_directory, 0));
     Require(
         artifacts.artifact_lock && artifacts.load_snapshot,
         absl::FailedPreconditionError("Program requires compatible saved stitching artifacts"));
     Status(ValidateLockedProgramCalibration(config.game_directory, config.calibration, *artifacts.artifact_lock));
     pano::ControlMasks masks;
+    // Either call below can end with the masks of a second load, from the files, under a lock
+    // of its own, when the renderer's images could not be used or did not verify.
+    bool masks_loaded_again = false;
+    const absl::Status loaded =
+        stitching::LoadControlMasks(&artifacts, config.game_directory, 0, &masks, nullptr, &masks_loaded_again);
+    // The hand-over's cross-check reports its own failures: a difference, or a switch value it refuses.
     Require(
-        masks.load(artifacts.load_snapshot->directory().string(), 0),
-        absl::FailedPreconditionError("Cannot load pinned Program control masks"));
-    Status(artifacts.load_snapshot->verify());
+        loaded.ok(),
+        absl::IsDataLoss(loaded) || absl::IsInvalidArgument(loaded)
+            ? loaded
+            : absl::FailedPreconditionError("Cannot load pinned Program control masks"));
+    // As in the shared element: a load that was handed the images and whose published files then
+    // hash wrong is made once more, from the files. A second load holds a lock of its own, so
+    // the calibration is checked under it as it was under the first.
+    bool loaded_again = false;
+    Status(stitching::VerifyLoadedControlMasks(&artifacts, config.game_directory, 0, &masks, &loaded_again));
+    if (masks_loaded_again || loaded_again)
+      Status(ValidateLockedProgramCalibration(config.game_directory, config.calibration, *artifacts.artifact_lock));
     Require(
         masks.canvas_width() == artifacts.canvas_size.width && masks.canvas_height() == artifacts.canvas_size.height,
         absl::FailedPreconditionError("Loaded Program control masks changed validated geometry"));

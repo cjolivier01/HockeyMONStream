@@ -20,6 +20,7 @@
 #include <locale>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -977,22 +978,30 @@ bool is_empty_crop_remap(const fs::path& path) {
 
 std::atomic<uint64_t> seam_decodes{0};
 
-absl::StatusOr<cv::Mat> decode_seam_image(const fs::path& path, const PngLayout& layout, bool allow_uniform = false) {
-  seam_decodes.fetch_add(1, std::memory_order_relaxed);
-  cv::Mat seam;
-  HM_ASSIGN_OR_RETURN(seam, decode_bounded_image(path, cv::IMREAD_GRAYSCALE, kMaximumParserPngBytes));
-  if (seam.empty() || seam.type() != CV_8UC1 || seam.cols != layout.width || seam.rows != layout.height)
-    return absl::FailedPreconditionError("PNG seam is not a decodable 8-bit grayscale image: " + path.string());
+// A seam names both cameras, unless one of them has no pixel in a content crop and the seam
+// names the other. `seam` holds the labels of the seam at `path`, decoded or as rendered.
+absl::Status validate_seam_labels(const cv::Mat& seam, const fs::path& path) {
   double minimum = 0.0;
   double maximum = 0.0;
   cv::minMaxLoc(seam, &minimum, &maximum);
-  if (maximum <= minimum && !allow_uniform) {
+  if (maximum <= minimum) {
     const auto directory = path.parent_path();
     const bool left_empty = is_empty_crop_remap(directory / "mapping_0000.tif");
     const bool right_empty = is_empty_crop_remap(directory / "mapping_0001.tif");
     if ((left_empty == right_empty) || minimum != (left_empty ? 255.0 : 0.0))
       return absl::FailedPreconditionError("PNG seam is uniform: " + path.string());
   }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<cv::Mat> decode_seam_image(const fs::path& path, const PngLayout& layout, bool allow_uniform = false) {
+  seam_decodes.fetch_add(1, std::memory_order_relaxed);
+  cv::Mat seam;
+  HM_ASSIGN_OR_RETURN(seam, decode_bounded_image(path, cv::IMREAD_GRAYSCALE, kMaximumParserPngBytes));
+  if (seam.empty() || seam.type() != CV_8UC1 || seam.cols != layout.width || seam.rows != layout.height)
+    return absl::FailedPreconditionError("PNG seam is not a decodable 8-bit grayscale image: " + path.string());
+  if (!allow_uniform)
+    HM_RETURN_IF_ERROR(validate_seam_labels(seam, path));
   return seam;
 }
 
@@ -1327,13 +1336,127 @@ absl::Status validate_and_normalize_seam(
   }
 }
 
+// What a pass over one camera's coordinate pairs counts.
+struct RemapCoverage {
+  size_t valid_count{0};
+  uint16_t minimum_x{std::numeric_limits<uint16_t>::max()};
+  uint16_t minimum_y{std::numeric_limits<uint16_t>::max()};
+  uint16_t maximum_x{0};
+  uint16_t maximum_y{0};
+
+  void Add(const RemapCoverage& other) {
+    valid_count += other.valid_count;
+    minimum_x = std::min(minimum_x, other.minimum_x);
+    minimum_y = std::min(minimum_y, other.minimum_y);
+    maximum_x = std::max(maximum_x, other.maximum_x);
+    maximum_y = std::max(maximum_y, other.maximum_y);
+  }
+};
+
+// One row of a camera's coordinate pairs, decoded from the staged files or as rendered: a pair
+// is mapped or unmapped as a whole, and a mapped pair addresses a pixel of the source image.
+absl::Status scan_remap_row(
+    const uint16_t* x_values,
+    const uint16_t* y_values,
+    int width,
+    const std::pair<int, int>& source_size,
+    RemapCoverage* coverage) {
+  constexpr uint16_t unmapped = std::numeric_limits<uint16_t>::max();
+  for (int column = 0; column < width; ++column) {
+    const bool x_unmapped = x_values[column] == unmapped;
+    const bool y_unmapped = y_values[column] == unmapped;
+    if (x_unmapped != y_unmapped) {
+      return absl::FailedPreconditionError("Hugin remap has inconsistent unmapped coordinates");
+    }
+    if (x_unmapped)
+      continue;
+    if (x_values[column] >= source_size.first || y_values[column] >= source_size.second) {
+      return absl::FailedPreconditionError("Hugin remap coordinate lies outside its source image");
+    }
+    ++coverage->valid_count;
+    coverage->minimum_x = std::min(coverage->minimum_x, x_values[column]);
+    coverage->maximum_x = std::max(coverage->maximum_x, x_values[column]);
+    coverage->minimum_y = std::min(coverage->minimum_y, y_values[column]);
+    coverage->maximum_y = std::max(coverage->maximum_y, y_values[column]);
+  }
+  return absl::OkStatus();
+}
+
+constexpr int kMaximumRowBands = 16;
+
+// Runs body(band, first, end) over the rows [0, rows) cut into bands in row order, each band on
+// a thread of its own, and returns how many bands there were: kMaximumRowBands at most.
+int for_row_bands(int rows, const std::function<void(int band, int first, int end)>& body) {
+  const int count = std::clamp(
+      std::min(static_cast<int>(std::thread::hardware_concurrency()), (rows + 63) / 64), 1, kMaximumRowBands);
+  std::vector<std::thread> threads;
+  const auto run = [&](int band) {
+    body(
+        band,
+        static_cast<int>(static_cast<int64_t>(rows) * band / count),
+        static_cast<int>(static_cast<int64_t>(rows) * (band + 1) / count));
+  };
+  int started = 1;
+  try {
+    for (; started < count; ++started)
+      threads.emplace_back(run, started);
+  } catch (const std::system_error&) {
+    // The bands without a thread run here.
+  }
+  run(0);
+  for (std::thread& thread : threads)
+    thread.join();
+  for (int band = started; band < count; ++band)
+    run(band);
+  return count;
+}
+
+// scan_remap_row over a rendered camera's maps. The first row that breaks a rule decides the
+// status, as it does when the rows are decoded one after the other.
+absl::Status scan_rendered_remaps(
+    const PanoramaCameraMap& map,
+    const std::pair<int, int>& source_size,
+    const std::function<bool()>& cancelled,
+    RemapCoverage* coverage) {
+  struct Band {
+    RemapCoverage coverage;
+    absl::Status status;
+    bool cancelled{false};
+  };
+  std::array<Band, kMaximumRowBands> bands;
+  const int count = for_row_bands(map.x.rows, [&](int band, int first, int end) {
+    Band& result = bands[static_cast<size_t>(band)];
+    for (int row = first; row < end && result.status.ok(); ++row) {
+      if ((row - first) % 256 == 0 && cancelled && cancelled()) {
+        result.cancelled = true;
+        return;
+      }
+      result.status =
+          scan_remap_row(map.x.ptr<uint16_t>(row), map.y.ptr<uint16_t>(row), map.x.cols, source_size, &result.coverage);
+    }
+  });
+  for (int band = 0; band < count; ++band) {
+    if (bands[static_cast<size_t>(band)].cancelled)
+      return absl::CancelledError("Hugin calibration cancelled before publication");
+    HM_RETURN_IF_ERROR(bands[static_cast<size_t>(band)].status);
+    coverage->Add(bands[static_cast<size_t>(band)].coverage);
+  }
+  return absl::OkStatus();
+}
+
+// Checks one camera's coordinate maps. The headers of the two staged files are always read. The
+// pairs are read from `rendered` when the maps are a render's own images, and decoded from the
+// files otherwise; with both, every decoded row also has to equal the rendered one.
 absl::Status validate_remaps(
     const fs::path& directory,
     int index,
     const TiffPlacement& placement,
     const std::pair<int, int>& source_size,
     const std::optional<size_t>& maximum_dimension,
-    bool content_crop) {
+    bool content_crop,
+    const PanoramaCameraMap* rendered = nullptr,
+    bool decode_files = true,
+    const std::function<bool()>& cancelled = {}) {
   const std::string prefix = "mapping_" + std::string(index == 0 ? "0000" : "0001");
   const fs::path x_path = directory / (prefix + "_x.tif");
   const fs::path y_path = directory / (prefix + "_y.tif");
@@ -1355,57 +1478,50 @@ absl::Status validate_remaps(
     return absl::FailedPreconditionError(
         "Hugin remap TIFF scanline layout violates the CV_16U contract for camera " + std::to_string(index));
   }
-  std::vector<uint16_t> x_values;
-  std::vector<uint16_t> y_values;
-  try {
-    x_values.resize(static_cast<size_t>(placement.width));
-    y_values.resize(static_cast<size_t>(placement.width));
-  } catch (const std::bad_alloc&) {
-    return absl::ResourceExhaustedError("Unable to allocate bounded Hugin remap scanlines");
-  }
-  size_t valid_count = 0;
-  uint16_t minimum_x = std::numeric_limits<uint16_t>::max();
-  uint16_t minimum_y = std::numeric_limits<uint16_t>::max();
-  uint16_t maximum_x = 0;
-  uint16_t maximum_y = 0;
-  constexpr uint16_t unmapped = std::numeric_limits<uint16_t>::max();
-  for (int row = 0; row < placement.height; ++row) {
-    if (TIFFReadScanline((*x)->tiff, x_values.data(), static_cast<uint32_t>(row), 0) < 0 ||
-        TIFFReadScanline((*y)->tiff, y_values.data(), static_cast<uint32_t>(row), 0) < 0) {
-      return absl::FailedPreconditionError("Unable to decode bounded Hugin remap scanline");
+  RemapCoverage coverage;
+  if (rendered != nullptr)
+    HM_RETURN_IF_ERROR(scan_rendered_remaps(*rendered, source_size, cancelled, &coverage));
+  if (decode_files) {
+    std::vector<uint16_t> x_values;
+    std::vector<uint16_t> y_values;
+    try {
+      x_values.resize(static_cast<size_t>(placement.width));
+      y_values.resize(static_cast<size_t>(placement.width));
+    } catch (const std::bad_alloc&) {
+      return absl::ResourceExhaustedError("Unable to allocate bounded Hugin remap scanlines");
     }
-    for (int column = 0; column < placement.width; ++column) {
-      const bool x_unmapped = x_values[static_cast<size_t>(column)] == unmapped;
-      const bool y_unmapped = y_values[static_cast<size_t>(column)] == unmapped;
-      if (x_unmapped != y_unmapped) {
-        return absl::FailedPreconditionError("Hugin remap has inconsistent unmapped coordinates");
+    RemapCoverage decoded;
+    for (int row = 0; row < placement.height; ++row) {
+      if (TIFFReadScanline((*x)->tiff, x_values.data(), static_cast<uint32_t>(row), 0) < 0 ||
+          TIFFReadScanline((*y)->tiff, y_values.data(), static_cast<uint32_t>(row), 0) < 0) {
+        return absl::FailedPreconditionError("Unable to decode bounded Hugin remap scanline");
       }
-      if (x_unmapped)
-        continue;
-      if (x_values[static_cast<size_t>(column)] >= source_size.first ||
-          y_values[static_cast<size_t>(column)] >= source_size.second) {
-        return absl::FailedPreconditionError("Hugin remap coordinate lies outside its source image");
+      HM_RETURN_IF_ERROR(scan_remap_row(x_values.data(), y_values.data(), placement.width, source_size, &decoded));
+      if (rendered != nullptr &&
+          (std::memcmp(x_values.data(), rendered->x.ptr(row), static_cast<size_t>(expected_scanline_size)) != 0 ||
+           std::memcmp(y_values.data(), rendered->y.ptr(row), static_cast<size_t>(expected_scanline_size)) != 0)) {
+        return absl::DataLossError(
+            "The staged coordinate maps of camera " + std::to_string(index) + " do not decode to the rendered maps");
       }
-      ++valid_count;
-      minimum_x = std::min(minimum_x, x_values[static_cast<size_t>(column)]);
-      maximum_x = std::max(maximum_x, x_values[static_cast<size_t>(column)]);
-      minimum_y = std::min(minimum_y, y_values[static_cast<size_t>(column)]);
-      maximum_y = std::max(maximum_y, y_values[static_cast<size_t>(column)]);
     }
+    if (rendered == nullptr)
+      coverage = decoded;
   }
   HM_RETURN_IF_ERROR(verify_opened_tiff(**x, x_path));
   HM_RETURN_IF_ERROR(verify_opened_tiff(**y, y_path));
-  if (valid_count == 0 && is_empty_crop_remap(directory / (prefix + ".tif")))
+  if (coverage.valid_count == 0 && is_empty_crop_remap(directory / (prefix + ".tif")))
     return absl::OkStatus();
   // A crop can retain only the camera's edge. All pairs still have to be
   // mapped consistently and within the source, even for a narrow strip.
-  if (content_crop && valid_count > 0 && (maximum_x > minimum_x || maximum_y > minimum_y || valid_count == 1))
+  if (content_crop && coverage.valid_count > 0 &&
+      (coverage.maximum_x > coverage.minimum_x || coverage.maximum_y > coverage.minimum_y || coverage.valid_count == 1))
     return absl::OkStatus();
   const size_t pixel_count = static_cast<size_t>(placement.width) * static_cast<size_t>(placement.height);
   const size_t minimum_valid = std::max<size_t>(16, pixel_count / 1000);
   const uint16_t minimum_x_span = static_cast<uint16_t>(std::min(16, std::max(0, source_size.first - 1)));
   const uint16_t minimum_y_span = static_cast<uint16_t>(std::min(16, std::max(0, source_size.second - 1)));
-  if (valid_count < minimum_valid || maximum_x - minimum_x < minimum_x_span || maximum_y - minimum_y < minimum_y_span) {
+  if (coverage.valid_count < minimum_valid || coverage.maximum_x - coverage.minimum_x < minimum_x_span ||
+      coverage.maximum_y - coverage.minimum_y < minimum_y_span) {
     return absl::FailedPreconditionError(
         "Hugin remap coordinate coverage is empty or geometrically degenerate for camera " + std::to_string(index));
   }
@@ -1496,12 +1612,53 @@ absl::StatusOr<std::pair<int, int>> measure_staged_remap_canvas(
 
 absl::Status write_crop_seam(const fs::path& path, bool keep_enblend_weights, const std::function<bool()>& cancelled);
 
+// HM_STITCH_VALIDATE_STAGED_FILES=1 in the environment: a staged in-process render is checked by
+// decoding its files as well, as every staged generation was before the renderer handed over its
+// images, and the decoded files have to equal those images. A diagnostic switch: 0 or 1, and any
+// other value is an error (HuginProject::DiagnosticSwitch).
+absl::StatusOr<bool> staged_file_validation_requested() {
+  return HuginProject::DiagnosticSwitch("HM_STITCH_VALIDATE_STAGED_FILES", false);
+}
+
+// Whether `rendered` is what the staged mapping files describe: the two rectangles on the canvas
+// those files' placement tags give, and maps of that size.
+bool rendered_matches_staged(
+    const PanoramaRendered& rendered,
+    const TiffPlacement& first,
+    const TiffPlacement& second,
+    const std::pair<int, int>& canvas) {
+  const std::array<const TiffPlacement*, 2> placements{&first, &second};
+  for (size_t camera = 0; camera < 2; ++camera) {
+    const PanoramaCameraMap& map = rendered.maps.cameras[camera];
+    const TiffPlacement& placement = *placements[camera];
+    if (map.x.type() != CV_16UC1 || map.y.type() != CV_16UC1 || map.x.size() != map.rectangle.size() ||
+        map.y.size() != map.rectangle.size() || map.rectangle.width != placement.width ||
+        map.rectangle.height != placement.height ||
+        static_cast<float>(map.rectangle.x - rendered.maps.canvas.x) != placement.x ||
+        static_cast<float>(map.rectangle.y - rendered.maps.canvas.y) != placement.y)
+      return false;
+  }
+  return rendered.maps.canvas.width == canvas.first && rendered.maps.canvas.height == canvas.second;
+}
+
+// Validates a staged generation before it is published. `rendered`, when it holds the images an
+// in-process render encoded the staged maps and seam from, is what the coordinate pairs and the
+// seam labels are read from. The files are then checked by their headers and tags, and each
+// placement file by its first row and last strip as well: no strip of a coordinate map is
+// decoded, unless HM_STITCH_VALIDATE_STAGED_FILES asks for the files' decode too. Every rule
+// and status is the one the decoded files get. `rendered` is reset when the staged files turn
+// out not to be those images' files. Images that do not describe the staged placement are
+// dropped before the maps are checked, and such a generation is validated from its files. A
+// staged seam that does not fill the canvas is validated from its file and the images are
+// dropped then, after the coordinate pairs were checked on them; a render's own seam always
+// fills its canvas.
 absl::Status validate_staged_artifacts(
     const fs::path& directory,
     const std::optional<size_t>& maximum_dimension,
     const std::optional<size_t>& max_output_width,
     bool content_crop,
-    const std::function<bool()>& cancelled = {}) {
+    const std::function<bool()>& cancelled = {},
+    std::optional<PanoramaRendered>* rendered = nullptr) {
   for (const std::string& artifact : required_stitch_artifact_names()) {
     auto status = validate_nonempty_file(directory / artifact);
     if (!status.ok())
@@ -1542,18 +1699,71 @@ absl::Status validate_staged_artifacts(
     return first_source_size.status();
   if (!second_source_size.ok())
     return second_source_size.status();
-  status = validate_remaps(directory, 0, first, *first_source_size, maximum_dimension, content_crop);
+  if (rendered != nullptr && rendered->has_value() && !rendered_matches_staged(**rendered, first, second, *canvas))
+    rendered->reset();
+  const PanoramaRendered* const images = rendered != nullptr && rendered->has_value() ? &**rendered : nullptr;
+  // Without the images the files are all there is to read. With them, the switch asks for both.
+  bool decode_files = images == nullptr;
+  if (!decode_files)
+    HM_ASSIGN_OR_RETURN(decode_files, staged_file_validation_requested());
+  status = validate_remaps(
+      directory,
+      0,
+      first,
+      *first_source_size,
+      maximum_dimension,
+      content_crop,
+      images != nullptr ? &images->maps.cameras[0] : nullptr,
+      decode_files,
+      cancelled);
   if (!status.ok())
     return status;
-  status = validate_remaps(directory, 1, second, *second_source_size, maximum_dimension, content_crop);
+  status = validate_remaps(
+      directory,
+      1,
+      second,
+      *second_source_size,
+      maximum_dimension,
+      content_crop,
+      images != nullptr ? &images->maps.cameras[1] : nullptr,
+      decode_files,
+      cancelled);
   if (!status.ok())
     return status;
   // Nona emits cropped remaps, so their decoded ControlMasks canvas is not
   // expected to equal the uncropped PTO panorama canvas. Both contracts must
   // independently be finite and bounded.
   const fs::path seam_path = directory / "seam_file.png";
-  status = validate_and_normalize_seam(seam_path, canvas->first, canvas->second);
+  // A rendered seam fills the canvas, so there is nothing to normalize and its labels are the
+  // images'. Any other staged seam is not the rendered one.
+  bool rendered_seam = false;
+  if (images != nullptr) {
+    const auto layout = read_png_layout(seam_path);
+    rendered_seam = layout.ok() && !layout->has_offset && layout->offset_x == 0 && layout->offset_y == 0 &&
+        layout->width == canvas->first && layout->height == canvas->second && images->labels.type() == CV_8UC1 &&
+        images->labels.cols == canvas->first && images->labels.rows == canvas->second;
+    if (!rendered_seam)
+      rendered->reset();
+  }
+  if (rendered_seam) {
+    status = validate_seam_labels(images->labels, seam_path);
+    if (status.ok() && decode_files) {
+      status = validate_and_normalize_seam(seam_path, canvas->first, canvas->second);
+      if (status.ok()) {
+        cv::Mat decoded;
+        HM_ASSIGN_OR_RETURN(decoded, decode_bounded_image(seam_path, cv::IMREAD_GRAYSCALE, kMaximumParserPngBytes));
+        if (decoded.type() != CV_8UC1 || decoded.size() != images->labels.size() ||
+            cv::norm(decoded, images->labels, cv::NORM_INF) != 0)
+          return absl::DataLossError("The staged seam does not decode to the rendered labels");
+      }
+    }
+  } else {
+    status = validate_and_normalize_seam(seam_path, canvas->first, canvas->second);
+  }
   if (!status.ok()) {
+    // Whatever replaces the seam below is not the rendered one.
+    if (rendered != nullptr)
+      rendered->reset();
     if (!absl::IsFailedPrecondition(status))
       return status;
     if (!hard_seam_fallback_enabled()) {
@@ -2269,6 +2479,35 @@ absl::Status run_nona(
   return absl::OkStatus();
 }
 
+// The one offer of rendered images a process keeps (HuginProject::OfferRenderedImages). Leaked
+// on purpose: a stitcher thread may still be loading when static destructors run.
+struct RenderedOffer {
+  std::mutex mutex;
+  std::string generation_id;
+  std::string fingerprint;
+  std::shared_ptr<const PanoramaRendered> images;
+};
+
+RenderedOffer& rendered_offer() {
+  static RenderedOffer* const offer = new RenderedOffer;
+  return *offer;
+}
+
+// How many HuginProject::RenderedImagesRequest objects the calling thread holds. Configure and
+// Reframe publish on the thread that called them, and offer their render's images only when
+// this is not zero.
+thread_local int rendered_images_requests = 0;
+
+// Forgets the offer: a publication is about to replace the generation it belongs to.
+void withdraw_rendered_images() {
+  RenderedOffer& offer = rendered_offer();
+  std::shared_ptr<const PanoramaRendered> released;
+  std::lock_guard<std::mutex> lock(offer.mutex);
+  released = std::move(offer.images);
+  offer.generation_id.clear();
+  offer.fingerprint.clear();
+}
+
 // Puts an image into the staging directory as `staged`, in place of what is there. A scratch file
 // of the caller's goes in as a second name of the same file where the file system links, so its
 // bytes are written once; any other image, and one that cannot be linked, is copied. True in
@@ -2294,6 +2533,8 @@ absl::Status stage_image(const fs::path& image, const fs::path& staged, bool scr
   return absl::OkStatus();
 }
 
+// `rendered` receives, when the staged maps and seam are an in-process render's and validated as
+// such, what they were encoded from.
 // `stage_images` is called before anything opens left.png or right.png in the staging directory,
 // and before the render returns: a solve whose images were still being written puts them there.
 absl::Status render_staged_project(
@@ -2301,7 +2542,12 @@ absl::Status render_staged_project(
     const std::vector<FeatureMatch>& matches,
     const HuginProject::Options& options,
     const StitchProjectionFraming& effective_projection_framing,
+    std::optional<PanoramaRendered>* rendered_images,
     const std::function<absl::Status()>& stage_images = {});
+
+// Refuses an unknown value of the four diagnostic switches of an in-process render, where a
+// solve or a reframe with this mapping backend begins. Defined beside the renderer's choice.
+absl::Status refuse_unknown_render_switches(MappingBackend mapping_backend);
 
 absl::Status publish_artifacts(
     const fs::path& staging,
@@ -3327,6 +3573,9 @@ absl::Status HuginProject::ConfigureOnce(
         "The NONA mapping backend requires stitching.run_autooptimizer=true; choose opencv-magsac or "
         "opencv-affine-ransac to calibrate without Hugin autooptimization");
   }
+  // Before the project is made and the operator is asked anything. Configure still waits for
+  // images that are being written before it returns this status, as for any pass that ends here.
+  HM_RETURN_IF_ERROR(refuse_unknown_render_switches(options.mapping_backend));
   StitchProjectionFraming effective_projection_framing = options.projection_framing;
   std::optional<StitchingBackendChoices> effective_expected_backend_choices = options.expected_backend_choices;
   // Images that are still being written have two small files standing in for them until
@@ -3599,7 +3848,9 @@ absl::Status HuginProject::ConfigureOnce(
           options.is_cancelled));
     }
   }
-  HM_RETURN_IF_ERROR(render_staged_project(staging, matches, options, effective_projection_framing, stage_images));
+  std::optional<PanoramaRendered> rendered;
+  HM_RETURN_IF_ERROR(
+      render_staged_project(staging, matches, options, effective_projection_framing, &rendered, stage_images));
   // Whatever the render read: nothing below sees a stand-in.
   HM_RETURN_IF_ERROR(stage_images());
   auto config_transaction = GameConfigTransactionLock::Acquire(game_dir);
@@ -3700,10 +3951,16 @@ absl::Status HuginProject::ConfigureOnce(
   prepare_timer.Stop();
   if (!prepared_publication.ok())
     return prepared_publication.status();
+  const std::string generation_id = prepared_publication->generation_id();
+  const std::string fingerprint = prepared_publication->fingerprint();
   {
     hm::ScopedStepTimer timer("calibration", "publish-commit");
     status = publish_artifacts(staging, game_dir, *prepared_publication, &cleanup.prepared, selected_config);
   }
+  // The artifact lock is still held: no loader can look at the sidecar before the offer is made.
+  // Only a caller whose own load will take the images gets one.
+  if (status.ok() && rendered.has_value() && rendered_images_requests > 0)
+    OfferRenderedImages(generation_id, fingerprint, std::move(*rendered));
   if (status.ok() && options.progress)
     options.progress("canvas", "complete", "Stitch maps and panorama preview are ready");
   return status;
@@ -3813,6 +4070,33 @@ absl::StatusOr<bool> native_stitch_renderer() {
   return absl::InvalidArgumentError("HM_STITCH_RENDERER must be \"native\" or \"hugin\"");
 }
 
+// HM_STITCH_ARTIFACT_FORMAT, HM_STITCH_VALIDATE_STAGED_FILES, HM_STITCH_HANDOFF and
+// HM_STITCH_VERIFY_HANDOFF act on an in-process render and on what follows it: the form of its
+// files, the validation of what it staged, and the hand-over to the stitcher's first load. An
+// unknown value of one is an error, not a default: read as unset, or taken for a failed render
+// that nona finishes, it would let a run that was meant to compare pass without comparing.
+//
+// ConfigureOnce and Reframe call this where they begin, before anything is solved and before the
+// operator's dialogs. Every NONA solve and reframe of a process whose renderer is the in-process
+// one is refused on such a value, an Auto Crop solve included, although nona and enblend render
+// it: what a project renders with is not settled where it begins, and a refusal there costs
+// neither a solve nor an answered dialog. A process whose renderer is nona and enblend, and a
+// solve with an OpenCV mapping backend, never read the four.
+//
+// The renderer is read here as render_staged_project reads it, from native_stitch_renderer. Its
+// own unknown value stays the render's to refuse.
+absl::Status refuse_unknown_render_switches(MappingBackend mapping_backend) {
+  if (mapping_backend != MappingBackend::kNona)
+    return absl::OkStatus();
+  const absl::StatusOr<bool> native = native_stitch_renderer();
+  if (!native.ok() || !*native)
+    return absl::OkStatus();
+  HM_RETURN_IF_ERROR(PanoramaArtifactFormatFromEnvironment().status());
+  for (const char* name : {"HM_STITCH_VALIDATE_STAGED_FILES", "HM_STITCH_HANDOFF", "HM_STITCH_VERIFY_HANDOFF"})
+    HM_RETURN_IF_ERROR(HuginProject::DiagnosticSwitch(name, false).status());
+  return absl::OkStatus();
+}
+
 // A status message as one log line: an OpenCV error brings its own line breaks.
 std::string one_line(std::string text) {
   for (char& character : text)
@@ -3836,10 +4120,14 @@ std::string recovered_status(const absl::Status& status) {
   return code + ": " + one_line(std::string(status.message()));
 }
 
-// Maps, their RGBA remaps, the seam and the panorama in one pass. A declined project is left
-// without any of them for nona and enblend. The stills come from the caller's memory where it
-// holds them, and from their files otherwise.
-absl::Status render_natively(const fs::path& staging, const HuginProject::Options& options) {
+// Maps, each camera's placement file, the seam and the panorama in one pass. A declined project
+// is left without any of them for nona and enblend. The stills come from the caller's memory
+// where it holds them, and from their files otherwise. `rendered` receives what the maps and the
+// seam were encoded from.
+absl::Status render_natively(
+    const fs::path& staging,
+    const HuginProject::Options& options,
+    PanoramaRendered* rendered) {
   const auto& is_cancelled = options.is_cancelled;
   auto pano_trafo = executable("HM_PANO_TRAFO", "pano_trafo");
   if (!pano_trafo.ok())
@@ -3849,6 +4137,7 @@ absl::Status render_natively(const fs::path& staging, const HuginProject::Option
   render.transform = PanoTrafoTransform(*pano_trafo, staging / "autooptimiser_out.pto", is_cancelled);
   render.stills = options.image_pixels;
   render.is_cancelled = is_cancelled;
+  render.rendered = rendered;
   HM_RETURN_IF_ERROR(RenderPanoramaArtifacts(staging, render));
   return fsync_stitch_path(staging, true);
 }
@@ -3858,10 +4147,15 @@ absl::Status render_staged_project(
     const std::vector<FeatureMatch>& matches,
     const HuginProject::Options& options,
     const StitchProjectionFraming& effective_projection_framing,
+    std::optional<PanoramaRendered>* rendered_images,
     const std::function<absl::Status()>& stage_images) {
   const auto stage = [&stage_images] { return stage_images ? stage_images() : absl::OkStatus(); };
   absl::Status status;
   std::error_code error;
+  rendered_images->reset();
+  // The generation the last offer belongs to is about to be replaced, and its images are as
+  // large as the ones this render makes.
+  withdraw_rendered_images();
   if (options.progress)
     options.progress("canvas", "started", "Building stitch maps and panorama preview");
   std::optional<double> output_scale;
@@ -3942,9 +4236,15 @@ absl::Status render_staged_project(
   std::optional<cv::Rect> crop;
   const bool content_crop = options.mapping_backend == MappingBackend::kNona && effective_projection_framing.auto_crop;
   bool rendered_natively = false;
+  // What an in-process render encoded the staged maps and seam from.
+  std::optional<PanoramaRendered> rendered;
   if (options.mapping_backend == MappingBackend::kNona) {
     bool native = false;
     HM_ASSIGN_OR_RETURN(native, native_stitch_renderer());
+    // The renderer asks the environment for the form of its files, and what follows a native
+    // render reads three switches. ConfigureOnce and Reframe refused an unknown value of any of
+    // the four where they began (refuse_unknown_render_switches): an unknown form would
+    // otherwise look like a failed render here and hand the project to nona.
     // A content crop pads its canvas with margins no camera covers and can leave a camera out.
     // nona and enblend keep that case.
     native = native && !content_crop;
@@ -3957,11 +4257,12 @@ absl::Status render_staged_project(
       if (content_crop)
         HM_ASSIGN_OR_RETURN(crop, read_content_crop(staging));
       rendered_natively = false;
+      rendered.reset();
       if (native) {
         // A renderer that was not handed both images decodes their files.
         if (options.image_pixels[0].empty() || options.image_pixels[1].empty())
           HM_RETURN_IF_ERROR(stage());
-        status = render_natively(staging, options);
+        status = render_natively(staging, options, &rendered.emplace());
         if (status.ok()) {
           rendered_natively = true;
         } else if (absl::IsCancelled(status)) {
@@ -3984,6 +4285,7 @@ absl::Status render_staged_project(
         }
       }
       if (!rendered_natively) {
+        rendered.reset();
         HM_RETURN_IF_ERROR(stage());
         auto nona = executable("HM_NONA", "nona");
         if (!nona.ok())
@@ -4268,16 +4570,87 @@ absl::Status render_staged_project(
   {
     hm::ScopedStepTimer timer("calibration", "canvas-validate");
     status = validate_staged_artifacts(
-        staging, options.max_canvas_dimension, options.max_output_width, content_crop, options.is_cancelled);
+        staging, options.max_canvas_dimension, options.max_output_width, content_crop, options.is_cancelled, &rendered);
+    // What the coordinate pairs and the seam labels were read from.
+    timer.set_detail(
+        !rendered                                                ? "files"
+            : staged_file_validation_requested().value_or(false) ? "rendered images and files"
+                                                                 : "rendered images");
   }
   if (!status.ok())
     return status;
   if (options.is_cancelled && options.is_cancelled())
     return absl::CancelledError("Hugin calibration cancelled before publication");
+  *rendered_images = std::move(rendered);
   return absl::OkStatus();
 }
 
 } // namespace
+
+absl::StatusOr<bool> HuginProject::DiagnosticSwitch(const char* name, bool unset) {
+  const char* const value = std::getenv(name);
+  if (value == nullptr || *value == '\0')
+    return unset;
+  if (std::strcmp(value, "0") == 0)
+    return false;
+  if (std::strcmp(value, "1") == 0)
+    return true;
+  return absl::InvalidArgumentError(std::string(name) + " must be 0 or 1");
+}
+
+HuginProject::RenderedImagesRequest::RenderedImagesRequest() {
+  ++rendered_images_requests;
+}
+
+HuginProject::RenderedImagesRequest::~RenderedImagesRequest() {
+  --rendered_images_requests;
+}
+
+void HuginProject::OfferRenderedImages(
+    const std::string& generation_id,
+    const std::string& fingerprint,
+    PanoramaRendered images) {
+  withdraw_rendered_images();
+  // Configure and Reframe have refused an unknown value where they began. Here it keeps
+  // nothing, so that the load reads the files.
+  if (generation_id.empty() || fingerprint.empty() || !DiagnosticSwitch("HM_STITCH_HANDOFF", true).value_or(false))
+    return;
+  auto kept = std::make_shared<const PanoramaRendered>(std::move(images));
+  RenderedOffer& offer = rendered_offer();
+  std::lock_guard<std::mutex> lock(offer.mutex);
+  offer.generation_id = generation_id;
+  offer.fingerprint = fingerprint;
+  offer.images = std::move(kept);
+}
+
+bool HuginProject::HasRenderedImages(const std::string& generation_id, const std::string& fingerprint) {
+  RenderedOffer& offer = rendered_offer();
+  std::lock_guard<std::mutex> lock(offer.mutex);
+  return offer.images != nullptr && offer.generation_id == generation_id && offer.fingerprint == fingerprint;
+}
+
+std::shared_ptr<const PanoramaRendered> HuginProject::TakeRenderedImages(
+    const std::string& generation_id,
+    const std::string& fingerprint) {
+  RenderedOffer& offer = rendered_offer();
+  std::lock_guard<std::mutex> lock(offer.mutex);
+  if (offer.images == nullptr || offer.generation_id != generation_id || offer.fingerprint != fingerprint)
+    return nullptr;
+  offer.generation_id.clear();
+  offer.fingerprint.clear();
+  return std::move(offer.images);
+}
+
+void HuginProject::WithdrawRenderedImages() {
+  withdraw_rendered_images();
+}
+
+absl::Status HuginProject::ValidateStagedRender(
+    const fs::path& staging,
+    std::optional<PanoramaRendered>* rendered,
+    const std::function<bool()>& is_cancelled) {
+  return validate_staged_artifacts(staging, std::nullopt, std::nullopt, /*content_crop=*/false, is_cancelled, rendered);
+}
 
 absl::Status HuginProject::Configure(
     const fs::path& game_dir,
@@ -4328,6 +4701,9 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   HM_RETURN_IF_ERROR(ValidateStitchProjectionFraming(request.projection, parameters, request.projection_framing));
   if (request.is_cancelled && request.is_cancelled())
     return absl::CancelledError("Reframing cancelled before source validation");
+  // A reframe is a NONA render. Before the source is locked or read and the operator is asked
+  // anything, as for a solve.
+  HM_RETURN_IF_ERROR(refuse_unknown_render_switches(MappingBackend::kNona));
   auto artifact_lock = RecoverAndLock(game_dir);
   if (!artifact_lock.ok())
     return artifact_lock.status();
@@ -4537,7 +4913,8 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   }
   if (request.progress)
     request.progress("projection", "complete", "Reviewed projection is ready; saved alignment was retained");
-  HM_RETURN_IF_ERROR(render_staged_project(staging, {}, options, framing));
+  std::optional<PanoramaRendered> rendered;
+  HM_RETURN_IF_ERROR(render_staged_project(staging, {}, options, framing, &rendered));
   std::string reframed_project;
   HM_ASSIGN_OR_RETURN(reframed_project, ReadProject(staging / "autooptimiser_out.pto"));
   HM_RETURN_IF_ERROR(ValidateReframeAlignment(
@@ -4563,9 +4940,13 @@ absl::Status HuginProject::Reframe(const fs::path& game_dir, const ReframeOption
   prepare_timer.Stop();
   if (!prepared.ok())
     return prepared.status();
+  const std::string generation_id = prepared->generation_id();
+  const std::string fingerprint = prepared->fingerprint();
   hm::ScopedStepTimer commit_timer("calibration", "publish-commit");
   const auto published = publish_artifacts(staging, game_dir, *prepared, &cleanup.prepared, selected_config);
   commit_timer.Stop();
+  if (published.ok() && rendered.has_value() && rendered_images_requests > 0)
+    OfferRenderedImages(generation_id, fingerprint, std::move(*rendered));
   if (published.ok() && request.progress)
     request.progress("canvas", "complete", "Edited stitch maps published with the saved camera alignment");
   return published;

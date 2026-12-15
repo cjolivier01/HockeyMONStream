@@ -216,10 +216,12 @@ bool exercise_rollback_copy_size_rule(const fs::path& root) {
   const fs::path at_limit = directory / "seam_file.png";
   write_fixture(at_limit, hm::stitching::kMaximumCopiedSnapshotBytes);
   uint64_t before = hm::stitching::snapshot_reflink_requests_for_testing();
-  const auto small_copy =
-      hm::stitching::snapshot_regular_file_for_rollback(small, directory / "previous-config.yaml", false, 64 << 20);
-  const auto limit_copy =
-      hm::stitching::snapshot_regular_file_for_rollback(at_limit, directory / "previous-seam.png", false, 64 << 20);
+  // What a rollback source may be at most: twice the limit under test.
+  const size_t maximum_bytes = 2 * hm::stitching::kMaximumCopiedSnapshotBytes;
+  const auto small_copy = hm::stitching::snapshot_regular_file_for_rollback(
+      small, directory / "previous-config.yaml", false, maximum_bytes);
+  const auto limit_copy = hm::stitching::snapshot_regular_file_for_rollback(
+      at_limit, directory / "previous-seam.png", false, maximum_bytes);
   ok &= expect(
       small_copy.ok() && limit_copy.ok() && hm::stitching::snapshot_reflink_requests_for_testing() == before,
       "a rollback copy at or below the size limit must not ask for a reflink");
@@ -227,12 +229,23 @@ bool exercise_rollback_copy_size_rule(const fs::path& root) {
       copy_matches(small, directory / "previous-config.yaml") &&
           copy_matches(at_limit, directory / "previous-seam.png"),
       "a copied rollback file must keep its bytes, mode and modification time");
+  // A compressed coordinate map of a large canvas, 40 MB, is under the limit: it is written
+  // moments before a reframe or a second solve snapshots it.
+  const fs::path compressed_map = directory / "mapping_0000_x.tif";
+  write_fixture(compressed_map, 40ULL * 1024 * 1024);
+  before = hm::stitching::snapshot_reflink_requests_for_testing();
+  const auto map_copy = hm::stitching::snapshot_regular_file_for_rollback(
+      compressed_map, directory / "previous-mapping_x.tif", false, maximum_bytes);
+  ok &= expect(
+      map_copy.ok() && hm::stitching::snapshot_reflink_requests_for_testing() == before &&
+          copy_matches(compressed_map, directory / "previous-mapping_x.tif"),
+      "a rollback copy of a compressed coordinate map must not ask for a reflink");
 
   const fs::path large = directory / "mapping_0000.tif";
   write_fixture(large, hm::stitching::kMaximumCopiedSnapshotBytes + 1);
   before = hm::stitching::snapshot_reflink_requests_for_testing();
-  const auto large_copy =
-      hm::stitching::snapshot_regular_file_for_rollback(large, directory / "previous-mapping.tif", false, 64 << 20);
+  const auto large_copy = hm::stitching::snapshot_regular_file_for_rollback(
+      large, directory / "previous-mapping.tif", false, maximum_bytes);
   ok &= expect(
       large_copy.ok() && hm::stitching::snapshot_reflink_requests_for_testing() == before + 1,
       "a rollback copy above the size limit must ask for a reflink exactly once");

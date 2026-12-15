@@ -372,7 +372,11 @@ what their processes take: see "Starting a tool".
   that load and in one of 5.4 s the copy itself also took 2.3 and 2.8 s where
   it usually takes 1.5 s, while the host reclaimed; what waited there was not
   traced. And the copy waits when the scratch disk stops taking writes. A managed run on shared
-  storage keeps its copy in the game and takes 5.2 to 7.4 s.
+  storage keeps its copy in the game and takes 5.2 to 7.4 s. These are the figures of a generation
+  `nona` and `enblend` rendered, or one in the classic form. An in-process
+  render's generation is 25 MB, its first load takes the renderer's images in
+  0.2 to 0.3 s and a later one reads the files in 0.6 s
+  ([Unit floor](#unit-floor-compact-artifacts-and-the-first-load)).
 - **The mask pass, 22 to 28 s in those logs.** A second pipeline for one
   frame: about 10 s to tear down, configure and build its graph, then the
   capture of the frame and the mask. Those two took 12 to 13 s in the logs
@@ -408,8 +412,8 @@ what their processes take: see "Starting a tool".
 | ExifTool read of a chapter | None for a GoPro chapter the native reader takes. For any other: 2 for frames from one chapter of each camera; otherwise 2 for each pair a solve attempt is given, or every chapter with a plan or match inspection | Only a tagged still needs its chapter |
 | GPU download of a calibration frame | 8, and 2 more for each fallback pair that is tried | Only the frames of the pair with the most matches stay in memory for their stills |
 | Decode of `left.png` and `right.png` | 2 per render that reads the stills, which is `nona` and the in-process render of a reframe or of retained or writer-made stills; 2 in the leveling dialog; 8 in the matcher for retained or writer-made stills | Every tool starts from the files, and so does the in-process render unless a solve that matched from memory hands it the frames |
-| SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted |
-| Stitcher load with snapshot | 1 in calibration mode where the solve keeps its graph, 2 where playback is rebuilt after it, 3 in Program mode | One per pipeline, counted as `load-snapshot` records. `calibration/restart` says `kept` or `rebuild`. The graph is kept with unrestricted playback where the solve's frames and playback both start at zero, as in the CLI runs under "Target". A playback start or a reference time other than zero rebuilds it, as in timeline 2, and so does playback at normal speed |
+| SHA-256 of the whole generation | 4 in a calibration-mode CLI run, 16 in a Program-mode run up to the scoreboard selector | NFS only. Counted in from-scratch runs on the 1.32 GB generation with a preloaded counter on OpenSSL's digest calls, 0.55 to 0.75 s a pass, all from memory since the snapshot moved to local disk. Calibration mode: publication, the load's two, the completion message. Program mode: publication; two per load, six in all; two completion messages; the configurator three times (each reconfiguration's validation and the timed-mask input check); the mask pass three times (the stitcher's output check, `create_field_mask`, the rink profile save); the scoreboard selector once. A reframe was not counted. A compact generation is 25 MB a pass, and the load that takes the renderer's images hashes once, in its verification, not twice ([Unit floor](#unit-floor-compact-artifacts-and-the-first-load)) |
+| Stitcher load | 1 in calibration mode where the solve keeps its graph, 2 where playback is rebuilt after it, 3 in Program mode | One per pipeline, counted as `load-snapshot` records. `calibration/restart` says `kept` or `rebuild`. The graph is kept with unrestricted playback where the solve's frames and playback both start at zero, as in the CLI runs under "Target". A playback start or a reference time other than zero rebuilds it, as in timeline 2, and so does playback at normal speed. The first load after an in-process render takes the renderer's images and makes no snapshot, and its record says `rendered images`; the others read the files |
 | Pipeline build and configuration | 1 in calibration mode where the solve keeps its graph; 2 builds and 1 configuration where playback is rebuilt after it; 3 of each in Program mode | Alignment, mask, playback. Builds are counted as `startup/pipeline` and `restart-create` records, configurations as `startup/stitching`. A rebuild after the solve replaces the graph in the same pass and does not configure again |
 | Cleanup of the stale calibration | 1 per Play that calibrates, 1 more per Clean | In the desktop's own process: 0.03 to 0.05 s where nothing is left to delete and 0.13 to 0.57 s for 14 files on NFS, in ten runs; 0.10 s and 3.4 s on a busy server. It was an `hstream-cli --clean` process, 1 to 3 s each. The main CLI cleans a pending generation itself |
 | Rink model session | 1 for camera roles unless the game's source record still vouches for them, 1 in the crop dialog (CPU), 1 for the mask | Never kept. The mask's is created while its frame is captured |
@@ -612,9 +616,9 @@ in the second graph.
 
 ## Maps, seam and panorama in process
 
-`stitching/PanoramaRender` makes the coordinate maps, their RGBA remaps, the
-seam and `panorama.tif` inside the calibration process, and a calibration uses
-it by default. In the timelines above that work is `nona` and `enblend`: 55 s
+`stitching/PanoramaRender` makes the coordinate maps, each camera's placement
+file, the seam and `panorama.tif` inside the calibration process, and a
+calibration uses it by default. In the timelines above that work is `nona` and `enblend`: 55 s
 of timeline 3, 36 s of timeline 2, 22 and 52 s of timeline 1. Both tools stay.
 `HM_STITCH_RENDERER=hugin` in the environment selects them for a process, and
 a project the renderer declines, or fails on, falls back to them by itself.
@@ -647,9 +651,11 @@ of them published are byte-identical to the ones the two in-process runs in
 the table published. A third, started with the machine's load near 50, spent
 9.6 s in the write of `panorama.tif` alone.
 
-The stitcher load that follows the phase is not part of this change, and it
-does not care which renderer made the files: 12.3 s after the in-process run
-on NFS, 12.5 s after the reference run on NFS, 1.0 s on local disk.
+The stitcher load that follows the phase is not part of this change, and in
+these runs it did not care which renderer made the files: 12.3 s after the
+in-process run on NFS, 12.5 s after the reference run on NFS, 1.0 s on local
+disk. The first load after an in-process render now takes the renderer's
+images ([Unit floor](#unit-floor-compact-artifacts-and-the-first-load)).
 
 ### Inside the render
 
@@ -671,8 +677,8 @@ From the local-disk run's records:
 | 1.50 s | `render-native`: the whole render |
 
 These are `HSTREAM_TIMING` records of scope `calibration` like the others.
-`render-native` carries the canvas and the grid step; a render that declines
-or fails prints none. `render-seam` carries the length of the camera boundary
+`render-native` carries the canvas, the grid step and the form of the files
+(`compact` or `classic`); a render that declines or fails prints none. `render-seam` carries the length of the camera boundary
 and how much of it lies on a camera's image edge, the two numbers a layout is
 declined by: `boundary 7949 px, 4 on an image edge` for the uncropped project
 below and `boundary 5457 px, 0 on an image edge` for the cropped one. The
@@ -683,16 +689,20 @@ A render that is not handed its frames (a reframe, retained or writer-made
 stills) waits first on the two stills, which the same process wrote as PNG
 seconds earlier (0.67 s to decode), and on the transform with its maps and
 check (0.58 s). A solve that matched from memory hands it the frames, and
-then nothing is decoded ([handoff](#handoff-the-frames-a-solve-matched-go-straight-on)). The two RGBA remaps and the panorama are then written at once,
-each on four threads, and the render ends with the panorama. The seam is
+then nothing is decoded ([handoff](#handoff-the-frames-a-solve-matched-go-straight-on)).
+In the classic form this run wrote, the two RGBA remaps and
+the panorama are then written at once, each on four threads, and the render
+ends with the panorama. The seam is
 encoded meanwhile and written between them: after the mapping files, because
 HockeyMON's blender takes a mapping file newer than the seam for a stale seam,
 and before the panorama is done, so the order costs nothing. In the run on NFS
 the published seam is 0.6 s newer than the newest mapping file. The eight
-files are 2.0 GB, of which the two RGBA remaps are 867 MB that nothing reads:
-the renderer makes the seam from the stills and the maps. The publication
-that follows is unchanged code: `canvas-validate` 0.41 s, `publish-prepare`
-0.57 s and `publish-commit` 0.16 s.
+files are 2.0 GB in that form, of which the two RGBA remaps are 867 MB that
+nothing reads: the renderer makes the seam from the stills and the maps. A
+render now writes the compact form, 741 MB
+([Unit floor](#unit-floor-compact-artifacts-and-the-first-load)). The
+publication that followed was unchanged code: `canvas-validate` 0.41 s,
+`publish-prepare` 0.57 s and `publish-commit` 0.16 s.
 
 `panorama-render DIRECTORY` runs the render alone on a staged directory
 (`autooptimiser_out.pto`, `left.png`, `right.png`). Eight runs each on local
@@ -977,7 +987,7 @@ a reflink of a 116 KB file written 0.5 s earlier took 3.1 s and 6.5 s, of a
 440 MB file 6.5 s at 0.5 s old, 3.2 s at 5 s and 29 ms at 20 s; copying the
 116 KB file took 0.1 ms. A load no longer reflinks at all, so it does not
 depend on how old the artifacts are, and rollback copies copy any file of
-16 MiB or less (`kMaximumCopiedSnapshotBytes`).
+64 MiB or less (`kMaximumCopiedSnapshotBytes`).
 
 The second is two reads of the generation from the server. Publication's
 rename makes the client drop its cached pages of every artifact. A snapshot
@@ -1339,10 +1349,12 @@ worker threads overlap: an ExifTool read ends long after the steps it ran
 beside. The first four parts of a load tile the call that `load-validate`
 used to time as one; a game on a filesystem with trusted metadata prints the
 first two of them. The detail of `load-snapshot` says where the snapshot is:
-`copy on local scratch`, `pinned files`, or `copy in the game: ` followed by
-why scratch was not used: what is wrong with each candidate directory in the
-order they were tried, or that the copy on scratch failed, or that the
-diagnostic switch kept it in the game. Nothing else in a log says either. A
+`copy on local scratch`, `pinned files`, `rendered images` for a load that
+was handed the renderer's images and made none, or `copy in the game: `
+followed by why scratch was not used: what is wrong with each candidate
+directory in the order they were tried, or that the copy on scratch failed,
+or that the diagnostic switch kept it in the game. Nothing else in a log says
+either. A
 load whose copy does not have the fingerprint its identity records prints the
 three records after `load-source-check` twice, the second `load-snapshot`
 with `second copy on local scratch` or `second copy in the game`
@@ -1410,19 +1422,19 @@ prints none of them (`docs/amd-gpu.md`):
 | `calibration/restart` | From that message to playback restarted, detail `kept` where the graph continues and `rebuild` where it is replaced. A rebuild also prints `restart-pause`, `restart-destroy`, `restart-create` and `restart-preroll`; `restart-create` holds the second stitcher load. |
 
 A Program run of a new game builds three pipelines and prints `startup/teardown`
-twice. One such run of the CLI at `08bb1f21a`, with the game on NFS and the
+twice. One such run of the CLI at `7169a0159`, with the game on NFS and the
 host quiet, in seconds:
 
 | Between | `teardown` | `stitching` | `pipeline` | `video` | `first-batch` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Alignment and the mask pass | 0.17 | 1.01 | 0.14 | 2.28 | 0.11 |
-| The mask pass and playback | 0.16 | 2.19 | 0.08 | 2.48 | 0.04 |
+| Alignment and the mask pass | 0.18 | 0.28 | 0.14 | 0.63 | 0.11 |
+| The mask pass and playback | 0.17 | 0.94 | 0.08 | 0.70 | 0.04 |
 
 A teardown no longer holds a fixed second ([Teardown](#teardown)).
-`stitching` is the configuration again: 0.92 and 2.05 s of it are the check
+`stitching` is the configuration again: 0.19 and 0.80 s of it are the check
 of the saved artifacts (`artifacts`), and the bit depth of the fourteen
 chapters (`bit-depth`) comes from their track headers and reads 0.00 s.
-`video` holds the stitcher's load.
+`video` holds the stitcher's load, which reads the compact files there.
 
 `scripts/calibration_timeline.py LOG` prints the phases of a run and the sum
 of each step; `--steps` lists every record in time order and `--run N` reads
@@ -1743,23 +1755,24 @@ which only reads.
 A full stitching calibration as close to 5 s as possible. The interval is the
 one this document opens with: from pressing Play on an uncalibrated game to
 the first stitched frame, without the time the operator spends answering
-dialogs. What each step has to become, and what it takes at `08bb1f21a`,
-which is master `85b5af7d0` with the changes described above:
+dialogs. What each step has to become, and what it takes at `7169a0159`,
+which is master `85b5af7d0` with the changes described above and those of the
+three sections that follow this one:
 
 | Step | Today | Budget |
 | --- | ---: | ---: |
 | `hstream-cli --clean` helper process | removed; Play's cleanup in process takes 0.03 to 0.05 s | 0, removed |
-| Process start to the captured frames | 4.1 s on NFS; 3.9 and 3.8 s on local disk | 2.0 s |
-| Stills: download, encode what is kept, tag | 1.8 s on NFS; 1.6 s on local disk | 1.5 s |
+| Process start to the captured frames | 2.8 s on NFS and on local disk | 2.0 s |
+| Stills: download, encode what is kept, tag | 0.5 s before the Hugin tools and 0.41 and 0.22 s after the render on NFS; 0.4 s and 0.05 and 0.08 s on local disk | 1.5 s |
 | Match features | 0.7 s on NFS and on local disk | 1.0 s |
-| Hugin project, optimizer, projection | 0.5 s on NFS; 0.1 and 0.2 s on local disk | 0.5 s |
+| Hugin project, optimizer, projection | 0.1 and 0.2 s on NFS; 0.1 s on local disk | 0.5 s |
 | Leveling dialog's own work | 5.0 s | 0.5 s |
 | Crop dialog's own work | 0.4 s | 0.5 s |
-| Maps, seam, panorama | 2.68 and 2.64 s on NFS; 1.25 and 1.24 s on local disk | 1.5 s |
-| Validate, hash, publish | 1.20 and 1.53 s on NFS; 1.15 and 1.14 s on local disk | 0.3 s |
-| Load the stitcher | 3.3 s on NFS; 0.9 s on local disk | 0.5 s |
-| Tear down and rebuild after the solve | none in these runs of Stitching Calibration mode, which keep their graph; 5.0 s in Program mode on NFS | 0, no rebuild |
-| Program mode: the timed mask pass | 8.8 s on NFS | 3.0 s |
+| Maps, seam, panorama | 1.65 and 1.72 s on NFS; 1.10 and 1.06 s on local disk | 1.5 s |
+| Validate, hash, publish | 0.19 s on NFS; 0.28 s on local disk | 0.3 s |
+| Load the stitcher | 0.20 and 0.21 s on NFS; 0.16 and 0.18 s on local disk | 0.5 s |
+| Tear down and rebuild after the solve | none in these runs of Stitching Calibration mode, which keep their graph; 2.0 s in Program mode on NFS | 0, no rebuild |
+| Program mode: the timed mask pass | 4.8 s on NFS | 3.0 s |
 
 The budgets add up to 8.3 s in Stitching Calibration mode and 11.3 s in
 Program mode, not to 5 s. The table says where each step has to go. It does
@@ -1774,39 +1787,50 @@ teardown, the configuration and the graph in front of them.
 Today's column is not one run. The start of the process and the solve's rows
 are two runs of timeline 3's command with the game on NFS and two with it on
 local disk, on 2026-12-13 while the host was quiet (one-minute load 1.5 to
-4.3, the runs' own). They took 15.0 and 15.3 s of machine time on NFS and 9.8
-and 9.7 s on local disk, where timeline 3's run took 117.8 s. A cell with one
+4.3, the runs' own). They took 6.8 and 6.7 s of machine time on NFS and 5.8 s
+twice on local disk, where timeline 3's run took 117.8 s. A cell with one
 figure for a filesystem had it in both runs. "Process start to the captured
-frames", "Hugin project, optimizer, projection" and "Load the stitcher" are
-the tool's phases "start to captured or retained frames", "Hugin project and
-optimizer" and "up to calibration complete". "Stills" is the eight downloads,
-0.3 s, and the phase "write and tag the solve's stills", 1.5 s on NFS and
-1.3 s on local disk. "Match features" is the longest of the four
-`feature-match` records, which run side by side. "Maps, seam, panorama" is
-`render-native`, and "Validate, hash, publish" is `canvas-validate`,
-`publish-prepare` and `publish-commit` together. On local disk the render is
-under its budget; the 1.4 s more on NFS is 2.0 GB going over the wire. The
-start is a new game's: it infers the camera roles and synchronizes. In the
-later Clean and Play under timeline 2's table, whose roles and offsets were
-kept and whose stills were retained, the process reached its frames in 2.0 s.
-A load on NFS can still take longer when the host reclaims memory during it:
-5.4 and 7.2 s were recorded ("The stitcher load on NFS").
+frames" and "Hugin project, optimizer, projection" are the tool's phases
+"start to captured or retained frames" and "Hugin project and optimizer".
+"Stills" before the Hugin tools is the eight downloads, 0.3 s, and the phase
+"write and tag the solve's stills", which holds the pair's stand-ins: 0.2 s
+on NFS and 0.1 s on local disk. The stills are encoded and tagged beside the
+tools and the render. After the render the solve waits for them
+(`frame-await`, 0.19 and 0.00 s on NFS and 0.03 and 0.06 s on local disk) and
+asks `pto_gen` again with them (0.22 s on NFS, 0.02 s on local disk). "Match
+features" is the longest of the four `feature-match` records, which run side
+by side. "Maps, seam, panorama" is `render-native`, and "Validate, hash,
+publish" is `canvas-validate`, `publish-prepare` and `publish-commit`
+together. On local disk the render is under its budget. On NFS, where its
+741 MB go over the wire, it is 0.15 and 0.22 s over. "Load the stitcher" is
+the load's records together, `load-source-check` to `load-gpu`. That load
+takes the renderer's images: `load-snapshot` and `load-masks` say
+`rendered images`. The start is a new game's: it infers the camera roles and
+synchronizes. In the later Clean and Play under timeline 2's table, whose
+roles and offsets were kept and whose stills were retained, the process
+reached its frames in 2.0 s.
 
 Those four runs keep their graph after the solve: `calibration/restart` says
 `kept`, as it does with unrestricted playback where the solve's frames and
 playback both start at zero. Timeline 2's run, at 00:04:30, rebuilt its graph
 in 3.3 s, with the second a teardown used to wait ([Teardown](#teardown)).
 What follows the load in the four runs is the check of the completion
-message: 0.56 s on NFS, where it hashes the generation again and the tool
-prints it as "tear down and rebuild for playback", and 0.01 s on local disk.
+message: 0.03 s on NFS, where it hashes the generation again, and 0.00 s on
+local disk.
 
 The two Program rows are one Program run of a new game on NFS that evening,
-30.2 s of machine time up to "Playback restarted". The mask pass is its 3.7 s
-from the teardown of the alignment graph to the mask frame (`teardown` 0.17 s,
-`stitching` 1.01 s, `pipeline` 0.14 s, `video` 2.28 s, `first-batch` 0.11 s)
-and the 5.1 s from that frame to the published mask
+14.0 s of machine time up to "Playback restarted". The mask pass is its 1.3 s
+from the teardown of the alignment graph to the mask frame (`teardown` 0.18 s,
+`stitching` 0.28 s, `pipeline` 0.14 s, `video` 0.63 s, `first-batch` 0.11 s)
+and the 3.5 s from that frame to the published mask
 ([The mask pass](#the-mask-pass)). The rebuild is the tool's "tear down and
 rebuild for playback" after the mask.
+
+The trees below this one ran in turns with it. `08bb1f21a`, which is master
+with the changes described above, took 15.0 and 15.3 s on NFS, 9.8 and 9.7 s
+on local disk and 30.2 s in Program mode. With the start-up overlap
+(`066d9a5f9`) it took 13.5 and 14.1 s and 8.7 s twice, and with the stills
+hand-off as well (`55586daa2`) 12.9 and 14.0 s and 7.4 s twice.
 
 The two dialog rows are the later run under timeline 2's table; the runs
 above open no dialog.
@@ -2328,6 +2352,13 @@ where `066d9a5f9` took 13.5 and 14.1 s and 8.7 s twice. From the last match
 to the end of `publish-commit` the solve took 4.89 and 5.56 s on NFS against
 5.67 and 5.87 s, and 2.70 and 2.67 s on local disk against 4.05 and 3.90 s.
 
+What this section says of the published files and of the stitcher load after
+the solve was true of the classic files a render wrote then. A render now
+writes its maps and its seam in the compact form, on which `canvas-validate`
+and `publish-prepare` take 0.14 and 0.02 s on NFS, and the first load takes
+the renderer's images in 0.2 s
+([Unit floor](#unit-floor-compact-artifacts-and-the-first-load)).
+
 Three changes, one commit each:
 
 1. The renderer takes the frames. The solve keeps the two frames of the pair
@@ -2731,3 +2762,519 @@ build.
   too: they were done within 0.1 s of the render's end in these runs.
 - Before a leveling or crop prompt the attempt still waits for the whole
   stills, 1.1 s, because the dialogs read them.
+
+## Unit floor: compact artifacts and the first load
+
+After the in-process render, what a calibration still did between the maps and
+the first stitched frame was move bytes. It wrote 2.0 GB, decoded what it had
+just written to validate it, hashed it, and the stitcher then copied, checked,
+hashed and decoded 1.3 GB that the same process had rendered seconds earlier.
+Three changes, one commit each:
+
+1. An in-process render writes small files: Deflate coordinate maps, a
+   `mapping_000N.tif` with the placement tags over one 8-bit coverage sample a
+   pixel instead of the camera's remapped pixels, and a 1-bit seam.
+   `panorama.tif` keeps its form. `docs/game-storage.md` has the table.
+2. A staged in-process render is validated on the images its files were
+   encoded from, not by decoding the staged files.
+3. The stitcher's first load after that render takes those images instead of a
+   snapshot of the published files (`lock_stitching_artifacts_for_stitcher`,
+   `stitching/ControlMaskImages`). A stitcher load that reads the files
+   instead releases them. They are kept only for a caller that asks, which the
+   stitcher's own configure and reframe calls do: a process that publishes
+   without a stitcher, a web job's saved-view edit or `stitching-replay`,
+   keeps none.
+
+`nona` and `enblend` output, promoted generations, generations already on disk
+and every later load are handled as before.
+`docs/dynamic-one-pass-stitching.md` describes the three and what the first
+load proves now.
+
+The figures of this section are the unit against its base, `1e6a5f796`, which
+had neither the start-up overlap nor the stills hand-off: its render decodes
+the two stills, and a run takes longer to reach the render there than it does
+now. [Target](#target) has the three changes together on a quiet host: a
+complete calibration in 6.8 and 6.7 s with the game on NFS and in 5.8 s twice
+with it on local disk, where the tree below (`55586daa2`) took 12.9 and
+14.0 s and 7.4 s twice.
+
+### Before and after
+
+Timeline 3's command on a new game, `hstream-cli --stitching-calibration-only
+--enable-sinks=FAKE -t=1`, canvas 16526x5418. The base (`1e6a5f796`, built in a
+clone) and this unit ran in turns inside one hold of the timing lock on `mini`
+while other jobs used it: the load average was 12 to 19 at the start of each
+run. Two runs each, in seconds.
+
+| Record | NFS, before | NFS, after | Local disk, before | Local disk, after |
+| --- | ---: | ---: | ---: | ---: |
+| `render-native` | 2.85, 2.57 | 1.59, 1.61 | 1.40, 2.09 | 1.33, 1.29 |
+| `render-write`, the eight files summed | 10.89, 6.29 | 2.19, 2.30 | 2.23, 2.69 | 2.36, 2.06 |
+| `render-write`, the longest | 2.13, 1.57 | 0.86, 0.85 | 0.65, 0.89 | 0.54, 0.50 |
+| Bytes written | 2016.9 MB | 741.3 MB | 2016.9 MB | 741.3 MB |
+| `canvas-validate` | 1.09, 1.02 | 0.14, 0.13 | 0.41, 0.48 | 0.13, 0.12 |
+| `publish-prepare` | 0.90, 0.56 | 0.02, 0.02 | 0.58, 0.65 | 0.05, 0.04 |
+| `publish-commit` | 0.04, 0.03 | 0.03, 0.03 | 0.27, 0.32 | 0.23, 0.35 |
+| `load-source-check` | 0.05, 0.05 | 0.05, 0.05 | 0.31, 0.40 | 0.03, 0.04 |
+| `load-snapshot` | 1.82, 1.92 | 0.00, 0.00 | 0.03, 0.02 | 0.00, 0.00 |
+| `load-snapshot-check` | 0.30, 0.30 | | | |
+| `load-identity` | 0.55, 0.57 | | | |
+| `load-masks` | 0.48, 0.49 | 0.06, 0.05 | 0.45, 0.65 | 0.05, 0.08 |
+| `load-verify` | 0.56, 0.61 | 0.05, 0.04 | 0.00, 0.00 | 0.00, 0.00 |
+| `load-gpu` | 0.10, 0.12 | 0.10, 0.09 | 0.10, 0.17 | 0.09, 0.11 |
+| **Validate, hash, publish and load** | **5.91, 5.67** | **0.46, 0.42** | **2.14, 2.70** | **0.57, 0.75** |
+| Phase "maps, seam, panorama, publication" | 5.2, 4.4 | 1.8, 1.8 | 2.7, 3.6 | 1.8, 1.8 |
+| Start to "calibration complete" | 19.7, 18.6 | 12.1, 11.7 | 12.1, 14.0 | 15.5, 11.7 |
+
+The longest write is a camera's RGBA remap or the panorama before, and the
+panorama after. The last row is the whole run, and it is noisy in the part
+before the solve, which is not this unit's: the local run of 15.5 s took 13.5 s
+to reach the render and the one of 11.7 s took 9.6 s.
+
+Six more runs of the unit an hour earlier, three on each filesystem at load
+averages of 8 to 24: the bold row was 0.36, 0.71 and 0.57 s on NFS and 0.78,
+0.67 and 0.83 s on local disk, and the load alone 0.20 to 0.41 s and 0.29 to
+0.48 s.
+
+Over a whole run the process wrote 3.84 GB before and 1.26 GB after with the
+game on NFS, where the load's private copy on local scratch was 1.3 GB of the
+difference, and 2.54 and 1.26 GB with the game on local disk; from the server
+it read 2.3 to 2.8 GB before and 0.4 to 0.5 GB after. Keeping the images for
+the load does not show in its memory: `hstream-cli` peaked at 6.66 to 6.76 GB
+resident in the four base runs and at 6.71 to 6.92 GB in eight of the unit's
+ten, with 7.4 and 7.5 GB in the other two. That peak is not the hand-over's:
+one run of the base and two of the unit's first step alone, earlier the same
+night, reached 7.5 GB as well.
+
+The plan expected 0.13 s to publish and 0.26 s to load on NFS, and 0.19 and
+0.18 s on local disk. On NFS the table has 0.19 and 0.18 s to publish and 0.26
+and 0.23 s to load. On local disk publishing takes 0.41 and 0.51 s:
+`publish-commit` is the journal's syncs on ext4, 0.23 and 0.35 s, as it was
+before the change (0.27 and 0.32 s), where the plan assumed 0.11 s. The load
+there is 0.17 and 0.23 s. `canvas-validate` is 0.12 to 0.14 s where the plan
+measured 0.04 s for the scan of the images: the rest is the file checks that
+stay, the required files, the project, each placement file's first and last
+strip and the headers.
+
+What is left between the maps and the stitcher's masks is `panorama.tif`. In
+the second NFS run the maps existed 0.57 s into the render. The six mapping
+files were complete 0.31 s later, and the panorama, written in 0.85 s, 1.03 s
+later, which is when the render ended; validation, publication and the load
+then took 0.42 s. Publishing the panorama after the stitcher has its maps is
+the next step of the plan and is not done here.
+
+### On a quiet host
+
+The same pairs ran in turns again in one hold of the lock while the host was
+quiet, at a load average of 4 to 7. Two runs each, in seconds.
+
+| Record | NFS, before | NFS, after | Local disk, before | Local disk, after |
+| --- | ---: | ---: | ---: | ---: |
+| `render-native` | 2.48, 2.55 | 1.57, 1.54 | 1.24, 1.35 | 1.14, 1.12 |
+| `render-write`, the eight files summed | 6.12, 6.31 | 2.16, 2.22 | 1.87, 2.09 | 1.83, 1.83 |
+| `render-write`, the longest | 1.51, 1.58 | 0.83, 0.82 | 0.51, 0.63 | 0.40, 0.41 |
+| `canvas-validate` | 0.70, 0.62 | 0.14, 0.14 | 0.41, 0.41 | 0.13, 0.13 |
+| `publish-prepare` | 0.55, 0.56 | 0.02, 0.02 | 0.57, 0.57 | 0.03, 0.04 |
+| `publish-commit` | 0.04, 0.05 | 0.04, 0.03 | 0.22, 0.19 | 0.15, 0.21 |
+| `load-snapshot` | 3.31, 4.22 | 0.00, 0.00 | 0.02, 0.02 | 0.00, 0.00 |
+| `load-masks` | 0.47, 0.43 | 0.05, 0.05 | 0.43, 0.43 | 0.05, 0.05 |
+| The load, `load-source-check` to `load-gpu` | 5.39, 6.25 | 0.24, 0.21 | 0.85, 0.86 | 0.17, 0.16 |
+| **Validate, hash, publish and load** | **6.69, 7.47** | **0.44, 0.39** | **2.06, 2.03** | **0.49, 0.55** |
+| Phase "maps, seam, panorama, publication" | 3.8, 3.8 | 1.8, 1.8 | 2.5, 2.5 | 1.5, 1.5 |
+| Phase "up to calibration complete" | 5.5, 6.3 | 0.3, 0.3 | 0.9, 0.9 | 0.2, 0.2 |
+| Machine time of the run | 18.8, 19.9 | 11.2, 10.8 | 11.1, 11.3 | 9.5, 9.6 |
+
+The base's copy of the generation from the server to local scratch,
+`load-snapshot`, took 3.3 and 4.2 s here against 1.8 and 1.9 s on the loaded
+host. The phase "up to calibration complete" also holds the completion
+message, which hashes the generation once more on NFS: 0.56 and 0.58 s for the
+base's 1.3 GB, 0.05 and 0.03 s for the compact files. The process wrote 3.84 GB
+before and 1.26 GB after on NFS, 2.54 and 1.26 GB on local disk, read 1.87 GB
+from the server before and 0.36 GB after, and peaked at 6.63 to 6.71 GB
+resident before and 6.69 to 6.76 GB after.
+
+These runs of the unit are of `ee628040c`. Its last code commit releases the
+images a stitcher load did not take. At that commit two more runs on each
+filesystem, at a load average of 3, gave 0.38 and 0.39 s in the bold row on
+NFS and 0.49 and 0.52 s on local disk, and a machine time of 10.8 and 10.7 s
+and of 9.3 and 10.2 s.
+
+### What the render writes
+
+| Canvas | The seven files the stitcher loads, before | After | With `panorama.tif`, before | After |
+| --- | ---: | ---: | ---: | ---: |
+| 16526x5418, the reference | 1300.6 MB | 25.0 MB | 2016.9 MB | 741.3 MB |
+| 12050x3259, cropped | 613.2 MB | 27.9 MB | 927.4 MB | 342.1 MB |
+
+For the reference canvas the two x maps are 8.8 MB each, the two y maps 3.6
+and 3.5 MB, each placement file 90 KB and the seam 40 KB instead of 109 KB.
+In the cropped view the second camera's x map compresses less, to 14.4 MB,
+which is why its seven files are not smaller than the reference's.
+
+The maps are Deflate without a predictor, zlib level 6, compressed strip by
+strip on the writer's threads. hm-cupano's loader, timed three times on the
+reference generation with its four maps in each form, the placement files and
+the seam the same:
+
+| The four maps | Size | Loader |
+| --- | ---: | ---: |
+| Deflate level 6, no predictor, as written | 24.7 MB | 0.32 to 0.34 s |
+| Uncompressed | 433.5 MB | 0.27 to 0.30 s |
+| Deflate level 6 with a horizontal predictor | 5.9 MB | 0.61 to 0.62 s |
+| Deflate level 1, no predictor | 77.8 MB | 0.46 to 0.48 s |
+
+A predictor would save 19 MB and cost every load from the files 0.3 s.
+
+`panorama.tif` stays as it was: 16-bit RGBA in uncompressed strips, 716 MB for
+the reference canvas. Lossless Deflate (zlib level 1, horizontal predictor,
+173 MB) was measured against it with `panorama-render` on the reference
+project, three rounds on each filesystem at load averages of 6.5 to 8.8, as
+the time of the panorama's `render-write`:
+
+| | Local disk | NFS |
+| --- | ---: | ---: |
+| Uncompressed, composed on 8 threads | 0.42, 0.50, 0.54 s | 0.85, 0.88, 0.87 s |
+| Deflate on 8 threads | 0.88, 0.78 s | 0.96, 0.79, 0.92 s |
+| Deflate on 16 threads | 0.65, 0.72 s | 0.79, 0.64, 0.80 s |
+
+Another job's writes stalled the local disk during the second round of the two
+compressed forms, 2.6 and 2.4 s, which are left out. Compression makes the
+render 0.2 to 0.4 s slower on local disk on either thread count. On NFS it is
+the same on eight threads and 0.1 to 0.2 s faster on sixteen. An hour earlier,
+at load averages of 18 to 30, the uncompressed write took 0.79 and 0.91 s on
+local disk and 0.91 to 1.51 s on NFS, Deflate on eight threads 1.34 and 1.59 s
+and 1.03 to 1.39 s, and on sixteen 0.88 and 1.06 s and 0.94 to 1.14 s.
+A third measurement, at load averages of 14 to 15: uncompressed 0.52, 0.73 and
+0.57 s on local disk and 0.91, 0.88 and 0.96 s on NFS; Deflate on eight
+threads 0.95, 0.95 and 0.99 s and 1.01, 0.95 and 0.94 s; on sixteen 0.73 and
+0.69 s, with a third run of 11 s behind another job's writes, and 0.84, 0.84
+and 0.82 s. The panorama is not compressed, because it would slow the render
+on local disk. The price is 543 MB of disk a game, and 0.1 to 0.2 s on NFS on
+a host with idle cores. The uncompressed panorama's samples are the base's:
+the two files differ in one byte of 716,304,660, the last digit of the TIFF
+software tag.
+With no RGBA remaps to write beside it, the panorama's strips are composed on
+eight threads instead of four: 0.47, 0.53 and 0.47 s against 0.61, 0.55 and
+0.58 s on local disk, and 0.82, 0.83 and 0.85 s against 1.03, 0.87 and 0.87 s
+on NFS, at a load average of 8 to 9.
+
+A canvas wider than the reference has larger maps: a leveled view without a
+crop, 21471x11613 with camera rectangles of 148 and 153 megapixels, has x maps
+of 37.5 and 39.6 MB and y maps of 13.3 and 12.0 MB, 103 MB for the seven files
+where the classic form has 3.6 GB. `kMaximumCopiedSnapshotBytes` went from 16
+to 64 MiB so that a rollback copy or an in-game load snapshot still copies
+such a map instead of reflinking a file written moments earlier.
+
+### Later loads
+
+One load gets the renderer's images. A second process, and each later pipeline
+of the same process, loads the compact files:
+
+| Load | Seconds | Of which |
+| --- | ---: | --- |
+| Second process, NFS | 0.60 | snapshot on local scratch 0.02, its check 0.13, hash 0.01, `load-masks` 0.29, `load-verify` 0.02 |
+| Second process, local disk | 0.71 | `load-source-check` 0.13, `load-masks` 0.42 |
+| Second process, local disk, `HM_TEST_STITCH_UNRELIABLE_METADATA=1` | 0.91 | snapshot 0.25, its check 0.12, `load-masks` 0.29 |
+| First load with `HM_STITCH_HANDOFF=0`, NFS | 0.65 | `load-masks` 0.34 |
+| Program mode on NFS: after the solve, mask pass, playback | 0.26, 0.55, 0.67 | the first from the images, the others from the files |
+
+The same loads of the base's files took 3.9 to 4.1 s on NFS and 0.9 to 1.2 s
+on local disk in the table above. Decoding is faster too: hm-cupano's loader
+takes 0.28 to 0.32 s for the compact files and 0.50 to 0.55 s for the base's,
+because the 1-bit seam decodes in 0.11 s where the 8-bit one takes 0.34 s.
+The Program-mode run (`HM_NO_SCOREBOARD=1`, to "playback restart complete")
+took 29.5 s, with the timed mask pass loading the compact generation from its
+files.
+
+The same loads were measured twice more on a quiet host, at load averages of
+3 to 9. A second process took 0.54 and 0.53 s on NFS and 0.51 and 0.51 s on
+local disk, and 0.57 and 0.52 s with `HM_TEST_STITCH_UNRELIABLE_METADATA=1`.
+The first load with `HM_STITCH_HANDOFF=0` took 0.56 and 0.53 s on NFS and
+0.51 s on local disk. A second process on the base's generation took 2.62 s
+on NFS (snapshot 0.67, its check 0.29, hash 0.54, `load-masks` 0.45,
+`load-verify` 0.55) and 0.85 s on local disk. Two more Program-mode runs on
+NFS took 25.5 and 20.3 s, with loads of 0.27, 0.66 and 0.65 s and of 0.21,
+0.49 and 0.48 s.
+
+### The stitcher gets the same masks
+
+Three equalities, each checked on the reference project and on the cropped one:
+
+- The masks `FillControlMasks` makes of a render's images equal what
+  hm-cupano's `ControlMasks::load` makes of that render's files, in both forms.
+- The compact files load to the same masks as the classic ones.
+- The classic files are the base's, byte for byte: the base's `panorama-render`
+  and this one under `HM_STITCH_ARTIFACT_FORMAT=classic` wrote eight identical
+  files for each project.
+
+The first two are a mode of `control_mask_images_test` that is off by default:
+
+```
+HSTREAM_TEST_CONTROL_MASKS_PROJECT=<directory with autooptimiser_out.pto, left.png, right.png> \
+HSTREAM_TEST_CONTROL_MASKS_SCRATCH=<scratch directory> \
+  bazel-bin/src/libs/stitching/control_mask_images_test
+```
+
+It printed a 16526x5418 canvas with cameras at (0, 0) and (6520, 0), and a
+12050x3259 one with cameras at (0, 0) and (3674, 0). This mode and the one of
+`player_frame_overlap_test` in the table below (`HSTREAM_TEST_OVERLAP_GAME`)
+are manual: no automatic run sets their variables, so a change to what they
+call has to run them by hand. In the pipeline, a run
+with `HM_STITCH_VERIFY_HANDOFF=1` and `HM_STITCH_VALIDATE_STAGED_FILES=1` on
+each filesystem decoded the staged and the published files beside the images
+and found them equal. The generation the base's CLI and this unit's CLI
+published for the same solve decode to the same four maps, the same seam
+labels and the same placements.
+
+The desktop did the same on a cropped view. Clean, then Play in Stitching
+Calibration mode, with the leveling and crop dialogs answered by the test
+driver and both switches on, game on NFS, load average 5 to 7: one render of
+the 12050x3258 canvas (`render-native` 1.42 s), `canvas-validate` 0.44 s on
+the images and the files, a first load of 0.32 s from the images with the
+published files decoded beside them (`load-masks` 0.22 s), and 0.30 s for the
+load of the pipeline rebuilt for playback, from the files. The run took 20.1 s
+from Clean to the first stitched frame, 14.3 s of it the machine's. The same
+in Program mode, at a load average of 10 to 12, took 31.9 s to the first
+Program frame, 26.0 s of it the machine's: the three loads took 0.32, 0.29
+and 0.28 s, the first from the images and compared with the files, and the
+timed mask pass published its mask over the compact generation. Both runs
+were repeated at the unit's last code commit, at load averages of 3 to 6:
+22.0 s from Clean to the first stitched frame, 16.3 s of it the machine's,
+with loads of 0.33 and 0.32 s; and 28.2 s to the first Program frame, 22.4 s
+of it the machine's, with loads of 0.32, 0.29 and 0.34 s.
+
+### Who reads a compact generation
+
+Every reader found by searching for the artifact names, and how it was held
+to a compact generation:
+
+| Reader | Reads | Checked by |
+| --- | --- | --- |
+| hm-cupano `ControlMasks::load`, for the NVIDIA stitcher element and the AMD stage through `LoadControlMasks` | maps, placement tags, seam | `panorama_render_test`, `control_mask_images_test`; the second-process and Program-mode loads above. The AMD stage ran on AMD hardware on 2026-12-13, see "Older software and other platforms". |
+| The load's own checks in `ConfigureStitching.cpp` and `CanvasConstraintCheck.cpp`: dependency order, byte bounds, placement tags, map headers, seam layout and labels, fingerprint, snapshot | tags, headers, seam, bytes | `configure_stitching_test`, on trusted and untrusted metadata, with the lightweight canvas check; the loads above |
+| `HuginProject.cpp`: validation from files, `PromoteArtifacts`, `Reframe`, seam and map normalization | maps, seam, tags; a reframe reads the project and the stills | `hugin_project_test`: a native generation is promoted with its files as they are, a view is reframed again from a compact generation, a staged render validates from its files alone |
+| The timed rink-mask pass | a load from the files | the Program-mode run above |
+| `PlayerFrameOverlap.cpp`, an experiment's frame selection | placement tags, map scanlines | `HSTREAM_TEST_OVERLAP_GAME=<game> player_frame_overlap_test` printed the same canvas, mask and hash for a compact game and for the base's game |
+| `PlaybackRinkMap.cpp`, `RinkMapBackend.cpp`, the seam repair in `ConfigureStitching.cpp` | placement tags | the placement reader of the second row |
+| The saved-still preview, desktop and web (`StitchingStillImage.cpp`, `CalibrationImage.cpp`, `WebSavedCalibration.cpp`) | `s.png` or `panorama.tif`; the maps and the seam by `stat` only | `hstream-web-job` `calibration-still-read` on copies of a compact and of the base's game, marked complete by hand because a CLI run has no desktop owner: both previews are 2048x671 from `panorama.tif` and byte-identical. On the game the desktop run above calibrated it needed no marking and gave the 2048x553 still of the cropped view. |
+| The leveling and crop dialogs, the rink map, `StitchingReframe.cpp`, the web adapters | `autooptimiser_out.pto`, `hm_project.pto`, `left.png`, `right.png`, `stitching_canvas_provenance` | these five files are byte-identical in the two generations; the desktop run above went through both dialogs |
+| `RinkFramingControls.cpp`, `WebCalibrationControls.cpp` | names, for `stat` and existence | reading the code |
+| `hstream-calibration-export` | the load, then a byte copy with a SHA-256 of each file | run on the game the desktop's Program-mode run calibrated: it exported the 12050x3258 generation with its mask |
+| `scripts/benchmark_stitching.py` and the other scripts | TIFF tags through their own parser, byte copies, `panorama.tif` | reading the code; not run |
+| HockeyMON `hmlib/stitching`: `load_native_calibration`, `validate_artifact_generation`, `read_mapping_arrays`, `load_owner_seam_mask`, `read_mapping_canvas_size`, the same files at hstream's pin and in the checkout that ran | tags, maps, seam, each file's SHA-256 | run on that export: the manifest verifies, and the maps and the seam equal a decode of the game's own files. Run on the reference generation against the base's as well: the same canvas, positions, maps and seam |
+| HockeyMON's Python blender, `blender2.make_seam_and_xor_masks` | **the camera pixels of `mapping_000N.tif`**, when it rebuilds a seam with `enblend` | not supported on a compact generation, see below |
+| HockeyMONWeb | names, upper byte bounds, copies, the sidecar | reading the code; it needs nothing |
+
+HockeyMON's Python blender (`stitching.python_blender`, not the default)
+rebuilds `seam_file.png` with `enblend` from the two `mapping_000N.tif` files
+when the seam is missing, when the rebuild is forced, or when a mapping file is
+newer than the seam. A compact generation has coverage in those files, not
+pixels, so such a rebuild would make a seam from two masks. The render writes
+the seam after the six mapping files so that the timestamps never ask for it,
+and a copy that keeps timestamps keeps that; a copy that does not could ask
+for it. Nothing in HockeyMON was changed. It would need to refuse the rebuild
+for a placement file that has one sample a pixel.
+
+### Older software and other platforms
+
+The installed package (`0.0.1797101569+git.e289fa6`, master before the
+in-process renderer) was run on a copy of a game this unit calibrated: it
+validated the generation, loaded it in 0.5 s (`load-validate` 0.13 s,
+`load-masks` 0.27 s), played to the end of the run and left the eight files as
+they were. It rebound the sidecar to the copy's files and kept its generation
+and fingerprint, which is its own hash over the compact bytes. Its
+`hstream-web-job` made the same saved-still preview as this unit's. A later
+package of master (`0.0.1797170467+git.072923e`) did the same with a copy of
+another game the unit calibrated: `load-validate` 0.16 s, `load-masks` 0.33 s,
+the eight files untouched, the sidecar rebound with its generation and
+fingerprint kept, and the same saved-still preview. The hm-cupano loader
+HockeyMON pins (`ffc0043`) loads the compact generation to the same masks.
+
+`control_mask_images_test`, `panorama_render_test`, `hugin_project_test`,
+`configure_stitching_test` and `transaction_state_test` pass under ROCm and
+in the Ubuntu 24.04 package builder image with OpenCV 4.6.0, libtiff 4.5.1 and
+libpng 1.6.43. That image predates the one that carries DeepStream, so the run
+installed the package at its start, as the image's own entry point does. The
+first four pass on the Jetson. `transaction_state_test` passed there in six
+runs of the unit and of its base, then failed in one full run and in 3 of 5
+repeats at the head while other jobs held the Jetson at a load average above
+30. The cases that fail are the recovery markers', which the unit does not
+touch: they compare a directory's modification time with a marker's, and that
+kernel stamps both on a 4 ms tick. On the Jetson four other tests of the
+stitching library fail as they do at the base, and `scoreboard_selector_test`
+fails in some runs there, at the base and at the head alike. The stitcher
+element's `one_pass_stitcher_test`, which needs a GPU, passes on `mini` and on
+the Jetson.
+
+The AMD stage's load ran on AMD hardware on 2026-12-13: `ripper`, an RX 9060
+XT with ROCm 6.4.1, the default ROCm CLI, on two private copies of the game
+that `mini` had calibrated from the same solve, one in each form. With
+`apply_camera.crop_output_image=0` the encoded Program picture is the whole
+panorama. The build before this unit on the classic copy, this unit on the
+classic copy and this unit on the compact copy wrote the same 120-frame HEVC
+stream bit for bit, with the same 2,469 track observations.
+`hip_program_fixture --verify-reset`, which creates the stitcher by itself as
+well, passed on the compact copy on its fifth run; the four before it stopped
+at the fixture's seek, after stitching, in the VA playlist's chapter identity
+check (`Playlist chapter changed after discovery`). The shared element's
+`one_pass_stitcher_hip_test` passes. `docs/amd-gpu.md` has the command, the
+stream's hash and the load records: the lock's four records took 3.7 to 4.7 s
+for the classic copy and 1.0 to 1.9 s for the compact one on that host's NFS
+mount. A copy calibrated on one host and loaded on the other kept its
+generation token and fingerprint; the second host's first load rewrote the
+bindings, where the same NFS file has another device number.
+`saved_stitcher_graph_test` fails on that host with the same assertion at
+master, at the base and at the head.
+
+### Records and switches
+
+- `render-write` carries the file and its size: `mapping_0000_x.tif 8790054
+  bytes`. `render-native` ends with `compact` or `classic`.
+- `canvas-validate` says what the coordinate pairs and the seam labels were
+  read from: `rendered images`, `rendered images and files`, or `files`.
+- `load-snapshot` and `load-masks` say `rendered images` for the load that was
+  handed them. That load prints no `load-snapshot-check` and no
+  `load-identity`. `load-masks` says `rendered images and files` when
+  `HM_STITCH_VERIFY_HANDOFF=1` made it decode the published files beside the
+  images, so a log shows whether a run compared them.
+
+Four environment variables, all diagnostic, none a `configs/baseline.yaml` key:
+
+| Variable | Effect |
+| --- | --- |
+| `HM_STITCH_ARTIFACT_FORMAT=classic` | an in-process render writes the uncompressed files with RGBA remaps and an 8-bit seam, byte for byte what it wrote before |
+| `HM_STITCH_VALIDATE_STAGED_FILES=1` | the staged maps and seam are decoded as well and have to equal the images; `canvas-validate` took 0.92 and 1.36 s with it, 0.79 to 0.89 s on a quiet host |
+| `HM_STITCH_HANDOFF=0` | no images are kept: the first load reads the files like every other |
+| `HM_STITCH_VERIFY_HANDOFF=1` | the load that takes the images also decodes the published files and fails unless the masks are equal; `load-masks` took 0.54 and 0.43 s with it, 0.36 to 0.38 s on a quiet host |
+
+The format is `compact` or `classic`, and the other three are `0` or `1`; unset
+or empty is the default. Any other value fails a NONA solve or a reframe where
+it begins, before anything is solved and before the operator's dialogs, in a
+process whose renderer is the in-process one, an Auto Crop solve included.
+Until the pull request's first review round the refusal came at the render,
+after the solve and the dialogs. The three switches used to read every value
+but their one as unset, so that a comparison run started with `=true` passed
+without comparing.
+
+### After review
+
+Five changes followed the three steps, none of them to what a render writes
+or to how a load reads it:
+
+- A native publication keeps its rendered images only for a caller that asked,
+  which the stitcher's own configure and reframe calls do. A web job's
+  saved-view edit and `stitching-replay` held the maps and the labels until
+  they exited: 523 MB for the reference canvas, by the images' sizes.
+- `hugin_project_test` plants defects in the second band of the in-memory
+  scan as well; all of them sat in the first.
+- `load-masks` says when the hand-over was compared with the files.
+- The three switches refuse a value that is neither `0` nor `1`.
+- A second `LoadControlMasks` under a lock that handed its images over is
+  refused. It used to ask hm-cupano to load from the working directory.
+
+The unit's head before them (`88aec264b`) and after them ran in turns inside
+one hold of the timing lock on `mini`, each a from-scratch calibration of a new
+copy on NFS, at a load average of 5.0 to 5.5 when each run began. In seconds:
+
+| Record | Before | After |
+| --- | ---: | ---: |
+| `render-native` | 1.87, 1.85 | 1.52, 1.80 |
+| `render-write`, the eight files summed | 3.46, 2.73 | 2.08, 2.77 |
+| `render-write`, the longest | 1.06, 0.95 | 0.80, 0.93 |
+| `canvas-validate` | 0.14, 0.13 | 0.13, 0.13 |
+| `publish-prepare` | 0.02, 0.02 | 0.02, 0.02 |
+| `publish-commit` | 0.03, 0.03 | 0.03, 0.03 |
+| `load-source-check` | 0.04, 0.04 | 0.04, 0.04 |
+| `load-snapshot` | 0.00, 0.00 | 0.00, 0.00 |
+| `load-masks` | 0.05, 0.05 | 0.05, 0.05 |
+| `load-verify` | 0.04, 0.04 | 0.06, 0.04 |
+| `load-gpu` | 0.09, 0.08 | 0.09, 0.08 |
+| **Validate, hash, publish and load** | **0.42, 0.40** | **0.42, 0.39** |
+| Phase "maps, seam, panorama, publication" | 2.1, 2.1 | 1.7, 2.0 |
+| Machine time of the run | 11.4, 10.6 | 10.3, 10.9 |
+
+Each run wrote the same 741.3 MB. Two more runs of the new head, each alone in
+the lock while other jobs held the host at a load average of 13: without a
+switch, `render-native` 1.77 s, 0.45 s for the bold row and 12.5 s in all;
+with `HM_STITCH_VALIDATE_STAGED_FILES=1` and `HM_STITCH_VERIFY_HANDOFF=1`,
+`canvas-validate` 0.81 s as `rendered images and files`, `load-masks` 0.47 s
+as `rendered images and files`, and 13.4 s in all. Both comparisons found the
+files equal to the images. A run started with `HM_STITCH_VERIFY_HANDOFF=true`
+ended 9.6 s in, after the solve and before the render, and published nothing:
+
+```
+HSTREAM_CALIBRATION stage=calibration status=failed message=INVALID_ARGUMENT: HM_STITCH_VERIFY_HANDOFF must be 0 or 1
+```
+
+The unit adds `-lz` to the renderer's link options and a library to the
+stitcher plugin and to the AMD stages, and the two builder images link with
+different linkers. On the unit's branch only its tests were linked in the
+Ubuntu 24.04 image. Both packages were built once the unit was merged with the
+levels under it, at `4c74c7bd5` on `mini`: `scripts/make_deb_docker.sh
+--target-ubuntu=24.04` and `--target-ubuntu=26.04` each ended with exit status
+0, in 3 min 54 s and 3 min 17 s, and wrote
+`hstream_0.0.1797234195+git.4c74c7b_amd64.deb`, 304.6 MB and 308.3 MB. In both
+packages `opt/hstream/lib/gst-plugins/libnvdsgst_videoprep.so` needs
+`libz.so.1`, `libtiff.so.6` and `libpng16.so.16`, and both declare `zlib1g`,
+`libtiff6` and `libpng16-16t64`. The packages were built, not installed.
+
+### After the pull request's first review round
+
+Five changes, none of them to what a render writes or to what a load reads
+when nothing goes wrong:
+
+- A load that was handed the images reads the published files once, in the
+  hash of its verification, where a load from the files reads them a second
+  time before it believes a hash that does not match. When that hash does not
+  match, the stage now loads the generation once more, from the files
+  (`VerifyLoadedControlMasks`), and goes on with that load when it finds the
+  same generation and artifact revision. A line on stderr says that the first
+  reading was wrong. Files that did change fail as before, once the second
+  load has given them a new generation identity.
+- `FillControlMasks` no longer lets an exception out of one of its threads: a
+  copy that cannot be allocated is images that cannot be used. A hand-over
+  whose images cannot fill the masks is loaded once more, from the files, in
+  the same way.
+- `LoadControlMasks` refuses artifacts that hold neither images nor a
+  snapshot. It took its game directory for the artifacts' directory there.
+- An unknown value of one of the four switches is refused where a solve or a
+  reframe begins, before `pto_gen` or `pano_modify` is asked. It was refused
+  at the render, after the solve and the operator's dialogs.
+- `configure_stitching_test` holds the second reading of the sidecar before
+  the images are taken.
+
+Runs at the round's head on `mini`, each a from-scratch calibration of a new
+copy on NFS, with other jobs on the host (load averages of 2.4 to 5.2 when
+they began):
+
+- Without a switch: 6.9 s. Its load and publication records are the ones of
+  the quiet-host run before the round, each within 4 ms: `canvas-validate`
+  0.13 s, `publish-prepare` 0.02 s, `publish-commit` 0.03 s, and the first
+  load 0.04, 0.00, 0.04, 0.04 and 0.08 s for `load-source-check`,
+  `load-snapshot`, `load-masks`, `load-verify` and `load-gpu`. The thirteen
+  published files have the SHA-256 of a run before the round. `render-native`
+  took 1.80 s, and 1.89 s in a second run, where the quiet host has 1.65 and
+  1.72 s: every part of the render is a few percent longer on the busier host,
+  `pano_trafo`'s own two runs included (0.49 to 0.53 s against 0.48 to
+  0.49 s). The round changes nothing in the render.
+- With `HM_STITCH_ARTIFACT_FORMAT=classic`: the thirteen files have the
+  SHA-256 of the classic run before the round.
+- With both cross-checks: `canvas-validate` 0.80 s and `load-masks` 0.40 s,
+  both as `rendered images and files`, and 7.9 s in all.
+- Program mode, twice: 15.3 and 15.0 s to "playback restart complete", where
+  the quiet host has 14.0 s. The first load takes 0.22 s from the images in
+  both and the second 0.47 and 0.49 s from the files, as before the round
+  (0.22 and 0.47 s). The third took 0.60 and 0.47 s where the quiet-host run
+  has 0.45 s; in the first run every one of its seven records is longer.
+- With the test hook that makes the hand-over's hash come out wrong once
+  (`HM_TEST_STITCH_MISREAD_HANDOFF_VERIFY=1`): the stitcher loads once more
+  from the files and the calibration completes in 7.4 s. `load-verify` reads
+  `loaded again from the files` and takes 0.48 s, with the second load's
+  `load-source-check`, `load-snapshot` (`copy on local scratch`),
+  `load-snapshot-check` and `load-identity` printed before it, and one line on
+  stderr says that the first reading was wrong.
+- With `HM_STITCH_HANDOFF=yes`: the run ends with exit status 13 and
+  `INVALID_ARGUMENT: HM_STITCH_HANDOFF must be 0 or 1`. No Hugin tool was
+  asked, and the game's state holds no stitching file. The failure is printed
+  1.6 s after the control points are matched: the solve waits for the stills
+  that are still being written before it returns.

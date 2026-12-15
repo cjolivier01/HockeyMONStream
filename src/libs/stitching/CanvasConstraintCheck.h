@@ -106,6 +106,10 @@ class PreparedStitchGenerationPublication {
   PreparedStitchGenerationPublication(const PreparedStitchGenerationPublication&) = delete;
   PreparedStitchGenerationPublication& operator=(const PreparedStitchGenerationPublication&) = delete;
 
+  // The logical id and content fingerprint the published sidecar will carry. Empty after Reset().
+  std::string generation_id() const;
+  std::string fingerprint() const;
+
  private:
   struct Impl;
   explicit PreparedStitchGenerationPublication(std::unique_ptr<Impl> impl);
@@ -209,6 +213,16 @@ bool stitch_generation_identity_records_contents(const std::filesystem::path& ar
 // has none and does not rebind one whose bindings moved while its contents
 // stayed; the next generation query does both. Takes the game root.
 absl::StatusOr<StitchArtifactContentIdentity> stitch_artifact_identity_locked(const std::filesystem::path& game_dir);
+
+// The logical id and fingerprint a version-3 sidecar names, when the bindings it
+// recorded are the artifacts' bindings now: each artifact still the inode, size
+// and timestamps it was published with. No value for a missing or older
+// sidecar, and for one whose bindings have moved. Reads no artifact content,
+// so it says what was published, not what the files hold now: a caller on a
+// filesystem with untrusted metadata still has to hash them. The caller must
+// hold the artifact lock. Takes the game root.
+absl::StatusOr<std::optional<StitchArtifactContentIdentity>> stitch_artifact_bound_identity_locked(
+    const std::filesystem::path& game_dir);
 
 // How many times this process has read a whole generation to fingerprint it.
 // Tests only.

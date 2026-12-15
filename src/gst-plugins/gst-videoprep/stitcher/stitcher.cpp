@@ -19,6 +19,7 @@
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
+#include "hstream/src/libs/stitching/ControlMaskImages.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
@@ -672,8 +673,9 @@ absl::Status StitcherPriv::ensure_stitcher() {
 
   // Validate artifacts and normalize the seam in one pass before hm-cupano
   // loading so stale native-over-cap maps are regenerated instead of resized here.
-  // The call reports its own parts as timing records.
-  auto artifacts = hm::stitching::lock_stitching_artifacts_for_load(config_file_, max_output_width_);
+  // The call reports its own parts as timing records. After an in-process render
+  // it hands over the renderer's images instead of a snapshot of the files.
+  auto artifacts = hm::stitching::lock_stitching_artifacts_for_stitcher(config_file_, max_output_width_);
   if (!artifacts.ok()) {
     return artifacts.status();
   }
@@ -704,7 +706,7 @@ absl::Status StitcherPriv::ensure_stitcher() {
     if (try_seam_repair) {
       const absl::Status seam_status = hm::stitching::maybe_create_default_seam_file(config_file_, max_output_width_);
       if (seam_status.ok()) {
-        artifacts = hm::stitching::lock_stitching_artifacts_for_load(config_file_, max_output_width_);
+        artifacts = hm::stitching::lock_stitching_artifacts_for_stitcher(config_file_, max_output_width_);
         if (!artifacts.ok()) {
           return artifacts.status();
         }
@@ -732,14 +734,38 @@ absl::Status StitcherPriv::ensure_stitcher() {
   absl::MutexLock lk(&stitcher_mu_);
   if (!has_stitcher()) {
     hm::pano::ControlMasks control_masks;
-    const std::string load_directory =
-        artifacts->load_snapshot ? artifacts->load_snapshot->directory().string() : config_file_;
-    hm::ScopedStepTimer masks_timer("stitcher", "load-masks");
-    const bool loaded = control_masks.load(load_directory, max_output_width_);
+    // From the renderer's images when the lock handed them over, else from the snapshot's files.
+    hm::ScopedStepTimer masks_timer("stitcher", "load-masks", artifacts->rendered ? "rendered images" : "");
+    bool cross_checked = false;
+    bool masks_loaded_again = false;
+    const absl::Status masks_status = hm::stitching::LoadControlMasks(
+        &*artifacts, config_file_, max_output_width_, &control_masks, &cross_checked, &masks_loaded_again);
+    // The record says when the images were also held to a decode of the published files, and
+    // when they could not fill the masks and the generation was loaded once more, from its
+    // files: `artifacts` is then that load's, whose own records are printed inside this one.
+    if (cross_checked)
+      masks_timer.set_detail("rendered images and files");
+    else if (masks_loaded_again)
+      masks_timer.set_detail("files, after the rendered images could not fill the masks");
     masks_timer.Stop();
+    // The cross-check of handed-over images against the published files fails these ways: the two
+    // differ, or its switch has a value that is neither 0 nor 1. Any other status, the second
+    // load's own among them where the images could not fill the masks, takes the path below,
+    // which says that the masks could not be loaded and not why.
+    if (absl::IsDataLoss(masks_status) || absl::IsInvalidArgument(masks_status))
+      return masks_status;
+    const bool loaded = masks_status.ok();
     if (loaded && artifacts->load_snapshot) {
       hm::ScopedStepTimer verify_timer("stitcher", "load-verify");
-      const absl::Status snapshot_status = artifacts->load_snapshot->verify();
+      // A load that was handed the images has read the published files once, here. When their
+      // hash does not match, the generation is loaded once more, from the files, before anything
+      // is concluded: `artifacts` and the masks are then that load's, whose own records are
+      // printed inside this one.
+      bool loaded_again = false;
+      const absl::Status snapshot_status = hm::stitching::VerifyLoadedControlMasks(
+          &*artifacts, config_file_, max_output_width_, &control_masks, &loaded_again);
+      if (loaded_again)
+        verify_timer.set_detail("loaded again from the files");
       if (!snapshot_status.ok())
         return snapshot_status;
     }
@@ -1344,6 +1370,8 @@ absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
         }
         orientation_ran_ = true;
       }
+      // This element's next load takes what the solve renders in process: ask for its images.
+      const stitching::HuginProject::RenderedImagesRequest rendered_images;
       absl::Status configure_status;
       if (end_relative_calibration_) {
         auto config = stitching::load_game_config_file(hm::game_storage::StatePath(config_file_, "config.yaml"));
@@ -1463,6 +1491,8 @@ absl::StatusOr<videoprep::RuntimeOutputSize> StitcherPriv::PrepareRuntimeOutputS
     CalibrationWatchdogSuspension watchdog_suspension(owner_element_);
     {
       std::lock_guard<std::mutex> artifact_lock(process_calibration_artifact_mu);
+      // As for a solve: the load that follows takes the edited view's rendered images.
+      const stitching::HuginProject::RenderedImagesRequest rendered_images;
       const auto status = stitching::reframe_stitching(
           config_file_,
           calibration_invalidation_id_,
@@ -2450,6 +2480,8 @@ absl::Status StitcherPriv::GenerateOutput(
           // resolved Left/Right assignment. Rediscovery here would discard
           // runtime-only scoreboard exclusions and explicit camera roles.
           orientation_ran_ = true;
+          // The stage this process runs next, when there is one, loads what this solve renders.
+          const stitching::HuginProject::RenderedImagesRequest rendered_images;
           absl::Status configure_status = stitching::configure_stitching(
               config_file_,
               batch_calibration_frame_pairs,

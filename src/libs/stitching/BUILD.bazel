@@ -645,7 +645,7 @@ cc_library(
   srcs = ["PanoramaRender.cpp"],
   hdrs = ["PanoramaRender.h"],
   include_prefix = INCLUDE_PREFIX,
-  linkopts = ["-ltiff", "-pthread"],
+  linkopts = ["-ltiff", "-lz", "-pthread"],
   visibility = ["//visibility:public"],
   deps = [
     ":canvas_constraint_check",
@@ -695,6 +695,40 @@ cc_library(
     "@opencv_linux//:opencv",
     "@com_google_absl//absl/status:status",
     "@com_google_absl//absl/status:statusor",
+  ],
+)
+
+# The live stitcher's control masks from an in-process render's images, for
+# both GPU backends' stitcher stages. See docs/dynamic-one-pass-stitching.md.
+cc_library(
+  name = "control_mask_images",
+  srcs = ["ControlMaskImages.cpp"],
+  hdrs = ["ControlMaskImages.h"],
+  include_prefix = INCLUDE_PREFIX,
+  linkopts = ["-pthread"],
+  visibility = ["//visibility:public"],
+  deps = [
+    ":canvas_constraint_check",
+    ":hugin_project",
+    ":panorama_render",
+    ":stitching_core",
+    "//src/libs/common:game_storage",
+    "//src/libs/common:status_macros",
+    "@hm-cupano//src/pano:canvas",
+    "@opencv_linux//:opencv",
+    "@com_google_absl//absl/status:status",
+  ],
+)
+
+cc_test(
+  name = "control_mask_images_test",
+  srcs = ["ControlMaskImagesTest.cpp"],
+  deps = [
+    ":control_mask_images",
+    ":panorama_render",
+    "//src/libs/common:game_storage",
+    "@hm-cupano//src/pano:canvas",
+    "@opencv_linux//:opencv",
   ],
 )
 
@@ -930,7 +964,9 @@ sh_test(
 CONFIGURE_STITCHING_TEST_DEPS = [
   "@hm-cupano//src/pano:canvas",
   ":canvas_constraint_check",
+  ":control_mask_images",
   ":load_snapshot_scratch",
+  ":panorama_render",
   ":player_frame_selection",
   ":stitching",
   ":transaction_state",

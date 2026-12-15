@@ -16,6 +16,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HomographyMaps.h"
 #include "hstream/src/libs/stitching/PanoramaCrop.h"
+#include "hstream/src/libs/stitching/PanoramaRender.h"
 
 namespace hm::stitching {
 
@@ -317,6 +318,77 @@ class HuginProject {
       int effective_canvas_width,
       int effective_canvas_height,
       double scale);
+
+  // The validation Configure and Reframe run on a staged generation before they
+  // publish it, exposed for its contract tests. With `rendered` holding what an
+  // in-process render encoded the staged maps and seam from, the coordinate
+  // pairs and the seam labels are checked on those images and the staged files
+  // by their headers and tags, the two placement files by their first row and
+  // last strip as well; HM_STITCH_VALIDATE_STAGED_FILES=1 also decodes the
+  // files, which then have to equal the images. Without the images, or once
+  // they have been reset because they do not describe the staged placement,
+  // every check decodes the files. They are also reset when the staged seam
+  // does not fill the canvas, which a render's own always does: that seam is
+  // decoded from its file, after the coordinate pairs were checked on the
+  // images. The rules and their statuses are the same.
+  static absl::Status ValidateStagedRender(
+      const std::filesystem::path& staging,
+      std::optional<PanoramaRendered>* rendered,
+      const std::function<bool()>& is_cancelled = {});
+
+  // HM_STITCH_VALIDATE_STAGED_FILES, HM_STITCH_HANDOFF and
+  // HM_STITCH_VERIFY_HANDOFF are diagnostic switches in the environment: "0"
+  // or "1", and `unset` when the variable is unset or empty. Any other value
+  // is an InvalidArgument error that names the variable, so that a comparison
+  // run with a mistyped value fails instead of passing without having
+  // compared anything. Configure and Reframe refuse such a value of any of
+  // the three, and an unknown HM_STITCH_ARTIFACT_FORMAT, where they begin:
+  // before anything is solved and before the operator's dialogs, for every
+  // NONA solve and reframe of a process whose renderer is the in-process one.
+  // An Auto Crop solve is refused too, although nona and enblend render it. A
+  // process started with HM_STITCH_RENDERER=hugin and a solve with an OpenCV
+  // mapping backend never read the four.
+  static absl::StatusOr<bool> DiagnosticSwitch(const char* name, bool unset);
+
+  // Asks Configure and Reframe, called on this thread while the object lives,
+  // to offer the images of the render they publish (OfferRenderedImages
+  // below). The stitcher holds one around its own configure and reframe calls,
+  // because its next load takes the images. Any other caller (a web job's
+  // saved-view edit, stitching-replay) publishes without one and keeps
+  // nothing, so a process that never runs a stitcher load holds no rendered
+  // images after it.
+  class RenderedImagesRequest {
+   public:
+    RenderedImagesRequest();
+    ~RenderedImagesRequest();
+    RenderedImagesRequest(const RenderedImagesRequest&) = delete;
+    RenderedImagesRequest& operator=(const RenderedImagesRequest&) = delete;
+  };
+
+  // The first stitcher load after an in-process render takes the renderer's
+  // images instead of decoding the files it has just published. For a caller
+  // that holds a RenderedImagesRequest, Configure and Reframe offer what a
+  // published render's maps and seam were encoded from, under the logical id
+  // and fingerprint of the generation they published; one offer is kept for
+  // the process, and every render through them withdraws it, whoever called.
+  // TakeRenderedImages hands the images out once, to a loader that holds
+  // the artifact lock and has found the published sidecar naming that id and
+  // fingerprint with its bindings unchanged
+  // (stitch_artifact_bound_identity_locked): nobody has published, rolled back
+  // or replaced a file since. WithdrawRenderedImages releases an offer nobody
+  // took: the stitcher's load calls it when it returns, whatever it loaded
+  // from, so the images are not kept until the next render.
+  // HM_STITCH_HANDOFF=0 in the environment keeps nothing, so that every load
+  // decodes the published files.
+  static void OfferRenderedImages(
+      const std::string& generation_id,
+      const std::string& fingerprint,
+      PanoramaRendered images);
+  static bool HasRenderedImages(const std::string& generation_id, const std::string& fingerprint);
+  static std::shared_ptr<const PanoramaRendered> TakeRenderedImages(
+      const std::string& generation_id,
+      const std::string& fingerprint);
+  static void WithdrawRenderedImages();
 
   // Builds all Hugin products in a private same-filesystem directory and only
   // publishes them into game_dir after every required mapping has validated.
