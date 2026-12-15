@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1171,6 +1172,95 @@ finally:
             len(self.controller.events(self.plan["workflow_id"], "a")["events"]), count
         )
 
+    def test_finished_attempts_record_how_long_their_worker_ran(self):
+        self.plan["stages"] = [
+            self.stage("a", delay=0.3),
+            self.stage("b", delay=0.3, fail=True),
+            self.stage("c", delay=0.3, catalog_key="c"),
+        ]
+        self.plan["limits"]["max_parallel"] = 1
+        began = time.monotonic()
+        self.controller.register(self.plan, self.game)
+        result = self.wait()
+        ceiling = (time.monotonic() - began) * 1000
+        attempts = {node["id"]: node["attempts"][-1] for node in result["nodes"]}
+        self.assertEqual(
+            {key: attempt["state"] for key, attempt in attempts.items()},
+            {"a": "succeeded", "b": "failed", "c": "succeeded"},
+        )
+        for key, attempt in attempts.items():
+            with self.subTest(stage=key):
+                elapsed = attempt["details"]["elapsed_ms"]
+                # Each fixture task sleeps 300 ms inside its worker, and the
+                # three ran one after another within this test's own wait.
+                self.assertIs(type(elapsed), int)
+                self.assertGreaterEqual(elapsed, 300)
+        self.assertLessEqual(
+            sum(attempt["details"]["elapsed_ms"] for attempt in attempts.values()),
+            ceiling,
+        )
+        directory, _ = self.controller.registry.lookup(self.plan["workflow_id"])
+        root = directory / "attempts" / attempts["c"]["id"]
+        self.assertNotIn(
+            "elapsed_ms", read_json(root / "adoption-intent.json")["details"]
+        )
+        self.assertEqual(
+            read_json(root / "completion.json")["elapsed_ms"],
+            attempts["c"]["details"]["elapsed_ms"],
+        )
+
+    def test_worker_without_a_usable_run_time_still_completes(self):
+        self.plan["stages"] = [self.stage("a")]
+        completion = executor.completion
+
+        def predates(root):
+            # Drop the field before the controller first adopts the result, as
+            # a worker that never reported it would have left it.
+            path = Path(root) / "worker/result.json"
+            if path.exists() and not (Path(root) / "completion.json").exists():
+                result = read_json(path)
+                result.pop("elapsed_ms")
+                write_json(path, result)
+            return completion(root)
+
+        self.controller.register(self.plan, self.game)
+        with patch(
+            "hstream_workflow.controller.executor.completion", side_effect=predates
+        ):
+            result = self.wait()
+        self.assertEqual(result["state"], "succeeded")
+        attempt = result["nodes"][0]["attempts"][-1]
+        self.assertNotIn("elapsed_ms", attempt["details"])
+        # The same retired attempt, adopted again with each value a result
+        # could carry: only a whole, nonnegative number of milliseconds is kept.
+        directory, _ = self.controller.registry.lookup(self.plan["workflow_id"])
+        root = directory / "attempts" / attempt["id"]
+        for index, (reported, kept) in enumerate(
+            (
+                (-1, None),
+                (1.5, None),
+                (True, None),
+                ("7", None),
+                (None, None),
+                (2**53, None),
+                (0, 0),
+                (2**53 - 1, 2**53 - 1),
+            )
+        ):
+            with self.subTest(reported=reported):
+                adopted = self.root / f"adopted-{index}"
+                shutil.copytree(root, adopted)
+                (adopted / "completion.json").unlink()
+                reported_result = read_json(adopted / "worker/result.json")
+                write_json(
+                    adopted / "worker/result.json",
+                    {**reported_result, "elapsed_ms": reported},
+                )
+                value = executor.completion(adopted)
+                self.assertTrue(value["stopped"] and value["cleanup_complete"])
+                self.assertEqual(value.get("elapsed_ms"), kept)
+                self.assertEqual(Controller._work_time(value).get("elapsed_ms"), kept)
+
     def test_retry_omits_removed_candidates_from_binding_and_admission(self):
         self.plan["stages"] = [
             self.stage("a", fail=True, catalog_key="a"),
@@ -1500,6 +1590,12 @@ finally:
                     )
                 )
                 self.assertEqual(self.controller.registry.read()["reservations"], {})
+                # The saved intent carries no run time; it comes back from the
+                # worker's completion when the lost adoption is reconciled.
+                self.assertEqual(
+                    status["nodes"][0]["attempts"][-1]["details"]["elapsed_ms"],
+                    read_json(root / "completion.json")["elapsed_ms"],
+                )
 
     def test_cancel_uncommitted_adoption_intent_without_output_artifacts(self):
         self.plan["stages"] = [self.stage("a", catalog_key="candidate")]
