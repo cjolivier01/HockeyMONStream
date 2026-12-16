@@ -145,6 +145,21 @@ cc_test(
 )
 
 cc_library(
+  name = "calibration_backend_config",
+  srcs = ["CalibrationBackendConfig.cpp"],
+  hdrs = ["CalibrationBackendConfig.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  deps = [
+    ":game_config",
+    "//src/libs/common:config_layers",
+    "//src/libs/common:config_path",
+    "//src/libs/common:status_macros",
+    "@com_google_absl//absl/status:statusor",
+  ],
+)
+
+cc_library(
   name = "game_config",
   srcs = ["GameConfig.cpp", "InputLens.cpp", "CameraSourceStart.cpp"],
   hdrs = ["GameConfig.h", "InputLens.h", "CameraSourceStart.h"],
