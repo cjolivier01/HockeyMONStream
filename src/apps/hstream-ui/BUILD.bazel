@@ -1755,6 +1755,7 @@ cc_library(
         ":camera_experiment_web_preview",
         ":web_job_spec",
         "//src/libs/common:baseline_config",
+        "//src/libs/common:runtime_console",
         "//src/libs/playtracker_replay",
         "//src/libs/stitching:playback_rink_map",
         "@gstreamer",

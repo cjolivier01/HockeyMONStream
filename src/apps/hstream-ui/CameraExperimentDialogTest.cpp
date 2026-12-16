@@ -1391,8 +1391,8 @@ bool rink_comparison(const QStringList& args) {
   }
   // Revisit the beginning after the quarter points to check the warmup
   // samples in both trajectories after a backward seek.
-  for (int part : {1, 2, 3, 0, -7, -8}) {
-    const int frame = part < 0 ? -part : timeline->maximum() * part / 4;
+  const int last = timeline->maximum();
+  for (int frame : {last / 4, last / 2, last * 3 / 4, 0, 7, 8}) {
     for (int view : {native_view, rink_view}) {
       const int inspected = timeline->value();
       views->setCurrentIndex(view);
@@ -1408,8 +1408,11 @@ bool rink_comparison(const QStringList& args) {
           !screenshot->isEnabled() || timeline->value() != frame)
         return false;
       QString error;
-      const QString name = QString("%1-%2").arg(view == native_view ? "baseline" : "rink").arg(
-          part > 0 ? QString::number(part) : QString("sample-%1").arg(frame));
+      const QString sample = frame <= 8 ? QString("sample-%1").arg(frame)
+          : frame == last / 4         ? "1"
+          : frame == last / 2         ? "2"
+                                      : "3";
+      const QString name = QString("%1-%2").arg(view == native_view ? "baseline" : "rink", sample);
       const QString path = QDir(args[4]).filePath(name + ".png");
       if (!dialog.captureScreenshot(path, &error)) {
         std::cerr << error.toStdString() << '\n';

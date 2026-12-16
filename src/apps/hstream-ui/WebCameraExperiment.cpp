@@ -1,6 +1,7 @@
 #include "src/apps/hstream-ui/WebCameraExperiment.h"
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/RuntimeConsole.h"
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
 #include "src/apps/hstream-ui/CameraExperimentPreviewWorker.h"
@@ -273,12 +274,10 @@ void PublishEvent(const Request& request, QJsonObject value) {
   value.insert("run", QString::fromStdString(request.run_id));
   value.insert("stage", 0);
   value.insert("generation", 1);
-  // The GPU thread also logs to stdout during seeks. Publish the prefix,
-  // JSON and delimiter together so a diagnostic cannot split a state record.
-  const QByteArray line = "HSTREAM_CAMERA_EXPERIMENT " + QJsonDocument(value).toJson(QJsonDocument::Compact) + '\n';
-  require(std::fwrite(line.constData(), 1, line.size(), stdout) == static_cast<size_t>(line.size()) &&
-              std::fflush(stdout) == 0,
-          "Could not publish camera experiment event");
+  // GPU diagnostics share the supervisor log, including partial stderr lines.
+  const QByteArray line = "HSTREAM_CAMERA_EXPERIMENT " + QJsonDocument(value).toJson(QJsonDocument::Compact);
+  hm::WriteRuntimeRecord(line.constData());
+  require(!std::ferror(stdout), "Could not publish camera experiment event");
 }
 
 class Commands {
