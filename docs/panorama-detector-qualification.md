@@ -37,7 +37,7 @@ done
 (cd "$frames" && sha256sum -c "$repo/scripts/reference_detector_frames.sha256")
 ```
 
-Use the same inference YAML on both hosts. The shipped default is the
+Use the same inference YAML for the standard-profile comparison. The shipped default is the
 three-class `configs/config_infer_yolov8m_hockey_roles.yaml` at FP32.
 The earlier comparisons below used the person-only CrowdHuman model.
 Both models take 1984×736 RGB and use a 0.25 confidence threshold.
@@ -58,6 +58,9 @@ case "$reference" in
   roles-shipped|roles-strict)
     inference_yaml=configs/config_infer_yolov8m_hockey_roles.yaml
     if [[ "$reference" == roles-shipped ]]; then native_flags+=(--native-fp32-defaults); fi ;;
+  roles-low)
+    inference_yaml=configs/config_infer_yolov8m_hockey_roles_fp16.yaml
+    native_flags+=(--low-memory-reference) ;;
   crowdhuman-fp16) inference_yaml=configs/config_infer_yolov8_hockey_fp16.yaml ;;
   crowdhuman-fp32) inference_yaml=configs/config_infer_yolov8_hockey.yaml ;;
   *) exit 2 ;;
@@ -84,6 +87,8 @@ for key in ("onnx-file", "labelfile-path"):
 prop["custom-lib-path"] = str(parser.resolve(strict=True))
 if sys.argv[5] != "roles-shipped":
     prop["batch-size"] = 2 if mode else 1
+if sys.argv[5] == "roles-low":
+    prop["workspace-size"] = 64
 precision = {0: "fp32", 2: "fp16"}[prop["network-mode"]]
 prop["model-engine-file"] = f"{prop['onnx-file']}_b{prop['batch-size']}_gpu{prop['gpu-id']}_{precision}.engine"
 path.write_text(yaml.safe_dump({"property": prop, "class-attrs-all": config["class-attrs-all"]}))
@@ -98,10 +103,13 @@ PYCONFIG
 
 On AMD, build `//src/gst-plugins/gst-hminfer:panorama_infer_fixture` with
 `--config=opt --config=rocm` and use the same MIGraphX runtime as the CLI.
-Copy the native TSV to the comparing host and use the same values for
-`mode`, `inference_yaml` and `native_flags` there. Each
+Copy the native TSV to the comparing host and keep the same mode and native flags. Each
 fixture sorts the corpus by filename, hashes the bytes it decodes, and
-uploads each still to the GPU once.
+uploads each still to the GPU once. For the `roles-low` reference, run the
+AMD fixture and comparator first with the baseline's
+`config_infer_yolov8m_hockey_roles.yaml` and then with the explicit
+`config_infer_yolov8m_hockey_roles_fp16.yaml`. Keep the same NVIDIA report
+and use a separate AMD report for each run.
 
 ```bash
 "$amd_bin/panorama_infer_fixture" "$inference_yaml" \
@@ -130,8 +138,9 @@ two images, with an optimum of two. Full-frame inference submitted one
 image and tiled inference submitted two. The AMD comparisons used native
 MIGraphX 2.12 on the RX 9060 XT and 2.19 on the 780M.
 With the automatic memory profile on NVIDIA GPUs of 8 GiB or less, the CLI
-selects `config_infer_yolov8m_hockey_roles_fp16.yaml`, a batch size of one and
-a 64 MiB workspace. Cross-backend qualification of that roles profile is open.
+selects the FP16 roles YAML and a 64 MiB workspace. Its batch size is one
+full frame and two when tiling is enabled. See the [low-memory profile
+comparison](#low-memory-hockey-roles-profile).
 
 The ONNX SHA-256 was
 `094091b5e6568e394447e3df2693ddcdf22da43d1367897eb1d836dd798058eb`.
@@ -170,6 +179,68 @@ set of reference engines.
 | --- | --- | --- |
 | Shipped FP32 | `b6b39d82dfb3c957c7ecd891346f03a8bd5e5d102281b411debb00f31077a16e` | `3bdab23ce60952435578b39f76804efd9c2dd404588c0ec70746a4a39193b177` |
 | Explicit FP32, TF32 disabled | `ee3c3b87a2d4798c06b0d25cd8f07fc4f074b751da4add3c1f02085fdc3cc127` | `04c889c325abf9a7e43b9d23c43eed1d71d894c9bfe18050a2236ca0291a79ff` |
+
+## Low-memory hockey-roles profile
+
+With the stock configuration, NVIDIA's automatic profile selects
+`config_infer_yolov8m_hockey_roles_fp16.yaml` on a GPU with at most 8 GiB.
+The ROCm CLI reads the configured inference YAML on both cards. Its memory
+profile controls preview limits. With 8,144 MiB reported by HIP on the RX
+9060 XT and 14,671 MiB on the 780M, the baseline yields roles FP32 on both.
+A recorded RX 9060 XT Program run under the automatic profile retained that
+FP32 file in its effective configuration.
+
+Two independent TensorRT builds on the RTX 5090 used the low-memory settings
+with DeepStream 9.2, TensorRT 10.16.1 and driver 610.57.04. The repeat
+captured the submitted FP32 tensors. All 32 full-frame images and all 64
+individual tiles matched on both AMD GPUs,
+with the tile slots reversed. Both the stock AMD precision and the explicit
+FP16 control missed the 99% box gate in both modes.
+
+The first and repeat columns give pairs meeting both tolerances over all matched
+pairs. The adjacent columns count missing/extra boxes and how many of those
+fell outside the confidence band.
+
+| Mode | AMD GPU | AMD precision | First build | Missing/extra, outside | Repeat build | Missing/extra, outside |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Full frame | Both | FP32 | 1,401/1,434 (97.70%) | 5/4, 3 | 1,398/1,435 (97.42%) | 4/3, 2 |
+| Full frame | RX 9060 XT | FP16 | 1,403/1,432 (97.97%) | 7/0, 1 | 1,401/1,432 (97.84%) | 7/0, 0 |
+| Full frame | 780M | FP16 | 1,417/1,436 (98.68%) | 3/5, 1 | 1,418/1,437 (98.68%) | 2/4, 0 |
+| Two tiles | Both | FP32 | 1,406/1,434 (98.05%) | 2/1, 0 | 1,406/1,434 (98.05%) | 2/1, 0 |
+| Two tiles | RX 9060 XT | FP16 | 1,410/1,427 (98.81%) | 9/1, 0 | 1,410/1,427 (98.81%) | 9/1, 0 |
+| Two tiles | 780M | FP16 | 1,420/1,436 (98.89%) | 0/1, 0 | 1,420/1,436 (98.89%) | 0/1, 0 |
+
+The first reference detected 1,432 people in each mode, with seven officials
+full frame and four with tiles. Neither mode produced a goalie. Most outlying
+matched pairs missed the geometry tolerance: against stock AMD full frame,
+30 of 33 outliers missed IoU 0.95, seven missed the confidence tolerance and
+four missed both. The three out-of-band unmatched full-frame boxes were
+people at 64, 68 and 108 seconds. The tiled comparisons had no out-of-band
+unmatched boxes in the first build.
+
+| RTX 5090 engine | Full-frame SHA-256 | Two-tile SHA-256 |
+| --- | --- | --- |
+| First build | `d9495d41bf93980330c0ce5baf527b97395da7ff8ffe354bef7fd95fbc1026ff` | `b562ee3cc0267a136bac334e9356cd14dad206630bc5770e908337fec651d489` |
+| Repeat build | `adf5f2a9180ecbbbbd40a5187edd0b723d56a13a0f81e10fda01c486c13d0e32` | `cf970a1d8db109c0c19a74495a9de1b4e838305b269ef2458d3030471243adca` |
+
+A separate RTX 4090 full-frame build used the same low-memory detector
+settings. Both default AMD runs had 1,401/1,435 matched pairs within tolerance.
+The reference emitted three unmatched person boxes above the allowed band,
+at 60, 68 and 108 seconds. Their confidences were 0.3943, 0.4148 and 0.3469.
+The greatest overlap with any AMD box in the same frame was 0.46, 0.44
+and 0.44 respectively, below the 0.5 required to form a pair.
+
+The installed CLI on the 8 GiB RTX 3060 Ti selected low memory and the
+FP16 roles YAML, then its preprocessing check stopped startup on DeepStream
+9.2 and driver 580.196.11. The original fixture built and loaded
+fresh engines in both modes on this host, then submitted zero-filled tensors. All 32 full-frame tensors and both
+tiles of every frame had the digest of a zero-filled FP32 image. Loading
+the packaged inference library's PTX directly returned
+`CUDA_ERROR_UNSUPPORTED_PTX_VERSION` (222). In an isolated one-frame
+diagnostic, recompiling the SDK's unmodified conversion kernel for
+`sm_86` restored the expected input digest. The stock 3060 Ti results
+cannot serve as a numerical reference. The reporting fixture now runs the
+CLI’s preprocessing check before it builds a reference engine. [Reference host limits](reference-run.md#limits)
 
 ## December 2 comparison
 
