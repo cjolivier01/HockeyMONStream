@@ -2810,7 +2810,7 @@ tracker's private properties and the two switches, as the NVIDIA application's
 
 On the Radeon 780M, desktop Play with only **DriveGPT database** checked
 published 15 frames and 168 track observations after Stop. Selecting both
-Program archives as well published 14 frames and 156 observations alongside
+Program archives as well published 16 frames and 180 observations alongside
 two decodable HEVC/AAC files. Both databases passed SQLite integrity and
 foreign-key checks. On the RX 9060 XT, a headless telemetry-only run
 published 16 frames using the shipped hockey-roles detector. Canceling with
