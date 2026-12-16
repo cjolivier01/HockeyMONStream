@@ -34,7 +34,7 @@ struct StitcherOutputFailureTestPeer {
     stitcher.cuda_stream_ = stream;
     stitcher.process_pass_ = 1;
     stitcher.hugin_generation_id_ = "scoreboard-camera-fixture";
-    stitcher.stitcher_fp32_ = std::make_unique<StitcherPriv::STITCHER_FP32>(1, 3, masks, true, false, 0, false);
+    stitcher.stitcher_fp32_ = std::make_unique<StitcherPriv::STITCHER_FP32>(1, 3, masks, true, 0, false);
     return stitcher.stitcher_fp32_->status().ok();
   }
 };

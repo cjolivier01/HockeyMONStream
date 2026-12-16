@@ -23,7 +23,6 @@ struct ProgramLaunchConfig {
   YAML::Node saved_game, camera, inference;
   AmdProgramSettings amd;
   stitching::ResolvedBlendSettings blend;
-  bool minimize_blend;
   std::optional<detection::TileInferenceSettings> tiling;
   std::array<std::vector<std::filesystem::path>, 2> chapters;
   std::array<double, 2> frame_offsets;

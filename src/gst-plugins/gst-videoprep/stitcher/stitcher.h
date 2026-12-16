@@ -272,7 +272,6 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   size_t left_frame_offset_ns_{0}, right_frame_offset_ns_{0};
   bool show_{false};
   bool match_exposure_{false};
-  bool minimize_blend_{false};
   bool fused_rgb10_remap_{true};
   bool compact_workspace_{false};
   size_t calibration_frame_count_{4};

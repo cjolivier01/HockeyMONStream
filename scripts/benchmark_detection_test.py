@@ -70,7 +70,7 @@ if config is None:
     rate, precision = 100 + again, None
     if backend == "amd":
         assert "--benchmark-stitching" in args
-        print("HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=laplacian minimize=0 sink=discard")
+        print("HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=laplacian sink=discard")
     else:
         assert "--stitching-calibration-only" in args
         print("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only downstream-video-stages=disabled")
@@ -355,7 +355,7 @@ class DetectionBenchmarkTest(unittest.TestCase):
                                  (text.replace("backend=amd", "backend=nvidia"), "nvidia config_infer_s_fp16.yaml")):
             with self.assertRaisesRegex(ValueError, message):
                 detection.validate_log(changed, case, "amd", config)
-        stitched = ("HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=alpha minimize=1 sink=discard\n"
+        stitched = ("HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=alpha sink=discard\n"
                     "HSTREAM_STITCH_BENCHMARK_COMPLETE frames=30\n")
         detection.validate_baseline(stitched, "amd")
         for changed in (stitched.replace("mode=alpha", "mode=decode"), stitched.replace("frames=30", "frames=0")):

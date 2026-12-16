@@ -61,7 +61,6 @@ struct StitcherOutputFailureTestPeer {
               3,
               masks,
               /*quiet=*/true,
-              /*minimize_blend=*/false,
               0,
               /*compact_workspace=*/false) {
       if (!status().ok() || !stitch_context_ || !stitch_context_->laplacian_blend_context)

@@ -433,7 +433,7 @@ def command(args, case, engine=None):
     """The measured launch. A detector case states its inference file, and on NVIDIA
     its engine too, so a detector the game saved cannot stand in for the one being measured."""
     if case.model is None:
-        # The saved seam and minimize setting, as Program stitches this game.
+        # The saved seam setting, as Program stitches this game.
         if args.gpu_type == "amd":
             return [str(args.binary), "--benchmark-stitching"] + run_options(args)
         return [str(args.runner), "--stitching-calibration-only",
@@ -451,7 +451,7 @@ def command(args, case, engine=None):
 def validate_baseline(text, backend):
     if backend == "amd":
         if not re.search(r"^HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=(?!decode )\S+ "
-                         r"minimize=[01] sink=discard$", text, re.M) or \
+                         r"sink=discard$", text, re.M) or \
                 not re.search(r"^HSTREAM_STITCH_BENCHMARK_COMPLETE frames=[1-9]\d*$", text, re.M):
             raise ValueError("AMD runtime did not complete the no-detector baseline")
         return
@@ -723,7 +723,7 @@ def write_report(args, runs, metadata):
                "NVIDIA runs the unpaced stitching-only graph with primary inference on every stitched frame and a "
                "fake sink. The rink filter, tracker, play tracker, crop and analytics are off."),
               "Every case decodes both cameras and stitches them, because the detector runs on the stitched "
-              "panorama. The baseline is that same graph without the detector, with the saved seam and minimize "
+              "panorama. The baseline is that same graph without the detector, with the saved seam "
               "setting. A case at the baseline is limited by decode and stitching: its frame rate says nothing about "
               "how much faster the detector could run, and the GPU utilization and power columns are what separate "
               "such cases. Those are means over the measured window, where the platform reports them. Added "

@@ -17,17 +17,6 @@ calibration or writing the project's saved preset. Choosing a completed source
 instead uses that run's retained inputs. Each admitted candidate freezes its
 inputs; later main-window or Defaults edits cannot alter it.
 
-**Minimize blend** sits beside Seam blend in the main Stitched tab's Color &
-Precision controls and in the experiment preview controls. Experiments inherit
-its effective main configuration, including user defaults and game overrides.
-An explicit preview change is saved with **Use selected in main Program**.
-The shared baseline remains `stitching.minimize_blend: false`.
-
-This is a next-run/next-preview choice on both NVIDIA and AMD. Minimized blending
-changes the remap/blend regions, seam buffers and Laplacian workspace allocated
-when the stitcher is constructed. Changing the checkbox does not rebuild an
-active context or invalidate calibration; the next launch reuses the saved maps.
-
 **Map renderer** (`stitching.canvas_renderer`, on the main Stitched tab's
 Alignment controls) is not an experiment setting: the dialog neither shows nor
 freezes it. A candidate's private game copies the game's saved configuration, so

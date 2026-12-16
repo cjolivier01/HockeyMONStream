@@ -24,7 +24,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual((DETECTION[0].label, DETECTION[0].note), ("DEC ×2", "NVDEC"))
         self.assertEqual(DETECTION[2].note, "TensorRT · hockey-roles · FP16")
         self.assertEqual(pipeline.stage("DEC", "amd").note, "VA-API")
-        self.assertEqual(pipeline.stage("STITCH", "amd", "Alpha · minimize on").note, "HIP · Alpha · minimize on")
+        self.assertEqual(pipeline.stage("STITCH", "amd", "Alpha").note, "HIP · Alpha")
         self.assertEqual(pipeline.stage("DETECT", "amd").note, "MIGraphX")
         self.assertEqual(pipeline.stage("DETECT", "amd", "anything", role="off").note, "off")
         self.assertEqual(pipeline.stage("DEC", "other", count=3).label, "DEC ×3")

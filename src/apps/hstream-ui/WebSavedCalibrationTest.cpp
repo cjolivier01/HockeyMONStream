@@ -1005,8 +1005,6 @@ void controls_staging_regressions(const QString& binary, const fs::path& source)
         "unsupported-mask-time",
         "blend-mode",
         "blend-feather",
-        "minimize-on",
-        "minimize-off",
         "added-group",
         "removed-group",
         "sync-view"}) {
@@ -1056,10 +1054,6 @@ void controls_staging_regressions(const QString& binary, const fs::path& source)
       desired["stitching"] = QJsonObject{
           {"blend_mode", name == "blend-mode" ? "laplacian" : "alpha"},
           {"blend_feather_fraction", name == "blend-feather" ? 0.2 : 0.15}};
-    } else if (name == "minimize-on" || name == "minimize-off") {
-      config["pipeline"]["hmstitcher"]["minimize-blend"] = name == "minimize-on" ? 0 : 1;
-      before["stitching"] = QJsonObject{{"minimize_blend", name == "minimize-off"}};
-      desired["stitching"] = QJsonObject{{"minimize_blend", name == "minimize-on"}};
     } else if (name == "added-group") {
       desired["stitching"] = QJsonObject{{"blend_mode", "alpha"}};
     } else if (name == "removed-group") {
@@ -1117,13 +1111,6 @@ void controls_staging_regressions(const QString& binary, const fs::path& source)
           blend.mode == (name == "blend-mode" ? "laplacian" : "alpha") &&
               blend.feather_fraction == (name == "blend-feather" ? 0.2 : 0.15),
           "Changing one blend control must preserve the other control's effective native alias");
-    }
-    if (name == "minimize-on" || name == "minimize-off") {
-      expect(stored["stitching"]["minimize_blend"].as<bool>() == (name == "minimize-on") &&
-                 !stored["pipeline"]["hmstitcher"]["minimize-blend"] &&
-                 !result.value("output_changed").toBool() && fs::exists(game / "_hockeymon/mapping_0000.tif") &&
-                 fs::exists(game / "_hockeymon/rink_mask_0.png"),
-             "Minimize blend must replace the native alias without invalidating calibration or rink maps");
     }
     if (name == "added-group" || name == "removed-group") {
       const auto blend = value(ResolveBlendSettings(value(hm::baseline_config::load()).values, YAML::Node(), stored));

@@ -807,8 +807,8 @@ and publishes, not the project's crop. Two such projects at full size:
   where a default-framing run beside it peaked at 5.9 GB. The stitcher of
   that run took the half-precision path: `hmstitcher` logged `using RGB10A2
   input with fp16 stitch compute`. A canvas of this size is not shown to
-  stitch in FP32. hm-cupano's still tool, `test_cuda_blend --levels 11
-  --minimize 0`, ends with "an illegal memory access was encountered" on it,
+  stitch in FP32. hm-cupano's still tool, `test_cuda_blend --levels 11`,
+  ends with "an illegal memory access was encountered" on it,
   with the renderer's 21471x11612 artifacts and with `nona`'s and
   `enblend`'s 21549x11607 ones alike, on a card with 32 GB. That is
   hm-cupano's to look at, and this change does not touch it.
@@ -849,11 +849,8 @@ renderer copies the pixels as recorded too.
 
 hm-cupano's own still tool, `test_cuda_blend --levels 11` with the plugin's
 level count, stitches the two stills through a set of published maps and seam
-as the live stitcher would. The tool minimizes the blend unless told otherwise
-and the baseline ships `stitching.minimize_blend: false`, which makes no
-difference on these two canvases: `--minimize 0` gives the same bytes, for the
-reason given at the end of this section. Each panorama of the cropped project
-against that picture of its own maps and seam, as 8-bit pixels:
+as the live stitcher would. The table compares each panorama of the cropped
+project with the 8-bit output from its own maps and seam.
 
 | | In process | enblend |
 | --- | ---: | ---: |
@@ -885,24 +882,6 @@ camera is not. That rotation is a stress view, and the stitcher's picture of
 it was not made. The seam bounds keep such a stretch short;
 `docs/dynamic-one-pass-stitching.md` describes the case and what is left to
 change.
-
-With `stitching.minimize_blend` on, hm-cupano blends only inside the box around
-the seam's label changes plus 128 pixels, and copies camera pixels everywhere
-else. It drops that mode when a pixel outside the box carries the label of a
-camera that does not cover it, and an uncovered pixel does: its label names a
-camera all the same. The cropped project has 182,781 uncovered pixels and the
-uncropped one 5.2 million, so there the still tool's picture is byte-identical
-with the option on and off: for the renderer's seam on both projects and for
-enblend's on the cropped one. On a canvas the cameras cover completely the mode
-engages; a 13300x4300 crop of the default view is one. The renderer's seam goes
-down the overlap once, so its box is 763 columns wide there and the blended
-band 1019. enblend's seam has stray labels out to the canvas edge and a band of
-7767 columns. Inside the band both pictures equal the full blend. Outside it
-the minimized picture has lost the slow part of the blend: with the renderer's
-seam it is up to 6 of 255 from the full blend, on average 2.0 in the 16 columns
-left of the band and 0.4 right of it; with enblend's seam up to 3, on average
-1.65 left of the band, which ends at the canvas edge on the right. That is what
-the option trades, with either seam; the baseline ships it off.
 
 ### In the desktop
 

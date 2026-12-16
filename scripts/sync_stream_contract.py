@@ -1084,12 +1084,6 @@ def generate(root, *, native_revision=None, include_revision=True):
         minimum=0,
         maximum=1,
     )
-    add(
-        "stitching.minimize_blend",
-        "Stitching and cameras",
-        label="Minimize blend",
-    )
-    fields[-1].update(qt_control_id="minimizeBlendCheck", qt_order=6)
     add("stitching.max_blend_levels", "Stitching and cameras", minimum=1, maximum=16)
     add("stitching.projection_framing.auto_fov", "Projection")
     add(

@@ -23,7 +23,7 @@ struct AmdStitcherConfig {
   std::filesystem::path game_directory;
   int device;
   pano::BlendSettings blend;
-  bool minimize_blend, compact_workspace;
+  bool compact_workspace;
   std::array<media::FrameFlip, 2> flips;
   ProgramCalibrationRequest calibration;
 };
