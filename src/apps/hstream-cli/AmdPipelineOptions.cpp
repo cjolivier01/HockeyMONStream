@@ -3,6 +3,7 @@
 
 #include <glib.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <limits>
@@ -262,6 +263,10 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
         (!raw.show && !raw.window && !raw.realtime && !raw.preview_windows && !raw.preview_active) ||
             result.sinks.count("RENDER"),
         "Preview options require the RENDER sink");
+    if (raw.calibration_only)
+      Require(std::all_of(result.sinks.begin(), result.sinks.end(), [](const auto& sink) {
+                return sink == "RENDER" || sink == "FAKE";
+              }), "Stitched calibration playback supports the RENDER and FAKE sinks");
     if (raw.preview_windows || raw.preview_active) {
       Require(
           raw.preview_windows && *raw.preview_windows && raw.preview_active && *raw.preview_active,

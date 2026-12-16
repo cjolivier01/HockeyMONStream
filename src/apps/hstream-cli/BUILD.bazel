@@ -228,6 +228,7 @@ filegroup(
 )
 
 HSTREAM_AMD_CLI_DEPS = [
+    "//src/libs/program:amd_stitched_playback", "//src/libs/program:calibration_graph_settings",
     "//src/libs/assets:asset_manager", "//src/libs/program:amd_calibration_graph", "//src/libs/program:calibration_sources",
     "//src/libs/program:calibration_generation", "//src/libs/stitching:calibration_models",
     "//src/libs/media:stereo_frame_plan",
