@@ -254,9 +254,17 @@ What is already there:
 - The AMD check of a saved calibration accepts what the solver writes when it
   commits a solve: `status: complete` with `artifacts_invalidated: true`.
 
-What is missing is the application's half. The desktop has no branch for AMD
-here: it sends the NVIDIA application's arguments and reads its records. In
-the order planned:
+The source preparer recovered both seven-chapter playlists and the same
+fractional audio offsets as NVIDIA on a private copy of the reference game.
+The ROCm graph now runs a fresh alignment, an automatic mask and a separately
+timed mask on both the Radeon 780M and RX 9060 XT. The timed pass checked each
+camera's original filename and PTS. Cancellation, a stale generation and EOS
+without a completion record were also exercised.
+[Hardware fixture and commands](amd-gpu.md#amd-stitching-calibration-graph)
+
+The desktop sends the same arguments and reads the same records on both
+backends. Connecting the qualified graph to that launcher is in progress.
+The milestones below describe the complete path.
 
 1. **The clean helper.** Not needed any more. The desktop used to run
    `hstream-cli --clean` or `--clean-from-control-points` as a process of its
@@ -1570,7 +1578,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Terminal progress UI and its options | Both AMD runners draw the NVIDIA application's screen under `--progress-ui`, with its options. The opt-in streaming CLI's graph panel shows its graph | 8 |
 | AMD package, installed runtime layout, installed `run.sh` | Missing | 8 |
 | Automatic calibration, stitching calibration mode, reframe, and their CLI options | Missing | 9a |
-| Timed rink mask | Missing | 9b |
+| Timed rink mask | The AMD graph passed on both GPUs. End-to-end CLI and desktop integration is pending. | 9b |
 | Live rotation | Missing | 9b: a changed output regenerates the mask |
 | Rink map editor's mask assistance | Missing | 9b |
 | Stitching experiments, player frame scan, match editor | Refused | 9c |

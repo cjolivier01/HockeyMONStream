@@ -1411,6 +1411,8 @@ the session is made. `cpu` there asks for the CPU's graph alone. So does
 `HM_FEATURE_MATCHER_ONNX_MODEL` where neither provider's own variable is set:
 it then names one graph for both.
 
+### AMD stitching calibration graph
+
 The AMD calibration graph runs the shared `hmstitcher` on pairs from the
 VA stereo source. It can solve alignment alone, solve and generate an
 automatic ice mask, or seek for a timed ice mask after alignment. Each pass
@@ -2551,7 +2553,7 @@ has in its desktop row. The Camera Experiments gap is not a runner's: that
 dialog's targets are `nvidia-only`, so the ROCm desktop build has no such
 dialog whichever CLI it launches.
 
-Signed end-relative calibration references are accepted when validating saved Program calibration identities. Fresh automatic calibration, including circular frame extraction, retains the existing AMD calibration limitation; this does not add a new AMD calibration graph.
+Signed end-relative calibration references are accepted when validating saved Program calibration identities. The AMD calibration graph can produce a fresh alignment and a timed mask. Connecting circular frame extraction and calibration to the shipped CLI is still in progress.
 The shared CPU extraction, signed-reference planning, Defaults and experiment-store regressions pass on `ripper`.
 The full `hstream-web-job` executable still depends on `@local_cuda//:cuda`, so its native experiment-create regression is qualified on NVIDIA only.
 
