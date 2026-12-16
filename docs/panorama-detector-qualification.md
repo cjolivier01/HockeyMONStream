@@ -37,7 +37,7 @@ done
 (cd "$frames" && sha256sum -c "$repo/scripts/reference_detector_frames.sha256")
 ```
 
-Use the same inference YAML on both hosts. The shipped default is the
+Use the same inference YAML for the standard-profile comparison. The shipped default is the
 three-class `configs/config_infer_yolov8m_hockey_roles.yaml` at FP32.
 The earlier comparisons below used the person-only CrowdHuman model.
 Both models take 1984×736 RGB and use a 0.25 confidence threshold.
@@ -103,8 +103,7 @@ PYCONFIG
 
 On AMD, build `//src/gst-plugins/gst-hminfer:panorama_infer_fixture` with
 `--config=opt --config=rocm` and use the same MIGraphX runtime as the CLI.
-Copy the native TSV to the comparing host and use the same values for
-`mode`, `inference_yaml` and `native_flags` there. Each
+Copy the native TSV to the comparing host and keep the same mode and native flags. Each
 fixture sorts the corpus by filename, hashes the bytes it decodes, and
 uploads each still to the GPU once. For the `roles-low` reference, run the
 AMD fixture and comparator first with the baseline's
