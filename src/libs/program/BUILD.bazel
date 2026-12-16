@@ -484,6 +484,20 @@ cc_test(
 )
 
 cc_library(
+    name = "calibration_graph_settings",
+    srcs = ["CalibrationGraphSettings.cpp"],
+    hdrs = ["CalibrationGraphSettings.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["//src/libs/common:config_layers", "//src/libs/common:config_path"],
+)
+
+cc_test(
+    name = "calibration_graph_settings_test",
+    srcs = ["CalibrationGraphSettingsTest.cpp"],
+    deps = [":calibration_graph_settings"],
+)
+
+cc_library(
     name = "blend_settings",
     srcs = ["ProgramBlendSettings.cpp"],
     hdrs = ["ProgramBlendSettings.h"],
