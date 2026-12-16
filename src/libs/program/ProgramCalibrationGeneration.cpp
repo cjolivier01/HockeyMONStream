@@ -1,0 +1,117 @@
+#include "hstream/src/libs/program/ProgramCalibrationGeneration.h"
+
+#include <iostream>
+
+#include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/GameOperationOwner.h"
+#include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/stitching/AutoInputLens.h"
+#include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
+
+namespace hm::program {
+absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
+    ProgramLaunchConfig& launch,
+    const std::optional<std::string>& expected_owner,
+    bool force) {
+  using Cleanup = stitching::StitchingCalibrationCleanup;
+  try {
+    auto effective = YAML::Clone(launch.configuration.values);
+    const auto& layers = launch.configuration.layers;
+    const auto lower = config::MergeNodes(YAML::Clone(layers.at(0)), YAML::Clone(layers.at(1)), false);
+    auto worker = YAML::Clone(layers.at(2));
+    const auto& saved = launch.saved_game;
+    stitching::StitchCameraSelection camera;
+    HM_ASSIGN_OR_RETURN(camera, stitching::read_stitch_camera_selection(effective));
+    const auto optics = stitching::ReadAutoInputLensForGame(launch.game, effective, camera, force);
+    stitching::write_stitch_camera_selection(effective, optics.camera);
+    if (!optics.message.empty())
+      std::cerr << optics.message << '\n';
+
+    const auto artifact_lock = stitching::HuginProject::RecoverAndLock(launch.game);
+    if (!artifact_lock.ok())
+      return artifact_lock.status();
+    const auto config_lock = stitching::GameConfigTransactionLock::Acquire(launch.game);
+    if (!config_lock.ok())
+      return config_lock.status();
+    const auto path = game_storage::StatePath(launch.game, "config.yaml");
+    const auto latest = std::filesystem::exists(path) ? YAML::LoadFile(path.string()) : YAML::Load("{}");
+    if (YAML::Dump(latest) != YAML::Dump(saved))
+      return absl::AbortedError("Game settings changed before calibration could reserve its inputs");
+    HM_RETURN_IF_ERROR(stitching::validate_no_pending_live_stitched_output_authorization_file_locked(path));
+    if (expected_owner) {
+      if (expected_owner->empty())
+        return absl::InvalidArgumentError("An explicit calibration owner must be nonempty");
+      HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(saved, *expected_owner));
+    }
+    auto owner = get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+    const auto state = get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string());
+    const bool resume = !owner.empty() && (state == "pending" || (state == "complete" && !force));
+    if (!resume && expected_owner)
+      return absl::AbortedError("A replacement calibration requires a new generation");
+    if (!resume)
+      HM_ASSIGN_OR_RETURN(owner, game_operation::NewToken());
+
+    std::optional<stitching::StitchingBackendChoices> choices;
+    HM_ASSIGN_OR_RETURN(
+        choices,
+        stitching::PrepareCalibrationBackendChoices(
+            effective, lower, worker, saved, launch.configuration.ranks, false, true));
+    if (!choices)
+      return absl::InternalError("Missing effective calibration backend choices");
+
+    stitching::StitchingCalibrationControls controls;
+    HM_ASSIGN_OR_RETURN(controls, stitching::ReadStitchingCalibrationControls(effective));
+    Cleanup cleanup = Cleanup::kNone;
+    if (resume) {
+      HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(worker, owner));
+      const auto count = get_node(saved, "hstream_ui.stitching_calibration.frame_count");
+      const auto points = get_node(saved, "hstream_ui.stitching_calibration.control_points");
+      if ((count && count->as<int>() != controls.frame_count) ||
+          (points && points->as<int>() != controls.control_points))
+        return absl::AbortedError("Calibration sampling controls changed for the current generation");
+      if (const auto previous = get_node(saved, "stitching.stitch_frame_time")) {
+        std::optional<int64_t> old_time, new_time;
+        HM_ASSIGN_OR_RETURN(old_time, stitching::ParseRinkMaskFrameTime(previous->as<std::string>()));
+        HM_ASSIGN_OR_RETURN(new_time, stitching::ParseRinkMaskFrameTime(controls.frame_time));
+        if (old_time != new_time)
+          return absl::AbortedError("Calibration reference time changed for the current generation");
+      }
+      if (state == "pending" && !get_node_as(saved, "hstream_ui.stitching_calibration.artifacts_invalidated", false) &&
+          !stitching::HasStitchingReframeIntent(saved)) {
+        std::string selection;
+        HM_ASSIGN_OR_RETURN(selection, stitching::player_frame_selection_fingerprint(saved));
+        const bool features =
+            get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "features";
+        cleanup = features || !selection.empty() ? Cleanup::kControlPoints : Cleanup::kAll;
+      }
+    } else {
+      auto before_effective = config::MergeNodes(YAML::Clone(lower), YAML::Clone(layers.at(2)), false);
+      stitching::StitchingCalibrationState before;
+      HM_ASSIGN_OR_RETURN(before, stitching::ReadStitchingCalibrationState(saved, before_effective));
+      stitching::StitchingCalibrationPlan plan;
+      HM_ASSIGN_OR_RETURN(
+          plan,
+          stitching::PrepareStitchingCalibrationControlsLocked(
+              launch.game, before, controls, before_effective, effective, owner, force, false, false, false, worker));
+      cleanup = plan.cleanup;
+      // A forced solve may have released selected inputs and manual matches.
+      HM_ASSIGN_OR_RETURN(choices, stitching::read_stitching_backend_choices(worker));
+    }
+    worker["stitching"]["stitch_frame_time"] = controls.frame_time;
+    HM_RETURN_IF_ERROR(stitching::reserve_stitching_backend_generation_in_config(worker, owner, *choices));
+    if (YAML::Dump(worker) != YAML::Dump(saved))
+      HM_RETURN_IF_ERROR(stitching::publish_game_config(launch.game, YAML::Dump(worker) + "\n"));
+    launch.saved_game = worker;
+    effective["hstream_ui"]["stitching_calibration"] = YAML::Clone(worker["hstream_ui"]["stitching_calibration"]);
+    launch.configuration.values = effective;
+    return ProgramCalibrationGeneration{owner, resume && state == "complete", cleanup};
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(std::string("Cannot reserve the calibration generation: ") + error.what());
+  }
+}
+} // namespace hm::program

@@ -543,10 +543,30 @@ cc_library(
     "//src/libs/common:game_storage",
         ":amd_program_settings", ":blend_settings", ":runtime_settings_overlay", "//src/libs/common:config_layers",
         "//src/libs/common:baseline_config", "//src/libs/common:user_config",
-        "//src/libs/stitching:calibration_backend_config", "//src/libs/stitching:game_config",
+        ":calibration_graph_settings", "//src/libs/stitching:calibration_backend_config", "//src/libs/stitching:game_config",
         "//src/libs/tracking:program_camera_mapping",
         "//src/libs/stitching:stitching_algorithms",
         "//src/libs/stitching:video_discovery",
+    ],
+)
+
+cc_library(
+    name = "calibration_generation",
+    srcs = ["ProgramCalibrationGeneration.cpp"],
+    hdrs = ["ProgramCalibrationGeneration.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        ":launch_config",
+        "//src/libs/common:config_path",
+        "//src/libs/common:game_operation_owner",
+        "//src/libs/common:game_storage",
+        "//src/libs/common:status_macros",
+        "//src/libs/stitching:auto_input_lens",
+        "//src/libs/stitching:calibration_backend_config",
+        "//src/libs/stitching:hugin_project",
+        "//src/libs/stitching:stitching_calibration_controls",
+        "//src/libs/stitching:stitching_core",
+        "//src/libs/stitching:stitching_reframe",
     ],
 )
 
@@ -563,7 +583,7 @@ cc_test(
         "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml",
         "//configs:play_tracker_config.yaml", "//configs:config_infer_yolov8m_hockey_roles.yaml",
     ],
-    deps = [":blend_settings", ":launch_config"],
+    deps = [":blend_settings", ":calibration_generation", ":launch_config"],
 )
 
 cc_library(

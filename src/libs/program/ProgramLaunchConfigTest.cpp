@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
+#include "hstream/src/libs/program/ProgramCalibrationGeneration.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -54,7 +55,7 @@ int main(int argc, char** argv) {
     YAML::Node user = YAML::Load("rink: {camera: {zoom_in_aggressiveness: 37}}");
     user["paths"]["game-root"] = game_root.string();
     Write(user_dir / "hstream.yaml", user);
-    const auto prepare = hm::program::LoadProgramLaunchConfig(
+    auto prepare = hm::program::LoadProgramLaunchConfig(
         "game",
         config_root / "app.yaml",
         {"stitching.calibration_frame_count=7"},
@@ -72,6 +73,44 @@ int main(int argc, char** argv) {
     Check(
         absl::IsFailedPrecondition(hm::program::LoadProgramLaunchConfig("game", config_root / "app.yaml", {}).status()),
         "Saved playback accepted a game with no calibration");
+    const auto saved_path = game_dir / "_hockeymon" / "config.yaml";
+    Check(
+        absl::IsAborted(hm::program::ReserveProgramCalibration(*prepare, "superseded", false).status()) &&
+            !fs::exists(saved_path),
+        "A stale worker created a calibration on a fresh game");
+    Write(saved_path, YAML::Load("rink: {edited: true}"));
+    Check(
+        absl::IsAborted(hm::program::ReserveProgramCalibration(*prepare, {}, false).status()) &&
+            YAML::LoadFile(saved_path.string())["rink"]["edited"].as<bool>(),
+        "Calibration reservation overwrote a newer game edit");
+    fs::remove(saved_path);
+    auto reserved = hm::program::ReserveProgramCalibration(*prepare, {}, false);
+    Check(reserved.ok(), reserved.status().ToString());
+    auto claimed = YAML::LoadFile(saved_path.string());
+    const auto stamp = claimed["hstream_ui"]["stitching_calibration"];
+    Check(
+        !reserved->alignment_complete && !reserved->owner.empty() && stamp["status"].as<std::string>() == "pending" &&
+            stamp["frame_count"].as<int>() == 7 &&
+            stamp["backend_generation"]["invalidation_id"].as<std::string>() == reserved->owner,
+        "Fresh calibration did not atomically reserve the requested generation and sampling plan");
+    auto restart = hm::program::LoadProgramLaunchConfig(
+        "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kPrepareCalibration);
+    Check(restart.ok(), restart.status().ToString());
+    const auto resumed = hm::program::ReserveProgramCalibration(*restart, reserved->owner, false);
+    Check(resumed.ok(), resumed.status().ToString());
+    Check(resumed->owner == reserved->owner && !resumed->alignment_complete, "Retry changed the pending generation");
+    claimed["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+    claimed["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "pending";
+    Write(saved_path, claimed);
+    restart = hm::program::LoadProgramLaunchConfig(
+        "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kPrepareCalibration);
+    Check(restart.ok(), restart.status().ToString());
+    const auto mask_resume = hm::program::ReserveProgramCalibration(*restart, reserved->owner, false);
+    Check(mask_resume.ok(), mask_resume.status().ToString());
+    Check(
+        mask_resume->alignment_complete && mask_resume->owner == reserved->owner &&
+            mask_resume->cleanup == hm::stitching::StitchingCalibrationCleanup::kNone,
+        "Mask-only retry discarded the completed alignment");
     YAML::Node game = YAML::Load(
         "game:\n  videos: {left: [left0.mp4, left1.mp4], right: [right.mp4]}\n"
         "  stitching: {frame_offsets: {left: 2.5, right: 0}}\n"
@@ -485,8 +524,8 @@ int main(int argc, char** argv) {
       Check(overridden.ok(), overridden.status().ToString());
       Check(
           overridden->configuration.values["stitching"]["canvas_renderer"].as<std::string>("") == renderer &&
-              overridden->blend.mode == result->blend.mode &&
-              overridden->chapters == result->chapters && overridden->frame_offsets == result->frame_offsets,
+              overridden->blend.mode == result->blend.mode && overridden->chapters == result->chapters &&
+              overridden->frame_offsets == result->frame_offsets,
           "The map renderer option changed a launch that renders no maps");
     }
     // A value that names no renderer fails this launch by name, as it fails the NVIDIA one:

@@ -11,6 +11,7 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/UserConfig.h"
+#include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
@@ -167,8 +168,17 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     if (!settings.ok())
       return settings.status();
     result.amd = *settings;
-    if (stages == LaunchStages::kPrepareCalibration)
+    if (stages == LaunchStages::kPrepareCalibration) {
+      const auto count = ResolveCalibrationFrameCount(result.configuration);
+      if (!count.ok())
+        return count.status();
+      const auto width = ResolveCalibrationMaxWidth(result.configuration);
+      if (!width.ok())
+        return width.status();
+      result.configuration.values["stitching"]["calibration_frame_count"] = *count;
+      result.configuration.values["stitching"]["max_output_width"] = *width;
       return result;
+    }
     const fs::path user_directory = user_snapshot->path.parent_path();
     const hm::config::ReferenceRoots roots{
         result.application_file.parent_path(), baseline->root, result.game, user_directory, fs::current_path()};
