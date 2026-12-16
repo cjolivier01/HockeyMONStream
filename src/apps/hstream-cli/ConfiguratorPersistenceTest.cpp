@@ -92,7 +92,8 @@ struct ConfiguratorTestAccess {
   }
 
   static absl::Status import_stitching_orientation(Configurator* configurator, const std::filesystem::path& game_dir) {
-    return configurator->import_stitching_orientation(game_dir);
+    return stitching::ImportCalibrationOrientation(
+        game_dir, configurator->active_stitching_invalidation_id_, configurator->config_, configurator->private_config_);
   }
 
   static void set_memory_profile_layers(

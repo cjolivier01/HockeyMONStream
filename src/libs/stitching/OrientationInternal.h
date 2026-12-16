@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <string>
 
@@ -26,6 +27,8 @@ absl::Status save_orientation_config(
     const std::filesystem::path& game_dir,
     const VideoChapterMap& left,
     const VideoChapterMap& right,
-    const std::string& expected_invalidation_id);
+    const std::string& expected_invalidation_id,
+    const std::function<bool()>& is_cancelled = {},
+    bool require_pending = false);
 
 } // namespace hm::stitching::orientation_internal

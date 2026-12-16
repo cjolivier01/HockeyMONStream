@@ -17,6 +17,7 @@
 #include "hstream/src/libs/common/filesystem.h"
 #include "hstream/src/libs/common/pipeline_utils.h"
 #include "hstream/src/libs/stitching/CalibrationFailure.h"
+#include "hstream/src/libs/stitching/CalibrationPlaylists.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 #include "hstream/src/libs/stitching/Orientation.h"
 #include "hstream/src/libs/stitching/RinkSegmentation.h"
@@ -55,31 +56,11 @@ bool bitrate_density_greater(
     uint64_t selected_denominator);
 
 using stitching::ExplicitStitchingVideoSelection;
+using stitching::generated_camera_roles_expired;
 using stitching::refresh_generated_camera_roles;
+using stitching::saved_camera_roles_are_current;
 using stitching::select_explicit_stitching_videos;
 using stitching::validate_mixed_explicit_auto_playlists;
-// Whether the saved generated Left/Right roles were inferred from exactly the
-// sources the game has now, and its saved offsets are the ones synchronization
-// then gave, by its game.stitching.source_identity record. A game without a
-// record, or whose record no longer matches, is not current: it behaves as it
-// did before the record existed. `rink_model` is the name the record gives
-// the model; a start with no name for it has no record.
-bool saved_camera_roles_are_current(
-    const YAML::Node& config,
-    const ExplicitStitchingVideoSelection& selection,
-    const stitching::VideosDict& discovered,
-    const std::filesystem::path& game_dir,
-    const std::string& rink_model);
-// What gather_stitching_videos decides: whether saved generated roles, and the
-// offsets saved with them, are dropped and inferred again. They are when they
-// would expire (refresh_generated_camera_roles) and no record vouches for them
-// (saved_camera_roles_are_current).
-bool generated_camera_roles_expired(
-    const YAML::Node& config,
-    const ExplicitStitchingVideoSelection& selection,
-    const stitching::VideosDict& discovered,
-    const std::filesystem::path& game_dir,
-    const std::string& rink_model);
 absl::StatusOr<std::optional<std::filesystem::path>> preserve_existing_archive_work_file(
     const std::filesystem::path& output_path);
 absl::StatusOr<std::filesystem::path> reserve_unique_archive_work_file(
@@ -272,7 +253,6 @@ class Configurator {
       size_t max_output_width);
   void clear_materialized_scoreboard_perspective();
   absl::Status apply_scoreboard_perspective(YAML::Node& pipeline);
-  absl::Status import_stitching_orientation(const std::filesystem::path& game_dir);
   absl::Status gather_stitching_videos(
       const std::filesystem::path& game_dir,
       bool force,

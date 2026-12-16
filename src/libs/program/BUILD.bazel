@@ -7,6 +7,34 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 package(default_visibility = ["//visibility:public"])
 
 cc_library(
+    name = "calibration_sources",
+    srcs = ["CalibrationSources.cpp"],
+    hdrs = ["CalibrationSources.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        "//src/libs/common:config_path",
+        "//src/libs/common:game_storage",
+        "//src/libs/common:status_macros",
+        "//src/libs/media:frame_flip",
+        "//src/libs/stitching:calibration_playlists",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:rink_mask_frame_time",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "calibration_sources_test",
+    srcs = ["CalibrationSourcesTest.cpp"],
+    deps = [
+        ":calibration_sources",
+        "//src/libs/common:process",
+        "@com_google_absl//absl/cleanup",
+    ],
+)
+
+cc_library(
     name = "tone_control_command",
     srcs = ["ToneControlCommand.cpp"],
     hdrs = ["ToneControlCommand.h"],

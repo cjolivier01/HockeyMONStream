@@ -215,6 +215,12 @@ int main() {
         "completed Program owner fixture must publish");
     const hm::stitching::orientation_internal::VideoChapterMap left{{1, left_path.string()}};
     const hm::stitching::orientation_internal::VideoChapterMap right{{1, right_path.string()}};
+    const auto finished_calibration_save = hm::stitching::orientation_internal::save_orientation_config(
+        completed_root, left, right, "program-owner", {}, /*require_pending=*/true);
+    ok &= expect(
+        absl::IsAborted(finished_calibration_save) &&
+            !YAML::LoadFile((saved_state(completed_root) / "config.yaml").string())["game"]["videos"],
+        "a finished calibration must reject a late orientation write for the same generation");
     const auto completed_save =
         hm::stitching::orientation_internal::save_orientation_config(completed_root, left, right, "program-owner");
     const YAML::Node after_completed = YAML::LoadFile((saved_state(completed_root) / "config.yaml").string());
@@ -246,6 +252,12 @@ int main() {
     ok &= expect(
         hm::stitching::publish_game_config(completed_root, YAML::Dump(completed) + "\n").ok(),
         "newer orientation owner fixture must publish");
+    const auto cancelled_save = hm::stitching::orientation_internal::save_orientation_config(
+        completed_root, left, right, "newer-owner", [] { return true; }, /*require_pending=*/true);
+    ok &= expect(
+        absl::IsCancelled(cancelled_save) &&
+            !YAML::LoadFile((saved_state(completed_root) / "config.yaml").string())["game"]["videos"],
+        "cancelled orientation must not publish to the current pending generation");
     const auto superseded_save =
         hm::stitching::orientation_internal::save_orientation_config(completed_root, left, right, "program-owner");
     YAML::Node after_superseded = YAML::LoadFile((saved_state(completed_root) / "config.yaml").string());

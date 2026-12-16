@@ -1,0 +1,116 @@
+#include "hstream/src/libs/program/CalibrationSources.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/stitching/CalibrationPlaylists.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+
+namespace hm::program {
+namespace fs = std::filesystem;
+
+absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
+    const fs::path& game,
+    const YAML::Node& effective_config,
+    const std::string& generation,
+    bool force,
+    const std::function<bool()>& cancelled) {
+  if (generation.empty())
+    return absl::InvalidArgumentError("Camera preparation requires a pending stitching generation");
+  if (cancelled && cancelled())
+    return absl::CancelledError("Camera preparation cancelled");
+  const fs::path config_path = game_storage::StatePath(game, "config.yaml");
+  try {
+    auto loaded = stitching::load_game_config_file(config_path);
+    if (!loaded.ok())
+      return loaded.status();
+    if (!loaded->has_value())
+      return absl::FailedPreconditionError("Camera preparation requires a saved pending stitching generation");
+    YAML::Node previous = **loaded;
+    HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(previous, generation));
+    YAML::Node saved = YAML::Clone(previous);
+    YAML::Node effective = YAML::Clone(effective_config);
+    auto persist = [&]() -> absl::Status {
+      auto lock = stitching::GameConfigTransactionLock::Acquire(game);
+      if (!lock.ok())
+        return lock.status();
+      if (cancelled && cancelled())
+        return absl::CancelledError("Camera preparation cancelled");
+      const auto latest = YAML::LoadFile(config_path.string());
+      HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(latest, generation));
+      const auto merged = stitching::apply_game_config_diff(previous, saved, latest);
+      HM_RETURN_IF_ERROR(stitching::publish_game_config(game, YAML::Dump(merged) + "\n"));
+      previous.reset(YAML::Clone(saved));
+      return absl::OkStatus();
+    };
+    stitching::CameraFrameFlips flips;
+    HM_ASSIGN_OR_RETURN(
+        flips, stitching::ReadCameraFrameFlips(get_node(effective, "stitching.input_cameras").value_or(YAML::Node())));
+    std::array<std::vector<std::string>, 2> names;
+    YAML::Node offsets = stitching::ensure_game_frame_offsets_node(effective);
+    HM_RETURN_IF_ERROR(
+        stitching::GatherCalibrationPlaylists(
+            game, force, {effective, saved, generation, persist, cancelled, {}, true}, names[0], names[1], offsets));
+
+    CalibrationSources result;
+    for (size_t side = 0; side < names.size(); ++side) {
+      if (names[side].empty())
+        return absl::FailedPreconditionError("Camera calibration requires a left and a right recording");
+      for (const auto& chapter : names[side]) {
+        if (chapter.empty())
+          return absl::InvalidArgumentError("Camera chapter must be a nonempty local path");
+        result.chapters[side].push_back(game / chapter);
+      }
+      const char* key = side ? "right" : "left";
+      result.frame_offsets[side] = offsets[key].as<double>();
+      if (!std::isfinite(result.frame_offsets[side]) || result.frame_offsets[side] < 0)
+        return absl::InvalidArgumentError("Camera synchronization must be a finite nonnegative frame offset");
+      HM_ASSIGN_OR_RETURN(result.flips[side], stitching::SourceFrameFlip(flips, game, names[side]));
+    }
+    if (cancelled && cancelled())
+      return absl::CancelledError("Camera preparation cancelled");
+    return result;
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError("Camera preparation configuration: " + std::string(error.what()));
+  }
+}
+
+absl::StatusOr<CalibrationReferencePositions> PlanCalibrationPositions(
+    int64_t stitch_reference_ns,
+    uint64_t playback_start_ns,
+    const std::string& rink_mask_frame_time,
+    uint64_t duration_ns,
+    uint64_t frame_interval_ns) {
+  if (frame_interval_ns == 0 || duration_ns == std::numeric_limits<uint64_t>::max() || duration_ns < frame_interval_ns)
+    return absl::FailedPreconditionError("Calibration requires a complete frame on the synchronized recording clock");
+  CalibrationReferencePositions result{playback_start_ns, std::nullopt};
+  if (stitch_reference_ns != 0) {
+    const uint64_t magnitude =
+        stitch_reference_ns < 0 ? uint64_t(-(stitch_reference_ns + 1)) + 1 : uint64_t(stitch_reference_ns);
+    if (stitch_reference_ns < 0) {
+      if (magnitude > duration_ns)
+        return absl::OutOfRangeError("First calibration frame is outside the synchronized recording");
+      result.alignment_ns = std::min(duration_ns - magnitude, duration_ns - frame_interval_ns);
+    } else {
+      result.alignment_ns = magnitude;
+    }
+  }
+  if (result.alignment_ns >= duration_ns)
+    return absl::OutOfRangeError("First calibration frame is outside the synchronized recording");
+  auto mask = stitching::ParseRinkMaskFrameTime(rink_mask_frame_time);
+  if (!mask.ok())
+    return mask.status();
+  if (*mask) {
+    uint64_t position;
+    HM_ASSIGN_OR_RETURN(position, stitching::ResolveRinkMaskFrameTime(**mask, duration_ns));
+    result.mask_ns = position;
+  }
+  return result;
+}
+
+} // namespace hm::program

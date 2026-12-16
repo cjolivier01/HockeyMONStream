@@ -1450,8 +1450,20 @@ cc_test(
   deps = [":game_config"],
 )
 
-# What a game's generated camera roles were inferred from. Portable: it needs no
-# GPU SDK. Only the NVIDIA configurator uses it today.
+cc_library(
+  name = "calibration_playlists",
+  srcs = ["CalibrationPlaylists.cpp"],
+  hdrs = ["CalibrationPlaylists.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  deps = [
+    ":calibration_models", ":game_config", ":source_identity", ":stitching_core", ":video_discovery",
+    "//src/libs/common:config_path",
+    "//src/libs/common:game_storage", "//src/libs/common:run_ahead",
+    "//src/libs/common:status_macros", "//src/libs/common:step_timing",
+  ],
+)
+
 cc_library(
   name = "source_identity",
   srcs = ["SourceIdentity.cpp"],

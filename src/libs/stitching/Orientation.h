@@ -52,7 +52,8 @@ absl::Status configure_game_orientation(
     const std::function<bool()>& is_cancelled = {},
     const CameraSourceStarts& source_starts = {},
     const CameraFrameFlips& flips = {},
-    const YAML::Node* effective_config = nullptr);
+    const YAML::Node* effective_config = nullptr,
+    bool require_pending = false);
 
 } // namespace stitching
 } // namespace hm

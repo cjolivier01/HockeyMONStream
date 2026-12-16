@@ -47,7 +47,8 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/program:sink_schema",
     "//src/libs/program:video_converter",
     "//src/libs/stitching:stitching_core",
-    "//src/libs/stitching:source_identity",
+    "//src/libs/stitching:calibration_playlists",
+    "//src/libs/common:config_path",
     "//src/libs/scoreboard:camera_clock",
     "//src/libs/stitching:video_discovery",
     "//src/libs/media:stereo_frame_plan",
@@ -362,7 +363,7 @@ cc_test(
     copts = HSTREAM_CLI_COPTS,
     data = ["//configs:ds_hockey_app_config.yaml"],
     linkopts = HSTREAM_CLI_LINKOPTS,
-    deps = cuda_dependencies("configurator_persistence_test", HSTREAM_CLI_DEPS, testonly = True),
+    deps = cuda_dependencies("configurator_persistence_test", HSTREAM_CLI_DEPS + ["//src/libs/stitching:source_identity"], testonly = True),
 )
 
 cc_test(

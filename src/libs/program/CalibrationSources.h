@@ -1,0 +1,47 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "absl/status/statusor.h"
+#include "hstream/src/libs/media/FrameFlip.h"
+#include "yaml-cpp/yaml.h"
+
+namespace hm::program {
+
+struct CalibrationSources {
+  std::array<std::vector<std::filesystem::path>, 2> chapters;
+  std::array<double, 2> frame_offsets;
+  std::array<media::FrameFlip, 2> flips;
+};
+
+// Called after the caller has claimed the game and reserved its generation.
+// The resolved configuration includes all launch layers. Only generated roles,
+// synchronization and their provenance are written back to the game.
+absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
+    const std::filesystem::path& game,
+    const YAML::Node& effective_config,
+    const std::string& generation,
+    bool force,
+    const std::function<bool()>& cancelled);
+
+struct CalibrationReferencePositions {
+  uint64_t alignment_ns;
+  std::optional<uint64_t> mask_ns;
+};
+
+// The initial pair and the optional separately timed rink mask, on the common
+// synchronized recording clock. The playback time limit does not trim either.
+absl::StatusOr<CalibrationReferencePositions> PlanCalibrationPositions(
+    int64_t stitch_reference_ns,
+    uint64_t playback_start_ns,
+    const std::string& rink_mask_frame_time,
+    uint64_t duration_ns,
+    uint64_t frame_interval_ns);
+
+} // namespace hm::program
