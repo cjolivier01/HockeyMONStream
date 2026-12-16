@@ -119,6 +119,8 @@ void Run(const fs::path& app) {
   };
   const auto discard = run(false, {}, {}, {});
   Check(discard.find("HSTREAM_AMD_STITCHED_PREVIEW") == std::string::npos, "FAKE opened a render window");
+  const auto disabled = run(true, {}, {}, 0.0);
+  Check(disabled.find("HSTREAM_AMD_STITCHED_PREVIEW") == std::string::npos, "--show-scaled=0 opened a render window");
   const auto scaled = run(true, {}, {}, 0.5);
   Check(
       scaled.find("HSTREAM_AMD_STITCHED_PREVIEW width=192 height=82") != std::string::npos,

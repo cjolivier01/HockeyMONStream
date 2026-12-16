@@ -1,5 +1,6 @@
 #include "hstream/src/libs/program/AmdStitchedPlayback.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <sstream>
@@ -31,6 +32,8 @@ absl::StatusOr<std::pair<unsigned, unsigned>> ScaledWindow(
     return static_cast<uint64_t>(std::max(2LL, std::llround(dimension))) & ~uint64_t{1};
   };
   const unsigned w = even(scale * box_width), h = even(scale * box_height);
+  if (width == box_width && height == box_height)
+    return std::make_pair(w, h);
   const auto fit_height = even(double(w) * height / width);
   if (fit_height <= h)
     return std::make_pair(w, static_cast<unsigned>(fit_height));
