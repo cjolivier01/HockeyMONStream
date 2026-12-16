@@ -144,6 +144,12 @@ def run_managed(cli, finalizer, application, game, start, root, case, sink, chec
                         break
                     time.sleep(.05)
             output, _ = job.communicate(timeout=300)
+        except AssertionError:
+            if job.poll() is not None:
+                print(job.communicate(timeout=5)[0][-4000:], file=sys.stderr)
+            if log.exists():
+                print(log.read_text(errors="replace")[-4000:], file=sys.stderr)
+            raise
         finally:
             if game_lock is not None:
                 game_lock.close()
