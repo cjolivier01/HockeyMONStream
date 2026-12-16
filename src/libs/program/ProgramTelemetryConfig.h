@@ -15,6 +15,8 @@ struct ProgramTelemetryConfig {
   std::string game_id;
 };
 
+enum class TelemetryLaunch { Standalone, Desktop, Managed };
+
 // Whether a Program run records telemetry, and where, as the NVIDIA
 // application decides it from these settings. That application also lets a
 // typed `plugin-private-config` replace the private properties; a runner that
@@ -22,7 +24,8 @@ struct ProgramTelemetryConfig {
 //
 // A direct run records when `pipeline.ds-playtracker.private-properties` names
 // a directory with `telemetry-db-dir` (or its alias `telemetry-csv-dir`), and
-// takes `telemetry-game-id` from the same place. The switches are not read.
+// takes `telemetry-game-id` from the same place. A desktop launch with no
+// manifest can explicitly disable a saved directory with its live checkbox.
 //
 // A managed run reads `telemetry.enabled`, which its effective configuration
 // must hold, then `hstream_ui.job.capture_telemetry` where a launch or the
@@ -39,6 +42,6 @@ absl::StatusOr<ProgramTelemetryConfig> ResolveProgramTelemetryConfig(
     const config::ProgramConfiguration& config,
     const std::filesystem::path& game,
     const std::string& game_id,
-    bool managed,
+    TelemetryLaunch launch,
     const std::filesystem::path& managed_work);
 } // namespace hm::program

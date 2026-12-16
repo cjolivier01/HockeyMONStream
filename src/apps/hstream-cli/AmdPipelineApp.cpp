@@ -476,9 +476,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
   }
   const bool managed = !hm::publication::EnvironmentManifest().empty();
+  using hm::program::TelemetryLaunch;
+  const auto telemetry_launch = managed      ? TelemetryLaunch::Managed
+      : std::getenv("HSTREAM_UI_PARENT_PID") ? TelemetryLaunch::Desktop
+                                             : TelemetryLaunch::Standalone;
   const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
   const auto telemetry = Take(
-      hm::program::ResolveProgramTelemetryConfig(launch.configuration, launch.game, args.game, managed, managed_work));
+      hm::program::ResolveProgramTelemetryConfig(
+          launch.configuration, launch.game, args.game, telemetry_launch, managed_work));
   const bool streaming = kStreamingByDefault || !telemetry.directory.empty();
   hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
   if (streaming) {
