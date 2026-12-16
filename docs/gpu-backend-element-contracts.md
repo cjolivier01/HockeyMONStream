@@ -9,8 +9,9 @@ All 3,596 Program rectangles matched the direct AMD camera on the same tracks. O
 32-frame detector corpus, the person-only CrowdHuman model passed at strict
 FP32 and missed the gate at FP16. On December 16 the shipped hockey-roles
 FP32 model passed on both AMD GPUs against the NVIDIA reference using its
-configured batch size and native math settings. The corpus yielded person
-and official detections. Goalie coverage remains open.
+standard-profile batch size and native math settings. Both AMD cards missed
+the low-memory FP16 reference in full-frame and two-tile mode. The corpus
+yielded person and official detections. Goalie coverage remains open.
 Sections 1–10 describe the required behaviour. The suite and milestone notes
 identify which cases have run.
 [Milestone status](gpu-backend-parity-design.md#current-status)
@@ -1033,7 +1034,8 @@ The opt-in AMD `hminfer` occupies the primary detector position. The
 [32-frame comparison](panorama-detector-qualification.md) exercises its raw
 objects in isolation against NVIDIA's primary GIE. The shipped hockey-roles
 FP32 configuration passed in full-frame and two-tile mode. The CrowdHuman
-FP16 configuration missed the numerical gate in both modes.
+FP16 configuration missed the numerical gate in both modes. Both AMD cards
+also missed the low-memory NVIDIA hockey-roles FP16 reference in both modes.
 
 - Reads the same inference YAML through `ProgramDetectorSettings`.
 - Writes one object per detection through the SDK's metadata functions:

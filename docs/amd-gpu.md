@@ -40,7 +40,13 @@ The shipped FP32 hockey-roles detector passed on both AMD GPUs against
 the RTX 5090 using the configured TensorRT batch size and native math settings.
 In full-frame mode 1,436 of 1,437 matched boxes met both tolerances. Tiled
 inference had 1,433 of 1,435. The corpus produced person and official detections.
-Goalie coverage remains open. The older CrowdHuman FP16 model missed the 99%
+Goalie coverage remains open. The automatic low-memory NVIDIA profile selects roles FP16,
+while AMD keeps FP32. Both AMD devices missed its 99% gate in both modes.
+Against two RTX 5090 engines built with the low-memory settings, stock AMD FP32
+reached 97.42–97.70% full frame and 98.05% tiled.
+[Low-memory detector comparison](panorama-detector-qualification.md#low-memory-hockey-roles-profile)
+
+The older CrowdHuman FP16 model missed the 99%
 box gate on both AMD GPUs. Its explicit FP32 control passed with TF32 disabled
 on the NVIDIA reference.
 Three recorded 4K graph runs on the RX 9060 XT measured a median 21.133 fps.
