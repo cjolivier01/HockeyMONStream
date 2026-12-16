@@ -859,6 +859,15 @@ bool expect_mapping_algorithm_changes_require_regeneration(const fs::path& tmpdi
   if (!write_text_file(saved_state(dir) / "config.yaml", YAML::Dump(historical) + "\n") ||
       !expect_configured(dir, true, "saved maps without a selection mode predate quality-coverage"))
     return false;
+  auto launch = YAML::Clone(historical);
+  const auto requested = YAML::Load("stitching: {control_point_selection: quality-coverage}");
+  const auto changed = hm::stitching::materialize_control_point_selection(launch, requested);
+  if (!changed.ok() || !*changed || !write_text_file(saved_state(dir) / "config.yaml", YAML::Dump(launch) + "\n") ||
+      !expect_configured(dir, false, "a baseline-valued launch must supersede historical legacy maps") ||
+      !hm::stitching::restore_generated_control_point_selection(launch) || launch["stitching"]["control_point_selection"] ||
+      !write_text_file(saved_state(dir) / "config.yaml", YAML::Dump(launch) + "\n") ||
+      !expect_configured(dir, true, "restoring the launch override must restore the legacy mode"))
+    return false;
   calibration["backend_generation"]["invalidation_id"] = "original";
   calibration["backend_generation"]["control_point_selection"] = "quality-coverage";
   if (!write_text_file(saved_state(dir) / "config.yaml", YAML::Dump(historical) + "\n") ||

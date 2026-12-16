@@ -1891,6 +1891,14 @@ absl::StatusOr<ControlPointSelection> read_saved_control_point_selection(const Y
   }
 }
 
+absl::StatusOr<ControlPointSelection> read_game_control_point_selection(const YAML::Node& config) {
+  const auto ui = config && config.IsMap() ? config["hstream_ui"] : YAML::Node();
+  const auto calibration = ui && ui.IsMap() ? ui["stitching_calibration"] : YAML::Node();
+  if (calibration && calibration.IsMap() && calibration["status"].as<std::string>("") == "complete")
+    return read_saved_control_point_selection(config);
+  return read_control_point_selection(config);
+}
+
 bool restore_generated_control_point_selection(YAML::Node& config) {
   const YAML::Node values = config;
   const YAML::Node ui = values && values.IsMap() ? values["hstream_ui"] : YAML::Node();
@@ -1916,7 +1924,11 @@ absl::StatusOr<bool> materialize_control_point_selection(YAML::Node& config, con
   restore_generated_control_point_selection(config);
   ControlPointSelection previous;
   HM_ASSIGN_OR_RETURN(previous, read_control_point_selection(config));
-  if (previous != selection) {
+  // A baseline-valued launch can still override a completed historical game.
+  // Both the solve worker and the map checker must see the requested choice.
+  ControlPointSelection game_selection;
+  HM_ASSIGN_OR_RETURN(game_selection, read_game_control_point_selection(config));
+  if (previous != selection || game_selection != selection) {
     YAML::Node marker(YAML::NodeType::Map);
     const YAML::Node values = config;
     const YAML::Node stitching = values && values.IsMap() ? values["stitching"] : YAML::Node();
