@@ -1114,3 +1114,37 @@ cc_test(
         "@opencv_linux//:opencv",
     ],
 )
+
+cc_library(
+    name = "amd_stitched_playback",
+    srcs = ["AmdStitchedPlayback.cpp"],
+    hdrs = ["AmdStitchedPlayback.h"],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":streaming_program",
+        ":preview_overlay_config",
+        "//src/libs/common:status_macros",
+        "//src/libs/stitching:stitching_core",
+    ],
+)
+
+cc_test(
+    name = "amd_stitched_playback_test",
+    srcs = ["AmdStitchedPlaybackTest.cpp", "SavedStitcherTestGame.h"],
+    args = ["$(location //configs:amd_streaming_archive.yaml)"],
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:amd_streaming_archive.yaml",
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_stitched_playback", ":va_offscreen_display",
+        "//src/libs/gpu/vaapi:va_camera_test_file", "//src/libs/gpu/vaapi:va_hip_frame",
+        "//src/libs/media:test_mp4", "//src/libs/stitching:homography_maps",
+        "@opencv_linux//:opencv",
+    ],
+)
