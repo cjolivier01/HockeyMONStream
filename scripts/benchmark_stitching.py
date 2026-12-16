@@ -129,7 +129,7 @@ class Console:
         self.console = RichConsole(file=self.stream, force_terminal=self.color, force_jupyter=False,
                                    color_system="auto" if self.color else None, no_color=not self.color,
                                    markup=False, highlight=False, width=None if self.color else 110)
-        self.round = self.mode = self.live = self.current = None
+        self.round = self.live = self.current = None
         self.first_frame = self.first_frame_at = None
         self.rows = {}
         self.completed = self.total = self.seconds = self.warmup = 0
@@ -201,12 +201,9 @@ class Console:
         if repetition != self.round:
             if not self.live:
                 self.write(f"\nRound {repetition} of {repetitions}", "1;36")
-            self.round, self.mode = repetition, None
-        if case.mode != self.mode:
-            if not self.live:
-                self.write(f"  {mode_title(case.mode)}", "1")
-            self.mode = case.mode
+            self.round = repetition
         if not self.live:
+            self.write(f"  {mode_title(case.mode)}", "1")
             self.write("    Measuring source/decode baseline..." if case.mode == "decode" else
                        "    Measuring stitching throughput...")
         self.tick(force=True)
