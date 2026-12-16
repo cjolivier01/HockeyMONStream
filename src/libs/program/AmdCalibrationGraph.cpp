@@ -1,5 +1,6 @@
 #include "hstream/src/libs/program/AmdCalibrationGraph.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <sstream>
@@ -194,7 +195,10 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   }
   std::unique_ptr<GstPad, decltype(&gst_object_unref)> pad(
       gst_element_get_static_pad(stitch.get(), "sink"), gst_object_unref);
-  auto source = VaStereoGraphSource::Create(graph.get(), pad.get(), cameras, r.reader, r.position);
+  // A recording time inside the final pair's interval selects that pair.
+  // Keep the requested position in the mask provenance.
+  const auto seek = std::min(r.position, r.reader.last_pair_time());
+  auto source = VaStereoGraphSource::Create(graph.get(), pad.get(), cameras, r.reader, seek);
   if (!source.ok())
     return source.status();
   std::unique_ptr<GstBus, decltype(&gst_object_unref)> bus(gst_element_get_bus(graph.get()), gst_object_unref);

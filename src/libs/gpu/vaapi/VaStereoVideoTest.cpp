@@ -152,7 +152,9 @@ static int Exercise() {
           "Chapter rounding leaked into the synchronized output clock");
     }
     Check(!Take(rational->Read()), "Shorter right camera did not end the pair");
-    Check(rational->duration() == 875 * GST_SECOND / 3000, "Right-limited duration used a chapter clock");
+    Check(
+        rational->duration() == 875 * GST_SECOND / 3000 && rational->last_pair_time() == 31 * GST_SECOND / 120,
+        "Right-limited final pair or duration used a chapter clock");
     const auto fast = root.path / "fast.mp4";
     hm::media::test::Ffmpeg(
         {"-f",
@@ -183,6 +185,7 @@ static int Exercise() {
             "Decimated camera lost phase, geometry, or delivered rate");
       }
       Check(!Take(decimated->Read()), "Unpaired mixed-rate tail escaped");
+      Check(decimated->last_pair_time() == 320 * GST_MSECOND, "Mixed-rate final pair lost its synchronized time");
       Status(decimated->Seek(19 * GST_MSECOND));
       const auto fractional = Take(decimated->Read());
       Check(

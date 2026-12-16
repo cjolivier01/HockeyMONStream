@@ -128,27 +128,44 @@ void Run(const char* application, bool automatic_mask) {
   }
   Check(!read_saved()["rink"]["mask_frame"].IsDefined(), "Alignment created the timed rink mask");
   pass.pass = program::AmdCalibrationPass::kTimedMask;
+  const auto check_timed_mask = [&](const std::array<GstClockTime, 2>& expected_pts) {
+    Check(program::RunAmdCalibrationGraph(pass));
+    const auto frame = read_saved()["rink"]["mask_frame"];
+    Check(
+        frame["selection"].as<std::string>() == pass.mask_time &&
+            frame["recording_time_ns"].as<uint64_t>() == pass.position && frame["input_id"].as<std::string>().size() &&
+            frame["sources"].size() == 2,
+        "Wrong timed-mask provenance");
+    for (unsigned i = 0; i < 2; ++i) {
+      const auto source = frame["sources"][i];
+      Check(
+          fs::equivalent(source["video"].as<std::string>(), inputs.chapters[i].back()) &&
+              std::llround(source["seconds"].as<double>() * GST_SECOND) == static_cast<int64_t>(expected_pts[i]),
+          "Timed mask must bind the physical chapter and source PTS of each camera");
+    }
+    std::cout << "AMD_CALIBRATION_TEST mask time_ns=" << pass.position << " input=" << frame["input_id"] << '\n';
+  };
   pass.run_generation = "mask";
   pass.position = reader->duration() - GST_SECOND;
   Check(reader->Seek(pass.position));
-  const auto* reference = Take(reader->Peek());
-  Check(reference != nullptr, "No camera pair at the requested mask position");
-  const std::array<GstClockTime, 2> expected_pts{reference->cameras[0].source_pts, reference->cameras[1].source_pts};
-  Check(program::RunAmdCalibrationGraph(pass));
-  const auto frame = read_saved()["rink"]["mask_frame"];
-  Check(
-      frame["selection"].as<std::string>() == pass.mask_time &&
-          frame["recording_time_ns"].as<uint64_t>() == pass.position && frame["input_id"].as<std::string>().size() &&
-          frame["sources"].size() == 2,
-      "Wrong timed-mask provenance");
-  for (unsigned i = 0; i < 2; ++i) {
-    const auto source = frame["sources"][i];
-    Check(
-        fs::equivalent(source["video"].as<std::string>(), inputs.chapters[i].back()) &&
-            std::llround(source["seconds"].as<double>() * GST_SECOND) == static_cast<int64_t>(expected_pts[i]),
-        "Timed mask must bind the physical chapter and source PTS of each camera");
-  }
-  std::cout << "AMD_CALIBRATION_TEST mask time_ns=" << pass.position << " input=" << frame["input_id"] << '\n';
+  const auto* first = Take(reader->Peek());
+  Check(first != nullptr, "No camera pair at the requested mask position");
+  const std::array<GstClockTime, 2> first_pts{first->cameras[0].source_pts, first->cameras[1].source_pts};
+  auto last_pts = first_pts;
+  // Decode the last second independently to identify the final physical pair.
+  while (const auto next = Take(reader->Read()))
+    last_pts = {next->cameras[0].source_pts, next->cameras[1].source_pts};
+  check_timed_mask(first_pts);
+
+  pass.run_generation = "tail-mask";
+  pass.mask_time = "-00:00:00.001";
+  pass.position = reader->duration() - GST_MSECOND;
+  Check(reader->Seek(pass.position));
+  Check(!Take(reader->Read()), "Test recording must end inside the requested frame interval");
+  auto saved = read_saved();
+  saved["stitching"]["rink_mask_frame_time"] = pass.mask_time;
+  Check(stitching::publish_game_config(game, YAML::Dump(saved) + "\n"));
+  check_timed_mask(last_pts);
 
   pass.pass = program::AmdCalibrationPass::kAlignment;
   pass.run_generation = "superseded";

@@ -16,7 +16,7 @@ struct VaStereoVideo::Impl {
   bool mixed() const {
     return rates.step[0] != rates.step[1];
   }
-  GstClockTime duration{};
+  GstClockTime duration{}, last_pair_time{};
   uint64_t sequence{};
   bool positioned{false}, eos{false}, retired{false};
   std::atomic<bool> cancelled{false};
@@ -104,6 +104,10 @@ absl::StatusOr<std::unique_ptr<VaStereoVideo>> VaStereoVideo::Create(
   if (!duration.ok())
     return duration.status();
   impl->duration = *duration;
+  const auto last_pair = impl->Time(impl->end[0] - impl->rates.step[0]);
+  if (!last_pair.ok())
+    return last_pair.status();
+  impl->last_pair_time = *last_pair;
   return std::unique_ptr<VaStereoVideo>(new VaStereoVideo(std::move(impl)));
 }
 
@@ -236,6 +240,9 @@ void VaStereoVideo::Cancel() noexcept {
 }
 GstClockTime VaStereoVideo::duration() const {
   return impl_->duration;
+}
+GstClockTime VaStereoVideo::last_pair_time() const {
+  return impl_->last_pair_time;
 }
 const media::Mp4VideoTrack& VaStereoVideo::video_info(size_t camera) const {
   return impl_->readers.at(camera)->video_info();
