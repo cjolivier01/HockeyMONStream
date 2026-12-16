@@ -104,20 +104,29 @@ The seam runs once from the top of the canvas to the bottom, through the columns
 smallest difference between the two stills after a per-channel gain is taken out for the comparison only. A pixel one
 camera alone covers keeps that camera whichever side of the seam it is on.
 
-That path spends as few rows outside the overlap as it can, so it enters the overlap at its first row and leaves at its
-last. Nothing draws it to the point of that row where the two cameras' outlines cross. Where the canvas cuts the
-overlap there is no such point to reach, and where the outlines cross steeply the row is that point to within a few
-pixels. Where one camera's edge runs nearly level into the crossing the row is long and the path ends somewhere along
-it. Where the overlap ends inside the canvas somewhere else, as in a view rolled far against the cameras or with one
-camera above the other, it ends far from the crossing. From the end of the path the camera boundary runs along one
-camera's image edge to the crossing, and on an image edge the other camera has no pixel to blend with, in
-`panorama.tif` or in the live stitcher: what the two cameras show differently stays a step along a straight line.
+The first search tries to spend as few rows outside the overlap as it can. The overlap can extend past the point
+where the camera outlines cross. Following it to its last row can leave a long stretch of the camera boundary along
+one image edge. On that edge the other camera has no pixel to blend with, so a change of camera can leave a visible
+step in both the preview and the live picture.
 
-The renderer counts that on the finished seam: of all changes of camera between two neighbouring covered pixels, those
-where one of the two has a single camera, and that camera alone for 16 pixels from there (twice the seam search's
-block; a thinner strip, which outlines crossing at a shallow angle leave, is not counted). A project with more than 16
-of them (`kMaximumSeamEdgePixels`), or with more than 2% of its boundary (`kMaximumSeamEdgePercent`), is declined. The
-share is the smaller of the two where the boundary has fewer than 800 pixels.
+The renderer counts changes of camera between neighbouring covered pixels. A change is on an image edge if one
+side has a single camera and that camera alone for twice the seam search's block size (16 pixels at 8K). A thinner
+strip, which outlines crossing at a shallow angle can leave, is not counted. The limits are 16 edge pixels
+(`kMaximumSeamEdgePixels`) and 2% of the boundary (`kMaximumSeamEdgePercent`). The percentage is the tighter limit
+below 800 boundary pixels.
+
+If the first seam exceeds either limit, the renderer searches once more with the same maps and stills. In each row
+the seam must pass after the last pixel covered only by the left camera and at or before the first pixel covered
+only by the right camera. Where the same camera surrounds the overlap this puts the entire tip on that camera's
+side. Where a crop cuts through the overlap the endpoint can still follow the picture.
+
+The search propagates those bounds from both ends, allowing one column of movement per row. It first finds the
+lowest-cost path through the allowed blocks, then refines it in a narrow window at full resolution, with the same
+bounds. The renderer counts the resulting label changes again. If no continuous path fits or the second seam
+exceeds either limit, calibration uses `nona` and `enblend`. A seam that passed on the first try is unchanged.
+
+The following measurements describe the original search, before this second attempt was added. See
+[calibration wall time](calibration-wall-time.md#seam-endpoints) for the comparison on a leveled recording.
 
 The pixel bound was chosen, and the share kept, from renders of the reference pair, each view framed as a calibration
 frames it (`pano_modify --rotate=Y,P,R --fov=AUTO --canvas=AUTO`, or `--canvas=N%` for a smaller canvas) and rendered
@@ -147,7 +156,7 @@ asked for as 12.5%, 6.25% and 3.125% are 12%, 6% and 3% of the automatic canvas 
   variation of the project with the cameras rolled 12 degrees against each other).
 - 86 rotated views, most of them rolled by 3 to 10 degrees at pitches from 0 to -34:
 
-  | Canvas | Rendered with the share alone | Rendered now | On an image edge where it renders | Where it no longer does |
+  | Canvas | Rendered with the share alone | Passed both limits | Edge pixels where it passed | Where it failed |
   | --- | ---: | ---: | --- | --- |
   | Full size | 58 | 33 | 0 to 16 | 20 to 264 |
   | 50% | 52 | 35 | 0 to 13 | 18 to 122 |
@@ -167,9 +176,7 @@ views land on either side of the bounds. The default view rolled by 7.5 degrees 
 42 where the project's canvas is 2799x1915 and, in the review's recount, 3 where it is 2799x1914. At full size the
 (0, -34) leveling has 3 rolled by 7.3 degrees, 50 by 7.4, 264 by 7.65 and 3 by 7.7. A small roll is not exempt: at full
 size the default view has 1 rolled by 3 degrees, 25 by 4, 1 by 5 and 46 by 5.5, so the rolls by 4 and by 5.5 degrees
-are declined. A declined view costs the time of `nona` and `enblend`, not the picture. Drawing the path to the crossing
-of the two outlines would let these views render in process. That is a change to the seam search, and it is not made
-here.
+exceed the limits on the first attempt.
 
 The bounds limit what an accepted render has at such a tip. They do not make it right. A pixel that one camera alone
 covers keeps that camera and, within the blend's reach of the seam, takes that camera's correction. Where it lies on
@@ -182,9 +189,8 @@ black pixels, a patch 21 wide and 16 high at the lower tip of the overlap, where
 10% to 22% of full scale in its brightest channel. They are that camera's pixels on the other camera's side of the
 seam. The rotation is a stress view, not a rink leveling; the 25 renders of the views that ship among the 202 are at
 most 10.5% off there. The live stitcher makes its own blend from the maps and the seam and does not use this
-correction, so the patch is in `panorama.tif` alone; the stitcher's picture of that view was not made. Not carrying
-the correction into pixels one camera covers alone, together with drawing the seam to the crossing of the two outlines,
-is left for a change of its own.
+correction, so the patch is in `panorama.tif` alone; the stitcher's picture of that view was not made. That view passes on
+the first attempt, so the retry leaves this preview limitation unchanged.
 
 The seam goes down the overlap once, so the box around its label changes is narrow: 497 of 12050 columns on the cropped
 reference project, where enblend's seam with its detours and stray labels gave 6604.
