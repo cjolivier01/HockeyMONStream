@@ -422,10 +422,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   if (kStreamingByDefault)
     Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
-  // From here through main's owner release, a signal must unwind the run.
-  // The screen destructor restores the terminal on the way out.
-  std::signal(SIGTERM, Stop);
-  std::signal(SIGINT, Stop);
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||
       args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE") || args.sinks.count("ENCODE_STITCHED_FILE");
   const auto root = Take(hm::baseline_config::resolve_root());
@@ -440,8 +436,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, limit.value_or(0)));
   {
     auto admission = Take(hm::game_operation::Mutation(launch.game));
-    if (interrupted.load(std::memory_order_relaxed))
-      throw Failure(absl::CancelledError("Program cancelled before claiming the game"));
+    // Waiting for the game lock can take indefinitely and we own nothing yet.
+    // Once it is held, keep cancellation cooperative through main's owner release.
+    std::signal(SIGTERM, Stop);
+    std::signal(SIGINT, Stop);
     const auto current = Take(admission->Read());
     if (current) {
       Status(admission->Authorize(hm::game_operation::Authorization(launch.game)));
