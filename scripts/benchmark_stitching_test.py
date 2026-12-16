@@ -303,6 +303,10 @@ Missing plugins
             recorder.print(console.render())
             return recorder.export_text().splitlines()
 
+        def cells(console):
+            """The panel's rows as their words: a row of the table is its seam and each stitcher's cells."""
+            return [row.strip('│ ').split() for row in panel(console)]
+
         def run_row(console):
             """The panel's row for the run in hand: only the filled part of its bar is drawn."""
             return next(row for row in panel(console) if row.startswith('│ Run'))
@@ -345,11 +349,25 @@ Missing plugins
                 # The next run's bar starts over.
                 self.assertIn('starting', run_row(console))
                 # The table has a row for each seam: each stitcher's last rate and its runs, under its name.
-                table = [row.strip('│ ').split() for row in panel(console)]
+                table = cells(console)
                 self.assertIn(['Seam', '2-camera', 'FPS', 'Runs', 'BlendN', 'FPS', 'Runs'], table)
                 self.assertIn(['Alpha', '60.50', '1/2', '—', '0/2', 'running'], table)
+                # The status line names the run in hand with its stitcher.
+                self.assertIn('Round 1/2 · Alpha · BlendN', [row.strip('│ ') for row in panel(console)])
+                # A finished run goes to its own stitcher's cell.
                 console.finish({'case': 'alpha-blend-n', 'mode': 'alpha', 'blend_n': True,
-                                'repetition': 1, 'wall_seconds': 3, 'valid': False, 'error': 'fixture failure'})
+                                'repetition': 1, 'wall_seconds': 30, 'fps': 57.25, 'valid': True})
+                self.assertIn(['Alpha', '60.50', '1/2', '57.25', '1/2'], cells(console))
+                # A case's second run replaces its rate and is counted with the first.
+                console.case(bench.Case('alpha'), 2, 2)
+                console.finish({'case': 'alpha', 'mode': 'alpha', 'blend_n': False,
+                                'repetition': 2, 'wall_seconds': 40, 'fps': 61.75, 'valid': True})
+                self.assertIn(['Alpha', '61.75', '2/2', '57.25', '1/2'], cells(console))
+                # A failed run marks its cell and is not counted.
+                console.case(bench.Case('alpha', True), 2, 2)
+                console.finish({'case': 'alpha-blend-n', 'mode': 'alpha', 'blend_n': True,
+                                'repetition': 2, 'wall_seconds': 3, 'valid': False, 'error': 'fixture failure'})
+                self.assertIn(['Alpha', '61.75', '2/2', '57.25', '1/2', 'failed'], cells(console))
                 raise ValueError('fixture failure')
         text = stream.getvalue()
         for label in ('Run', 'starting', 'Warmup · 15s left', '0/60 s', 'Measuring steady throughput', '30/60 s',
@@ -364,7 +382,8 @@ Missing plugins
         # Each finished run is one line under the panel, with its stitcher.
         plain = re.sub(r'\033\[[0-9;?]*[A-Za-z]', '', text)
         self.assertIn('✓ Round 1 · Alpha · 2-camera: 60.50 FPS · 0:40', plain)
-        self.assertIn('✗ Round 1 · Alpha · BlendN: fixture failure · 0:03', plain)
+        self.assertIn('✓ Round 1 · Alpha · BlendN: 57.25 FPS · 0:30', plain)
+        self.assertIn('✗ Round 2 · Alpha · BlendN: fixture failure · 0:03', plain)
         self.assertIsNone(console.live)
         self.assertIn('\033[?25h', text)  # Cursor restored even when the suite raises.
 

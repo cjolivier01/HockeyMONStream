@@ -54,7 +54,7 @@ absl::StatusOr<std::vector<YAML::Node>> ResolveLayers(
       const auto found = ranks.find(path);
       const int rank = found == ranks.end() ? 0 : std::max(0, found->second);
       if (static_cast<size_t>(rank) >= layers.size())
-        return absl::InvalidArgumentError("Invalid blend configuration rank for " + std::string(path));
+        return absl::InvalidArgumentError("Invalid configuration rank for " + std::string(path));
       CopyBlendValue(layers[rank], path, *value);
     }
   }
@@ -101,12 +101,14 @@ absl::StatusOr<RankedStitcherSwitch> ResolveProgramUseCudaPanoN(
   if (!layers.ok())
     return layers.status();
   YAML::Node selected(YAML::NodeType::Undefined);
+  const char* selected_path = nullptr;
   int rank = 0;
   for (size_t layer = 0; layer < layers->size(); ++layer) {
     for (const char* path : kUseCudaPanoNPaths) {
       const auto value = get_node((*layers)[layer], path);
       if (value && !value->IsNull()) {
         selected.reset(*value);
+        selected_path = path;
         rank = static_cast<int>(layer);
       }
     }
@@ -116,8 +118,11 @@ absl::StatusOr<RankedStitcherSwitch> ResolveProgramUseCudaPanoN(
   try {
     const auto text = selected.as<std::string>();
     return RankedStitcherSwitch{text == "1" ? true : text == "0" ? false : selected.as<bool>(), rank};
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError("Invalid N-camera stitcher setting: " + std::string(error.what()));
+  } catch (const YAML::Exception&) {
+    // The spelling that held the value, and the value where it is text.
+    return absl::InvalidArgumentError(
+        std::string(selected_path) + (selected.IsScalar() ? " is '" + selected.Scalar() + "'" : " is not a value") +
+        ": it has to be true or false");
   }
 }
 } // namespace hm::program

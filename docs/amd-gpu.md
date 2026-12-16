@@ -75,8 +75,9 @@ as on NVIDIA: the two-camera `CudaStitchPano` (`false`, the baseline's value)
 or the N-camera `CudaStitchPanoN`. Both AMD runners take it: the default one
 through `ProgramLaunchConfig` and the streaming one as the shared stitcher's
 `use-cuda-pano-n` property. `stitching/PanoStitcher.h` holds either stitcher,
-and `pano_stitcher_test`, among the portable GPU tests, holds the two to the
-same picture on HIP wherever a camera covers the canvas. The stitch stage
+and `pano_stitcher_test`, among the portable GPU tests, compares the two on
+HIP: identical pictures under a hard seam, and pictures within one 8-bit step
+under a soft blend wherever a camera covers the canvas. The stitch stage
 (`AmdStitcher`) prints the `HSTREAM_STITCHER` record of the stitcher it
 built, in a Program run as in a benchmark, as the shared stitcher element
 does. See [stitching benchmark](stitching-benchmark.md).

@@ -663,6 +663,74 @@ bool should_select_calibration_pair(
   return elapsed >= target_offset;
 }
 
+// Builds the stitcher for loaded control masks: the class use_cuda_pano_n_ names, in the
+// precision and with the blend the properties chose.
+void StitcherPriv::build_stitcher(const hm::pano::ControlMasks& control_masks) {
+  // Resolved once so all three pixel-type branches agree. Laplacian keeps the level count the
+  // stitcher has always used; alpha and hard seam ignore it.
+  hm::pano::BlendSettings blend_settings(kNumStitcherLaplacianLevels);
+  switch (blend_mode_) {
+    case hm::stitching::BlendMode::kLaplacian:
+      break;
+    case hm::stitching::BlendMode::kAlpha:
+      blend_settings = hm::pano::BlendSettings::Alpha(blend_feather_fraction_);
+      break;
+    case hm::stitching::BlendMode::kHardSeam:
+      blend_settings = hm::pano::BlendSettings::HardSeam();
+      break;
+  }
+  if (blend_mode_ != hm::stitching::BlendMode::kLaplacian) {
+    g_print("hmstitcher: blend mode %s\n", hm::stitching::BlendModeName(blend_mode_));
+  }
+  hm::ScopedStepTimer build_timer("stitcher", "load-gpu");
+  if (high_bit_depth_) {
+    g_print(
+        "hmstitcher: using RGB10A2 input with fp16 stitch compute (%s)\n",
+        fused_rgb10_remap_ ? "fused unpack/remap" : "staged unpack/remap");
+    stitcher_rgb10_fp16_ = std::make_unique<STITCHER_RGB10_FP16>(
+        use_cuda_pano_n_,
+        /*batch_size=*/1,
+        /*blend=*/blend_settings,
+        control_masks,
+        /*quiet=*/false,
+        /*max_output_width=*/max_output_width_,
+        /*compact_workspace=*/compact_workspace_);
+  } else if (stitch_compute_precision_ == StitchComputePrecision::kFp16) {
+    g_print("hmstitcher: using fp16 stitch compute\n");
+    stitcher_fp16_ = std::make_unique<STITCHER_FP16>(
+        use_cuda_pano_n_,
+        /*batch_size=*/1,
+        /*blend=*/blend_settings,
+        control_masks,
+        /*quiet=*/false,
+        /*max_output_width=*/max_output_width_,
+        /*compact_workspace=*/compact_workspace_);
+  } else {
+    g_print("hmstitcher: using fp32 stitch compute\n");
+    stitcher_fp32_ = std::make_unique<STITCHER_FP32>(
+        use_cuda_pano_n_,
+        /*batch_size=*/1,
+        /*blend=*/blend_settings,
+        control_masks,
+        /*quiet=*/false,
+        /*max_output_width=*/max_output_width_,
+        /*compact_workspace=*/compact_workspace_);
+  }
+  // Which of hm-cupano's stitchers was built, from the stitcher itself, once it is usable: one
+  // that could not be built prints nothing, as on AMD. The stitching benchmark's runner compares
+  // this record with the case it asked for.
+  const auto record = [](const auto& stitcher) {
+    if (stitcher.status().ok())
+      g_print("HSTREAM_STITCHER class=%s cameras=2\n", stitcher.class_name());
+  };
+  if (stitcher_rgb10_fp16_)
+    record(*stitcher_rgb10_fp16_);
+  else if (stitcher_fp16_)
+    record(*stitcher_fp16_);
+  else
+    record(*stitcher_fp32_);
+}
+
 absl::Status StitcherPriv::ensure_stitcher() {
   if (configure_only_ && !one_pass_mode_) {
     return absl::OkStatus();
@@ -799,67 +867,7 @@ absl::Status StitcherPriv::ensure_stitcher() {
     hugin_generation_id_ = std::move(artifacts->generation_id);
     update_canvas_hints(control_masks.canvas_width(), control_masks.canvas_height());
     artifacts->artifact_lock.reset();
-    // Resolved once so all three pixel-type branches agree. Laplacian keeps the level count the
-    // stitcher has always used; alpha and hard seam ignore it.
-    hm::pano::BlendSettings blend_settings(kNumStitcherLaplacianLevels);
-    switch (blend_mode_) {
-      case hm::stitching::BlendMode::kLaplacian:
-        break;
-      case hm::stitching::BlendMode::kAlpha:
-        blend_settings = hm::pano::BlendSettings::Alpha(blend_feather_fraction_);
-        break;
-      case hm::stitching::BlendMode::kHardSeam:
-        blend_settings = hm::pano::BlendSettings::HardSeam();
-        break;
-    }
-    if (blend_mode_ != hm::stitching::BlendMode::kLaplacian) {
-      g_print("hmstitcher: blend mode %s\n", hm::stitching::BlendModeName(blend_mode_));
-    }
-    hm::ScopedStepTimer build_timer("stitcher", "load-gpu");
-    if (high_bit_depth_) {
-      g_print(
-          "hmstitcher: using RGB10A2 input with fp16 stitch compute (%s)\n",
-          fused_rgb10_remap_ ? "fused unpack/remap" : "staged unpack/remap");
-      stitcher_rgb10_fp16_ = std::make_unique<STITCHER_RGB10_FP16>(
-          use_cuda_pano_n_,
-          /*batch_size=*/1,
-          /*blend=*/blend_settings,
-          control_masks,
-          /*quiet=*/false,
-          /*max_output_width=*/max_output_width_,
-          /*compact_workspace=*/compact_workspace_);
-    } else if (stitch_compute_precision_ == StitchComputePrecision::kFp16) {
-      g_print("hmstitcher: using fp16 stitch compute\n");
-      stitcher_fp16_ = std::make_unique<STITCHER_FP16>(
-          use_cuda_pano_n_,
-          /*batch_size=*/1,
-          /*blend=*/blend_settings,
-          control_masks,
-          /*quiet=*/false,
-          /*max_output_width=*/max_output_width_,
-          /*compact_workspace=*/compact_workspace_);
-    } else {
-      g_print("hmstitcher: using fp32 stitch compute\n");
-      stitcher_fp32_ = std::make_unique<STITCHER_FP32>(
-          use_cuda_pano_n_,
-          /*batch_size=*/1,
-          /*blend=*/blend_settings,
-          control_masks,
-          /*quiet=*/false,
-          /*max_output_width=*/max_output_width_,
-          /*compact_workspace=*/compact_workspace_);
-    }
-    // Which of hm-cupano's stitchers was built, from the stitcher itself. The stitching
-    // benchmark's runner compares this record with the case it asked for.
-    const auto record = [](const auto& stitcher) {
-      g_print("HSTREAM_STITCHER class=%s cameras=2\n", stitcher.class_name());
-    };
-    if (stitcher_rgb10_fp16_)
-      record(*stitcher_rgb10_fp16_);
-    else if (stitcher_fp16_)
-      record(*stitcher_fp16_);
-    else
-      record(*stitcher_fp32_);
+    build_stitcher(control_masks);
   }
   if (stitcher_fp16_ && !stitcher_fp16_->status().ok()) {
     return to_status(stitcher_fp16_->status());

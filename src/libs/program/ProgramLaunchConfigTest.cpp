@@ -394,7 +394,11 @@ int main(int argc, char** argv) {
             overridden->blend.feather_fraction == result->blend.feather_fraction &&
             overridden->chapters == result->chapters,
         "The stitcher choice changed something else of the launch");
-    Check(!load({"stitching.use_cuda_pano_n=sometimes"}).ok(), "A stitcher choice that is no boolean was accepted");
+    const auto no_boolean = load({"stitching.use_cuda_pano_n=sometimes"});
+    Check(
+        !no_boolean.ok() &&
+            no_boolean.status().message() == "stitching.use_cuda_pano_n is 'sometimes': it has to be true or false",
+        "A stitcher choice that is no boolean was not refused by its key and value");
     for (const std::string property : {"use-cuda-pano-n", "use_cuda_pano_n"}) {
       game["pipeline"]["hmstitcher"][property] = 1;
       Write(game_dir / "_hockeymon" / "config.yaml", game);
@@ -423,9 +427,9 @@ int main(int argc, char** argv) {
       game["pipeline"]["hmstitcher"]["private-properties"].remove(alias);
     }
     Write(game_dir / "_hockeymon" / "config.yaml", game);
-    // The resolver on layers no launch supplies. The baseline has to hold the key, a null inherits,
-    // and within one layer the stitcher's own key outranks its private properties, which outrank
-    // the canonical key.
+    // The resolver on layers no launch supplies. The baseline has to hold the key, a YAML null
+    // inherits, and within one layer the stitcher's own key outranks its private properties, which
+    // outrank the canonical key. A refusal names the spelling that held the value.
     const YAML::Node no_layer(YAML::NodeType::Map);
     const auto pano_n = [&](const char* baseline, const char* higher = "{}") {
       return hm::program::ResolveProgramUseCudaPanoN(
@@ -441,6 +445,19 @@ int main(int argc, char** argv) {
     Check(layered.ok() && layered->enabled, "A private stitcher alias lost to its layer's canonical key");
     layered = pano_n("pipeline: {hmstitcher: {use_cuda_pano_n: 0, private-properties: {use-cuda-pano-n: 1}}}");
     Check(layered.ok() && !layered->enabled, "The stitcher's own key lost to its layer's private alias");
+    layered = pano_n(
+        "stitching: {use_cuda_pano_n: false}", "pipeline: {hmstitcher: {private-properties: {use-cuda-pano-n: 2}}}");
+    Check(
+        !layered.ok() &&
+            layered.status().message() ==
+                "pipeline.hmstitcher.private-properties.use-cuda-pano-n is '2': it has to be true or false",
+        "A refused stitcher choice did not name the spelling that held it");
+    layered = pano_n("stitching: {use_cuda_pano_n: false}", "pipeline: {hmstitcher: {use-cuda-pano-n: [true]}}");
+    Check(
+        !layered.ok() &&
+            layered.status().message() ==
+                "pipeline.hmstitcher.use-cuda-pano-n is not a value: it has to be true or false",
+        "A stitcher choice that is no scalar was not refused by its key");
     // The desktop sends the calibration's map renderer with its other options. This launch plays
     // a saved calibration and renders no maps, so it resolves the key with the rest and reads
     // nothing else from it: either renderer leaves the launch what it was.

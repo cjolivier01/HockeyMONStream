@@ -1,6 +1,7 @@
 // hm-cupano's two stitchers behind hm::stitching::PanoStitcher, on the same two cameras: the
 // N-camera one has to be given the cameras, the seam and every setting the way the two-camera one
-// is, and so give the same picture wherever a camera covers the canvas.
+// is, and so give the same picture wherever a camera covers the canvas: identical under a hard
+// seam, within one 8-bit step under a soft blend.
 
 #include "hstream/src/libs/stitching/PanoStitcher.h"
 

@@ -15,10 +15,11 @@ namespace hm::stitching {
 // exactly two cameras. CudaStitchPanoN takes two to eight and blends them with
 // the cudaBlendN kernels; here it is given the same two. stitching.use_cuda_pano_n
 // says which one a run builds. Both take the same control masks, blend
-// settings and workspace choices and give a canvas of the same size, with the
-// same picture wherever a camera covers it. Where none does, the N-camera
-// stitcher's Laplacian blend leaves colour in pixels beside a camera's edge
-// that the two-camera one leaves black (pano_stitcher_test).
+// settings and workspace choices and give a canvas of the same size. Wherever
+// a camera covers it their pictures are identical under a hard seam and within
+// one 8-bit step under a soft blend. Where none does, the N-camera stitcher's
+// Laplacian blend leaves colour in pixels beside a camera's edge that the
+// two-camera one leaves black (pano_stitcher_test).
 template <typename T_pipeline, typename T_compute>
 class PanoStitcher {
  public:

@@ -1919,9 +1919,11 @@ int main() {
         mapped_blend_case(neutral_game, {{"stitching.use_cuda_pano_n", "sometimes"}}, "pano-n-invalid");
     const auto game = mapped_blend_case("stitching: {use_cuda_pano_n: true}", {}, "pano-n-game");
     ok &= expect(
-        !invalid.ok() && invalid.status().message().find("N-camera stitcher") != std::string::npos && game.ok() &&
-            (*game)["use-cuda-pano-n"].as<int>() == 1,
-        "A value that is no boolean must fail by name, and a saved game's choice must reach the stitcher");
+        !invalid.ok() &&
+            invalid.status().message().find("stitching.use_cuda_pano_n is 'sometimes': it has to be true or false") !=
+                std::string::npos &&
+            game.ok() && (*game)["use-cuda-pano-n"].as<int>() == 1,
+        "A value that is no boolean must fail by its key and value, and a saved game's choice must reach the stitcher");
   }
   const auto private_blend = mapped_blend_case(
       "stitching: {blend_mode: laplacian, blend_feather_fraction: 0.1}\n"

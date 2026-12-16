@@ -46,8 +46,8 @@ MODES = ("laplacian", "alpha", "gpu-hard-seam")
 CAMERAS = 2
 DEDICATED_STITCHERS = {2: "CudaStitchPano"}
 N_CAMERA_STITCHER = "CudaStitchPanoN"
-# What a runtime prints when it builds its stitcher, from the stitcher object: the hm-cupano
-# class and the camera count.
+# What a runtime prints when it builds its stitcher: the hm-cupano class, which it reads from
+# the stitcher object, and the camera count, which both stitcher stages write as two.
 STITCHER = re.compile(r"^HSTREAM_STITCHER class=(\S+) cameras=(\d+)$", re.M)
 PERF = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s+\(([0-9]+(?:\.[0-9]+)?)\)")
 STATE_PATTERNS = (

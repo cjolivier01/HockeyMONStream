@@ -181,6 +181,9 @@ class StitcherPriv : public STITCH_PRIV_BASE {
    private:
     GstElement* owner_{nullptr};
   };
+  // Builds the stitcher for loaded control masks: the class use_cuda_pano_n_ names, in the
+  // precision and with the blend the properties chose, and prints its record.
+  void build_stitcher(const hm::pano::ControlMasks& control_masks) ABSL_EXCLUSIVE_LOCKS_REQUIRED(stitcher_mu_);
   absl::Status ensure_stitcher();
   absl::Status ensure_stitcher_with_artifact_lock();
   absl::Status reload_stitcher();

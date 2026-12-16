@@ -31,12 +31,13 @@ any game, and every seam is measured on both. The output calls them
 of the same seam. hm-cupano's stitcher for three cameras has no hstream game
 to run on.
 
-`stitching.use_cuda_pano_n` chooses the stitcher of any run, on NVIDIA and on
+`stitching.use_cuda_pano_n` chooses the stitcher of a run, on NVIDIA and on
 AMD: `false`, the baseline's value, is the one written for the camera count,
-and `true` the N-camera one. It resolves through the baseline, user, game and
-command-line layers to the stitcher's `use-cuda-pano-n` property, where the
-property's own spelling wins within a layer. It chooses how frames are
-stitched and nothing about the calibration,
+and `true` the N-camera one. Camera Experiments' replay of the original
+cameras does not read it and builds the two-camera stitcher. It resolves
+through the baseline, user, game and command-line layers to the stitcher's
+`use-cuda-pano-n` property, where the property's own spelling wins within a
+layer. It chooses how frames are stitched and nothing about the calibration,
 so changing it invalidates nothing; a stitcher that exists keeps its class.
 `src/libs/stitching/PanoStitcher.h` holds either stitcher behind one type and
 gives the N-camera one the two cameras' maps with the seam as camera indices.
@@ -51,9 +52,11 @@ Laplacian pictures were within half a step of each other, its alpha pictures
 within an eighth, and its hard-seam pictures identical.
 
 The benchmark states the choice on every stitching launch. A runtime prints
-`HSTREAM_STITCHER class=<class> cameras=2` when it builds its stitcher, from
-the stitcher object. The runner counts a run only when that record names the
-class its case asked for, and the source baseline has to print none.
+`HSTREAM_STITCHER class=<class> cameras=2` when it builds its stitcher: the
+class is the name the stitcher object gives, and the count is written out,
+since both stitcher stages stitch two cameras. The runner counts a run only
+when that record names the class its case asked for, and the source baseline
+has to print none.
 
 A GPU that keeps up with the decoders runs both stitchers at the source
 baseline, and their frame rates then say nothing about them. The results
@@ -151,8 +154,9 @@ python3 scripts/benchmark_stitching.py --game-id=caha-golden-bears \
 
 Reports default to `~/benchmarks/stitching-<game>-<host>-<timestamp>/`:
 
-- `REPORT.md` and `summary.json`: FPS, repetition ranges, BlendN against
-  2-camera, GPU busy with its run range, and bottleneck evidence.
+- `REPORT.md` and `summary.json`: each case's FPS and repetition range, GPU
+  busy with its run range, and bottleneck evidence. `REPORT.md` also gives
+  each rate against the source baseline and BlendN against 2-camera.
 - `metadata.json`: host, build/plugin hashes, native revision, dependency pin
   changes, source formats, configuration hashes and original calibration state.
 - Per-case directories: exact command, logs, timestamped FPS, hardware samples

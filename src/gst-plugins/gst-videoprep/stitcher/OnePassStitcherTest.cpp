@@ -17,6 +17,7 @@
 #include <future>
 #include <iostream>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -50,9 +51,32 @@ extern "C" cudaError_t __wrap_cudaMallocAsync(void** pointer, size_t bytes, cuda
   return real(pointer, bytes, stream);
 }
 
-#ifndef __aarch64__
 namespace hm::stitcher {
 struct StitcherOutputFailureTestPeer {
+  // What build_stitcher() left: which of the plugin's three stitchers, its hm-cupano class and
+  // whether it can be used.
+  struct Built {
+    std::string precision, class_name;
+    bool usable = false;
+  };
+
+  // Builds the plugin's stitcher from masks, as ensure_stitcher() does once it has loaded them.
+  static Built Build(StitcherPriv& stitcher, const pano::ControlMasks& masks) {
+    absl::MutexLock lock(&stitcher.stitcher_mu_);
+    stitcher.build_stitcher(masks);
+    const auto built = [](const char* precision, const auto& made) {
+      return Built{precision, made.class_name(), made.status().ok()};
+    };
+    if (stitcher.stitcher_rgb10_fp16_)
+      return built("rgb10-fp16", *stitcher.stitcher_rgb10_fp16_);
+    if (stitcher.stitcher_fp16_)
+      return built("fp16", *stitcher.stitcher_fp16_);
+    if (stitcher.stitcher_fp32_)
+      return built("fp32", *stitcher.stitcher_fp32_);
+    return {};
+  }
+
+#ifndef __aarch64__
   class AllocationFailureBlender : public StitcherPriv::STITCHER_RGB10_FP16::TwoCamera {
    public:
     explicit AllocationFailureBlender(const pano::ControlMasks& masks)
@@ -154,13 +178,119 @@ struct StitcherOutputFailureTestPeer {
     stitcher.stitcher_rgb10_fp16_ = std::make_unique<StitcherPriv::STITCHER_RGB10_FP16>(std::move(blender));
     return allocation_failure_armed && stitcher.stitcher_rgb10_fp16_->status().ok();
   }
+#endif
 };
 } // namespace hm::stitcher
-#endif
 
 namespace fs = std::filesystem;
 
 namespace {
+
+// Two cameras side by side on a canvas 128 wide and 32 high: 96 columns each, 64 of them in
+// common, and the seam down the middle.
+hm::pano::ControlMasks side_by_side_masks() {
+  constexpr int width = 96, height = 32, canvas_width = 128;
+  hm::pano::ControlMasks masks;
+  masks.img1_col.create(height, width, CV_16U);
+  masks.img1_row.create(height, width, CV_16U);
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      masks.img1_col.at<uint16_t>(y, x) = x;
+      masks.img1_row.at<uint16_t>(y, x) = y;
+    }
+  }
+  masks.img2_col = masks.img1_col.clone();
+  masks.img2_row = masks.img1_row.clone();
+  masks.positions = {{0.0f, 0.0f}, {static_cast<float>(canvas_width - width), 0.0f}};
+  masks.whole_seam_mask_image = cv::Mat(height, canvas_width, CV_8U, cv::Scalar(0));
+  masks.whole_seam_mask_image.colRange(0, canvas_width / 2).setTo(1);
+  return masks;
+}
+
+// What the stitcher prints through g_print while a check collects it.
+std::string* printed_text = nullptr;
+void collect_printed(const gchar* text) {
+  if (printed_text)
+    printed_text->append(text);
+}
+
+// The stitcher records among printed lines.
+std::vector<std::string> stitcher_records(const std::string& printed) {
+  std::vector<std::string> records;
+  std::istringstream lines(printed);
+  for (std::string line; std::getline(lines, line);)
+    if (line.rfind("HSTREAM_STITCHER", 0) == 0)
+      records.push_back(line);
+  return records;
+}
+
+// The stitcher the plugin builds from loaded masks is the class its use-cuda-pano-n property
+// names, in each of the three precisions it computes in, and it prints one record of that
+// stitcher. Once it exists the property takes the value it was built with and no other. A
+// stitcher that could not be built prints no record.
+bool expect_built_stitcher_follows_class_property() {
+  using Peer = hm::stitcher::StitcherOutputFailureTestPeer;
+  struct Precision {
+    const char* name;
+    const char* property;
+    const char* value;
+  };
+  const Precision precisions[] = {
+      {"rgb10-fp16", "high-bit-depth", "1"},
+      {"fp16", "stitch-compute-precision", "fp16"},
+      {"fp32", "stitch-compute-precision", "fp32"}};
+  const hm::pano::ControlMasks masks = side_by_side_masks(), no_masks;
+  bool ok = true;
+  const auto expect = [&](bool condition, const std::string& what) {
+    if (!condition) {
+      std::cerr << "Stitcher class: " << what << '\n';
+      ok = false;
+    }
+  };
+  for (const Precision& precision : precisions) {
+    for (const bool pano_n : {false, true}) {
+      for (const bool usable : {true, false}) {
+        const std::string name = pano_n ? "CudaStitchPanoN" : "CudaStitchPano";
+        const std::string what = std::string(precision.name) + ", " + name + (usable ? "" : ", no masks");
+        hm::stitcher::StitcherPriv stitcher(/*gpu_id=*/0, /*batch_size=*/2);
+        // A hard seam, which builds no pyramid: what is checked here is the stitcher's class.
+        expect(
+            stitcher.SetProperty({precision.property, precision.value}) &&
+                stitcher.SetProperty({"blend-mode", "gpu-hard-seam"}),
+            what + ": the precision and the seam are set");
+        // Before a stitcher exists the property takes either value, in either spelling.
+        expect(
+            stitcher.SetProperty({"use_cuda_pano_n", pano_n ? "0" : "1"}) &&
+                stitcher.SetProperty({"use-cuda-pano-n", pano_n ? "true" : "false"}),
+            what + ": the class is chosen before a stitcher exists");
+        std::string printed;
+        printed_text = &printed;
+        const GPrintFunc previous = g_set_print_handler(collect_printed);
+        const Peer::Built built = Peer::Build(stitcher, usable ? masks : no_masks);
+        g_set_print_handler(previous);
+        printed_text = nullptr;
+        expect(
+            built.precision == precision.name && built.class_name == name && built.usable == usable,
+            what + ": built " + built.precision + " " + built.class_name + (built.usable ? "" : ", not usable"));
+        const std::vector<std::string> records = stitcher_records(printed);
+        const std::vector<std::string> expected = usable
+            ? std::vector<std::string>{"HSTREAM_STITCHER class=" + name + " cameras=2"}
+            : std::vector<std::string>{};
+        expect(records == expected, what + ": printed " + std::to_string(records.size()) + " records");
+        // The class is a constructor choice: the stitcher that exists keeps it.
+        expect(
+            stitcher.SetProperty({"use-cuda-pano-n", pano_n ? "true" : "false"}) &&
+                stitcher.SetProperty({"use_cuda_pano_n", pano_n ? "1" : "0"}),
+            what + ": the property takes the value the stitcher was built with");
+        expect(
+            !stitcher.SetProperty({"use-cuda-pano-n", pano_n ? "false" : "true"}) &&
+                !stitcher.SetProperty({"use_cuda_pano_n", pano_n ? "0" : "1"}),
+            what + ": the property refuses the other class");
+      }
+    }
+  }
+  return ok;
+}
 
 bool expect_failed_blend_waits_for_borrowed_inputs() {
 #ifdef __aarch64__
@@ -1097,6 +1227,8 @@ bool expect_generate_status(
 
 int main() {
   gst_init(nullptr, nullptr);
+  if (!expect_built_stitcher_follows_class_property())
+    return 39;
   if (!expect_failed_blend_waits_for_borrowed_inputs())
     return 1;
 
