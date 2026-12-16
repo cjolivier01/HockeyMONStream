@@ -200,6 +200,14 @@ absl::Status GatherCalibrationPlaylists(
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Invalid stitching.sync_method: " + std::string(error.what()));
   }
+  const auto saved_chapters = [&](const char* path) {
+    if (!context.require_pending)
+      return std::vector<std::string>{};
+    const auto entries = get_node(context.saved, path);
+    return entries && entries->IsSequence() ? entries->as<std::vector<std::string>>() : std::vector<std::string>{};
+  };
+  const auto original_left = saved_chapters("game.videos.left");
+  const auto original_right = saved_chapters("game.videos.right");
   const bool frozen = context.require_pending && has_node(context.saved, "stitching.calibration_frame_selection", true);
   auto explicit_selection = select_explicit_stitching_videos(context.effective, force && !frozen);
   if (!explicit_selection.error.empty())
@@ -209,12 +217,7 @@ absl::Status GatherCalibrationPlaylists(
   if (context.require_pending && explicit_selection.left_is_explicit && explicit_selection.right_is_explicit) {
     // A launch may supply its ordered playlists without changing the UI roles.
     // Only assignments actually loaded from the game can be expired as old inference.
-    const auto changed = [&](const char* path, const std::vector<std::string>& chapters) {
-      const auto saved = get_node(context.saved, path);
-      return !saved || !saved->IsSequence() || saved->as<std::vector<std::string>>() != chapters;
-    };
-    if (frozen || changed("game.videos.left", explicit_selection.left) ||
-        changed("game.videos.right", explicit_selection.right))
+    if (frozen || original_left != explicit_selection.left || original_right != explicit_selection.right)
       explicit_selection.ui_roles_are_authoritative = true;
   }
   left_files = explicit_selection.left;
@@ -246,12 +249,7 @@ absl::Status GatherCalibrationPlaylists(
     explicit_right = false;
     remove_yaml_key_path(context.effective, {"game", "videos", "left"});
     remove_yaml_key_path(context.effective, {"game", "videos", "right"});
-    const auto saved_offsets = get_node(context.saved, "game.stitching.frame_offsets")
-                                   .value_or(get_node(context.saved, "stitching.frame_offsets").value_or(YAML::Node()));
-    const auto effective_offsets = read_frame_offsets(offsets);
-    const bool launch_offsets =
-        context.require_pending && effective_offsets && effective_offsets != read_frame_offsets(saved_offsets);
-    if (!launch_offsets) {
+    if (!context.launch_frame_offsets) {
       remove_yaml_key_path(context.effective, {"game", "stitching", "frame_offsets"});
       remove_yaml_key_path(context.effective, {"stitching", "frame_offsets"});
     }
@@ -379,6 +377,7 @@ absl::Status GatherCalibrationPlaylists(
           (void)ReadCameraTrackFormat(chapter);
       });
     }
+    YAML::Node* staged = context.require_pending ? &context.saved : nullptr;
     HM_RETURN_IF_ERROR(
         context.create_rink_inference ? configure_game_orientation(
                                             game_dir,
@@ -388,7 +387,8 @@ absl::Status GatherCalibrationPlaylists(
                                             source_starts,
                                             flips,
                                             &context.effective,
-                                            context.require_pending)
+                                            context.require_pending,
+                                            staged)
                                       : configure_orientation(
                                             game_dir,
                                             context.generation,
@@ -396,8 +396,14 @@ absl::Status GatherCalibrationPlaylists(
                                             source_starts,
                                             flips,
                                             &context.effective,
-                                            context.require_pending));
-    HM_RETURN_IF_ERROR(ImportCalibrationOrientation(game_dir, context.generation, context.effective, context.saved));
+                                            context.require_pending,
+                                            staged));
+    if (staged) {
+      for (const char* side : {"left", "right"})
+        context.effective["game"]["videos"][side] = YAML::Clone(context.saved["game"]["videos"][side]);
+    } else {
+      HM_RETURN_IF_ERROR(ImportCalibrationOrientation(game_dir, context.generation, context.effective, context.saved));
+    }
     left_files = context.effective["game"]["videos"]["left"].as<std::vector<std::string>>();
     right_files = context.effective["game"]["videos"]["right"].as<std::vector<std::string>>();
     roles_inferred = true;
@@ -430,9 +436,12 @@ absl::Status GatherCalibrationPlaylists(
     HM_ASSIGN_OR_RETURN(
         synchronized_starts,
         ReadCameraSourceStarts(get_node(context.effective, "game.stitching.input_start_times").value_or(YAML::Node())));
-    if (source_starts != synchronized_starts ||
+    const bool playlists_changed =
+        context.require_pending && (left_files != original_left || right_files != original_right);
+    const bool resynchronize = playlists_changed || source_starts != synchronized_starts ||
         !has_node(context.effective, "game.stitching.frame_offsets.left", /*non_null=*/true) ||
-        !has_node(context.effective, "game.stitching.frame_offsets.right", /*non_null=*/true) || force) {
+        !has_node(context.effective, "game.stitching.frame_offsets.right", /*non_null=*/true);
+    if (force || (!context.launch_frame_offsets && resynchronize)) {
       sync_timer.set_detail(sync_method_name);
       std::vector<std::string> left_paths, right_paths;
       for (const auto& file : left_files)
@@ -493,8 +502,11 @@ absl::Status GatherCalibrationPlaylists(
           return spp_status;
         std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
       }
-    } else if (const auto identity = get_node(context.saved, "game.stitching.source_identity");
-               context.require_pending && identity) {
+    } else if (context.launch_frame_offsets) {
+      context.effective["game"]["stitching"]["input_start_times"] = WriteCameraSourceStarts(source_starts);
+    }
+    if (const auto identity = get_node(context.saved, "game.stitching.source_identity");
+        context.require_pending && identity && !roles_inferred) {
       // Supplied offsets or playlists can replace a recorded inference. Never
       // leave its identity beside a pair that it did not synchronize.
       const auto record = ParseSourceIdentity(*identity);

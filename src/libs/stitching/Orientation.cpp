@@ -102,7 +102,8 @@ absl::Status orientation_internal::save_orientation_config(
     const VideoChapter& right,
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled,
-    bool require_pending) {
+    bool require_pending,
+    YAML::Node* staged_config) {
   if (left.empty() || right.empty()) {
     return absl::InvalidArgumentError("Both camera orientations need at least one chapter");
   }
@@ -131,6 +132,13 @@ absl::Status orientation_internal::save_orientation_config(
   HM_RETURN_IF_ERROR(append_relative_paths(left, left_paths));
   HM_RETURN_IF_ERROR(append_relative_paths(right, right_paths));
 
+  if (staged_config) {
+    if (is_cancelled && is_cancelled())
+      return absl::CancelledError("Camera orientation cancelled");
+    (*staged_config)["game"]["videos"]["left"] = left_paths;
+    (*staged_config)["game"]["videos"]["right"] = right_paths;
+    return absl::OkStatus();
+  }
   auto config_lock = GameConfigTransactionLock::Acquire(game_dir);
   if (!config_lock.ok())
     return config_lock.status();
@@ -225,7 +233,8 @@ absl::Status configure_game_orientation(
     const CameraSourceStarts& source_starts,
     const CameraFrameFlips& flips,
     const YAML::Node* effective_config,
-    bool require_pending) {
+    bool require_pending,
+    YAML::Node* staged_config) {
   const fs::path game_dir(game_dir_string);
   // Each camera's frame. Those of a game with two cameras are read while this
   // thread creates the session: each on a thread of its own, or one after the
@@ -288,7 +297,13 @@ absl::Status configure_game_orientation(
   HM_RETURN_IF_ERROR(before_inference);
   if (sides_named) {
     return orientation_internal::save_orientation_config(
-        game_dir, videos->at("left"), videos->at("right"), expected_invalidation_id, is_cancelled, require_pending);
+        game_dir,
+        videos->at("left"),
+        videos->at("right"),
+        expected_invalidation_id,
+        is_cancelled,
+        require_pending,
+        staged_config);
   }
   std::map<std::string, VideoChapter> oriented;
   for (const auto& [camera, chapters] : *videos) {
@@ -329,7 +344,13 @@ absl::Status configure_game_orientation(
     return absl::FailedPreconditionError("Native orientation did not identify exactly one left and one right camera");
   }
   return orientation_internal::save_orientation_config(
-      game_dir, oriented.at("left"), oriented.at("right"), expected_invalidation_id, is_cancelled, require_pending);
+      game_dir,
+      oriented.at("left"),
+      oriented.at("right"),
+      expected_invalidation_id,
+      is_cancelled,
+      require_pending,
+      staged_config);
 }
 
 /**

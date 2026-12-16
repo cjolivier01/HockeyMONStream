@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/media/FrameFlip.h"
 #include "yaml-cpp/yaml.h"
 
@@ -25,7 +26,7 @@ struct CalibrationSources {
 // synchronization and their provenance are written back to the game.
 absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
     const std::filesystem::path& game,
-    const YAML::Node& effective_config,
+    const config::ProgramConfiguration& configuration,
     const std::string& generation,
     bool force,
     const std::function<bool()>& cancelled);

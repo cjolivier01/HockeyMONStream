@@ -571,7 +571,8 @@ absl::Status configure_orientation(
     const CameraSourceStarts& source_starts,
     const CameraFrameFlips& flips,
     const YAML::Node* effective_config = nullptr,
-    bool require_pending = false);
+    bool require_pending = false,
+    YAML::Node* staged_config = nullptr);
 
 bool is_scoreboard_configured(const std::string& game_dir);
 

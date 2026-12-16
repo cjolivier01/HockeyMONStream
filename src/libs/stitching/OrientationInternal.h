@@ -6,6 +6,7 @@
 #include <string>
 
 #include <opencv2/core.hpp>
+#include <yaml-cpp/yaml.h>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -29,6 +30,7 @@ absl::Status save_orientation_config(
     const VideoChapterMap& right,
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled = {},
-    bool require_pending = false);
+    bool require_pending = false,
+    YAML::Node* staged_config = nullptr);
 
 } // namespace hm::stitching::orientation_internal

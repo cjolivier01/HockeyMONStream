@@ -7501,7 +7501,8 @@ absl::Status configure_orientation(
     const CameraSourceStarts& source_starts,
     const CameraFrameFlips& flips,
     const YAML::Node* effective_config,
-    bool require_pending) {
+    bool require_pending,
+    YAML::Node* staged_config) {
   fs::path model_path;
   HM_ASSIGN_OR_RETURN(model_path, rink_model_path());
   return configure_game_orientation(
@@ -7528,7 +7529,8 @@ absl::Status configure_orientation(
       source_starts,
       flips,
       effective_config,
-      require_pending);
+      require_pending,
+      staged_config);
 }
 
 bool is_scoreboard_configured(const std::string& game_dir) {

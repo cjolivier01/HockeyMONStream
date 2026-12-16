@@ -12,6 +12,7 @@ cc_library(
     hdrs = ["CalibrationSources.h"],
     include_prefix = "hstream/src/libs/program",
     deps = [
+        "//src/libs/common:config_layers",
         "//src/libs/common:config_path",
         "//src/libs/common:game_storage",
         "//src/libs/common:status_macros",

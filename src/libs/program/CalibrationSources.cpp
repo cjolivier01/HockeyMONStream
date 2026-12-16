@@ -16,7 +16,7 @@ namespace fs = std::filesystem;
 
 absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
     const fs::path& game,
-    const YAML::Node& effective_config,
+    const config::ProgramConfiguration& configuration,
     const std::string& generation,
     bool force,
     const std::function<bool()>& cancelled) {
@@ -34,12 +34,28 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
     YAML::Node previous = **loaded;
     HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(previous, generation));
     YAML::Node saved = YAML::Clone(previous);
-    YAML::Node effective = YAML::Clone(effective_config);
+    YAML::Node effective = YAML::Clone(configuration.values);
     stitching::CameraFrameFlips flips;
     HM_ASSIGN_OR_RETURN(
         flips, stitching::ReadCameraFrameFlips(get_node(effective, "stitching.input_cameras").value_or(YAML::Node())));
     std::array<std::vector<std::string>, 2> names;
     YAML::Node offsets = stitching::ensure_game_frame_offsets_node(effective);
+    const auto launch_value = [&](const std::string& path) {
+      const auto rank = configuration.ranks.find(path);
+      return rank != configuration.ranks.end() && rank->second == 3;
+    };
+    bool launch_offsets = true;
+    for (const char* side : {"left", "right"}) {
+      const auto current_path = std::string("game.stitching.frame_offsets.") + side;
+      const auto legacy_path = std::string("stitching.frame_offsets.") + side;
+      const auto current = get_node(configuration.values, current_path);
+      const auto legacy = get_node(configuration.values, legacy_path);
+      const bool current_supplied = launch_value(current_path) && current && !current->IsNull();
+      const bool legacy_supplied = launch_value(legacy_path) && legacy && !legacy->IsNull();
+      if (legacy && !legacy->IsNull() && (!current || current->IsNull() || (legacy_supplied && !current_supplied)))
+        offsets[side] = YAML::Clone(*legacy);
+      launch_offsets &= current_supplied || legacy_supplied;
+    }
     // Gather stages the discovered fields in saved. Publish them together with
     // any offsets supplied by the launch after both cameras have been checked.
     const auto still_running = [&] {
@@ -49,7 +65,7 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
         stitching::GatherCalibrationPlaylists(
             game,
             force,
-            {effective, saved, generation, still_running, cancelled, {}, true},
+            {effective, saved, generation, still_running, cancelled, {}, true, launch_offsets},
             names[0],
             names[1],
             offsets));
@@ -88,15 +104,21 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
     HM_RETURN_IF_ERROR(still_running());
     const auto latest = YAML::LoadFile(config_path.string());
     HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(latest, generation));
-    // Orientation can have published these same assignments independently.
-    // Preserve unrelated edits and reject competing edits to the actual inputs.
+    // Preserve unrelated edits and reject changes to the settings used for
+    // orientation or synchronization while either was running.
     for (const char* path :
          {"game.videos.left",
           "game.videos.right",
           "game.stitching.frame_offsets",
           "game.stitching.input_start_times",
           "game.stitching.source_identity",
-          "stitching.calibration_frame_selection"}) {
+          "stitching.calibration_frame_selection",
+          "stitching.frame_offsets",
+          "stitching.input_cameras",
+          "stitching.input_start_times",
+          "stitching.sync_method",
+          "hstream_ui.video_roles",
+          "rink.scoreboard.camera"}) {
       const auto value = [&](const YAML::Node& doc) {
         const auto field = get_node(doc, path);
         return field ? YAML::Dump(*field) : std::string();

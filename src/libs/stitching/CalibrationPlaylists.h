@@ -53,6 +53,8 @@ struct CalibrationPlaylistConfig {
   // Calibration may publish only to its pending generation. The NVIDIA
   // Program path also uses these playlists after that generation completes.
   bool require_pending = false;
+  // Both offsets came from this launch, including values equal to previously saved offsets.
+  bool launch_frame_offsets = false;
 };
 
 absl::Status GatherCalibrationPlaylists(
