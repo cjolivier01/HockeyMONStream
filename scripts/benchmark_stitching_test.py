@@ -487,7 +487,7 @@ Missing plugins
                     '[green ✓ Round 1 · Alpha · 2-camera: 60.50 FPS · 1:39]',
                     '[green ✓ Round 1 · Alpha · BlendN: 57.25 FPS · 0:29]',
                     '[green ✓ Round 2 · Source baseline: 101.25 FPS · 0:04]',
-                    '[green ✓ Round 2 · Alpha · 2-camera: 61.75 FPS · 0:39]',
+                    '[green ✓ Round 2 · Alpha · 2-camera: 61.76 FPS · 0:39]',
                     '[bold red ✗ Round 2 · Alpha · BlendN: fixture failure · 0:02]',
                     '[bold red ✗ Round 2 · Hard seam · 2-camera: failed · 0:03]']
         # The suite's time starts when the suite does, not when its console is made.
@@ -504,28 +504,43 @@ Missing plugins
                 console.case(bench.Case('decode'), 1, 2)
                 baseline = ('[bold cyan —] · [bold cyan 0/2 running]', queued)
                 in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:07', *baseline)
-                # The source baseline reads two cameras, and its rate is the slower one's. While one of them has
-                # no frames the run waits for them, and its bar has not started.
-                clock[0] += 2.5
-                console.sample([104.5, 0], '**PERF: 104.50 (104.50) 0.00 (0.00)', 2.5)
+                # The source baseline reads two cameras, and its rate is the slower one's. While either of them has
+                # no frames the run waits for them, and its bar has not started: the second camera in the run's
+                # first sample,
+                clock[0] += 1.25
+                console.sample([104.5, 0], '**PERF: 104.50 (104.50) 0.00 (0.00)', 1.25)
+                console.tick()
+                in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:09', *baseline,
+                        doing='[bold yellow Waiting for frames] [bold cyan · 0.00 FPS · elapsed 0:01]')
+                # and the first camera in the next.
+                clock[0] += 1.25
+                console.sample([0, 3.5], '**PERF: 0.00 (0.00) 3.50 (3.50)', 2.5)
                 console.tick()
                 in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:10', *baseline,
                         doing='[bold yellow Waiting for frames] [bold cyan · 0.00 FPS · elapsed 0:02]')
-                # The first sample in which both have frames, however few, starts the run's bar and its warmup.
+                # The first sample in which both have frames starts the run's bar and its warmup, however few
+                # they are: a hundredth of a frame a second is the least the screen can show.
                 clock[0] += 2
-                console.sample([12.5, 0.75], '**PERF: 12.50 (12.50) 0.75 (0.75)', 4.5)
+                console.sample([12.5, 0.01], '**PERF: 12.50 (12.50) 0.01 (0.01)', 4.5)
                 console.tick()
                 in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:12', *baseline, bar='0/62.25 s',
-                        doing='[bold yellow Warmup · 16s left] [bold cyan · 0.75 FPS · elapsed 0:04]')
+                        doing='[bold yellow Warmup · 16s left] [bold cyan · 0.01 FPS · elapsed 0:04]')
                 # A later sample in which a camera has none says so, and the bar goes on.
                 clock[0] += 2.75
                 console.sample([0, 98.5], '**PERF: 0.00 (0.00) 98.50 (98.50)', 7.25)
                 console.tick()
                 in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:15', *baseline, bar='3/62.25 s',
                         doing='[bold yellow No frames in latest sample] [bold cyan · 0.00 FPS · elapsed 0:07]')
+                # With frames in both again the screen is back at the warmup, which went on meanwhile: three and
+                # three quarter seconds after the first frame it has 11.8125 left.
+                clock[0] += 1
+                console.sample([103.5, 97.25], '**PERF: 103.50 (103.50) 97.25 (97.25)', 8.25)
+                console.tick()
+                in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:16', *baseline, bar='4/62.25 s',
+                        doing='[bold yellow Warmup · 12s left] [bold cyan · 97.25 FPS · elapsed 0:08]')
                 # A finished run's rate and count are green, and the panel has no run in hand again. The run
                 # leaves its line above the panel.
-                clock[0] += 2
+                clock[0] += 1
                 console.finish({'case': 'decode', 'mode': 'decode', 'blend_n': False,
                                 'repetition': 1, 'wall_seconds': 8.75, 'fps': 102.5, 'valid': True})
                 at_rest(1, '1/14 runs · 0:17', '[green 102.50] FPS · [green 1/2]', queued)
@@ -535,14 +550,14 @@ Missing plugins
                 console.case(bench.Case('alpha'), 1, 2)
                 alpha = ('[green 102.50] FPS · [green 1/2]', '[bold cyan — 0/2 running] [dim — 0/2]')
                 in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:18', *alpha)
-                # A tick draws the panel at most twice a second. A quarter of a second after the last drawing
-                # it draws nothing: the sample that has come in is not on the screen.
-                clock[0] += 0.25
-                console.sample([0], '**PERF: 0.00 (0.00)', 0.25)
+                # A tick draws the panel at most twice a second. A sixteenth short of half a second after the last
+                # drawing it draws nothing: the sample that has come in is not on the screen.
+                clock[0] += 0.4375
+                console.sample([0], '**PERF: 0.00 (0.00)', 0.4375)
                 console.tick()
                 in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:18', *alpha)
                 # Half a second after that drawing it draws.
-                clock[0] += 0.25
+                clock[0] += 0.0625
                 console.tick()
                 in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:19', *alpha,
                         doing='[bold yellow Waiting for frames] [bold cyan · 0.00 FPS · elapsed 0:00]')
@@ -559,8 +574,21 @@ Missing plugins
                 console.tick()
                 in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:34', *alpha, bar='6/62.25 s',
                         doing='[bold yellow Warmup · 9s left] [bold cyan · 59.75 FPS · elapsed 0:16]')
-                # Half the run's length after the first frame the warmup is over and the bar is half full.
-                clock[0] += 24.875
+                # An eighth of a second before its end the warmup has no whole second left, and the run is still
+                # in it.
+                clock[0] += 9.1875
+                console.sample([60.75], '**PERF: 60.75 (59.50)', 25.1875)
+                console.tick()
+                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:43', *alpha, bar='15/62.25 s',
+                        doing='[bold yellow Warmup · 0s left] [bold cyan · 60.75 FPS · elapsed 0:25]')
+                # Half a second later the warmup is over, by three eighths of a second.
+                clock[0] += 0.5
+                console.sample([61.5], '**PERF: 61.50 (59.75)', 25.6875)
+                console.tick()
+                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:44', *alpha, bar='16/62.25 s',
+                        doing='[bold yellow Measuring steady throughput] [bold cyan · 61.50 FPS · elapsed 0:25]')
+                # Half the run's length after the first frame the bar is half full.
+                clock[0] += 15.1875
                 console.sample([61.25], '**PERF: 61.25 (60.25)', 40.875)
                 console.tick()
                 in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:59', *alpha, bar='31/62.25 s',
@@ -592,14 +620,30 @@ Missing plugins
                 console.tick()
                 in_hand('1/2', 'Alpha · BlendN', 2, '2/14 runs · 2:02', *blend_n,
                         meters='[bold dim cyan GPU 52% ▄▅▅ SM 28% ▂▂▃]')
-                clock[0] += 30
+                # This run's first frame comes three and a half seconds in.
+                clock[0] += 3
+                console.sample([56.5], '**PERF: 56.50 (56.50)', 3.5)
+                console.tick()
+                in_hand('1/2', 'Alpha · BlendN', 2, '2/14 runs · 2:05', *blend_n, bar='0/62.25 s',
+                        doing='[bold yellow Warmup · 16s left] [bold cyan · 56.50 FPS · elapsed 0:03]',
+                        meters='[bold dim cyan GPU 52% ▄▅▅ SM 28% ▂▂▃]')
+                # A sample exactly the warmup's length after it has nothing of the warmup left: the run is
+                # measuring. Its rate is rounded to two decimals.
+                clock[0] += 15.5625
+                console.sample([56.756], '**PERF: 56.76 (56.63)', 19.0625)
+                console.tick()
+                in_hand('1/2', 'Alpha · BlendN', 2, '2/14 runs · 2:20', *blend_n, bar='16/62.25 s',
+                        doing='[bold yellow Measuring steady throughput] [bold cyan · 56.76 FPS · elapsed 0:19]',
+                        meters='[bold dim cyan GPU 52% ▄▅▅ SM 28% ▂▂▃]')
+                clock[0] += 11.4375
                 console.finish({'case': 'alpha-blend-n', 'mode': 'alpha', 'blend_n': True,
                                 'repetition': 1, 'wall_seconds': 29.75, 'fps': 57.25, 'valid': True})
                 at_rest(3, '3/14 runs · 2:32', '[green 102.50] FPS · [green 1/2]', '[green 60.50 1/2 57.25 1/2]',
                         meters='[dim GPU 52% ▄▅▅ SM 28% ▂▂▃]')
                 # The second round. A case keeps its rate while it runs again; its second run replaces the rate
-                # and is counted with the first: a slower run for the baseline, a faster one for Alpha. The rows
-                # stay in the first round's order.
+                # and is counted with the first: a slower run for the baseline, a faster one for Alpha, whose
+                # rate of 61.756 is rounded to two decimals in its cell and on its line. The rows stay in the
+                # first round's order.
                 console.case(bench.Case('decode'), 2, 2)
                 in_hand('2/2', 'Source baseline', 3, '3/14 runs · 2:32',
                         '[bold cyan 102.50] FPS · [bold cyan 1/2 running]', '[green 60.50 1/2 57.25 1/2]')
@@ -612,29 +656,29 @@ Missing plugins
                         '[bold cyan 60.50 1/2 running] [green 57.25 1/2]')
                 clock[0] += 40.25
                 console.finish({'case': 'alpha', 'mode': 'alpha', 'blend_n': False,
-                                'repetition': 2, 'wall_seconds': 39.5, 'fps': 61.75, 'valid': True})
-                at_rest(5, '5/14 runs · 3:17', '[green 101.25] FPS · [green 2/2]', '[green 61.75 2/2 57.25 1/2]')
+                                'repetition': 2, 'wall_seconds': 39.5, 'fps': 61.756, 'valid': True})
+                at_rest(5, '5/14 runs · 3:17', '[green 101.25] FPS · [green 2/2]', '[green 61.76 2/2 57.25 1/2]')
                 # A failed run marks its cell bold red and is not counted, by its cell or by the suite's bar: the
                 # cell keeps the rate it had.
                 console.case(bench.Case('alpha', True), 2, 2)
                 in_hand('2/2', 'Alpha · BlendN', 5, '5/14 runs · 3:17', '[green 101.25] FPS · [green 2/2]',
-                        '[green 61.75 2/2] [bold cyan 57.25 1/2 running]')
+                        '[green 61.76 2/2] [bold cyan 57.25 1/2 running]')
                 clock[0] += 3.5
                 console.finish({'case': 'alpha-blend-n', 'mode': 'alpha', 'blend_n': True,
                                 'repetition': 2, 'wall_seconds': 2.75, 'valid': False, 'error': 'fixture failure'})
                 at_rest(6, '5/14 runs · 3:21', '[green 101.25] FPS · [green 2/2]',
-                        '[green 61.75 2/2] [bold red 57.25 1/2 failed]')
+                        '[green 61.76 2/2] [bold red 57.25 1/2 failed]')
                 # A suite stops at its first failed run. The console is given one more here, of a case that
                 # never finished and of a run that names no error: its cell has no rate, and its line says that it
                 # failed.
                 console.case(bench.Case('gpu-hard-seam'), 2, 2)
                 in_hand('2/2', 'Hard seam · 2-camera', 6, '5/14 runs · 3:21', '[green 101.25] FPS · [green 2/2]',
-                        '[green 61.75 2/2] [bold red 57.25 1/2 failed]', '[bold cyan — 0/2 running] [dim — 0/2]')
+                        '[green 61.76 2/2] [bold red 57.25 1/2 failed]', '[bold cyan — 0/2 running] [dim — 0/2]')
                 clock[0] += 4.25
                 console.finish({'case': 'gpu-hard-seam', 'mode': 'gpu-hard-seam', 'blend_n': False,
                                 'repetition': 2, 'wall_seconds': 3.5, 'valid': False})
                 at_rest(7, '5/14 runs · 3:25', '[green 101.25] FPS · [green 2/2]',
-                        '[green 61.75 2/2] [bold red 57.25 1/2 failed]', '[bold red — 0/2 failed] [dim — 0/2]')
+                        '[green 61.76 2/2] [bold red 57.25 1/2 failed]', '[bold red — 0/2 failed] [dim — 0/2]')
                 clock[0] += 3.25
                 raise ValueError('fixture failure')
         # When the suite ends, also by raising, the panel is gone. Under the heading the terminal has the runs'
@@ -654,6 +698,31 @@ Missing plugins
             self.assertIn(label, text)
         self.assertIsNone(console.live)
         self.assertIn('\033[?25h', text)  # Cursor restored even when the suite raises.
+
+    @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': str(TERMINAL_COLUMNS), 'LINES': '40'}, clear=True)
+    def test_a_run_of_whole_seconds_has_no_fraction_behind_its_bar(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        stream = Terminal()
+        console = bench.Console(stream)
+        # `--seconds=8` gives the run's length as a float, and its quarter is one too.
+        args = SimpleNamespace(game_id='example', repetitions=1, seconds=8.0, warmup=2.0)
+        clock = [1000.0]
+        with mock.patch.object(bench.platform, 'node', return_value='rink'), \
+             mock.patch.object(bench.time, 'monotonic', lambda: clock[0]), console.watch(args):
+            console.case(bench.Case('alpha'), 1, 1)
+            clock[0] += 1.5
+            console.sample([60.5], '**PERF: 60.50 (60.50)', 1.5)
+            clock[0] += 0.75
+            console.tick()
+            lines = [COLOUR.sub('', line) for line in terminal_lines(stream.getvalue())]
+        # Three quarters of a second after the run's first frame the text behind its bar is `1/8 s`, and the
+        # heading gives a run the same eight seconds.
+        self.assertEqual(lines[3], '1 repetitions · each run 8 s from its first frame, the first quarter (2 s) warmup')
+        self.assertEqual([line.split()[-3:] for line in lines if line.split()[1:2] == ['Run']],
+                         [['1/8', 's', '│']])
 
     @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': '100', 'LINES': '40'}, clear=True)
     def test_panel_marks_the_stage_off_in_the_baseline_and_fits_a_short_terminal(self):
@@ -869,14 +938,16 @@ Missing plugins
                 return True
 
         stream = Terminal()
-        rates = {'decode': {'fps': 100, 'hardware': {'gpu_percent': 12.34}},
+        # A rate is rounded to two decimals: the baseline's and the hard seam's N-camera rate are 100.00 and
+        # 150.00 below.
+        rates = {'decode': {'fps': 99.996, 'hardware': {'gpu_percent': 12.34}},
                  'laplacian': {'fps': 80, 'bottleneck': 'GPU limited', 'hardware': {'gpu_percent': 91.52}},
                  'laplacian-blend-n': {'fps': 80, 'bottleneck': 'N limited', 'hardware': {'gpu_percent': 92.48}},
                  'alpha': {'fps': 200, 'bottleneck': 'Decode limited', 'hardware': {'gpu_percent': 49.26},
                            'gpu_busy_range': [45.14, 96.66]},
-                 'alpha-blend-n': {'fps': 199, 'bottleneck': 'Decode limited', 'hardware': {'gpu_percent': 50.54}},
+                 'alpha-blend-n': {'fps': 199.99, 'bottleneck': 'Decode limited', 'hardware': {'gpu_percent': 50.54}},
                  'gpu-hard-seam': {'fps': 100, 'bottleneck': 'GPU limited', 'hardware': {'gpu_percent': 40}},
-                 'gpu-hard-seam-blend-n': {'fps': 150, 'bottleneck': 'N limited', 'hardware': {'gpu_percent': 41}}}
+                 'gpu-hard-seam-blend-n': {'fps': 149.996, 'bottleneck': 'N limited', 'hardware': {'gpu_percent': 41}}}
         bench.Console(stream).summary(rates, Path('/tmp/report.md'))
         # The terminal's lines, with one dash for a table's rule.
         lines = [re.sub(r'─+', '─', shown(line)) for line in terminal_lines(stream.getvalue())]
@@ -886,9 +957,10 @@ Missing plugins
             '│ [bold cyan Seam] │ [bold cyan 2-camera] │ [bold cyan BlendN] │ [bold cyan BlendN vs 2-camera] │',
             '├─┼─┼─┼─┤',
             # The N-camera stitcher against the two-camera one, in percent: green where it is as fast or
-            # faster, at the same rate too, and yellow where it is slower, however little.
+            # faster, at the same rate too, and yellow where it is slower, however little: by a hundredth of
+            # a frame a second here, the least the rates' two decimals show, which is no tenth of a percent.
             '│ Laplacian │ 80.00 │ 80.00 │ [green +0.0%] │',
-            '│ Alpha │ 200.00 │ 199.00 │ [yellow -0.5%] │',
+            '│ Alpha │ 200.00 │ 199.99 │ [yellow -0.0%] │',
             '│ Hard seam │ 100.00 │ 150.00 │ [green +50.0%] │',
             '╰─┴─┴─┴─╯',
             '[bold green Source/decode baseline: 100.00 FPS per camera · GPU busy 12.3%]',
