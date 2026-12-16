@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <sstream>
+#include <string_view>
 #include <thread>
 
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -166,6 +168,29 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   auto status = stitching::validate_stitching_backend_generation(**saved, r.invalidation_id, *choices);
   if (!status.ok())
     return status;
+  const auto points = stitching::read_control_point_limit(**saved);
+  const auto count = ResolveCalibrationFrameCount(r.launch.configuration);
+  if (!points.ok())
+    return points.status();
+  if (!count.ok())
+    return count.status();
+  const auto saved_count = get_node(**saved, "hstream_ui.stitching_calibration.frame_count");
+  if (saved_count && saved_count->as<unsigned>() != *count)
+    return absl::FailedPreconditionError("AMD calibration frame count differs from the reserved generation");
+  // The shared matcher reads HM_MAX_CONTROL_POINTS directly. A process
+  // setting must agree with the same sampling controls the generation owns.
+  for (const auto [name, expected] :
+       {std::pair{"HM_MAX_CONTROL_POINTS", static_cast<unsigned>(*points)},
+        std::pair{"HM_STITCH_CALIBRATION_FRAME_COUNT", *count}}) {
+    if (const char* setting = g_getenv(name); setting && *setting) {
+      const std::string_view value(setting);
+      unsigned parsed = 0;
+      const auto end = value.data() + value.size();
+      const auto number = std::from_chars(value.data(), end, parsed);
+      if (number.ec != std::errc{} || number.ptr != end || parsed != expected)
+        return absl::FailedPreconditionError(std::string(name) + " conflicts with the reserved calibration generation");
+    }
+  }
   status = LoadAmdGraphPlugins();
   if (!status.ok())
     return status;

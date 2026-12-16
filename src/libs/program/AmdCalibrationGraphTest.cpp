@@ -117,6 +117,24 @@ void Run(const char* application, bool automatic_mask) {
   const auto alignment =
       automatic_mask ? program::AmdCalibrationPass::kAlignmentWithAutoMask : program::AmdCalibrationPass::kAlignment;
   program::AmdCalibrationGraphRequest pass{launch, *reader, alignment, owner, "alignment", mask_time, position, 0, {}};
+  if (!automatic_mask) {
+    for (const auto* name : {"HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT"}) {
+      const char* previous = g_getenv(name);
+      const std::optional<std::string> original = previous ? std::make_optional(std::string(previous)) : std::nullopt;
+      const auto restore = absl::MakeCleanup([&] {
+        if (original)
+          g_setenv(name, original->c_str(), TRUE);
+        else
+          g_unsetenv(name);
+      });
+      g_setenv(name, "10", TRUE);
+      const auto conflict = program::RunAmdCalibrationGraph(pass);
+      Check(
+          absl::IsFailedPrecondition(conflict) && conflict.message().find(name) != std::string::npos,
+          "Calibration graph accepted an environment setting that differs from its generation");
+      Check(!read_saved()["rink"]["stitched_output_generation"], "Conflicting sampling controls published output");
+    }
+  }
   Check(program::RunAmdCalibrationGraph(pass));
   if (automatic_mask) {
     const auto frame = read_saved()["rink"]["mask_frame"];
