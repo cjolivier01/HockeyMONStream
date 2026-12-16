@@ -60,9 +60,12 @@ print("App run successful", flush=True)
 
 
 # What the colour sequences on the driver's terminal look like.
-COLOURS = {'1': 'bold', '1;39': 'bold default', '2': 'dim', '32': 'green', '36': 'cyan', '1;36': 'bold cyan',
-           '1;31': 'bold red', '1;33': 'bold yellow', '1;35': 'bold magenta'}
+COLOURS = {'1': 'bold', '1;39': 'bold default', '2': 'dim', '3': 'italic', '32': 'green', '33': 'yellow',
+           '36': 'cyan', '1;32': 'bold green', '1;36': 'bold cyan', '1;31': 'bold red', '1;33': 'bold yellow',
+           '1;35': 'bold magenta', '1;2;36': 'bold dim cyan'}
 COLOUR = re.compile(r'(\033\[[0-9;]*m)')
+# The width of the terminal the live panel's test draws on.
+TERMINAL_COLUMNS = 120
 
 
 def terminal_lines(text):
@@ -71,7 +74,8 @@ def terminal_lines(text):
     erases the panel's lines from that one up and writes them again, under whatever was printed since. This
     follows a newline, a carriage return, a step up, the erasing of a line, and printable text or a colour
     sequence that begins where its line's text ends. It passes over the two sequences that hide the cursor and
-    show it. It fails on anything else, and when a line under the cursor's is not empty."""
+    show it. It fails on anything else, on a line wider than the terminal, which would take two of the
+    terminal's lines there, and when a line under the cursor's is not empty."""
     lines, row, column = [''], 0, 0
     for part in re.split(r'(\033\[[0-9;?]*[A-Za-z]|\r|\n)', text):
         if part == '\n':
@@ -90,6 +94,7 @@ def terminal_lines(text):
             assert column == len(COLOUR.sub('', lines[row])), (part, column, lines[row])
             lines[row] += part
             column += 0 if part.startswith('\033') else len(part)
+            assert column <= TERMINAL_COLUMNS, lines[row]
     assert not any(lines[row + 1:]), lines[row + 1:]
     return lines[:row + 1]
 
@@ -299,18 +304,25 @@ Missing plugins
 
         for stream, color in ((Terminal(), True), (io.StringIO(), False)):
             console = bench.Console(stream)
+            console.case(bench.Case('decode'), 1, 3)
             console.case(bench.Case('alpha'), 1, 3)
             console.case(bench.Case('alpha', True), 1, 3)
             console.case(bench.Case('laplacian'), 1, 3)
             # The next round runs the cases in reverse, so it begins with the seam this one ended on.
             console.case(bench.Case('laplacian', True), 2, 3)
-            text = stream.getvalue()
-            self.assertEqual('\033[' in text, color)
-            self.assertEqual((text.count('Round 1 of 3'), text.count('Round 2 of 3')), (1, 1))
-            # A seam is headed once in a round, and each of its runs is announced with its stitcher.
-            for label, count in (('Alpha', 1), ('Laplacian', 2), ('Measuring 2-camera...', 2),
-                                 ('Measuring BlendN...', 2)):
-                self.assertEqual(text.count(label), count, label)
+            lines = stream.getvalue().splitlines()
+            self.assertEqual(any('\033[' in line for line in lines), color)
+            # A round is headed under a blank line and a seam once in a round, and each run is announced under
+            # its seam, a stitching run with its stitcher.
+            self.assertEqual([COLOUR.sub('', line) for line in lines],
+                             ['', 'Round 1 of 3', '  Source baseline', '    Measuring source/decode baseline...',
+                              '  Alpha', '    Measuring 2-camera...', '    Measuring BlendN...',
+                              '  Laplacian', '    Measuring 2-camera...',
+                              '', 'Round 2 of 3', '  Laplacian', '    Measuring BlendN...'])
+            # On a terminal a round's heading is bold cyan and a seam's is bold.
+            self.assertEqual([shown(line) for line in lines if '\033[' in line],
+                             ['[bold cyan Round 1 of 3]', '[bold Source baseline]', '[bold Alpha]', '[bold Laplacian]',
+                              '[bold cyan Round 2 of 3]', '[bold Laplacian]'] if color else [])
         with mock.patch.dict(os.environ, {'NO_COLOR': '', 'TERM': 'xterm'}):
             self.assertFalse(bench.Console(Terminal()).color)
 
@@ -351,7 +363,7 @@ Missing plugins
                 self.assertIn('--curses=' + ('yes' if color else 'no'), argv)
 
     # The panel is drawn at this size, whatever terminal the test itself runs in.
-    @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': '120', 'LINES': '40'}, clear=True)
+    @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': str(TERMINAL_COLUMNS), 'LINES': '40'}, clear=True)
     def test_live_progress_and_failure_restore_terminal(self):
         class Terminal(io.StringIO):
             def isatty(self):
@@ -363,17 +375,23 @@ Missing plugins
             recorder.print(console.render())
             return next(row for row in recorder.export_text().splitlines() if row.startswith('│ Run'))
 
-        legend = '[stage] is the one being measured; a baseline runs without it.'
+        # The suite's heading: a blank line, the suite's name, its GPU and the cameras' overlap, which this suite
+        # was not given, what a run is, the stages the suite runs, and what the brackets in that line mean.
+        heading = ['', '[bold cyan Stitching benchmark · example · rink]',
+                   'GPU: unavailable. Calibrated overlap: unavailable.',
+                   '2 repetitions · each run 62.25 s from its first frame, the first quarter (15.5625 s) warmup',
+                   'Pipeline: [cyan DEC ×2 (NVDEC)] [dim ━▶] [bold magenta [STITCH (CUDA)]] [dim ━▶] discard '
+                   '[dim · not run: DETECT, TRACK, CROP, ENC]',
+                   '[stage] is the one being measured; a baseline runs without it.']
 
         def screen():
             """The terminal while the panel is up, in its parts. `above` is what is under the suite's heading and
-            above the panel. Of the panel, `stitch` is the row of the drawing that says what the stitcher runs,
-            `status` the lines about the run in hand, `bars` each bar's name with the text behind the bar, and
-            `table` what is under the bars: the source baseline's line and the table, with one dash for the
-            table's rule. The rest is the heading (a blank line and five lines, the last of them the legend), the
-            drawing's other rows and the panel's border, and their places are checked here."""
+            above the panel. Of the panel, `drawing` is the four rows of its drawing, with one dash for a box's
+            rule, `status` the lines about the run in hand, `bars` each bar's name with the text behind the bar,
+            and `table` what is under the bars: the source baseline's line and the table, with one dash for the
+            table's rule. The heading, the panel's border and the line under the drawing are compared here."""
             lines = terminal_lines(stream.getvalue())
-            self.assertEqual(shown(lines[5]), legend)
+            self.assertEqual([shown(line) for line in lines[:6]], heading)
             # The panel's upper border has its title. Its lower border is the line the cursor is on: nothing is
             # under the panel.
             top = next(index for index, line in enumerate(lines) if 'Stitching Calibration' in line)
@@ -392,43 +410,52 @@ Missing plugins
             # between its name and its text, which have no colour.
             self.assertEqual(words[4], '[dim not run: DETECT, TRACK, CROP, ENC]')
             marks = [index for index, line in enumerate(words) if line.startswith(('Suite ', 'Run '))]
+            self.assertTrue(marks, words)
             first, last = marks[0], marks[-1]
             bars = [re.fullmatch(r' (Suite|Run) +(?:\033\[\d+m[━╸╺]+\033\[0m)+ ([^\033]*?) +', line)
                     for line in inside[first:last + 1]]
             self.assertTrue(all(bars), inside[first:last + 1])
             table = ['─' if line and not line.strip('─') else line for line in words[last + 1:]]
-            return SimpleNamespace(above=[shown(line) for line in lines[6:top]], stitch=words[2],
+            return SimpleNamespace(above=[shown(line) for line in lines[6:top]],
+                                   drawing=[re.sub(r'([─━])\1+', r'\1', line) for line in words[:4]],
                                    status=words[5:first], bars=[bar.groups() for bar in bars], table=table)
 
-        # The row of the panel's drawing under the stages' names begins with the decoders' box.
-        decoders = '[cyan │] [bold default NVDEC] [cyan │] '
+        def drawing(detail):
+            """The four rows of the panel's drawing, with one dash for a box's rule: the decoders' box, an arrow,
+            the stitcher's box, an arrow and where the pictures go. `detail` is what the stitcher's box says under
+            its name. The box of a stitcher under test is bold magenta. The source baseline's, which is marked
+            off, is dim, and so is the arrow behind it."""
+            if detail == 'off':
+                top, name, under, bottom = '[dim ╭─╮]', '[dim │ STITCH │ ━▶]', '[dim │ off │]', '[dim ╰─╯]'
+            else:
+                top, name, bottom = '[bold magenta ┏━┓]', '[bold magenta ┃ STITCH ┃] [bold ━▶]', '[bold magenta ┗━┛]'
+                under = f'[bold magenta ┃] [bold default {detail}] [bold magenta ┃]'
+            return [f'[cyan ╭─╮] {top}', f'[cyan │] [bold cyan DEC ×2] [cyan │] [bold ━▶] {name} discard',
+                    f'[cyan │] [bold default NVDEC] [cyan │] {under}', f'[cyan ╰─╯] {bottom}']
 
-        def stitcher(detail):
-            """That row for a stitcher that is under test."""
-            return decoders + f'[bold magenta ┃] [bold default {detail}] [bold magenta ┃]'
-
-        def in_hand(run, title, runs, suite, *cells, bar='starting',
+        def in_hand(run, title, runs, suite, *cells, bar='starting', meters=None,
                     doing='[bold yellow Starting / loading calibration] [bold cyan · elapsed 0:00]'):
             """What the terminal shows while a run is in hand. The run is named twice: by the panel's status
             line, behind its round, and by the drawing, where the stitcher's box is marked off for the source
             baseline and names the seam and the stitcher of a stitching run. Under the status line's name is
-            `doing`: what the run is doing, its rate once it has one, and the time since it started. `bar` is
-            the text behind the run's own bar, and `suite` the text behind the suite's: the valid runs so far and
-            the time since the suite started. Above the panel are the lines of the `runs` runs that have
-            finished, and `cells` are what `rows` takes."""
+            `doing`: what the run is doing, its rate once it has one, and the time since it started. Under that
+            is `meters`, the line of the run's hardware counters, where the run has them. `bar` is the text behind
+            the run's own bar, and `suite` the text behind the suite's: the valid runs so far and the time since
+            the suite started. Above the panel are the lines of the `runs` runs that have finished, and `cells`
+            are what `rows` takes."""
             now = screen()
-            self.assertEqual(now.stitch, decoders + '[dim │ off │]' if title == 'Source baseline' else
-                             stitcher('CUDA · ' + title))
-            self.assertEqual(now.status, [f'[bold cyan Round {run} · {title}]', doing])
+            self.assertEqual(now.drawing, drawing('off' if title == 'Source baseline' else 'CUDA · ' + title))
+            self.assertEqual(now.status, [f'[bold cyan Round {run} · {title}]', doing] + ([meters] if meters else []))
             self.assertEqual(now.bars, [('Suite', suite), ('Run', bar)])
             self.assertEqual((now.above, now.table), (finished[:runs], rows(*cells)))
 
-        def at_rest(runs, suite, *cells):
-            """What the terminal shows between two runs: the panel says that it has no run in hand, the
-            stitcher's box names no seam, and the suite's bar is the only one."""
+        def at_rest(runs, suite, *cells, meters=None):
+            """What the terminal shows between two runs: the panel says that it has no run in hand, over the last
+            run's `meters` where it had them, the stitcher's box names no seam, and the suite's bar is the only
+            one."""
             now = screen()
-            self.assertEqual(now.stitch, stitcher('CUDA'))
-            self.assertEqual(now.status, ['[dim Preparing next run]'])
+            self.assertEqual(now.drawing, drawing('CUDA'))
+            self.assertEqual(now.status, ['[dim Preparing next run]'] + ([meters] if meters else []))
             self.assertEqual(now.bars, [('Suite', suite)])
             self.assertEqual((now.above, now.table), (finished[:runs], rows(*cells)))
 
@@ -447,18 +474,22 @@ Missing plugins
             patch.start()
             self.addCleanup(patch.stop)
         stream = Terminal()
-        args = SimpleNamespace(game_id='example', repetitions=2, seconds=60, warmup=15)
+        # A run of 62.25 seconds, whose first quarter is its warmup. Most times below are between two whole
+        # seconds, and for each thing the screen shows in whole seconds they tell how it gets there: a time since
+        # a start is cut to its whole seconds, and the warmup's seconds left and the bar's seconds are rounded to
+        # the nearest.
+        args = SimpleNamespace(game_id='example', repetitions=2, seconds=62.25, warmup=15.5625)
         console = bench.Console(stream)
         queued = '[dim — 0/2 — 0/2]'
         # The line each finished run leaves above the panel, a stitching run's with its stitcher. Its time is
-        # the run's own.
-        finished = ['[green ✓ Round 1 · Source baseline: 102.50 FPS · 0:05]',
-                    '[green ✓ Round 1 · Alpha · 2-camera: 60.50 FPS · 1:40]',
-                    '[green ✓ Round 1 · Alpha · BlendN: 57.25 FPS · 0:30]',
-                    '[green ✓ Round 2 · Source baseline: 101.25 FPS · 0:05]',
-                    '[green ✓ Round 2 · Alpha · 2-camera: 61.75 FPS · 0:40]',
-                    '[bold red ✗ Round 2 · Alpha · BlendN: fixture failure · 0:03]',
-                    '[bold red ✗ Round 2 · Hard seam · 2-camera: no frames · 0:04]']
+        # the one the run reports, which is a little less than the console's own time for the run.
+        finished = ['[green ✓ Round 1 · Source baseline: 102.50 FPS · 0:08]',
+                    '[green ✓ Round 1 · Alpha · 2-camera: 60.50 FPS · 1:39]',
+                    '[green ✓ Round 1 · Alpha · BlendN: 57.25 FPS · 0:29]',
+                    '[green ✓ Round 2 · Source baseline: 101.25 FPS · 0:04]',
+                    '[green ✓ Round 2 · Alpha · 2-camera: 61.75 FPS · 0:39]',
+                    '[bold red ✗ Round 2 · Alpha · BlendN: fixture failure · 0:02]',
+                    '[bold red ✗ Round 2 · Hard seam · 2-camera: failed · 0:03]']
         # The suite's time starts when the suite does, not when its console is made.
         clock[0] += 100
         with self.assertRaisesRegex(ValueError, 'fixture failure'):
@@ -467,112 +498,156 @@ Missing plugins
                 # seams alone. A case that has not run is dim, and the panel has no run in hand.
                 at_rest(0, '0/14 runs · 0:00', '[dim —] · [dim 0/2]', queued)
                 # The run in hand is bold cyan, in its cell and on the status line, and its time starts with it,
-                # seven seconds into the suite. Starting it leaves no line above the panel: none of the headings
-                # and "Measuring" lines that a redirected suite prints.
-                clock[0] += 7
+                # seven and three quarter seconds into the suite. Starting it leaves no line above the panel:
+                # none of the headings and "Measuring" lines that a redirected suite prints.
+                clock[0] += 7.75
                 console.case(bench.Case('decode'), 1, 2)
-                in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:07', '[bold cyan —] · [bold cyan 0/2 running]',
-                        queued)
+                baseline = ('[bold cyan —] · [bold cyan 0/2 running]', queued)
+                in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:07', *baseline)
+                # The source baseline reads two cameras, and its rate is the slower one's. While one of them has
+                # no frames the run waits for them, and its bar has not started.
+                clock[0] += 2.5
+                console.sample([104.5, 0], '**PERF: 104.50 (104.50) 0.00 (0.00)', 2.5)
+                console.tick()
+                in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:10', *baseline,
+                        doing='[bold yellow Waiting for frames] [bold cyan · 0.00 FPS · elapsed 0:02]')
+                # The first sample in which both have frames, however few, starts the run's bar and its warmup.
+                clock[0] += 2
+                console.sample([12.5, 0.75], '**PERF: 12.50 (12.50) 0.75 (0.75)', 4.5)
+                console.tick()
+                in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:12', *baseline, bar='0/62.25 s',
+                        doing='[bold yellow Warmup · 16s left] [bold cyan · 0.75 FPS · elapsed 0:04]')
+                # A later sample in which a camera has none says so, and the bar goes on.
+                clock[0] += 2.75
+                console.sample([0, 98.5], '**PERF: 0.00 (0.00) 98.50 (98.50)', 7.25)
+                console.tick()
+                in_hand('1/2', 'Source baseline', 0, '0/14 runs · 0:15', *baseline, bar='3/62.25 s',
+                        doing='[bold yellow No frames in latest sample] [bold cyan · 0.00 FPS · elapsed 0:07]')
                 # A finished run's rate and count are green, and the panel has no run in hand again. The run
                 # leaves its line above the panel.
-                clock[0] += 5
+                clock[0] += 2
                 console.finish({'case': 'decode', 'mode': 'decode', 'blend_n': False,
-                                'repetition': 1, 'wall_seconds': 5, 'fps': 102.5, 'valid': True})
-                at_rest(1, '1/14 runs · 0:12', '[green 102.50] FPS · [green 1/2]', queued)
+                                'repetition': 1, 'wall_seconds': 8.75, 'fps': 102.5, 'valid': True})
+                at_rest(1, '1/14 runs · 0:17', '[green 102.50] FPS · [green 1/2]', queued)
                 # Each stitcher has its own cells in the seam's row, and the status line names the stitcher. The
-                # time on that line is this run's, not the suite's or the first run's.
-                clock[0] += 1
+                # run starts over: it has no rate, its bar has not started, and the time on its line is its own.
+                clock[0] += 1.5
                 console.case(bench.Case('alpha'), 1, 2)
                 alpha = ('[green 102.50] FPS · [green 1/2]', '[bold cyan — 0/2 running] [dim — 0/2]')
-                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:13', *alpha)
-                console.tick(force=True)
-                # Ten seconds later the run has frames: its rate is on the status line, and its bar starts.
-                clock[0] += 10
-                console.sample([60], '**PERF: 60.00 (60.00)', 10)
-                console.tick(force=True)
-                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:23', *alpha, bar='0/60 s',
-                        doing='[bold yellow Warmup · 15s left] [bold cyan · 60.00 FPS · elapsed 0:10]')
-                # Half a minute after the first frame the warmup is over and the bar is half full.
-                clock[0] += 30
-                console.sample([61], '**PERF: 61.00 (60.00)', 40)
-                console.tick(force=True)
-                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:53', *alpha, bar='30/60 s',
-                        doing='[bold yellow Measuring steady throughput] [bold cyan · 61.00 FPS · elapsed 0:40]')
+                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:18', *alpha)
+                # A tick draws the panel at most twice a second. A quarter of a second after the last drawing
+                # it draws nothing: the sample that has come in is not on the screen.
+                clock[0] += 0.25
+                console.sample([0], '**PERF: 0.00 (0.00)', 0.25)
+                console.tick()
+                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:18', *alpha)
+                # Half a second after that drawing it draws.
+                clock[0] += 0.25
+                console.tick()
+                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:19', *alpha,
+                        doing='[bold yellow Waiting for frames] [bold cyan · 0.00 FPS · elapsed 0:00]')
+                # Nine and three quarter seconds in the run has frames: its rate is on the status line, its bar
+                # starts, and the warmup has its 15.5625 seconds left.
+                clock[0] += 9.25
+                console.sample([58.25], '**PERF: 58.25 (58.25)', 9.75)
+                console.tick()
+                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:28', *alpha, bar='0/62.25 s',
+                        doing='[bold yellow Warmup · 16s left] [bold cyan · 58.25 FPS · elapsed 0:09]')
+                # Six and a quarter seconds after the first frame the warmup has 9.3125 left.
+                clock[0] += 6.25
+                console.sample([59.75], '**PERF: 59.75 (59.00)', 16)
+                console.tick()
+                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:34', *alpha, bar='6/62.25 s',
+                        doing='[bold yellow Warmup · 9s left] [bold cyan · 59.75 FPS · elapsed 0:16]')
+                # Half the run's length after the first frame the warmup is over and the bar is half full.
+                clock[0] += 24.875
+                console.sample([61.25], '**PERF: 61.25 (60.25)', 40.875)
+                console.tick()
+                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 0:59', *alpha, bar='31/62.25 s',
+                        doing='[bold yellow Measuring steady throughput] [bold cyan · 61.25 FPS · elapsed 0:40]')
                 half = run_row(console)
                 # Past its length, while the runtime finishes, the bar stays full.
-                clock[0] += 60
-                console.tick(force=True)
-                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 1:53', *alpha, bar='60/60 s',
-                        doing='[bold yellow Measuring steady throughput] [bold cyan · 61.00 FPS · elapsed 1:40]')
+                clock[0] += 59.875
+                console.tick()
+                in_hand('1/2', 'Alpha · 2-camera', 1, '1/14 runs · 1:59', *alpha, bar='62/62.25 s',
+                        doing='[bold yellow Measuring steady throughput] [bold cyan · 61.25 FPS · elapsed 1:40]')
                 full = run_row(console)
-                self.assertIn('30/60 s', half)
-                self.assertIn('60/60 s', full)
+                self.assertIn('31/62.25 s', half)
+                self.assertIn('62/62.25 s', full)
                 self.assertGreater(full.count('━'), 20)
                 self.assertTrue(abs(2 * half.count('━') - full.count('━')) <= 2, (half, full))
                 console.finish({'case': 'alpha', 'mode': 'alpha', 'blend_n': False,
-                                'repetition': 1, 'wall_seconds': 100, 'fps': 60.5, 'valid': True})
-                at_rest(2, '2/14 runs · 1:53', '[green 102.50] FPS · [green 1/2]', '[green 60.50 1/2] [dim — 0/2]')
-                clock[0] += 2
+                                'repetition': 1, 'wall_seconds': 99.5, 'fps': 60.5, 'valid': True})
+                at_rest(2, '2/14 runs · 1:59', '[green 102.50] FPS · [green 1/2]', '[green 60.50 1/2] [dim — 0/2]')
+                clock[0] += 2.25
                 console.case(bench.Case('alpha', True), 1, 2)
                 # The next run's bar and time start over.
                 self.assertIn('starting', run_row(console))
-                in_hand('1/2', 'Alpha · BlendN', 2, '2/14 runs · 1:55', '[green 102.50] FPS · [green 1/2]',
-                        '[green 60.50 1/2] [bold cyan — 0/2 running]')
+                blend_n = ('[green 102.50] FPS · [green 1/2]', '[green 60.50 1/2] [bold cyan — 0/2 running]')
+                in_hand('1/2', 'Alpha · BlendN', 2, '2/14 runs · 2:01', *blend_n)
+                # The meters of a run's hardware counters are a line under what the run is doing, dim in the
+                # status's colour. They stay under the status when the run has finished, until the next run starts.
+                console.telemetry = SimpleNamespace(meters=lambda: 'GPU   52% ▄▅▅  SM   28% ▂▂▃')
+                clock[0] += 0.5
+                console.tick()
+                in_hand('1/2', 'Alpha · BlendN', 2, '2/14 runs · 2:02', *blend_n,
+                        meters='[bold dim cyan GPU 52% ▄▅▅ SM 28% ▂▂▃]')
                 clock[0] += 30
                 console.finish({'case': 'alpha-blend-n', 'mode': 'alpha', 'blend_n': True,
-                                'repetition': 1, 'wall_seconds': 30, 'fps': 57.25, 'valid': True})
-                at_rest(3, '3/14 runs · 2:25', '[green 102.50] FPS · [green 1/2]', '[green 60.50 1/2 57.25 1/2]')
+                                'repetition': 1, 'wall_seconds': 29.75, 'fps': 57.25, 'valid': True})
+                at_rest(3, '3/14 runs · 2:32', '[green 102.50] FPS · [green 1/2]', '[green 60.50 1/2 57.25 1/2]',
+                        meters='[dim GPU 52% ▄▅▅ SM 28% ▂▂▃]')
                 # The second round. A case keeps its rate while it runs again; its second run replaces the rate
                 # and is counted with the first: a slower run for the baseline, a faster one for Alpha. The rows
                 # stay in the first round's order.
                 console.case(bench.Case('decode'), 2, 2)
-                in_hand('2/2', 'Source baseline', 3, '3/14 runs · 2:25',
+                in_hand('2/2', 'Source baseline', 3, '3/14 runs · 2:32',
                         '[bold cyan 102.50] FPS · [bold cyan 1/2 running]', '[green 60.50 1/2 57.25 1/2]')
-                clock[0] += 5
+                clock[0] += 5.5
                 console.finish({'case': 'decode', 'mode': 'decode', 'blend_n': False,
-                                'repetition': 2, 'wall_seconds': 5, 'fps': 101.25, 'valid': True})
-                at_rest(4, '4/14 runs · 2:30', '[green 101.25] FPS · [green 2/2]', '[green 60.50 1/2 57.25 1/2]')
+                                'repetition': 2, 'wall_seconds': 4.75, 'fps': 101.25, 'valid': True})
+                at_rest(4, '4/14 runs · 2:37', '[green 101.25] FPS · [green 2/2]', '[green 60.50 1/2 57.25 1/2]')
                 console.case(bench.Case('alpha'), 2, 2)
-                in_hand('2/2', 'Alpha · 2-camera', 4, '4/14 runs · 2:30', '[green 101.25] FPS · [green 2/2]',
+                in_hand('2/2', 'Alpha · 2-camera', 4, '4/14 runs · 2:37', '[green 101.25] FPS · [green 2/2]',
                         '[bold cyan 60.50 1/2 running] [green 57.25 1/2]')
-                clock[0] += 40
+                clock[0] += 40.25
                 console.finish({'case': 'alpha', 'mode': 'alpha', 'blend_n': False,
-                                'repetition': 2, 'wall_seconds': 40, 'fps': 61.75, 'valid': True})
-                at_rest(5, '5/14 runs · 3:10', '[green 101.25] FPS · [green 2/2]', '[green 61.75 2/2 57.25 1/2]')
+                                'repetition': 2, 'wall_seconds': 39.5, 'fps': 61.75, 'valid': True})
+                at_rest(5, '5/14 runs · 3:17', '[green 101.25] FPS · [green 2/2]', '[green 61.75 2/2 57.25 1/2]')
                 # A failed run marks its cell bold red and is not counted, by its cell or by the suite's bar: the
                 # cell keeps the rate it had.
                 console.case(bench.Case('alpha', True), 2, 2)
-                in_hand('2/2', 'Alpha · BlendN', 5, '5/14 runs · 3:10', '[green 101.25] FPS · [green 2/2]',
+                in_hand('2/2', 'Alpha · BlendN', 5, '5/14 runs · 3:17', '[green 101.25] FPS · [green 2/2]',
                         '[green 61.75 2/2] [bold cyan 57.25 1/2 running]')
-                clock[0] += 3
+                clock[0] += 3.5
                 console.finish({'case': 'alpha-blend-n', 'mode': 'alpha', 'blend_n': True,
-                                'repetition': 2, 'wall_seconds': 3, 'valid': False, 'error': 'fixture failure'})
-                at_rest(6, '5/14 runs · 3:13', '[green 101.25] FPS · [green 2/2]',
+                                'repetition': 2, 'wall_seconds': 2.75, 'valid': False, 'error': 'fixture failure'})
+                at_rest(6, '5/14 runs · 3:21', '[green 101.25] FPS · [green 2/2]',
                         '[green 61.75 2/2] [bold red 57.25 1/2 failed]')
                 # A suite stops at its first failed run. The console is given one more here, of a case that
-                # never finished: its cell has no rate.
+                # never finished and of a run that names no error: its cell has no rate, and its line says that it
+                # failed.
                 console.case(bench.Case('gpu-hard-seam'), 2, 2)
-                in_hand('2/2', 'Hard seam · 2-camera', 6, '5/14 runs · 3:13', '[green 101.25] FPS · [green 2/2]',
+                in_hand('2/2', 'Hard seam · 2-camera', 6, '5/14 runs · 3:21', '[green 101.25] FPS · [green 2/2]',
                         '[green 61.75 2/2] [bold red 57.25 1/2 failed]', '[bold cyan — 0/2 running] [dim — 0/2]')
-                clock[0] += 4
+                clock[0] += 4.25
                 console.finish({'case': 'gpu-hard-seam', 'mode': 'gpu-hard-seam', 'blend_n': False,
-                                'repetition': 2, 'wall_seconds': 4, 'valid': False, 'error': 'no frames'})
-                at_rest(7, '5/14 runs · 3:17', '[green 101.25] FPS · [green 2/2]',
+                                'repetition': 2, 'wall_seconds': 3.5, 'valid': False})
+                at_rest(7, '5/14 runs · 3:25', '[green 101.25] FPS · [green 2/2]',
                         '[green 61.75 2/2] [bold red 57.25 1/2 failed]', '[bold red — 0/2 failed] [dim — 0/2]')
-                clock[0] += 3
+                clock[0] += 3.25
                 raise ValueError('fixture failure')
         # When the suite ends, also by raising, the panel is gone. Under the heading the terminal has the runs'
         # lines and, after a blank line, the count of the valid ones with the suite's time, and nothing else: the
         # cursor is on the line under the count.
         lines = [shown(line) for line in terminal_lines(stream.getvalue())]
-        self.assertEqual(lines[5], legend)
-        self.assertEqual(lines[6:], finished + ['', 'Completed 5/14 runs in 3:20', ''])
+        self.assertEqual(lines, heading + finished + ['', 'Completed 5/14 runs in 3:28', ''])
         text = stream.getvalue()
-        for label in ('Run', 'starting', 'Warmup · 15s left', '0/60 s', 'Measuring steady throughput', '30/60 s',
-                      '60/60 s', '60.50', 'failed', '1/14',
-                      '2 repetitions · each run 60 s from its first frame, the first quarter (15 s) warmup'):
+        for label in ('Run', 'starting', 'Warmup · 16s left', '0/62.25 s', 'Measuring steady throughput',
+                      '31/62.25 s', '62/62.25 s', '60.50', 'failed', '1/14',
+                      '2 repetitions · each run 62.25 s from its first frame, the first quarter (15.5625 s) warmup'):
             self.assertIn(label, text)
-        self.assertNotIn('90/60 s', text)
+        self.assertNotIn('91/62.25 s', text)
         # The panel draws the stages each run uses: the stitcher is the one under test.
         for label in ('DEC ×2', 'NVDEC', 'CUDA · Alpha · 2-camera', 'CUDA · Alpha · BlendN', 'discard',
                       'not run: DETECT, TRACK, CROP, ENC'):
@@ -787,6 +862,51 @@ Missing plugins
                       '[stage] is the one being measured; a baseline runs without it.'):
             self.assertIn(label, text)
 
+    @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': str(TERMINAL_COLUMNS), 'LINES': '40'}, clear=True)
+    def test_summary_on_a_terminal_colours_the_comparison_and_lists_every_stitching_case(self):
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        stream = Terminal()
+        rates = {'decode': {'fps': 100, 'hardware': {'gpu_percent': 12.34}},
+                 'laplacian': {'fps': 80, 'bottleneck': 'GPU limited', 'hardware': {'gpu_percent': 91.52}},
+                 'laplacian-blend-n': {'fps': 80, 'bottleneck': 'N limited', 'hardware': {'gpu_percent': 92.48}},
+                 'alpha': {'fps': 200, 'bottleneck': 'Decode limited', 'hardware': {'gpu_percent': 49.26},
+                           'gpu_busy_range': [45.14, 96.66]},
+                 'alpha-blend-n': {'fps': 199, 'bottleneck': 'Decode limited', 'hardware': {'gpu_percent': 50.54}},
+                 'gpu-hard-seam': {'fps': 100, 'bottleneck': 'GPU limited', 'hardware': {'gpu_percent': 40}},
+                 'gpu-hard-seam-blend-n': {'fps': 150, 'bottleneck': 'N limited', 'hardware': {'gpu_percent': 41}}}
+        bench.Console(stream).summary(rates, Path('/tmp/report.md'))
+        # The terminal's lines, with one dash for a table's rule.
+        lines = [re.sub(r'─+', '─', shown(line)) for line in terminal_lines(stream.getvalue())]
+        self.assertEqual(lines, [
+            '[italic Stitching results · mean FPS]',
+            '╭─┬─┬─┬─╮',
+            '│ [bold cyan Seam] │ [bold cyan 2-camera] │ [bold cyan BlendN] │ [bold cyan BlendN vs 2-camera] │',
+            '├─┼─┼─┼─┤',
+            # The N-camera stitcher against the two-camera one, in percent: green where it is as fast or
+            # faster, at the same rate too, and yellow where it is slower, however little.
+            '│ Laplacian │ 80.00 │ 80.00 │ [green +0.0%] │',
+            '│ Alpha │ 200.00 │ 199.00 │ [yellow -0.5%] │',
+            '│ Hard seam │ 100.00 │ 150.00 │ [green +50.0%] │',
+            '╰─┴─┴─┴─╯',
+            '[bold green Source/decode baseline: 100.00 FPS per camera · GPU busy 12.3%]',
+            '[italic GPU load and bottleneck evidence]',
+            '',
+            '[bold cyan Seam Stitcher GPU busy Run range Evidence]',
+            '─',
+            # Every stitching case that was measured, in the order the suite runs them.
+            'Laplacian 2-camera 91.5% — [yellow GPU limited]',
+            'Laplacian BlendN 92.5% — [yellow N limited]',
+            'Alpha 2-camera 49.3% 45.1–96.7 [yellow Decode limited]',
+            'Alpha BlendN 50.5% — [yellow Decode limited]',
+            'Hard seam 2-camera 40.0% — [yellow GPU limited]',
+            'Hard seam BlendN 41.0% — [yellow N limited]',
+            '',
+            '[bold cyan Report: /tmp/report.md]',
+            ''])
+
     def test_unknown_counters_are_not_decoder_proof(self):
         self.assertIn('not established', bench.bottleneck(99, 100, {}))
         self.assertIn('hardware decode', bench.bottleneck(99, 100, {'decoder_percent': 99}))
@@ -874,6 +994,10 @@ Missing plugins
         self.assertEqual(bench.meter('GPU', [{'gpu_percent': 50}], 'gpu_percent'), 'GPU   50% ▅')
         with mock.patch.object(bench, 'tiff_placement', side_effect=OverflowError):
             self.assertIsNone(bench.calibrated_overlap(root))
+
+    def test_a_time_is_cut_to_whole_seconds_and_has_hours_once_it_is_an_hour(self):
+        self.assertEqual([bench.duration(seconds) for seconds in (0, 59.9, 60, 3599.5, 3725.9, 36000)],
+                         ['0:00', '0:59', '1:00', '59:59', '1:02:05', '10:00:00'])
 
     def test_console_identifies_gpu_and_overlap(self):
         stream = io.StringIO()
@@ -1335,9 +1459,11 @@ Missing plugins
                 self.assertIn(line + '\n', text)
             report = (output / 'REPORT.md').read_text()
             # GitHub draws the table only from consecutive lines: the heading, the delimiter row and a row for each
-            # stitching case. Another line under the heading leaves no table, and one further down ends it there.
+            # stitching case. Another line under the heading leaves no table, and it draws a line of text under
+            # the last row as one more row: the line there is empty.
             table = [index for index, row in enumerate(report.splitlines()) if row.startswith('|')]
             self.assertEqual(table, list(range(table[0], table[0] + 8)))
+            self.assertEqual(report.splitlines()[table[-1] + 1], '')
             rows = [[cell.strip() for cell in row.strip('|').split('|')] for row in report.splitlines()
                     if row.startswith('|')]
             self.assertEqual(rows[0], ['Seam', 'Stitcher', 'FPS', 'Run range', '% of source baseline',
