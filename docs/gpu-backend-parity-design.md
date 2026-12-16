@@ -267,54 +267,20 @@ camera's original filename and PTS. Cancellation, a stale generation and EOS
 without a completion record were also exercised.
 [Hardware fixture and commands](amd-gpu.md#amd-stitching-calibration-graph)
 
-The desktop sends the same arguments and reads the same records on both
-backends. Connecting the qualified graph to that launcher is in progress.
-The milestones below describe the complete path.
+AMD Play now runs those passes from the normal CLI. It resolves missing camera
+roles and synchronization, verifies the selected calibration assets, and reserves
+the settings and source playlists under the game's calibration owner. Saved
+calibration can resume just the mask. The CLI checks the graph's completion
+against the current maps, then reports a playback restart on the first Program
+or Stitched frame. The alignment-only route accepts `--show-scaled`,
+`--force-reconfigure` and the optional `--stitching-calibration-with-ice-mask`.
 
-1. **The clean helper.** Not needed any more. The desktop used to run
-   `hstream-cli --clean` or `--clean-from-control-points` as a process of its
-   own before a calibration that needed it, and the AMD options parser knows
-   neither option, so on a game that was never calibrated the desktop stopped
-   at "Could not prepare the game for stitching calibration". It now
-   invalidates in process, on both backends, and goes on to launch the
-   application with the pending owner. The AMD application cannot calibrate
-   yet, so that launch is where a calibration stops on an AMD host until the
-   items below exist, and a Clean there removes a calibration the host cannot
-   rebuild.
-2. **The models.** The rink model is an asset the application YAML declares
-   and the repository may not redistribute. The AMD application has to ensure
-   it before a calibration, as the NVIDIA application does.
-3. **Sources of a game with no saved chapters or synchronization.**
-   `ProgramLaunchConfig` requires both. The NVIDIA configurator resolves
-   Left and Right, orientation and synchronization itself, through
-   `configure_orientation` and the synchronization functions of
-   `stitching_core`.
-4. **The alignment pass.** A graph of `VaStereoGraphSource`, `hmstitcher` and
-   a fake sink, positioned at the stitch frame time, with `one-pass-mode=1`, a
-   `calibration-run-generation` that is not empty, `calibration-frame-count`,
-   and `calibrate-field-mask=0` where the mask is timed. Before it, the saved
-   record has to hold the owner as pending with its backend claim
-   (`reserve_stitching_backend_generation_in_config`): the solver reads the
-   matcher, the projection and the frame plan from the game's `config.yaml`.
-   The pass ends at the element's completion message, checked against the
-   generation on disk and the run's scope, or at a bus error.
-5. **The timed mask pass.** The same graph positioned at the mask time,
-   resolved against the shorter synchronized camera, with `mask-preparation=1`,
-   `rink-mask-frame-time` and `rink-mask-frame-position-ns`. The stitcher
-   refuses a timed selection outside such a pass.
-6. **Program after it, in the same process.** The application prints
-   `HSTREAM_CALIBRATION stage=calibration status=complete` and, once Program
-   plays, `stage=playback-restart status=complete`. The desktop writes the
-   final state only after both.
-7. **The calibration mode and the rest.** `--stitching-calibration-only` with
-   its Stitched preview, which this change supplies;
-   `--stitching-calibration-with-ice-mask`, `--force-reconfigure` and
-   `--show-scaled`; the reframe-only path; and patterns of AMD failures for
-   `CalibrationFailure`.
-
-The calibration graph is a stage of its own on NVIDIA too, so the plan is a
-library that builds it from the shared elements and that both AMD entry points
-call. It then stays as it is when the streaming runner becomes the ROCm CLI.
+On the Radeon 780M, normal Play from 14 unconfigured chapters reached tracked
+Program output. In Qt, fresh calibration reached the interactive crop and Stitched
+preview, and a cached alignment with a pending optional mask restarted and stopped
+cleanly. Standalone clean commands, saved-view reframe qualification, diagnostic
+frame capture for Qt seek verification, live rotation and map assistance remain
+open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
@@ -1582,8 +1548,8 @@ survives, which differs between NativeTracker and NvDCF; see
 | Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. Live rotation's epoch and the scoreboard selector's two properties stay refused | 8 |
 | Terminal progress UI and its options | Both AMD runners draw the NVIDIA application's screen under `--progress-ui`, with its options. The opt-in streaming CLI's graph panel shows its graph | 8 |
 | AMD package, installed runtime layout, installed `run.sh` | Missing | 8 |
-| Automatic calibration, stitching calibration mode, reframe, and their CLI options | Missing | 9a |
-| Timed rink mask | The AMD graph passed on both GPUs. End-to-end CLI and desktop integration is pending. | 9b |
+| Automatic calibration, stitching calibration mode, reframe, and their CLI options | Fresh Program and Stitched-only calibration work. Standalone clean and saved-view reframe qualification remain open. | 9a |
+| Timed rink mask | The graph passed on both AMD GPUs. Normal CLI Play generated its timed mask and reached Program on the Radeon 780M. | 9b |
 | Live rotation | Missing | 9b: a changed output regenerates the mask |
 | Rink map editor's mask assistance | Missing | 9b |
 | Stitching experiments, player frame scan, match editor | Refused | 9c |

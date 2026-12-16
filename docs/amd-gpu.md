@@ -1125,7 +1125,7 @@ separates the two runners item by item.
 | --- | --- | --- |
 | Decode and encode | VA H.264/HEVC stereo readers and HEVC/MP4 output in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
 | Allocation and pairing | Bounded VA DMA-BUF pools, HIP imports and exact stereo clock | Broader codec/device qualification |
-| Stitching | Saved calibration with HIP `hm-cupano` and shared conversion | Automatic calibration, rotated generations and live controls |
+| Stitching | Fresh or saved alignment, timed ice mask and HIP `hm-cupano` playback | Live rotation and saved-view reframe qualification |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
 | Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
 | Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
@@ -1394,8 +1394,7 @@ and full-range BT.709 matching the raw inputs. Bounded offline thumbnails were
 inspected after export; the processing loop never reads video back.
 
 The CLI and desktop now compose these components with cached model preparation,
-audio and managed archives, as described below. Automatic calibration remains
-unavailable on AMD; playback requires saved reviewed calibration.
+audio and managed archives. The CLI also prepares fresh alignment and ice masks on AMD.
 
 The models that calibration and the desktop run through ONNX Runtime run on the
 CPU in a ROCm build. The runtime both builds link has a CUDA provider and a CPU
@@ -1430,6 +1429,24 @@ owner, EOS with the completion message withheld, and cancellation. It reads
 `HSTREAM_AMD_TEST_GAME_ID`, `HSTREAM_AMD_TEST_START_SECONDS` and
 `HSTREAM_AMD_TEST_RENDER_NODE` from the test environment and uses the normal
 `HM_GAME_DIR`, `HM_CONFIG_ROOT` and private GStreamer runtime.
+
+Normal AMD Play can start with just the two cameras' chapters. It assigns Left and
+Right, synchronizes the playlists, reserves the calibration, generates the maps and
+ice mask, then starts Program in the same process. The first output frame confirms
+the playback restart. A private 14-chapter game on the Radeon 780M produced 15
+Program frames and 130 tracked-player observations with a 2,048-pixel canvas
+limit. That test disabled the scoreboard overlay because the fresh game had no
+reviewed scoreboard polygon.
+
+`--stitching-calibration-only` instead opens continuous Stitched playback and
+skips detection. Add `--stitching-calibration-with-ice-mask` to generate the ice
+mask for that run. In the real Qt test a saved alignment with a pending rink mask
+reopened in the embedded Stitched surface, retained its maps, and stopped normally
+after 78 frames. The game recorded the optional mask as omitted. The AMD render
+test covers source selection and display scaling. The saved-calibration Qt seek
+test still needs the on-demand diagnostic frame capture to verify the displayed
+frame after a jump. Standalone clean commands, live Program rotation, and
+scoreboard polygon selection also remain open.
 
 ## Shared Program configuration
 
@@ -1722,8 +1739,8 @@ requires an ARM64 machine.
 
 `--config=rocm` selects `src/apps/hstream-cli/AmdPipelineApp.cpp` for the existing
 `hstream-cli` target. CUDA builds retain `PipelineApp.cpp`. The AMD entry point
-loads immutable baseline/user/game/application/launch configuration and requires
-saved source chapters, synchronization, calibration and rink mask. It owns one
+loads baseline, user, game, application and launch configuration. It prepares missing
+calibration before opening the Program output. It owns one
 `VaStereoVideo`, a componentized `AmdProgramGraph` and one bounded `VaProgramSink`
 per requested output. No steady-state video readback is added. SIGTERM
 cancels source/sink waits after preparation; SIGINT drains completed output.
@@ -2146,25 +2163,17 @@ and `00:01:02.099` agree without rounding distinct references together.
 `ProgramCalibration` repeats the owner/reference check against
 current saved configuration while the processor holds the Hugin artifact-load
 lock, and carries the owner into rink-mask loading. A replacement calibration
-during source/model preparation therefore fails startup. These arguments do
-not trigger automatic calibration. The revision check passes when the saved
+during source/model preparation therefore fails startup. The revision check passes when the saved
 owner is the requested one and its status is `complete`. It does not read the
 record's `artifacts_invalidated` flag: the solver sets that when it commits a
 solve as complete, and the desktop keeps it when it records that solve's
 finished rink mask, so the flag does not say that a complete calibration cannot
 be played.
 
-The desktop invalidates a calibration in its own process, through
-`clean_stitching_artifacts*` of the shared core, so Clean Stitching and the
-cleanup a Play asks for work in a ROCm build although the AMD application
-knows no `--clean`. They only remove: the AMD application cannot calibrate
-yet, so a game cleaned on an AMD host has to be calibrated on an NVIDIA one
-before it plays again (see the calibration plan in
-[the parity design](gpu-backend-parity-design.md)).
-
-The AMD application prints none of the `HSTREAM_TIMING scope=startup` records
-the NVIDIA one does (`docs/calibration-wall-time.md`): it announces no startup
-stages to time.
+The desktop invalidates a calibration through the shared cleanup functions and
+passes its owner to the CLI. A subsequent AMD Play can rebuild it. Standalone
+`--clean` and `--clean-from-control-points` remain open. Camera discovery and
+synchronization emit the shared startup timing records on both backends.
 
 `VaProgramSink` observes glimagesink's draw callback and fences the GL thread
 from the processing owner before announcing `ready`. Submitted buffers and
@@ -2556,7 +2565,7 @@ has in its desktop row. The Camera Experiments gap is not a runner's: that
 dialog's targets are `nvidia-only`, so the ROCm desktop build has no such
 dialog whichever CLI it launches.
 
-Signed end-relative calibration references are accepted when validating saved Program calibration identities. The AMD calibration graph can produce a fresh alignment and a timed mask. Connecting circular frame extraction and calibration to the shipped CLI is still in progress.
+AMD calibration and saved Program playback accept signed end-relative references. The shared sampler handles circular still extraction, and the CLI selects the timed mask against the synchronized recording.
 The shared CPU extraction, signed-reference planning, Defaults and experiment-store regressions pass on `ripper`.
 The full `hstream-web-job` executable still depends on `@local_cuda//:cuda`, so its native experiment-create regression is qualified on NVIDIA only.
 
@@ -2612,25 +2621,15 @@ AMD Program source taps and fresh calibration retain the limitations above.
 Calibration reference defaults use the shared Qt controls on both backends: zero
 inherits Playback start, while nonzero references retain their sign. The shared
 CPU reference sampler wraps end-relative samples to the frozen Playback start.
-Fresh automatic AMD calibration remains unavailable; this does not add an AMD
-pipeline calibration path or change saved calibration validation.
+The AMD alignment graph passes the resolved reference and Playback start to the shared stitcher.
 
 The calibration's map renderer, `stitching.canvas_renderer` (**Map renderer** on
 the Stitched Alignment tab), is the same shared Qt control and configuration key
 on both backends. The ROCm desktop shows it, saves it and sends it with its other
-options. Both AMD runners resolve it with the rest of the configuration in
-`ProgramLaunchConfig`, which refuses a value that names no renderer in the NVIDIA
-configurator's words, and read nothing else from it: they play a saved
-calibration with the maps it has, whichever renderer made them, and render none.
-That check is of the canonical key alone. The stitcher's own
-`pipeline.hmstitcher.canvas-renderer`, which the NVIDIA configurator ranks
-against the canonical key by layer and checks when it wins, is not read by the
-AMD launch, so a value there neither selects nor fails anything on AMD.
-That is the calibration gap above and not a second one. The setting has an effect on AMD once AMD calibrates, and
-that path has to take it as the NVIDIA one does, from the stitcher's
-`canvas-renderer` property or from `read_canvas_renderer`. The shared stitcher
-parses the property in a ROCm build; the streaming runner builds its stitcher
-with `one-pass-mode=0` and does not set it.
+options. Both AMD runners resolve the canonical key and
+`pipeline.hmstitcher.canvas-renderer` by configuration layer and pass the
+selected renderer to the calibration stitcher. Saved playback opens the maps
+produced by that renderer.
 
 `create_control_points` is shared, and so is what it does with calibration
 stills on both backends: it reads the frames' metadata ahead of the stills,
@@ -2639,12 +2638,7 @@ stills of a pair a solve attempt is given, with their stand-ins where the
 solve matched from memory, or that a plan or inspection keeps, passes ExifTool
 `-fast`, and decodes stills that are files ahead of the matcher.
 `calibration_stills_test`, `calibration_frame_exif_test` and
-`gopro_frame_metadata_test` pass under `--config=rocm` on `rocky`. Matching
-from memory needs a producer that
-gives `CalibrationFrameInput` its image readers. Only `ConfigureStitchingNv`
-does, for NVIDIA surfaces; an AMD capture producer would supply readers of
-its own frames the same way. There is none yet: fresh automatic AMD
-calibration remains unavailable.
+`gopro_frame_metadata_test` pass under `--config=rocm` on `rocky`. The AMD calibration graph feeds the shared stitcher from its stereo VA/HIP source.
 
 Canonical control configuration now resolves `video_out.tone` and `playback`
 instead of independent AMD tone/start/pacing defaults. Legacy AMD keys normalize
