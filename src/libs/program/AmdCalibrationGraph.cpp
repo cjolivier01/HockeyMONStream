@@ -27,14 +27,13 @@ namespace {
 using Element = std::unique_ptr<GstElement, decltype(&gst_object_unref)>;
 using Message = std::unique_ptr<GstMessage, decltype(&gst_message_unref)>;
 
-absl::Status CheckCompletion(const AmdCalibrationGraphRequest& r, const GstStructure* record) {
+absl::Status CheckCompletion(const AmdCalibrationGraphRequest& r, const GstStructure* record, std::string& hugin) {
   const char* output = gst_structure_get_string(record, "output-generation");
   const char* scope = gst_structure_get_string(record, "calibration-scope");
   if (!output || !*output || !scope ||
       stitching::calibration_completion_scope(output, r.invalidation_id, r.run_generation) != scope)
     return absl::AbortedError("Stitcher completion belongs to a different calibration generation");
 
-  std::string hugin;
   const auto status =
       stitching::validate_stitched_output_generation(r.launch.game.string(), output, r.invalidation_id, &hugin);
   if (!status.ok())
@@ -294,6 +293,7 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   // ONNX or an operator is busy, so the bus and cancellation must remain live
   // independently of the next source read.
   std::atomic<bool> done{false}, source_failed{false};
+  std::string hugin;
   bool completed = false;
   std::thread monitor([&] {
     bool active = false;
@@ -320,7 +320,7 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
           GST_MESSAGE_SRC(message.get()) == GST_OBJECT(stitch.get())) {
         const auto* record = gst_message_get_structure(message.get());
         if (record && gst_structure_has_name(record, "hstream-stitching-calibration-complete")) {
-          status = CheckCompletion(r, record);
+          status = CheckCompletion(r, record, hugin);
           completed = status.ok();
           break;
         }
@@ -363,7 +363,11 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
     return status;
   if (!input.ok() && !(completed && absl::IsAborted(input)))
     return input;
-  return completed ? absl::OkStatus() : absl::DataLossError("Stitcher did not confirm calibration completion");
+  if (!completed)
+    return absl::DataLossError("Stitcher did not confirm calibration completion");
+  if (r.validated_hugin_generation)
+    *r.validated_hugin_generation = std::move(hugin);
+  return absl::OkStatus();
 }
 } // namespace
 

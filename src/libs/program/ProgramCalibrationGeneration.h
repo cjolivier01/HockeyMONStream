@@ -17,4 +17,11 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     const std::optional<std::string>& expected_owner,
     bool force,
     uint64_t playback_start_ns);
+// A cache hit can finish alignment without republishing maps or game YAML. Adopt
+// only the maps the graph confirmed, while their generation and owner still match.
+absl::Status CompleteProgramAlignment(
+    const ProgramLaunchConfig& launch,
+    const std::string& owner,
+    const std::string& hugin_generation,
+    bool omit_mask);
 } // namespace hm::program

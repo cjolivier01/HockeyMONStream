@@ -302,12 +302,18 @@ std::string Calibrate(
   const bool make_mask = !args.calibration_only || args.calibration_with_mask;
   if (reserved.alignment_complete) {
     const auto width = launch.configuration.values["stitching"]["max_output_width"].as<int>();
-    Require(
-        Take(hm::stitching::is_stitching_configured(launch.game.string(), width)),
-        "The completed alignment no longer matches the saved artifacts");
+    std::string generation;
+    {
+      auto maps = Take(hm::stitching::lock_validated_stitching_artifacts(launch.game.string(), width));
+      Require(bool(maps.artifact_lock), "The completed alignment no longer matches the saved artifacts");
+      generation = std::move(maps.generation_id);
+    }
+    if (!make_mask) {
+      Status(hm::program::CompleteProgramAlignment(launch, reserved.owner, generation, true));
+      return reserved.owner;
+    }
     const double angle = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
-    if (!make_mask ||
-        hm::stitching::is_field_mask_configured_for_stitching_config(
+    if (hm::stitching::is_field_mask_configured_for_stitching_config(
             launch.game.string(), width, angle, reserved.owner))
       return reserved.owner;
   }
@@ -370,9 +376,12 @@ std::string Calibrate(
           rate.fps_d));
   const auto run = [&](AmdCalibrationPass pass, GstClockTime position) {
     const auto token = Take(hm::game_operation::NewToken());
+    std::string generation;
     Status(
         hm::program::RunAmdCalibrationGraph(
-            {launch, *reader, pass, reserved.owner, token, mask_time, position, start, cancelled}));
+            {launch, *reader, pass, reserved.owner, token, mask_time, position, start, cancelled, &generation}));
+    if (pass == AmdCalibrationPass::kAlignment)
+      Status(hm::program::CompleteProgramAlignment(launch, reserved.owner, generation, !make_mask));
   };
   if (!reserved.alignment_complete || (make_mask && !at.mask_ns)) {
     run(make_mask && !at.mask_ns ? AmdCalibrationPass::kAlignmentWithAutoMask : AmdCalibrationPass::kAlignment,
@@ -644,6 +653,34 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       ::setenv("HSTREAM_GAME_OPERATION_TOKEN", owned_token.c_str(), 1);
     }
   }
+  const bool managed = !hm::publication::EnvironmentManifest().empty();
+  // Other supervisors also set the parent PID. Desktop Play supplies its
+  // overlay selection even with Render off or no preview layers selected.
+  const bool desktop_play = std::getenv("HSTREAM_UI_PARENT_PID") && std::getenv("HSTREAM_UI_PREVIEW_OVERLAYS");
+  using hm::program::TelemetryLaunch;
+  const auto telemetry_launch =
+      managed ? TelemetryLaunch::Managed : (desktop_play ? TelemetryLaunch::Desktop : TelemetryLaunch::Standalone);
+  const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
+  const auto telemetry = args.calibration_only
+      ? hm::program::ProgramTelemetryConfig{}
+      : Take(
+            hm::program::ResolveProgramTelemetryConfig(
+                launch.configuration, launch.game, args.game, telemetry_launch, managed_work));
+  const bool streaming = kStreamingByDefault || !telemetry.directory.empty();
+  hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
+  if (interrupted.load(std::memory_order_relaxed))
+    throw Failure(absl::CancelledError("Program cancelled during startup"));
+  if (!args.calibration_only) {
+    Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, streaming, streaming, streaming, streaming));
+    if (streaming) {
+      Require(
+          launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
+              launch.blend.mode != "laplacian",
+          "Streaming Program supports eleven Laplacian blend levels");
+    } else {
+      Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
+    }
+  }
   std::optional<std::string> calibrated_owner;
   bool restarting = false;
   const auto report_restart_failure = absl::MakeCleanup([&] {
@@ -686,7 +723,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       static_cast<size_t>(Take(hm::program::ResolveCalibrationMaxWidth(launch.configuration)))};
   Status(hm::program::ValidateProgramCalibrationSelection(launch.saved_game, calibration));
   if (args.calibration_only) {
-    hm::publication::AdmitPipelineOutputs(false, false);
     const auto node = RenderNode(launch.amd.gpu_id);
     Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
     const bool render = args.sinks.count("RENDER") && args.show_scale != 0.0;
@@ -749,29 +785,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     hm::publication::CompletePipeline(true, start / GST_MSECOND);
     g_print("HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=0\n", completed.frames);
     return;
-  }
-  const bool managed = !hm::publication::EnvironmentManifest().empty();
-  // Other supervisors also set the parent PID. Desktop Play supplies its
-  // overlay selection even with Render off or no preview layers selected.
-  const bool desktop_play = std::getenv("HSTREAM_UI_PARENT_PID") && std::getenv("HSTREAM_UI_PREVIEW_OVERLAYS");
-  using hm::program::TelemetryLaunch;
-  const auto telemetry_launch = managed ? TelemetryLaunch::Managed
-                                        : (desktop_play ? TelemetryLaunch::Desktop : TelemetryLaunch::Standalone);
-  const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
-  const auto telemetry = Take(
-      hm::program::ResolveProgramTelemetryConfig(
-          launch.configuration, launch.game, args.game, telemetry_launch, managed_work));
-  const bool streaming = kStreamingByDefault || !telemetry.directory.empty();
-  hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
-  if (interrupted.load(std::memory_order_relaxed))
-    throw Failure(absl::CancelledError("Program cancelled during startup"));
-  if (streaming) {
-    Require(
-        launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
-            launch.blend.mode != "laplacian",
-        "Streaming Program supports eleven Laplacian blend levels");
-  } else {
-    Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
   }
   auto initial_overlays = Take(hm::pipeline_internal::ReadPreviewOverlaySelection(launch.configuration.values));
   if (const auto* value = std::getenv("HSTREAM_UI_PREVIEW_OVERLAYS")) {
@@ -857,7 +870,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         throw Failure(absl::CancelledError("Program stopped while it prepared the preview's rink map"));
     }
   }
-  Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, streaming, streaming, streaming, streaming));
   hm::program::ProgramDiagnosticDrawing drawing;
   std::optional<hm::program::ProgramRinkFraming> rink_framing;
   if (streaming) {

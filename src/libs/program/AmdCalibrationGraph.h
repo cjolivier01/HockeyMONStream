@@ -13,6 +13,8 @@ struct AmdCalibrationGraphRequest {
   std::string invalidation_id, run_generation, mask_time;
   GstClockTime position, playback_start;
   std::function<bool()> cancelled;
+  // Set only on success to the artifact generation confirmed by this pass.
+  std::string* validated_hugin_generation = nullptr;
 };
 
 // The caller reserves the saved backend generation and exports its invalidation

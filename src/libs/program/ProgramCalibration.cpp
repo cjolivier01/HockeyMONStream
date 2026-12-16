@@ -88,8 +88,7 @@ absl::Status ValidateProgramCalibrationSelection(const YAML::Node& saved, const 
       if (request.invalidation_id->empty() || !owner || !owner->IsScalar() ||
           owner->as<std::string>() != *request.invalidation_id || !state || !state->IsScalar() ||
           state->as<std::string>() != "complete")
-        return absl::FailedPreconditionError(
-            "AMD playback requires the requested completed calibration revision; automatic calibration is unavailable");
+        return absl::FailedPreconditionError("AMD playback requires the requested calibration revision to be complete");
     }
     return absl::OkStatus();
   } catch (const std::exception& error) {

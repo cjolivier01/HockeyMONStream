@@ -163,4 +163,50 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     return absl::InvalidArgumentError(std::string("Cannot reserve the calibration generation: ") + error.what());
   }
 }
+
+absl::Status CompleteProgramAlignment(
+    const ProgramLaunchConfig& launch,
+    const std::string& owner,
+    const std::string& hugin_generation,
+    bool omit_mask) {
+  try {
+    if (owner.empty() || hugin_generation.empty())
+      return absl::InvalidArgumentError("Alignment completion requires its calibration owner and artifact generation");
+    auto artifacts = stitching::HuginProject::RecoverAndLock(launch.game);
+    if (!artifacts.ok())
+      return artifacts.status();
+    auto config_lock = stitching::GameConfigTransactionLock::Acquire(launch.game);
+    if (!config_lock.ok())
+      return config_lock.status();
+    std::string current_generation;
+    HM_ASSIGN_OR_RETURN(current_generation, stitching::HuginProject::GenerationId(launch.game, **artifacts));
+    if (current_generation != hugin_generation)
+      return absl::AbortedError("Stitching maps changed after calibration completed");
+    const auto path = game_storage::StatePath(launch.game, "config.yaml");
+    auto current = YAML::LoadFile(path.string());
+    HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(current, owner));
+    auto state = current["hstream_ui"]["stitching_calibration"];
+    const bool pending = state["status"].as<std::string>() == "pending";
+    if (pending) {
+      if (state["stale_from"].as<std::string>("") != "rink-mask" || !state["artifacts_invalidated"].as<bool>(false) ||
+          stitching::HasStitchingReframeIntent(current))
+        return absl::FailedPreconditionError("The pending calibration still requires a new alignment");
+      stitching::StitchingBackendChoices choices;
+      HM_ASSIGN_OR_RETURN(choices, stitching::read_stitching_backend_choices(launch.saved_game));
+      HM_RETURN_IF_ERROR(stitching::validate_stitching_backend_generation(current, owner, choices));
+      state["status"] = "complete";
+      state.remove("stale_from");
+    }
+    const bool mark_omitted = omit_mask && state["rink_mask_status"].as<std::string>("") != "complete" &&
+        state["rink_mask_status"].as<std::string>("") != "omitted";
+    if (!pending && !mark_omitted)
+      return absl::OkStatus();
+    if (mark_omitted)
+      state["rink_mask_status"] = "omitted";
+    HM_RETURN_IF_ERROR(stitching::validate_no_pending_live_stitched_output_authorization_file_locked(path));
+    return stitching::publish_game_config(launch.game, YAML::Dump(current) + "\n");
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(std::string("Cannot complete the calibration alignment: ") + error.what());
+  }
+}
 } // namespace hm::program
