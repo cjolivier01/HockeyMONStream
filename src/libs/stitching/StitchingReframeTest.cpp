@@ -367,6 +367,13 @@ bool test_serialized_intent(const fs::path& root) {
   ok &= expect(valid.ok(), "runtime accepts equal numeric values after outer launch serialization");
   if (!valid.ok())
     std::cerr << valid.status() << '\n';
+  auto conflicting = YAML::Clone(roundtrip);
+  conflicting["stitching"]["stitch_frame_time"] = "00:00:09";
+  conflicting["hstream_ui"]["stitching_calibration"]["reframe"]["source_backend_generation"]["stitch_frame_time"] =
+      "00:00:08";
+  ok &= expect(
+      !ValidateStitchingReframeIntentLocked(root, conflicting).ok(),
+      "An explicit reference cannot hide a conflict with the original solve's bound reference");
   auto historical = YAML::Clone(roundtrip);
   historical["stitching"].remove("control_point_selection");
   auto historical_record = historical["hstream_ui"]["stitching_calibration"]["reframe"];
@@ -862,6 +869,8 @@ bool test_environment_canvas_limit(const fs::path& root) {
 
 bool test_completed_runtime_reservation(const fs::path& root) {
   auto completed = fixture(root);
+  completed["stitching"].remove("stitch_frame_time");
+  completed["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = "00:00:09";
   provenance(root);
   auto artifact_lock = value(lock_canvas_constraint_artifacts(root));
   auto config_lock = value(GameConfigTransactionLock::Acquire(root));
@@ -886,7 +895,7 @@ bool test_completed_runtime_reservation(const fs::path& root) {
   pending(desired, "after-launch-failure");
   const auto validated = ValidateStitchingReframeIntentLocked(root, desired);
   ok &= expect(
-      validated.ok() && validated->source_generation == generation,
+      validated.ok() && validated->source_generation == generation && validated->source_bound_reference == "00:00:09",
       "request captured after failed launch validates against unchanged published source");
   auto changed_source = YAML::Clone(reserved);
   changed_source["stitching"]["control_point_execution_provider"] = "cuda";
@@ -1165,6 +1174,10 @@ bool test_review_publication(
   before["unrelated"]["keep"] = "retained";
   before["hstream_ui"]["stitching_calibration"].remove("backend_generation");
   require(reserve_stitching_backend_generation_in_config(before, "completed-solve", choices(before)));
+  if (inherited) {
+    before["stitching"]["stitch_frame_time"] = "00:00:09";
+    before["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = "00:00:09";
+  }
   before["hstream_ui"]["stitching_calibration"]["review_pending"] = true;
   provenance(root);
   auto source = read_bytes(saved_state(root) / kStitchCanvasProvenanceArtifact);
@@ -1186,8 +1199,11 @@ bool test_review_publication(
   {
     auto artifact_lock = value(lock_canvas_constraint_artifacts(root));
     auto config_lock = value(GameConfigTransactionLock::Acquire(root));
+    const auto effective = YAML::Clone(desired);
+    if (inherited)
+      desired["stitching"].remove("stitch_frame_time");
     if (!value(
-            PrepareResolvedStitchingReframeIntentLocked(root, before, desired, "review-owner", desired, nullptr, true)))
+            PrepareResolvedStitchingReframeIntentLocked(root, before, effective, "review-owner", desired, nullptr, true)))
       throw std::runtime_error("Review fixture did not retain alignment");
     pending(desired, "review-owner");
     if (reserved)
@@ -1308,6 +1324,10 @@ awk -v yaw="$yaw" -v crop="$crop" '
     return false;
   }
   const auto committed = YAML::LoadFile((saved_state(root) / "config.yaml").string());
+  if (inherited)
+    ok &= expect(
+        !committed["stitching"]["stitch_frame_time"] && bound_stitch_frame_time(committed) == "00:00:09",
+        "The completed view keeps its source solve's bound reference when the game inherits that setting");
   // An unchanged review renders nothing. Otherwise nona renders, after the native renderer was
   // asked only where the game names it.
   const bool rendered = leveling || crop;

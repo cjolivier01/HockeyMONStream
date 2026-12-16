@@ -22,6 +22,7 @@
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
+#include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 
@@ -92,12 +93,21 @@ absl::StatusOr<YAML::Node> effective_config(const YAML::Node& config) {
   // Resume a retained request with its saved solver policy before inherited
   // defaults erase the private key's absence. Explicit edits still invalidate
   // the saved solver tuple.
-  const auto intent = node_at(calibration(config), {"reframe"});
+  const auto state = calibration(config);
+  const auto intent = node_at(state, {"reframe"});
   // A view edit keeps the reference that produced the original maps. Once its
   // new owner is pending, the source claim is retained in the edit itself.
   auto reference = saved_stitch_frame_time(config);
+  if (!reference && text_or(node_at(state, {"status"})) == "complete" &&
+      !text_or(node_at(state, {"backend_generation", "invalidation_id"})).empty()) {
+    // An unchanged Play can allocate a runtime owner before starting. Capture
+    // validates the original completed backend claim against the published maps.
+    const auto time = node_at(state, {"backend_generation", "stitch_frame_time"});
+    if (time.IsScalar())
+      reference = time.as<std::string>();
+  }
   if (!reference && intent.IsMap() &&
-      text_or(intent["desired_owner"]) == text_or(node_at(calibration(config), {"invalidation_id"}))) {
+      text_or(intent["desired_owner"]) == text_or(node_at(state, {"invalidation_id"}))) {
     const auto source = node_at(intent, {"source_backend_generation"});
     const auto source_owner = text_or(intent["source_owner"]);
     const auto time = node_at(source, {"stitch_frame_time"});
@@ -656,6 +666,15 @@ absl::StatusOr<StitchingReframeIntent> validate_intent(const fs::path& directory
   HM_ASSIGN_OR_RETURN(source, snapshot(original));
   HM_RETURN_IF_ERROR(
       validate_stitching_backend_generation(original, record["source_owner"].as<std::string>(), source.choices));
+  result.source_bound_reference = bound_stitch_frame_time(original);
+  if (result.source_bound_reference) {
+    std::optional<int64_t> bound, requested;
+    HM_ASSIGN_OR_RETURN(bound, ParseRinkMaskFrameTime(*result.source_bound_reference));
+    HM_ASSIGN_OR_RETURN(
+        requested, ParseRinkMaskFrameTime(record["source_solver"]["stitch_frame_time"].as<std::string>()));
+    if (!bound || bound != requested)
+      return absl::FailedPreconditionError("Reframe reference differs from the completed solve's recorded reference");
+  }
   std::string generation;
   HM_ASSIGN_OR_RETURN(generation, stitch_artifact_generation_id_locked(directory));
   if (generation != result.source_generation)
