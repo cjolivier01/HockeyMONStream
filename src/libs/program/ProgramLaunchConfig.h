@@ -46,6 +46,9 @@ struct ProgramLaunchConfig {
   std::shared_ptr<recording::TelemetryReplay> telemetry_replay;
 };
 
+// A separately generated mask is bound to the camera pair that made the alignment.
+absl::Status ValidateSavedMaskSources(const ProgramLaunchConfig& launch);
+
 // Resolve saved Program playback configuration before GPU/model preparation.
 // Game root follows the existing baseline/user/environment contract. Native
 // app YAML is explicit; user/game/launch overrides preserve the CLI's precedence.

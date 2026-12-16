@@ -26,6 +26,12 @@
 
 namespace hm::program {
 namespace {
+std::optional<YAML::Node> CameraOffset(const YAML::Node& config, const std::string& role) {
+  auto value = get_node(config, "game.stitching.frame_offsets." + role);
+  if (!value || value->IsNull())
+    value = get_node(config, "stitching.frame_offsets." + role);
+  return value;
+}
 int Rank(const hm::config::LeafRanks& ranks, const std::string& key) {
   const auto found = ranks.find(key);
   return found == ranks.end() ? 0 : found->second;
@@ -133,9 +139,7 @@ absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInpu
         if (!chapter.IsScalar() || chapter.Scalar().empty())
           return absl::InvalidArgumentError("Camera chapter must be a nonempty local path: " + role);
     }
-    auto offset = get_node(saved, "game.stitching.frame_offsets." + role);
-    if (!offset || offset->IsNull())
-      offset = get_node(saved, "stitching.frame_offsets." + role);
+    const auto offset = CameraOffset(saved, role);
     if (!offset || offset->IsNull()) {
       result.has_sources = false;
     } else {
@@ -172,6 +176,25 @@ absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInpu
   result.has_alignment &= seam;
   HM_ASSIGN_OR_RETURN(result.has_mask, present("rink_mask_0.png"));
   return result;
+}
+
+absl::Status ValidateSavedMaskSources(const ProgramLaunchConfig& launch) {
+  for (size_t side = 0; side < launch.chapters.size(); ++side) {
+    const std::string role = side ? "right" : "left";
+    const auto chapters = get_node(launch.saved_game, "game.videos." + role);
+    if (!chapters || !chapters->IsSequence() || chapters->size() != launch.chapters[side].size())
+      return absl::FailedPreconditionError("Rink mask requires the alignment's saved camera chapters: " + role);
+    for (size_t i = 0; i < chapters->size(); ++i) {
+      const auto chapter = (*chapters)[i];
+      if (!chapter.IsScalar() ||
+          (launch.game / chapter.Scalar()).lexically_normal() != launch.chapters[side][i].lexically_normal())
+        return absl::FailedPreconditionError("Rink mask requires the alignment's saved camera chapter: " + role);
+    }
+    const auto offset = CameraOffset(launch.saved_game, role);
+    if (!offset || offset->as<double>(-1.) != launch.frame_offsets[side])
+      return absl::FailedPreconditionError("Rink mask requires the alignment's saved camera synchronization: " + role);
+  }
+  return absl::OkStatus();
 }
 
 absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
@@ -295,9 +318,7 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
         result.chapters[index].push_back(path.is_absolute() ? path : result.game / path);
         chapter_names[name].push_back(path.string());
       }
-      auto offset = get_node(result.configuration.values, "game.stitching.frame_offsets." + name);
-      if (!offset || offset->IsNull())
-        offset = get_node(result.configuration.values, "stitching.frame_offsets." + name);
+      const auto offset = CameraOffset(result.configuration.values, name);
       if (!offset || !offset->IsScalar())
         return absl::FailedPreconditionError("Program requires saved camera synchronization: " + name);
       result.frame_offsets[index] = offset->as<double>();

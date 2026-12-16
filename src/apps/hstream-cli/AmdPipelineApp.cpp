@@ -349,6 +349,7 @@ std::string Calibrate(
             args.options,
             args.settings_overlay,
             hm::program::LaunchStages::kStitching));
+    Status(hm::program::ValidateSavedMaskSources(saved));
     launch.chapters = std::move(saved.chapters);
     launch.frame_offsets = saved.frame_offsets;
     launch.flips = saved.flips;

@@ -525,6 +525,15 @@ int main(int argc, char** argv) {
             run->configuration.ranks.at("playback.start_seconds") == 3 &&
             YAML::Dump(run->saved_game) == YAML::Dump(game),
         "The run must preserve ordered filenames, apply explicit options last and retain the saved calibration");
+    Check(
+        hm::program::ValidateSavedMaskSources(*result).ok() &&
+            absl::IsFailedPrecondition(hm::program::ValidateSavedMaskSources(*run)),
+        "The timed mask must use the ordered chapters of the completed alignment");
+    const auto shifted = hm::program::LoadProgramLaunchConfig(
+        "game", config_root / "app.yaml", {"game.stitching.frame_offsets.left=5.25"});
+    Check(
+        shifted.ok() && absl::IsFailedPrecondition(hm::program::ValidateSavedMaskSources(*shifted)),
+        "Mask-only recovery must reject a launch that changes the saved physical camera offset");
     const auto run_blend = [&](const char* settings, const std::vector<std::string>& options) {
       Write(overlay_path, YAML::Load(settings));
       return hm::program::LoadProgramLaunchConfig("game", config_root / "app.yaml", options, overlay_path);
