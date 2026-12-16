@@ -39,7 +39,6 @@ int main(int argc, char** argv) {
           "pipeline.player-analytics.pose.enable=true",
           "plot.plot_individual_player_tracking=true",
           "pipeline.primary-gie.interval=1",
-          "pipeline.ds-playtracker.private-properties.telemetry-db-dir=/tmp/log",
           "stitching.enabled=false",
           "pipeline.hmstitcher.enable=0",
           "pipeline.hmstitcher.configure-only=1",
@@ -60,22 +59,21 @@ int main(int argc, char** argv) {
           "pipeline.hmplaycropper.properties.plot-player-tracking=1",
           "pipeline.ds-playtracker.private-properties.rink-camera-enable=true"})
       Check(!check({video, unsupported}).ok(), std::string("Unsupported request accepted: ") + unsupported);
-    // The telemetry directory has two names, each spelled with dashes or with
-    // underscores, and three places it can be written. A runner that does not
-    // record refuses every one of them.
+    // A managed launch may turn off capture over a saved recording directory.
+    // The launcher resolves that choice before it selects the graph.
     const std::vector<std::string> names = {
         "telemetry-db-dir", "telemetry-csv-dir", "telemetry_db_dir", "telemetry_csv_dir"};
     const std::vector<std::string> places = {
         "pipeline.ds-playtracker.private-properties.",
         "pipeline.ds-playtracker.",
         "pipeline.ds-playtracker.properties."};
-    for (const auto& name : names)
-      for (const auto& place : places)
-        Check(
-            absl::IsUnimplemented(check({video, place + name + "=/tmp/log"})),
-            "A runner that does not record accepted a telemetry directory: " + place + name);
-    // A runner that records admits it where the NVIDIA application reads it,
-    // the private properties, and refuses it by name anywhere else.
+    for (const auto& name : names) {
+      Check(check({video, places[0] + name + "=/tmp/log", "hstream_ui.job.capture_telemetry=false"}).ok(),
+            "Disabled capture rejected a saved recording directory: " + name);
+      for (const auto& elsewhere : {places[1], places[2]})
+        Check(absl::IsInvalidArgument(check({video, elsewhere + name + "=/tmp/log"})),
+              "Accepted a telemetry directory outside the play tracker's private settings: " + name);
+    }
     const auto recording = [&](const std::string& option, const YAML::Node& game = YAML::Node(YAML::NodeType::Map)) {
       auto config = hm::config::ResolveProgramConfiguration(
           baseline, YAML::Node(YAML::NodeType::Map), game, native, {video, option});

@@ -47,7 +47,7 @@ def clean_environment():
     return env
 
 
-def verify_clip(path, frames, audio=True):
+def verify_clip(path, frames, audio=True, remuxed=False):
     probe = subprocess.check_output(
         ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)],
         text=True, timeout=20,
@@ -58,9 +58,10 @@ def verify_clip(path, frames, audio=True):
     if audio:
         audio = next(stream for stream in streams if stream["codec_type"] == "audio")
         assert float(video["start_time"]) == float(audio["start_time"]) == 0, streams
-        assert abs(float(video["duration"]) - float(audio["duration"])) < (
-            1 / int(audio["sample_rate"]) + 0.000001
-        ), streams
+        # The published MP4 uses the FFmpeg remuxer's 1000 Hz movie clock for its edit list.
+        # The encoder's own MP4 retains its sample-accurate audio length.
+        tick = .001 if remuxed else 1 / int(audio["sample_rate"])
+        assert abs(float(video["duration"]) - float(audio["duration"])) < tick + 0.000001, streams
     else:
         assert [stream["codec_type"] for stream in streams] == ["video"] and float(video["start_time"]) == 0, streams
     subprocess.run(
@@ -567,7 +568,7 @@ def telemetry_run(database):
     return runs[0], samples, tracks, program, configurations
 
 
-def telemetry_case(cli, game, start, directory, case):
+def telemetry_case(cli, game, start, directory, case, streaming):
     """A run that is given a telemetry directory records the play tracker's database there.
 
     A run that completes closes a complete database: one sample for each pair, at that pair's time. A run that
@@ -620,12 +621,13 @@ def telemetry_case(cli, game, start, directory, case):
     private = configuration["resolved"]["pipeline"]["ds-playtracker"]["private-properties"]
     assert private["telemetry-db-dir"] == str(recordings) and private["telemetry-game-id"] == name, (case, private)
     # It names the three configuration files the launch read, and holds each one's text, byte for byte. Which
-    # files those are is known here without the archive: the streaming runner's structural file, the detector
+    # files those are is known here without the archive: the selected CLI's structural file, the detector
     # file this launch named, and the play tracker file, which the saved game names in its own directory or
     # else is the structural file's.
     read = launch["configuration-files"]
     assert set(read) == {"application", "play-tracker", "detector"} and len(set(read.values())) == 3, (case, read)
-    assert Path(read["application"]).name == "amd_streaming_archive.yaml", (case, read)
+    expected_application = "amd_streaming_archive.yaml" if streaming else "ds_hockey_app_config.yaml"
+    assert Path(read["application"]).name == expected_application, (case, read)
     assert Path(read["detector"]).name == detector, (case, read)
     saved = yaml.safe_load((game_root / game / "_hockeymon" / "config.yaml").read_text())
     named = ((saved.get("pipeline") or {}).get("ds-playtracker") or {}).get("config-file")
@@ -1580,16 +1582,10 @@ def progress_screen_case(cli, game, start, directory, case, streaming):
     assert sent, (case, "the screen never took the terminal", interrupted[-800:])
     assert b"\x1b[?1049l" in interrupted, (case, "the alternate screen was not left", interrupted[-800:])
     assert b"\x1b[?25h" in interrupted, (case, "the cursor was not put back", interrupted[-800:])
-    # On the default runner the interrupt can land between the game being claimed and the run installing
-    # its own handlers, where the signal ends the process before it can release; the claim is cleared
-    # rather than failed on there. The streaming runner installs its handlers before it claims, so a
-    # claim it leaves is a real one.
     claim = game_root / game / "_hockeymon" / "game-operation.yaml"
-    left = claim.exists()
-    claim.unlink(missing_ok=True)
-    assert not (left and streaming), (case, "the interrupted run left its claim")
+    assert not claim.exists(), (case, "the interrupted run left its claim")
     print(json.dumps(dict(case=case, exit=code, records=plain, drawn=len(drawn),
-                          interrupted=len(interrupted), claim_left=left)), flush=True)
+                          interrupted=len(interrupted), claim_left=False)), flush=True)
 
 
 def rink_map_panel(width, height, length, across):
@@ -2603,12 +2599,12 @@ if __name__ == "__main__":
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
-            "archive_codecs", "rink_map", "preview_protocol", "preview_realtime",
+            "archive_codecs", "rink_map", "preview_protocol", "preview_realtime", "telemetry", "telemetry_abort",
         ]:
             if case.startswith("scoreboard_"):
                 scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("telemetry"):
-                telemetry_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+                telemetry_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case.startswith("stitched"):
                 stitched_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "rink_framing":

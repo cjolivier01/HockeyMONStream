@@ -33,9 +33,20 @@ absl::StatusOr<ProgramTelemetryConfig> ResolveProgramTelemetryConfig(
     const config::ProgramConfiguration& config,
     const std::filesystem::path& game,
     const std::string& game_id,
-    bool managed,
+    TelemetryLaunch launch,
     const std::filesystem::path& managed_work) {
   try {
+    if (launch == TelemetryLaunch::Desktop) {
+      // Play without any selected output has no manifest. An old directory
+      // in the game must still yield to the checkbox from this launch.
+      if (const auto job = get_node(config.layers.back(), "hstream_ui.job.capture_telemetry")) {
+        const auto capture = Switch(*job, "hstream_ui.job.capture_telemetry");
+        if (!capture.ok())
+          return capture.status();
+        if (!*capture)
+          return ProgramTelemetryConfig{};
+      }
+    }
     // Both spellings name one directory. The later entry of the map wins.
     ProgramTelemetryConfig result;
     std::string directory;
@@ -52,7 +63,7 @@ absl::StatusOr<ProgramTelemetryConfig> ResolveProgramTelemetryConfig(
         const auto value = entry.second.IsNull() ? std::string() : entry.second.as<std::string>();
         (names_directory ? directory : result.game_id) = value;
       }
-    if (managed) {
+    if (launch == TelemetryLaunch::Managed) {
       const auto enabled = get_node(config.values, "telemetry.enabled");
       if (!enabled || enabled->IsNull())
         return absl::InvalidArgumentError("Effective baseline requires telemetry.enabled");

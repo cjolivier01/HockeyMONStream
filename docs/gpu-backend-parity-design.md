@@ -1,15 +1,20 @@
 # One pipeline for NVIDIA and AMD
 
-## Status on December 11, 2026
+<a id="status-on-december-11-2026"></a>
 
-The shipped ROCm CLI and desktop use the saved-calibration AMD Program
-pipeline. On the shared graph, two VA camera streams reach the same
+## Current status
+
+Updated December 16, 2026.
+
+The shipped ROCm CLI and desktop select the shared graph when recording
+telemetry. Other saved-calibration runs use the existing AMD Program pipeline.
+On the shared graph, two VA camera streams reach the same
 `hmstitcher` implementation used on NVIDIA, compiled for HIP. The saved-game fixture follows
 alternating detected and skipped frames through rink filtering, tracking,
 the Program camera and the cropper. A separate archive branch preserves
 the uncropped 10-bit panorama. The opt-in `hstream-cli-streaming` target
 runs the shared graph for a saved stereo recording and writes its Program
-archives. Switching the installed CLI and desktop to this graph remains open.
+archives. Switching the remaining installed CLI and desktop runs to this graph remains open.
 The shipped ROCm desktop's Play now also starts in a Wayland session, with
 GStreamer 1.28 and with a login environment made for an NVIDIA desktop.
 Stitching calibration on AMD comes next, ahead of the cutover:
@@ -29,8 +34,16 @@ NVIDIA application sources stay outside the AMD build.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | `config_infer_yolov8_hockey_fp16.yaml` misses the 99% gate in both inference modes, and `config_infer_yolov8m_hockey_roles.yaml`, which the baseline has shipped since December 6, has not been compared across backends at all. |
-| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. The shared play tracker records its telemetry database, and a managed run publishes it with the archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The [cutover gate](#feature-ownership), which is every feature row with an M of 8 or less and not only the ones AMD has. Of those, six are still refused: single-panorama playback, post-stitch rotation, other detector output contracts, other codecs and containers, independent audio, and running with a mandatory stage off. Then the desktop cases against the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
+| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Desktop Play and the default CLI record with the shared play tracker. Managed runs publish the database alone or with the selected archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The [cutover gate](#feature-ownership), which is every feature row with an M of 8 or less and not only the ones AMD has. Of those, six are still refused: single-panorama playback, post-stitch rotation, other detector output contracts, other codecs and containers, independent audio, and running with a mandatory stage off. Then the desktop cases against the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. In a ROCm build an ONNX session asked for on the GPU runs on the CPU, so the rink model that calibration uses loads on an AMD host. | Automatic calibration, of which [the application's half](#stitching-calibration-on-amd) is missing. Streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
+
+With **DriveGPT database** checked and video exports off, AMD desktop Play
+published a database on the Radeon 780M. The headless RX 9060 XT run also
+published just the database. On the RTX 4090 the median of three 60-second
+4K exports was 77.216 fps on master and 77.237 fps with this change. Both
+peaked at 7,216 MiB above idle. Both low-memory runs produced 4K HEVC Main
+and stereo AAC-LC. [AMD capture qualification](amd-gpu.md#opt-in-streaming-program-archive-cli) ·
+[https://github.com/cjolivier01/HockeyMONStream/pull/654](https://github.com/cjolivier01/HockeyMONStream/pull/654)
 
 The ARM64 build uses master's ONNX Runtime header workaround. SBSA stays
 on 1.30.0. Jetson stays on 1.32.0 for Orin, with a checksum-verified source
@@ -503,7 +516,7 @@ Sharing the NVIDIA application would require a separate decision.
 
 ## Where we are
 
-The counts below describe the original design baseline. The [December status](#status-on-december-11-2026) records subsequent merges.
+The counts below describe the original design baseline. The [December status](#current-status) records subsequent merges.
 
 Measured on master at `cd0633469` against DeepStream 9.2. Lines are `wc -l`
 over C, C++ and CUDA sources and headers, tests excluded.
@@ -1480,8 +1493,10 @@ milestone 8 requirement.
 ## Feature ownership
 
 "M" is the milestone that delivers the feature on AMD. "Have" means today's AMD
-CLI already does it, and cutover must keep it. "Refused" means startup rejects
-it by name today.
+CLI already does it, and cutover must keep it. Where a row distinguishes the
+default and streaming runners, a telemetry capture through the desktop or
+default CLI uses the streaming runner. Other default CLI runs use the legacy
+runner. "Refused" means startup rejects the feature by name.
 
 Milestones 5 and 6 exercise the streaming elements in the graph fixture.
 Milestone 7 exposes the first subset through the opt-in archive CLI. The
@@ -1504,7 +1519,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Geometric tracking | Have | 6 |
 | Camera policy † | Have | 6 |
 | Rink framing: anticipation, goal framing, adaptive zoom † | Refused by the default CLI. The opt-in streaming CLI frames through the shared play tracker | 6, with `vpplaytracker` |
-| Telemetry recording (DriveGPT database) | Refused by the default CLI. The opt-in streaming CLI records it, and a managed run publishes it | 6: a complete database from the harness that replays within tolerance. Publication at 7 |
+| Telemetry recording (DriveGPT database) | The default CLI uses the shared play tracker for capture. Managed Play can publish the database by itself or alongside the requested video. | 6: a complete database from the harness that replays within tolerance. Publication at 7 |
 | Telemetry-backed seek history | Missing in the default CLI. At a seek the opt-in streaming CLI gives the play tracker the camera a fitting recording of the game holds for the new place | 8, after seek |
 | Program crop, tone, scoreboard camera | Have | 6 |
 | Saved scoreboard overlay with bilinear filtering | Have | 6 |
@@ -1591,7 +1606,7 @@ Configuration that asks for one on AMD is refused by name.
 ## Milestones
 
 The following entries define the scope and acceptance criteria of each milestone.
-The [December status](#status-on-december-11-2026) records delivered subsets.
+The [December status](#current-status) records delivered subsets.
 The legacy AMD CLI stays tested through cutover.
 
 1. **Runtime discovery.** The CLI and the desktop select the private VA

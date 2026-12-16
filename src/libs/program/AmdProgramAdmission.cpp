@@ -38,7 +38,7 @@ YAML::Node Choice(
 } // namespace
 absl::Status ValidateAmdProgramAdmission(
     const config::ProgramConfiguration& config,
-    bool records_telemetry,
+    bool shared_play_tracker,
     bool frames_by_rink_map,
     bool draws_diagnostics,
     bool detects_at_intervals) {
@@ -171,14 +171,12 @@ absl::Status ValidateAmdProgramAdmission(
         // private map, the telemetry directory with it, also when the string
         // is empty. A runner that records builds the play tracker's settings
         // itself and reads none, so the key is refused wherever it is set.
-        if (records_telemetry && bag == "properties." && key == "plugin-private-config" && !entry.second.IsNull())
+        if (shared_play_tracker && bag == "properties." && key == "plugin-private-config" && !entry.second.IsNull())
           return absl::UnimplementedError(
               "Streaming Program does not read " + path + "; set play tracker settings under private-properties");
         if ((key != "telemetry-db-dir" && key != "telemetry-csv-dir") || entry.second.IsNull() ||
             entry.second.as<std::string>().empty())
           continue;
-        if (!records_telemetry)
-          return absl::UnimplementedError("AMD Program does not yet support telemetry recording: " + path);
         if (bag != "private-properties.")
           return absl::InvalidArgumentError(
               "Set the telemetry directory with pipeline.ds-playtracker.private-properties.telemetry-db-dir, not " +

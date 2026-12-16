@@ -9,6 +9,9 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GpuMemoryProfile.h"
 #include "hstream/src/libs/publication/Publication.h"
+#ifdef HSTREAM_USE_HIP
+#include "hstream/src/libs/recording/Database.h"
+#endif
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -2645,10 +2648,11 @@ void await_admission_poll(QAbstractButton* button) {
             << (polled ? "" : ", and it still shows the game locked") << '\n';
 }
 
-void activate(QAbstractButton* button, bool confirm_stop = true) {
+void activate(
+    QAbstractButton* button, bool confirm_stop = true, QMessageBox::ButtonRole stop_choice = QMessageBox::NoRole) {
   await_admission_poll(button);
-  // Ordinary fixture Stop clicks choose the safe default. Tests that inspect
-  // publication consent install their own handler and opt out explicitly.
+  // Stop defaults to Don't publish. Publication tests select the user's
+  // decision, or opt out of this handler to inspect the dialog themselves.
   QTimer stop_confirmation;
   if (confirm_stop && button->objectName() == "stopPipelineButton") {
     QObject::connect(&stop_confirmation, &QTimer::timeout, [&] {
@@ -2656,7 +2660,7 @@ void activate(QAbstractButton* button, bool confirm_stop = true) {
       if (!dialog || dialog->objectName() != "stopPublicationDialog")
         return;
       for (auto* choice : dialog->buttons()) {
-        if (dialog->buttonRole(choice) == QMessageBox::NoRole) {
+        if (dialog->buttonRole(choice) == stop_choice) {
           stop_confirmation.stop();
           choice->click();
           break;
@@ -20967,67 +20971,10 @@ bool run_saved_leveling_e2e(HStreamWindow* window, const QString& game_id) {
 }
 
 #ifdef HSTREAM_USE_HIP
-// Opt-in hardware qualification. Use a private copy of a calibrated game:
-// ordinary desktop controls save next-run choices into that game's config.
-bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) {
-  const bool archives = qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_ARCHIVES");
-  auto* game = require_child<QLineEdit>(window, "gameIdEdit");
-  auto* create = require_child<QPushButton>(window, "createGameButton");
-  auto* start = require_child<QPushButton>(window, "startPipelineButton");
-  auto* stop = require_child<QPushButton>(window, "stopPipelineButton");
-  auto* mode = require_child<QComboBox>(window, "runModeCombo");
-  auto* render = require_child<QCheckBox>(window, "renderVideoCheck");
-  auto* tabs = require_child<QTabWidget>(window, "previewTabs");
-  auto* target = require_child<QWidget>(window, "previewRenderTarget");
-  auto* surface = require_child<QWidget>(window, "previewSurface");
-  if (!game || !create || !start || !stop || !mode || !render || !tabs || !target || !surface)
-    return false;
-  const absl::Cleanup cleanup = [&] {
-    activate(stop);
-    QTest::qWaitFor([&] { return window->pipelineStateText() == "STOPPED"; }, 30000);
-    std::cout << window->completeLogText().toStdString() << '\n';
-  };
-  game->setText(game_id);
-  activate(create);
-  mode->setCurrentIndex(mode->findData("program"));
-  for (const auto* name :
-       {"outputToggle_archive-file",
-        "outputToggle_archive-stitched",
-        "outputToggle_archive-program-4k",
-        "drivegptCsvCheck",
-        "showPlayerTrackingCheck",
-        "showPlayTrackingCheck",
-        "showRinkMaskCheck"}) {
-    auto* toggle = require_child<QCheckBox>(window, name);
-    if (!toggle)
-      return false;
-    toggle->setChecked(false);
-  }
-  if (archives) {
-    window->findChild<QCheckBox*>("outputToggle_archive-file")->setChecked(true);
-    window->findChild<QCheckBox*>("outputToggle_archive-program-4k")->setChecked(true);
-  }
-  render->setChecked(true);
-  tabs->setCurrentIndex(0);
-  // Through play(): loading the game started short operations of the window's own, and a Play clicked during
-  // one opens the ownership dialog, which nothing here answers.
-  if (!play(window, start))
-    return false;
+// The ordinary AMD runner answers these controls in its Program preview.
+bool exercise_amd_program_preview_controls(
+    HStreamWindow* window, QCheckBox* render, QTabWidget* tabs, QWidget* surface) {
   const auto ready = [&] { return surface->property("previewRendererState").toString() == "ready"; };
-  if (!expect(
-          QTest::qWaitFor([&] { return ready() || window->pipelineStateText() == "STOPPED"; }, 120000) && ready(),
-          "AMD Program must present a native GPU frame through the desktop"))
-    return false;
-  auto* pipeline = window->findChild<QProcess*>();
-  if (!pipeline)
-    return false;
-  const auto environment = pipeline->processEnvironment();
-  if (!expect(
-          !environment.value("LD_LIBRARY_PATH").contains("/opt/nvidia/deepstream") &&
-              !environment.value("GST_PLUGIN_PATH").contains("/opt/nvidia/deepstream") &&
-              environment.value("GST_PLUGIN_PATH_1_0") == qEnvironmentVariable("GST_PLUGIN_PATH_1_0"),
-          "AMD desktop launch must preserve its private VA runtime without injecting DeepStream"))
-    return false;
   auto* boxes = require_child<QCheckBox>(window, "showPlayerTrackingCheck");
   if (!boxes)
     return false;
@@ -21074,12 +21021,126 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
               10000),
           "Returning to Program must restore a newly acknowledged native frame"))
     return false;
+  return true;
+}
+
+bool verify_amd_telemetry_play(
+    HStreamWindow* window, const ManagedTelemetryReceipt& receipt, const QString& game_id) {
+  QString path, error;
+  if (!QTest::qWaitFor([&] { return completed_managed_telemetry_receipt(receipt, &path, &error); }, 60000))
+    return expect(false, "AMD telemetry publication did not complete: " + error.toStdString());
+  const auto completed =
+      QRegularExpression("HSTREAM_AMD_COMPLETE frames=([0-9]+) track-observations=([0-9]+)").match(window->completeLogText());
+  if (!expect(completed.hasMatch(), "The AMD runner must report its completed frames and tracks"))
+    return false;
+  const auto frames = completed.captured(1).toLongLong(), tracks = completed.captured(2).toLongLong();
+  hm::recording::Database db(path.toStdString());
+  db.Validate();
+  hm::recording::Statement run(
+      db.get(),
+      "SELECT game_id, completed, sample_count, "
+      "(SELECT COUNT(*) FROM frames WHERE run_id=runs.run_id), "
+      "(SELECT COUNT(*) FROM tracks WHERE run_id=runs.run_id) FROM runs");
+  if (!expect(
+          frames > 0 && tracks > 0 && run.Next() && run.Text(0) == game_id.toStdString() && run.Int(1) == 1 &&
+              run.Int(2) == frames && run.Int(3) == frames && run.Int(4) == tracks && !run.Next(),
+          "The published database must contain this completed game's frames and track observations"))
+    return false;
+  std::cout << "AMD_UI_TELEMETRY frames=" << frames << " tracks=" << tracks << " path=" << path.toStdString() << '\n';
+  return true;
+}
+
+// Opt-in hardware qualification. Use a private copy of a calibrated game:
+// ordinary desktop controls save next-run choices into that game's config.
+bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) {
+  const bool archives = qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_ARCHIVES");
+  const bool capture = qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_TELEMETRY");
+  auto* game = require_child<QLineEdit>(window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(window, "createGameButton");
+  auto* start = require_child<QPushButton>(window, "startPipelineButton");
+  auto* stop = require_child<QPushButton>(window, "stopPipelineButton");
+  auto* mode = require_child<QComboBox>(window, "runModeCombo");
+  auto* render = require_child<QCheckBox>(window, "renderVideoCheck");
+  auto* tabs = require_child<QTabWidget>(window, "previewTabs");
+  auto* target = require_child<QWidget>(window, "previewRenderTarget");
+  auto* surface = require_child<QWidget>(window, "previewSurface");
+  if (!game || !create || !start || !stop || !mode || !render || !tabs || !target || !surface)
+    return false;
+  const absl::Cleanup cleanup = [&] {
+    activate(stop);
+    QTest::qWaitFor([&] { return window->pipelineStateText() == "STOPPED"; }, 30000);
+    std::cout << window->completeLogText().toStdString() << '\n';
+  };
+  game->setText(game_id);
+  activate(create);
+  mode->setCurrentIndex(mode->findData("program"));
+  for (const auto* name :
+       {"outputToggle_archive-file",
+        "outputToggle_archive-stitched",
+        "outputToggle_archive-program-4k",
+        "outputToggle_archive-program-mobile",
+        "drivegptCsvCheck",
+        "showPlayerTrackingCheck",
+        "showPlayTrackingCheck",
+        "showRinkMaskCheck"}) {
+    auto* toggle = require_child<QCheckBox>(window, name);
+    if (!toggle)
+      return false;
+    toggle->setChecked(false);
+  }
+  window->findChild<QCheckBox*>("drivegptCsvCheck")->setChecked(capture);
+  if (archives) {
+    window->findChild<QCheckBox*>("outputToggle_archive-file")->setChecked(true);
+    window->findChild<QCheckBox*>("outputToggle_archive-program-4k")->setChecked(true);
+  }
+  render->setChecked(true);
+  tabs->setCurrentIndex(0);
+  // Through play(): loading the game started short operations of the window's own, and a Play clicked during
+  // one opens the ownership dialog, which nothing here answers.
+  if (!play(window, start))
+    return false;
+  const auto ready = [&] { return surface->property("previewRendererState").toString() == "ready"; };
+  if (!expect(
+          QTest::qWaitFor([&] { return ready() || window->pipelineStateText() == "STOPPED"; }, 120000) && ready(),
+          "AMD Program must present a native GPU frame through the desktop"))
+    return false;
+  auto* pipeline = window->findChild<QProcess*>();
+  if (!pipeline)
+    return false;
+  const auto environment = pipeline->processEnvironment();
+  if (!expect(
+          !environment.value("LD_LIBRARY_PATH").contains("/opt/nvidia/deepstream") &&
+              !environment.value("GST_PLUGIN_PATH").contains("/opt/nvidia/deepstream") &&
+              environment.value("GST_PLUGIN_PATH_1_0") == qEnvironmentVariable("GST_PLUGIN_PATH_1_0"),
+          "AMD desktop launch must preserve its private VA runtime without injecting DeepStream"))
+    return false;
+  std::optional<ManagedTelemetryReceipt> receipt;
+  if (capture) {
+    const QString manifest = HStreamWindowTestAccess::managedArchiveManifest(window);
+    receipt = capture_managed_telemetry_receipt(manifest, window->gameDirectoryText());
+    const auto run = read_owned_e2e_publication(manifest);
+    if (!expect(
+            run["telemetry_only"].as<bool>() == !archives,
+            "Checked Play must admit exactly the selected telemetry and video outputs"))
+      return false;
+    activate(stop, true, QMessageBox::RejectRole);  // Keep processing.
+    const auto frame_count = [&] { return window->completeLogText().count("HSTREAM_AMD_FRAME "); };
+    const auto frames_at_cancel = frame_count();
+    if (!expect(
+            QTest::qWaitFor([&] { return frame_count() > frames_at_cancel || window->pipelineStateText() == "STOPPED"; },
+                            30000) &&
+                frame_count() > frames_at_cancel && !window->completeLogText().contains("pipeline stop requested"),
+            "Canceling Stop must keep checked Play processing frames"))
+      return false;
+  } else if (!exercise_amd_program_preview_controls(window, render, tabs, surface)) {
+    return false;
+  }
   if (!expect(
           target->geometry() == target->parentWidget()->rect() &&
-              QRegularExpression("HSTREAM_AMD_FRAME .* tracks=[1-9]").match(window->logText()).hasMatch(),
+              (capture || QRegularExpression("HSTREAM_AMD_FRAME .* tracks=[1-9]").match(window->logText()).hasMatch()),
           "AMD desktop playback must fill its native target and retain detected tracks"))
     return false;
-  activate(stop);
+  activate(stop, true, capture || archives ? QMessageBox::YesRole : QMessageBox::NoRole);
   if (!expect(
           QTest::qWaitFor([&] { return window->pipelineStateText() == "STOPPED"; }, 30000) &&
               window->completeLogText().contains("pipeline finished exit=0 status=normal"),
@@ -21110,7 +21171,7 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
             "Managed publication did not remove owned working files"))
       return false;
   }
-  return true;
+  return !receipt || verify_amd_telemetry_play(window, *receipt, game_id);
 }
 #endif
 
@@ -22908,21 +22969,7 @@ bool run_real_pipeline_e2e(HStreamWindow* window, const QString& game_id) {
   if (window->pipelineStateText() != "STOPPED") {
     // This workflow verifies published archives. Explicitly select publication;
     // ordinary fixture Stop clicks intentionally choose Don't publish.
-    QTimer publish_confirmation;
-    QObject::connect(&publish_confirmation, &QTimer::timeout, [&] {
-      auto* dialog = window->findChild<QMessageBox*>("stopPublicationDialog");
-      if (!dialog)
-        return;
-      for (auto* choice : dialog->buttons()) {
-        if (dialog->buttonRole(choice) == QMessageBox::YesRole) {
-          publish_confirmation.stop();
-          choice->click();
-          break;
-        }
-      }
-    });
-    publish_confirmation.start(10);
-    activate(stop, false);
+    activate(stop, true, QMessageBox::YesRole);
   }
   for (int i = 0; i < 300 && window->pipelineStateText() != "STOPPED"; ++i) {
     QApplication::processEvents();

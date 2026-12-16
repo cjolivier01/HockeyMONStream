@@ -12,7 +12,7 @@ devices and FP16 missed it. Those two runs used
 not the hockey-roles detector the baseline has shipped since December 6.
 Sections 1–10 describe the required behaviour. The suite and milestone notes
 identify which cases have run.
-[Milestone status](gpu-backend-parity-design.md#status-on-december-11-2026)
+[Milestone status](gpu-backend-parity-design.md#current-status)
 
 Each contract is stated from what first-party code relies on today, not from
 the SDK's full behaviour. On NVIDIA the SDK provides it and does not change.

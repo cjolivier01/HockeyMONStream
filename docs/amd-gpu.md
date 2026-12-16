@@ -6,11 +6,11 @@ resolution; streaming Stitched/source previews now use their native geometry
 within the shared desktop budget. Idle cameras and Program use VA/GL mipmap
 filtering. The existing experiment and browser qualification gaps remain.
 
-Both AMD Program graphs support [historical telemetry replacement](telemetry-reuse.md).
-The streaming graph uses the same metadata element as NVIDIA; the legacy graph
-selects separate replay detector/tracker factories. This bypasses model work but
-retains VA decoding and HIP stitching. It does not add live ReID or telemetry
-capture to the legacy graph; those existing limitations remain.
+Checking **DriveGPT database** in the AMD desktop runs the shared play
+tracker inside the normal `hstream-cli` process. Leave video export off
+to save only the database, or select archives to save them alongside it. With capture disabled, the default
+CLI uses its existing Program loop. Both graphs can also read a previous run's
+detections or tracks. [Historical telemetry replacement](telemetry-reuse.md)
 
 The shipped ROCm CLI and desktop support saved-calibration Program playback
 with stereo VA decode, HIP stitching, MIGraphX detection, rink filtering,
@@ -42,14 +42,15 @@ not the hockey-roles detector the baseline has shipped since December 6. With
 explicit FP32 and TF32 disabled on the NVIDIA reference, both AMD GPUs passed.
 Three recorded 4K graph runs on the RX 9060 XT measured a median 21.133 fps.
 Their 3,596 camera rectangles per run matched the direct AMD policy using
-the production fixed-edge setting. The default CLI uses its own Program loop.
+the production fixed-edge setting.
 The separate `hstream-cli-streaming` executable publishes a saved game's
 Program, 4K and mobile archives through the shared graph, together or alone,
 and answers the desktop's preview channels, property commands and Pipeline
-tab, though no desktop can start it for playback yet. Its single HEVC archive
+tab. Desktop runs that capture telemetry use this graph through the default
+CLI. Its single HEVC archive
 has passed managed publication and cancellation on the RX 9060 XT.
 [Streaming archive command and limitations](#opt-in-streaming-program-archive-cli)
-[Milestone status](gpu-backend-parity-design.md#status-on-december-11-2026) ·
+[Milestone status](gpu-backend-parity-design.md#current-status) ·
 [Detector results](panorama-detector-qualification.md) ·
 [8K throughput and memory](reference-run.md#stereo-source-memory-during-a-seek)
 
@@ -2347,10 +2348,10 @@ editing completes, the CLI names each file without replacement, registers its
 exact open descriptor identity, and marks the manifest encoded. The existing
 desktop publisher or `hstream-finalize` remuxes to faststart MP4, publishes the
 versioned game-local files and origin sidecars, then removes owned working files.
-Failure marks the manifest failed and prevents final publication. A producer
-without telemetry support rejects a manifest requesting telemetry at startup;
-it never clears that request. DriveGPT capture remains unavailable in the
-default AMD CLI; the opt-in streaming runner records it, as described below.
+Failure marks the manifest failed and prevents final publication. A managed
+telemetry-only Play requires the database and permits a preview without a
+video archive. A run that requested both video and telemetry must supply both
+before the finalizer can publish it.
 
 Without a manifest, ordinary archive names use the configured output-root/game
 directory. Explicit Program paths retain their requested location. No output
@@ -2796,7 +2797,9 @@ tracker's private properties and the two switches, as the NVIDIA application's
   `pipeline.ds-playtracker.private-properties.telemetry-db-dir`, or its alias
   `telemetry-csv-dir`. It records into that directory as given and does not
   read the switches. `telemetry-game-id` comes from the same place; without
-  one the play tracker names the database after the directory.
+  one the play tracker names the database after the directory. During desktop
+  Play without a manifest, unchecking **DriveGPT database** disables a saved
+  telemetry directory for that launch.
 - A managed run reads `telemetry.enabled`, then
   `hstream_ui.job.capture_telemetry` where the launch or the saved job sets
   it. It records into the directory the private properties name, else its
@@ -2804,6 +2807,14 @@ tracker's private properties and the two switches, as the NVIDIA application's
   is mapped into the game's `_hockeymon/work`, unless it is already under
   `_hockeymon`. The database always carries the game's name. The finalizer
   publishes it beside the archives with their version.
+
+On the Radeon 780M, desktop Play with only **DriveGPT database** checked
+published 15 frames and 168 track observations after Stop. Selecting both
+Program archives as well published 16 frames and 180 observations alongside
+two decodable HEVC/AAC files. Both databases passed SQLite integrity and
+foreign-key checks. On the RX 9060 XT, a headless telemetry-only run
+published 16 frames using the shipped hockey-roles detector. Canceling with
+SIGTERM left the destination empty.
 
 Three things differ from the NVIDIA application. It lets a typed
 `pipeline.ds-playtracker.properties.plugin-private-config` replace the private
@@ -2866,8 +2877,7 @@ That look is the cutoff. After it the runner tells the play tracker the
 outcome, stops the graph while the source is still part of it, checks that
 the whole graph stopped, and lets the play tracker close the database. A run
 that fails before that, or whose abort that last look sees, leaves its
-database marked failed. The default AMD runner still refuses a telemetry
-directory, and a managed run whose manifest requires the database.
+database marked failed.
 
 The Program camera can frame by the game's reviewed rink map in this runner.
 The play tracker has four private settings for it, which the baseline holds:
