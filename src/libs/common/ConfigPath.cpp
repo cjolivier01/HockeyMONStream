@@ -7,6 +7,63 @@
 #include "absl/strings/str_split.h"
 
 namespace hm {
+namespace {
+std::optional<YAML::Node> map_child(const YAML::Node& node, const std::string& key) {
+  if (!node.IsMap()) {
+    return std::nullopt;
+  }
+  for (const auto& item : node) {
+    if (item.first.as<std::string>() == key) {
+      return item.second;
+    }
+  }
+  return std::nullopt;
+}
+
+} // namespace
+
+bool remove_yaml_key_path(YAML::Node& root, const std::initializer_list<std::string>& path) {
+  if (!root.IsMap() || path.size() == 0) {
+    return false;
+  }
+  std::vector<std::string> keys(path.begin(), path.end());
+  YAML::Node current = root;
+  std::vector<std::pair<YAML::Node, std::string>> path_nodes;
+  for (size_t i = 0, n = keys.size(); i + 1 < n; ++i) {
+    if (!current.IsMap()) {
+      return false;
+    }
+    std::optional<YAML::Node> next = map_child(current, keys.at(i));
+    if (!next.has_value() || !next->IsDefined()) {
+      return false;
+    }
+    path_nodes.emplace_back(current, keys.at(i));
+    // YAML::Node assignment writes through the current handle and can replace
+    // the node it aliases (including the config root). reset() only rebinds
+    // this traversal handle to the selected child.
+    current.reset(*next);
+  }
+  if (!current.IsMap()) {
+    return false;
+  }
+  const std::string& leaf_key = keys.back();
+  std::optional<YAML::Node> leaf = map_child(current, leaf_key);
+  if (!leaf.has_value() || !leaf->IsDefined()) {
+    return false;
+  }
+  current.remove(leaf_key);
+  for (auto it = path_nodes.rbegin(); it != path_nodes.rend(); ++it) {
+    YAML::Node parent = it->first;
+    const std::string& key = it->second;
+    YAML::Node child = parent[key];
+    if (!child.IsMap() || child.size() != 0) {
+      break;
+    }
+    parent.remove(key);
+  }
+  return true;
+}
+
 bool has_node(const YAML::Node& n, const std::string& dot_string, bool non_null) {
   if (dot_string.empty()) {
     return true;
