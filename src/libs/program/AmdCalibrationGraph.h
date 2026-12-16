@@ -1,18 +1,14 @@
 #pragma once
 
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
-#include "hstream/src/libs/media/FrameFlip.h"
-#include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "hstream/src/libs/program/ProgramLaunchConfig.h"
 
 namespace hm::program {
 
 enum class AmdCalibrationPass { kAlignment, kAlignmentWithAutoMask, kTimedMask };
 struct AmdCalibrationGraphRequest {
-  const std::filesystem::path& game;
-  const YAML::Node& config;
-  const AmdProgramSettings& amd;
+  const ProgramLaunchConfig& launch;
   gpu::VaStereoVideo& reader;
-  std::array<media::FrameFlip, 2> flips;
   AmdCalibrationPass pass;
   std::string invalidation_id, run_generation, mask_time;
   GstClockTime position, playback_start;

@@ -1411,6 +1411,24 @@ the session is made. `cpu` there asks for the CPU's graph alone. So does
 `HM_FEATURE_MATCHER_ONNX_MODEL` where neither provider's own variable is set:
 it then names one graph for both.
 
+The AMD calibration graph runs the shared `hmstitcher` on pairs from the
+VA stereo source. It can solve alignment alone, solve and generate an
+automatic ice mask, or seek for a timed ice mask after alignment. Each pass
+validates the stitcher's completion record against its run and the saved
+invalidation and output generations before returning.
+
+The manual `//src/libs/program:amd_calibration_graph_test` ran on the Radeon
+780M and RX 9060 XT with the same multi-chapter recording. It started from
+empty artifact directories with camera roles and offsets supplied, calibrated
+at 270 seconds, and captured the timed mask one second before the synchronized
+end (5,246,457,837,505 ns). The stored camera filenames and both source
+timestamps matched the VA reader's first pair at that position. A second
+fresh solve produced an automatic mask. The test also covers a superseded
+owner, EOS with the completion message withheld, and cancellation. It reads
+`HSTREAM_AMD_TEST_GAME_ID`, `HSTREAM_AMD_TEST_START_SECONDS` and
+`HSTREAM_AMD_TEST_RENDER_NODE` from the test environment and uses the normal
+`HM_GAME_DIR`, `HM_CONFIG_ROOT` and private GStreamer runtime.
+
 ## Shared Program configuration
 
 `common/ConfigPath` resolves and updates YAML paths without depending on GPU or
