@@ -87,9 +87,8 @@ class BenchmarkTest(unittest.TestCase):
             self.assertIn("--start-time=00:05", argv)
             if case.mode != "decode":
                 self.assertIn("--options=stitching.blend_mode=" + case.mode, argv)
-                self.assertIn("--options=stitching.minimize_blend=" + str(case.minimize).lower(), argv)
             text = (f"HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode={case.mode} "
-                    f"minimize={int(case.minimize)} sink=discard\nHSTREAM_STITCH_BENCHMARK_COMPLETE frames=30")
+                    "sink=discard\nHSTREAM_STITCH_BENCHMARK_COMPLETE frames=30")
             bench.validate_log(text, case, "amd")
             with self.assertRaises(ValueError):
                 bench.validate_log(text.replace("source=va-stereo", "source=wrong"), case, "amd")
@@ -218,14 +217,13 @@ Missing plugins
 
         for stream, color in ((Terminal(), True), (io.StringIO(), False)):
             console = bench.Console(stream)
-            console.case(bench.Case('alpha', False), 1, 3)
-            console.case(bench.Case('alpha', True), 1, 3)
+            console.case(bench.Case('alpha'), 1, 3)
+            console.case(bench.Case('laplacian'), 1, 3)
             text = stream.getvalue()
             self.assertEqual('\033[' in text, color)
             self.assertEqual(text.count('Round 1 of 3'), 1)
             self.assertEqual(text.count('Alpha'), 1)
-            self.assertIn('blend off', text)
-            self.assertIn('blend on', text)
+            self.assertIn('Laplacian', text)
         with mock.patch.dict(os.environ, {'NO_COLOR': '', 'TERM': 'xterm'}):
             self.assertFalse(bench.Console(Terminal()).color)
 
@@ -300,22 +298,22 @@ Missing plugins
                 self.assertIn('60/60 s', full)
                 self.assertGreater(full.count('━'), 20)
                 self.assertTrue(abs(2 * half.count('━') - full.count('━')) <= 2, (half, full))
-                console.finish({'case': 'alpha-minimize-off', 'mode': 'alpha', 'minimize_blend': False,
+                console.finish({'case': 'alpha', 'mode': 'alpha',
                                 'repetition': 1, 'wall_seconds': 40, 'fps': 60.5, 'valid': True})
-                console.case(bench.Case('alpha', True), 1, 2)
+                console.case(bench.Case('laplacian'), 1, 2)
                 # The next run's bar starts over.
                 self.assertIn('starting', run_row(console))
-                console.finish({'case': 'alpha-minimize-on', 'mode': 'alpha', 'minimize_blend': True,
+                console.finish({'case': 'laplacian', 'mode': 'laplacian',
                                 'repetition': 1, 'wall_seconds': 3, 'valid': False, 'error': 'fixture failure'})
                 raise ValueError('fixture failure')
         text = stream.getvalue()
         for label in ('Run', 'starting', 'Warmup · 15s left', '0/60 s', 'Measuring steady throughput', '30/60 s',
-                      '60/60 s', '60.50', 'failed', '1/14',
+                      '60/60 s', '60.50', 'failed', '1/8',
                       '2 repetitions · each run 60 s from its first frame, the first quarter (15 s) warmup'):
             self.assertIn(label, text)
         self.assertNotIn('90/60 s', text)
         # The panel draws the stages each run uses: the stitcher is the one under test.
-        for label in ('DEC ×2', 'NVDEC', 'CUDA · Alpha · minimize off', 'CUDA · Alpha · minimize on', 'discard',
+        for label in ('DEC ×2', 'NVDEC', 'CUDA · Alpha', 'CUDA · Laplacian', 'discard',
                       'not run: DETECT, TRACK, CROP, ENC'):
             self.assertIn(label, text)
         self.assertIsNone(console.live)
@@ -351,8 +349,8 @@ Missing plugins
             self.assertIn('DEC ×2 (NVDEC) ━▶ discard · off: STITCH · not run: DETECT, TRACK, CROP, ENC', short[1])
             self.assertNotIn('│ STITCH │', '\n'.join(short))
             console.console.height = 40
-            console.case(bench.Case('alpha', True), 1, 1)
-            self.assertIn('CUDA · Alpha · minimize on', '\n'.join(rows(console)))
+            console.case(bench.Case('alpha'), 1, 1)
+            self.assertIn('CUDA · Alpha', '\n'.join(rows(console)))
 
     @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': '100', 'LINES': '40'}, clear=True)
     def test_panel_boxes_need_the_width_inside_the_border_and_the_streams_own_arrows(self):
@@ -372,32 +370,32 @@ Missing plugins
         args = SimpleNamespace(game_id='example', repetitions=1, seconds=60, warmup=15)
         console = bench.Console(Terminal())
         with console.watch(args):
-            console.case(bench.Case('alpha', True), 1, 1)
-            # The boxes of this run are 55 columns wide with their sink, and the panel's border
+            console.case(bench.Case('alpha'), 1, 1)
+            # The boxes of this run are 41 columns wide with their sink, and the panel's border
             # and padding take four more. One column short of that the pipeline is one line.
-            fits = drawn(console, 59)
-            self.assertIn('┃ CUDA · Alpha · minimize on ┃', fits)
-            self.assertEqual(max(len(row) for row in fits.splitlines()), 59)
-            narrow = drawn(console, 58)
+            fits = drawn(console, 45)
+            self.assertIn('┃ CUDA · Alpha ┃', fits)
+            self.assertEqual(max(len(row) for row in fits.splitlines()), 45)
+            narrow = drawn(console, 44)
             self.assertNotIn('┃', narrow)
-            self.assertIn('DEC ×2 (NVDEC) ━▶ [STITCH (CUDA · Alpha', narrow)
-        # A stream that cannot show the arrow gets ASCII ones in both forms. Its boxes are two
-        # columns narrower, a comma for each middle dot with its spaces, and fit two columns sooner.
+            self.assertIn('DEC ×2 (NVDEC) ━▶ [STITCH (CUDA ·', narrow)
+        # A stream that cannot show the arrow gets ASCII ones in both forms. Its boxes are one
+        # column narrower because the middle dot becomes a comma.
         console = bench.Console(Latin())
         with console.watch(args):
-            console.case(bench.Case('alpha', True), 1, 1)
-            boxes = drawn(console, 57)
-            self.assertIn('┃ CUDA, Alpha, minimize on ┃', boxes)
+            console.case(bench.Case('alpha'), 1, 1)
+            boxes = drawn(console, 44)
+            self.assertIn('┃ CUDA, Alpha ┃', boxes)
             self.assertRegex(boxes, r'DEC x2 . -> . +STITCH +. -> discard')
-            self.assertEqual(max(len(row) for row in boxes.splitlines()), 57)
-            line = drawn(console, 56)
+            self.assertEqual(max(len(row) for row in boxes.splitlines()), 44)
+            line = drawn(console, 43)
             self.assertNotIn('┃', line)
-            self.assertIn('DEC x2 (NVDEC) -> [STITCH (CUDA, Alpha', line)
+            self.assertIn('DEC x2 (NVDEC) -> [STITCH (CUDA,', line)
             # And where the terminal is too short for the boxes, however wide it is.
             console.console.height = len(drawn(console, 100).splitlines())
             short = drawn(console, 100)
             self.assertNotIn('┃', short)
-            self.assertIn('DEC x2 (NVDEC) -> [STITCH (CUDA, Alpha, minimize on)] -> discard', short)
+            self.assertIn('DEC x2 (NVDEC) -> [STITCH (CUDA, Alpha)] -> discard', short)
             for text in (boxes, line, short):
                 self.assertNotIn('━▶', text)
                 self.assertNotIn('×', text)
@@ -416,7 +414,7 @@ Missing plugins
         text = re.sub(r'\033\[[0-9;?]*[A-Za-z]', '', stream.getvalue())
         # The header names what runs each stage on this backend, and so does the panel.
         self.assertIn('Pipeline: DEC ×2 (VA-API) ━▶ [STITCH (HIP)] ━▶ discard · not run: DETECT, TRACK, CROP, ENC', text)
-        for label in ('VA-API', 'HIP · Alpha · minimize off'):
+        for label in ('VA-API', 'HIP · Alpha'):
             self.assertIn(label, text.partition('Pipeline: ')[2].partition('\n')[2])
         self.assertNotIn('NVDEC', text)
         with tempfile.TemporaryDirectory() as directory:
@@ -478,11 +476,11 @@ Missing plugins
             with console.watch(args):
                 console.case(bench.Case('alpha'), 1, 1)
                 console.tick(force=True)
-            console.summary({'decode': {'fps': 100}, 'alpha-minimize-off': {'fps': 60, 'bottleneck': 'GPU limited'},
-                             'alpha-minimize-on': {'fps': 75, 'bottleneck': 'GPU limited'}}, Path('/tmp/report.md'))
+            console.summary({'decode': {'fps': 100},
+                             'alpha': {'fps': 75, 'bottleneck': 'GPU limited'}}, Path('/tmp/report.md'))
         text = stream.getvalue()
         self.assertNotIn('\033', text)
-        for label in ('Minimize off', 'Minimize on', '+25.0%', 'GPU limited', 'Completed 0/7',
+        for label in ('75.00', 'GPU limited', 'Completed 0/4',
                       'Pipeline: DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard · not run: DETECT, TRACK, CROP, ENC',
                       '[stage] is the one being measured; a baseline runs without it.'):
             self.assertIn(label, text)
@@ -536,9 +534,8 @@ Missing plugins
             self.assertEqual(bench.tiff_placement(path), (2, 0, 4, 2))
 
     def test_matrix_and_decode_overlay_preserve_chapters(self):
-        self.assertEqual(len(bench.cases()), 7)
-        self.assertEqual({(c.mode, c.minimize) for c in bench.cases()[1:]},
-                         {(mode, minimized) for mode in bench.MODES for minimized in (False, True)})
+        self.assertEqual(len(bench.cases()), 4)
+        self.assertEqual([c.mode for c in bench.cases()[1:]], list(bench.MODES))
         formats = [{'width': 7680, 'height': 4320, 'r_frame_rate': '60000/1001'}] * 2
         overlay = bench.decode_config(Path('/private/game'), [[Path('a.mp4'), Path('b.mp4')], [Path('c.mp4')]], formats)
         self.assertFalse(overlay['stitching']['enabled'])
@@ -620,7 +617,7 @@ Missing plugins
             # The first sample only says that frames have started, and the last is cut short.
             self.assertEqual(result['fps'], 62)
             self.assertEqual(result['hardware'], {})
-            self.assertTrue((root / 'alpha-minimize-off-r1/result.json').is_file())
+            self.assertTrue((root / 'alpha-r1/result.json').is_file())
 
     GRAPH = ("print('HSTREAM_PIPELINE_MODE mode=stitching-calibration-only', flush=True); "
              "print('Enabled bins: \\n  hmstitcher\\n  source0\\n  source1\\n  sink0', flush=True)")
@@ -630,7 +627,7 @@ Missing plugins
             with self.subTest(backend=backend), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 tail = " | pairs=6 interval-ns=100000000" if backend == 'amd' else ''
-                start = ("print('HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=alpha minimize=0 "
+                start = ("print('HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=alpha "
                          "sink=discard', flush=True)" if backend == 'amd' else self.GRAPH)
                 done = 'HSTREAM_STITCH_BENCHMARK_COMPLETE frames=30' if backend == 'amd' else 'App run successful'
                 # The NVIDIA runtime is a child of its launcher, run.sh, which does not act on the
@@ -780,7 +777,7 @@ Missing plugins
             self.assertEqual(stop.call_args.args[1:], (0,))
             with self.assertRaises(ProcessLookupError):
                 os.kill(int((root / 'fixture.pid').read_text()), 0)
-            result = json.loads((root / 'alpha-minimize-off-r1/result.json').read_text())
+            result = json.loads((root / 'alpha-r1/result.json').read_text())
             self.assertFalse(result['valid'])
             # The bound counts from the request, and the run is over when it has passed: neither a
             # second wait of the same length, nor a bound counted twice, nor one a second longer.
@@ -810,7 +807,7 @@ Missing plugins
             (root / 'run.sh').write_text('#!/usr/bin/env python3\nprint("**PERF: 60.00 (60.00)")\n')
             with mock.patch.object(bench.shutil, 'which', return_value=None):
                 with self.assertRaisesRegex(ValueError, 'Stitching Calibration mode'):
-                    bench.run_case(args, bench.Case('alpha', True), 1, os.environ, root / 'decode.yaml', {})
+                    bench.run_case(args, bench.Case('alpha'), 2, os.environ, root / 'decode.yaml', {})
 
     def test_launches_get_the_private_games_and_never_the_callers_build(self):
         caller = {'HSTREAM_CLI_BIN': '/other/hstream-cli', 'GST_PLUGIN_PATH': '/other', 'GST_PLUGIN_PATH_1_0': '/other',
@@ -876,17 +873,17 @@ Missing plugins
             self.assertIsNone(error, text)
             output = root / 'output'
             summary = json.loads((output / 'summary.json').read_text())
-            self.assertEqual(sorted(summary['summary']), sorted(case.name for case in bench.cases()))
+            self.assertEqual(sorted(summary['summary']), sorted(case.mode for case in bench.cases()))
             self.assertTrue(all(run['valid'] for run in summary['runs']))
             # The source baseline reports a rate per camera; a stitched case reports one.
             self.assertEqual(summary['summary']['decode']['fps'], 102)
-            self.assertEqual(summary['summary']['alpha-minimize-on']['fps'], 62)
+            self.assertEqual(summary['summary']['alpha']['fps'], 62)
             self.assertEqual(json.loads((output / 'metadata.json').read_text())['status'], 'complete')
             launches = (root / 'launches.log').read_text().splitlines()
-            self.assertEqual(len(launches), 7)
-            self.assertEqual(sum('--stitcher-blend-mode=gpu-hard-seam' in line for line in launches), 2)
+            self.assertEqual(len(launches), 4)
+            self.assertEqual(sum('--stitcher-blend-mode=gpu-hard-seam' in line for line in launches), 1)
             self.assertTrue((output / 'games/game/left.mp4').is_symlink())
-            self.assertIn('Completed 7/7 runs', text)
+            self.assertIn('Completed 4/4 runs', text)
             report = (output / 'REPORT.md').read_text()
             for label in ('Pipeline: `DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard · not run: DETECT, TRACK, CROP, '
                           'ENC`',
@@ -970,7 +967,7 @@ Missing plugins
             pid = int((root / 'fixture.pid').read_text())
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
-            result = json.loads((root / 'alpha-minimize-off-r1/result.json').read_text())
+            result = json.loads((root / 'alpha-r1/result.json').read_text())
             self.assertFalse(result['valid'])
             # The claim is dropped once the runtime has gone, so the one it wrote on its way out goes too.
             self.assertFalse(claim.exists())
@@ -1013,7 +1010,7 @@ Missing plugins
                     parent.wait(timeout=10)
                     with self.assertRaises(ProcessLookupError):
                         os.kill(child, 0)
-                    result = json.loads((root / 'alpha-minimize-off-r1/result.json').read_text())
+                    result = json.loads((root / 'alpha-r1/result.json').read_text())
                     self.assertFalse(result['valid'])
                     self.assertIn('cancelled', result['error'])
                 finally:

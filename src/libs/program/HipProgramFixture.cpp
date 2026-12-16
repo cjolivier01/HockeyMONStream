@@ -102,7 +102,6 @@ int main(int argc, char** argv) {
     YAML::Node camera;
     hm::detection::DetectorConfig config;
     auto blend = hm::pano::BlendSettings::Laplacian(11);
-    bool minimize_blend = true;
     if (configured) {
       std::vector<std::string> options;
       for (int i = 9; i < argc; ++i) {
@@ -158,7 +157,6 @@ int main(int argc, char** argv) {
           blend = hm::pano::BlendSettings::HardSeam();
           break;
       }
-      minimize_blend = launch.minimize_blend;
     } else {
       game = argv[1];
       output_file = argv[14];
@@ -199,7 +197,6 @@ int main(int argc, char** argv) {
         camera,
         settings.tracker,
         blend,
-        minimize_blend,
         settings.compact_stitch_workspace,
         baseline.values["ice_boundaries"]["raise_bbox_center_by_height_ratio"].as<float>(),
         baseline.values["ice_boundaries"]["lower_bbox_bottom_by_height_ratio"].as<float>()};

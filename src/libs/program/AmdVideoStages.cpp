@@ -147,7 +147,6 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
       {config.game_directory,
        config.detector.device,
        config.blend,
-       config.minimize_blend,
        config.compact_workspace,
        config.flips,
        config.calibration},
@@ -213,7 +212,7 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
     impl->rink_mask = mask;
     Hip(hipStreamCreateWithFlags(&impl->stream, hipStreamNonBlocking));
     impl->stitcher = std::make_unique<pano::cuda::CudaStitchPano<half4, half4>>(
-        1, config.blend, masks, true, config.minimize_blend, 0, config.compact_workspace);
+        1, config.blend, masks, true, 0, config.compact_workspace);
     Require(impl->stitcher->status().ok(), absl::InternalError(impl->stitcher->status().message()));
     impl->width = impl->stitcher->canvas_width();
     impl->height = impl->stitcher->canvas_height();

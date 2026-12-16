@@ -112,7 +112,7 @@ unqualified because no reachable host was available.
 High-bit hmstitcher also requests a borrowed view of the full-canvas blend
 workspace, in either standard or compact mode. Conversion and one-pass rink-mask
 preparation consume that view on the same CUDA stream before the next frame.
-Hard seams and minimized blending keep cached owned output. The public hm-cupano
+Hard seams keep cached owned output. The public hm-cupano
 API retains owned output by default for standard-workspace callers, and an
 explicitly supplied canvas always wins. See [native-canvas memory](native-canvas-memory.md)
 for the ownership contract.

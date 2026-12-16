@@ -11,8 +11,7 @@ On AMD it also prepares Program’s private GStreamer VA runtime, or uses the
 runtime selected with `HSTREAM_AMD_VA_RUNTIME`.
 Both `benchmark-stitching` and `benchmark-decode` select NVIDIA when present and AMD
 on AMD-only hosts. Use `GPU_TYPE=amd` or `GPU_TYPE=nvidia` to override detection.
-The stitching benchmark runs Laplacian, alpha and hard seam with minimize blend
-off and on, plus a source/decode baseline.
+The stitching benchmark runs Laplacian, alpha and hard seam plus a source/decode baseline.
 Build caches and runtime launch links live under
 `~/.cache/hstream-stitching-benchmark/<host>/` (or `--build-root`), with separate
 workspace output bases. The target does not repoint the checkout's `bazel-bin`,
@@ -24,7 +23,7 @@ The header and `REPORT.md` draw the GPU stages of the suite,
 `DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard`, and list the Program stages
 that are not run. The stitcher is the stage under test: it has a colour of its
 own and, on a plain line, brackets. The live dashboard draws the stages of the
-run in hand as boxes, adds the seam and the minimize setting to the stitcher's,
+run in hand as boxes, names the seam mode in the stitcher box,
 and dims that box and marks it off while the source/decode baseline runs
 without it. A terminal with too few rows for the boxes gets the one line in the
 dashboard. `scripts/benchmark_pipeline.py` draws it.
@@ -33,7 +32,7 @@ On a terminal, Rich displays a live dashboard with overall progress, the
 current seam and repetition, warmup/measuring status, live FPS, elapsed times,
 and each case's completed runs. A bar shows how far through its minute the
 current run is. Completed results remain in the scrollback. The final
-table shows minimize off/on side by side with their percentage difference,
+table shows mean FPS for each seam mode,
 followed by bottleneck evidence. Display refreshes are capped at twice per
 second on the log reader thread; they do not change the FPS samples.
 `NO_COLOR` or `TERM=dumb` disables colors and animation. Redirected output uses
@@ -48,7 +47,7 @@ before timing. The game lives under `~/Videos`, or `$HM_GAME_DIR`. Save its
 Stitching Calibration first: the benchmark requires existing maps, seam and
 canvas provenance. It keeps the saved panorama size, blend levels, feather width and normal
 user/game configuration layers. NVIDIA also uses the saved compute precision. It changes
-only the benchmark's seam/minimize selection and disables pacing and sinks.
+only the benchmark's seam mode and disables pacing and sinks.
 Runs read the account's preferences and Defaults but never create them.
 
 Each case runs three times. A run lasts 60 wall seconds from its first positive
@@ -133,11 +132,11 @@ power modes or clocks. Run on an otherwise idle machine and compare the same
 recording, calibration, configuration, start point and precision across hosts.
 
 AMD runs the paired Program VA readers with the saved clock, start and camera
-offsets for all seven cases. The baseline discards the synchronized pairs after
-VA conversion. The six stitching cases also run the production HIP FP16
+offsets for all four cases. The baseline discards the synchronized pairs after
+VA conversion. The three stitching cases also run the production HIP FP16
 stitcher and release each completed panorama. They preserve saved map geometry,
 Laplacian levels and alpha feathering. The runner verifies the resolved seam
-and minimize setting for each case. AMD divides completed pairs by the native elapsed time in the steady window
+mode for each case. AMD divides completed pairs by the native elapsed time in the steady window
 and samples the
 selected DRM device's GPU and memory busy counters when the driver exposes them.
 Decoder utilization and SM occupancy remain unavailable on AMD.

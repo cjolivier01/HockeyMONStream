@@ -170,7 +170,7 @@ qualify-native-onnx:
 hstream-cli:
 	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-cli:hstream-cli
 
-# Build the native CLI, then benchmark its six seam/minimize combinations, or
+# Build the native CLI, then benchmark its three seam modes, or
 # its detector models and precisions, on a private copy of a calibrated game.
 # Export the game ID instead of embedding it in shell syntax. BENCHMARK_ARGS
 # carries additional explicitly supplied flags.
@@ -386,7 +386,7 @@ print_targets:
 		'-------' \
 		'benchmark-decode     Benchmark hardware decode for every selected camera: GAME_ID=<game>.' \
 		'benchmark-detection  Benchmark the hockey detectors at FP32, FP16, BF16 and INT8: GAME_ID=<game>.' \
-		'benchmark-stitching  Benchmark six seam/minimize cases plus decode: GAME_ID=<game>.' \
+		'benchmark-stitching  Benchmark three seam modes plus decode: GAME_ID=<game>.' \
 		'run-hstream-cli  Run hstream-cli with the canonical hockey config (RENDER sink).' \
 		'run-hstream-ui   Run the hstream-ui desktop control surface.' \
 		'run-video-player  Run video-player --help (smoke check).' \

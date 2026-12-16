@@ -1025,7 +1025,6 @@ int main() {
   ok &= expect(
       mapping_defaults_status.ok() && mapping_defaults_second_status.ok() && mapping_defaults_rotation.ok() &&
           *mapping_defaults_rotation == 0.0 && mapped_defaults["hmstitcher"]["enable"].as<int>() == 1 &&
-          mapped_defaults["hmstitcher"]["minimize-blend"].as<int>() == 0 &&
           mapped_defaults["application"]["video-converter"].as<std::string>() == "nvvideoconvert" &&
           !mapped_defaults["hmstitcher"]["properties"]["max-output-width"].IsDefined() &&
           mapped_defaults["hmstitcher"]["stitch-compute-precision"].as<std::string>() == "fp32" &&
@@ -1753,7 +1752,6 @@ int main() {
   YAML::Node structural_custom = YAML::Clone(mapping_structure);
   structural_custom["application"]["video-converter"] = "dsxvideoconvert";
   structural_custom["hmstitcher"]["enable"] = 0;
-  structural_custom["hmstitcher"]["minimize-blend"] = 1;
   structural_custom["hmstitcher"]["stitch-compute-precision"] = "fp16";
   structural_custom["hmstitcher"]["blend-mode"] = "alpha";
   structural_custom["hmstitcher"]["blend-feather-fraction"] = 0.2;
@@ -1783,7 +1781,6 @@ int main() {
   ok &= expect(
       mapping_structural_status.ok() && mapped_structural["hmstitcher"]["enable"].as<int>() == 0 &&
           mapped_structural["application"]["video-converter"].as<std::string>() == "dsxvideoconvert" &&
-          mapped_structural["hmstitcher"]["minimize-blend"].as<int>() == 1 &&
           mapped_structural["hmstitcher"]["stitch-compute-precision"].as<std::string>() == "fp16" &&
           mapped_structural["hmstitcher"]["blend-mode"].as<std::string>() == "alpha" &&
           mapped_structural["hmstitcher"]["blend-feather-fraction"].as<double>() == 0.2 &&
@@ -1882,21 +1879,6 @@ int main() {
     }
     return YAML::Clone(app.config()["pipeline"]["hmstitcher"]);
   };
-  for (const char* alias : {"minimize-blend", "minimize_blend"}) {
-    for (const bool enabled : {false, true}) {
-      const std::string saved = std::string("pipeline: {hmstitcher: {private-properties: {") + alias + ": " +
-          (enabled ? "1" : "0") + ", show: 0}}}";
-      const auto inherited = mapped_blend_case(saved.c_str(), {}, "minimize-inherit");
-      const auto overridden = mapped_blend_case(
-          saved.c_str(), {{"stitching.minimize_blend", enabled ? "false" : "true"}}, "minimize-override");
-      ok &= expect(
-          inherited.ok() && (*inherited)["minimize-blend"].as<int>() == static_cast<int>(enabled) && overridden.ok() &&
-              (*overridden)["minimize-blend"].as<int>() == static_cast<int>(!enabled) &&
-              !(*overridden)["private-properties"][alias].IsDefined() &&
-              (*overridden)["private-properties"]["show"].as<int>() == 0,
-          "Private minimize aliases must inherit, yield to CLI and remain retired across repeated startup mappings");
-    }
-  }
   const auto private_blend = mapped_blend_case(
       "stitching: {blend_mode: laplacian, blend_feather_fraction: 0.1}\n"
       "pipeline: {hmstitcher: {private-properties: {blend_mode: alpha, blend_feather_fraction: 0.2, show: 0}}}",
@@ -1992,7 +1974,6 @@ int main() {
   YAML::Node canonical_overrides(YAML::NodeType::Map);
   canonical_overrides["runtime"]["video_converter"] = "nvvideoconvert";
   canonical_overrides["stitching"]["enabled"] = false;
-  canonical_overrides["stitching"]["minimize_blend"] = true;
   canonical_overrides["stitching"]["max_output_width"] = 4096;
   canonical_overrides["stitching"]["dtype"] = "float16";
   canonical_overrides["stitching"]["blend_mode"] = "alpha";
@@ -2040,7 +2021,6 @@ int main() {
   ok &= expect(
       mapping_canonical_status.ok() && mapped_canonical["hmstitcher"]["enable"].as<int>() == 0 &&
           mapped_canonical["application"]["video-converter"].as<std::string>() == "nvvideoconvert" &&
-          mapped_canonical["hmstitcher"]["minimize-blend"].as<int>() == 1 &&
           mapped_canonical["hmstitcher"]["properties"]["max-output-width"].as<int>() == 4096 &&
           mapped_canonical["hmstitcher"]["stitch-compute-precision"].as<std::string>() == "fp16" &&
           mapped_canonical["hmstitcher"]["blend-mode"].as<std::string>() == "alpha" &&

@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
   Write(games.filePath("inherit/_hockeymon/config.yaml"), "{}\n");
   Write(
       games.filePath("override/_hockeymon/config.yaml"),
-      "stitching: {max_output_width: 6200, minimize_blend: false, canvas_renderer: native}\n"
+      "stitching: {max_output_width: 6200, canvas_renderer: native}\n"
       "playback: {realtime: true}\ntelemetry: {enabled: false}\n");
   Write(games.filePath("Defaults/_hockeymon/config.yaml"), "stitching: {max_output_width: 6400}\n");
   auto original_game = Read(games.filePath("override/_hockeymon/config.yaml"));
@@ -125,9 +125,6 @@ int main(int argc, char** argv) {
   Require(selection->currentData() == "quality-coverage", "Main UI must default to the new match selection");
   selection->setCurrentIndex(selection->findData("legacy"));
   width->setValue(6000);
-  auto* minimize = Find<QCheckBox>(window, "minimizeBlendCheck");
-  Require(!minimize->isChecked(), "Minimize blend must inherit false from baseline");
-  minimize->setChecked(true);
   auto* blend = Find<QComboBox>(window, "blendModeCombo");
   blend->setCurrentIndex(blend->findData("alpha"));
   auto* renderer = Find<QComboBox>(window, "canvasRendererCombo");
@@ -136,7 +133,6 @@ int main(int argc, char** argv) {
   Require(save->isEnabled() && HStreamWindowTestAccess::Save(window), "Cannot save default width");
   Require(!save->isEnabled(), "Saved Defaults must be clean");
   auto defaults = YAML::LoadFile(defaults_path.toStdString());
-  Require(defaults["stitching"]["minimize_blend"].as<bool>(), "Minimize blend must save in Defaults");
   Require(
       defaults["stitching"]["canvas_renderer"].as<std::string>("") == "hugin",
       "The map renderer must save in Defaults");
@@ -156,12 +152,11 @@ int main(int argc, char** argv) {
   Require(reuse->isEnabled(), "Selecting a game did not enable its observation selector");
   Require(
       selection->currentData() == "legacy" && width->value() == 6000 && reset->isHidden() &&
-          blend->currentData() == "alpha" && minimize->isChecked(),
+          blend->currentData() == "alpha",
       "Game did not inherit defaults or old native blend alias overrode Defaults");
   Require(renderer->currentData() == "hugin", "Game did not inherit the map renderer from Defaults");
   selector->setCurrentIndex(selector->findText("override"));
   Require(width->value() == 6200, "Game override must outrank defaults");
-  Require(!minimize->isChecked(), "Game can disable inherited minimize blend");
   Require(renderer->currentData() == "native", "Game map renderer must outrank Defaults");
   Require(
       Find<QCheckBox>(window, "realtimePlaybackCheck")->isChecked() &&

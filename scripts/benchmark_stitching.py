@@ -118,7 +118,7 @@ def stages(backend, case=None):
     decode = pipeline.stage("DEC", backend, count=2)
     if case is not None and case.mode == "decode":
         return [decode, pipeline.stage("STITCH", backend, role="off")]
-    detail = f"{mode_title(case.mode)} · minimize {'on' if case.minimize else 'off'}" if case else ""
+    detail = mode_title(case.mode) if case else ""
     return [decode, pipeline.stage("STITCH", backend, detail, role="measured")]
 
 
@@ -129,7 +129,7 @@ class Console:
         self.console = RichConsole(file=self.stream, force_terminal=self.color, force_jupyter=False,
                                    color_system="auto" if self.color else None, no_color=not self.color,
                                    markup=False, highlight=False, width=None if self.color else 110)
-        self.round = self.mode = self.live = self.current = None
+        self.round = self.live = self.current = None
         self.first_frame = self.first_frame_at = None
         self.rows = {}
         self.completed = self.total = self.seconds = self.warmup = 0
@@ -162,7 +162,7 @@ class Console:
 
     @contextmanager
     def watch(self, args):
-        self.rows = {case.name: {"case": case, "done": 0, "fps": None, "seconds": 0, "status": "queued"}
+        self.rows = {case.mode: {"case": case, "done": 0, "fps": None, "seconds": 0, "status": "queued"}
                      for case in cases()}
         self.total = len(self.rows) * args.repetitions
         self.completed, self.repetitions = 0, args.repetitions
@@ -196,19 +196,16 @@ class Console:
         self.first_frame = self.first_frame_at = self.rate = None
         self.phase = "Starting / loading calibration"
         self.telemetry = None
-        if case.name in self.rows:
-            self.rows[case.name]["status"] = "running"
+        if case.mode in self.rows:
+            self.rows[case.mode]["status"] = "running"
         if repetition != self.round:
             if not self.live:
                 self.write(f"\nRound {repetition} of {repetitions}", "1;36")
-            self.round, self.mode = repetition, None
-        if case.mode != self.mode:
-            if not self.live:
-                self.write(f"  {mode_title(case.mode)}", "1")
-            self.mode = case.mode
+            self.round = repetition
         if not self.live:
+            self.write(f"  {mode_title(case.mode)}", "1")
             self.write("    Measuring source/decode baseline..." if case.mode == "decode" else
-                       f"    Measuring minimize blend {'on' if case.minimize else 'off'}...")
+                       "    Measuring stitching throughput...")
         self.tick(force=True)
 
     def sample(self, fps, line, elapsed):
@@ -247,8 +244,6 @@ class Console:
         self.current = None
         self.tick(force=True)
         label = mode_title(result["mode"])
-        if result["mode"] != "decode":
-            label += f" · minimize {'on' if result['minimize_blend'] else 'off'}"
         detail = f"{result['fps']:.2f} FPS" if result["valid"] else result.get("error", "failed")
         self.write(f"  {'✓' if result['valid'] else '✗'} Round {result['repetition']} · {label}: "
                    f"{detail} · {duration(result['wall_seconds'])}", "32" if result["valid"] else "1;31")
@@ -261,8 +256,6 @@ class Console:
         status = Text("Preparing next run", style="dim")
         if self.current:
             label = mode_title(self.current.mode)
-            if self.current.mode != "decode":
-                label += f" · minimize {'on' if self.current.minimize else 'off'}"
             status = Text(f"Round {self.round}/{self.repetitions} · {label}\n", style="bold cyan")
             status.append(self.phase, style="yellow")
             rate = f" · {self.rate:.2f} FPS" if self.rate is not None else ""
@@ -275,7 +268,7 @@ class Console:
                 status.append("\n")
                 status.append(meters, style="dim")
         table = Table(box=box.SIMPLE, expand=True, padding=(0, 1))
-        for title, justify in (("Case", "left"), ("Blend min.", "left"), ("Runs", "right"),
+        for title, justify in (("Case", "left"), ("Runs", "right"),
                                ("Last FPS", "right"), ("Time", "right"), ("Status", "left")):
             table.add_column(title, justify=justify)
         for row in self.rows.values():
@@ -283,7 +276,7 @@ class Console:
             state = row["status"]
             seconds = row["seconds"] + (time.monotonic() - self.case_started if self.current == case else 0)
             style = {"running": "bold cyan", "done": "green", "failed": "bold red", "queued": "dim"}[state]
-            table.add_row(mode_title(case.mode), "—" if case.mode == "decode" else "on" if case.minimize else "off",
+            table.add_row(mode_title(case.mode),
                           f"{row['done']}/{self.repetitions}", f"{row['fps']:.2f}" if row["fps"] is not None else "—",
                           duration(seconds), Text(state, style=style))
         # What the GPU is doing in this run: the stitcher's box is coloured as the stage
@@ -294,28 +287,20 @@ class Console:
     def summary(self, summary, report):
         table = Table(title="Stitching results · mean FPS", box=box.ROUNDED, header_style="bold cyan")
         table.add_column("Seam")
-        for name in ("Minimize off", "Minimize on", "On vs off"):
-            table.add_column(name, justify="right")
+        table.add_column("FPS", justify="right")
         for mode in MODES:
-            off = summary.get(Case(mode, False).name)
-            on = summary.get(Case(mode, True).name)
-            def rate(row):
-                return f"{row['fps']:.2f}" if row else "—"
-            change = 100 * (on["fps"] / off["fps"] - 1) if off and on and off["fps"] else None
-            delta = Text(f"{change:+.1f}%", style="green" if change >= 0 else "yellow") if change is not None else Text("—")
-            table.add_row(mode_title(mode), rate(off), rate(on), delta)
+            row = summary.get(mode)
+            table.add_row(mode_title(mode), f"{row['fps']:.2f}" if row else "—")
         self.console.print(table)
         if "decode" in summary:
             self.write(f"Source/decode baseline: {summary['decode']['fps']:.2f} FPS per camera", "1;32")
         evidence = Table(title="Bottleneck evidence", box=box.SIMPLE, header_style="bold cyan")
         evidence.add_column("Seam", no_wrap=True)
-        evidence.add_column("Blend min.")
         evidence.add_column("Evidence", style="yellow")
         for mode in MODES:
-            for minimize in (False, True):
-                row = summary.get(Case(mode, minimize).name)
-                if row:
-                    evidence.add_row(mode_title(mode), "on" if minimize else "off", row["bottleneck"])
+            row = summary.get(mode)
+            if row:
+                evidence.add_row(mode_title(mode), row["bottleneck"])
         self.console.print(evidence)
         self.write(f"Report: {report}", "1;36")
 
@@ -330,15 +315,9 @@ CONSOLE = Console()
 @dataclass(frozen=True)
 class Case:
     mode: str
-    minimize: bool = False
-
-    @property
-    def name(self):
-        return "decode" if self.mode == "decode" else f"{self.mode}-minimize-{'on' if self.minimize else 'off'}"
-
 
 def cases():
-    return [Case("decode")] + [Case(mode, minimize) for mode in MODES for minimize in (False, True)]
+    return [Case("decode")] + [Case(mode) for mode in MODES]
 
 
 def digest(path):
@@ -700,8 +679,7 @@ def command(args, case, overlay):
                   f"--options=pipeline.application.perf-measurement-interval-sec={args.perf_interval}",
                   f"--options=stitching.enabled={'false' if case.mode == 'decode' else 'true'}"]
         if case.mode != "decode":
-            result += [f"--options=stitching.blend_mode={case.mode}",
-                       f"--options=stitching.minimize_blend={'true' if case.minimize else 'false'}"]
+            result.append(f"--options=stitching.blend_mode={case.mode}")
         if args.start_time is not None:
             result.append(f"--start-time={args.start_time}")
         return result
@@ -716,8 +694,7 @@ def command(args, case, overlay):
     if case.mode == "decode":
         result += [f"--settings-overlay={overlay}", "--options=stitching.enabled=false"]
     else:
-        result += [f"--stitcher-blend-mode={case.mode}", "--options=stitching.enabled=true",
-                   f"--options=stitching.minimize_blend={'true' if case.minimize else 'false'}"]
+        result += [f"--stitcher-blend-mode={case.mode}", "--options=stitching.enabled=true"]
     return result
 
 
@@ -797,8 +774,7 @@ def measured_rates(steady, columns, interval, backend="nvidia"):
 
 def validate_log(text, case, backend="nvidia"):
     if backend == "amd":
-        expected = (f"HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode={case.mode} "
-                    f"minimize={int(case.minimize)} sink=discard")
+        expected = f"HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode={case.mode} sink=discard"
         if expected not in text.splitlines() or not re.search(r"^HSTREAM_STITCH_BENCHMARK_COMPLETE frames=[1-9]\d*$", text, re.M):
             raise ValueError(f"AMD runtime did not complete the requested case: {expected}")
         return
@@ -1071,11 +1047,11 @@ class NvmlGpmOccupancy:
 
 
 def run_case(args, case, repetition, env, overlay, calibration):
-    out = args.output / f"{case.name}-r{repetition}"
+    out = args.output / f"{case.mode}-r{repetition}"
     out.mkdir()
     argv = command(args, case, overlay)
     CONSOLE.case(case, repetition, args.repetitions)
-    result = {"case": case.name, "mode": case.mode, "minimize_blend": case.minimize,
+    result = {"case": case.mode, "mode": case.mode,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
 
     def validate(text):
@@ -1221,12 +1197,12 @@ def bottleneck(fps, ceiling, hardware):
 def write_report(args, runs, metadata):
     summary = {}
     for case in cases():
-        measured = [r for r in runs if r["case"] == case.name and r["valid"]]
+        measured = [r for r in runs if r["case"] == case.mode and r["valid"]]
         if not measured:
             continue
         fps = [r["fps"] for r in measured]
         keys = set().union(*(r["hardware"].keys() for r in measured))
-        summary[case.name] = {"fps": statistics.mean(fps), "min_fps": min(fps), "max_fps": max(fps),
+        summary[case.mode] = {"fps": statistics.mean(fps), "min_fps": min(fps), "max_fps": max(fps),
                               "runs": len(measured), "hardware": {
                                   k: statistics.mean(r["hardware"][k] for r in measured if k in r["hardware"])
                                   for k in sorted(keys)}}
@@ -1237,17 +1213,17 @@ def write_report(args, runs, metadata):
              f"{pipeline.LEGEND[:1].upper()}{pipeline.LEGEND[1:]}.", "",
              f"Source/decode baseline: **{ceiling:.2f} FPS per camera** " +
              ("(synchronized VA pairs)." if metadata.get("gpu_type") == "amd" else "(slower camera, never the sum)."), "",
-             "| Seam | Minimize blend | FPS | Run range | % of source baseline | Evidence |",
-             "|---|---|---:|---:|---:|---|"]
+             "| Seam | FPS | Run range | % of source baseline | Evidence |",
+             "|---|---:|---:|---:|---|"]
     for case in cases()[1:]:
-        if case.name not in summary:
+        if case.mode not in summary:
             continue
-        row = summary[case.name]
+        row = summary[case.mode]
         same_rate = len({Fraction(f["r_frame_rate"]) for f in metadata["source_formats"]}) == 1
         row["bottleneck"] = (bottleneck(row["fps"], ceiling, row["hardware"]) if same_rate else
                              "Mixed source clocks: compare per-camera rates separately")
         percentage = 100 * row["fps"] / ceiling if ceiling else 0
-        lines.append(f"| {case.mode} | {'on' if case.minimize else 'off'} | {row['fps']:.2f} | "
+        lines.append(f"| {case.mode} | {row['fps']:.2f} | "
                      f"{row['min_fps']:.2f}–{row['max_fps']:.2f} | {percentage:.1f}% | {row['bottleneck']} |")
     amd = metadata.get("gpu_type") == "amd"
     lines += ["", run_sentence(args) + " Case order reverses on alternate repetitions.", "",

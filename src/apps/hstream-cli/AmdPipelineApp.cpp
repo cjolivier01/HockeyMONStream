@@ -289,7 +289,6 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
             {launch.game,
              launch.amd.gpu_id,
              StitchBlend(launch),
-             launch.minimize_blend,
              launch.amd.compact_stitch_workspace,
              launch.flips,
              {args.saved_stitch_time, args.expected_invalidation}},
@@ -323,9 +322,8 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
   } else {
     // Each released pair (and its completed GPU panorama, when enabled) is the discard sink.
     g_print(
-        "HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=%s minimize=%d sink=discard\n",
-        stitcher ? launch.blend.mode.c_str() : "decode",
-        stitcher && launch.minimize_blend);
+        "HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=%s sink=discard\n",
+        stitcher ? launch.blend.mode.c_str() : "decode");
   }
   // The runner ends a run by the wall clock with an interrupt. From here one finishes the pair in
   // hand and reports what was measured, as the end of the interval does; SIGTERM cancels. Until
@@ -1225,7 +1223,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
            launch.camera,
            launch.amd.tracker,
            blend,
-           launch.minimize_blend,
            launch.amd.compact_stitch_workspace,
            launch.configuration.values["ice_boundaries"]["raise_bbox_center_by_height_ratio"].as<float>(),
            launch.configuration.values["ice_boundaries"]["lower_bbox_bottom_by_height_ratio"].as<float>(),

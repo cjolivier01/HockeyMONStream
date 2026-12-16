@@ -16199,9 +16199,8 @@ bool test_blend_mode() {
   auto* blend = require_child<QComboBox>(&window, "blendModeCombo");
   auto* feather = require_child<QDoubleSpinBox>(&window, "blendFeatherFractionSpin");
   auto* feather_row = require_child<QWidget>(&window, "blendFeatherRow");
-  auto* minimize = require_child<QCheckBox>(&window, "minimizeBlendCheck");
   auto* save = require_child<QPushButton>(&window, "savePresetButton");
-  if (!games || !blend || !feather || !feather_row || !minimize || !save)
+  if (!games || !blend || !feather || !feather_row || !save)
     return false;
   games->setCurrentIndex(games->findText(game));
 
@@ -16216,12 +16215,6 @@ bool test_blend_mode() {
       !expect(!args.contains("blend_feather_fraction"), "feather width must not be sent for laplacian"))
     return false;
 
-  if (!expect(!minimize->isChecked() && args.contains("--options=stitching.minimize_blend=false"),
-              "Baseline minimize blend must reach the runner"))
-    return false;
-  minimize->setChecked(true);
-  if (!expect(save->isEnabled(), "Minimize blend alone must mark the preset dirty"))
-    return false;
   blend->setCurrentIndex(blend->findData("alpha"));
   if (!expect(!feather_row->isHidden(), "feather width must appear for alpha") ||
       !expect(save->isEnabled(), "choosing alpha must mark the preset dirty"))
@@ -16230,8 +16223,7 @@ bool test_blend_mode() {
   if (!expect(save->isEnabled(), "editing the feather width must mark the preset dirty"))
     return false;
   args = HStreamWindowTestAccess::standaloneArguments(&window).join(' ');
-  if (!expect(args.contains("--options=stitching.minimize_blend=true"), "Minimize blend must reach the runner") ||
-      !expect(args.contains("--options=stitching.blend_mode=alpha"), "alpha must reach the runner") ||
+  if (!expect(args.contains("--options=stitching.blend_mode=alpha"), "alpha must reach the runner") ||
       !expect(args.contains("--options=stitching.blend_feather_fraction=0.12"), "feather width must reach the runner"))
     return false;
 
@@ -16240,8 +16232,7 @@ bool test_blend_mode() {
   auto saved = YAML::LoadFile(config_path);
   if (!expect(
           saved["stitching"]["blend_mode"].as<std::string>() == "alpha" &&
-              saved["stitching"]["blend_feather_fraction"].as<double>() == 0.12 &&
-              saved["stitching"]["minimize_blend"].as<bool>(),
+              saved["stitching"]["blend_feather_fraction"].as<double>() == 0.12,
           "alpha and its feather width must persist to the game config") ||
       !expect(!save->isEnabled(), "saving must clear the dirty state"))
     return false;
@@ -16249,8 +16240,7 @@ bool test_blend_mode() {
   // Switching to another game and back is what actually reloads config into the UI.
   games->setCurrentIndex(games->findText(other_game));
   games->setCurrentIndex(games->findText(game));
-  if (!expect(minimize->isChecked(), "Saved minimize blend must reload") ||
-      !expect(blend->currentData().toString() == "alpha", "saved blend mode must reload") ||
+  if (!expect(blend->currentData().toString() == "alpha", "saved blend mode must reload") ||
       !expect(std::abs(feather->value() - 0.12) < 1e-9, "saved feather width must reload"))
     return false;
 

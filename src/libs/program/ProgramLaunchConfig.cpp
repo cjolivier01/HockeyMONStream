@@ -148,11 +148,6 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     if (!blend.ok())
       return blend.status();
     result.blend = blend->settings;
-    const auto minimize = ResolveProgramMinimizeBlendSettings(
-        {baseline->values, user, **game}, result.configuration.values, result.configuration.ranks);
-    if (!minimize.ok())
-      return minimize.status();
-    result.minimize_blend = minimize->enabled;
     // The calibration's map renderer. This launch renders no maps and reads nothing else from the
     // key, but a value that names no renderer is the configuration error here that it is for the
     // NVIDIA application, which checks it on every run.

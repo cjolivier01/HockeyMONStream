@@ -139,8 +139,6 @@ def build_command(args: argparse.Namespace, variant: Variant, run_dir: Path, inf
       f"--stitcher-compute={variant.stitch_precision}",
       f"--options=pipeline.application.kitti-track-dir-path={track_dir}",
   ]
-  if args.stitcher_minimize_blend:
-    cmd.append("--stitcher-minimize-blend")
   if infer_config is not None:
     cmd.append(f"--options=pipeline.primary-gie.config-file={infer_config}")
     cmd.append(f"--options=pipeline.primary-gie.model-engine-file={configured_inference_path(infer_config, 'model-engine-file')}")
@@ -415,7 +413,6 @@ def main() -> int:
   parser.add_argument("--max-track-files-delta-pct", type=float, default=5.0)
   parser.add_argument("--max-tracked-observations-delta-pct", type=float, default=10.0)
   parser.add_argument("--max-avg-active-tracks-delta-pct", type=float, default=10.0)
-  parser.add_argument("--stitcher-minimize-blend", action="store_true")
   parser.add_argument(
       "--calibrate-int8",
       action="store_true",

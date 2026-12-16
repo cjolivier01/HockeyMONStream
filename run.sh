@@ -52,16 +52,14 @@ Stitcher performance:
   --stitcher-feather FRACTION          Alpha-blend crossfade width in [0, 1], fraction of camera width.
   --stitcher-compute fp32|fp16         Stitcher compute precision. Aliases: float32, float16, half.
   --stitcher-compute-precision VALUE   Same as --stitcher-compute.
-  --stitcher-minimize-blend,
-  --minimize-blend                     Use the faster minimized blend path.
 
 Examples:
   ./run.sh --game-id=tv-12-1-r2 --enable-sinks=FAKE -t=10
-  ./run.sh --game-id=tv-12-1-r2 --stitcher-compute=fp16 --stitcher-minimize-blend --enable-sinks=FAKE -t=10
+  ./run.sh --game-id=tv-12-1-r2 --stitcher-compute=fp16 --enable-sinks=FAKE -t=10
   ./run.sh --game-id=tv-12-1-r2 --models-int8-calibrate --int8-calib-frames=64 --enable-sinks=FAKE -t=10
 
 Related:
-  scripts/benchmark_model_precision.py --game-id=tv-12-1-r2 -t=10 --variants=quick --stitcher-minimize-blend
+  scripts/benchmark_model_precision.py --game-id=tv-12-1-r2 -t=10 --variants=quick
 
 Notes:
   Game directories default to ~/Videos/<game_id>. Set HM_GAME_DIR to override the games root.
@@ -258,7 +256,6 @@ bf16_engine_file=""
 stitcher_compute_precision=""
 stitcher_blend_mode=""
 stitcher_feather_fraction=""
-stitcher_minimize_blend=0
 game_id=""
 args=("$@")
 
@@ -339,9 +336,6 @@ for ((i = 0; i < ${#args[@]}; i++)); do
       if [ "$((i + 1))" -lt "${#args[@]}" ]; then
         stitcher_compute_precision="${args[$((i + 1))]}"
       fi
-      ;;
-    --stitcher-minimize-blend|--minimize-blend)
-      stitcher_minimize_blend=1
       ;;
     --enable-sinks|-k)
       have_sink_arg=1
@@ -426,7 +420,7 @@ for ((i = 0; i < ${#args[@]}; i++)); do
     continue
   fi
   case "$arg" in
-    --one-pass-only|--stage0-only|--two-stage|--configure-first|--models-int8|--int8-models|--quant-int8|--models-int8-calibrate|--int8-calibrate|--calibrate-int8|--models-fp16|--fp16-models|--models-bf16|--bf16-models|--models-bf16-build|--bf16-build|--models-detector=*|--detector-config-prefix=*|--stitcher-minimize-blend|--minimize-blend)
+    --one-pass-only|--stage0-only|--two-stage|--configure-first|--models-int8|--int8-models|--quant-int8|--models-int8-calibrate|--int8-calibrate|--calibrate-int8|--models-fp16|--fp16-models|--models-bf16|--bf16-models|--models-bf16-build|--bf16-build|--models-detector=*|--detector-config-prefix=*)
       # run.sh-only flag; do not forward to hstream-cli
       continue
       ;;
@@ -751,10 +745,6 @@ if [ -n "${stitcher_feather_fraction}" ]; then
     exit 2
   fi
   extra_options+=(--options=stitching.blend_feather_fraction="${stitcher_feather_fraction}")
-fi
-
-if [ "${stitcher_minimize_blend}" -eq 1 ]; then
-  extra_options+=(--options=pipeline.hmstitcher.minimize-blend=1)
 fi
 
 hmaudio_enable=1

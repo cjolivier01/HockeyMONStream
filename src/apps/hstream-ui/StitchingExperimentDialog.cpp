@@ -647,8 +647,6 @@ struct StitchingExperimentDialog::Impl {
   QSpinBox* preview_duration{nullptr};
   int scan_interval_ms{0};
   int shutdown_timeout_ms{0};
-  QCheckBox* minimize_blend{nullptr};
-  bool initial_minimize_blend{};
   QComboBox* blend_mode{nullptr};
   QDoubleSpinBox* blend_feather{nullptr};
   QWidget* blend_feather_row{nullptr};
@@ -965,7 +963,6 @@ struct StitchingExperimentDialog::Impl {
     QStringList options{QString("stitching.blend_mode=%1").arg(mode)};
     if (mode == "alpha" && blend_feather)
       options << QString("stitching.blend_feather_fraction=%1").arg(blend_feather->value());
-    options << QString("stitching.minimize_blend=%1").arg(minimize_blend->isChecked() ? "true" : "false");
     return options.join(',');
   }
 
@@ -976,13 +973,10 @@ struct StitchingExperimentDialog::Impl {
     if (mode.isEmpty())
       return std::nullopt;
     const bool feather_changed = mode == "alpha" && blend_feather && blend_feather->value() != initial_blend_feather;
-    const bool minimize_changed = minimize_blend->isChecked() != initial_minimize_blend;
-    if (mode == initial_blend_mode && !feather_changed && !minimize_changed)
+    if (mode == initial_blend_mode && !feather_changed)
       return std::nullopt;
     StitchingExperimentBlend blend;
     blend.mode = mode.toStdString();
-    if (minimize_changed)
-      blend.minimize_blend = minimize_blend->isChecked();
     if (mode == "alpha" && blend_feather)
       blend.feather_fraction = blend_feather->value();
     return blend;
@@ -4896,11 +4890,6 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   feather_label->setBuddy(s.blend_feather);
   feather_layout->addWidget(feather_label);
   feather_layout->addWidget(s.blend_feather, 1);
-  s.minimize_blend = new QCheckBox("Minimize blend");
-  s.minimize_blend->setObjectName("stitchExperimentMinimizeBlend");
-  s.minimize_blend->setToolTip(
-      "Limit blending to the seam region to reduce GPU work and memory. "
-      "Takes effect on the next preview; saved calibration is reused.");
   // Resolve the same baseline, user and game layers as the runner, including native aliases.
   // An unsupported value is an explicit entry so choosing Laplacian is a real change to promote.
   try {
@@ -4928,11 +4917,6 @@ StitchingExperimentDialog::StitchingExperimentDialog(
     }
     s.blend_mode->setCurrentIndex(index);
     s.blend_feather->setValue(blend->feather_fraction);
-    const auto minimize =
-        hm::stitching::ResolveMinimizeBlend({baseline->values, *user, game->value_or(YAML::Node(YAML::NodeType::Map))});
-    if (!minimize.ok())
-      throw std::runtime_error(minimize.status().ToString());
-    s.minimize_blend->setChecked(*minimize);
   } catch (const std::exception& error) {
     s.blend_settings_error = "Cannot load seam blend settings: " + QString::fromUtf8(error.what());
     s.blend_mode->addItem("Unavailable", QString());
@@ -4940,9 +4924,7 @@ StitchingExperimentDialog::StitchingExperimentDialog(
     s.blend_mode->setEnabled(false);
     s.blend_mode->setToolTip(s.blend_settings_error);
     s.blend_feather->setEnabled(false);
-    s.minimize_blend->setEnabled(false);
   }
-  s.initial_minimize_blend = s.minimize_blend->isChecked();
   s.initial_blend_mode = s.selected_blend_mode();
   s.initial_blend_feather = s.blend_feather->value();
 
@@ -4958,7 +4940,6 @@ StitchingExperimentDialog::StitchingExperimentDialog(
   blend_controls->addWidget(blend_label);
   blend_controls->addWidget(s.blend_mode);
   blend_controls->addStretch();
-  blend_controls->addWidget(s.minimize_blend);
   preview_controls->addLayout(timing_controls);
   preview_controls->addLayout(blend_controls);
   preview_controls->addWidget(s.blend_feather_row);

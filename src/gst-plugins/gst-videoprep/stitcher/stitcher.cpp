@@ -825,7 +825,6 @@ absl::Status StitcherPriv::ensure_stitcher() {
           /*blend=*/blend_settings,
           control_masks,
           /*quiet=*/false,
-          /*minimize_blend=*/minimize_blend_,
           /*max_output_width=*/max_output_width_,
           /*compact_workspace=*/compact_workspace_);
     } else if (stitch_compute_precision_ == StitchComputePrecision::kFp16) {
@@ -835,7 +834,6 @@ absl::Status StitcherPriv::ensure_stitcher() {
           /*blend=*/blend_settings,
           control_masks,
           /*quiet=*/false,
-          /*minimize_blend=*/minimize_blend_,
           /*max_output_width=*/max_output_width_,
           /*compact_workspace=*/compact_workspace_);
     } else {
@@ -845,7 +843,6 @@ absl::Status StitcherPriv::ensure_stitcher() {
           /*blend=*/blend_settings,
           control_masks,
           /*quiet=*/false,
-          /*minimize_blend=*/minimize_blend_,
           /*max_output_width=*/max_output_width_,
           /*compact_workspace=*/compact_workspace_);
     }
@@ -1742,8 +1739,6 @@ bool StitcherPriv::SetProperty(const Property& prop) {
   } else if (prop.key == "compact-workspace" || prop.key == "compact_workspace") {
     if (caps_initialized_ || !parse_strict_bool(prop.value, compact_workspace_))
       return false;
-  } else if (prop.key == "minimize-blend" || prop.key == "minimize_blend") {
-    minimize_blend_ = !!std::atol(prop.value.c_str());
   } else if (prop.key == "calibration-frame-count" || prop.key == "calibration_frame_count") {
     char* end = nullptr;
     const long parsed = std::strtol(prop.value.c_str(), &end, 10);
@@ -2588,7 +2583,7 @@ absl::Status StitcherPriv::GenerateOutput(
           (high_bit_canvas->width() != canvas->width() || high_bit_canvas->height() != canvas->height()))
         high_bit_canvas.reset();
       // Consume the blender's full-canvas workspace on this stream. Hard seams
-      // and minimized blending still return owned output, which is cached below.
+      // return owned output, which is cached below.
       if (fused_rgb10_remap_) {
         if (!isRgb10A2ColorFormat(incoming_surface_left->colorFormat) ||
             !isRgb10A2ColorFormat(incoming_surface_right->colorFormat))
@@ -2638,7 +2633,7 @@ absl::Status StitcherPriv::GenerateOutput(
           lift_shadow_black_point_.load(std::memory_order_relaxed),
           exposure_.load(std::memory_order_relaxed),
           cuda_stream_)));
-      // Cache owned output (also used by minimized compact blending); borrowed scratch stays local.
+      // Cache owned output; borrowed scratch stays local.
       if (high_bit_canvas->owns_memory())
         high_bit_canvas_ = std::move(high_bit_canvas);
     } else if (stitcher_fp16_) {

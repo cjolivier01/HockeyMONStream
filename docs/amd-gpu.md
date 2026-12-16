@@ -21,7 +21,7 @@ job to an eligible NVIDIA worker. AMD compute-side Program jobs and the
 hardware WebRTC archive branch still need qualification.
 
 `make benchmark-stitching GAME_ID=<game> GPU_TYPE=amd` benchmarks the paired VA
-readers and six seam/minimize combinations through the saved HIP FP16 stitcher.
+readers and three seam modes through the saved HIP FP16 stitcher.
 `benchmark-decode` sends each selected camera's native VA surfaces to its own
 unpaced fakesink. `benchmark-detection` adds the MIGraphX detector to the paired
 readers and the saved stitcher and discards its detections, for each selected
