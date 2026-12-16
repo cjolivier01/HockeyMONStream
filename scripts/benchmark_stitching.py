@@ -39,6 +39,16 @@ import benchmark_pipeline as pipeline
 
 REPO = Path(__file__).resolve().parents[1]
 MODES = ("laplacian", "alpha", "gpu-hard-seam")
+# hstream calibrates and stitches two cameras. hm-cupano has a stitcher written for that
+# count, and one for two to eight that blends with its cudaBlendN kernels ("BlendN"). Every
+# seam is measured on both. A count with no stitcher of its own would be measured on the
+# second alone.
+CAMERAS = 2
+DEDICATED_STITCHERS = {2: "CudaStitchPano"}
+N_CAMERA_STITCHER = "CudaStitchPanoN"
+# What a runtime prints when it builds its stitcher, from the stitcher object: the hm-cupano
+# class and the camera count.
+STITCHER = re.compile(r"^HSTREAM_STITCHER class=(\S+) cameras=(\d+)$", re.M)
 PERF = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s+\(([0-9]+(?:\.[0-9]+)?)\)")
 STATE_PATTERNS = (
     "config.yaml", "*.pto", "mapping_*.tif", "seam_file.png", "stitching_*",
@@ -118,8 +128,7 @@ def stages(backend, case=None):
     decode = pipeline.stage("DEC", backend, count=2)
     if case is not None and case.mode == "decode":
         return [decode, pipeline.stage("STITCH", backend, role="off")]
-    detail = mode_title(case.mode) if case else ""
-    return [decode, pipeline.stage("STITCH", backend, detail, role="measured")]
+    return [decode, pipeline.stage("STITCH", backend, case.title if case else "", role="measured")]
 
 
 class Console:
@@ -129,7 +138,7 @@ class Console:
         self.console = RichConsole(file=self.stream, force_terminal=self.color, force_jupyter=False,
                                    color_system="auto" if self.color else None, no_color=not self.color,
                                    markup=False, highlight=False, width=None if self.color else 110)
-        self.round = self.live = self.current = None
+        self.round = self.mode = self.live = self.current = None
         self.first_frame = self.first_frame_at = None
         self.rows = {}
         self.completed = self.total = self.seconds = self.warmup = 0
@@ -162,8 +171,7 @@ class Console:
 
     @contextmanager
     def watch(self, args):
-        self.rows = {case.mode: {"case": case, "done": 0, "fps": None, "seconds": 0, "status": "queued"}
-                     for case in cases()}
+        self.rows = {case.name: {"case": case, "done": 0, "fps": None, "status": "queued"} for case in cases()}
         self.total = len(self.rows) * args.repetitions
         self.completed, self.repetitions = 0, args.repetitions
         self.seconds, self.warmup = args.seconds, args.warmup
@@ -196,16 +204,19 @@ class Console:
         self.first_frame = self.first_frame_at = self.rate = None
         self.phase = "Starting / loading calibration"
         self.telemetry = None
-        if case.mode in self.rows:
-            self.rows[case.mode]["status"] = "running"
+        if case.name in self.rows:
+            self.rows[case.name]["status"] = "running"
         if repetition != self.round:
             if not self.live:
                 self.write(f"\nRound {repetition} of {repetitions}", "1;36")
-            self.round = repetition
+            self.round, self.mode = repetition, None
+        if case.mode != self.mode:
+            if not self.live:
+                self.write(f"  {mode_title(case.mode)}", "1")
+            self.mode = case.mode
         if not self.live:
-            self.write(f"  {mode_title(case.mode)}", "1")
             self.write("    Measuring source/decode baseline..." if case.mode == "decode" else
-                       "    Measuring stitching throughput...")
+                       f"    Measuring {stitcher_title(case.blend_n)}...")
         self.tick(force=True)
 
     def sample(self, fps, line, elapsed):
@@ -235,7 +246,6 @@ class Console:
     def finish(self, result):
         row = self.rows.get(result["case"])
         if row is not None:
-            row["seconds"] += result["wall_seconds"]
             row["status"] = "done" if result["valid"] else "failed"
             if result["valid"]:
                 row["done"] += 1
@@ -243,10 +253,18 @@ class Console:
                 self.completed += 1
         self.current = None
         self.tick(force=True)
-        label = mode_title(result["mode"])
+        label = case_title(result["mode"], result["blend_n"])
         detail = f"{result['fps']:.2f} FPS" if result["valid"] else result.get("error", "failed")
         self.write(f"  {'✓' if result['valid'] else '✗'} Round {result['repetition']} · {label}: "
                    f"{detail} · {duration(result['wall_seconds'])}", "32" if result["valid"] else "1;31")
+
+    def cell(self, case):
+        """A case's last rate and its runs so far, in the colour of its state."""
+        row = self.rows[case.name]
+        state = row["status"]
+        style = {"running": "bold cyan", "done": "green", "failed": "bold red", "queued": "dim"}[state]
+        runs = f"{row['done']}/{self.repetitions}" + (f" {state}" if state in ("running", "failed") else "")
+        return Text(f"{row['fps']:.2f}" if row["fps"] is not None else "—", style=style), Text(runs, style=style)
 
     def render(self):
         progress = Progress(TextColumn("{task.description}"), BarColumn(bar_width=None),
@@ -255,8 +273,7 @@ class Console:
                           detail=f"{self.completed}/{self.total} runs · {duration(time.monotonic() - self.suite_started)}")
         status = Text("Preparing next run", style="dim")
         if self.current:
-            label = mode_title(self.current.mode)
-            status = Text(f"Round {self.round}/{self.repetitions} · {label}\n", style="bold cyan")
+            status = Text(f"Round {self.round}/{self.repetitions} · {self.current.title}\n", style="bold cyan")
             status.append(self.phase, style="yellow")
             rate = f" · {self.rate:.2f} FPS" if self.rate is not None else ""
             status.append(f"{rate} · elapsed {duration(time.monotonic() - self.case_started)}", style="")
@@ -267,40 +284,62 @@ class Console:
             if meters:
                 status.append("\n")
                 status.append(meters, style="dim")
+        # A row per seam, with the stitchers side by side. The source baseline runs no stitcher
+        # and has a line of its own.
+        baseline = Text("  " + mode_title("decode"))
         table = Table(box=box.SIMPLE, expand=True, padding=(0, 1))
-        for title, justify in (("Case", "left"), ("Runs", "right"),
-                               ("Last FPS", "right"), ("Time", "right"), ("Status", "left")):
-            table.add_column(title, justify=justify)
-        for row in self.rows.values():
-            case = row["case"]
-            state = row["status"]
-            seconds = row["seconds"] + (time.monotonic() - self.case_started if self.current == case else 0)
-            style = {"running": "bold cyan", "done": "green", "failed": "bold red", "queued": "dim"}[state]
-            table.add_row(mode_title(case.mode),
-                          f"{row['done']}/{self.repetitions}", f"{row['fps']:.2f}" if row["fps"] is not None else "—",
-                          duration(seconds), Text(state, style=style))
+        table.add_column("Seam")
+        for blend_n in stitchers():
+            table.add_column(f"{stitcher_title(blend_n)} FPS", justify="right")
+            table.add_column("Runs")
+        if self.rows:
+            rate, runs = self.cell(Case("decode"))
+            baseline = Text.assemble(baseline, " · ", rate, " FPS · " if rate.plain != "—" else " · ", runs)
+            for mode in MODES:
+                table.add_row(mode_title(mode),
+                              *(text for blend_n in stitchers() for text in self.cell(Case(mode, blend_n))))
         # What the GPU is doing in this run: the stitcher's box is coloured as the stage
         # under test, and dimmed and marked off while the source baseline runs without it.
         return self.panel("Stitching Calibration", stages(getattr(self, "backend", "nvidia"), self.current),
-                          "discard", status, progress, table)
+                          "discard", status, progress, baseline, table)
 
     def summary(self, summary, report):
+        def rate(case):
+            row = summary.get(case.name)
+            return f"{row['fps']:.2f}" if row else "—"
+
+        # A row per seam: each stitcher's rate, and the N-camera stitcher against the dedicated one.
+        compared = len(stitchers()) == 2
         table = Table(title="Stitching results · mean FPS", box=box.ROUNDED, header_style="bold cyan")
         table.add_column("Seam")
-        table.add_column("FPS", justify="right")
+        for blend_n in stitchers():
+            table.add_column(stitcher_title(blend_n), justify="right")
+        if compared:
+            table.add_column(COMPARISON, justify="right")
         for mode in MODES:
-            row = summary.get(mode)
-            table.add_row(mode_title(mode), f"{row['fps']:.2f}" if row else "—")
+            cells = [rate(Case(mode, blend_n)) for blend_n in stitchers()]
+            if compared:
+                value = change(summary.get(Case(mode, True).name), summary.get(Case(mode).name))
+                cells.append(Text(f"{value:+.1f}%", style="green" if value >= 0 else "yellow")
+                             if value is not None else Text("—"))
+            table.add_row(mode_title(mode), *cells)
         self.console.print(table)
         if "decode" in summary:
-            self.write(f"Source/decode baseline: {summary['decode']['fps']:.2f} FPS per camera", "1;32")
-        evidence = Table(title="Bottleneck evidence", box=box.SIMPLE, header_style="bold cyan")
+            busy = gpu_load(summary["decode"])
+            self.write(f"Source/decode baseline: {summary['decode']['fps']:.2f} FPS per camera" +
+                       (f" · GPU busy {busy}" if busy != "—" else ""), "1;32")
+        # Cases at one rate, as those that decoding limits, are told apart by how busy they kept the GPU.
+        evidence = Table(title="GPU load and bottleneck evidence", box=box.SIMPLE, header_style="bold cyan")
         evidence.add_column("Seam", no_wrap=True)
+        evidence.add_column("Stitcher", no_wrap=True)
+        evidence.add_column("GPU busy", no_wrap=True, justify="right")
+        evidence.add_column("Run range", no_wrap=True, justify="right")
         evidence.add_column("Evidence", style="yellow")
-        for mode in MODES:
-            row = summary.get(mode)
+        for case in cases()[1:]:
+            row = summary.get(case.name)
             if row:
-                evidence.add_row(mode_title(mode), row["bottleneck"])
+                evidence.add_row(mode_title(case.mode), stitcher_title(case.blend_n), gpu_load(row),
+                                 gpu_load_range(row), row["bottleneck"])
         self.console.print(evidence)
         self.write(f"Report: {report}", "1;36")
 
@@ -309,15 +348,84 @@ def mode_title(mode):
     return {"laplacian": "Laplacian", "alpha": "Alpha", "gpu-hard-seam": "Hard seam", "decode": "Source baseline"}[mode]
 
 
+def stitchers():
+    """Whether each stitcher a seam is measured on is the N-camera one: the dedicated one first, where there is one."""
+    return ([False] if CAMERAS in DEDICATED_STITCHERS else []) + [True]
+
+
+def stitcher_title(blend_n):
+    return "BlendN" if blend_n else f"{CAMERAS}-camera"
+
+
+# The N-camera stitcher's rate against the dedicated one's, for the same seam.
+COMPARISON = f"{stitcher_title(True)} vs {stitcher_title(False)}"
+
+
+def case_title(mode, blend_n):
+    """`Alpha · BlendN`. The source baseline runs no stitcher and has only its name."""
+    if mode == "decode":
+        return mode_title(mode)
+    return f"{mode_title(mode)} · {stitcher_title(blend_n)}"
+
+
+def change(row, reference):
+    """How much faster `row` was than `reference`, in percent, where both were measured."""
+    return 100 * (row["fps"] / reference["fps"] - 1) if row and reference and reference["fps"] else None
+
+
+def gpu_load(row):
+    """How busy a case kept the GPU: `49.3%`, with `· SM 27.6%` where the GPU has an SM occupancy
+    counter, or a dash where no counter was read.
+
+    Two cases at one rate differ in this, as two that decoding limits do: the lower figure is
+    the cheaper stitcher.
+    """
+    hardware = (row or {}).get("hardware", {})
+    if "gpu_percent" not in hardware:
+        return "—"
+    occupancy = hardware.get("sm_occupancy_percent")
+    return f"{hardware['gpu_percent']:.1f}%" + (f" · SM {occupancy:.1f}%" if occupancy is not None else "")
+
+
+def gpu_load_range(row):
+    """The lowest and highest GPU busy among a case's runs, as its rate's run range: `45.1–96.7`, or a dash.
+
+    A range much wider than another case's is a run during which something else used the GPU.
+    """
+    span = (row or {}).get("gpu_busy_range")
+    return f"{span[0]:.1f}–{span[1]:.1f}" if span else "—"
+
+
 CONSOLE = Console()
 
 
 @dataclass(frozen=True)
 class Case:
     mode: str
+    # hm-cupano's N-camera stitcher, in place of the one written for this camera count.
+    blend_n: bool = False
+
+    @property
+    def name(self):
+        """The key of the case's results and of its run directories. The dedicated stitcher keeps the seam's name."""
+        return f"{self.mode}-blend-n" if self.blend_n else self.mode
+
+    @property
+    def title(self):
+        return case_title(self.mode, self.blend_n)
+
+    @property
+    def stitcher(self):
+        """The hm-cupano class a run of this case builds. The source baseline builds none."""
+        if self.mode == "decode":
+            return None
+        return N_CAMERA_STITCHER if self.blend_n else DEDICATED_STITCHERS[CAMERAS]
+
 
 def cases():
-    return [Case("decode")] + [Case(mode) for mode in MODES]
+    # The stitchers of one seam run one after the other, so that the two rates compared are
+    # measured close together.
+    return [Case("decode")] + [Case(mode, blend_n) for mode in MODES for blend_n in stitchers()]
 
 
 def digest(path):
@@ -679,7 +787,8 @@ def command(args, case, overlay):
                   f"--options=pipeline.application.perf-measurement-interval-sec={args.perf_interval}",
                   f"--options=stitching.enabled={'false' if case.mode == 'decode' else 'true'}"]
         if case.mode != "decode":
-            result.append(f"--options=stitching.blend_mode={case.mode}")
+            result += [f"--options=stitching.blend_mode={case.mode}",
+                       f"--options=stitching.use_cuda_pano_n={'true' if case.blend_n else 'false'}"]
         if args.start_time is not None:
             result.append(f"--start-time={args.start_time}")
         return result
@@ -694,7 +803,8 @@ def command(args, case, overlay):
     if case.mode == "decode":
         result += [f"--settings-overlay={overlay}", "--options=stitching.enabled=false"]
     else:
-        result += [f"--stitcher-blend-mode={case.mode}", "--options=stitching.enabled=true"]
+        result += [f"--stitcher-blend-mode={case.mode}", "--options=stitching.enabled=true",
+                   f"--options=stitching.use_cuda_pano_n={'true' if case.blend_n else 'false'}"]
     return result
 
 
@@ -773,6 +883,24 @@ def measured_rates(steady, columns, interval, backend="nvidia"):
 
 
 def validate_log(text, case, backend="nvidia"):
+    """Require the run's own account of what it ran to be the case: its stages and its stitcher."""
+    validate_graph(text, case, backend)
+    # The stitcher is stated on every launch, and the runtime says which class it built. A
+    # run that built the other one, or none, measured something else.
+    built = set(STITCHER.findall(text))
+    expected = {(case.stitcher, str(CAMERAS))} if case.stitcher else set()
+    if built != expected:
+        def named(records):
+            return ", ".join(f"{name} for {count} cameras" for name, count in sorted(records)) or "no stitcher"
+        raise ValueError(f"Runtime built {named(built)}, not {named(expected)}")
+
+
+def validate_graph(text, case, backend="nvidia"):
+    """Require the stages of `case`, and no others, in a run that completed.
+
+    On AMD that is the benchmark's record of its seam. Either stitcher passes: a caller
+    that leaves that choice to the game's saved configuration checks only this.
+    """
     if backend == "amd":
         expected = f"HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode={case.mode} sink=discard"
         if expected not in text.splitlines() or not re.search(r"^HSTREAM_STITCH_BENCHMARK_COMPLETE frames=[1-9]\d*$", text, re.M):
@@ -1047,11 +1175,11 @@ class NvmlGpmOccupancy:
 
 
 def run_case(args, case, repetition, env, overlay, calibration):
-    out = args.output / f"{case.mode}-r{repetition}"
+    out = args.output / f"{case.name}-r{repetition}"
     out.mkdir()
     argv = command(args, case, overlay)
     CONSOLE.case(case, repetition, args.repetitions)
-    result = {"case": case.mode, "mode": case.mode,
+    result = {"case": case.name, "mode": case.mode, "blend_n": case.blend_n, "stitcher": case.stitcher,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
 
     def validate(text):
@@ -1197,36 +1325,58 @@ def bottleneck(fps, ceiling, hardware):
 def write_report(args, runs, metadata):
     summary = {}
     for case in cases():
-        measured = [r for r in runs if r["case"] == case.mode and r["valid"]]
+        measured = [r for r in runs if r["case"] == case.name and r["valid"]]
         if not measured:
             continue
         fps = [r["fps"] for r in measured]
         keys = set().union(*(r["hardware"].keys() for r in measured))
-        summary[case.mode] = {"fps": statistics.mean(fps), "min_fps": min(fps), "max_fps": max(fps),
+        summary[case.name] = {"fps": statistics.mean(fps), "min_fps": min(fps), "max_fps": max(fps),
                               "runs": len(measured), "hardware": {
                                   k: statistics.mean(r["hardware"][k] for r in measured if k in r["hardware"])
                                   for k in sorted(keys)}}
+        busy = [r["hardware"]["gpu_percent"] for r in measured if "gpu_percent" in r["hardware"]]
+        if busy:
+            summary[case.name]["gpu_busy_range"] = [min(busy), max(busy)]
     ceiling = summary.get("decode", {}).get("fps", 0)
+    baseline_load = gpu_load(summary.get("decode"))
     lines = ["# Stitching benchmark", "", f"Game: `{args.game_id}`. Host: `{platform.node()}`. Status: **{metadata.get('status', 'running')}**.",
              f"GPU: **{metadata.get('gpu_name', 'unavailable')}**. Calibrated overlap: **{format_overlap(metadata.get('overlap_percent'))}**.", "",
              f"Pipeline: `{pipeline.line(stages(metadata.get('gpu_type', 'nvidia'))).plain}`. "
              f"{pipeline.LEGEND[:1].upper()}{pipeline.LEGEND[1:]}.", "",
              f"Source/decode baseline: **{ceiling:.2f} FPS per camera** " +
-             ("(synchronized VA pairs)." if metadata.get("gpu_type") == "amd" else "(slower camera, never the sum)."), "",
-             "| Seam | FPS | Run range | % of source baseline | Evidence |",
-             "|---|---:|---:|---:|---|"]
+             ("(synchronized VA pairs)." if metadata.get("gpu_type") == "amd" else "(slower camera, never the sum).") +
+             (f" GPU busy: {baseline_load}." if baseline_load != "—" else ""), "",
+             f"| Seam | Stitcher | FPS | Run range | % of source baseline | {COMPARISON} | GPU busy | "
+             "GPU busy range | Evidence |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---|"]
     for case in cases()[1:]:
-        if case.mode not in summary:
+        if case.name not in summary:
             continue
-        row = summary[case.mode]
+        row = summary[case.name]
         same_rate = len({Fraction(f["r_frame_rate"]) for f in metadata["source_formats"]}) == 1
         row["bottleneck"] = (bottleneck(row["fps"], ceiling, row["hardware"]) if same_rate else
                              "Mixed source clocks: compare per-camera rates separately")
         percentage = 100 * row["fps"] / ceiling if ceiling else 0
-        lines.append(f"| {case.mode} | {row['fps']:.2f} | "
-                     f"{row['min_fps']:.2f}–{row['max_fps']:.2f} | {percentage:.1f}% | {row['bottleneck']} |")
+        # The N-camera stitcher against the dedicated one on the same seam.
+        faster = change(row, summary.get(Case(case.mode).name)) if case.blend_n else None
+        lines.append(f"| {case.mode} | {stitcher_title(case.blend_n)} | "
+                     f"{row['fps']:.2f} | {row['min_fps']:.2f}–{row['max_fps']:.2f} | {percentage:.1f}% | "
+                     f"{f'{faster:+.1f}%' if faster is not None else '—'} | {gpu_load(row)} | "
+                     f"{gpu_load_range(row)} | {row['bottleneck']} |")
     amd = metadata.get("gpu_type") == "amd"
-    lines += ["", run_sentence(args) + " Case order reverses on alternate repetitions.", "",
+    dedicated = DEDICATED_STITCHERS.get(CAMERAS)
+    lines += ["", (f"Each seam is measured on two of hm-cupano's stitchers, on the same {CAMERAS} "
+                   f"cameras: `{dedicated}` ({stitcher_title(False)}), which is written for that count, and "
+                   if dedicated else
+                   f"hm-cupano has no stitcher written for {CAMERAS} cameras. Each seam is measured on ") +
+              f"`{N_CAMERA_STITCHER}` ({stitcher_title(True)}), which takes two to eight and blends with the "
+              "`cudaBlendN` kernels. `stitching.use_cuda_pano_n` chooses between them, and a run counts only when "
+              "its log names the class it was asked for. Two cases that both run at the source baseline are limited "
+              "by decoding, and their rates say nothing about the stitchers. GPU busy then does: it is the share of "
+              "the measured time the GPU was working, as its driver reports it, with SM occupancy where the GPU has "
+              "that counter, and at one rate the lower figure is the cheaper stitcher. Its range over a case's runs is "
+              "beside it: one much wider than another case's is a run during which something else used the GPU.", "",
+              run_sentence(args) + " Case order reverses on alternate repetitions.", "",
               ("AMD reads synchronized camera pairs through the Program VA readers. The baseline discards each pair "
                "after VA conversion. Each stitching case also runs the saved HIP FP16 stitcher and releases its "
                "completed panorama. All cases use the same camera alignment, geometry and start. "

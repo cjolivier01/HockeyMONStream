@@ -21,7 +21,8 @@ job to an eligible NVIDIA worker. AMD compute-side Program jobs and the
 hardware WebRTC archive branch still need qualification.
 
 `make benchmark-stitching GAME_ID=<game> GPU_TYPE=amd` benchmarks the paired VA
-readers and three seam modes through the saved HIP FP16 stitcher.
+readers and three seam modes through the saved HIP FP16 stitcher, each with
+hm-cupano's two-camera stitcher and with its N-camera one.
 `benchmark-decode` sends each selected camera's native VA surfaces to its own
 unpaced fakesink. `benchmark-detection` adds the MIGraphX detector to the paired
 readers and the saved stitcher and discards its detections, for each selected
@@ -68,6 +69,17 @@ signs. It applies after the saved game and application settings. Explicit
 stitcher blend settings, where the native spelling takes precedence. Both CLIs
 use the same 16 MiB read limit and
 reject file symlinks. [Run settings](shared-ui-backends.md)
+
+`stitching.use_cuda_pano_n` chooses hm-cupano's stitcher for the two cameras,
+as on NVIDIA: the two-camera `CudaStitchPano` (`false`, the baseline's value)
+or the N-camera `CudaStitchPanoN`. Both AMD runners take it: the default one
+through `ProgramLaunchConfig` and the streaming one as the shared stitcher's
+`use-cuda-pano-n` property. `stitching/PanoStitcher.h` holds either stitcher,
+and `pano_stitcher_test`, among the portable GPU tests, holds the two to the
+same picture on HIP wherever a camera covers the canvas. The stitch stage
+(`AmdStitcher`) prints the `HSTREAM_STITCHER` record of the stitcher it
+built, in a Program run as in a benchmark, as the shared stitcher element
+does. See [stitching benchmark](stitching-benchmark.md).
 
 AMD Program accepts `--clip-end-time` in seconds or `HH:MM:SS[.fraction]`.
 It resolves the absolute boundary against the explicit start or saved Playback

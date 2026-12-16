@@ -42,6 +42,13 @@ decode = "--options=stitching.enabled=false" in args
 stitched = not decode or os.environ.get("FIXTURE_MISREPORT")
 print("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only downstream-video-stages=disabled")
 print("Enabled bins: \\n%s  sink0\\n  source0\\n  source1" % ("  hmstitcher\\n" if stitched else ""))
+if not decode:
+    # The stitcher element says which hm-cupano class it built, from the option of the launch.
+    n = "--options=stitching.use_cuda_pano_n=true" in args
+    assert n or "--options=stitching.use_cuda_pano_n=false" in args, args
+    said = {"other": [not n], "none": [], "both": [n, not n]}.get(os.environ.get("FIXTURE_STITCHER"), [n])
+    for built in said:
+        print("HSTREAM_STITCHER class=%s cameras=2" % ("CudaStitchPanoN" if built else "CudaStitchPano"))
 rate = 100 if decode else 60
 for value in (rate, rate + 1, rate + 2, rate + 3, 1):
     columns = "%d.00 (%d.00)" % (value, rate)
@@ -85,15 +92,30 @@ class BenchmarkTest(unittest.TestCase):
             self.assertIn("--time-limit=86400", argv)
             self.assertIn("--options=runtime.amd.gpu_id=1", argv)
             self.assertIn("--start-time=00:05", argv)
+            stitcher = ""
             if case.mode != "decode":
                 self.assertIn("--options=stitching.blend_mode=" + case.mode, argv)
-            text = (f"HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode={case.mode} "
-                    "sink=discard\nHSTREAM_STITCH_BENCHMARK_COMPLETE frames=30")
+                self.assertIn("--options=stitching.use_cuda_pano_n=" + str(case.blend_n).lower(), argv)
+                stitcher = f"HSTREAM_STITCHER class={case.stitcher} cameras=2\n"
+            else:
+                # The baseline runs no stitcher, so there is none to choose.
+                self.assertFalse(any("use_cuda_pano_n" in option or "blend_mode" in option for option in argv))
+            text = (f"HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode={case.mode} sink=discard\n{stitcher}"
+                    "HSTREAM_STITCH_BENCHMARK_COMPLETE frames=30")
             bench.validate_log(text, case, "amd")
             with self.assertRaises(ValueError):
                 bench.validate_log(text.replace("source=va-stereo", "source=wrong"), case, "amd")
             with self.assertRaises(ValueError):
                 bench.validate_log(text.replace("frames=30", "frames=0"), case, "amd")
+            if case.mode != "decode":
+                # The same record of the stitcher as the NVIDIA runtime prints.
+                other = bench.Case(case.mode, not case.blend_n)
+                with self.assertRaisesRegex(ValueError, f"^Runtime built {other.stitcher} for 2 cameras, not "
+                                                        f"{case.stitcher} for 2 cameras$"):
+                    bench.validate_log(text.replace(case.stitcher + " ", other.stitcher + " "), case, "amd")
+                with self.assertRaisesRegex(ValueError, "^Runtime built no stitcher, not "):
+                    bench.validate_log(text.replace(stitcher, ""), case, "amd")
+                bench.validate_graph(text.replace(stitcher, ""), case, "amd")
 
     def test_perf_columns_and_warmup(self):
         self.assertEqual(bench.parse_perf('**PERF:  17.50 (16.00) 17.25 (15.00) | Video 00:01'), [17.5, 17.25])
@@ -218,12 +240,17 @@ Missing plugins
         for stream, color in ((Terminal(), True), (io.StringIO(), False)):
             console = bench.Console(stream)
             console.case(bench.Case('alpha'), 1, 3)
+            console.case(bench.Case('alpha', True), 1, 3)
             console.case(bench.Case('laplacian'), 1, 3)
+            # The next round runs the cases in reverse, so it begins with the seam this one ended on.
+            console.case(bench.Case('laplacian', True), 2, 3)
             text = stream.getvalue()
             self.assertEqual('\033[' in text, color)
-            self.assertEqual(text.count('Round 1 of 3'), 1)
-            self.assertEqual(text.count('Alpha'), 1)
-            self.assertIn('Laplacian', text)
+            self.assertEqual((text.count('Round 1 of 3'), text.count('Round 2 of 3')), (1, 1))
+            # A seam is headed once in a round, and each of its runs is announced with its stitcher.
+            for label, count in (('Alpha', 1), ('Laplacian', 2), ('Measuring 2-camera...', 2),
+                                 ('Measuring BlendN...', 2)):
+                self.assertEqual(text.count(label), count, label)
         with mock.patch.dict(os.environ, {'NO_COLOR': '', 'TERM': 'xterm'}):
             self.assertFalse(bench.Console(Terminal()).color)
 
@@ -270,17 +297,31 @@ Missing plugins
             def isatty(self):
                 return True
 
-        def run_row(console):
-            """The panel's row for the run in hand, without colour: only the filled part of its bar is drawn."""
+        def panel(console):
+            """The panel's rows, without colour."""
             recorder = bench.RichConsole(width=100, record=True, file=io.StringIO(), color_system=None)
             recorder.print(console.render())
-            return next(row for row in recorder.export_text().splitlines() if row.startswith('│ Run'))
+            return recorder.export_text().splitlines()
+
+        def run_row(console):
+            """The panel's row for the run in hand: only the filled part of its bar is drawn."""
+            return next(row for row in panel(console) if row.startswith('│ Run'))
+
+        def baseline_row(console):
+            """The source baseline's line: it runs no stitcher and is not in the table."""
+            return next(row for row in (row.strip('│ ') for row in panel(console)) if row.startswith('Source baseline ·'))
 
         stream = Terminal()
         args = SimpleNamespace(game_id='example', repetitions=2, seconds=60, warmup=15)
         console = bench.Console(stream)
         with self.assertRaisesRegex(ValueError, 'fixture failure'):
             with console.watch(args):
+                self.assertEqual(baseline_row(console), 'Source baseline · — · 0/2')
+                console.case(bench.Case('decode'), 1, 2)
+                self.assertEqual(baseline_row(console), 'Source baseline · — · 0/2 running')
+                console.finish({'case': 'decode', 'mode': 'decode', 'blend_n': False,
+                                'repetition': 1, 'wall_seconds': 5, 'fps': 102.5, 'valid': True})
+                self.assertEqual(baseline_row(console), 'Source baseline · 102.50 FPS · 1/2')
                 console.case(bench.Case('alpha'), 1, 2)
                 console.tick(force=True)
                 console.sample([60], '**PERF: 60.00 (60.00)', 10)
@@ -298,24 +339,32 @@ Missing plugins
                 self.assertIn('60/60 s', full)
                 self.assertGreater(full.count('━'), 20)
                 self.assertTrue(abs(2 * half.count('━') - full.count('━')) <= 2, (half, full))
-                console.finish({'case': 'alpha', 'mode': 'alpha',
+                console.finish({'case': 'alpha', 'mode': 'alpha', 'blend_n': False,
                                 'repetition': 1, 'wall_seconds': 40, 'fps': 60.5, 'valid': True})
-                console.case(bench.Case('laplacian'), 1, 2)
+                console.case(bench.Case('alpha', True), 1, 2)
                 # The next run's bar starts over.
                 self.assertIn('starting', run_row(console))
-                console.finish({'case': 'laplacian', 'mode': 'laplacian',
+                # The table has a row for each seam: each stitcher's last rate and its runs, under its name.
+                table = [row.strip('│ ').split() for row in panel(console)]
+                self.assertIn(['Seam', '2-camera', 'FPS', 'Runs', 'BlendN', 'FPS', 'Runs'], table)
+                self.assertIn(['Alpha', '60.50', '1/2', '—', '0/2', 'running'], table)
+                console.finish({'case': 'alpha-blend-n', 'mode': 'alpha', 'blend_n': True,
                                 'repetition': 1, 'wall_seconds': 3, 'valid': False, 'error': 'fixture failure'})
                 raise ValueError('fixture failure')
         text = stream.getvalue()
         for label in ('Run', 'starting', 'Warmup · 15s left', '0/60 s', 'Measuring steady throughput', '30/60 s',
-                      '60/60 s', '60.50', 'failed', '1/8',
+                      '60/60 s', '60.50', 'failed', '1/14',
                       '2 repetitions · each run 60 s from its first frame, the first quarter (15 s) warmup'):
             self.assertIn(label, text)
         self.assertNotIn('90/60 s', text)
         # The panel draws the stages each run uses: the stitcher is the one under test.
-        for label in ('DEC ×2', 'NVDEC', 'CUDA · Alpha', 'CUDA · Laplacian', 'discard',
+        for label in ('DEC ×2', 'NVDEC', 'CUDA · Alpha · 2-camera', 'CUDA · Alpha · BlendN', 'discard',
                       'not run: DETECT, TRACK, CROP, ENC'):
             self.assertIn(label, text)
+        # Each finished run is one line under the panel, with its stitcher.
+        plain = re.sub(r'\033\[[0-9;?]*[A-Za-z]', '', text)
+        self.assertIn('✓ Round 1 · Alpha · 2-camera: 60.50 FPS · 0:40', plain)
+        self.assertIn('✗ Round 1 · Alpha · BlendN: fixture failure · 0:03', plain)
         self.assertIsNone(console.live)
         self.assertIn('\033[?25h', text)  # Cursor restored even when the suite raises.
 
@@ -349,8 +398,8 @@ Missing plugins
             self.assertIn('DEC ×2 (NVDEC) ━▶ discard · off: STITCH · not run: DETECT, TRACK, CROP, ENC', short[1])
             self.assertNotIn('│ STITCH │', '\n'.join(short))
             console.console.height = 40
-            console.case(bench.Case('alpha'), 1, 1)
-            self.assertIn('CUDA · Alpha', '\n'.join(rows(console)))
+            console.case(bench.Case('alpha', True), 1, 1)
+            self.assertIn('CUDA · Alpha · BlendN', '\n'.join(rows(console)))
 
     @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': '100', 'LINES': '40'}, clear=True)
     def test_panel_boxes_need_the_width_inside_the_border_and_the_streams_own_arrows(self):
@@ -371,31 +420,31 @@ Missing plugins
         console = bench.Console(Terminal())
         with console.watch(args):
             console.case(bench.Case('alpha'), 1, 1)
-            # The boxes of this run are 41 columns wide with their sink, and the panel's border
+            # The boxes of this run are 52 columns wide with their sink, and the panel's border
             # and padding take four more. One column short of that the pipeline is one line.
-            fits = drawn(console, 45)
-            self.assertIn('┃ CUDA · Alpha ┃', fits)
-            self.assertEqual(max(len(row) for row in fits.splitlines()), 45)
-            narrow = drawn(console, 44)
+            fits = drawn(console, 56)
+            self.assertIn('┃ CUDA · Alpha · 2-camera ┃', fits)
+            self.assertEqual(max(len(row) for row in fits.splitlines()), 56)
+            narrow = drawn(console, 55)
             self.assertNotIn('┃', narrow)
-            self.assertIn('DEC ×2 (NVDEC) ━▶ [STITCH (CUDA ·', narrow)
-        # A stream that cannot show the arrow gets ASCII ones in both forms. Its boxes are one
-        # column narrower because the middle dot becomes a comma.
+            self.assertIn('DEC ×2 (NVDEC) ━▶ [STITCH (CUDA · Alpha', narrow)
+        # A stream that cannot show the arrow gets ASCII ones in both forms. Its boxes are two
+        # columns narrower, a comma for each middle dot with its spaces, and fit two columns sooner.
         console = bench.Console(Latin())
         with console.watch(args):
             console.case(bench.Case('alpha'), 1, 1)
-            boxes = drawn(console, 44)
-            self.assertIn('┃ CUDA, Alpha ┃', boxes)
+            boxes = drawn(console, 54)
+            self.assertIn('┃ CUDA, Alpha, 2-camera ┃', boxes)
             self.assertRegex(boxes, r'DEC x2 . -> . +STITCH +. -> discard')
-            self.assertEqual(max(len(row) for row in boxes.splitlines()), 44)
-            line = drawn(console, 43)
+            self.assertEqual(max(len(row) for row in boxes.splitlines()), 54)
+            line = drawn(console, 53)
             self.assertNotIn('┃', line)
-            self.assertIn('DEC x2 (NVDEC) -> [STITCH (CUDA,', line)
+            self.assertIn('DEC x2 (NVDEC) -> [STITCH (CUDA, Alpha', line)
             # And where the terminal is too short for the boxes, however wide it is.
             console.console.height = len(drawn(console, 100).splitlines())
             short = drawn(console, 100)
             self.assertNotIn('┃', short)
-            self.assertIn('DEC x2 (NVDEC) -> [STITCH (CUDA, Alpha)] -> discard', short)
+            self.assertIn('DEC x2 (NVDEC) -> [STITCH (CUDA, Alpha, 2-camera)] -> discard', short)
             for text in (boxes, line, short):
                 self.assertNotIn('━▶', text)
                 self.assertNotIn('×', text)
@@ -414,7 +463,7 @@ Missing plugins
         text = re.sub(r'\033\[[0-9;?]*[A-Za-z]', '', stream.getvalue())
         # The header names what runs each stage on this backend, and so does the panel.
         self.assertIn('Pipeline: DEC ×2 (VA-API) ━▶ [STITCH (HIP)] ━▶ discard · not run: DETECT, TRACK, CROP, ENC', text)
-        for label in ('VA-API', 'HIP · Alpha'):
+        for label in ('VA-API', 'HIP · Alpha · 2-camera'):
             self.assertIn(label, text.partition('Pipeline: ')[2].partition('\n')[2])
         self.assertNotIn('NVDEC', text)
         with tempfile.TemporaryDirectory() as directory:
@@ -476,11 +525,48 @@ Missing plugins
             with console.watch(args):
                 console.case(bench.Case('alpha'), 1, 1)
                 console.tick(force=True)
-            console.summary({'decode': {'fps': 100},
-                             'alpha': {'fps': 75, 'bottleneck': 'GPU limited'}}, Path('/tmp/report.md'))
+            rates = {'decode': {'fps': 100, 'hardware': {'gpu_percent': 12.34}},
+                     'alpha': {'fps': 60, 'bottleneck': 'GPU limited',
+                               'hardware': {'gpu_percent': 49.26, 'sm_occupancy_percent': 27.64},
+                               'gpu_busy_range': [45.14, 96.66]},
+                     'alpha-blend-n': {'fps': 57, 'bottleneck': 'N limited', 'hardware': {'sm_occupancy_percent': 30}},
+                     'gpu-hard-seam': {'fps': 75, 'bottleneck': 'GPU limited',
+                                       'hardware': {'gpu_percent': 40, 'decoder_percent': 99}},
+                     'gpu-hard-seam-blend-n': {'fps': 78, 'bottleneck': 'N limited'},
+                     # A seam with one stitcher measured has nothing to compare.
+                     'laplacian-blend-n': {'fps': 50, 'bottleneck': 'N limited'}}
+            console.summary(rates, Path('/tmp/report.md'))
         text = stream.getvalue()
         self.assertNotIn('\033', text)
-        for label in ('75.00', 'GPU limited', 'Completed 0/4',
+        # For each seam: each stitcher's rate, and the N-camera stitcher against the two-camera one.
+        cells = [[cell.strip() for cell in row.strip('│').split('│')] for row in text.splitlines()
+                 if row.startswith('│')]
+        self.assertEqual(cells, [['Seam', '2-camera', 'BlendN', 'BlendN vs 2-camera'],
+                                 ['Laplacian', '—', '50.00', '—'],
+                                 ['Alpha', '60.00', '57.00', '-5.0%'],
+                                 ['Hard seam', '75.00', '78.00', '+4.0%']])
+        # How busy each case kept the GPU, beside the evidence: the figure that tells two cases at
+        # one rate apart, and its range over the case's runs. SM occupancy joins it where it was
+        # sampled, and a case with no GPU counter has dashes.
+        evidence = [row.split() for row in text.partition('GPU load and bottleneck evidence')[2].splitlines()
+                    if 'limited' in row]
+        self.assertEqual(evidence, [['Laplacian', 'BlendN', '—', '—', 'N', 'limited'],
+                                    ['Alpha', '2-camera', '49.3%', '·', 'SM', '27.6%', '45.1–96.7', 'GPU', 'limited'],
+                                    ['Alpha', 'BlendN', '—', '—', 'N', 'limited'],
+                                    ['Hard', 'seam', '2-camera', '40.0%', '—', 'GPU', 'limited'],
+                                    ['Hard', 'seam', 'BlendN', '—', '—', 'N', 'limited']])
+        self.assertEqual(text.partition('GPU load and bottleneck evidence')[2].split()[:7],
+                         ['Seam', 'Stitcher', 'GPU', 'busy', 'Run', 'range', 'Evidence'])
+        self.assertIn('Source/decode baseline: 100.00 FPS per camera · GPU busy 12.3%\n', text)
+        self.assertEqual(bench.gpu_load(None), '—')
+        self.assertEqual(bench.gpu_load({'fps': 1}), '—')
+        self.assertEqual(bench.gpu_load({'hardware': {'gpu_percent': 0}}), '0.0%')
+        self.assertEqual(bench.gpu_load({'hardware': {'gpu_percent': 95.04, 'sm_occupancy_percent': 0}}),
+                         '95.0% · SM 0.0%')
+        self.assertEqual(bench.gpu_load_range(None), '—')
+        self.assertEqual(bench.gpu_load_range({'hardware': {'gpu_percent': 50}}), '—')
+        self.assertEqual(bench.gpu_load_range({'gpu_busy_range': [0, 0]}), '0.0–0.0')
+        for label in ('GPU limited', 'Completed 0/7',
                       'Pipeline: DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard · not run: DETECT, TRACK, CROP, ENC',
                       '[stage] is the one being measured; a baseline runs without it.'):
             self.assertIn(label, text)
@@ -490,6 +576,48 @@ Missing plugins
         self.assertIn('hardware decode', bench.bottleneck(99, 100, {'decoder_percent': 99}))
         self.assertIn('GPU stitching', bench.bottleneck(60, 100, {'gpu_percent': 99}))
         self.assertIn('needs profiling', bench.bottleneck(60, 100, {'gpu_percent': 25}))
+
+    def test_report_tells_cases_at_one_rate_apart_by_gpu_load(self):
+        def run(case, hardware, repetition=1, fps=None):
+            fps = fps or (100 if case.mode == 'decode' else 92.12 if case.blend_n else 97)
+            return {'case': case.name, 'valid': True, 'fps': fps, 'hardware': hardware, 'repetition': repetition}
+
+        two, n = bench.Case('laplacian'), bench.Case('laplacian', True)
+        runs = [run(bench.Case('decode'), {'gpu_percent': 13.1, 'decoder_percent': 99}),
+                run(two, {'gpu_percent': 49.2, 'sm_occupancy_percent': 27.5, 'decoder_percent': 99}),
+                run(two, {'gpu_percent': 49.4, 'sm_occupancy_percent': 27.7, 'decoder_percent': 99}, 2),
+                run(n, {'gpu_percent': 55}),
+                run(n, {'gpu_percent': 57}, 2),
+                # Another seam, at other rates.
+                run(bench.Case('alpha'), {'gpu_percent': 30}, fps=80),
+                run(bench.Case('alpha', True), {'gpu_percent': 31}, fps=84)]
+        with tempfile.TemporaryDirectory() as directory:
+            args = SimpleNamespace(game_id='example', output=Path(directory), seconds=60, warmup=15)
+            summary = bench.write_report(args, runs, {'gpu_type': 'nvidia', 'source_formats': [{'r_frame_rate': '60/1'}] * 2})
+            report = (Path(directory) / 'REPORT.md').read_text()
+            # A case none of whose runs read a GPU counter has no range.
+            uncounted = bench.write_report(args, [run(two, {'decoder_percent': 99})],
+                                           {'gpu_type': 'nvidia', 'source_formats': []})[two.name]
+        rows = [[cell.strip() for cell in line.strip('|').split('|')] for line in report.splitlines()
+                if line.startswith('| laplacian')]
+        # What the GPU did during a case is beside its rate: the mean of the case's runs, with SM
+        # occupancy where it was sampled, and the lowest and highest of its runs. The N-camera
+        # stitcher's rate is given against the two-camera one's.
+        self.assertEqual(rows, [
+            ['laplacian', '2-camera', '97.00', '97.00–97.00', '97.0%', '—', '49.3% · SM 27.6%', '49.2–49.4',
+             'Near hardware decode ceiling'],
+            ['laplacian', 'BlendN', '92.12', '92.12–92.12', '92.1%', '-5.0%', '56.0%', '55.0–57.0',
+             'Below source baseline; CPU, I/O or synchronization needs profiling']])
+        # Each seam's N-camera stitcher is compared with the two-camera one of that seam.
+        alpha = [[cell.strip() for cell in line.strip('|').split('|')] for line in report.splitlines()
+                 if line.startswith('| alpha')]
+        self.assertEqual([row[:3] + row[5:6] for row in alpha],
+                         [['alpha', '2-camera', '80.00', '—'], ['alpha', 'BlendN', '84.00', '+5.0%']])
+        self.assertEqual((summary[two.name]['gpu_busy_range'], summary[n.name]['gpu_busy_range']),
+                         ([49.2, 49.4], [55, 57]))
+        self.assertNotIn('gpu_busy_range', uncounted)
+        self.assertEqual((bench.gpu_load(uncounted), bench.gpu_load_range(uncounted)), ('—', '—'))
+        self.assertIn('(slower camera, never the sum). GPU busy: 13.1%.\n', report)
 
     def test_calibrated_overlap_uses_mapping_coverage(self):
         try:
@@ -534,8 +662,21 @@ Missing plugins
             self.assertEqual(bench.tiff_placement(path), (2, 0, 4, 2))
 
     def test_matrix_and_decode_overlay_preserve_chapters(self):
-        self.assertEqual(len(bench.cases()), 4)
-        self.assertEqual([c.mode for c in bench.cases()[1:]], list(bench.MODES))
+        # The source baseline, then every seam on both stitchers, the two stitchers of a seam
+        # one after the other.
+        self.assertEqual(bench.cases()[0], bench.Case('decode'))
+        self.assertEqual([(c.mode, c.blend_n) for c in bench.cases()[1:]],
+                         [(mode, n) for mode in bench.MODES for n in (False, True)])
+        self.assertEqual(len(bench.cases()), 7)
+        self.assertEqual(len({case.name for case in bench.cases()}), 7)
+        # A case of the two-camera stitcher keeps the name it had before there was a choice.
+        self.assertEqual([case.name for case in bench.cases()[:3]], ['decode', 'laplacian', 'laplacian-blend-n'])
+        self.assertEqual([(case.stitcher, case.title) for case in bench.cases()[:3]],
+                         [(None, 'Source baseline'), ('CudaStitchPano', 'Laplacian · 2-camera'),
+                          ('CudaStitchPanoN', 'Laplacian · BlendN')])
+        # A camera count hm-cupano has no stitcher of its own for is measured on the N-camera one alone.
+        with mock.patch.object(bench, 'CAMERAS', 4):
+            self.assertEqual([(c.mode, c.blend_n) for c in bench.cases()[1:]], [(mode, True) for mode in bench.MODES])
         formats = [{'width': 7680, 'height': 4320, 'r_frame_rate': '60000/1001'}] * 2
         overlay = bench.decode_config(Path('/private/game'), [[Path('a.mp4'), Path('b.mp4')], [Path('c.mp4')]], formats)
         self.assertFalse(overlay['stitching']['enabled'])
@@ -575,11 +716,51 @@ Missing plugins
     def test_graph_rejects_analytics_and_incomplete_runs(self):
         text = ('HSTREAM_PIPELINE_MODE mode=stitching-calibration-only\nEnabled bins: \n'
                 '  hmstitcher\n  source0\n  source1\n  sink0\nApp run successful\n')
-        bench.validate_log(text, bench.Case('laplacian'))
+        bench.validate_graph(text, bench.Case('laplacian'))
+        with self.assertRaisesRegex(ValueError, 'Unexpected stages'):
+            bench.validate_graph(text.replace('  sink0', '  tracker\n  sink0'), bench.Case('laplacian'))
+        with self.assertRaisesRegex(ValueError, 'successful completion'):
+            bench.validate_graph(text.replace('App run successful', 'Failed'), bench.Case('laplacian'))
+        # A case is checked for its graph before its stitcher.
         with self.assertRaisesRegex(ValueError, 'Unexpected stages'):
             bench.validate_log(text.replace('  sink0', '  tracker\n  sink0'), bench.Case('laplacian'))
-        with self.assertRaisesRegex(ValueError, 'successful completion'):
-            bench.validate_log(text.replace('App run successful', 'Failed'), bench.Case('laplacian'))
+
+    def test_a_run_counts_only_with_the_stitcher_it_was_asked_for(self):
+        graph = ('HSTREAM_PIPELINE_MODE mode=stitching-calibration-only\nEnabled bins: \n'
+                 '  hmstitcher\n  source0\n  source1\n  sink0\n')
+        two = 'HSTREAM_STITCHER class=CudaStitchPano cameras=2\n'
+        n = 'HSTREAM_STITCHER class=CudaStitchPanoN cameras=2\n'
+        done = 'App run successful\n'
+        dedicated, blend_n = bench.Case('alpha'), bench.Case('alpha', True)
+        bench.validate_log(graph + two + done, dedicated)
+        bench.validate_log(graph + n + done, blend_n)
+        # A graph built twice in one run says it twice.
+        bench.validate_log(graph + n + graph + n + done, blend_n)
+        for text, case, message in (
+                (graph + n + done, dedicated, 'Runtime built CudaStitchPanoN for 2 cameras, not CudaStitchPano for 2 cameras'),
+                (graph + two + done, blend_n, 'Runtime built CudaStitchPano for 2 cameras, not CudaStitchPanoN for 2 cameras'),
+                (graph + done, dedicated, 'Runtime built no stitcher, not CudaStitchPano for 2 cameras'),
+                (graph + done, blend_n, 'Runtime built no stitcher, not CudaStitchPanoN for 2 cameras'),
+                # Both in one run: one of them was not the case's.
+                (graph + two + n + done, blend_n, 'Runtime built CudaStitchPano for 2 cameras, CudaStitchPanoN for 2 '
+                                                  'cameras, not CudaStitchPanoN for 2 cameras'),
+                (graph + two.replace('cameras=2', 'cameras=3') + done, dedicated,
+                 'Runtime built CudaStitchPano for 3 cameras, not CudaStitchPano for 2 cameras'),
+                # The record is a line of its own, as the runtime's console frames it.
+                (graph + 'nvinfer: ' + two + done, dedicated, 'Runtime built no stitcher, not CudaStitchPano'),
+                # And the whole of it: a runtime from before minimize blend was removed says more.
+                (graph + two.replace('cameras=2', 'cameras=2 minimize=0') + done, dedicated, 'Runtime built no stitcher'),
+                (graph + two.replace(' cameras=2', '') + done, dedicated, 'Runtime built no stitcher')):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, f'^{message}'):
+                bench.validate_log(text, case)
+        # The source baseline runs no stitcher.
+        baseline = graph.replace('  hmstitcher\n', '') + done
+        bench.validate_log(baseline, bench.Case('decode'))
+        with self.assertRaisesRegex(ValueError, '^Runtime built CudaStitchPano for 2 cameras, not no stitcher$'):
+            bench.validate_log(baseline + two, bench.Case('decode'))
+        # The graph alone is what a caller checks that leaves the stitcher to the game's configuration.
+        for record in ('', two, n):
+            bench.validate_graph(graph + record + done, dedicated)
 
     # A stand-in that tells the test its pid: the name appears only once the number is in it.
     PID = "Path('fixture.tmp').write_text(str(os.getpid())); os.replace('fixture.tmp', 'fixture.pid')"
@@ -604,6 +785,7 @@ Missing plugins
                 open('game/_hockeymon/game-operation.yaml', 'w').write('kind: pipeline')
                 print('HSTREAM_PIPELINE_MODE mode=stitching-calibration-only', flush=True)
                 print('Enabled bins: \\n  hmstitcher\\n  source0\\n  source1\\n  sink0', flush=True)
+                print('HSTREAM_STITCHER class=CudaStitchPano cameras=2', flush=True)
                 for fps in (60, 61, 62, 63, 1):
                     print(f'**PERF: {fps}.00 (60.00)', flush=True)
                     time.sleep(0.03)
@@ -617,10 +799,25 @@ Missing plugins
             # The first sample only says that frames have started, and the last is cut short.
             self.assertEqual(result['fps'], 62)
             self.assertEqual(result['hardware'], {})
-            self.assertTrue((root / 'alpha-r1/result.json').is_file())
+            saved = json.loads((root / 'alpha-r1/result.json').read_text())
+            # The result says which stitcher the run was, and the launch asked for it.
+            self.assertEqual((saved['blend_n'], saved['stitcher']), (False, 'CudaStitchPano'))
+            self.assertIn('--options=stitching.use_cuda_pano_n=false', saved['command'])
+            self.assertNotIn('--options=stitching.use_cuda_pano_n=true', saved['command'])
+            # The same runtime does not count as a run of the other stitcher.
+            with mock.patch.object(bench.shutil, 'which', return_value=None):
+                with self.assertRaisesRegex(ValueError, '^Runtime built CudaStitchPano for 2 cameras, not '
+                                                        'CudaStitchPanoN for 2 cameras$'):
+                    bench.run_case(args, bench.Case('alpha', True), 1, os.environ, root / 'decode.yaml', {})
+            refused = json.loads((root / 'alpha-blend-n-r1/result.json').read_text())
+            self.assertEqual((refused['valid'], refused['blend_n'], refused['stitcher']),
+                             (False, True, 'CudaStitchPanoN'))
+            self.assertIn('--options=stitching.use_cuda_pano_n=true', refused['command'])
+            self.assertNotIn('fps', refused)
 
+    STITCHER = "print('HSTREAM_STITCHER class=CudaStitchPano cameras=2', flush=True)"
     GRAPH = ("print('HSTREAM_PIPELINE_MODE mode=stitching-calibration-only', flush=True); "
-             "print('Enabled bins: \\n  hmstitcher\\n  source0\\n  source1\\n  sink0', flush=True)")
+             "print('Enabled bins: \\n  hmstitcher\\n  source0\\n  source1\\n  sink0', flush=True); " + STITCHER)
 
     def test_a_run_ends_by_the_wall_clock_and_counts_nothing_after_it(self):
         for backend in ('nvidia', 'amd'):
@@ -628,7 +825,7 @@ Missing plugins
                 root = Path(directory)
                 tail = " | pairs=6 interval-ns=100000000" if backend == 'amd' else ''
                 start = ("print('HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=alpha "
-                         "sink=discard', flush=True)" if backend == 'amd' else self.GRAPH)
+                         "sink=discard', flush=True); " + self.STITCHER if backend == 'amd' else self.GRAPH)
                 done = 'HSTREAM_STITCH_BENCHMARK_COMPLETE frames=30' if backend == 'amd' else 'App run successful'
                 # The NVIDIA runtime is a child of its launcher, run.sh, which does not act on the
                 # interrupt itself: the request has to reach the whole session, not its leader.
@@ -873,18 +1070,52 @@ Missing plugins
             self.assertIsNone(error, text)
             output = root / 'output'
             summary = json.loads((output / 'summary.json').read_text())
-            self.assertEqual(sorted(summary['summary']), sorted(case.mode for case in bench.cases()))
+            self.assertEqual(sorted(summary['summary']), sorted(case.name for case in bench.cases()))
             self.assertTrue(all(run['valid'] for run in summary['runs']))
             # The source baseline reports a rate per camera; a stitched case reports one.
             self.assertEqual(summary['summary']['decode']['fps'], 102)
-            self.assertEqual(summary['summary']['alpha']['fps'], 62)
+            self.assertEqual((summary['summary']['alpha']['fps'], summary['summary']['alpha-blend-n']['fps']), (62, 62))
             self.assertEqual(json.loads((output / 'metadata.json').read_text())['status'], 'complete')
             launches = (root / 'launches.log').read_text().splitlines()
-            self.assertEqual(len(launches), 4)
-            self.assertEqual(sum('--stitcher-blend-mode=gpu-hard-seam' in line for line in launches), 1)
+            self.assertEqual(len(launches), 7)
+            self.assertEqual(sum('--stitcher-blend-mode=gpu-hard-seam' in line for line in launches), 2)
+            # The source baseline, then each seam on the two-camera stitcher and on the N-camera
+            # one, in that order.
+            def asked(line):
+                return tuple(next((option[len(prefix):] for option in line.split() if option.startswith(prefix)), None)
+                             for prefix in ('--stitcher-blend-mode=', '--options=stitching.use_cuda_pano_n='))
+            self.assertEqual([asked(line) for line in launches],
+                             [(None, None)] + [(mode, n) for mode in bench.MODES for n in ('false', 'true')])
+            self.assertEqual([(run['case'], run['stitcher']) for run in summary['runs']],
+                             [(case.name, case.stitcher) for case in bench.cases()])
             self.assertTrue((output / 'games/game/left.mp4').is_symlink())
-            self.assertIn('Completed 4/4 runs', text)
+            self.assertIn('Completed 7/7 runs', text)
+            for line in ('    Measuring 2-camera...', '    Measuring BlendN...',
+                         '  ✓ Round 1 · Hard seam · BlendN: 62.00 FPS · 0:00'):
+                self.assertIn(line + '\n', text)
             report = (output / 'REPORT.md').read_text()
+            rows = [[cell.strip() for cell in row.strip('|').split('|')] for row in report.splitlines()
+                    if row.startswith('|')]
+            self.assertEqual(rows[0], ['Seam', 'Stitcher', 'FPS', 'Run range', '% of source baseline',
+                                       'BlendN vs 2-camera', 'GPU busy', 'GPU busy range', 'Evidence'])
+            # The stand-in has no GPU counters to sample.
+            self.assertEqual({(row[6], row[7]) for row in rows[2:]}, {('—', '—')})
+            self.assertIn('Source/decode baseline: **102.00 FPS per camera** (slower camera, never the sum).\n', report)
+            self.assertIn('Source/decode baseline: 102.00 FPS per camera\n', text)
+            self.assertEqual([row[:2] for row in rows[2:]],
+                             [[mode, stitcher] for mode in bench.MODES for stitcher in ('2-camera', 'BlendN')])
+            # The stand-in is as fast with either stitcher.
+            self.assertEqual({(row[1], row[5]) for row in rows[2:]}, {('2-camera', '—'), ('BlendN', '+0.0%')})
+            self.assertIn("Each seam is measured on two of hm-cupano's stitchers, on the same 2 "
+                          'cameras: `CudaStitchPano` (2-camera), which is written for that count, and '
+                          '`CudaStitchPanoN` (BlendN), which takes two to eight and blends with the `cudaBlendN` '
+                          'kernels. `stitching.use_cuda_pano_n` chooses between them, and a run counts only when its '
+                          'log names the class it was asked for. Two cases that both run at the source baseline are '
+                          'limited by decoding, and their rates say nothing about the stitchers. GPU busy then does: '
+                          'it is the share of the measured time the GPU was working, as its driver reports it, with SM '
+                          'occupancy where the GPU has that counter, and at one rate the lower figure is the cheaper '
+                          "stitcher. Its range over a case's runs is beside it: one much wider than another case's is "
+                          'a run during which something else used the GPU.\n', report)
             for label in ('Pipeline: `DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard · not run: DETECT, TRACK, CROP, '
                           'ENC`',
                           'Each run lasts 2 wall seconds from its first FPS sample with frames, however much video '
@@ -906,6 +1137,26 @@ Missing plugins
             metadata = json.loads((root / 'output/metadata.json').read_text())
             self.assertEqual(metadata['status'], 'failed')
             self.assertEqual(len((root / 'launches.log').read_text().splitlines()), 1)
+
+    def test_whole_suite_stops_at_a_run_that_built_another_stitcher(self):
+        for said, message in (('other', 'Runtime built CudaStitchPanoN for 2 cameras, not CudaStitchPano for 2 cameras'),
+                              ('none', 'Runtime built no stitcher, not CudaStitchPano for 2 cameras'),
+                              ('both', 'Runtime built CudaStitchPano for 2 cameras, CudaStitchPanoN for 2 cameras, '
+                                       'not CudaStitchPano for 2 cameras')):
+            with self.subTest(said=said), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv = self.suite(root)
+                environment['FIXTURE_STITCHER'] = said
+                error, text = self.run_suite(environment, argv + ['--seconds=2', '--repetitions=1'])
+                self.assertEqual(str(error), message)
+                # The source baseline, which builds no stitcher, and the first stitched case.
+                self.assertEqual(len((root / 'launches.log').read_text().splitlines()), 2)
+                summary = json.loads((root / 'output/summary.json').read_text())
+                self.assertEqual(summary['metadata']['status'], 'failed')
+                self.assertEqual(list(summary['summary']), ['decode'])
+                # A redirected stream wraps the line that says so at 110 columns.
+                self.assertIn(f'✗ Round 1 · Laplacian · 2-camera: {message} · 0:00 Completed 1/7',
+                              ' '.join(text.split()))
 
     def test_preferences_that_appear_during_the_suite_stop_it(self):
         with tempfile.TemporaryDirectory() as directory:

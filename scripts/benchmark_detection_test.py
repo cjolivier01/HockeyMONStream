@@ -365,6 +365,12 @@ class DetectionBenchmarkTest(unittest.TestCase):
             detection.validate_baseline("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only\nEnabled bins: \n"
                                         "  hmstitcher\n  primary-gie\n  source0\n  source1\n  sink0\n"
                                         "App run successful\n", "nvidia")
+        # The baseline stitches as the game is saved to, with whichever of hm-cupano's stitchers that is.
+        for stitcher in ("CudaStitchPano", "CudaStitchPanoN"):
+            detection.validate_baseline("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only\nEnabled bins: \n"
+                                        "  hmstitcher\n  source0\n  source1\n  sink0\n"
+                                        f"HSTREAM_STITCHER class={stitcher} cameras=2\nApp run successful\n", "nvidia")
+            detection.validate_baseline(f"HSTREAM_STITCHER class={stitcher} cameras=2\n" + stitched, "amd")
 
     def test_prepared_int8_must_match_model_runtime_and_bytes(self):
         with tempfile.TemporaryDirectory() as directory:

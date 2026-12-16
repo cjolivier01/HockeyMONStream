@@ -455,8 +455,8 @@ def validate_baseline(text, backend):
                 not re.search(r"^HSTREAM_STITCH_BENCHMARK_COMPLETE frames=[1-9]\d*$", text, re.M):
             raise ValueError("AMD runtime did not complete the no-detector baseline")
         return
-    # The same graph check as a stitching case; the seam is whatever the game saved.
-    bench.validate_log(text, bench.Case("laplacian"), backend)
+    # The same graph check as a stitching case; the seam and the stitcher are whatever the game saved.
+    bench.validate_graph(text, bench.Case("laplacian"), backend)
 
 
 def validate_log(text, case, backend, config, engine=None):
