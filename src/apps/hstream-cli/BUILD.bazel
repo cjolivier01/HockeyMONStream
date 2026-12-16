@@ -813,6 +813,7 @@ cc_test(
         "//src/libs/common:utils",
         "//src/libs/recording:telemetry_replay",
         "//src/libs/stitching:calibration_failure",
+        "//src/libs/stitching:calibration_playlists",
         "@com_google_absl//absl/status:statusor",
         "@deepstream//:deepstream_lib",
         "@gstreamer",
