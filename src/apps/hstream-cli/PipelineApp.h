@@ -131,6 +131,7 @@ class PipelineApplication {
   void record_timed_run_progress(uint64_t processed_ns);
   void request_timed_run_stop();
   uint64_t playback_horizon_ns(AppCtx* app_ctx) const;
+  uint64_t observed_playback_position_ns(guint index);
   hm::PlaybackProgressMetrics collect_progress_metrics(AppCtx* app_ctx);
   std::string format_progress_status(const hm::PlaybackProgressMetrics& metrics) const;
   hm::TerminalProgressSnapshot make_terminal_progress_snapshot(

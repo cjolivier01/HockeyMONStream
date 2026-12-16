@@ -1304,8 +1304,8 @@ int main(int argc, char** argv) {
         ? 0
         : std::strtoull(seek_output.c_str() + relative_response_offset + relative_response.size(), nullptr, 10);
     ok &= expect(
-        relative_position >= 20'000'000'000ULL && relative_position <= 1'800'000'000'000ULL,
-        "relative +10s seek must use a valid fresh position after the prior 10s absolute seek");
+        relative_position >= 20'000'000'000ULL && relative_position < 60'000'000'000ULL,
+        "relative +10s seek shortly after a 10s seek must stay in the first minute");
 
     const uint64_t repeated_targets_ns[] = {
         5'000'000'000ULL,
