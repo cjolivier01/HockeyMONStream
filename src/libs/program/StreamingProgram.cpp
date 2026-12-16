@@ -294,6 +294,7 @@ ProgramElements AddProgramElements(
   std::ostringstream stitch_properties;
   stitch_properties << "one-pass-mode=0;high-bit-depth=1;fused-rgb10-remap=1;blend-mode=" << launch.blend.mode
                     << ";blend-feather-fraction=" << launch.blend.feather_fraction
+                    << ";use-cuda-pano-n=" << launch.use_cuda_pano_n
                     << ";compact-workspace=" << amd.compact_stitch_workspace;
   const auto stage = cfg["pipeline"];
   g_object_set(

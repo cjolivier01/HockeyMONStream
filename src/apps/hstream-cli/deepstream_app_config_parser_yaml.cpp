@@ -414,6 +414,7 @@ gboolean parse_hmstitcher_yaml(HmStitcherConfig* config, const YAML::Node& yaml_
     config->post_stitch_rotate_degrees = static_cast<gfloat>(post_stitch_rotate_degrees);
   }
   locator.ignored.emplace("post_stitch_rotate_degrees");
+  SET_LOCATOR(locator, *config, use_cuda_pano_n);
   SET_LOCATOR(locator, *config, ui_preview);
   SET_LOCATOR(locator, *config, pre_converter_output_buffers);
   SET_LOCATOR(locator, *config, calibration_frame_count);

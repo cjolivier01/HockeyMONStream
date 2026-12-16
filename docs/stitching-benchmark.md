@@ -11,7 +11,9 @@ On AMD it also prepares Program’s private GStreamer VA runtime, or uses the
 runtime selected with `HSTREAM_AMD_VA_RUNTIME`.
 Both `benchmark-stitching` and `benchmark-decode` select NVIDIA when present and AMD
 on AMD-only hosts. Use `GPU_TYPE=amd` or `GPU_TYPE=nvidia` to override detection.
-The stitching benchmark runs Laplacian, alpha and hard seam plus a source/decode baseline.
+The stitching benchmark runs Laplacian, alpha and hard seam, each on both of
+hm-cupano's stitchers for the game's two cameras, plus a source/decode
+baseline: seven cases.
 Build caches and runtime launch links live under
 `~/.cache/hstream-stitching-benchmark/<host>/` (or `--build-root`), with separate
 workspace output bases. The target does not repoint the checkout's `bazel-bin`,
@@ -19,21 +21,74 @@ so shared checkouts can retain their desktop and Jetson builds.
 Detection, tracking, crop, overlays, audio, display and encoding are disabled.
 The runner checks the enabled stages and rejects an unexpected graph.
 
+## The two stitchers
+
+hm-cupano has a stitcher written for exactly two cameras, `CudaStitchPano`, and
+one for two to eight, `CudaStitchPanoN`, which blends with its `cudaBlendN`
+kernels. hstream calibrates and stitches two cameras, so either one can stitch
+any game, and every seam is measured on both. The output calls them
+**2-camera** and **BlendN** and gives the BlendN rate against the 2-camera rate
+of the same seam. hm-cupano's stitcher for three cameras has no hstream game
+to run on.
+
+`stitching.use_cuda_pano_n` chooses the stitcher of a run, on NVIDIA and on
+AMD: `false`, the baseline's value, is the one written for the camera count,
+and `true` the N-camera one. Camera Experiments' replay of the original
+cameras does not read it and builds the two-camera stitcher. It resolves
+through the baseline, user, game and command-line layers to the stitcher's
+`use-cuda-pano-n` property, where the property's own spelling wins within a
+layer. It chooses how frames are stitched and nothing about the calibration,
+so changing it invalidates nothing; a stitcher that exists keeps its class.
+`src/libs/stitching/PanoStitcher.h` holds either stitcher behind one type and
+gives the N-camera one the two cameras' maps with the seam as camera indices.
+`pano_stitcher_test` runs both on the same frames for every seam, canvas
+format and workspace: with a hard seam the two pictures are identical, and
+with a soft blend they are within one 8-bit step of each other wherever a
+camera covers the canvas. Where none does, beside the edge of a camera's
+picture, the N-camera stitcher's Laplacian blend leaves colour in pixels that
+the two-camera one leaves black. On the 13940x4094 canvas of the one real
+calibration compared, that was a line of 1,640 pixels. Everywhere else its
+Laplacian pictures were within half a step of each other, its alpha pictures
+within an eighth, and its hard-seam pictures identical.
+
+The benchmark states the choice on every stitching launch. A runtime prints
+`HSTREAM_STITCHER class=<class> cameras=2` when it builds its stitcher: the
+class is the name the stitcher object gives, and the count is written out,
+since both stitcher stages stitch two cameras. The runner counts a stitching
+run only when that record names the class its case asked for, and a run of
+the source baseline only when it prints none.
+
+A GPU that keeps up with the decoders runs both stitchers at the source
+baseline, and their frame rates then say nothing about them. The results
+therefore give each case's **GPU busy** beside its rate: the share of the
+measured time the GPU was working, as the driver reports it, with SM occupancy
+where the GPU has NVML's GPM counters. At one frame rate the lower figure is
+the cheaper stitcher. It is the mean of the case's runs, as the rate is, and
+a stitching case's lowest and highest run are beside it: a range much wider
+than another case's is a run during which something else used the GPU. The
+source baseline's figure is what decoding and conversion cost without a
+stitcher.
+
+## Output
+
 The header and `REPORT.md` draw the GPU stages of the suite,
 `DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard`, and list the Program stages
 that are not run. The stitcher is the stage under test: it has a colour of its
 own and, on a plain line, brackets. The live dashboard draws the stages of the
-run in hand as boxes, names the seam mode in the stitcher box,
-and dims that box and marks it off while the source/decode baseline runs
-without it. A terminal with too few rows for the boxes gets the one line in the
+run in hand as boxes, adds the seam and the stitcher to the stitcher's, and
+dims that box and marks it off while the source/decode baseline runs without
+it. A terminal with too few rows for the boxes gets the one line in the
 dashboard. `scripts/benchmark_pipeline.py` draws it.
 
 On a terminal, Rich displays a live dashboard with overall progress, the
-current seam and repetition, warmup/measuring status, live FPS, elapsed times,
-and each case's completed runs. A bar shows how far through its minute the
-current run is. Completed results remain in the scrollback. The final
-table shows mean FPS for each seam mode,
-followed by bottleneck evidence. Display refreshes are capped at twice per
+current seam and repetition, warmup/measuring status, live FPS and elapsed
+times. Its table has a row for each seam, with the last rate and the completed
+runs of the two stitchers side by side, and the source/decode baseline on a
+line above it. A bar shows how far through its minute the current run is.
+Completed results remain in the scrollback. The final table gives each seam's
+rate on either stitcher and BlendN against 2-camera, followed by the source
+baseline's rate and GPU busy and by each stitching case's GPU busy, its run
+range and the bottleneck evidence. Display refreshes are capped at twice per
 second on the log reader thread; they do not change the FPS samples.
 `NO_COLOR` or `TERM=dumb` disables colors and animation. Redirected output uses
 plain progress lines and tables; logs and saved reports contain no color
@@ -47,7 +102,7 @@ before timing. The game lives under `~/Videos`, or `$HM_GAME_DIR`. Save its
 Stitching Calibration first: the benchmark requires existing maps, seam and
 canvas provenance. It keeps the saved panorama size, blend levels, feather width and normal
 user/game configuration layers. NVIDIA also uses the saved compute precision. It changes
-only the benchmark's seam mode and disables pacing and sinks.
+only the benchmark's seam and stitcher selection and disables pacing and sinks.
 Runs read the account's preferences and Defaults but never create them.
 
 Each case runs three times. A run lasts 60 wall seconds from its first positive
@@ -100,7 +155,11 @@ python3 scripts/benchmark_stitching.py --game-id=caha-golden-bears \
 
 Reports default to `~/benchmarks/stitching-<game>-<host>-<timestamp>/`:
 
-- `REPORT.md` and `summary.json`: FPS, repetition ranges and bottleneck evidence.
+- `REPORT.md` and `summary.json`: each stitching case's FPS and repetition
+  range, GPU busy with its run range, and bottleneck evidence, and the source
+  baseline's rate and GPU busy. `summary.json` has the baseline's two ranges
+  as well; `REPORT.md` does not. `REPORT.md` also gives each stitching rate
+  against the source baseline and BlendN against 2-camera.
 - `metadata.json`: host, build/plugin hashes, native revision, dependency pin
   changes, source formats, configuration hashes and original calibration state.
 - Per-case directories: exact command, logs, timestamped FPS, hardware samples
@@ -132,11 +191,12 @@ power modes or clocks. Run on an otherwise idle machine and compare the same
 recording, calibration, configuration, start point and precision across hosts.
 
 AMD runs the paired Program VA readers with the saved clock, start and camera
-offsets for all four cases. The baseline discards the synchronized pairs after
-VA conversion. The three stitching cases also run the production HIP FP16
-stitcher and release each completed panorama. They preserve saved map geometry,
-Laplacian levels and alpha feathering. The runner verifies the resolved seam
-mode for each case. AMD divides completed pairs by the native elapsed time in the steady window
+offsets for all seven cases. The baseline discards the synchronized pairs after
+VA conversion. The six stitching cases also run the production HIP FP16
+stitcher stage, with the case's hm-cupano stitcher, and release each completed
+panorama. They preserve saved map geometry,
+Laplacian levels and alpha feathering. The runner verifies the resolved mode
+for each case and the stitcher of each stitching case. AMD divides completed pairs by the native elapsed time in the steady window
 and samples the
 selected DRM device's GPU and memory busy counters when the driver exposes them.
 Decoder utilization and SM occupancy remain unavailable on AMD.

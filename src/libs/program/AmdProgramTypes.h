@@ -27,7 +27,7 @@ struct AmdProgramProcessorConfig {
   YAML::Node camera;
   tracking::TrackerConfig tracker;
   pano::BlendSettings blend;
-  bool compact_workspace;
+  bool compact_workspace, use_cuda_pano_n;
   float raise_center_ratio, lower_bottom_ratio;
   ProgramCalibrationRequest calibration;
   std::optional<rink_map::Configuration> rink_map;

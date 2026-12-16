@@ -102,6 +102,7 @@ int main(int argc, char** argv) {
     YAML::Node camera;
     hm::detection::DetectorConfig config;
     auto blend = hm::pano::BlendSettings::Laplacian(11);
+    bool use_cuda_pano_n = false;
     if (configured) {
       std::vector<std::string> options;
       for (int i = 9; i < argc; ++i) {
@@ -157,6 +158,7 @@ int main(int argc, char** argv) {
           blend = hm::pano::BlendSettings::HardSeam();
           break;
       }
+      use_cuda_pano_n = launch.use_cuda_pano_n;
     } else {
       game = argv[1];
       output_file = argv[14];
@@ -198,6 +200,7 @@ int main(int argc, char** argv) {
         settings.tracker,
         blend,
         settings.compact_stitch_workspace,
+        use_cuda_pano_n,
         baseline.values["ice_boundaries"]["raise_bbox_center_by_height_ratio"].as<float>(),
         baseline.values["ice_boundaries"]["lower_bbox_bottom_by_height_ratio"].as<float>()};
     auto processor = Take(hm::program::AmdProgramProcessor::Create(processor_config));

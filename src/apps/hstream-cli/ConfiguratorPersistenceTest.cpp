@@ -1025,6 +1025,7 @@ int main() {
   ok &= expect(
       mapping_defaults_status.ok() && mapping_defaults_second_status.ok() && mapping_defaults_rotation.ok() &&
           *mapping_defaults_rotation == 0.0 && mapped_defaults["hmstitcher"]["enable"].as<int>() == 1 &&
+          mapped_defaults["hmstitcher"]["use-cuda-pano-n"].as<int>() == 0 &&
           mapped_defaults["application"]["video-converter"].as<std::string>() == "nvvideoconvert" &&
           !mapped_defaults["hmstitcher"]["properties"]["max-output-width"].IsDefined() &&
           mapped_defaults["hmstitcher"]["stitch-compute-precision"].as<std::string>() == "fp32" &&
@@ -1752,6 +1753,7 @@ int main() {
   YAML::Node structural_custom = YAML::Clone(mapping_structure);
   structural_custom["application"]["video-converter"] = "dsxvideoconvert";
   structural_custom["hmstitcher"]["enable"] = 0;
+  structural_custom["hmstitcher"]["use-cuda-pano-n"] = 1;
   structural_custom["hmstitcher"]["stitch-compute-precision"] = "fp16";
   structural_custom["hmstitcher"]["blend-mode"] = "alpha";
   structural_custom["hmstitcher"]["blend-feather-fraction"] = 0.2;
@@ -1781,6 +1783,7 @@ int main() {
   ok &= expect(
       mapping_structural_status.ok() && mapped_structural["hmstitcher"]["enable"].as<int>() == 0 &&
           mapped_structural["application"]["video-converter"].as<std::string>() == "dsxvideoconvert" &&
+          mapped_structural["hmstitcher"]["use-cuda-pano-n"].as<int>() == 1 &&
           mapped_structural["hmstitcher"]["stitch-compute-precision"].as<std::string>() == "fp16" &&
           mapped_structural["hmstitcher"]["blend-mode"].as<std::string>() == "alpha" &&
           mapped_structural["hmstitcher"]["blend-feather-fraction"].as<double>() == 0.2 &&
@@ -1879,6 +1882,49 @@ int main() {
     }
     return YAML::Clone(app.config()["pipeline"]["hmstitcher"]);
   };
+  // stitching.use_cuda_pano_n reaches the stitcher as its use-cuda-pano-n property: the dashed
+  // key holds the resolved value and every other spelling is dropped, so that the bin builder
+  // serializes one.
+  const char* const neutral_game = "stitching: {blend_mode: laplacian}";
+  for (const char* alias : {"use-cuda-pano-n", "use_cuda_pano_n"}) {
+    for (const bool enabled : {false, true}) {
+      const std::string saved = std::string("pipeline: {hmstitcher: {private-properties: {") + alias + ": " +
+          (enabled ? "1" : "0") + ", show: 0}}}";
+      const auto inherited = mapped_blend_case(saved.c_str(), {}, "pano-n-inherit");
+      const auto overridden = mapped_blend_case(
+          saved.c_str(), {{"stitching.use_cuda_pano_n", enabled ? "false" : "true"}}, "pano-n-override");
+      ok &= expect(
+          inherited.ok() && (*inherited)["use-cuda-pano-n"].as<int>() == static_cast<int>(enabled) &&
+              !(*inherited)["private-properties"][alias].IsDefined() && !(*inherited)["use_cuda_pano_n"].IsDefined() &&
+              overridden.ok() && (*overridden)["use-cuda-pano-n"].as<int>() == static_cast<int>(!enabled) &&
+              !(*overridden)["private-properties"][alias].IsDefined() &&
+              (*overridden)["private-properties"]["show"].as<int>() == 0,
+          "Private N-camera stitcher aliases must inherit, yield to CLI and remain retired across repeated mappings");
+    }
+    // The stitcher's own key outranks the canonical one of its layer, in either spelling.
+    const std::string native = std::string("pipeline.hmstitcher.") + alias;
+    const auto same_layer =
+        mapped_blend_case(neutral_game, {{"stitching.use_cuda_pano_n", "false"}, {native, "1"}}, "pano-n-same-layer");
+    const auto lower_layer = mapped_blend_case(
+        (std::string("pipeline: {hmstitcher: {") + alias + ": 1}}").c_str(),
+        {{"stitching.use_cuda_pano_n", "false"}},
+        "pano-n-lower-layer");
+    ok &= expect(
+        same_layer.ok() && (*same_layer)["use-cuda-pano-n"].as<int>() == 1 && lower_layer.ok() &&
+            (*lower_layer)["use-cuda-pano-n"].as<int>() == 0 && !(*lower_layer)["use_cuda_pano_n"].IsDefined(),
+        "A native N-camera stitcher key must win within its layer and lose to a higher canonical one");
+  }
+  {
+    const auto invalid =
+        mapped_blend_case(neutral_game, {{"stitching.use_cuda_pano_n", "sometimes"}}, "pano-n-invalid");
+    const auto game = mapped_blend_case("stitching: {use_cuda_pano_n: true}", {}, "pano-n-game");
+    ok &= expect(
+        !invalid.ok() &&
+            invalid.status().message().find("stitching.use_cuda_pano_n is 'sometimes': it has to be true or false") !=
+                std::string::npos &&
+            game.ok() && (*game)["use-cuda-pano-n"].as<int>() == 1,
+        "A value that is no boolean must fail by its key and value, and a saved game's choice must reach the stitcher");
+  }
   const auto private_blend = mapped_blend_case(
       "stitching: {blend_mode: laplacian, blend_feather_fraction: 0.1}\n"
       "pipeline: {hmstitcher: {private-properties: {blend_mode: alpha, blend_feather_fraction: 0.2, show: 0}}}",
@@ -1974,6 +2020,7 @@ int main() {
   YAML::Node canonical_overrides(YAML::NodeType::Map);
   canonical_overrides["runtime"]["video_converter"] = "nvvideoconvert";
   canonical_overrides["stitching"]["enabled"] = false;
+  canonical_overrides["stitching"]["use_cuda_pano_n"] = false;
   canonical_overrides["stitching"]["max_output_width"] = 4096;
   canonical_overrides["stitching"]["dtype"] = "float16";
   canonical_overrides["stitching"]["blend_mode"] = "alpha";
@@ -2021,6 +2068,7 @@ int main() {
   ok &= expect(
       mapping_canonical_status.ok() && mapped_canonical["hmstitcher"]["enable"].as<int>() == 0 &&
           mapped_canonical["application"]["video-converter"].as<std::string>() == "nvvideoconvert" &&
+          mapped_canonical["hmstitcher"]["use-cuda-pano-n"].as<int>() == 0 &&
           mapped_canonical["hmstitcher"]["properties"]["max-output-width"].as<int>() == 4096 &&
           mapped_canonical["hmstitcher"]["stitch-compute-precision"].as<std::string>() == "fp16" &&
           mapped_canonical["hmstitcher"]["blend-mode"].as<std::string>() == "alpha" &&

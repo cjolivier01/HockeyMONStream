@@ -386,7 +386,7 @@ print_targets:
 		'-------' \
 		'benchmark-decode     Benchmark hardware decode for every selected camera: GAME_ID=<game>.' \
 		'benchmark-detection  Benchmark the hockey detectors at FP32, FP16, BF16 and INT8: GAME_ID=<game>.' \
-		'benchmark-stitching  Benchmark three seam modes plus decode: GAME_ID=<game>.' \
+		'benchmark-stitching  Benchmark three seam modes on both stitchers plus decode: GAME_ID=<game>.' \
 		'run-hstream-cli  Run hstream-cli with the canonical hockey config (RENDER sink).' \
 		'run-hstream-ui   Run the hstream-ui desktop control surface.' \
 		'run-video-player  Run video-player --help (smoke check).' \

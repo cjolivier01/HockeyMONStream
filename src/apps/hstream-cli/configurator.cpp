@@ -5672,6 +5672,23 @@ absl::Status Configurator::map_common_config_keys() {
     }
     YAML::Node stitcher_properties = stitcher["properties"];
     HM_RETURN_IF_ERROR(map_bool("stitching.enabled", "pipeline.hmstitcher.enable", stitcher, "enable"));
+    // Which of hm-cupano's stitchers the element builds. Resolved from the saved layers and handed
+    // over as the element's own property, so that no other spelling under the stitcher outranks
+    // them.
+    hm::program::RankedStitcherSwitch pano_n;
+    HM_ASSIGN_OR_RETURN(
+        pano_n,
+        hm::program::ResolveProgramUseCudaPanoN(
+            {recording_config_layers_["baseline"], recording_config_layers_["user"], recording_config_layers_["game"]},
+            config_,
+            explicit_value_ranks_));
+    for (const char* key : {"use-cuda-pano-n", "use_cuda_pano_n"}) {
+      stitcher.remove(key);
+      if (stitcher["private-properties"].IsMap())
+        stitcher["private-properties"].remove(key);
+    }
+    stitcher["use-cuda-pano-n"] = pano_n.enabled ? 1 : 0;
+    explicit_value_ranks_["pipeline.hmstitcher.use-cuda-pano-n"] = pano_n.rank;
     HM_RETURN_IF_ERROR(map_stitch_max_output_width());
 
     std::optional<YAML::Node> dtype;

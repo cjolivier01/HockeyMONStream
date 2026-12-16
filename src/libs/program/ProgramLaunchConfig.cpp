@@ -148,6 +148,11 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     if (!blend.ok())
       return blend.status();
     result.blend = blend->settings;
+    const auto pano_n = ResolveProgramUseCudaPanoN(
+        {baseline->values, user, **game}, result.configuration.values, result.configuration.ranks);
+    if (!pano_n.ok())
+      return pano_n.status();
+    result.use_cuda_pano_n = pano_n->enabled;
     // The calibration's map renderer. This launch renders no maps and reads nothing else from the
     // key, but a value that names no renderer is the configuration error here that it is for the
     // NVIDIA application, which checks it on every run.

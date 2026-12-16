@@ -715,6 +715,7 @@ gboolean create_hmstitcher_bin(
   ppc << ";show=" << config->show;
   ppc << ";force-scoreboard-config=" << config->force_scoreboard_config;
   ppc << ";post-stitch-rotate-degrees=" << config->post_stitch_rotate_degrees;
+  ppc << ";use-cuda-pano-n=" << config->use_cuda_pano_n;
   ppc << ";calibration-frame-count=" << (config->calibration_frame_count ? config->calibration_frame_count : 4);
   if (config->calibration_sample_span_ns > 0) {
     ppc << ";calibration-sample-span-ns=" << config->calibration_sample_span_ns;
