@@ -264,9 +264,7 @@ absl::StatusOr<std::vector<CalibrationFrameInput>> EndRelativeCalibrationInputs(
       // A frozen scan already owns exact physical pairs. Only ordinary
       // sampling needs to resolve a reference and walk recording windows;
       // compact game configs may omit a reference equal to the baseline.
-      const auto anchor = config["stitching"]["stitch_frame_time"];
-      const auto reference_text =
-          anchor ? std::make_optional(anchor.as<std::string>()) : bound_stitch_frame_time(config);
+      const auto reference_text = saved_stitch_frame_time(config);
       if (!reference_text)
         return absl::FailedPreconditionError("End-relative calibration requires a saved reference time");
       const auto reference = hm::stitch_frame_time_to_nanoseconds(*reference_text);

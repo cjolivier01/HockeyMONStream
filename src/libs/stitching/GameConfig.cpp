@@ -45,6 +45,13 @@ std::optional<std::string> bound_stitch_frame_time(const YAML::Node& saved) {
   return time ? std::make_optional(time->as<std::string>()) : std::nullopt;
 }
 
+std::optional<std::string> saved_stitch_frame_time(const YAML::Node& saved) {
+  const auto explicit_time = get_node(saved, "stitching.stitch_frame_time");
+  if (explicit_time && !explicit_time->IsNull())
+    return explicit_time->as<std::string>();
+  return bound_stitch_frame_time(saved);
+}
+
 absl::StatusOr<std::string> manual_control_point_fingerprint(const YAML::Node& config) {
   try {
     const auto stitching = config && config.IsMap() ? config["stitching"] : YAML::Node();
@@ -120,8 +127,7 @@ absl::StatusOr<std::string> player_frame_source_context(const YAML::Node& config
     }
     if (!camera.input_start_times.empty())
       context["input_start_times"] = WriteCameraSourceStarts(camera.input_start_times);
-    context["stitch_frame_time"] =
-        stitching && stitching["stitch_frame_time"] ? stitching["stitch_frame_time"].as<std::string>() : "00:00:00";
+    context["stitch_frame_time"] = saved_stitch_frame_time(config).value_or("00:00:00");
     const YAML::Node game = config["game"];
     const YAML::Node videos = game && game.IsMap() ? game["videos"] : YAML::Node();
     const YAML::Node game_stitching = game && game.IsMap() ? game["stitching"] : YAML::Node();

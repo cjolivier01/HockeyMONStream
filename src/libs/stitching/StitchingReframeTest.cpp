@@ -333,6 +333,8 @@ bool test_cleanup_reports_a_config_it_cannot_inspect(const fs::path& game) {
 
 bool test_serialized_intent(const fs::path& root) {
   auto before = fixture(root);
+  before["stitching"].remove("stitch_frame_time");
+  before["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = "00:00:09";
   before["game"]["videos"]["left"].push_back("1");
   before["game"]["videos"]["right"].push_back("002");
   before["game"]["stitching"]["frame_offsets"]["left"] = 1;
@@ -348,6 +350,9 @@ bool test_serialized_intent(const fs::path& root) {
   pending(desired, "serialized-view");
   auto launch = YAML::Load(YAML::Dump(desired));
   auto record = launch["hstream_ui"]["stitching_calibration"]["reframe"];
+  ok &= expect(
+      record["source_solver"]["stitch_frame_time"].as<std::string>() == "00:00:09",
+      "A saved view must retain the inherited reference of its original solve");
   // The outer service loads native staging YAML, then emits launch YAML with
   // PyYAML's shortest float spellings. These are the actual 5% crop spellings
   // from the failed projection-edit playback, plus equivalent solver values.

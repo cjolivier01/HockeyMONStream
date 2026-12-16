@@ -212,6 +212,19 @@ void metadata_and_bounds(const fs::path& game) {
   require(
       ValidateCalibrationMatchInputs(defaulted_set, minimal, game, 2).ok(),
       "Absent optional stitching, anchor, matcher and offsets must inherit the baseline defaults");
+  auto inherited = config();
+  inherited["stitching"].remove("stitch_frame_time");
+  auto generation = inherited["hstream_ui"]["stitching_calibration"];
+  generation["invalidation_id"] = "solve";
+  generation["backend_generation"]["invalidation_id"] = "solve";
+  generation["backend_generation"]["stitch_frame_time"] = "00:00:03";
+  require(
+      take(CalibrationMatchSourceContext(inherited, game)) == set.source_context,
+      "Inherited and explicitly stored references must identify the same edited matches");
+  generation["invalidation_id"] = "replacement";
+  require(
+      take(CalibrationMatchSourceContext(inherited, game)) != set.source_context,
+      "Edited matches inherited a superseded owner's reference time");
   auto equivalent = YAML::Clone(minimal);
   equivalent["stitching"]["stitch_frame_time"] = "00:00:00";
   equivalent["game"]["stitching"]["frame_offsets"]["left"] = 0.0;

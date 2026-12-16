@@ -157,6 +157,18 @@ bool test_player_frame_selection_state(const fs::path& root) {
             YAML::Dump(changed["stitching"]["calibration_frame_selection"]) == original_plan,
         "changed replay sources, chapter order, synchronization or anchor must fail without discarding the plan");
   }
+  auto inherited = YAML::Clone(config);
+  auto claim = inherited["hstream_ui"]["stitching_calibration"];
+  claim["invalidation_id"] = "selected";
+  claim["backend_generation"]["invalidation_id"] = "selected";
+  claim["backend_generation"]["stitch_frame_time"] = "00:00:09";
+  const auto inherited_context = player_frame_source_context(inherited, anchor.pair.timeline_pts_ns);
+  inherited["stitching"]["stitch_frame_time"] = "00:00:09";
+  const auto explicit_context = player_frame_source_context(inherited, anchor.pair.timeline_pts_ns);
+  ok &= expect(
+      inherited_context.ok() && explicit_context.ok() && *inherited_context == *explicit_context &&
+          *inherited_context != *context,
+      "Selected-frame identity must bind the solve's inherited reference");
   const auto moved_anchor = player_frame_source_context(config, anchor.pair.timeline_pts_ns + 1);
   ok &= expect(moved_anchor.ok() && *moved_anchor != *context, "one nanosecond of decode anchor must change context");
   PlayerFrameSelectionPlan changed_anchor = plan;

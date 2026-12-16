@@ -523,9 +523,7 @@ absl::StatusOr<std::string> CalibrationMatchSourceContext(const YAML::Node& conf
     const auto stitching = optional_child(config, "stitching");
     const auto game_config = optional_child(config, "game");
     const auto videos = optional_child(game_config, "videos");
-    const auto anchor = optional_child(stitching, "stitch_frame_time");
-    context["anchor_ns"] =
-        hm::stitch_frame_time_to_nanoseconds(anchor && !anchor.IsNull() ? anchor.as<std::string>() : "00:00:00");
+    context["anchor_ns"] = hm::stitch_frame_time_to_nanoseconds(saved_stitch_frame_time(config).value_or("00:00:00"));
     const auto native_offsets = optional_child(optional_child(game_config, "stitching"), "frame_offsets");
     const auto offsets = native_offsets && !native_offsets.IsNull()
         ? native_offsets

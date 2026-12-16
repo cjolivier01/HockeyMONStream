@@ -20,6 +20,7 @@
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
@@ -92,6 +93,19 @@ absl::StatusOr<YAML::Node> effective_config(const YAML::Node& config) {
   // defaults erase the private key's absence. Explicit edits still invalidate
   // the saved solver tuple.
   const auto intent = node_at(calibration(config), {"reframe"});
+  // A view edit keeps the reference that produced the original maps. Once its
+  // new owner is pending, the source claim is retained in the edit itself.
+  auto reference = saved_stitch_frame_time(config);
+  if (!reference && intent.IsMap() &&
+      text_or(intent["desired_owner"]) == text_or(node_at(calibration(config), {"invalidation_id"}))) {
+    const auto source = node_at(intent, {"source_backend_generation"});
+    const auto source_owner = text_or(intent["source_owner"]);
+    const auto time = node_at(source, {"stitch_frame_time"});
+    if (!source_owner.empty() && source_owner == text_or(node_at(source, {"invalidation_id"})) && time.IsScalar())
+      reference = time.as<std::string>();
+  }
+  if (reference)
+    effective["stitching"]["stitch_frame_time"] = *reference;
   const auto selection = node_at(config, {"stitching", "control_point_selection"});
   if (intent.IsMap() && (!selection || selection.IsNull())) {
     ControlPointSelection recorded_selection;
