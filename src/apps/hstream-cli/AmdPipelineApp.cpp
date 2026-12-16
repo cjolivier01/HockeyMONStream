@@ -141,28 +141,6 @@ void Require(bool ok, const std::string& message) {
   if (!ok)
     throw Failure(absl::InvalidArgumentError(message));
 }
-// Mask review can wait indefinitely before decoder construction. Restore the
-// startup signal dispositions when it finishes, before entering GPU setup.
-class ReviewStopSignal {
- public:
-  explicit ReviewStopSignal(int signal) : signal_(signal) {
-    struct sigaction action {};
-    action.sa_handler = Stop;
-    sigemptyset(&action.sa_mask);
-    if (::sigaction(signal_, &action, &previous_) != 0)
-      throw Failure(absl::InternalError("Cannot install ice mask review cancellation handler"));
-  }
-  ~ReviewStopSignal() {
-    // On cancellation, keep subsequent Stop signals cooperative through owner release.
-    if (interrupted.load(std::memory_order_relaxed) == 0)
-      ::sigaction(signal_, &previous_, nullptr);
-  }
-
- private:
-  int signal_;
-  struct sigaction previous_ {};
-};
-
 class Cancellation {
  public:
   Cancellation(
@@ -442,11 +420,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           "without it\n");
     }
   }
-  if (kStreamingByDefault) {
+  if (kStreamingByDefault)
     Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
-    std::signal(SIGTERM, Stop);
-    std::signal(SIGINT, Stop);
-  }
+  // From here through main's owner release, a signal must unwind the run.
+  // The screen destructor restores the terminal on the way out.
+  std::signal(SIGTERM, Stop);
+  std::signal(SIGINT, Stop);
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||
       args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE") || args.sinks.count("ENCODE_STITCHED_FILE");
   const auto root = Take(hm::baseline_config::resolve_root());
@@ -461,6 +440,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, limit.value_or(0)));
   {
     auto admission = Take(hm::game_operation::Mutation(launch.game));
+    if (interrupted.load(std::memory_order_relaxed))
+      throw Failure(absl::CancelledError("Program cancelled before claiming the game"));
     const auto current = Take(admission->Read());
     if (current) {
       Status(admission->Authorize(hm::game_operation::Authorization(launch.game)));
@@ -476,19 +457,21 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
   }
   const bool managed = !hm::publication::EnvironmentManifest().empty();
+  // Other supervisors also set the parent PID. Desktop Play supplies its
+  // overlay selection even with Render off or no preview layers selected.
+  const bool desktop_play = std::getenv("HSTREAM_UI_PARENT_PID") && std::getenv("HSTREAM_UI_PREVIEW_OVERLAYS");
   using hm::program::TelemetryLaunch;
-  const auto telemetry_launch = managed      ? TelemetryLaunch::Managed
-      : std::getenv("HSTREAM_UI_PARENT_PID") ? TelemetryLaunch::Desktop
-                                             : TelemetryLaunch::Standalone;
+  const auto telemetry_launch = managed ? TelemetryLaunch::Managed
+                                        : (desktop_play ? TelemetryLaunch::Desktop : TelemetryLaunch::Standalone);
   const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
   const auto telemetry = Take(
       hm::program::ResolveProgramTelemetryConfig(
           launch.configuration, launch.game, args.game, telemetry_launch, managed_work));
   const bool streaming = kStreamingByDefault || !telemetry.directory.empty();
   hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
+  if (interrupted.load(std::memory_order_relaxed))
+    throw Failure(absl::CancelledError("Program cancelled during startup"));
   if (streaming) {
-    std::signal(SIGTERM, Stop);
-    std::signal(SIGINT, Stop);
     Require(
         launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
             launch.blend.mode != "laplacian",
@@ -623,12 +606,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (!launch.inference_file.empty())
       hm::program::UseLaunchTexts(referenced_files, {{launch.inference_file, launch.inference_text}});
   }
-  {
-    ReviewStopSignal interrupt(SIGINT), terminate(SIGTERM);
-    Status(hm::stitching::review_saved_field_mask(launch.game.string(), args.expected_invalidation.value_or(""), [] {
-      return interrupted.load(std::memory_order_relaxed) != 0;
-    }));
-  }
+  Status(hm::stitching::review_saved_field_mask(launch.game.string(), args.expected_invalidation.value_or(""), [] {
+    return interrupted.load(std::memory_order_relaxed) != 0;
+  }));
   if (interrupted.load(std::memory_order_relaxed) != 0)
     throw Failure(absl::CancelledError("Ice mask review cancelled"));
   std::optional<hm::BitratePerPixel> source_bitrate;
@@ -1297,11 +1277,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (name == "RENDER")
       preview_output = outputs.back().get();
   }
-  // The run owns the two signals from here: its own handlers stop gracefully,
-  // and leaving this function destroys the screen, which puts the terminal
-  // back, after the guard above has forgotten it.
-  std::signal(SIGTERM, Stop);
-  std::signal(SIGINT, Stop);
   Cancellation cancellation(*source, audio.get(), outputs, launch.amd.cancellation_poll_ns);
   auto first = pair->time;
   auto first_audio_sample =
