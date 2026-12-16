@@ -140,9 +140,11 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
         return loaded.status();
       overlay = *loaded;
     }
-    YAML::Node game_settings = YAML::Clone(result.saved_game);
-    if (stages == LaunchStages::kPrepareCalibration)
+    YAML::Node game_settings = result.saved_game;
+    if (stages == LaunchStages::kPrepareCalibration) {
+      game_settings.reset(YAML::Clone(result.saved_game));
       stitching::RestoreCalibrationBackendChoices(game_settings);
+    }
     auto merged = hm::config::ResolveProgramConfiguration(
         baseline->values, user, game_settings, native, option_groups, settings_overlay.empty() ? nullptr : &overlay);
     if (!merged.ok())
@@ -158,10 +160,7 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     if (!pano_n.ok())
       return pano_n.status();
     result.use_cuda_pano_n = pano_n->enabled;
-    // The calibration's map renderer. This launch renders no maps and reads nothing else from the
-    // key, but a value that names no renderer is the configuration error here that it is for the
-    // NVIDIA application, which checks it on every run.
-    const auto canvas_renderer = stitching::read_canvas_renderer(result.configuration.values);
+    const auto canvas_renderer = ResolveCalibrationCanvasRenderer(result.configuration);
     if (!canvas_renderer.ok())
       return canvas_renderer.status();
     auto settings = ResolveAmdProgramSettings(result.configuration.values);
