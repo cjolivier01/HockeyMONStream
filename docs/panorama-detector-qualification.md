@@ -121,7 +121,7 @@ are missed. Confidence and geometry come directly from SDK metadata before track
 
 ## December 16 shipped hockey-roles qualification
 
-The default hockey-roles detector passed the 32-frame gate in full-frame
+The standard-profile FP32 hockey-roles detector passed the 32-frame gate in full-frame
 and two-tile inference on the RX 9060 XT and Radeon 780M. The reference
 was the RTX 5090 production primary GIE on DeepStream 9.2 and TensorRT
 10.16.1. Each run built its own engine with the shipped batch size of two
@@ -129,6 +129,9 @@ and the native FP32 math settings. The engine profile accepted one through
 two images, with an optimum of two. Full-frame inference submitted one
 image and tiled inference submitted two. The AMD comparisons used native
 MIGraphX 2.12 on the RX 9060 XT and 2.19 on the 780M.
+With the automatic memory profile on NVIDIA GPUs of 8 GiB or less, the CLI
+selects `config_infer_yolov8m_hockey_roles_fp16.yaml`, a batch size of one and
+a 64 MiB workspace. Cross-backend qualification of that roles profile is open.
 
 The ONNX SHA-256 was
 `094091b5e6568e394447e3df2693ddcdf22da43d1367897eb1d836dd798058eb`.
