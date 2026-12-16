@@ -4957,7 +4957,7 @@ hm::PlaybackProgressMetrics PipelineApplication::collect_progress_metrics(AppCtx
     // absolute source seek (e.g. 09:42), before even one inferred frame exists.
     // The observer's relative timeline is the sole scan progress authority.
     processed_ns = player_frame_scan_->progress().elapsed_ns.value_or(GST_CLOCK_TIME_NONE);
-  } else if (time_limit_seconds_ > 0 || app_ctx->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
+  } else if (time_limit_seconds_ > 0 || app_ctx->pipeline.multi_src_bin.has_uri_playlist) {
     // A position query can report an audio sink's clock or an upstream chapter
     // offset even before the first picture. Use completed output for playlists.
     processed_ns = observed_playback_position_ns(app_ctx->index);
@@ -7648,7 +7648,7 @@ bool PipelineApplication::seek_runtime_impl(
   uint64_t clamped_target_ns = target_ns;
   if (relative_delta_ns.has_value()) {
     uint64_t relative_position;
-    if (app_context->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
+    if (app_context->pipeline.multi_src_bin.has_uri_playlist) {
       relative_position = observed_playback_position_ns(app_context->index);
       if (relative_position == GST_CLOCK_TIME_NONE)
         return reject("failed", "position-unavailable");
@@ -9683,7 +9683,7 @@ void PipelineApplication::observe_processed_output(
       gst_structure_free(structure);
     }
   }
-  if ((time_limit_seconds_ > 0 || app_ctx->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) &&
+  if ((time_limit_seconds_ > 0 || app_ctx->pipeline.multi_src_bin.has_uri_playlist) &&
       batch_meta && !player_frame_scan_ &&
       hm::pipeline_internal::stitch_frame_should_account_playback(stitching_calibration_blocks_playback_accounting())) {
     uint64_t processed_ns = GST_CLOCK_TIME_NONE;

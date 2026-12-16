@@ -252,6 +252,8 @@ struct NvDsSrcParentBin {
   gboolean uri_playlist_barrier_initialized;
   guint64 uri_playlist_next_frame_sequence;
   guint64 uri_playlist_paired_video_end;
+  /** At least one enabled URI source uses the logical chapter timeline, including at position zero. */
+  gboolean has_uri_playlist;
   gboolean uri_playlist_exact_pairing_enabled;
   /**
    * Whether this source bin built hstreamlosslessmux rather than DeepStream's

@@ -1307,6 +1307,28 @@ int main(int argc, char** argv) {
         relative_position >= 20'000'000'000ULL && relative_position < 60'000'000'000ULL,
         "relative +10s seek shortly after a 10s seek must stay in the first minute");
 
+    // Returning to zero needs no initial chapter trim. It must keep the same
+    // output clock as a nonzero seek, even if an audio sink has run ahead.
+    const size_t rewind_mark = seek_process.Mark();
+    ok &= expect(seek_process.Send("@seek 0 24\n"), "rewind to the playlist origin");
+    ok &= expect(
+        seek_process.WaitFor("HSTREAM_SEEK status=ok generation=24 position_ns=0", rewind_mark),
+        "zero-position replacement must present its first output");
+    const size_t zero_progress_mark = seek_process.Mark();
+    ok &= expect(
+        seek_process.WaitForProgressAtOrBeyond(1, zero_progress_mark, std::chrono::seconds(12)),
+        "zero-start playlist must report fresh output progress");
+    const size_t zero_jump_mark = seek_process.Mark();
+    ok &= expect(seek_process.Send("@seek-relative 10000000000 25\n"), "jump forward after rewinding");
+    const std::string zero_response = "HSTREAM_SEEK status=ok generation=25 position_ns=";
+    ok &= expect(seek_process.WaitFor(zero_response, zero_jump_mark), "relative seek after rewind must complete");
+    const auto zero_offset = seek_process.output().find(zero_response, zero_jump_mark);
+    const uint64_t zero_target = zero_offset == std::string::npos
+        ? 0
+        : std::strtoull(seek_process.output().c_str() + zero_offset + zero_response.size(), nullptr, 10);
+    ok &= expect(zero_target >= 10'000'000'000ULL && zero_target < 60'000'000'000ULL,
+                 "relative seek from the fresh zero epoch must remain in the first minute");
+
     const uint64_t repeated_targets_ns[] = {
         5'000'000'000ULL,
         35'000'000'000ULL,
