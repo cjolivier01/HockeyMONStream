@@ -11,8 +11,11 @@
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/utils.h"
+#include "hstream/src/libs/media/StereoFramePlan.h"
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
+#include "hstream/src/libs/program/CalibrationSources.h"
+#include "hstream/src/libs/program/ProgramCalibration.h"
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
 #include "hstream/src/libs/stitching/CalibrationCompletion.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -168,6 +171,35 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   auto status = stitching::validate_stitching_backend_generation(**saved, r.invalidation_id, *choices);
   if (!status.ok())
     return status;
+  if (r.pass != AmdCalibrationPass::kTimedMask) {
+    const auto reference = r.launch.configuration.values["stitching"]["stitch_frame_time"].as<std::string>();
+    // A historical completed alignment can need an automatic mask without
+    // having recorded a solve time. Reserving it for that pass keeps it unbound.
+    const bool historical_mask = r.pass == AmdCalibrationPass::kAlignmentWithAutoMask &&
+        get_node_value(**saved, "hstream_ui.stitching_calibration.status", std::string()) == "complete" &&
+        !stitching::saved_stitch_frame_time(**saved);
+    if (!historical_mask) {
+      status = ValidateProgramCalibrationSelection(**saved, {reference, {}});
+      if (!status.ok())
+        return status;
+    }
+    const auto& left = r.reader.video_info(0);
+    const auto& right = r.reader.video_info(1);
+    const auto rates = media::ResolveStereoFrameRates(left.fps_n, left.fps_d, right.fps_n, right.fps_d);
+    if (!rates.ok())
+      return rates.status();
+    const auto planned = PlanCalibrationPositions(
+        stitch_frame_time_to_nanoseconds(reference),
+        r.playback_start,
+        "auto",
+        r.reader.duration(),
+        rates->fps_n,
+        rates->fps_d);
+    if (!planned.ok())
+      return planned.status();
+    if (r.position != planned->alignment_ns)
+      return absl::FailedPreconditionError("AMD alignment position differs from the reserved calibration reference");
+  }
   const auto points = stitching::read_control_point_limit(**saved);
   const auto count = ResolveCalibrationFrameCount(r.launch.configuration);
   if (!points.ok())

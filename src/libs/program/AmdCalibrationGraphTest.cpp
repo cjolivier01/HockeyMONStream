@@ -11,6 +11,7 @@
 #include "hstream/src/libs/program/AmdCalibrationGraph.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -45,7 +46,10 @@ void Run(const char* application, bool automatic_mask) {
           {"stitching.max_output_width=2048,pipeline.hmstitcher.calibration-frame-count=1"},
           {},
           program::LaunchStages::kStitching));
-  const auto position = GstClockTime(std::stod(start) * GST_SECOND);
+  const auto position = GstClockTime(std::llround(std::stod(start) * 1000)) * GST_MSECOND;
+  const auto reference = stitching::FormatRinkMaskFrameTime(automatic_mask ? 0 : static_cast<int64_t>(position));
+  launch.configuration.values["stitching"]["stitch_frame_time"] = reference;
+  const GstClockTime playback_start = automatic_mask ? position : 0;
 
   // Only configuration and camera files are taken from the supplied game.
   // Start with no calibration artifacts so that accepting a precomputed
@@ -87,6 +91,8 @@ void Run(const char* application, bool automatic_mask) {
   Check(
       stitching::reserve_stitching_backend_generation_in_config(
           config, owner, Take(stitching::read_stitching_backend_choices(config))));
+  config["stitching"].remove("stitch_frame_time");
+  state["backend_generation"]["stitch_frame_time"] = reference;
   const auto path = game_storage::StatePath(game, "config.yaml");
   {
     std::ofstream stream(path);
@@ -116,7 +122,21 @@ void Run(const char* application, bool automatic_mask) {
   launch.game = game;
   const auto alignment =
       automatic_mask ? program::AmdCalibrationPass::kAlignmentWithAutoMask : program::AmdCalibrationPass::kAlignment;
-  program::AmdCalibrationGraphRequest pass{launch, *reader, alignment, owner, "alignment", mask_time, position, 0, {}};
+  program::AmdCalibrationGraphRequest pass{
+      launch, *reader, alignment, owner, "alignment", mask_time, position, playback_start, {}};
+  pass.position = position + GST_SECOND;
+  Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Unreserved alignment position accepted");
+  pass.position = position;
+  if (automatic_mask) {
+    pass.playback_start = playback_start + GST_SECOND;
+    Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Alignment ignored playback start");
+    pass.playback_start = playback_start;
+  } else {
+    launch.configuration.values["stitching"]["stitch_frame_time"] = "00:00:00";
+    Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Unreserved reference accepted");
+    launch.configuration.values["stitching"]["stitch_frame_time"] = reference;
+  }
+  Check(!read_saved()["rink"]["stitched_output_generation"], "Conflicting calibration positions published output");
   if (!automatic_mask) {
     for (const auto* name : {"HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT"}) {
       const char* previous = g_getenv(name);
@@ -135,7 +155,25 @@ void Run(const char* application, bool automatic_mask) {
       Check(!read_saved()["rink"]["stitched_output_generation"], "Conflicting sampling controls published output");
     }
   }
+  Check(reader->Seek(position));
+  const auto* expected = Take(reader->Peek());
+  Check(expected != nullptr, "Missing source pair at the calibration reference");
+  const std::array<GstClockTime, 2> reference_pts{expected->cameras[0].source_pts, expected->cameras[1].source_pts};
+  const std::array<GQuark, 2> reference_uris{expected->cameras[0].source_uri, expected->cameras[1].source_uri};
+  g_setenv("HSTREAM_STITCH_CALIBRATION_INSPECTION", "1", TRUE);
   Check(program::RunAmdCalibrationGraph(pass));
+  g_unsetenv("HSTREAM_STITCH_CALIBRATION_INSPECTION");
+  const auto manifest = game_storage::StateDirectory(game) / "calibration-frame-inspection" / owner / "frames.yaml";
+  const auto pair = YAML::LoadFile(manifest.string())["pairs"][0];
+  for (unsigned i = 0; i < 2; ++i) {
+    const auto camera = pair[i ? "right" : "left"];
+    std::unique_ptr<gchar, decltype(&g_free)> path(
+        g_filename_from_uri(g_quark_to_string(reference_uris[i]), nullptr, nullptr), g_free);
+    Check(
+        path && fs::equivalent(path.get(), camera["path"].as<std::string>()) &&
+            std::llround(camera["source_seconds"].as<double>() * GST_SECOND) == static_cast<int64_t>(reference_pts[i]),
+        "Alignment used a different source pair from the reserved reference");
+  }
   if (automatic_mask) {
     const auto frame = read_saved()["rink"]["mask_frame"];
     Check(
@@ -198,10 +236,11 @@ void Run(const char* application, bool automatic_mask) {
   g_setenv("HM_TEST_SUPPRESS_STITCHING_CALIBRATION_COMPLETION", "1", TRUE);
   launch.amd.operation_timeout_ns = GST_SECOND;
   pass.run_generation = "eos";
-  pass.position = reader->duration() - GST_SECOND / 15;
+  pass.pass = program::AmdCalibrationPass::kTimedMask;
   const auto eos = program::RunAmdCalibrationGraph(pass);
   Check(absl::IsDataLoss(eos), eos.ToString().c_str());
   pass.run_generation = "cancel";
+  pass.pass = program::AmdCalibrationPass::kAlignment;
   pass.position = position;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
   pass.cancelled = [&] { return std::chrono::steady_clock::now() >= deadline; };
