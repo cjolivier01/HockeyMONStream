@@ -5,11 +5,15 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import uuid
 
@@ -65,20 +69,67 @@ def hold_lock(path):
         yield locked
 
 
+def has_open_lock(pid, lock):
+    for descriptor in Path(f"/proc/{pid}/fd").glob("*"):
+        try:
+            if descriptor.samefile(lock):
+                return True
+        except FileNotFoundError:
+            pass  # A different descriptor closed while its directory was being scanned.
+    return False
+
+
 def child_with_open_lock(job, lock):
     # The finalizer forks the CLI. Its open descriptor pins the exact admission step while we hold the lock.
     children = Path(f"/proc/{job.pid}/task/{job.pid}/children")
     deadline = time.monotonic() + 90
     while job.poll() is None and time.monotonic() < deadline:
         for pid in children.read_text().split():
-            for descriptor in Path(f"/proc/{pid}/fd").glob("*"):
-                try:
-                    if descriptor.samefile(lock):
-                        return int(pid)
-                except FileNotFoundError:
-                    pass  # A different descriptor closed while its directory was being scanned.
+            if has_open_lock(pid, lock):
+                return int(pid)
         time.sleep(.02)
     raise AssertionError(("CLI did not reach lock", str(lock), job.poll()))
+
+
+def abort_before_claim(cli, application, game, screen):
+    # Keep the admission lock held through process exit. A signal must end this wait without needing the lock.
+    state = game / "_hockeymon"
+    lock = state / ".game-operation.lock"
+    owner = state / "game-operation.yaml"
+    case = "cancel-before-claim-pty" if screen else "cancel-before-claim"
+    args = [cli, "-g", game.name, "-c", application, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"]
+    if screen:
+        args += ["--progress-ui", "--progress-ui-refresh-ms=100"]
+    env = clean_environment()
+    env.update(HM_GAME_DIR=str(game.parent), TERM="xterm")
+    master, slave = pty.openpty()
+    with os.fdopen(master, "rb", buffering=0) as terminal, os.fdopen(slave, "r+b", buffering=0) as console:
+        fcntl.ioctl(console, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 140, 0, 0))
+        with hold_lock(lock), subprocess.Popen(args, env=env, stdin=console, stdout=console, stderr=console) as job:
+            sent, output = False, bytearray()
+            deadline = time.monotonic() + 90
+            try:
+                while job.poll() is None and time.monotonic() < deadline:
+                    if select.select([terminal], [], [], .02)[0]:
+                        output.extend(os.read(master, 65536))
+                    if not sent and has_open_lock(job.pid, lock):
+                        assert not owner.exists(), (case, "already claimed the game")
+                        job.terminate()
+                        sent = True
+                        deadline = time.monotonic() + 5
+                assert sent, (case, "did not reach game admission", output[-1000:])
+                assert job.poll() in (-signal.SIGTERM, 128 + signal.SIGTERM), (case, job.returncode, output[-1000:])
+                assert not owner.exists(), (case, "claim left")
+                while select.select([terminal], [], [], 0)[0]:
+                    output.extend(os.read(master, 65536))
+            finally:
+                if job.poll() is None:
+                    job.kill()
+                    job.wait(timeout=5)
+    if screen:
+        _, entered, drawn = output.partition(b"\x1b[?1049h")
+        assert entered and b"\x1b[?1049l" in drawn and b"\x1b[?25h" in drawn, (case, output[-1000:])
+    print(json.dumps(dict(case=case, exit=job.returncode, claim_left=False)), flush=True)
 
 
 def abort_during_admission(job, game_lock, game, work):
@@ -228,6 +279,8 @@ if __name__ == "__main__":
         for entry in original.iterdir():
             if entry != state and entry.name not in published:
                 (game / entry.name).symlink_to(entry.resolve())
+        for screen in (False, True):
+            abort_before_claim(cli, application, game, screen)
         for case, sink, checked, control in (
             ("cancel-during-admission", "FAKE", True, "abort-startup"),
             ("telemetry-only", "FAKE", True, None), ("render-stop", "RENDER", True, "stop"),
