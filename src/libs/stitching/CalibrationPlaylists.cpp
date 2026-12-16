@@ -200,9 +200,23 @@ absl::Status GatherCalibrationPlaylists(
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Invalid stitching.sync_method: " + std::string(error.what()));
   }
-  const ExplicitStitchingVideoSelection explicit_selection = select_explicit_stitching_videos(context.effective, force);
+  const bool frozen = context.require_pending && has_node(context.saved, "stitching.calibration_frame_selection", true);
+  auto explicit_selection = select_explicit_stitching_videos(context.effective, force && !frozen);
   if (!explicit_selection.error.empty())
     return absl::InvalidArgumentError(explicit_selection.error);
+  if (frozen && (explicit_selection.left.empty() || explicit_selection.right.empty()))
+    return absl::FailedPreconditionError("Selected calibration frames require their saved camera playlists");
+  if (context.require_pending && explicit_selection.left_is_explicit && explicit_selection.right_is_explicit) {
+    // A launch may supply its ordered playlists without changing the UI roles.
+    // Only assignments actually loaded from the game can be expired as old inference.
+    const auto changed = [&](const char* path, const std::vector<std::string>& chapters) {
+      const auto saved = get_node(context.saved, path);
+      return !saved || !saved->IsSequence() || saved->as<std::vector<std::string>>() != chapters;
+    };
+    if (frozen || changed("game.videos.left", explicit_selection.left) ||
+        changed("game.videos.right", explicit_selection.right))
+      explicit_selection.ui_roles_are_authoritative = true;
+  }
   left_files = explicit_selection.left;
   right_files = explicit_selection.right;
   bool explicit_left = explicit_selection.left_is_explicit;
@@ -232,8 +246,15 @@ absl::Status GatherCalibrationPlaylists(
     explicit_right = false;
     remove_yaml_key_path(context.effective, {"game", "videos", "left"});
     remove_yaml_key_path(context.effective, {"game", "videos", "right"});
-    remove_yaml_key_path(context.effective, {"game", "stitching", "frame_offsets"});
-    remove_yaml_key_path(context.effective, {"stitching", "frame_offsets"});
+    const auto saved_offsets = get_node(context.saved, "game.stitching.frame_offsets")
+                                   .value_or(get_node(context.saved, "stitching.frame_offsets").value_or(YAML::Node()));
+    const auto effective_offsets = read_frame_offsets(offsets);
+    const bool launch_offsets =
+        context.require_pending && effective_offsets && effective_offsets != read_frame_offsets(saved_offsets);
+    if (!launch_offsets) {
+      remove_yaml_key_path(context.effective, {"game", "stitching", "frame_offsets"});
+      remove_yaml_key_path(context.effective, {"stitching", "frame_offsets"});
+    }
     // The record vouched for the roles and offsets being dropped.
     remove_yaml_key_path(context.effective, {"game", "stitching", "source_identity"});
     bool private_changed = remove_yaml_key_path(context.saved, {"game", "videos", "left"});
@@ -471,6 +492,20 @@ absl::Status GatherCalibrationPlaylists(
         if (!context.generation.empty())
           return spp_status;
         std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
+      }
+    } else if (const auto identity = get_node(context.saved, "game.stitching.source_identity");
+               context.require_pending && identity) {
+      // Supplied offsets or playlists can replace a recorded inference. Never
+      // leave its identity beside a pair that it did not synchronize.
+      const auto record = ParseSourceIdentity(*identity);
+      const auto pair = read_frame_offsets(offsets);
+      if (record && pair) {
+        const auto current =
+            current_source_identity(context.effective, game_dir, left_files, right_files, record->rink_model, *pair);
+        if (!current.ok() || !(*current == *record))
+          remove_yaml_key_path(context.saved, {"game", "stitching", "source_identity"});
+      } else {
+        remove_yaml_key_path(context.saved, {"game", "stitching", "source_identity"});
       }
     }
   }

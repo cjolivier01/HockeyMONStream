@@ -35,27 +35,24 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
     HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(previous, generation));
     YAML::Node saved = YAML::Clone(previous);
     YAML::Node effective = YAML::Clone(effective_config);
-    auto persist = [&]() -> absl::Status {
-      auto lock = stitching::GameConfigTransactionLock::Acquire(game);
-      if (!lock.ok())
-        return lock.status();
-      if (cancelled && cancelled())
-        return absl::CancelledError("Camera preparation cancelled");
-      const auto latest = YAML::LoadFile(config_path.string());
-      HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(latest, generation));
-      const auto merged = stitching::apply_game_config_diff(previous, saved, latest);
-      HM_RETURN_IF_ERROR(stitching::publish_game_config(game, YAML::Dump(merged) + "\n"));
-      previous.reset(YAML::Clone(saved));
-      return absl::OkStatus();
-    };
     stitching::CameraFrameFlips flips;
     HM_ASSIGN_OR_RETURN(
         flips, stitching::ReadCameraFrameFlips(get_node(effective, "stitching.input_cameras").value_or(YAML::Node())));
     std::array<std::vector<std::string>, 2> names;
     YAML::Node offsets = stitching::ensure_game_frame_offsets_node(effective);
+    // Gather stages the discovered fields in saved. Publish them together with
+    // any offsets supplied by the launch after both cameras have been checked.
+    const auto still_running = [&] {
+      return cancelled && cancelled() ? absl::CancelledError("Camera preparation cancelled") : absl::OkStatus();
+    };
     HM_RETURN_IF_ERROR(
         stitching::GatherCalibrationPlaylists(
-            game, force, {effective, saved, generation, persist, cancelled, {}, true}, names[0], names[1], offsets));
+            game,
+            force,
+            {effective, saved, generation, still_running, cancelled, {}, true},
+            names[0],
+            names[1],
+            offsets));
 
     CalibrationSources result;
     for (size_t side = 0; side < names.size(); ++side) {
@@ -72,8 +69,47 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
         return absl::InvalidArgumentError("Camera synchronization must be a finite nonnegative frame offset");
       HM_ASSIGN_OR_RETURN(result.flips[side], stitching::SourceFrameFlip(flips, game, names[side]));
     }
-    if (cancelled && cancelled())
-      return absl::CancelledError("Camera preparation cancelled");
+    auto videos = saved["game"]["videos"];
+    auto game_stitching = saved["game"]["stitching"];
+    // The negative-reference extractor and later playback read these fields
+    // from the game, even when this pass got them from a launch-only layer.
+    videos["left"] = names[0];
+    videos["right"] = names[1];
+    if (!game_stitching["frame_offsets"].IsMap())
+      game_stitching["frame_offsets"] = YAML::Node(YAML::NodeType::Map);
+    game_stitching["frame_offsets"]["left"] = YAML::Clone(offsets["left"]);
+    game_stitching["frame_offsets"]["right"] = YAML::Clone(offsets["right"]);
+    if (const auto starts = get_node(effective, "game.stitching.input_start_times"))
+      game_stitching["input_start_times"] = YAML::Clone(*starts);
+
+    const auto lock = stitching::GameConfigTransactionLock::Acquire(game);
+    if (!lock.ok())
+      return lock.status();
+    HM_RETURN_IF_ERROR(still_running());
+    const auto latest = YAML::LoadFile(config_path.string());
+    HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(latest, generation));
+    // Orientation can have published these same assignments independently.
+    // Preserve unrelated edits and reject competing edits to the actual inputs.
+    for (const char* path :
+         {"game.videos.left",
+          "game.videos.right",
+          "game.stitching.frame_offsets",
+          "game.stitching.input_start_times",
+          "game.stitching.source_identity",
+          "stitching.calibration_frame_selection"}) {
+      const auto value = [&](const YAML::Node& doc) {
+        const auto field = get_node(doc, path);
+        return field ? YAML::Dump(*field) : std::string();
+      };
+      const auto current = value(latest);
+      if (current != value(previous) && current != value(saved))
+        return absl::AbortedError("Camera configuration changed during preparation: " + std::string(path));
+    }
+    const auto merged = stitching::apply_game_config_diff(previous, saved, latest);
+    HM_RETURN_IF_ERROR(stitching::validate_player_frame_selection_sources(merged));
+    const auto serialized = YAML::Dump(merged);
+    if (serialized != YAML::Dump(latest))
+      HM_RETURN_IF_ERROR(stitching::publish_game_config(game, serialized + "\n"));
     return result;
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Camera preparation configuration: " + std::string(error.what()));

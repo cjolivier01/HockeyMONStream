@@ -31,6 +31,8 @@ cc_test(
         ":calibration_sources",
         "//src/libs/common:process",
         "//src/libs/media:stereo_frame_plan",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:player_frame_selection",
         "@com_google_absl//absl/cleanup",
     ],
 )

@@ -15,6 +15,9 @@
 
 namespace fs = std::filesystem;
 
+#include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+
 namespace {
 void Check(bool condition, const std::string& detail) {
   if (!condition)
@@ -102,6 +105,41 @@ void CheckPositions() {
       "Invalid alignment, mask, duration or camera interval");
 }
 
+void FreezePair(YAML::Node& saved, const fs::path& game) {
+  using namespace hm::stitching;
+  PlayerFrameSelectionPlan plan;
+  PlayerFrameObservation pair;
+  plan.settings.frame_count = 1;
+  for (size_t side = 0; side < 2; ++side) {
+    const auto names = saved["game"]["videos"][side ? "right" : "left"].as<std::vector<std::string>>();
+    for (auto& name : names) {
+      const auto binding = BindPlayerFrameSource(game / name);
+      Check(binding.ok(), binding.status().ToString());
+      if (name == names.front())
+        pair.pair.cameras[side] = {binding->path, 0};
+      plan.sources.push_back(*binding);
+    }
+  }
+  plan.selected.push_back(pair);
+  for (const char* key :
+       {"baseline_generation",
+        "output_generation",
+        "detector_identity",
+        "rink_mask_sha256",
+        "rink_mask_revision",
+        "fieldmask_settings",
+        "output_rotation_degrees"})
+    plan.context[key] = "fixture";
+  plan.context["decode_anchor_ns"] = "0";
+  const auto context = player_frame_source_context(saved, 0);
+  Check(context.ok(), context.status().ToString());
+  plan.context["source_context"] = *context;
+  const auto fingerprint = PlayerFrameSelectionFingerprint(plan);
+  Check(fingerprint.ok(), fingerprint.status().ToString());
+  plan.fingerprint = *fingerprint;
+  saved["stitching"]["calibration_frame_selection"] = PlayerFrameSelectionPlanYaml(plan);
+}
+
 void CheckSources(const fs::path& game) {
   using hm::program::PrepareCalibrationSources;
   const fs::path state = game / "_hockeymon" / "config.yaml";
@@ -138,26 +176,71 @@ void CheckSources(const fs::path& game) {
           saved["game"]["stitching"]["input_start_times"].IsMap() && !saved["run_only"] && !saved["stitching"] &&
           saved["unrelated"].as<std::string>() == "keep",
       "Only generated state may enter the private config");
-  // Saved assignments and offsets take precedence over named discovery. Do
-  // not touch either the video reader or the audio synchronizer to reuse them.
+  // A launch-only pair and its fractional offsets must also be usable by
+  // consumers that open the game file, including the end-relative still extractor.
   config["game"] = YAML::Clone(saved["game"]);
+  config["game"]["videos"]["left"] = std::vector<std::string>{"right.mkv"};
+  config["game"]["videos"]["right"] = std::vector<std::string>{"left-1.mkv", "left-2.mkv"};
   config["game"]["stitching"]["frame_offsets"]["left"] = 2.5;
-  const auto reused = PrepareCalibrationSources(game, config, "first", false, {});
-  Check(reused.ok() && reused->frame_offsets[0] == 2.5, "Existing frame offsets must be reusable");
+  for (bool existing : {false, true}) {
+    auto before = existing ? YAML::Clone(saved) : YAML::Clone(initial);
+    if (existing)
+      before["game"]["stitching"]["source_identity"] = "obsolete";
+    std::ofstream(state) << before << '\n';
+    const auto supplied = PrepareCalibrationSources(game, config, "first", false, {});
+    Check(supplied.ok(), supplied.status().ToString());
+    const auto published = YAML::LoadFile(state.string());
+    for (unsigned side = 0; side < 2; ++side) {
+      const char* role = side ? "right" : "left";
+      std::vector<fs::path> files;
+      for (const auto& name : published["game"]["videos"][role])
+        files.push_back(game / name.as<std::string>());
+      Check(
+          supplied->chapters[side] == files &&
+              supplied->frame_offsets[side] == published["game"]["stitching"]["frame_offsets"][role].as<double>(),
+          "Saved sources differ from the VA reader's ordered playlists or fractional offsets");
+    }
+    Check(
+        supplied->frame_offsets[0] == 2.5 && supplied->chapters[0] == std::vector<fs::path>{game / "right.mkv"} &&
+            !published["game"]["stitching"]["source_identity"] && !published["run_only"],
+        "Launch-supplied sources lost their values or retained an obsolete inference identity");
+  }
+  const auto before_invalid = YAML::Dump(YAML::LoadFile(state.string()));
   config["game"]["stitching"]["frame_offsets"]["left"] = -2;
   Check(
-      absl::IsInvalidArgument(PrepareCalibrationSources(game, config, "first", false, {}).status()),
-      "Negative camera offset accepted");
+      absl::IsInvalidArgument(PrepareCalibrationSources(game, config, "first", false, {}).status()) &&
+          YAML::Dump(YAML::LoadFile(state.string())) == before_invalid,
+      "Invalid offset changed the saved calibration inputs");
   // A cancellation arriving after discovery but before publication holds the
   // saved private state, even when the run had selected different roles.
-  config["hstream_ui"]["video_roles"]["left"] = std::vector<std::string>{"right.mkv"};
-  config["hstream_ui"]["video_roles"]["right"] = std::vector<std::string>{"left-1.mkv", "left-2.mkv"};
+  config["game"]["stitching"]["frame_offsets"]["left"] = 0;
+  config["hstream_ui"]["video_roles"]["left"] = std::vector<std::string>{"left-1.mkv", "left-2.mkv"};
+  config["hstream_ui"]["video_roles"]["right"] = std::vector<std::string>{"right.mkv"};
   const auto before = YAML::Dump(YAML::LoadFile(state.string()));
   int checks = 0;
   const auto interrupted = PrepareCalibrationSources(game, config, "first", false, [&] { return ++checks >= 3; });
   Check(
       absl::IsCancelled(interrupted.status()) && YAML::Dump(YAML::LoadFile(state.string())) == before,
       "Cancellation must not replace playlists under the game lock");
+  auto frozen = YAML::Clone(saved);
+  FreezePair(frozen, game);
+  std::ofstream(state) << frozen << '\n';
+  auto compatible = YAML::Clone(saved);
+  compatible["stitching"]["sync_method"] = "audio";
+  const auto keep = PrepareCalibrationSources(game, compatible, "first", false, {});
+  Check(keep.ok(), keep.status().ToString());
+  const auto original = YAML::Dump(YAML::LoadFile(state.string()));
+  for (const bool change_offsets : {true, false}) {
+    auto changed = YAML::Clone(compatible);
+    if (change_offsets)
+      changed["game"]["stitching"]["frame_offsets"]["left"] = 2.5;
+    else
+      changed["game"]["videos"]["left"] = std::vector<std::string>{"left-2.mkv"};
+    const auto result = PrepareCalibrationSources(game, changed, "first", false, {});
+    Check(
+        absl::IsFailedPrecondition(result.status()) && YAML::Dump(YAML::LoadFile(state.string())) == original,
+        "A launch changed the source geometry of a frozen selection");
+  }
   saved["hstream_ui"]["stitching_calibration"]["status"] = "complete";
   std::ofstream(state) << saved << '\n';
   Check(
