@@ -2221,7 +2221,14 @@ absl::StatusOr<std::optional<ConfiguredStitchAlgorithms>> configured_stitch_algo
     std::string manual_points;
     HM_ASSIGN_OR_RETURN(manual_points, manual_control_point_fingerprint(config));
     ControlPointSelection match_selection;
-    HM_ASSIGN_OR_RETURN(match_selection, read_control_point_selection(config));
+    // This is a game-local read of existing maps, before the next launch
+    // materializes its choices. Old completed calibrations predate the
+    // selection switch. Respect their claim instead of inheriting a new solve.
+    const auto ui = config["hstream_ui"];
+    const auto calibration = ui && ui.IsMap() ? ui["stitching_calibration"] : YAML::Node();
+    const bool saved = calibration && calibration.IsMap() && calibration["status"].as<std::string>("") == "complete";
+    HM_ASSIGN_OR_RETURN(
+        match_selection, saved ? read_saved_control_point_selection(config) : read_control_point_selection(config));
     return ConfiguredStitchAlgorithms{
         .control_point_selection = match_selection,
         .control_point_filtering = filtering,

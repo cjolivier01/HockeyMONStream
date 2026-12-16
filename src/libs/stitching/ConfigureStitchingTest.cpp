@@ -851,6 +851,23 @@ bool expect_mapping_algorithm_changes_require_regeneration(const fs::path& tmpdi
   if (!write_text_file(saved_state(dir) / "config.yaml", YAML::Dump(config) + "\n") ||
       !expect_configured(dir, true, "native selection must retain compatible legacy calibration"))
     return false;
+  auto historical = YAML::Clone(config);
+  historical["stitching"].remove("control_point_selection");
+  auto calibration = historical["hstream_ui"]["stitching_calibration"];
+  calibration["status"] = "complete";
+  calibration["invalidation_id"] = "original";
+  if (!write_text_file(saved_state(dir) / "config.yaml", YAML::Dump(historical) + "\n") ||
+      !expect_configured(dir, true, "saved maps without a selection mode predate quality-coverage"))
+    return false;
+  calibration["backend_generation"]["invalidation_id"] = "original";
+  calibration["backend_generation"]["control_point_selection"] = "quality-coverage";
+  if (!write_text_file(saved_state(dir) / "config.yaml", YAML::Dump(historical) + "\n") ||
+      !expect_configured(dir, false, "a saved quality-coverage claim must reject legacy maps"))
+    return false;
+  historical["stitching"]["control_point_selection"] = "legacy";
+  if (!write_text_file(saved_state(dir) / "config.yaml", YAML::Dump(historical) + "\n") ||
+      !expect_configured(dir, true, "an explicit legacy selection takes precedence over a generation claim"))
+    return false;
   config["stitching"]["control_point_selection"] = "quality-coverage";
   if (!write_text_file(saved_state(dir) / "config.yaml", YAML::Dump(config) + "\n") ||
       !expect_configured(dir, false, "new match selection must invalidate legacy automatic matches"))
