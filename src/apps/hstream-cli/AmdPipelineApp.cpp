@@ -252,6 +252,18 @@ void PrepareCalibrationAssets(const hm::program::ProgramLaunchConfig& launch, bo
   }
 }
 
+void EnforceCalibrationCount(const char* name, unsigned count) {
+  if (const char* current = std::getenv(name); current && *current) {
+    unsigned requested{};
+    const auto* end = current + std::strlen(current);
+    const auto parsed = std::from_chars(current, end, requested);
+    Require(parsed.ec == std::errc{} && parsed.ptr == end && requested == count,
+            std::string(name) + " conflicts with the calibration settings");
+  } else {
+    Require(::setenv(name, std::to_string(count).c_str(), 1) == 0, std::string("Cannot export ") + name);
+  }
+}
+
 std::string Calibrate(
     const hm::program::AmdPipelineOptions& args, hm::program::ProgramLaunchConfig& launch, GstClockTime start) {
   using hm::program::AmdCalibrationPass;
@@ -271,6 +283,8 @@ std::string Calibrate(
   }
   if (args.saved_stitch_time)
     launch.configuration.values["stitching"]["stitch_frame_time"] = *args.saved_stitch_time;
+  EnforceCalibrationCount("HM_MAX_CONTROL_POINTS", Take(hm::stitching::read_control_point_limit(launch.configuration.values)));
+  EnforceCalibrationCount("HM_STITCH_CALIBRATION_FRAME_COUNT", Take(hm::program::ResolveCalibrationFrameCount(launch.configuration)));
   auto reserved = Take(hm::program::ReserveProgramCalibration(launch, owner, args.force_reconfigure));
   Require(::setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", reserved.owner.c_str(), 1) == 0,
           "Cannot export the reserved calibration owner");
