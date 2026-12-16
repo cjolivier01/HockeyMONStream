@@ -13,6 +13,7 @@
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
+#include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
@@ -138,18 +139,21 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
         return loaded.status();
       overlay = *loaded;
     }
+    YAML::Node game_settings = YAML::Clone(result.saved_game);
+    if (stages == LaunchStages::kPrepareCalibration)
+      stitching::RestoreCalibrationBackendChoices(game_settings);
     auto merged = hm::config::ResolveProgramConfiguration(
-        baseline->values, user, result.saved_game, native, option_groups, settings_overlay.empty() ? nullptr : &overlay);
+        baseline->values, user, game_settings, native, option_groups, settings_overlay.empty() ? nullptr : &overlay);
     if (!merged.ok())
       return merged.status();
     result.configuration = std::move(*merged);
     const auto blend = ResolveProgramBlendSettings(
-        {baseline->values, user, result.saved_game}, result.configuration.values, result.configuration.ranks);
+        {baseline->values, user, game_settings}, result.configuration.values, result.configuration.ranks);
     if (!blend.ok())
       return blend.status();
     result.blend = blend->settings;
     const auto pano_n = ResolveProgramUseCudaPanoN(
-        {baseline->values, user, result.saved_game}, result.configuration.values, result.configuration.ranks);
+        {baseline->values, user, game_settings}, result.configuration.values, result.configuration.ranks);
     if (!pano_n.ok())
       return pano_n.status();
     result.use_cuda_pano_n = pano_n->enabled;
