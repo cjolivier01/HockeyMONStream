@@ -6,10 +6,11 @@ crop on AMD. The fitted archive passed with 8-bit output and with native
 BGR10A2 converted to HEVC Main 10. The recorded Program reference ran the
 real detector through 4K HEVC/AAC publication and telemetry on the 8 GiB GPU.
 All 3,596 Program rectangles matched the direct AMD camera on the same tracks. On the isolated
-32-frame detector corpus, strict FP32 met the numerical gate on both AMD
-devices and FP16 missed it. Those two runs used
-`config_infer_yolov8_hockey.yaml` and `config_infer_yolov8_hockey_fp16.yaml`,
-not the hockey-roles detector the baseline has shipped since December 6.
+32-frame detector corpus, the person-only CrowdHuman model passed at strict
+FP32 and missed the gate at FP16. On December 16 the shipped hockey-roles
+FP32 model passed on both AMD GPUs against the NVIDIA reference using its
+configured batch size and native math settings. The corpus yielded person
+and official detections. Goalie coverage remains open.
 Sections 1–10 describe the required behaviour. The suite and milestone notes
 identify which cases have run.
 [Milestone status](gpu-backend-parity-design.md#current-status)
@@ -1030,8 +1031,9 @@ preview at milestone 11 is the first that is.
 
 The opt-in AMD `hminfer` occupies the primary detector position. The
 [32-frame comparison](panorama-detector-qualification.md) exercises its raw
-objects in isolation against NVIDIA's primary GIE. The full-frame and
-two-tile results both miss the cutover limits.
+objects in isolation against NVIDIA's primary GIE. The shipped hockey-roles
+FP32 configuration passed in full-frame and two-tile mode. The CrowdHuman
+FP16 configuration missed the numerical gate in both modes.
 
 - Reads the same inference YAML through `ProgramDetectorSettings`.
 - Writes one object per detection through the SDK's metadata functions:
@@ -1301,7 +1303,8 @@ Milestone 6:
   `playcropper_player_overlay_test` exercise the same algorithms on both
   backends, including live and recorded independent scoreboard video.
 
-- The full-frame and two-tile FP16 comparison uses 32 pinned hockey frames.
+- The shipped hockey-roles FP32 detector passed on both AMD GPUs in both modes.
+  For the person-only CrowdHuman model, the FP16 comparison used the same 32 pinned hockey frames.
   On the RX 9060 XT and Radeon 780M, both modes missed the design's 99%
   matched-box tolerance. Only the full-frame runs had unmatched boxes outside
   the confidence band. The qualification fixture keeps the same input

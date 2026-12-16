@@ -29,7 +29,7 @@ class DetectorAcceptanceTest(unittest.TestCase):
         config = {
             "pretrained-assets": [{"property": "onnx-file", "sha256": "b" * 64},
                                   {"property": "labelfile-path", "sha256": "c" * 64}],
-            "property": {"network-mode": 2, "interval": 0},
+            "property": {"network-mode": 2, "interval": 0, "batch-size": 2},
             "class-attrs-all": {"pre-cluster-threshold": .25, "nms-iou-threshold": .5, "topk": 300},
         }
         expected = expected_run(config, 1, "tensorrt")
@@ -61,6 +61,16 @@ class DetectorAcceptanceTest(unittest.TestCase):
             self.assertEqual(read_report(path, {0: "a" * 64}, fp32), {0: []})
             with self.assertRaises(ValueError):
                 read_report(path, {0: "a" * 64}, expected)
+            defaults = expected_run(config, 1, "tensorrt", native_fp32_defaults=True)
+            with self.assertRaises(ValueError):
+                read_report(path, {0: "a" * 64}, defaults)
+            path.write_text(fp32_header.replace("tensorrt", "tensorrt-fp32-default-b2") + frame)
+            self.assertEqual(read_report(path, {0: "a" * 64}, defaults), {0: []})
+            with self.assertRaises(ValueError):
+                read_report(path, {0: "a" * 64}, fp32)
+            config["property"]["batch-size"] = 1
+            with self.assertRaises(ValueError):
+                read_report(path, {0: "a" * 64}, expected_run(config, 1, "tensorrt", native_fp32_defaults=True))
         for mode in (1, 3):
             config["property"]["network-mode"] = mode
             with self.assertRaises(ValueError):

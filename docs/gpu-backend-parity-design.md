@@ -33,7 +33,7 @@ NVIDIA application sources stay outside the AMD build.
 | 1, 1b, 2 — runtime and batch layer | GPU inference and GLES shader draws in both runtime startup orders on both AMD devices, build isolation, audited sources, the pinned metadata and batching libraries, HIP surfaces and pools. The ten admitted sample-derived files ship with their MIT notice. | Remaining conformance cases are tracked under the [element contracts](gpu-backend-element-contracts.md#carried-into-the-milestones). |
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
-| 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | `config_infer_yolov8_hockey_fp16.yaml` misses the 99% gate in both inference modes, and `config_infer_yolov8m_hockey_roles.yaml`, which the baseline has shipped since December 6, has not been compared across backends at all. |
+| 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. The shipped FP32 hockey-roles detector passed on both AMD GPUs in both modes on the 32 pinned frames. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | The person-only CrowdHuman FP16 model misses the 99% gate in both modes. The roles corpus yielded no goalie detections. Stitched-game cross-backend tracking still needs qualification. |
 | 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Desktop Play and the default CLI record with the shared play tracker. Managed runs publish the database alone or with the selected archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The [cutover gate](#feature-ownership), which is every feature row with an M of 8 or less and not only the ones AMD has. Of those, six are still refused: single-panorama playback, post-stitch rotation, other detector output contracts, other codecs and containers, independent audio, and running with a mandatory stage off. Then the desktop cases against the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
 | 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. In a ROCm build an ONNX session asked for on the GPU runs on the CPU, so the rink model that calibration uses loads on an AMD host. | Automatic calibration, of which [the application's half](#stitching-calibration-on-amd) is missing. Streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
@@ -134,7 +134,8 @@ real-model graph fixture. Installed CLI performance remains a cutover check.
 [Archive invocation](amd-gpu.md#opt-in-streaming-program-archive-cli) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/553](https://github.com/cjolivier01/HockeyMONStream/pull/553)
 
-The corrected resize produces byte-identical AMD and NVIDIA inputs on all 32
+For the person-only CrowdHuman model, the corrected resize produces byte-identical
+AMD and NVIDIA inputs on all 32
 pinned frames in full-frame and two-tile mode. Using the frozen NVIDIA engine's
 outputs, the AMD parser reproduced all 1,582 full-frame and 1,566 tiled boxes
 within tolerance. With native MIGraphX inference, the RX 9060 XT reached
@@ -146,9 +147,16 @@ unmatched boxes outside the confidence band.
 A fresh TensorRT FP32 engine with TF32 disabled matched MIGraphX FP32 on both
 AMD devices. All 1,585 full-frame and 1,563 tiled boxes were within tolerance,
 with zero missing or extra. On the RX 9060 XT, median inference alone took
-152.7 ms per full frame in FP32 and 11.4 ms in FP16. The shipping precision
-and its 99% acceptance threshold are unchanged.
+152.7 ms per full frame in FP32 and 11.4 ms in FP16.
 [Detector qualification](panorama-detector-qualification.md#december-3-fp32-qualification)
+
+The shipped hockey-roles FP32 configuration passed on both AMD GPUs against
+the RTX 5090 with the configured batch size of two and TensorRT's default
+math settings. In full-frame mode 1,436 of 1,437 matched pairs met the limits,
+and in two-tile mode 1,433 of 1,435 did. The one missing and one extra
+full-frame box both fell inside the confidence band. The pinned stills yielded
+person and official detections, with no goalie detections.
+[Shipped hockey-roles comparison](panorama-detector-qualification.md#december-16-shipped-hockey-roles-qualification)
 
 The appearance candidate matched the NVIDIA reference
 on team retrieval (117/128 on each) and identified 5/49 returning same-team
@@ -1185,9 +1193,10 @@ launch passes, so the cases that qualify its previews launch it themselves.
 ### 6. Inference, tracking and analytics runtimes
 
 - **Detector.** The shipped AMD pipeline supports MIGraphX FP32 and FP16
-  through `HipDetector` and `MigraphxCache`. The new shared primary element
-  missed its FP16 comparison against NVIDIA. BF16 and INT8 fail startup by
-  name until qualified. [FP16 measurements](panorama-detector-qualification.md)
+  through `HipDetector` and `MigraphxCache`. The shared primary element passed
+  its shipped hockey-roles FP32 comparison and missed the CrowdHuman FP16
+  comparison. BF16 and INT8 fail startup by name until qualified.
+  [Detector measurements](panorama-detector-qualification.md)
 - **Model preparation.** NVIDIA prepares TensorRT engines before graph
   construction (`TensorRtModelCache`, `PlayerModelCache`). The AMD equivalent
   compiles and caches MIGraphX programs at the same point.
@@ -1333,7 +1342,7 @@ hosts:
 | Stitch, crop, tone, overlays | Same kernel source. 8-bit: at most 2 on at least 99.9% of samples in every channel, no sample over 8. 10-bit: the same at 8 and 32. Extends `ConvertImageTest`, `ProgramGpuTest`, `HighBitStitchCudaTest`, `RinkMapGpuTest` with paired outputs |
 | Colour conversion | Not the same source. The AMD converter is gated against a CPU reference for each matrix, range and siting, within 1 code value. The NVIDIA converter is measured against the same reference and recorded, not gated |
 | Resize, affine | The two NPP functions: the kernels against NPP's output, at most 1 on at least 99.9% of samples, no sample over 2. NPP runs on NVIDIA alone, so that comparison is of the kernels built for CUDA; the build for AMD is held byte for byte to the arithmetic on the host that the build for CUDA is held to as well. The interpolation names: against a CPU reference of the definition in Decision 5, since on CUDA `default` and `algo2` are the SDK's own filters and not NPP's |
-| Detector | A pinned model and 32 pinned frames. The reference is the boxes `nvinfer` attaches with TensorRT FP16; the AMD side is the boxes `hminfer` attaches with MIGraphX FP16, both after the same parser threshold. Within a class, candidate pairs with IoU of at least 0.5 are sorted by IoU, highest first, ties by reference index then candidate index, and taken greedily. Over all 32 frames pooled, 99% of matched pairs have IoU of at least 0.95 and confidence within 0.02. An unmatched box on either side must be within 0.05 of the threshold, and unmatched boxes may number at most 1% of the reference's. A frame with no reference boxes must have none. `DetectorGpuTest` is synthetic and does not serve for this; the comparison is a new test |
+| Detector | A pinned model and 32 pinned frames. Compare the boxes TensorRT `nvinfer` and MIGraphX `hminfer` attach at the same configured precision and parser threshold. The shipped hockey-roles FP32 and CrowdHuman FP16 comparisons each have their own result. Within a class, candidate pairs with IoU of at least 0.5 are sorted by IoU, highest first, ties by reference index then candidate index, and taken greedily. Over all 32 frames pooled, 99% of matched pairs have IoU of at least 0.95 and confidence within 0.02. An unmatched box on either side must be within 0.05 of the threshold, and unmatched boxes may number at most 1% of the reference's. A frame with no reference boxes must have none. `DetectorGpuTest` is synthetic and does not serve for this; the comparison is a new test |
 | Tracker | Not comparable box for box with NvDCF. `NativeTracker` is deterministic on metadata, so AMD is gated on exact equality with its own recorded track ids and boxes for a fixed detection sequence. Nothing gates track quality or the camera trajectory across backends at cutover; that needs labelled sequences and stated metrics, which is separate work |
 | Analytics | Defined in milestone 10's manifest before that work starts: real model execution through padded batches of one to eight, the temporal outputs, and the appearance and team model that replaces NVIDIA's. The DINOv2-S/14 candidate has [standalone batch and hockey retrieval results](appearance-backend-qualification.md). Temporal analytics and streaming identity remain open |
 | Telemetry | Identical schema. Replay through `playtracker_replay` within the 0.02 pixels `ReplaySession` already accepts; extends `ReplaySessionTest` and `PlayTrackerTelemetryDbTest` with AMD recordings |

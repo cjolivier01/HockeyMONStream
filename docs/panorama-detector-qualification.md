@@ -4,7 +4,7 @@ The AMD `hminfer` element accepts a single packed RGBA or RGB10A2 panorama
 on the detector's HIP device. It runs MIGraphX and attaches SDK object records
 and the pre-tracker snapshot to the frame. In full-frame mode the configured
 interval counts from startup and resets on flush-stop. Skipped frames carry an
-empty snapshot. The existing ROCm Program CLI still uses its own detector.
+empty snapshot. Desktop telemetry capture uses the shared ROCm graph.
 The NVIDIA reference uses the production primary GIE bin.
 
 Place `hminfer` before a tee whose sibling demux reads panorama metadata. The
@@ -37,11 +37,11 @@ done
 (cd "$frames" && sha256sum -c "$repo/scripts/reference_detector_frames.sha256")
 ```
 
-Use the same inference YAML on both hosts. The shipped FP16 comparison uses
-`configs/config_infer_yolov8_hockey_fp16.yaml`. The explicit FP32 comparison
-uses `configs/config_infer_yolov8_hockey.yaml` and a fresh TensorRT engine
-built with TF32 disabled. Both YAMLs pin the same 1984×736 YOLOv8 model,
-class labels and 0.25 confidence threshold. On NVIDIA, build
+Use the same inference YAML on both hosts. The shipped default is the
+three-class `configs/config_infer_yolov8m_hockey_roles.yaml` at FP32.
+The earlier comparisons below used the person-only CrowdHuman model.
+Both models take 1984×736 RGB and use a 0.25 confidence threshold.
+On NVIDIA, build
 `//src/apps/apps-common:tiled_inference_fixture` and
 `//src/libs/nvdsinfer_custom_impl_Yolo:nvdsinfer_custom_impl_Yolo`.
 Set `parser_so` to the built parser's absolute path. On the NVIDIA host,
@@ -50,19 +50,22 @@ with a copy of the ONNX beside it. DeepStream serializes the rebuilt engine
 alongside the ONNX. The fixture requires that output path to be vacant. Expose the DeepStream
 plugins and libraries as for the NVIDIA CLI.
 
-```sh
-# Set mode to 0 for full frame or 1 for two tiles. Use that value on both hosts.
-# Select the same precision on AMD and NVIDIA.
-precision=fp16
-case "$precision" in
-  fp16) inference_yaml=configs/config_infer_yolov8_hockey_fp16.yaml ;;
-  fp32) inference_yaml=configs/config_infer_yolov8_hockey.yaml ;;
+```bash
+mode=0  # 0 for full frame, 1 for two tiles
+reference=roles-shipped
+native_flags=()
+case "$reference" in
+  roles-shipped|roles-strict)
+    inference_yaml=configs/config_infer_yolov8m_hockey_roles.yaml
+    if [[ "$reference" == roles-shipped ]]; then native_flags+=(--native-fp32-defaults); fi ;;
+  crowdhuman-fp16) inference_yaml=configs/config_infer_yolov8_hockey_fp16.yaml ;;
+  crowdhuman-fp32) inference_yaml=configs/config_infer_yolov8_hockey.yaml ;;
   *) exit 2 ;;
 esac
 run_dir=$(mktemp -d)
 native_yaml="$run_dir/infer.yaml"
 native_report="$run_dir/native.tsv"
-python3 - "$native_yaml" "$parser_so" "$mode" "$inference_yaml" <<'PYCONFIG'
+python3 - "$native_yaml" "$parser_so" "$mode" "$inference_yaml" "$reference" <<'PYCONFIG'
 import hashlib, os, shutil, sys
 from pathlib import Path
 import yaml
@@ -79,31 +82,32 @@ for key in ("onnx-file", "labelfile-path"):
         raise ValueError(f"Unexpected {key} contents")
     prop[key] = str(local)
 prop["custom-lib-path"] = str(parser.resolve(strict=True))
-prop["batch-size"] = 2 if mode else 1
+if sys.argv[5] != "roles-shipped":
+    prop["batch-size"] = 2 if mode else 1
 precision = {0: "fp32", 2: "fp16"}[prop["network-mode"]]
 prop["model-engine-file"] = f"{prop['onnx-file']}_b{prop['batch-size']}_gpu{prop['gpu-id']}_{precision}.engine"
 path.write_text(yaml.safe_dump({"property": prop, "class-attrs-all": config["class-attrs-all"]}))
 PYCONFIG
 (
-  if [ "$precision" = fp32 ]; then
-    export NVIDIA_TF32_OVERRIDE=0
-  fi
+  unset NVIDIA_TF32_OVERRIDE
+  case "$reference" in roles-strict|crowdhuman-fp32) export NVIDIA_TF32_OVERRIDE=0 ;; esac
   "$native_bin/tiled_inference_fixture" "$native_yaml" "$frames" "$mode" \
-    0.2 0.5 1 "$native_report"
+    0.2 0.5 1 "$native_report" "${native_flags[@]}"
 )
 ```
 
 On AMD, build `//src/gst-plugins/gst-hminfer:panorama_infer_fixture` with
 `--config=opt --config=rocm` and use the same MIGraphX runtime as the CLI.
-Copy the native TSV to the comparing host and run the same mode. Each
+Copy the native TSV to the comparing host and use the same values for
+`mode`, `inference_yaml` and `native_flags` there. Each
 fixture sorts the corpus by filename, hashes the bytes it decodes, and
 uploads each still to the GPU once.
 
-```sh
+```bash
 "$amd_bin/panorama_infer_fixture" "$inference_yaml" \
   "$frames" "$amd_report" "$mode" 0.2 0.5 1073741824
 python3 scripts/compare_panorama_detections.py "$native_report" "$amd_report" \
-  "$inference_yaml" --mode "$mode"
+  "$inference_yaml" --mode "$mode" "${native_flags[@]}"
 ```
 
 The comparator checks the actual model and label SHA-256 against the pins
@@ -114,6 +118,55 @@ uses 0.2 overlap and 0.5 merge IoU. Both reports must account for every
 pinned frame digest and object. The comparator exits unsuccessfully when
 the [detector acceptance limits](gpu-backend-parity-design.md#equivalence-and-validation)
 are missed. Confidence and geometry come directly from SDK metadata before tracking.
+
+## December 16 shipped hockey-roles qualification
+
+The default hockey-roles detector passed the 32-frame gate in full-frame
+and two-tile inference on the RX 9060 XT and Radeon 780M. The reference
+was the RTX 5090 production primary GIE on DeepStream 9.2 and TensorRT
+10.16.1. Each run built its own engine with the shipped batch size of two
+and the native FP32 math settings. The engine profile accepted one through
+two images, with an optimum of two. Full-frame inference submitted one
+image and tiled inference submitted two. The AMD comparisons used native
+MIGraphX 2.12 on the RX 9060 XT and 2.19 on the 780M.
+
+The ONNX SHA-256 was
+`094091b5e6568e394447e3df2693ddcdf22da43d1367897eb1d836dd798058eb`.
+The label file SHA-256 was `0d7db9d98bb41e4381ed751405073fe88e492098b0ec5b9d24d7223970c7c051`.
+Each backend took RGB/255 with FP32 input shape `[batch, 3, 736, 1984]`
+and produced decoded FP32 rows of shape `[batch, 29946, 6]`. Each row
+contains the two box corners, confidence and class ID. The configured
+threshold was 0.25, the NMS IoU was 0.45 and top-k was 300.
+The input check hashed each submitted FP32 image at the inference boundary.
+All 32 full-frame inputs matched NVIDIA byte for byte on both AMD GPUs.
+In tiled mode the 780M and NVIDIA submitted the same two images for every
+frame in opposite batch-slot order.
+
+| Mode | NVIDIA boxes | AMD GPU | Within tolerance / matched | Missing / extra |
+| --- | ---: | --- | ---: | ---: |
+| Full frame | 1,438 | RX 9060 XT | 1,436 / 1,437 (99.93%) | 1 / 1 |
+| Full frame | 1,438 | Radeon 780M | 1,436 / 1,437 (99.93%) | 1 / 1 |
+| Two tiles | 1,435 | RX 9060 XT | 1,433 / 1,435 (99.86%) | 0 / 0 |
+| Two tiles | 1,435 | Radeon 780M | 1,433 / 1,435 (99.86%) | 0 / 0 |
+
+At 98 seconds both AMD GPUs reported an extra full-frame box at confidence
+0.25026. At 104 seconds both missed a reference box at 0.25020. Both scores
+fall inside 0.25 ± 0.05. No comparison had an empty-frame mismatch.
+The reference produced 1,431 person detections in each mode and seven
+official detections full frame or four tiled. Neither mode produced a goalie
+detection. Goalie accuracy and stitched-game tracking need separate data.
+
+A second reference used the existing explicit FP32 fixture with TF32 disabled
+and an engine batch size of one for full frame and two for tiles. Both AMD GPUs
+matched every reference box within tolerance, 1,438 full frame and 1,435
+tiled. Rebuilding the two shipped-setting engines independently reproduced
+the table's counts on both AMD GPUs. The following hashes identify the first
+set of reference engines.
+
+| TensorRT reference | Full-frame engine SHA-256 | Two-tile engine SHA-256 |
+| --- | --- | --- |
+| Shipped FP32 | `b6b39d82dfb3c957c7ecd891346f03a8bd5e5d102281b411debb00f31077a16e` | `3bdab23ce60952435578b39f76804efd9c2dd404588c0ec70746a4a39193b177` |
+| Explicit FP32, TF32 disabled | `ee3c3b87a2d4798c06b0d25cd8f07fc4f074b751da4add3c1f02085fdc3cc127` | `04c889c325abf9a7e43b9d23c43eed1d71d894c9bfe18050a2236ca0291a79ff` |
 
 ## December 2 comparison
 
@@ -195,7 +248,7 @@ An ordinary RTX 5090 FP32 engine built with its default TF32 setting gave
 detection at confidence 0.450025 was missing, outside the 0.25 ± 0.05 band.
 The tiled control passed with 1,560/1,563 and zero missing or extra.
 These results apply to the explicit FP32 detector on the pinned stills.
-The shipped FP16 comparison and the AMD Program graph retain their separate
+The CrowdHuman FP16 comparison and the AMD Program graph retain their separate
 qualification gates.
 
 ### Engine latency and memory
