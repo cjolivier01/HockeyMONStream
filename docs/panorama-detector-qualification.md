@@ -139,8 +139,8 @@ contains the two box corners, confidence and class ID. The configured
 threshold was 0.25, the NMS IoU was 0.45 and top-k was 300.
 The input check hashed each submitted FP32 image at the inference boundary.
 All 32 full-frame inputs matched NVIDIA byte for byte on both AMD GPUs.
-In tiled mode the 780M and NVIDIA submitted the same two images for every
-frame in opposite batch-slot order.
+In tiled mode both AMD GPUs submitted the same two images for every frame
+as NVIDIA, with the two batch slots in the opposite order.
 
 | Mode | NVIDIA boxes | AMD GPU | Within tolerance / matched | Missing / extra |
 | --- | ---: | --- | ---: | ---: |
