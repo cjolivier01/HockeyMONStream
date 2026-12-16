@@ -54,9 +54,9 @@ within an eighth, and its hard-seam pictures identical.
 The benchmark states the choice on every stitching launch. A runtime prints
 `HSTREAM_STITCHER class=<class> cameras=2` when it builds its stitcher: the
 class is the name the stitcher object gives, and the count is written out,
-since both stitcher stages stitch two cameras. The runner counts a run only
-when that record names the class its case asked for, and the source baseline
-has to print none.
+since both stitcher stages stitch two cameras. The runner counts a stitching
+run only when that record names the class its case asked for, and a run of
+the source baseline only when it prints none.
 
 A GPU that keeps up with the decoders runs both stitchers at the source
 baseline, and their frame rates then say nothing about them. The results
@@ -195,8 +195,8 @@ offsets for all seven cases. The baseline discards the synchronized pairs after
 VA conversion. The six stitching cases also run the production HIP FP16
 stitcher stage, with the case's hm-cupano stitcher, and release each completed
 panorama. They preserve saved map geometry,
-Laplacian levels and alpha feathering. The runner verifies the resolved seam
-and stitcher for each case. AMD divides completed pairs by the native elapsed time in the steady window
+Laplacian levels and alpha feathering. The runner verifies the resolved mode
+for each case and the stitcher of each stitching case. AMD divides completed pairs by the native elapsed time in the steady window
 and samples the
 selected DRM device's GPU and memory busy counters when the driver exposes them.
 Decoder utilization and SM occupancy remain unavailable on AMD.

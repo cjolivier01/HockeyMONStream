@@ -885,8 +885,9 @@ def measured_rates(steady, columns, interval, backend="nvidia"):
 def validate_log(text, case, backend="nvidia"):
     """Require the run's own account of what it ran to be the case: its stages and its stitcher."""
     validate_graph(text, case, backend)
-    # The stitcher is stated on every launch, and the runtime says which class it built. A
-    # run that built the other one, or none, measured something else.
+    # The stitcher is stated on every stitching launch, and the runtime says which class it
+    # built. A stitching run that built the other one, or none, measured something else, and
+    # so did a baseline run that built one.
     built = set(STITCHER.findall(text))
     expected = {(case.stitcher, str(CAMERAS))} if case.stitcher else set()
     if built != expected:
@@ -1370,13 +1371,13 @@ def write_report(args, runs, metadata):
                    if dedicated else
                    f"hm-cupano has no stitcher written for {CAMERAS} cameras. Each seam is measured on ") +
               f"`{N_CAMERA_STITCHER}` ({stitcher_title(True)}), which takes two to eight and blends with the "
-              "`cudaBlendN` kernels. `stitching.use_cuda_pano_n` chooses between them, and a run counts only when "
-              "its log names the class it was asked for. Two cases that both run at the source baseline are limited "
-              "by decoding, and their rates say nothing about the stitchers. GPU busy then does: it is the share of "
-              "the measured time the GPU was working, as its driver reports it, with SM occupancy where the GPU has "
-              "that counter, and at one rate the lower figure is the cheaper stitcher. Its range over a stitching "
-              "case's runs is beside it: one much wider than another case's is a run during which something else used "
-              "the GPU.", "",
+              "`cudaBlendN` kernels. `stitching.use_cuda_pano_n` chooses between them: a stitching run counts "
+              "only when its log names the class it was asked for, and a run of the source baseline only when its "
+              "log names none. Two cases that both run at the source baseline are limited by decoding, and their "
+              "rates say nothing about the stitchers. GPU busy then does: it is the share of the measured time the "
+              "GPU was working, as its driver reports it, with SM occupancy where the GPU has that counter, and at "
+              "one rate the lower figure is the cheaper stitcher. Its range over a stitching case's runs is beside "
+              "it: one much wider than another case's is a run during which something else used the GPU.", "",
               run_sentence(args) + " Case order reverses on alternate repetitions.", "",
               ("AMD reads synchronized camera pairs through the Program VA readers. The baseline discards each pair "
                "after VA conversion. Each stitching case also runs the saved HIP FP16 stitcher and releases its "
