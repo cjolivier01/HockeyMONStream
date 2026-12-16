@@ -313,8 +313,10 @@ std::string Calibrate(
       return reserved.owner;
     }
     const double angle = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
-    if (hm::stitching::is_field_mask_configured_for_stitching_config(
-            launch.game.string(), width, angle, reserved.owner))
+    const auto mask_status =
+        hm::get_node_value(launch.saved_game, "hstream_ui.stitching_calibration.rink_mask_status", std::string());
+    if (mask_status != "omitted" && mask_status != "pending" &&
+        hm::stitching::is_field_mask_configured_for_stitching_config(launch.game.string(), width, angle, reserved.owner))
       return reserved.owner;
   }
   check();

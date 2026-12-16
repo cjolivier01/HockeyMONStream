@@ -548,7 +548,8 @@ cc_library(
         ":amd_program_settings", ":blend_settings", ":runtime_settings_overlay", "//src/libs/common:config_layers",
         "//src/libs/common:baseline_config", "//src/libs/common:user_config",
         ":calibration_graph_settings", "//src/libs/stitching:auto_input_lens",
-        "//src/libs/stitching:calibration_backend_config", "//src/libs/stitching:game_config",
+        "//src/libs/stitching:calibration_backend_config", "//src/libs/stitching:canvas_constraint_check",
+        "//src/libs/stitching:game_config", "//src/libs/common:status_macros",
         "//src/libs/tracking:program_camera_mapping",
         "//src/libs/stitching:stitching_algorithms",
         "//src/libs/stitching:video_discovery",
@@ -592,7 +593,8 @@ cc_test(
     ],
     deps = [
         ":blend_settings", ":calibration_generation", ":launch_config",
-        "//src/libs/stitching:calibration_matches", "//src/libs/stitching:player_frame_selection", "@opencv_linux//:opencv",
+        "//src/libs/stitching:calibration_matches", "//src/libs/stitching:canvas_constraint_check",
+        "//src/libs/stitching:player_frame_selection", "@opencv_linux//:opencv",
     ],
 )
 

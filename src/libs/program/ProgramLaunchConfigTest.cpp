@@ -14,6 +14,7 @@
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/ProgramCalibrationGeneration.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 
 namespace {
@@ -133,6 +134,7 @@ int main(int argc, char** argv) {
     unsetenv("HM_GAME_DIR");
     YAML::Node user = YAML::Load("rink: {camera: {zoom_in_aggressiveness: 37}}");
     user["paths"]["game-root"] = game_root.string();
+    user["game"]["videos"] = YAML::Load("{left: [left.mp4], right: [right.mp4]}");
     Write(user_dir / "hstream.yaml", user);
     auto prepare = hm::program::LoadProgramLaunchConfig(
         "game",
@@ -274,6 +276,12 @@ int main(int argc, char** argv) {
     Check(resumed->owner == reserved->owner && !resumed->alignment_complete, "Retry changed the pending generation");
     claimed["hstream_ui"]["stitching_calibration"]["status"] = "complete";
     claimed["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "pending";
+    claimed["game"]["videos"] = YAML::Load("{left: [left.mp4], right: [right.mp4]}");
+    claimed["game"]["stitching"]["frame_offsets"] = YAML::Load("{left: 1.25, right: 0}");
+    for (const auto& name : hm::stitching::required_stitch_artifact_names())
+      if (name != hm::stitching::kStitchCanvasProvenanceArtifact)
+        std::ofstream(saved_path.parent_path() / name) << "metadata-only fixture";
+    std::ofstream(saved_path.parent_path() / "seam_file.png") << "seam";
     Write(saved_path, claimed);
     restart = hm::program::LoadProgramLaunchConfig(
         "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kPrepareCalibration);
@@ -284,6 +292,87 @@ int main(int argc, char** argv) {
         mask_resume->alignment_complete && mask_resume->owner == reserved->owner &&
             mask_resume->cleanup == hm::stitching::StitchingCalibrationCleanup::kNone,
         "Mask-only retry discarded the completed alignment");
+    const auto play = [&] {
+      return hm::program::LoadProgramLaunchConfig(
+          "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kProgramOrCalibration);
+    };
+    auto completed = YAML::Clone(claimed);
+    completed["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "omitted";
+    Write(saved_path, completed);
+    std::ofstream(saved_path.parent_path() / "rink_mask_0.png") << "previous mask";
+    const auto omitted = play();
+    Check(
+        omitted.ok() && omitted->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Play skipped a previously omitted ice mask");
+    completed["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "complete";
+    Write(saved_path, completed);
+    const auto ready = play();
+    Check(
+        ready.ok() && ready->stages == hm::program::LaunchStages::kProgram,
+        "Ordinary Play should defer content validation until the actual artifact load");
+    const auto map = saved_path.parent_path() / "mapping_0001_y.tif";
+    fs::remove(map);
+    auto missing_map = play();
+    Check(
+        missing_map.ok() && missing_map->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Missing alignment map did not restart preparation");
+    const auto unchanged = YAML::Dump(YAML::LoadFile(saved_path.string()));
+    Check(
+        absl::IsAborted(hm::program::ReserveProgramCalibration(*missing_map, reserved->owner, false).status()) &&
+            unchanged == YAML::Dump(YAML::LoadFile(saved_path.string())),
+        "A worker pinned to a missing alignment was allowed to replace it");
+    const auto replacement_map = hm::program::ReserveProgramCalibration(*missing_map, {}, false);
+    Check(
+        replacement_map.ok() && !replacement_map->alignment_complete && replacement_map->owner != reserved->owner &&
+            replacement_map->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints &&
+            missing_map->saved_game["hstream_ui"]["stitching_calibration"]["status"].as<std::string>() == "pending",
+        "A missing map did not reserve a fresh alignment generation");
+    auto edited = YAML::Clone(completed);
+    auto edited_state = edited["hstream_ui"]["stitching_calibration"];
+    edited_state["frame_count"] = 1;
+    edited_state.remove("backend_generation"); // Older completed solves did not reserve these choices.
+    edited["stitching"]["calibration_frame_count"] = 1;
+    edited["stitching"]["calibration_frame_selection"] = SelectedPlan();
+    const std::string manual(64, 'a');
+    edited["stitching"]["manual_control_points"] = manual;
+    Write(saved_path, edited);
+    auto edited_launch = play();
+    Check(edited_launch.ok(), edited_launch.status().ToString());
+    const auto retained = hm::program::ReserveProgramCalibration(*edited_launch, {}, false);
+    Check(retained.ok(), retained.status().ToString());
+    Check(
+        retained->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints &&
+            edited_launch->saved_game["stitching"]["manual_control_points"].as<std::string>() == manual &&
+            YAML::Dump(edited_launch->saved_game["stitching"]["calibration_frame_selection"]) ==
+                YAML::Dump(edited["stitching"]["calibration_frame_selection"]),
+        "Replacing missing maps discarded edited matches or selected frames");
+    Write(saved_path, completed);
+    fs::create_symlink("unrelated-file", map);
+    Check(absl::IsFailedPrecondition(play().status()), "Dangling alignment symlink was treated as a missing map");
+    fs::remove(map);
+    std::ofstream(map) << "map";
+    auto no_offset = YAML::Clone(completed);
+    no_offset["game"]["stitching"]["frame_offsets"].remove("right");
+    Write(saved_path, no_offset);
+    auto missing_offset = play();
+    Check(
+        missing_offset.ok() && missing_offset->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Saved cameras without both offsets skipped synchronization");
+    const auto resync = hm::program::ReserveProgramCalibration(*missing_offset, {}, false);
+    Check(
+        resync.ok() && !resync->alignment_complete && resync->owner != reserved->owner,
+        "Missing synchronization reused the completed solve");
+    no_offset["game"]["stitching"]["frame_offsets"]["right"] = "bad";
+    Write(saved_path, no_offset);
+    Check(absl::IsInvalidArgument(play().status()), "Corrupt camera offsets were treated as missing");
+    no_offset["stitching"]["frame_offsets"] = YAML::Load("{right: 0.25}");
+    no_offset["game"]["stitching"]["frame_offsets"].remove("right");
+    Write(saved_path, no_offset);
+    const auto inherited_offset = play();
+    Check(
+        inherited_offset.ok() && inherited_offset->stages == hm::program::LaunchStages::kProgram &&
+            inherited_offset->frame_offsets[1] == .25,
+        "Legacy synchronization fallback was lost");
     auto old_mask = YAML::Clone(claimed);
     old_mask["hstream_ui"]["stitching_calibration"]["backend_generation"].remove("stitch_frame_time");
     Write(saved_path, old_mask);

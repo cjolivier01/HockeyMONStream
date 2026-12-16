@@ -3,19 +3,23 @@
 #include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/stitching/CameraSourceStart.h"
 
+#include <cerrno>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
@@ -99,6 +103,77 @@ absl::Status LoadProgramAnalytics(
   return absl::OkStatus();
 }
 } // namespace
+absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInputs(
+    const std::filesystem::path& game,
+    const YAML::Node& saved) {
+  if (!saved.IsMap())
+    return absl::InvalidArgumentError("Saved game configuration must be a map");
+  for (const char* path :
+       {"game",
+        "game.videos",
+        "game.stitching",
+        "game.stitching.frame_offsets",
+        "stitching",
+        "stitching.frame_offsets",
+        "hstream_ui",
+        "hstream_ui.stitching_calibration"}) {
+    const auto node = get_node(saved, path);
+    if (node && !node->IsNull() && !node->IsMap())
+      return absl::InvalidArgumentError(std::string(path) + " must be a map");
+  }
+  SavedProgramCalibrationInputs result{true, true, false};
+  for (const std::string role : {"left", "right"}) {
+    const auto videos = get_node(saved, "game.videos." + role);
+    if (!videos || videos->IsNull() || (videos->IsSequence() && !videos->size())) {
+      result.has_sources = false;
+    } else {
+      if (!videos->IsSequence())
+        return absl::InvalidArgumentError("Camera chapters must be a sequence: " + role);
+      for (const auto& chapter : *videos)
+        if (!chapter.IsScalar() || chapter.Scalar().empty())
+          return absl::InvalidArgumentError("Camera chapter must be a nonempty local path: " + role);
+    }
+    auto offset = get_node(saved, "game.stitching.frame_offsets." + role);
+    if (!offset || offset->IsNull())
+      offset = get_node(saved, "stitching.frame_offsets." + role);
+    if (!offset || offset->IsNull()) {
+      result.has_sources = false;
+    } else {
+      const auto frames = offset->as<double>(-1.);
+      if (!std::isfinite(frames) || frames < 0.)
+        return absl::InvalidArgumentError("Camera synchronization must be a finite nonnegative frame offset: " + role);
+    }
+  }
+  const auto directory = game_storage::StateDirectory(game);
+  const auto present = [&](const std::string& name) -> absl::StatusOr<bool> {
+    const auto path = directory / name;
+    struct stat info{};
+    if (stitching::fresh_stitch_lstat(path.c_str(), &info) != 0) {
+      if (errno == ENOENT)
+        return false;
+      return absl::FailedPreconditionError("Cannot inspect " + path.string() + ": " + std::strerror(errno));
+    }
+    if (!S_ISREG(info.st_mode) || info.st_size <= 0)
+      return absl::FailedPreconditionError("Invalid calibration artifact: " + path.string());
+    if (static_cast<uint64_t>(info.st_size) > stitching::maximum_stitch_artifact_bytes(name))
+      return absl::ResourceExhaustedError("Oversized calibration artifact: " + path.string());
+    return true;
+  };
+  for (const auto& name : stitching::required_stitch_artifact_names()) {
+    // Playback accepts older generations that predate canvas provenance.
+    if (name == stitching::kStitchCanvasProvenanceArtifact)
+      continue;
+    bool exists;
+    HM_ASSIGN_OR_RETURN(exists, present(name));
+    result.has_alignment &= exists;
+  }
+  bool seam;
+  HM_ASSIGN_OR_RETURN(seam, present("seam_file.png"));
+  result.has_alignment &= seam;
+  HM_ASSIGN_OR_RETURN(result.has_mask, present("rink_mask_0.png"));
+  return result;
+}
+
 absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const std::string& game_id,
     const std::filesystem::path& application_file,
@@ -130,12 +205,16 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     if (!game.ok())
       return game.status();
     if (stages == LaunchStages::kProgramOrCalibration) {
-      const bool pending = *game &&
-          (get_node_value(**game, "hstream_ui.stitching_calibration.status", std::string()) == "pending" ||
-           get_node_value(**game, "hstream_ui.stitching_calibration.rink_mask_status", std::string()) == "pending");
-      stages = !*game || pending || !get_node(**game, "game.videos.left") || !get_node(**game, "game.videos.right")
-          ? LaunchStages::kPrepareCalibration
-          : LaunchStages::kProgram;
+      stages = LaunchStages::kPrepareCalibration;
+      if (*game) {
+        SavedProgramCalibrationInputs inputs;
+        HM_ASSIGN_OR_RETURN(inputs, InspectSavedProgramCalibrationInputs(result.game, **game));
+        const auto status = get_node_value(**game, "hstream_ui.stitching_calibration.status", std::string());
+        const auto mask = get_node_value(**game, "hstream_ui.stitching_calibration.rink_mask_status", std::string());
+        if (inputs.has_sources && inputs.has_alignment && inputs.has_mask && status != "pending" && mask != "pending" &&
+            mask != "omitted")
+          stages = LaunchStages::kProgram;
+      }
     }
     result.stages = stages;
     if (!*game && stages != LaunchStages::kPrepareCalibration)

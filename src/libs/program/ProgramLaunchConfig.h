@@ -13,6 +13,18 @@
 
 namespace hm::program {
 enum class LaunchStages { kProgram, kStitching, kPrepareCalibration, kProgramOrCalibration };
+struct SavedProgramCalibrationInputs {
+  bool has_sources;
+  bool has_alignment;
+  bool has_mask;
+};
+
+// Advisory file metadata for stage selection. The calibration reservation repeats this check
+// under the publication locks, and the playback loader verifies the actual generation.
+absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInputs(
+    const std::filesystem::path& game,
+    const YAML::Node& saved);
+
 struct ProgramLaunchConfig {
   LaunchStages stages{LaunchStages::kProgram};
   // camera_file and inference_file are the two referenced files the launch

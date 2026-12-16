@@ -44,9 +44,17 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
         return absl::InvalidArgumentError("An explicit calibration owner must be nonempty");
       HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(saved, *expected_owner));
     }
-    auto owner = get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+    const auto saved_owner = get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+    std::string owner = saved_owner;
     const auto state = get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string());
-    const bool resume = !owner.empty() && (state == "pending" || (state == "complete" && !force));
+    bool lost_inputs = false, lost_alignment = false;
+    if (state == "complete" && !force) {
+      SavedProgramCalibrationInputs inputs;
+      HM_ASSIGN_OR_RETURN(inputs, InspectSavedProgramCalibrationInputs(launch.game, saved));
+      lost_inputs = !inputs.has_sources;
+      lost_alignment = !inputs.has_alignment || lost_inputs;
+    }
+    const bool resume = !owner.empty() && (state == "pending" || (state == "complete" && !force && !lost_alignment));
     if (!resume && expected_owner)
       return absl::AbortedError("A replacement calibration requires a new generation");
     if (!resume)
@@ -126,16 +134,29 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
       stitching::StitchingCalibrationState before;
       HM_ASSIGN_OR_RETURN(before, stitching::ReadStitchingCalibrationState(saved, before_effective));
       if (before.status == "complete" && !force) {
-        // Historical completion has no owner that can authenticate an existing solve for this new generation.
+        // An ownerless historical solve or one whose inputs/maps disappeared needs a new alignment.
         before.status.clear();
-        before.stale_from = "input";
+        before.stale_from = !saved_owner.empty() && !lost_inputs ? "features" : "input";
         before.artifacts_invalidated = false;
+        before_effective["hstream_ui"]["stitching_calibration"].remove("status");
+        stitching::ClearStitchingReframeIntent(before_effective);
+        stitching::ClearStitchingReframeIntent(worker);
       }
       stitching::StitchingCalibrationPlan plan;
       HM_ASSIGN_OR_RETURN(
           plan,
           stitching::PrepareStitchingCalibrationControlsLocked(
-              launch.game, before, controls, before_effective, effective, owner, force, false, false, false, worker));
+              launch.game,
+              before,
+              controls,
+              before_effective,
+              effective,
+              owner,
+              force,
+              lost_inputs,
+              false,
+              false,
+              worker));
       cleanup = plan.cleanup;
       // A forced solve may have released selected inputs and manual matches.
       HM_ASSIGN_OR_RETURN(choices, stitching::read_stitching_backend_choices(worker));
