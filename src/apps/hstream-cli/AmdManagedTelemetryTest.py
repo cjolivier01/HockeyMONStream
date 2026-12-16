@@ -1,9 +1,12 @@
 """Run the desktop's telemetry selections through the ROCm CLI and native publication."""
 
+from contextlib import contextmanager, nullcontext
+import fcntl
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -25,22 +28,68 @@ def saved_capture(root, case):
     return overlay, db_dir
 
 
-def unchecked_play(cli, application, game, start, root):
-    # With neither capture nor video output selected, the desktop launches without a publication manifest.
-    overlay, db_dir = saved_capture(root, "play-unchecked")
+def unchecked_unmanaged(cli, application, game, start, root, desktop):
+    # Both launchers can guard the child's lifetime. The desktop also sends its overlay selection.
+    case = "play-unchecked" if desktop else "guarded-direct"
+    overlay, db_dir = saved_capture(root, case)
     env = clean_environment()
     env.update(HM_GAME_DIR=str(game.parent), HSTREAM_UI_PARENT_PID=str(os.getpid()))
+    if desktop:
+        env["HSTREAM_UI_PREVIEW_OVERLAYS"] = ""
     run = subprocess.run([cli, "-g", game.name, "-c", application, "--enable-sources=URI-MULTIPLE",
                           "--enable-sinks=FAKE", "--start-time=" + start, "-t=0.251",
-                          "--settings-overlay", str(overlay), "--options=hstream_ui.job.capture_telemetry=false"],
+                          "--settings-overlay", str(overlay), "--options=hstream_ui.job.capture_telemetry=false",
+                          "--options=pipeline.ds-playtracker.private-properties.telemetry-game-id=" + game.name],
                          env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, timeout=300)
-    assert run.returncode == 0, run.stdout[-4000:]
-    frames = [line for line in run.stdout.splitlines() if line.startswith("HSTREAM_AMD_FRAME ")]
-    assert frames and all(" detections=" in line and " tracks=" in line for line in frames), "expected legacy frames"
-    assert not db_dir.exists() and "HSTREAM_TELEMETRY manifest=" not in run.stdout, run.stdout[-4000:]
-    assert not (game / "_hockeymon" / "game-operation.yaml").exists()
-    print(json.dumps(dict(case="play-unchecked", frames=len(frames), recorded=False)), flush=True)
+    assert run.returncode == 0, (case, run.stdout[-4000:])
+    lines = run.stdout.splitlines()
+    frames = [line for line in lines if line.startswith("HSTREAM_AMD_FRAME ")]
+    announced = [Path(line.partition("manifest=")[2].strip()) for line in lines
+                 if line.startswith("HSTREAM_TELEMETRY manifest=")]
+    assert frames and not (game / "_hockeymon" / "game-operation.yaml").exists(), (case, run.stdout[-4000:])
+    if desktop:
+        assert all(" detections=" in line and " tracks=" in line for line in frames), (case, "expected legacy frames")
+        assert not db_dir.exists() and not announced, (case, announced)
+    else:
+        assert len(announced) == 1 and announced[0].parent == db_dir, (case, announced)
+        result, samples, *_ = telemetry_run(announced[0])
+        assert result == (game.name, 1, "end-of-stream", len(frames)) and len(samples) == len(frames), (case, result)
+    print(json.dumps(dict(case=case, frames=len(frames), recorded=bool(announced))), flush=True)
+
+
+@contextmanager
+def hold_lock(path):
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_RDWR, 0o600), "r+b") as locked:
+        fcntl.flock(locked, fcntl.LOCK_EX)
+        yield locked
+
+
+def child_with_open_lock(job, lock):
+    # The finalizer forks the CLI. Its open descriptor pins the exact admission step while we hold the lock.
+    children = Path(f"/proc/{job.pid}/task/{job.pid}/children")
+    deadline = time.monotonic() + 90
+    while job.poll() is None and time.monotonic() < deadline:
+        for pid in children.read_text().split():
+            for descriptor in Path(f"/proc/{pid}/fd").glob("*"):
+                try:
+                    if descriptor.samefile(lock):
+                        return int(pid)
+                except FileNotFoundError:
+                    pass  # A different descriptor closed while its directory was being scanned.
+        time.sleep(.02)
+    raise AssertionError(("CLI did not reach lock", str(lock), job.poll()))
+
+
+def abort_during_admission(job, game_lock, game, work):
+    child = child_with_open_lock(job, game / "_hockeymon" / ".game-operation.lock")
+    manifest_lock = work / ".manifest.lock"
+    with hold_lock(manifest_lock):
+        fcntl.flock(game_lock, fcntl.LOCK_UN)
+        assert child_with_open_lock(job, manifest_lock) == child
+        claim = yaml.safe_load((game / "_hockeymon" / "game-operation.yaml").read_text())
+        assert claim["process_id"] == child, claim
+        os.kill(child, signal.SIGTERM)
 
 
 def run_managed(cli, finalizer, application, game, start, root, case, sink, checked, control=None):
@@ -74,11 +123,15 @@ def run_managed(cli, finalizer, application, game, start, root, case, sink, chec
 
     before = set(game.iterdir())
     log = work / "pipeline.log"
-    with subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True) as job:
+    gate = hold_lock(game / "_hockeymon" / ".game-operation.lock") if control == "abort-startup" else nullcontext()
+    with gate as game_lock, subprocess.Popen(
+            args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as job:
         try:
             acted = False
-            if control:
+            if control == "abort-startup":
+                abort_during_admission(job, game_lock, game, work)
+                acted = True
+            elif control:
                 deadline = time.monotonic() + 240
                 while job.poll() is None and time.monotonic() < deadline:
                     if log.exists() and "\nHSTREAM_AMD_FRAME sequence=2 " in log.read_text(errors="replace"):
@@ -92,6 +145,8 @@ def run_managed(cli, finalizer, application, game, start, root, case, sink, chec
                     time.sleep(.05)
             output, _ = job.communicate(timeout=300)
         finally:
+            if game_lock is not None:
+                game_lock.close()
             if job.poll() is None:
                 job.terminate()
                 try:
@@ -102,15 +157,19 @@ def run_managed(cli, finalizer, application, game, start, root, case, sink, chec
     diagnostic = log.read_text(errors="replace")[-4000:] if log.exists() else output[-4000:]
     assert not control or acted, (case, "no action before exit", job.returncode, diagnostic)
     assert not (game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
-    if control == "abort":
+    if control in ("abort", "abort-startup"):
         manifest = yaml.safe_load((work / "run.yaml").read_text())
         assert job.returncode == 143 and manifest["state"] == "failed", (case, job.returncode, diagnostic)
         assert set(game.iterdir()) == before, (case, "published after abort")
         databases = [Path(line.partition("manifest=")[2].strip()) for line in log.read_text().splitlines()
                      if line.startswith("HSTREAM_TELEMETRY manifest=")]
-        assert len(databases) == 1, (case, databases)
-        (db_game, complete, outcome, _), *_ = telemetry_run(databases[0])
-        assert (db_game, complete, outcome) == (game.name, 0, "failed"), (case, db_game, complete, outcome)
+        if control == "abort-startup":
+            assert not databases and not manifest.get("outputs"), (case, databases, manifest.get("outputs"))
+            assert manifest["runner_exit"] == 143 and not manifest["runner_succeeded"], (case, manifest)
+        else:
+            assert len(databases) == 1, (case, databases)
+            (db_game, complete, outcome, _), *_ = telemetry_run(databases[0])
+            assert (db_game, complete, outcome) == (game.name, 0, "failed"), (case, db_game, complete, outcome)
         print(json.dumps(dict(case=case, exit=job.returncode, published=False)), flush=True)
         return
 
@@ -164,9 +223,11 @@ if __name__ == "__main__":
             if entry != state and entry.name not in published:
                 (game / entry.name).symlink_to(entry.resolve())
         for case, sink, checked, control in (
+            ("cancel-during-admission", "FAKE", True, "abort-startup"),
             ("telemetry-only", "FAKE", True, None), ("render-stop", "RENDER", True, "stop"),
             ("archive-checked", "ENCODE_FILE", True, None), ("archive-aborted", "ENCODE_FILE", True, "abort"),
             ("archive-unchecked", "ENCODE_FILE", False, None),
         ):
             run_managed(cli, finalizer, application, game, start, root, case, sink, checked, control)
-        unchecked_play(cli, application, game, start, root)
+        for desktop in (True, False):
+            unchecked_unmanaged(cli, application, game, start, root, desktop)
