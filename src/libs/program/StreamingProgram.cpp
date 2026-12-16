@@ -25,6 +25,7 @@
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/gst-plugins/gst-telemetry-replay/TelemetryReplayElement.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
+#include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/PipelineInspector.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
@@ -62,46 +63,6 @@ void Require(bool value, const std::string& message) {
     throw RunError{absl::FailedPreconditionError(message)};
 }
 
-void LoadPlugin(const fs::path& file, std::initializer_list<const char*> factories) {
-  GError* error{};
-  auto* plugin = gst_plugin_load_file(file.c_str(), &error);
-  auto cleanup = absl::MakeCleanup([&] {
-    if (plugin)
-      gst_object_unref(plugin);
-    g_clear_error(&error);
-  });
-  Require(plugin, "Cannot load " + file.string() + ": " + (error ? error->message : "missing plugin"));
-  const char* filename = gst_plugin_get_filename(plugin);
-  Require(filename && fs::equivalent(file, filename), "Unexpected Program plugin file for " + file.string());
-  for (auto name : factories) {
-    auto* factory = gst_element_factory_find(name);
-    auto* owner = factory ? gst_plugin_feature_get_plugin(GST_PLUGIN_FEATURE(factory)) : nullptr;
-    const bool matches = owner == plugin;
-    if (owner)
-      gst_object_unref(owner);
-    if (factory)
-      gst_object_unref(factory);
-    Require(matches, file.string() + " does not own the active " + name + " factory");
-  }
-}
-// The plugins this executable was built with. Bazel makes an executable a
-// runfiles tree of its own only when it is itself asked for; a test that takes
-// the executable as data finds the same files in the output tree beside it.
-fs::path PluginDirectory() {
-  const auto executable = fs::canonical("/proc/self/exe");
-  const fs::path runfiles(executable.string() + ".runfiles/_main/src/gst-plugins");
-  std::error_code missing;
-  if (fs::is_directory(runfiles, missing))
-    return runfiles;
-  // Only where the executable still sits in its output tree, at
-  // <output tree>/src/apps/hstream-cli. A copy elsewhere has no plugins beside it.
-  const auto package = executable.parent_path();
-  const auto sources = package.parent_path().parent_path();
-  Require(
-      package.filename() == "hstream-cli" && package.parent_path().filename() == "apps" && sources.filename() == "src",
-      "Cannot find the Program plugins built with " + executable.string());
-  return sources / "gst-plugins";
-}
 GstElement* Add(GstElement* graph, GstElement* element, const char* name) {
   Require(element, std::string("Missing Program element ") + name);
   if (!gst_bin_add(GST_BIN(graph), element)) {
@@ -550,9 +511,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
               r.outputs.end(),
               [](const StreamingOutput& output) { return output.kind != VaProgramSinkKind::kDiscard; }),
       "A recording Program run with an archive needs its archives verified");
-  const auto plugins = PluginDirectory();
-  LoadPlugin(plugins / "gst-dsxvideoconvert/hip/libgstdsxvideoconvert.so", {"dsxvideoconvert"});
-  LoadPlugin(plugins / "gst-videoprep/libgsthstreamvideoprep.so", {"hmstitcher", "vpplaytracker", "playcropper"});
+  Check(LoadAmdGraphPlugins());
   Require(register_hstream_batch_demux(), "Cannot register Program demux");
   Observations observed;
   std::pair<int, int> canvas; // The stitcher's panorama.

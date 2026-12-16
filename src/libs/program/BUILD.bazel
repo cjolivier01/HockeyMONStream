@@ -872,6 +872,33 @@ cc_test(
 )
 
 cc_library(
+    name = "amd_graph_plugins",
+    srcs = ["AmdGraphPlugins.cpp"],
+    hdrs = ["AmdGraphPlugins.h"],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = ["@com_google_absl//absl/cleanup", "@com_google_absl//absl/status:statusor", "@gstreamer"],
+)
+
+cc_library(
+    name = "amd_calibration_graph",
+    srcs = ["AmdCalibrationGraph.cpp"],
+    hdrs = ["AmdCalibrationGraph.h"],
+    data = [
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_graph_plugins", ":amd_program_settings", ":va_stereo_graph_source",
+        "//src/libs/common:config_path", "//src/libs/common:game_storage",
+        "//src/libs/stitching:rink_mask_frame_time", "//src/libs/stitching:stitching_core",
+        "//src/libs/stitching:stitching_calibration_controls",
+    ],
+)
+
+cc_library(
     name = "streaming_program",
     data = [
         "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
@@ -886,7 +913,7 @@ cc_library(
         "//src/libs/common:preview_resolution",
         "//src/libs/recording:telemetry_replay",
         "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
-        ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
+        ":amd_graph_plugins", ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
         ":diagnostic_drawing", ":pipeline_inspector", ":program_handoff_sink", ":rink_framing", ":rotation_controls",
         "//src/libs/pipeline_controller:gst_property_service",
         ":runtime_control", ":runtime_properties", ":scoreboard_cropper_properties",
