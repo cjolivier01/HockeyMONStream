@@ -1,6 +1,7 @@
 // Offline qualification: upload one still once, then exercise the production
 // YAML-to-primary-GIE setup and detector repeatedly. No video readback;
 // only detections return.
+#include "hstream/src/apps/apps-common/DetectorPreprocessingCheck.h"
 #include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
 #include "hstream/src/apps/apps-common/deepstream_primary_gie.h"
 
@@ -80,9 +81,10 @@ std::string Error(GstElement* pipeline) {
 } // namespace
 int main(int argc, char** argv) {
   const bool native_defaults = argc == 9 && g_strcmp0(argv[8], "--native-fp32-defaults") == 0;
-  if (argc != 7 && argc != 8 && !native_defaults) {
+  const bool low_memory = argc == 9 && g_strcmp0(argv[8], "--low-memory-reference") == 0;
+  if (argc != 7 && argc != 8 && !native_defaults && !low_memory) {
     std::cerr << "Usage: tiled_inference_fixture INFER_YAML IMAGE_OR_PNG_DIR TILED_0_OR_1 "
-                 "OVERLAP MERGE_IOU RUNS [BOXES_TSV [--native-fp32-defaults]]\n";
+                 "OVERLAP MERGE_IOU RUNS [BOXES_TSV [--native-fp32-defaults|--low-memory-reference]]\n";
     return 2;
   }
   gst_init(&argc, &argv);
@@ -143,6 +145,7 @@ int main(int argc, char** argv) {
     node["tiled-inference"]["overlap"] = std::stod(argv[4]);
     node["tiled-inference"]["merge-iou"] = std::stof(argv[5]);
     Check(parse_gie_yaml(&owner.config, "primary-gie", node, "."), "Cannot parse primary GIE settings");
+    Check(create_primary_gie_bin(&owner.config, &owner.gie), "Cannot create primary GIE bin");
     if (report.is_open()) {
       const auto property = config["property"];
       const auto native_path = [&](const char* key) {
@@ -153,6 +156,8 @@ int main(int argc, char** argv) {
       const auto onnx = native_path("onnx-file");
       const auto engine = native_path("model-engine-file");
       const auto gpu = property["gpu-id"].as<unsigned>();
+      const auto preprocessing = hm::pipeline::CheckDetectorPreprocessing(gpu);
+      Check(preprocessing.ok(), preprocessing.ToString());
       const int precision = property["network-mode"].as<int>();
       Check(precision == 0 || precision == 2, "The pinned detector comparison requires FP32 or FP16");
       std::string backend = "tensorrt";
@@ -161,6 +166,12 @@ int main(int argc, char** argv) {
             precision == 0 && !g_getenv("NVIDIA_TF32_OVERRIDE"),
             "Native FP32 defaults require network-mode 0 and an unset NVIDIA_TF32_OVERRIDE");
         backend = "tensorrt-fp32-default-b" + std::to_string(owner.config.batch_size);
+      } else if (low_memory) {
+        Check(
+            precision == 2 && property["workspace-size"].as<unsigned>() == 64 &&
+                property["batch-size"].as<unsigned>() == owner.config.batch_size && !g_getenv("NVIDIA_TF32_OVERRIDE"),
+            "The low-memory reference requires FP16, the selected batch, a 64 MiB workspace and native math settings");
+        backend = "tensorrt-low-fp16-b" + std::to_string(owner.config.batch_size) + "-ws64";
       } else if (precision == 0) {
         backend = "tensorrt-fp32-no-tf32";
         Check(
@@ -189,7 +200,6 @@ int main(int argc, char** argv) {
           owner.config.tile_overlap,
           owner.config.tile_merge_iou);
     }
-    Check(create_primary_gie_bin(&owner.config, &owner.gie), "Cannot create primary GIE bin");
     auto* source = gst_element_factory_make("appsrc", "source");
     auto* infer = owner.gie.primary_gie;
     auto* sink = gst_element_factory_make("appsink", "sink");

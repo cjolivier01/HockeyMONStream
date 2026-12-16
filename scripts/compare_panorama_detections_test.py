@@ -80,6 +80,34 @@ class DetectorAcceptanceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             expected_run(config, 1, "tensorrt")
 
+    def test_low_memory_reference_binds_batch_workspace_and_candidate_precision(self):
+        config = {
+            "pretrained-assets": [{"property": "onnx-file", "sha256": "b" * 64},
+                                  {"property": "labelfile-path", "sha256": "c" * 64}],
+            "property": {"network-mode": 0, "interval": 0},
+            "class-attrs-all": {"pre-cluster-threshold": .25, "nms-iou-threshold": .5, "topk": 300},
+        }
+        for mode, batch in ((0, 1), (1, 2)):
+            for amd_precision in (0, 2):
+                with self.subTest(mode=mode, amd_precision=amd_precision):
+                    config["property"]["network-mode"] = amd_precision
+                    ref = expected_run(config, mode, "tensorrt", low_memory_reference=True)
+                    amd = expected_run(config, mode, "migraphx")
+                    self.assertEqual(ref, replace(amd, backend=f"tensorrt-low-fp16-b{batch}-ws64", precision=2))
+                    self.assertEqual(amd.precision, amd_precision)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "low.tsv"
+            ref = expected_run(config, 1, "tensorrt", low_memory_reference=True)
+            frame = "frame\t0\t0\t" + "a" * 64 + "\n"
+            header = "\t".join(("run-v1", ref.backend, ref.model, ref.labels, "2", "0", ".25", ".5", "300",
+                                "1", ".2", ".5")) + "\n"
+            path.write_text(header + frame)
+            self.assertEqual(read_report(path, {0: "a" * 64}, ref), {0: []})
+            for wrong in ("tensorrt", "tensorrt-low-fp16-b1-ws64", "tensorrt-low-fp16-b2-ws128"):
+                path.write_text(header.replace(ref.backend, wrong) + frame)
+                with self.assertRaises(ValueError):
+                    read_report(path, {0: "a" * 64}, ref)
+
     def test_pooled_tolerance_and_unmatched_limits(self):
         boxes = [Detection("0", i * 20, 0, i * 20 + 10, 10, .75) for i in range(100)]
         def passed(candidate):

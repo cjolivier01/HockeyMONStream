@@ -28,7 +28,7 @@ class DetectorRun:
     merge_iou: float | None
 
 
-def expected_run(config, mode, backend, native_fp32_defaults=False):
+def expected_run(config, mode, backend, native_fp32_defaults=False, low_memory_reference=False):
     def digest(prop):
         pins = [entry["sha256"] for entry in config["pretrained-assets"] if entry.get("property") == prop]
         if len(pins) != 1 or not re.fullmatch(r"[a-f0-9]{64}", pins[0]):
@@ -39,15 +39,22 @@ def expected_run(config, mode, backend, native_fp32_defaults=False):
         return struct.unpack("f", struct.pack("f", value))[0]
 
     prop, attrs = config["property"], config["class-attrs-all"]
-    if prop["network-mode"] not in (0, 2) or prop["interval"] != 0 or mode not in (0, 1):
+    precision = prop["network-mode"]
+    if precision not in (0, 2) or prop["interval"] != 0 or mode not in (0, 1):
         raise ValueError("Reference requires FP32 or FP16 primary detection on every frame and an explicit tile mode")
-    if native_fp32_defaults:
+    if low_memory_reference:
+        if native_fp32_defaults or backend != "tensorrt":
+            raise ValueError("Low-memory reference requires the NVIDIA low-memory profile")
+        # The NVIDIA CLI selects FP16 at low memory. AMD keeps the inference YAML's precision.
+        precision = 2
+        backend = f"tensorrt-low-fp16-b{2 if mode else 1}-ws64"
+    elif native_fp32_defaults:
         if backend != "tensorrt" or prop["network-mode"] != 0 or prop["batch-size"] < 1:
             raise ValueError("Native FP32 defaults require TensorRT FP32 and a configured inference batch size")
         backend = f"tensorrt-fp32-default-b{prop['batch-size']}"
     elif backend == "tensorrt" and prop["network-mode"] == 0:
         backend = "tensorrt-fp32-no-tf32"
-    return DetectorRun(backend, digest("onnx-file"), digest("labelfile-path"), prop["network-mode"], prop["interval"],
+    return DetectorRun(backend, digest("onnx-file"), digest("labelfile-path"), precision, prop["interval"],
                        f32(attrs["pre-cluster-threshold"]), f32(attrs["nms-iou-threshold"]), attrs["topk"], mode,
                        0.2 if mode else None, 0.5 if mode else None)
 
@@ -117,8 +124,11 @@ def main():
     parser.add_argument("inference_yaml", type=Path)
     parser.add_argument("--mode", type=int, choices=(0, 1), required=True,
                         help="expected qualification mode (0 = full frame, 1 = two tiles at 0.2 overlap and 0.5 merge IoU)")
-    parser.add_argument("--native-fp32-defaults", action="store_true",
-                        help="require native TensorRT FP32 math settings and the batch size from the inference YAML")
+    native_profile = parser.add_mutually_exclusive_group()
+    native_profile.add_argument("--native-fp32-defaults", action="store_true",
+                                help="require native TensorRT FP32 math settings and the batch size from the inference YAML")
+    native_profile.add_argument("--low-memory-reference", action="store_true",
+                                help="require the FP16 NVIDIA low-memory profile; inference_yaml selects AMD precision")
     args = parser.parse_args()
     config = yaml.safe_load(args.inference_yaml.read_text())
     manifest = Path(__file__).with_name("reference_detector_frames.sha256")
@@ -128,8 +138,11 @@ def main():
                                                               for digest, _ in entries):
         raise ValueError("Expected 32 unique sorted pinned images with SHA-256 digests")
     frames = {i: digest for i, (digest, _) in enumerate(entries)}
-    native = expected_run(config, args.mode, "tensorrt", args.native_fp32_defaults)
+    native = expected_run(config, args.mode, "tensorrt", args.native_fp32_defaults, args.low_memory_reference)
     reference = read_report(args.nvidia_report, frames, native)
+    if not any(reference.values()):
+        raise ValueError(f"{args.nvidia_report}: empty NVIDIA reference on the pinned hockey corpus; "
+                         "verify that DeepStream submitted the frame pixels to inference")
     candidate = read_report(args.amd_report, frames, expected_run(config, args.mode, "migraphx"))
     summary = compare(reference, candidate, native.confidence)
     print(json.dumps(summary, indent=2))
