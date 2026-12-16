@@ -1,5 +1,6 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/StatusMacros.h"
@@ -33,6 +34,16 @@
 #include <unistd.h>
 
 namespace hm::stitching {
+
+std::optional<std::string> bound_stitch_frame_time(const YAML::Node& saved) {
+  const auto owner = get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+  if (owner.empty() ||
+      owner !=
+          get_node_value(saved, "hstream_ui.stitching_calibration.backend_generation.invalidation_id", std::string()))
+    return std::nullopt;
+  const auto time = get_node(saved, "hstream_ui.stitching_calibration.backend_generation.stitch_frame_time");
+  return time ? std::make_optional(time->as<std::string>()) : std::nullopt;
+}
 
 absl::StatusOr<std::string> manual_control_point_fingerprint(const YAML::Node& config) {
   try {
@@ -3179,6 +3190,7 @@ absl::Status reserve_stitching_backend_generation_in_config(
     const bool claim_has_current_generation = claim && claim.IsMap() && claim["invalidation_id"] &&
         claim["invalidation_id"].IsScalar() && claim["invalidation_id"].as<std::string>() == expected_invalidation_id;
     if (!claim_has_current_generation) {
+      claim.remove("stitch_frame_time");
       claim["invalidation_id"] = expected_invalidation_id;
       claim["control_point_matcher"] = expected_choices.control_point_matcher;
       claim["control_point_selection"] = ControlPointSelectionName(expected_choices.control_point_selection);

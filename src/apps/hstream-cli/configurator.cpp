@@ -8139,68 +8139,13 @@ absl::Status Configurator::persist_stitch_frame_time_override(const std::string&
 }
 
 absl::Status Configurator::resolve_effective_stitching_camera(bool force_video_discovery) {
-  stitching::StitchCameraSelection camera;
-  HM_ASSIGN_OR_RETURN(camera, stitching::read_stitch_camera_selection(config_));
-  auto rank = [&](const char* key) {
-    const auto value = get_node(config_, key);
-    return value.has_value() && !value->IsNull() ? explicit_value_rank(key) : -1;
-  };
-  const int fov_rank = std::max(rank("stitching.camera_fov.horizontal_fov"), rank("stitching.camera_fov.vertical_fov"));
-  const int lens_rank = std::max(
-      {rank("stitching.input_lens.projection"),
-       rank("stitching.input_lens.optimization"),
-       rank("stitching.input_lens.distortion"),
-       rank("stitching.input_lens.center_offset")});
-  const int camera_rank = rank("stitching.camera_config");
-  const int auto_fov_rank = rank("stitching.camera_automation.fov"),
-            auto_lens_rank = rank("stitching.camera_automation.lens");
-  if (auto_fov_rank >= 0 && camera_rank > auto_fov_rank)
-    camera.auto_fov = camera.configuration == "auto";
-  if (auto_lens_rank >= 0 && camera_rank > auto_lens_rank)
-    camera.auto_lens = camera.configuration == "auto";
-  if (auto_fov_rank < 0 && auto_lens_rank < 0 && camera.configuration == "auto" &&
-      (std::max(fov_rank, lens_rank) > camera_rank || std::max(fov_rank, lens_rank) >= 3)) {
-    camera.configuration = "manual"; // Preserve older explicit optics.
-    camera.auto_fov = false;
-    camera.auto_lens = false;
-  } else {
-    if (fov_rank > auto_fov_rank && (fov_rank > camera_rank || fov_rank >= 3))
-      camera.auto_fov = false;
-    if (lens_rank > auto_lens_rank && (lens_rank > camera_rank || lens_rank >= 3))
-      camera.auto_lens = false;
-  }
-  const int input_cameras_rank = rank("stitching.input_cameras");
-  if (camera_rank > input_cameras_rank)
-    camera.input_cameras.clear();
-  for (auto& [source, values] : camera.input_cameras) {
-    if (rank("stitching.camera_fov.horizontal_fov") > input_cameras_rank)
-      values.horizontal_fov = camera.horizontal_fov;
-    if (rank("stitching.camera_fov.vertical_fov") > input_cameras_rank)
-      values.vertical_fov = camera.vertical_fov;
-    YAML::Node lens;
-    for (const char* key : {"projection", "optimization", "distortion", "center_offset"}) {
-      const auto path = std::string("stitching.input_lens.") + key;
-      if (rank(path.c_str()) > input_cameras_rank)
-        lens[key] = YAML::Clone(config_["stitching"]["input_lens"][key]);
-    }
-    HM_ASSIGN_OR_RETURN(values.input_lens, stitching::ReadStitchInputLens(lens, values.input_lens));
-  }
-  // Re-selecting an automatic source explicitly releases an older snapshot.
-  const int auto_rank = std::max(
-      {camera_rank, camera.automatic_fov() ? auto_fov_rank : -1, camera.automatic_lens() ? auto_lens_rank : -1});
-  if ((camera.automatic_fov() || camera.automatic_lens()) && auto_rank > rank("stitching.auto_input_lens_frozen"))
-    config_["stitching"]["auto_input_lens_frozen"] = false;
   bool live_sources = false;
   for (const auto& [_, source] : get_enabled_sources(config_["pipeline"])) {
     const int type = source["type"].as<int>();
     live_sources |= type == NV_DS_SOURCE_CAMERA_CSI || type == NV_DS_SOURCE_CAMERA_V4L2;
   }
-  const auto auto_lens =
-      stitching::ReadAutoInputLensForGame(resolved_game_dir(), config_, camera, force_video_discovery, live_sources);
-  stitching::write_stitch_camera_selection(config_, auto_lens.camera);
-  if (!auto_lens.message.empty())
-    std::cerr << auto_lens.message << std::endl;
-  return absl::OkStatus();
+  return stitching::ResolveCalibrationCamera(
+      resolved_game_dir(), config_, explicit_value_ranks_, force_video_discovery, live_sources);
 }
 
 absl::Status Configurator::persist_effective_stitching_backend_choices(const std::string& expected_invalidation_id) {

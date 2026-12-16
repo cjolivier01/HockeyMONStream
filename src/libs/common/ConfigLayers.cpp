@@ -127,7 +127,8 @@ absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     const YAML::Node& game,
     const YAML::Node& native_app,
     const std::vector<std::string>& option_groups,
-    const YAML::Node* settings_overlay) {
+    const YAML::Node* settings_overlay,
+    PersistentLayerTransform after_persistent_layer) {
   if (!baseline.IsMap() || !user.IsMap() || !game.IsMap() || !native_app.IsMap() ||
       (settings_overlay && !settings_overlay->IsMap()))
     return absl::InvalidArgumentError("Program configuration layers must be YAML maps");
@@ -137,8 +138,12 @@ absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     defaults["pipeline"] = MergeNodes(YAML::Clone(native_app), defaults["pipeline"], false);
     result.layers = {defaults, YAML::Clone(user), YAML::Clone(game)};
     result.values = MergeNodes(result.values, YAML::Clone(user), false);
+    if (after_persistent_layer)
+      after_persistent_layer(result.values, user);
     RecordLeafRanks(user, {}, 1, result.ranks);
     result.values = MergeNodes(result.values, YAML::Clone(game), false);
+    if (after_persistent_layer)
+      after_persistent_layer(result.values, game);
     RecordLeafRanks(game, {}, 2, result.ranks);
     RestoreGameCalibrationFrameCount(result.values, game, result.ranks, 2);
     result.values["pipeline"] = MergeNodes(YAML::Clone(native_app), result.values["pipeline"], false);

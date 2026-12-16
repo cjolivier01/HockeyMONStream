@@ -167,6 +167,7 @@ cc_library(
   visibility = ["//visibility:public"],
   deps = [
     "//src/libs/media:frame_flip",
+    "//src/libs/common:config_path",
     "//src/libs/common:game_operation_owner",
     "//src/libs/common:game_storage",
     ":player_frame_input_store",
@@ -1393,7 +1394,8 @@ cc_library(
     hdrs = ["AutoInputLens.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = [":video_lens_metadata", ":stitching_core"],
+    deps = [":video_lens_metadata", ":stitching_core", "//src/libs/common:config_layers",
+            "//src/libs/common:config_path", "//src/libs/common:status_macros"],
 )
 
 cc_test(

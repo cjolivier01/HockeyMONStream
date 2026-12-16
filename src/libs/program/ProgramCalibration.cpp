@@ -64,12 +64,16 @@ int64_t ReferenceNanoseconds(std::string_view text) {
   return negative ? -result : result;
 }
 } // namespace
+
 absl::Status ValidateProgramCalibrationSelection(const YAML::Node& saved, const ProgramCalibrationRequest& request) {
   try {
     if (request.reference_time) {
       const auto reference = get_node(saved, "stitching.stitch_frame_time");
-      if (!reference || !reference->IsScalar() ||
-          ReferenceNanoseconds(reference->as<std::string>()) != ReferenceNanoseconds(*request.reference_time))
+      const auto bound = stitching::bound_stitch_frame_time(saved);
+      const auto requested = ReferenceNanoseconds(*request.reference_time);
+      if ((!reference && !bound) ||
+          (reference && (!reference->IsScalar() || ReferenceNanoseconds(reference->as<std::string>()) != requested)) ||
+          (bound && ReferenceNanoseconds(*bound) != requested))
         return absl::FailedPreconditionError(
             "AMD playback requires --stitch-frame-time to match the saved calibration reference");
     }

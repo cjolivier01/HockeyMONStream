@@ -14,6 +14,7 @@
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
+#include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
@@ -146,7 +147,8 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
       stitching::RestoreCalibrationBackendChoices(game_settings);
     }
     auto merged = hm::config::ResolveProgramConfiguration(
-        baseline->values, user, game_settings, native, option_groups, settings_overlay.empty() ? nullptr : &overlay);
+        baseline->values, user, game_settings, native, option_groups, settings_overlay.empty() ? nullptr : &overlay,
+        stages == LaunchStages::kPrepareCalibration ? stitching::PreserveLegacyInputLensSelection : nullptr);
     if (!merged.ok())
       return merged.status();
     result.configuration = std::move(*merged);

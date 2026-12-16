@@ -1183,12 +1183,12 @@ absl::Status StitcherPriv::initialize_calibration_frame_selection() {
     return absl::InvalidArgumentError("Selected-frame input cache reference must be a fingerprint");
   const std::string required_cache = cached_marker && !cached_marker.IsNull() ? cached_marker.as<std::string>() : "";
   const YAML::Node selection = stitching_config["calibration_frame_selection"];
-  const auto reference = stitching_config["stitch_frame_time"];
   try {
-    if (reference && hm::stitch_frame_time_to_nanoseconds(reference.as<std::string>()) < 0) {
-      if (!selection || selection.IsNull())
-        end_relative_calibration_ = true;
-    }
+    const auto anchor = stitching_config["stitch_frame_time"];
+    const auto reference =
+        anchor ? std::make_optional(anchor.as<std::string>()) : stitching::bound_stitch_frame_time(*config);
+    if (reference && hm::stitch_frame_time_to_nanoseconds(*reference) < 0 && (!selection || selection.IsNull()))
+      end_relative_calibration_ = true;
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError("Invalid first calibration frame: " + std::string(error.what()));
   }

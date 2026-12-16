@@ -1,11 +1,10 @@
 #include "hstream/src/libs/program/ProgramCalibrationGeneration.h"
 
-#include <iostream>
-
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/program/ProgramCalibration.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -22,15 +21,11 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
   try {
     auto effective = YAML::Clone(launch.configuration.values);
     const auto& layers = launch.configuration.layers;
-    const auto lower = config::MergeNodes(YAML::Clone(layers.at(0)), YAML::Clone(layers.at(1)), false);
+    auto lower = config::MergeNodes(YAML::Clone(layers.at(0)), YAML::Clone(layers.at(1)), false);
+    stitching::PreserveLegacyInputLensSelection(lower, layers.at(1));
     auto worker = YAML::Clone(layers.at(2));
     const auto& saved = launch.saved_game;
-    stitching::StitchCameraSelection camera;
-    HM_ASSIGN_OR_RETURN(camera, stitching::read_stitch_camera_selection(effective));
-    const auto optics = stitching::ReadAutoInputLensForGame(launch.game, effective, camera, force);
-    stitching::write_stitch_camera_selection(effective, optics.camera);
-    if (!optics.message.empty())
-      std::cerr << optics.message << '\n';
+    HM_RETURN_IF_ERROR(stitching::ResolveCalibrationCamera(launch.game, effective, launch.configuration.ranks, force));
 
     const auto artifact_lock = stitching::HuginProject::RecoverAndLock(launch.game);
     if (!artifact_lock.ok())
@@ -66,6 +61,11 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
 
     stitching::StitchingCalibrationControls controls;
     HM_ASSIGN_OR_RETURN(controls, stitching::ReadStitchingCalibrationControls(effective));
+    std::optional<int64_t> desired_time, lower_time;
+    HM_ASSIGN_OR_RETURN(desired_time, stitching::ParseRinkMaskFrameTime(controls.frame_time));
+    HM_ASSIGN_OR_RETURN(
+        lower_time, stitching::ParseRinkMaskFrameTime(lower["stitching"]["stitch_frame_time"].as<std::string>()));
+    bool bind_reference = true;
     Cleanup cleanup = Cleanup::kNone;
     if (resume) {
       HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(worker, owner));
@@ -74,12 +74,16 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
       if ((count && count->as<int>() != controls.frame_count) ||
           (points && points->as<int>() != controls.control_points))
         return absl::AbortedError("Calibration sampling controls changed for the current generation");
-      if (const auto previous = get_node(saved, "stitching.stitch_frame_time")) {
-        std::optional<int64_t> old_time, new_time;
-        HM_ASSIGN_OR_RETURN(old_time, stitching::ParseRinkMaskFrameTime(previous->as<std::string>()));
-        HM_ASSIGN_OR_RETURN(new_time, stitching::ParseRinkMaskFrameTime(controls.frame_time));
-        if (old_time != new_time)
+      const auto bound_time = stitching::bound_stitch_frame_time(saved);
+      const auto previous = get_node(saved, "stitching.stitch_frame_time");
+      if (previous || bound_time) {
+        if (!ValidateProgramCalibrationSelection(saved, {controls.frame_time, {}}).ok())
           return absl::AbortedError("Calibration reference time changed for the current generation");
+      } else {
+        if (desired_time != lower_time)
+          return absl::AbortedError("Calibration reference time changed for the current generation");
+        // Historical alignment can finish its mask without attesting a reference that its solve never recorded.
+        bind_reference = state != "complete";
       }
       if (state == "pending" && !get_node_as(saved, "hstream_ui.stitching_calibration.artifacts_invalidated", false) &&
           !stitching::HasStitchingReframeIntent(saved)) {
@@ -91,8 +95,15 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
       }
     } else {
       auto before_effective = config::MergeNodes(YAML::Clone(lower), YAML::Clone(layers.at(2)), false);
+      stitching::PreserveLegacyInputLensSelection(before_effective, layers.at(2));
       stitching::StitchingCalibrationState before;
       HM_ASSIGN_OR_RETURN(before, stitching::ReadStitchingCalibrationState(saved, before_effective));
+      if (before.status == "complete" && !force) {
+        // Historical completion has no owner that can authenticate an existing solve for this new generation.
+        before.status.clear();
+        before.stale_from = "input";
+        before.artifacts_invalidated = false;
+      }
       stitching::StitchingCalibrationPlan plan;
       HM_ASSIGN_OR_RETURN(
           plan,
@@ -102,8 +113,18 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
       // A forced solve may have released selected inputs and manual matches.
       HM_ASSIGN_OR_RETURN(choices, stitching::read_stitching_backend_choices(worker));
     }
-    worker["stitching"]["stitch_frame_time"] = controls.frame_time;
+    // A selected plan also binds the exact spelling in the private document.
+    // Keep inherited time out of the private preferences while pinning it to this solve below.
+    if (choices->calibration_frame_selection_fingerprint.empty()) {
+      if (desired_time == lower_time)
+        remove_yaml_key_path(worker, {"stitching", "stitch_frame_time"});
+      else
+        worker["stitching"]["stitch_frame_time"] = controls.frame_time;
+    }
+    effective["stitching"]["stitch_frame_time"] = controls.frame_time;
     HM_RETURN_IF_ERROR(stitching::reserve_stitching_backend_generation_in_config(worker, owner, *choices));
+    if (bind_reference)
+      worker["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = controls.frame_time;
     if (YAML::Dump(worker) != YAML::Dump(saved))
       HM_RETURN_IF_ERROR(stitching::publish_game_config(launch.game, YAML::Dump(worker) + "\n"));
     launch.saved_game = worker;

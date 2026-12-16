@@ -398,6 +398,9 @@ absl::Status validate_pending_stitching_invalidation(
     const YAML::Node& config,
     const std::string& expected_invalidation_id);
 
+// A solve may inherit its reference time without creating a game-level override.
+std::optional<std::string> bound_stitch_frame_time(const YAML::Node& saved);
+
 // Accepts the same generation while it is pending or after it has completed.
 // Long-lived runtime artifact owners use this to regenerate downstream data
 // until a newer invalidation replaces their generation ID.
