@@ -10449,8 +10449,12 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
     g_usleep(static_cast<gulong>(post_create_delay_ms) * 1000);
   const auto positioned = app->configurator().prepare_initial_pipeline_position(
       app->pipeline, app->config, initial_pipeline_position_ns(app));
-  if (!positioned.ok() || !arm_uri_playlist_initial_seeks(&sources)) {
+  if (!positioned.ok()) {
     g_printerr("Source seek positioning failed: %s\n", positioned.ToString().c_str());
+    return FALSE;
+  }
+  if (sources.uri_playlist_initial_offsets_configured && !arm_uri_playlist_initial_seeks(&sources)) {
+    g_printerr("Could not arm the replacement playlist chapter seeks\n");
     return FALSE;
   }
   for (const auto& link : links) {
