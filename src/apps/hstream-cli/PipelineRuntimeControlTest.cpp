@@ -820,7 +820,8 @@ bool verify_playlist_clock(const fs::path& executable, const fs::path& root, con
       const auto rewind_mark = playback.Mark();
       if (!expect(
               playback.Send("@seek 0 2\n") &&
-                  playback.WaitFor("HSTREAM_SEEK status=ok generation=2 position_ns=0", rewind_mark),
+                  playback.WaitFor("HSTREAM_SEEK status=ok generation=2 position_ns=0", rewind_mark) &&
+                  playback.WaitFor(" source_pts_ns=0\n", rewind_mark),
               "rewind without an initial chapter trim must present its first output")) {
         playback.DumpOutput();
         return false;

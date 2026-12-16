@@ -10528,8 +10528,7 @@ absl::Status Configurator::apply_config_options(const std::map<std::string, std:
 absl::Status Configurator::prepare_initial_pipeline_position(
     NvDsPipeline& pipeline,
     const NvDsConfig& config,
-    uint64_t start_time_ns,
-    bool runtime_seek) {
+    uint64_t start_time_ns) {
   const auto camera = get_node(config_, "rink.scoreboard.camera");
   auto* cropper = pipeline.common_elements.hmplaycropper_bin.playcropper;
   // Calibration and source-only stages have no final scoreboard compositor.
@@ -10586,10 +10585,7 @@ absl::Status Configurator::prepare_initial_pipeline_position(
   }
   const bool needs_position =
       start_time_ns || config.hmsticher_config.left_frame_offset_ns || config.hmsticher_config.right_frame_offset_ns;
-  // Even at zero, hold the playlist behind the decoded-pad barrier until
-  // publication. Otherwise preroll can consume the seek's first frame while
-  // the worker still owns the graph and its output observer is fenced.
-  if (!needs_position && !runtime_seek) {
+  if (!needs_position) {
     return absl::OkStatus();
   }
   if (pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
@@ -10628,7 +10624,7 @@ absl::Status Configurator::prepare_initial_pipeline_position(
       std::all_of(pipeline.multi_src_bin.sub_bins,
                   pipeline.multi_src_bin.sub_bins + pipeline.multi_src_bin.num_bins,
                   [](const NvDsSrcBin& source) { return source.uri_list && source.num_uri_list > 0; });
-  if ((start_time_ns || runtime_seek) && all_sources_are_playlists) {
+  if (start_time_ns && all_sources_are_playlists) {
     if (!configure_uri_playlist_initial_position(&pipeline.multi_src_bin, start_time_ns)) {
       return absl::FailedPreconditionError("Could not configure URI playlist position before preroll");
     }

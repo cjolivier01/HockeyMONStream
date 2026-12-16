@@ -7923,6 +7923,10 @@ bool PipelineApplication::try_complete_runtime_seek() {
   uint64_t achieved_position_ns = pending.target_ns;
   if (app_context->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
     achieved_position_ns = pts_ns > G_MAXUINT64 - pending.target_ns ? G_MAXUINT64 : pending.target_ns + pts_ns;
+  } else if (app_context->pipeline.multi_src_bin.has_uri_playlist && pending.target_ns == 0) {
+    // Untrimmed chapters can have a nonzero media origin. The position is
+    // still zero, while the source PTS in the reply stays on the media clock.
+    achieved_position_ns = 0;
   } else if (pts_ns >= start_time_ns_) {
     achieved_position_ns = pts_ns - start_time_ns_;
   }
@@ -7955,11 +7959,12 @@ void PipelineApplication::finish_runtime_seek(
       g_object_set_data(G_OBJECT(tracker), hm::tracking::kCameraSeekState, nullptr);
   }
   g_print(
-      "HSTREAM_SEEK_TIMING generation=%" G_GUINT64_FORMAT " elapsed_ms=%lld\n",
+      "HSTREAM_SEEK_TIMING generation=%" G_GUINT64_FORMAT " elapsed_ms=%lld source_pts_ns=%" G_GUINT64_FORMAT "\n",
       completed.generation,
       static_cast<long long>(
           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - completed.started)
-              .count()));
+              .count()),
+      source_pts_ns);
   if (reason) {
     g_print(
         "HSTREAM_SEEK status=%s generation=%" G_GUINT64_FORMAT " reason=%s\n", status, completed.generation, reason);
@@ -10114,13 +10119,12 @@ gboolean PipelineApplication::recreate_pipeline_impl(
   auto* hm_app = static_cast<HmApp*>(app_ctx_ptr);
   const uint64_t initial_position_ns = initial_pipeline_position_ns(hm_app);
   const absl::Status position_status =
-      hm_app->configurator().prepare_initial_pipeline_position(
-          hm_app->pipeline, hm_app->config, initial_position_ns, runtime_seek_restart);
+      hm_app->configurator().prepare_initial_pipeline_position(hm_app->pipeline, hm_app->config, initial_position_ns);
   if (!position_status.ok()) {
     NVGSTDS_ERR_MSG_V("Failed to restore initial pipeline position: %s", position_status.ToString().c_str());
     return FALSE;
   }
-  if (app_ctx_ptr->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured &&
+  if ((app_ctx_ptr->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured || runtime_seek_restart) &&
       !arm_uri_playlist_initial_seeks(&app_ctx_ptr->pipeline.multi_src_bin, runtime_seek_restart)) {
     NVGSTDS_ERR_MSG_V("Failed to arm replacement URI-playlist chapter seeks before preroll");
     return FALSE;
@@ -10487,12 +10491,12 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   if (post_create_delay_ms > 0)
     g_usleep(static_cast<gulong>(post_create_delay_ms) * 1000);
   const auto positioned = app->configurator().prepare_initial_pipeline_position(
-      app->pipeline, app->config, initial_pipeline_position_ns(app), /*runtime_seek=*/true);
+      app->pipeline, app->config, initial_pipeline_position_ns(app));
   if (!positioned.ok()) {
     g_printerr("Source seek positioning failed: %s\n", positioned.ToString().c_str());
     return FALSE;
   }
-  if (sources.uri_playlist_initial_offsets_configured && !arm_uri_playlist_initial_seeks(&sources, true)) {
+  if (!arm_uri_playlist_initial_seeks(&sources, /*hold_for_publication=*/true)) {
     g_printerr("Could not arm the replacement playlist chapter seeks\n");
     return FALSE;
   }

@@ -215,8 +215,7 @@ class Configurator {
   absl::Status prepare_initial_pipeline_position(
       NvDsPipeline& pipeline,
       const NvDsConfig& config,
-      uint64_t start_time_ns,
-      bool runtime_seek = false);
+      uint64_t start_time_ns);
   absl::Status post_config_pipeline(NvDsPipeline& pipeline, const NvDsConfig& config, uint64_t start_time_ns);
 
   absl::StatusOr<bool> does_need_stitching(const std::string& game_dir) const;

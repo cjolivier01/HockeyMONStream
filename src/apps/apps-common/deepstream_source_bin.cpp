@@ -5075,7 +5075,7 @@ gboolean configure_uri_playlist_initial_offsets(
 }
 
 gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin* bin, guint64 start_time_ns) {
-  if (!bin || bin->uri_playlist_exact_pairing_enabled || bin->num_bins == 0) {
+  if (!bin || bin->uri_playlist_exact_pairing_enabled || bin->num_bins == 0 || start_time_ns == 0) {
     return FALSE;
   }
   GstState state = GST_STATE_VOID_PENDING;
@@ -5094,8 +5094,6 @@ gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin* bin, guint64 
     if (!source->uri_list || source->num_uri_list == 0 || !source->config) {
       return FALSE;
     }
-    if (start_time_ns == 0)
-      continue; // Rewind always selects the first chapter.
     while (plans[source_id].index < source->num_uri_list) {
       const GstClockTime duration =
           hm::uri_playlist_internal::discover_uri_playlist_duration(source->uri_list[plans[source_id].index]);
@@ -5161,9 +5159,19 @@ gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin* bin, guint64 
 }
 
 gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin* bin, gboolean hold_for_publication) {
-  if (!bin || !bin->uri_playlist_initial_offsets_configured) {
+  if (!bin || (!hold_for_publication && !bin->uri_playlist_initial_offsets_configured))
     return FALSE;
+  if (!bin->uri_playlist_initial_offsets_configured) {
+    // A zero-trim rewind only needs the decoded-pad gate. Configuring
+    // offsets here would rewrite segments and alter the original A/V origin.
+    if (!bin->has_uri_playlist || !bin->num_bins)
+      return TRUE;
+    for (guint i = 0; i < bin->num_bins; ++i)
+      if (!bin->sub_bins[i].uri_list || !bin->sub_bins[i].num_uri_list)
+        return TRUE;
   }
+  if (!bin->uri_playlist_barrier_initialized)
+    return FALSE;
   gboolean can_arm = TRUE;
   g_mutex_lock(&bin->uri_playlist_barrier_mutex);
   const gboolean pristine = !bin->uri_playlist_terminal && bin->uri_playlist_next_frame_sequence == 0 &&
@@ -5245,7 +5253,7 @@ static gboolean fail_uri_playlist_decoder_recovery(
 }
 
 gboolean seek_uri_playlist_initial_positions(NvDsSrcParentBin* bin) {
-  if (!bin || !bin->uri_playlist_initial_offsets_configured) {
+  if (!bin || !bin->uri_playlist_barrier_initialized) {
     return FALSE;
   }
   g_mutex_lock(&bin->uri_playlist_barrier_mutex);
@@ -5266,7 +5274,7 @@ gboolean seek_uri_playlist_initial_positions(NvDsSrcParentBin* bin) {
   }
   g_mutex_unlock(&bin->uri_playlist_barrier_mutex);
   if (!pending) {
-    return TRUE;
+    return bin->uri_playlist_initial_offsets_configured;
   }
   if (!ready) {
     return FALSE;
