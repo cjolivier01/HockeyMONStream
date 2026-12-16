@@ -1372,6 +1372,7 @@ cc_test(
         "//src/libs/common:game_operation_owner",
         "//src/libs/common:gpu_memory_profile",
         "//src/libs/publication",
+        "//src/libs/recording:recording",
         "//src/libs/stitching:canvas_constraint_check",
         "//src/libs/stitching:player_frame_selection",
         "//src/libs/stitching:video_discovery",
