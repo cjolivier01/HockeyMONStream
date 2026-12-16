@@ -7885,9 +7885,34 @@ void PipelineApplication::advance_runtime_seek() {
   // state. Recheck the blocked pads after publication as well as listening for
   // the one-shot bus notification, so an early notification cannot stall seek.
   position_initial_sources_if_ready(app_context);
+  // A client can send another seek or Stop as soon as it sees success. Wait
+  // for this generation to finish preroll without blocking the bus that reports
+  // PLAYING. The existing deadline bounds both orderings of state and frame.
+  if (pending.first_frame_pts_ns != GST_CLOCK_TIME_NONE && app_context->observed_pipeline_state == GST_STATE_PLAYING) {
+    GstState current = GST_STATE_NULL;
+    GstState next = GST_STATE_VOID_PENDING;
+    const auto state = gst_element_get_state(pipeline, &current, &next, 0);
+    if (state != GST_STATE_CHANGE_FAILURE && current == GST_STATE_PLAYING && next == GST_STATE_VOID_PENDING) {
+      const uint64_t pts_ns = pending.first_frame_pts_ns;
+      uint64_t achieved_position_ns = pending.target_ns;
+      if (app_context->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
+        achieved_position_ns = pts_ns > G_MAXUINT64 - pending.target_ns ? G_MAXUINT64 : pending.target_ns + pts_ns;
+      } else if (pts_ns >= start_time_ns_) {
+        achieved_position_ns = pts_ns - start_time_ns_;
+      }
+      const uint64_t horizon_ns = playback_horizon_ns(app_context);
+      if (horizon_ns != GST_CLOCK_TIME_NONE) {
+        achieved_position_ns = std::min(achieved_position_ns, horizon_ns);
+      }
+      resume_perf_measurement(&app_context->perf_struct);
+      finish_runtime_seek("ok", nullptr, achieved_position_ns, pts_ns);
+      return;
+    }
+  }
   if (std::chrono::steady_clock::now() >= pending.deadline) {
     runtime_seek_frame_generation_.store(0, std::memory_order_release);
-    finish_runtime_seek("failed", "first-frame-timeout");
+    finish_runtime_seek(
+        "failed", pending.first_frame_pts_ns == GST_CLOCK_TIME_NONE ? "first-frame-timeout" : "playing-timeout");
     app_context->return_value = -1;
     app_context->quit = TRUE;
     quit_ = TRUE;
@@ -8544,20 +8569,9 @@ void PipelineApplication::handle_bus_message(AppCtx* app_ctx, GstMessage* messag
     if (structure && gst_structure_has_name(structure, "hstream-runtime-seek-frame") &&
         gst_structure_get_uint64(structure, "generation", &generation) &&
         gst_structure_get_uint64(structure, "pts-ns", &pts_ns) && generation == runtime_seek_pending_->generation) {
-      uint64_t achieved_position_ns = runtime_seek_pending_->target_ns;
-      if (app_ctx->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
-        achieved_position_ns = pts_ns > G_MAXUINT64 - runtime_seek_pending_->target_ns
-            ? G_MAXUINT64
-            : runtime_seek_pending_->target_ns + pts_ns;
-      } else if (pts_ns >= start_time_ns_) {
-        achieved_position_ns = pts_ns - start_time_ns_;
-      }
-      const uint64_t horizon_ns = playback_horizon_ns(app_ctx);
-      if (horizon_ns != GST_CLOCK_TIME_NONE) {
-        achieved_position_ns = std::min(achieved_position_ns, horizon_ns);
-      }
-      resume_perf_measurement(&app_ctx->perf_struct);
-      finish_runtime_seek("ok", nullptr, achieved_position_ns, pts_ns);
+      // The first output can reach the bus while the sinks are still prerolling.
+      // Keep this exact timestamp for the reply, even if later frames arrive.
+      runtime_seek_pending_->first_frame_pts_ns = pts_ns;
     }
     return;
   }

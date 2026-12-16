@@ -460,6 +460,7 @@ class PipelineApplication {
     GstElement* pipeline{nullptr};
     uint64_t generation{0};
     uint64_t target_ns{0};
+    uint64_t first_frame_pts_ns{GST_CLOCK_TIME_NONE};
     RuntimeSeekPhase phase{RuntimeSeekPhase::kRecreating};
     std::chrono::steady_clock::time_point deadline;
     std::chrono::steady_clock::time_point started{std::chrono::steady_clock::now()};
