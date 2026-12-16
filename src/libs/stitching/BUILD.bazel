@@ -732,6 +732,65 @@ cc_test(
   ],
 )
 
+# Two cameras' control masks in the form hm-cupano's N-camera stitcher takes,
+# and the name of the stitcher a setting builds. No GPU code.
+cc_library(
+  name = "pano_stitcher_masks",
+  hdrs = ["PanoStitcherMasks.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  deps = [
+    "@hm-cupano//src/pano:canvas",
+    "@hm-cupano//src/pano:control_masks_n",
+    "@opencv_linux//:opencv",
+  ],
+)
+
+cc_test(
+  name = "pano_stitcher_masks_test",
+  srcs = ["PanoStitcherMasksTest.cpp"],
+  deps = [
+    ":pano_stitcher_masks",
+    "@opencv_linux//:opencv",
+  ],
+)
+
+# Either of hm-cupano's stitchers for two cameras behind one type, for both GPU
+# backends' stitcher stages: stitching.use_cuda_pano_n picks between the one
+# written for two cameras and the N-camera one. hm-cupano's kernels for the
+# build's backend come with its N-camera library.
+cc_library(
+  name = "pano_stitcher",
+  hdrs = ["PanoStitcher.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  deps = [
+    ":pano_stitcher_masks",
+    "@hm-cupano//src/pano:cuda_pano",
+    "@hm-cupano//src/pano:cuda_pano_n",
+  ],
+)
+
+# The two stitchers on the same frames. This one is what a CUDA build's `//...` runs.
+cc_test(
+  name = "pano_stitcher_cuda_test",
+  srcs = ["PanoStitcherTest.cpp"],
+  tags = ["nvidia-only"],
+  target_compatible_with = NVIDIA_ONLY,
+  deps = cuda_dependencies("pano_stitcher_cuda_test", [
+    ":pano_stitcher",
+    "//toolchains/jetson:cuda_runtime",
+  ], testonly = True),
+)
+
+# The same test for either backend, among the kernel tests both run.
+cc_test(
+  name = "pano_stitcher_test",
+  srcs = ["PanoStitcherTest.cpp"],
+  tags = ["manual", "requires-gpu"],
+  deps = [":pano_stitcher"],
+)
+
 # Renders one staged project directory with the native renderer, for
 # comparison with nona/enblend and for timing. See docs/calibration-wall-time.md.
 cc_binary(

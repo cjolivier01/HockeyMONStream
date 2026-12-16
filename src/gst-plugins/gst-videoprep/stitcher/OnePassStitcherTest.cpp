@@ -53,10 +53,10 @@ extern "C" cudaError_t __wrap_cudaMallocAsync(void** pointer, size_t bytes, cuda
 #ifndef __aarch64__
 namespace hm::stitcher {
 struct StitcherOutputFailureTestPeer {
-  class AllocationFailureBlender : public StitcherPriv::STITCHER_RGB10_FP16 {
+  class AllocationFailureBlender : public StitcherPriv::STITCHER_RGB10_FP16::TwoCamera {
    public:
     explicit AllocationFailureBlender(const pano::ControlMasks& masks)
-        : StitcherPriv::STITCHER_RGB10_FP16(
+        : StitcherPriv::STITCHER_RGB10_FP16::TwoCamera(
               1,
               3,
               masks,
@@ -181,6 +181,13 @@ bool expect_failed_blend_waits_for_borrowed_inputs() {
         !hm::stitcher::StitcherOutputFailureTestPeer::CheckRotation(stitcher, stream) ||
         !hm::stitcher::StitcherOutputFailureTestPeer::Prepare(stitcher, stream, width, height))
       return false;
+    // Which of hm-cupano's stitchers is built is a constructor choice: once one exists, the
+    // property takes the value it was built with and no other.
+    if (!stitcher.SetProperty({"use-cuda-pano-n", "false"}) || stitcher.SetProperty({"use-cuda-pano-n", "true"}) ||
+        stitcher.SetProperty({"use_cuda_pano_n", "1"}) || !stitcher.SetProperty({"use_cuda_pano_n", "0"})) {
+      std::cerr << "The stitcher class must not change once a stitcher exists\n";
+      return false;
+    }
     cudaMemset(left.data(), 0, left.size());
     cudaMemset(right.data(), 0, right.size());
     NvBufSurfaceParams inputs[2]{};
@@ -267,7 +274,7 @@ bool run_precaps(
     size_t expected_width,
     size_t expected_height) {
   hm::stitcher::StitcherPriv stitcher(/*gpu_id=*/0, /*batch_size=*/2);
-  for (const auto* name : {"fused-rgb10-remap", "compact-workspace"}) {
+  for (const auto* name : {"fused-rgb10-remap", "compact-workspace", "use-cuda-pano-n", "use_cuda_pano_n"}) {
     if (!stitcher.SetProperty({name, "true"}) || !stitcher.SetProperty({name, "false"}) ||
         !stitcher.SetProperty({name, "1"}) || !stitcher.SetProperty({name, "0"}) ||
         stitcher.SetProperty({name, "yes"})) {

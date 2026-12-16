@@ -821,6 +821,7 @@ absl::Status StitcherPriv::ensure_stitcher() {
           "hmstitcher: using RGB10A2 input with fp16 stitch compute (%s)\n",
           fused_rgb10_remap_ ? "fused unpack/remap" : "staged unpack/remap");
       stitcher_rgb10_fp16_ = std::make_unique<STITCHER_RGB10_FP16>(
+          use_cuda_pano_n_,
           /*batch_size=*/1,
           /*blend=*/blend_settings,
           control_masks,
@@ -830,6 +831,7 @@ absl::Status StitcherPriv::ensure_stitcher() {
     } else if (stitch_compute_precision_ == StitchComputePrecision::kFp16) {
       g_print("hmstitcher: using fp16 stitch compute\n");
       stitcher_fp16_ = std::make_unique<STITCHER_FP16>(
+          use_cuda_pano_n_,
           /*batch_size=*/1,
           /*blend=*/blend_settings,
           control_masks,
@@ -839,6 +841,7 @@ absl::Status StitcherPriv::ensure_stitcher() {
     } else {
       g_print("hmstitcher: using fp32 stitch compute\n");
       stitcher_fp32_ = std::make_unique<STITCHER_FP32>(
+          use_cuda_pano_n_,
           /*batch_size=*/1,
           /*blend=*/blend_settings,
           control_masks,
@@ -846,6 +849,17 @@ absl::Status StitcherPriv::ensure_stitcher() {
           /*max_output_width=*/max_output_width_,
           /*compact_workspace=*/compact_workspace_);
     }
+    // Which of hm-cupano's stitchers was built, from the stitcher itself. The stitching
+    // benchmark's runner compares this record with the case it asked for.
+    const auto record = [](const auto& stitcher) {
+      g_print("HSTREAM_STITCHER class=%s cameras=2\n", stitcher.class_name());
+    };
+    if (stitcher_rgb10_fp16_)
+      record(*stitcher_rgb10_fp16_);
+    else if (stitcher_fp16_)
+      record(*stitcher_fp16_);
+    else
+      record(*stitcher_fp32_);
   }
   if (stitcher_fp16_ && !stitcher_fp16_->status().ok()) {
     return to_status(stitcher_fp16_->status());
@@ -1739,6 +1753,18 @@ bool StitcherPriv::SetProperty(const Property& prop) {
   } else if (prop.key == "compact-workspace" || prop.key == "compact_workspace") {
     if (caps_initialized_ || !parse_strict_bool(prop.value, compact_workspace_))
       return false;
+  } else if (prop.key == "use-cuda-pano-n" || prop.key == "use_cuda_pano_n") {
+    bool requested = false;
+    if (!parse_strict_bool(prop.value, requested)) {
+      std::cerr << "Invalid stitch use-cuda-pano-n value: " << prop.value << std::endl;
+      return false;
+    }
+    absl::MutexLock lk(&stitcher_mu_);
+    if (has_stitcher() && requested != use_cuda_pano_n_) {
+      std::cerr << "Cannot change the stitcher class after stitcher initialization" << std::endl;
+      return false;
+    }
+    use_cuda_pano_n_ = requested;
   } else if (prop.key == "calibration-frame-count" || prop.key == "calibration_frame_count") {
     char* end = nullptr;
     const long parsed = std::strtol(prop.value.c_str(), &end, 10);

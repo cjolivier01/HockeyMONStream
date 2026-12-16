@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "hstream/src/libs/program/ProgramBlendSettings.h"
+
 namespace {
 namespace fs = std::filesystem;
 void Check(bool condition, const std::string& message) {
@@ -378,6 +380,67 @@ int main(int argc, char** argv) {
     game["pipeline"]["hmstitcher"]["blend-mode"] = "laplacian";
     game["pipeline"]["hmstitcher"]["blend-feather-fraction"] = 0.12;
     Write(game_dir / "_hockeymon" / "config.yaml", game);
+    // stitching.use_cuda_pano_n picks hm-cupano's N-camera stitcher over the two-camera one: the
+    // baseline's value unless a higher layer names one, with the stitcher's own key outranking
+    // the canonical key of its layer only.
+    result = load();
+    Check(
+        result.ok() && !result->use_cuda_pano_n && !YAML::LoadFile(argv[1])["stitching"]["use_cuda_pano_n"].as<bool>(),
+        "The baseline's stitcher is the two-camera one");
+    overridden = load({"stitching.use_cuda_pano_n=true"});
+    Check(overridden.ok() && overridden->use_cuda_pano_n, "The launch's N-camera stitcher choice was ignored");
+    Check(
+        overridden.ok() && result.ok() && overridden->blend.mode == result->blend.mode &&
+            overridden->blend.feather_fraction == result->blend.feather_fraction &&
+            overridden->chapters == result->chapters,
+        "The stitcher choice changed something else of the launch");
+    Check(!load({"stitching.use_cuda_pano_n=sometimes"}).ok(), "A stitcher choice that is no boolean was accepted");
+    for (const std::string property : {"use-cuda-pano-n", "use_cuda_pano_n"}) {
+      game["pipeline"]["hmstitcher"][property] = 1;
+      Write(game_dir / "_hockeymon" / "config.yaml", game);
+      result = load();
+      Check(result.ok() && result->use_cuda_pano_n, "Saved native " + property + " was ignored");
+      overridden = load({"stitching.use_cuda_pano_n=false"});
+      Check(overridden.ok() && !overridden->use_cuda_pano_n, "Lower native " + property + " overrode launch choice");
+      overridden = load({"stitching.use_cuda_pano_n=false", "pipeline.hmstitcher." + property + "=1"});
+      Check(overridden.ok() && overridden->use_cuda_pano_n, "Native " + property + " lost same-layer precedence");
+      game["pipeline"]["hmstitcher"].remove(property);
+    }
+    game["stitching"]["use_cuda_pano_n"] = true;
+    Write(game_dir / "_hockeymon" / "config.yaml", game);
+    result = load();
+    Check(result.ok() && result->use_cuda_pano_n, "Saved canonical use_cuda_pano_n was ignored");
+    game["stitching"].remove("use_cuda_pano_n");
+    for (const char* alias : {"use-cuda-pano-n", "use_cuda_pano_n"}) {
+      for (const bool enabled : {false, true}) {
+        game["pipeline"]["hmstitcher"]["private-properties"][alias] = enabled ? 1 : 0;
+        Write(game_dir / "_hockeymon" / "config.yaml", game);
+        result = load();
+        Check(result.ok() && result->use_cuda_pano_n == enabled, "Saved private stitcher alias was ignored");
+        overridden = load({enabled ? "stitching.use_cuda_pano_n=false" : "stitching.use_cuda_pano_n=true"});
+        Check(overridden.ok() && overridden->use_cuda_pano_n == !enabled, "Private stitcher alias overrode CLI choice");
+      }
+      game["pipeline"]["hmstitcher"]["private-properties"].remove(alias);
+    }
+    Write(game_dir / "_hockeymon" / "config.yaml", game);
+    // The resolver on layers no launch supplies. The baseline has to hold the key, a null inherits,
+    // and within one layer the stitcher's own key outranks its private properties, which outrank
+    // the canonical key.
+    const YAML::Node no_layer(YAML::NodeType::Map);
+    const auto pano_n = [&](const char* baseline, const char* higher = "{}") {
+      return hm::program::ResolveProgramUseCudaPanoN(
+          {YAML::Load(baseline), YAML::Load(higher), no_layer}, no_layer, {});
+    };
+    Check(!pano_n("{}").ok(), "A baseline without stitching.use_cuda_pano_n was accepted");
+    auto layered = pano_n("stitching: {use_cuda_pano_n: true}", "stitching: {use_cuda_pano_n: null}");
+    Check(layered.ok() && layered->enabled && layered->rank == 0, "A null stitcher choice did not inherit");
+    layered = pano_n("stitching: {use_cuda_pano_n: true}", "stitching: {use_cuda_pano_n: false}");
+    Check(layered.ok() && !layered->enabled && layered->rank == 1, "A higher layer's stitcher choice lost");
+    layered = pano_n(
+        "{stitching: {use_cuda_pano_n: false}, pipeline: {hmstitcher: {private-properties: {use_cuda_pano_n: 1}}}}");
+    Check(layered.ok() && layered->enabled, "A private stitcher alias lost to its layer's canonical key");
+    layered = pano_n("pipeline: {hmstitcher: {use_cuda_pano_n: 0, private-properties: {use-cuda-pano-n: 1}}}");
+    Check(layered.ok() && !layered->enabled, "The stitcher's own key lost to its layer's private alias");
     // The desktop sends the calibration's map renderer with its other options. This launch plays
     // a saved calibration and renders no maps, so it resolves the key with the rest and reads
     // nothing else from it: either renderer leaves the launch what it was.

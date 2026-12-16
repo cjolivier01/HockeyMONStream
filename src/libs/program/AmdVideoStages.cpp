@@ -7,13 +7,13 @@
 #include <stdexcept>
 #include <utility>
 
-#include "cupano/pano/cudaPano.h"
 #include "hstream/src/libs/detection/VaDetectorImage.h"
 #include "hstream/src/libs/gpu/ConvertImage.h"
 #include "hstream/src/libs/media/CameraDisplayCaps.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/ControlMaskImages.h"
+#include "hstream/src/libs/stitching/PanoStitcher.h"
 
 namespace hm::program {
 namespace {
@@ -112,7 +112,7 @@ struct AmdStitcher::Impl {
   std::optional<stitching::StitchSourceSizes> source_sizes;
   cv::Mat rink_mask;
   hipStream_t stream{};
-  std::unique_ptr<pano::cuda::CudaStitchPano<half4, half4>> stitcher;
+  std::unique_ptr<stitching::PanoStitcher<half4, half4>> stitcher;
   std::unique_ptr<CudaMat<half4>> left, right;
   std::vector<std::shared_ptr<AmdPanoramaFrame>> frames;
   // Per camera, the two allowed coded formats indexed by whether the chapter transposes.
@@ -148,6 +148,7 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
        config.detector.device,
        config.blend,
        config.compact_workspace,
+       config.use_cuda_pano_n,
        config.flips,
        config.calibration},
       maximum_frames,
@@ -211,9 +212,12 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
     impl->generation = std::move(generation);
     impl->rink_mask = mask;
     Hip(hipStreamCreateWithFlags(&impl->stream, hipStreamNonBlocking));
-    impl->stitcher = std::make_unique<pano::cuda::CudaStitchPano<half4, half4>>(
-        1, config.blend, masks, true, 0, config.compact_workspace);
+    impl->stitcher = std::make_unique<stitching::PanoStitcher<half4, half4>>(
+        config.use_cuda_pano_n, 1, config.blend, masks, true, 0, config.compact_workspace);
     Require(impl->stitcher->status().ok(), absl::InternalError(impl->stitcher->status().message()));
+    // Which of hm-cupano's stitchers this built, as the shared stitcher element reports its own.
+    // The stitching benchmark's runner compares the record with the case it asked for.
+    g_print("HSTREAM_STITCHER class=%s cameras=2\n", impl->stitcher->class_name());
     impl->width = impl->stitcher->canvas_width();
     impl->height = impl->stitcher->canvas_height();
     Require(

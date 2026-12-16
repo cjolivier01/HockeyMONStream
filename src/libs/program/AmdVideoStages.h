@@ -23,7 +23,9 @@ struct AmdStitcherConfig {
   std::filesystem::path game_directory;
   int device;
   pano::BlendSettings blend;
-  bool compact_workspace;
+  // use_cuda_pano_n builds hm-cupano's N-camera stitcher for the two cameras
+  // (stitching::PanoStitcher) in place of its two-camera one.
+  bool compact_workspace, use_cuda_pano_n;
   std::array<media::FrameFlip, 2> flips;
   ProgramCalibrationRequest calibration;
 };

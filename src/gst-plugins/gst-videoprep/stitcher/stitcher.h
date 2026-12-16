@@ -5,12 +5,12 @@
 
 #include "cupano/cuda/cudaTypes.h"
 #include "cupano/pano/blendMode.h"
-#include "cupano/pano/cudaPano.h"
 
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h"
 #include "hstream/src/libs/stitching/CalibrationFrameExif.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 #include "hstream/src/libs/stitching/LiveOutputEpoch.h"
+#include "hstream/src/libs/stitching/PanoStitcher.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 
@@ -142,9 +142,10 @@ class StitcherPriv : public STITCH_PRIV_BASE {
 
  private:
   friend struct StitcherOutputFailureTestPeer;
-  using STITCHER_FP32 = hm::pano::cuda::CudaStitchPano<uchar4, float4>;
-  using STITCHER_FP16 = hm::pano::cuda::CudaStitchPano<uchar4, half3>;
-  using STITCHER_RGB10_FP16 = hm::pano::cuda::CudaStitchPano<half4, half4>;
+  // Either of hm-cupano's stitchers for two cameras; use_cuda_pano_n_ says which is built.
+  using STITCHER_FP32 = hm::stitching::PanoStitcher<uchar4, float4>;
+  using STITCHER_FP16 = hm::stitching::PanoStitcher<uchar4, half3>;
+  using STITCHER_RGB10_FP16 = hm::stitching::PanoStitcher<half4, half4>;
   enum class StitchComputePrecision {
     kFp32,
     kFp16,
@@ -272,6 +273,9 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   size_t left_frame_offset_ns_{0}, right_frame_offset_ns_{0};
   bool show_{false};
   bool match_exposure_{false};
+  // hm-cupano's N-camera stitcher (CudaStitchPanoN) for the two cameras in place of its
+  // two-camera one. A constructor choice, so it cannot change once the stitcher exists.
+  bool use_cuda_pano_n_{false};
   bool fused_rgb10_remap_{true};
   bool compact_workspace_{false};
   size_t calibration_frame_count_{4};

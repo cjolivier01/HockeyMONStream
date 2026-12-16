@@ -23,6 +23,8 @@ struct ProgramLaunchConfig {
   YAML::Node saved_game, camera, inference;
   AmdProgramSettings amd;
   stitching::ResolvedBlendSettings blend;
+  // stitching.use_cuda_pano_n: hm-cupano's N-camera stitcher in place of its two-camera one.
+  bool use_cuda_pano_n;
   std::optional<detection::TileInferenceSettings> tiling;
   std::array<std::vector<std::filesystem::path>, 2> chapters;
   std::array<double, 2> frame_offsets;

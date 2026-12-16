@@ -197,6 +197,9 @@ struct HmStitcherConfig : public NvDsHmVideoPrepConfig {
   gboolean show;
   gboolean force_scoreboard_config;
   gfloat post_stitch_rotate_degrees;
+  // stitching.use_cuda_pano_n as the configurator resolved it: hm-cupano's N-camera stitcher
+  // for the two cameras in place of its two-camera one.
+  gboolean use_cuda_pano_n;
   gboolean ui_preview;
   // Runtime-only: expose the existing output tee for a shared preview consumer
   // factory, without preallocating the legacy standalone Qt renderer.

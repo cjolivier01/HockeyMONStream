@@ -436,7 +436,7 @@ cc_library(
         "//src/libs/detection:hip_detector", "//src/libs/detection:va_detector_image",
         "//src/libs/tracking:program_tracking", "//src/libs/stitching:stitching_core",
         "//src/libs/stitching:control_mask_images",
-        "@hm-cupano//src/pano:cuda_pano",
+        "//src/libs/stitching:pano_stitcher",
     ],
 )
 
@@ -520,7 +520,7 @@ cc_test(
         "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml",
         "//configs:play_tracker_config.yaml", "//configs:config_infer_yolov8m_hockey_roles.yaml",
     ],
-    deps = [":launch_config"],
+    deps = [":blend_settings", ":launch_config"],
 )
 
 cc_library(
