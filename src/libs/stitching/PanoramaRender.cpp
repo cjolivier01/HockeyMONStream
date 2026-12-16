@@ -1137,12 +1137,63 @@ void average_known(cv::Mat* values, const cv::Mat& known) {
         values->at<float>(row, column) = sum.at<float>(row, column) / weight.at<float>(row, column);
 }
 
+// Inclusive bounds on the first column assigned to the right camera. The overlap
+// can continue past the crossing of the outlines, with the same camera alone
+// on both sides of it. In those rows the seam must pass outside that overlap.
+struct SeamRange {
+  int first;
+  int last;
+
+  void restrict_cost(cv::Mat& cost, int row) const {
+    float* const values = cost.ptr<float>(row);
+    const float forbidden = std::numeric_limits<float>::infinity();
+    std::fill(values, values + std::clamp(first, 0, cost.cols), forbidden);
+    std::fill(values + std::clamp(last + 1, 0, cost.cols), values + cost.cols, forbidden);
+  }
+
+  void reachable_from(const SeamRange& neighbour) {
+    first = std::max(first, neighbour.first - 1);
+    last = std::min(last, neighbour.last + 1);
+  }
+};
+
+// Keep every pixel covered by just one camera on that camera's side of the
+// path. Where the outlines cross, the last left-only pixel and the first
+// right-only pixel pinch the path down to the crossing. A crop through the
+// overlap leaves the endpoint free. Propagate the one-column step limit both
+// ways so the search can start turning well before it reaches a narrow tip.
+bool constrain_to_outlines(const std::array<Remap, 2>& sides, const Layout& layout, std::vector<SeamRange>* ranges) {
+  const int height = layout.shared.height;
+  ranges->assign(static_cast<size_t>(height), {layout.shared.x, layout.shared.br().x});
+  parallel_for(height, machine_threads(), [&](int y) {
+    SeamRange& range = (*ranges)[static_cast<size_t>(y)];
+    for (int x = range.last - 1; x >= range.first; --x) {
+      if (sides[0].covers(x, y) && !sides[1].covers(x, y)) {
+        range.first = x + 1;
+        break;
+      }
+    }
+    for (int x = layout.shared.x; x < range.last; ++x) {
+      if (sides[1].covers(x, y) && !sides[0].covers(x, y)) {
+        range.last = x;
+        break;
+      }
+    }
+  });
+  for (size_t y = 1; y < ranges->size(); ++y)
+    (*ranges)[y].reachable_from((*ranges)[y - 1]);
+  for (size_t y = ranges->size() - 1; y > 0; --y)
+    (*ranges)[y - 1].reachable_from((*ranges)[y]);
+  return std::all_of(ranges->begin(), ranges->end(), [](const SeamRange& row) { return row.first <= row.last; });
+}
+
 // The seam columns for stills of one depth.
 template <typename T>
 absl::Status find_seam(
     const PanoramaMaps& maps,
     const std::array<Remap, 2>& cameras,
     const Layout& layout,
+    const std::vector<SeamRange>& ranges,
     const std::function<bool()>& is_cancelled,
     std::vector<int>* seam) {
   const int scale = layout.scale;
@@ -1203,6 +1254,16 @@ absl::Status find_seam(
     return Cancelled();
   average_known(&cost, known);
   cost.setTo(outside, known == 0);
+  // At block centres admit every block touched by the range, including the
+  // last block for a seam one past the shared columns. A feasible pixel path
+  // then has a feasible block path (one block per block row).
+  if (!ranges.empty()) {
+    const auto block = [&](int x) { return std::min((x - layout.shared.x) / scale, size.width - 1); };
+    for (int row = 0; row < size.height; ++row) {
+      const SeamRange& range = ranges[static_cast<size_t>(layout.pixel(0, row).y)];
+      SeamRange{block(range.first), block(range.last)}.restrict_cost(cost, row);
+    }
+  }
   const std::vector<int> coarse = cheapest_path(cost);
 
   // Straight lines between the block rows' centres, then to the pixel: the cheapest path through
@@ -1215,7 +1276,18 @@ absl::Status find_seam(
     const double fraction = std::clamp(position - above, 0.0, 1.0);
     const double column = coarse[static_cast<size_t>(above)] +
         (coarse[static_cast<size_t>(below)] - coarse[static_cast<size_t>(above)]) * fraction;
-    centre[static_cast<size_t>(y)] = layout.shared.x + static_cast<int>(std::floor((column + 0.5) * scale + 0.5));
+    int x = layout.shared.x + static_cast<int>(std::floor((column + 0.5) * scale + 0.5));
+    // Keep a feasible path down the centre of the fine window, including
+    // where rounding the interpolated block position moves it a pixel.
+    if (!ranges.empty()) {
+      SeamRange range = ranges[static_cast<size_t>(y)];
+      if (y > 0) {
+        const int previous = centre[static_cast<size_t>(y - 1)];
+        range.reachable_from({previous, previous});
+      }
+      x = std::clamp(x, range.first, range.last);
+    }
+    centre[static_cast<size_t>(y)] = x;
   }
   const int reach = 2 * scale;
   cv::Mat fine(height, 2 * reach + 1, CV_32FC1, cv::Scalar(0.0f));
@@ -1238,6 +1310,10 @@ absl::Status find_seam(
     return Cancelled();
   average_known(&fine, fine_known);
   fine.setTo(outside, fine_known == 0);
+  for (size_t y = 0; y < ranges.size(); ++y) {
+    const int start = centre[y] - reach;
+    SeamRange{ranges[y].first - start, ranges[y].last - start}.restrict_cost(fine, static_cast<int>(y));
+  }
   const std::vector<int> refined = cheapest_path(fine, &shift);
   seam->resize(static_cast<size_t>(height));
   for (int y = 0; y < height; ++y)
@@ -2353,65 +2429,82 @@ absl::StatusOr<PanoramaSeam> ComputePanoramaSeam(
     // Left and right, not first and second: which camera is which must not move the seam.
     const std::array<Remap, 2> sides{
         cameras[static_cast<size_t>(layout.left)], cameras[static_cast<size_t>(1 - layout.left)]};
-    status = stills[0].depth() == CV_8U ? find_seam<uint8_t>(maps, sides, layout, is_cancelled, &seam.column)
-                                        : find_seam<uint16_t>(maps, sides, layout, is_cancelled, &seam.column);
-    if (!status.ok())
-      return status;
-    const int height = maps.canvas.height, width = maps.canvas.width;
-    seam.labels.create(height, width, CV_8UC1);
-    const uint8_t left_label = layout.left == 0 ? 0 : 255;
-    std::atomic<bool> stopped{false};
-    const int chunk = 64;
-    parallel_for((height + chunk - 1) / chunk, machine_threads(), [&](int index) {
-      if (stopped.load() || (is_cancelled && is_cancelled())) {
-        stopped = true;
-        return;
-      }
-      for (int y = index * chunk; y < std::min(height, (index + 1) * chunk); ++y) {
-        uint8_t* const labels = seam.labels.ptr<uint8_t>(y);
-        const int column = seam.column[static_cast<size_t>(y)];
-        std::fill_n(labels, column, left_label);
-        std::fill_n(labels + column, width - column, static_cast<uint8_t>(255 - left_label));
-        // Coverage decides wherever exactly one camera has the pixel.
-        std::array<const uint16_t*, 2> rows{nullptr, nullptr};
-        for (size_t camera = 0; camera < 2; ++camera) {
-          const int row = y - cameras[camera].origin.y;
-          if (row >= 0 && row < cameras[camera].map->x.rows)
-            rows[camera] = cameras[camera].map->x.ptr<uint16_t>(row);
+    std::vector<SeamRange> ranges;
+    const auto search = [&]() -> absl::Status {
+      const auto path = stills[0].depth() == CV_8U
+          ? find_seam<uint8_t>(maps, sides, layout, ranges, is_cancelled, &seam.column)
+          : find_seam<uint16_t>(maps, sides, layout, ranges, is_cancelled, &seam.column);
+      if (!path.ok())
+        return path;
+      const int height = maps.canvas.height, width = maps.canvas.width;
+      seam.labels.create(height, width, CV_8UC1);
+      const uint8_t left_label = layout.left == 0 ? 0 : 255;
+      std::atomic<bool> stopped{false};
+      const int chunk = 64;
+      parallel_for((height + chunk - 1) / chunk, machine_threads(), [&](int index) {
+        if (stopped.load() || (is_cancelled && is_cancelled())) {
+          stopped = true;
+          return;
         }
-        for (size_t camera = 0; camera < 2; ++camera) {
-          if (rows[camera] == nullptr)
-            continue;
-          const int begin = cameras[camera].origin.x;
-          const int other_begin = cameras[1 - camera].origin.x;
-          const int other_end = other_begin + cameras[1 - camera].map->x.cols;
-          const uint16_t* const other = rows[1 - camera];
-          for (int x = begin; x < begin + cameras[camera].map->x.cols; ++x) {
-            if (rows[camera][x - begin] == kUnmapped)
+        for (int y = index * chunk; y < std::min(height, (index + 1) * chunk); ++y) {
+          uint8_t* const labels = seam.labels.ptr<uint8_t>(y);
+          const int column = seam.column[static_cast<size_t>(y)];
+          std::fill_n(labels, column, left_label);
+          std::fill_n(labels + column, width - column, static_cast<uint8_t>(255 - left_label));
+          // Coverage decides wherever exactly one camera has the pixel.
+          std::array<const uint16_t*, 2> rows{nullptr, nullptr};
+          for (size_t camera = 0; camera < 2; ++camera) {
+            const int row = y - cameras[camera].origin.y;
+            if (row >= 0 && row < cameras[camera].map->x.rows)
+              rows[camera] = cameras[camera].map->x.ptr<uint16_t>(row);
+          }
+          for (size_t camera = 0; camera < 2; ++camera) {
+            if (rows[camera] == nullptr)
               continue;
-            if (other != nullptr && x >= other_begin && x < other_end && other[x - other_begin] != kUnmapped)
-              continue;
-            labels[x] = camera == 0 ? 0 : 255;
+            const int begin = cameras[camera].origin.x;
+            const int other_begin = cameras[1 - camera].origin.x;
+            const int other_end = other_begin + cameras[1 - camera].map->x.cols;
+            const uint16_t* const other = rows[1 - camera];
+            for (int x = begin; x < begin + cameras[camera].map->x.cols; ++x) {
+              if (rows[camera][x - begin] == kUnmapped)
+                continue;
+              if (other != nullptr && x >= other_begin && x < other_end && other[x - other_begin] != kUnmapped)
+                continue;
+              labels[x] = camera == 0 ? 0 : 255;
+            }
           }
         }
+      });
+      if (stopped.load())
+        return Cancelled();
+      const CameraBoundary boundary = camera_boundary(maps, cameras, seam.labels, 2 * layout.scale);
+      seam.boundary_pixels = boundary.inside + boundary.on_edge;
+      seam.edge_pixels = boundary.on_edge;
+      return absl::OkStatus();
+    };
+    const auto follows_edge = [&] {
+      return seam.edge_pixels > kMaximumSeamEdgePixels ||
+          seam.edge_pixels * 100 > seam.boundary_pixels * kMaximumSeamEdgePercent;
+    };
+    status = search();
+    if (!status.ok())
+      return status;
+    // Preserve every accepted seam. Only retry an unsafe one, measuring the
+    // new labels against exactly the same limits as the first attempt.
+    if (follows_edge()) {
+      const bool reachable = constrain_to_outlines(sides, layout, &ranges);
+      if (is_cancelled && is_cancelled())
+        return Cancelled();
+      if (reachable) {
+        status = search();
+        if (!status.ok())
+          return status;
       }
-    });
-    if (stopped.load())
-      return Cancelled();
-    // The path spends as few rows outside the overlap as it can: it enters at the overlap's first
-    // row and leaves at its last. Nothing draws it to the point of that row where the two outlines
-    // cross, so the camera boundary runs along an image edge from where the path ends to the
-    // crossing: a few pixels where the outlines cross steeply, up to the length of the row where
-    // one of them runs nearly level, and far more where the overlap ends inside the canvas
-    // somewhere else. This search has no better seam for such a layout, so the layout is declined.
-    const CameraBoundary boundary = camera_boundary(maps, cameras, seam.labels, 2 * layout.scale);
-    seam.boundary_pixels = boundary.inside + boundary.on_edge;
-    seam.edge_pixels = boundary.on_edge;
+    }
     timer.set_detail(
         "boundary " + std::to_string(seam.boundary_pixels) + " px, " + std::to_string(seam.edge_pixels) +
         " on an image edge");
-    if (seam.edge_pixels > kMaximumSeamEdgePixels ||
-        seam.edge_pixels * 100 > seam.boundary_pixels * kMaximumSeamEdgePercent)
+    if (follows_edge())
       return Declined(
           "the seam would follow a camera's image edge for " + std::to_string(seam.edge_pixels) + " of " +
           std::to_string(seam.boundary_pixels) + " pixels");

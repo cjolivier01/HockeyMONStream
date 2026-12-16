@@ -819,23 +819,32 @@ and publishes, not the project's crop. Two such projects at full size:
 
 The same view rolled further, (0, -34, 12), asks for 25032x17168 and its
 cameras cover 21929x13252, more than an image may have, so it is declined by
-size. At a quarter of that size it is declined by its seam, with 770 of 4200
-boundary pixels on an image edge.
+size. At a quarter of that size its first seam has 770 of 4200 boundary pixels
+on an image edge.
 
-A leveling can be declined for its seam well before that. The seam search
-does not draw its path to the crossing of the two cameras' outlines, and a
-render with more than 16 boundary pixels on an image edge is declined: of 86
-rotated views of this pair at full size, most of them rolled by 3 to 10
-degrees, 33 render in process and the others take `nona` and `enblend`. The
-default framing, the baseline rink profiles, the reference leveling and the
-saved calibration render at every canvas size sampled, 203 renders at 38
-sizes from 6% of full size up. The smallest was asked for as 6.25%;
-`pano_modify --canvas=N%` reads a whole percent. The samples are not every
-size. Scaled as a stitched-width cap scales a canvas, the first baseline rink
-profile, (0, -23.8, 4.3), is declined at 5 of the 193 caps from 4096 to 16384
-in steps of 64, in a sweep made in review, and takes `nona` and `enblend`
-there. None of the five is a multiple of 256, the step of the Max stitched
-width control. `docs/dynamic-one-pass-stitching.md` has the counts.
+In the original search 33 of 86 rotated views of this pair at full size
+passed both seam limits. Most were rolled by 3 to 10 degrees. The default
+framing, baseline rink profiles, reference leveling and saved calibration
+passed at every canvas size sampled (203 renders). Between those sizes the
+first baseline rink profile exceeded the limits at 5 of 193 stitched-width
+caps. [The original measurements](dynamic-one-pass-stitching.md) predate the
+second search.
+
+### Seam endpoints
+
+In a leveled General Panini view of `blackhawks-e1`, the overlap extended
+28 rows below the crossing of the camera outlines. Following it to the
+bottom put 610 of 10398 boundary pixels on an image edge. The second search
+keeps the tip with the camera that surrounds it. Only 1 of 9644 boundary
+pixels was on an edge.
+
+The original desktop run spent 23.1 s in `nona` and 12.6 s in `enblend`
+after the first seam was declined. On the same host, `panorama-render`
+on a local copy of that project and its two 7680x4320 stills rendered the
+16155x6822 canvas in 2.2 s, including both searches. These are rendering
+times only. In two other views of the same recording the edge counts fell
+from 359 and 21 to zero. A fourth view passed on its first try and all
+eight files matched the original render byte for byte.
 
 ### Against the live stitcher
 

@@ -132,25 +132,21 @@ absl::StatusOr<PanoramaMaps> ComputePanoramaMaps(
 // line. A thinner strip of single coverage, which two outlines leave where
 // they cross at a shallow angle, is counted as neither.
 //
-// One top-to-bottom path keeps off the edges when it enters and leaves the
-// overlap where the two outlines cross. The search draws it to the overlap's
-// first and last row and no further. Where the outlines cross steeply those
-// rows are the crossings, to a few pixels. Where one camera's edge runs nearly
-// level into a crossing the row is long, the path ends somewhere along it, and
-// the boundary follows that edge from there to the crossing. Where the overlap
-// ends inside the canvas somewhere else, as in a view rolled far against the
-// cameras or with one camera above the other, it follows the edge much
-// further.
+// A top-to-bottom path can enter the overlap well away from the crossing
+// of the camera outlines. If it fails either limit, retry with the path
+// constrained to keep all single coverage on its own side. This can take
+// the seam through the crossing even when the overlap extends beyond it.
+// The same limits apply to the resulting labels.
 //
-// The pixel bound was chosen, and the share kept, from renders of the
-// reference pair, each view framed as a calibration frames it, with an
+// The pixel bound was chosen, and the share kept, from first-pass seams of
+// the reference pair, each view framed as a calibration frames it, with an
 // automatic field of view and canvas. The default framing, the baseline rink
 // profiles, the reference leveling (0, -34, 4.3) and the saved, cropped
 // calibration have 0 to 4 such pixels at full size, and at most 13 over 203
 // renders at 38 canvas sizes from 6% of full size up (13 sizes for the saved
 // one), with 6 or fewer in 197. Those sizes are samples. Between them a view
 // that ships can have more: scaled as a stitched-width cap scales a canvas,
-// the first baseline rink profile, (0, -23.8, 4.3), is declined at 5 of the
+// the first baseline rink profile, (0, -23.8, 4.3), exceeds the limit at 5 of the
 // 193 caps from 4096 to 16384 in steps of 64, with 17 to 27 such pixels, and
 // has exactly 16 at 9216. None of the five is a multiple of 256, the step of
 // the Max stitched width control. That sweep was made in review. The rolled
@@ -161,9 +157,7 @@ absl::StatusOr<PanoramaMaps> ComputePanoramaMaps(
 // 7 and by 7.5 degrees, cut a post off along a straight line. The share is the
 // smaller bound where the boundary has fewer than 800 pixels, and 16 pixels
 // are a larger part of the picture. Views a tenth of a degree apart can land
-// on either side of the bounds. A declined one costs the time of nona and
-// enblend. Drawing the path to the crossing of the two outlines would let
-// those views render here; this search does not.
+// on either side of the bounds.
 inline constexpr int kMaximumSeamEdgePixels = 16;
 inline constexpr int kMaximumSeamEdgePercent = 2;
 
