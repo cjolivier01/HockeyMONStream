@@ -129,6 +129,9 @@ bool PreviewOffscreen() {
     throw std::runtime_error("HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1");
   return true;
 }
+bool RenderVideo(const hm::program::AmdPipelineOptions& args) {
+  return args.sinks.count("RENDER") && args.show_scale != 0.0;
+}
 bool DrainRequested() {
   return interrupted.load(std::memory_order_relaxed) == SIGINT;
 }
@@ -728,7 +731,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   if (args.calibration_only) {
     const auto node = RenderNode(launch.amd.gpu_id);
     Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
-    const bool render = args.sinks.count("RENDER") && args.show_scale != 0.0;
+    const bool render = RenderVideo(args);
     std::unique_ptr<hm::program::VaOffscreenDisplay> offscreen;
     if (render && PreviewOffscreen())
       offscreen = Take(hm::program::VaOffscreenDisplay::Create(node));
@@ -2026,7 +2029,8 @@ int main(int argc, char** argv) {
     cleanup_grace = baseline.values["workflow"]["shutdown_timeout_seconds"].as<int64_t>() * 1000;
     cleanup_poll = baseline.values["workflow"]["poll_interval_ms"].as<int64_t>();
     const auto args = Take(hm::program::ParseAmdPipelineOptions({argv, argv + argc}));
-    if (args.sinks.count("RENDER")) {
+    const bool render = RenderVideo(args);
+    if (render) {
       // P010 DMA-BUF import requires EGL. GStreamer's default X11 platform is
       // GLX, which cannot negotiate this GPU-resident preview path. Select the
       // required API before GStreamer creates any worker/context threads.
@@ -2056,7 +2060,7 @@ int main(int argc, char** argv) {
     Status(hm::gpu::RequireAmdGstPlugin("va", selected_va_plugin));
     for (const char* name : {"coreelements", "app", "isomp4", "videoparsersbad"})
       Status(hm::gpu::RequireAmdGstPlugin(name));
-    if (args.sinks.count("RENDER"))
+    if (render)
       Status(hm::gpu::RequireAmdGstPlugin("opengl"));
     if (args.benchmark_stitching || args.benchmark_detection)
       RunBenchmark(args);

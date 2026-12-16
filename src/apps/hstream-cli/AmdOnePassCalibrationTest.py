@@ -68,8 +68,11 @@ def main():
         # The desktop can retain valid alignment when only the rink mask is stale.
         calibration.update(status="pending", rink_mask_status="pending", stale_from="rink-mask", artifacts_invalidated=True)
         config.write_text(yaml.safe_dump(saved, sort_keys=False))
-        preview = run(cli, game, start, env, "--stitching-calibration-only", "--clean-expected-invalidation-id=" + owner)
+        # Disabling the window must also skip its EGL setup on a GLX desktop.
+        preview = run(cli, game, start, dict(env, GST_GL_PLATFORM="glx"), "--stitching-calibration-only",
+                      "--enable-sinks=RENDER", "--show-scaled=0", "--clean-expected-invalidation-id=" + owner)
         assert check_restart(preview) == 0, "Calibration-only playback ran analytics"
+        assert "HSTREAM_AMD_STITCHED_PREVIEW" not in preview
         final = yaml.safe_load(config.read_text())["hstream_ui"]["stitching_calibration"]
         assert final["invalidation_id"] == owner and final["status"] == "complete" and final["rink_mask_status"] == "omitted"
         assert (state / "stitching_generation_id").read_bytes() == generation, "Cached playback replaced the maps"
