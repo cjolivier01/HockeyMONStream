@@ -12,8 +12,9 @@
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 
 namespace hm::program {
-enum class LaunchStages { kProgram, kStitching, kPrepareCalibration };
+enum class LaunchStages { kProgram, kStitching, kPrepareCalibration, kProgramOrCalibration };
 struct ProgramLaunchConfig {
+  LaunchStages stages{LaunchStages::kProgram};
   // camera_file and inference_file are the two referenced files the launch
   // read, where it found them. The three texts are those files and the
   // structural file as the launch parsed them.
@@ -39,6 +40,7 @@ struct ProgramLaunchConfig {
 // Camera configuration is returned in memory; no runtime YAML is published.
 // Playback and benchmarks read saved camera lists and synchronization.
 // kPrepareCalibration loads the settings used to discover these sources on a fresh game.
+// kProgramOrCalibration selects preparation for fresh or pending games before resolving analytics.
 absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const std::string& game_id,
     const std::filesystem::path& application_file,

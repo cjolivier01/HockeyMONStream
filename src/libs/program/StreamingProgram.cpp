@@ -253,7 +253,8 @@ ProgramElements AddProgramElements(
   // sources, since it did not read their depth to make it.
   g_print("HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0\n");
   std::ostringstream stitch_properties;
-  stitch_properties << "one-pass-mode=0;high-bit-depth=1;fused-rgb10-remap=1;blend-mode=" << launch.blend.mode
+  stitch_properties << "one-pass-mode=0;high-bit-depth=1;fused-rgb10-remap=1;max-output-width=" << r.calibration.max_output_width
+                    << ";blend-mode=" << launch.blend.mode
                     << ";blend-feather-fraction=" << launch.blend.feather_fraction
                     << ";use-cuda-pano-n=" << launch.use_cuda_pano_n
                     << ";compact-workspace=" << amd.compact_stitch_workspace;

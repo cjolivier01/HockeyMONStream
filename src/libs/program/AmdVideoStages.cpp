@@ -164,7 +164,7 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
     // Validate/pin the complete saved artifact set before creating GPU state. The lock and the
     // loader are the ones the shared stitcher element uses, so a generation this process
     // rendered itself is taken from the renderer's images here too.
-    auto artifacts = Take(stitching::lock_stitching_artifacts_for_stitcher(config.game_directory, 0));
+    auto artifacts = Take(stitching::lock_stitching_artifacts_for_stitcher(config.game_directory, config.calibration.max_output_width));
     Require(
         artifacts.artifact_lock && artifacts.load_snapshot,
         absl::FailedPreconditionError("Program requires compatible saved stitching artifacts"));
@@ -174,7 +174,7 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
     // of its own, when the renderer's images could not be used or did not verify.
     bool masks_loaded_again = false;
     const absl::Status loaded =
-        stitching::LoadControlMasks(&artifacts, config.game_directory, 0, &masks, nullptr, &masks_loaded_again);
+        stitching::LoadControlMasks(&artifacts, config.game_directory, config.calibration.max_output_width, &masks, nullptr, &masks_loaded_again);
     // The hand-over's cross-check reports its own failures: a difference, or a switch value it refuses.
     Require(
         loaded.ok(),
@@ -185,7 +185,7 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
     // hash wrong is made once more, from the files. A second load holds a lock of its own, so
     // the calibration is checked under it as it was under the first.
     bool loaded_again = false;
-    Status(stitching::VerifyLoadedControlMasks(&artifacts, config.game_directory, 0, &masks, &loaded_again));
+    Status(stitching::VerifyLoadedControlMasks(&artifacts, config.game_directory, config.calibration.max_output_width, &masks, &loaded_again));
     if (masks_loaded_again || loaded_again)
       Status(ValidateLockedProgramCalibration(config.game_directory, config.calibration, *artifacts.artifact_lock));
     Require(

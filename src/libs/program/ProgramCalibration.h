@@ -11,6 +11,8 @@
 namespace hm::program {
 struct ProgramCalibrationRequest {
   std::optional<std::string> reference_time, invalidation_id;
+  // Effective canvas bound under which this launch loads the mapping generation.
+  size_t max_output_width{0};
 };
 
 // Compare against saved configuration, independently of launch overrides.

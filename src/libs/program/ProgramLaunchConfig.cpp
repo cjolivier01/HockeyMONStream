@@ -114,7 +114,8 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
   if (!baseline.ok())
     return baseline.status();
   auto user_snapshot =
-      stages == LaunchStages::kProgram ? user_config::load_snapshot_or_create() : user_config::load_snapshot();
+      stages == LaunchStages::kProgram || stages == LaunchStages::kProgramOrCalibration
+          ? user_config::load_snapshot_or_create() : user_config::load_snapshot();
   if (!user_snapshot.ok())
     return user_snapshot.status();
   const YAML::Node& user = user_snapshot->values;
@@ -128,6 +129,14 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     auto game = stitching::load_game_config_file(hm::game_storage::StateDirectory(result.game) / "config.yaml");
     if (!game.ok())
       return game.status();
+    if (stages == LaunchStages::kProgramOrCalibration) {
+      const bool pending = *game &&
+          (get_node_value(**game, "hstream_ui.stitching_calibration.status", std::string()) == "pending" ||
+           get_node_value(**game, "hstream_ui.stitching_calibration.rink_mask_status", std::string()) == "pending");
+      stages = !*game || pending || !get_node(**game, "game.videos.left") || !get_node(**game, "game.videos.right")
+          ? LaunchStages::kPrepareCalibration : LaunchStages::kProgram;
+    }
+    result.stages = stages;
     if (!*game && stages != LaunchStages::kPrepareCalibration)
       return absl::FailedPreconditionError("Program requires saved game configuration and calibration");
     result.saved_game = *game ? YAML::Clone(**game) : YAML::Node(YAML::NodeType::Map);

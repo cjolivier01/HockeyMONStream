@@ -217,7 +217,7 @@ cc_test(
 # sources include files with NVIDIA's proprietary tag, which a ROCm build names nowhere.
 HSTREAM_CLI_BACKEND_SRCS = select({
     "//:use_hip": ["AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
-        "RuntimePropertyAllowlist.h", "TelemetryConfiguration.h"],
+        "RuntimePropertyAllowlist.h", "TelemetryConfiguration.h", "StitchingCalibrationMode.h", "PipelineAssetOptions.h"],
     "//conditions:default": HSTREAM_CLI_SRCS,
 })
 
@@ -228,6 +228,9 @@ filegroup(
 )
 
 HSTREAM_AMD_CLI_DEPS = [
+    "//src/libs/assets:asset_manager", "//src/libs/program:amd_calibration_graph", "//src/libs/program:calibration_sources",
+    "//src/libs/program:calibration_generation", "//src/libs/stitching:calibration_models",
+    "//src/libs/media:stereo_frame_plan",
     "//src/libs/program:recorded_seek_camera", "//src/libs/program:streaming_program", "//src/libs/program:telemetry_config",
     "//src/libs/program:amd_video_stages",
     "//src/apps/hstream-cli/benchmark:decode_benchmark",

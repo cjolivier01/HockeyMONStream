@@ -33,11 +33,14 @@
 #include "AmdPlaybackRecord.h"
 #include "AmdProgressScreen.h"
 #include "PlaybackProgress.h"
+#include "PipelineAssetOptions.h"
+#include "StitchingCalibrationMode.h"
 #include "RuntimePropertyAllowlist.h"
 #include "TelemetryConfiguration.h"
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/gst-plugins/gst-amd-program/AmdProgramGraph.h"
 #include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
+#include "hstream/src/libs/assets/AssetManager.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
@@ -50,7 +53,12 @@
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/media/AudioPlaylist.h"
+#include "hstream/src/libs/media/StereoFramePlan.h"
+#include "hstream/src/libs/program/AmdCalibrationGraph.h"
 #include "hstream/src/libs/program/AmdProgramAdmission.h"
+#include "hstream/src/libs/program/CalibrationSources.h"
+#include "hstream/src/libs/program/CalibrationGraphSettings.h"
+#include "hstream/src/libs/program/ProgramCalibrationGeneration.h"
 #include "hstream/src/libs/program/AmdVideoStages.h"
 #include "hstream/src/libs/program/HipDetectorConfig.h"
 #include "hstream/src/libs/program/PreviewOverlayConfig.h"
@@ -71,7 +79,9 @@
 #include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
+#include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 
 namespace {
 // The explicitly selected graph also runs when capture needs its telemetry writer.
@@ -202,6 +212,119 @@ std::filesystem::path RenderNode(int gpu_id) {
   return std::filesystem::path(std::string("/dev/dri/by-path/pci-") + pci + "-render");
 }
 
+void PrepareCalibrationAssets(const hm::program::ProgramLaunchConfig& launch, bool solve) {
+  using hm::assets::AssetManager;
+  const std::vector<std::filesystem::path> files{launch.application_file};
+  Status(AssetManager::EnsureRequired(files, [](YAML::Node config) {
+    hm::pipeline_internal::configure_stitching_calibration_pipeline(hm::pipeline_internal::pipeline_asset_root(config));
+    hm::pipeline_internal::defer_inference_asset_discovery(config);
+  }));
+  if (!solve)
+    return;
+  const auto matcher = Take(hm::stitching::resolve_control_point_matcher(launch.configuration.values));
+  const auto provider = Take(hm::stitching::read_control_point_execution_provider(launch.configuration.values));
+  std::vector<hm::onnx::ExecutionProvider> providers{provider};
+  if (provider == hm::onnx::ExecutionProvider::kCuda)
+    providers.push_back(hm::onnx::ExecutionProvider::kCpu);
+  for (const auto selected : providers) {
+    const auto name = Take(hm::stitching::feature_matcher_asset_to_ensure(matcher, selected));
+    if (!name.empty()) {
+      const auto target = Take(hm::stitching::feature_matcher_model_target_path(matcher, selected));
+      const auto verified = Take(AssetManager::EnsureNamedAtPath(files, name, target));
+      Status(hm::stitching::bind_feature_matcher_model_path(matcher, verified.target, selected));
+    }
+  }
+}
+
+std::string Calibrate(
+    const hm::program::AmdPipelineOptions& args, hm::program::ProgramLaunchConfig& launch, GstClockTime start) {
+  using hm::program::AmdCalibrationPass;
+  using Cleanup = hm::stitching::StitchingCalibrationCleanup;
+  const auto cancelled = [] {
+    return interrupted.load(std::memory_order_relaxed) || hm::game_operation::CancellationRequested();
+  };
+  const auto check = [&] {
+    if (cancelled())
+      throw Failure(absl::CancelledError("Stitching calibration cancelled"));
+  };
+  check();
+  auto owner = args.expected_invalidation;
+  if (const char* value = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"); value && *value) {
+    Require(!owner || *owner == value, "Conflicting calibration owners in the launch");
+    owner = value;
+  }
+  if (args.saved_stitch_time)
+    launch.configuration.values["stitching"]["stitch_frame_time"] = *args.saved_stitch_time;
+  auto reserved = Take(hm::program::ReserveProgramCalibration(launch, owner, args.force_reconfigure));
+  Require(::setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", reserved.owner.c_str(), 1) == 0,
+          "Cannot export the reserved calibration owner");
+  const bool make_mask = !args.calibration_only || args.calibration_with_mask;
+  if (reserved.alignment_complete) {
+    const auto width = launch.configuration.values["stitching"]["max_output_width"].as<int>();
+    Require(Take(hm::stitching::is_stitching_configured(launch.game.string(), width)),
+            "The completed alignment no longer matches the saved artifacts");
+    const auto rotation = hm::get_node(launch.configuration.values, "stitching.post_stitch_rotate_degrees");
+    const double angle = rotation && !rotation->IsNull() ? rotation->as<double>() : 0.0;
+    if (!make_mask ||
+        hm::stitching::is_field_mask_configured_for_stitching_config(launch.game.string(), width, angle, reserved.owner))
+      return reserved.owner;
+  }
+  check();
+  PrepareCalibrationAssets(launch, !reserved.alignment_complete);
+  check();
+  if (reserved.cleanup != Cleanup::kNone) {
+    const auto cleanup = reserved.cleanup;
+    Status(cleanup == Cleanup::kControlPoints
+               ? hm::stitching::clean_stitching_artifacts_from_control_points(launch.game.string(), reserved.owner)
+               : hm::stitching::clean_stitching_artifacts(launch.game.string(), reserved.owner));
+    hm::stitching::StitchingCalibrationPlan plan;
+    plan.owner = reserved.owner;
+    plan.start_stage = launch.saved_game["hstream_ui"]["stitching_calibration"]["stale_from"].as<std::string>();
+    plan.cleanup = cleanup;
+    Status(hm::stitching::CompleteStitchingCalibrationCleanup(launch.game, plan, launch.saved_game));
+    launch = Take(hm::program::LoadProgramLaunchConfig(
+        args.game, launch.application_file, args.options, args.settings_overlay, hm::program::LaunchStages::kPrepareCalibration));
+  }
+  if (reserved.alignment_complete) {
+    auto saved = Take(hm::program::LoadProgramLaunchConfig(
+        args.game, launch.application_file, args.options, args.settings_overlay, hm::program::LaunchStages::kStitching));
+    launch.chapters = std::move(saved.chapters);
+    launch.frame_offsets = saved.frame_offsets;
+    launch.flips = saved.flips;
+  } else {
+    auto fresh = Take(hm::program::PrepareCalibrationSources(
+        launch.game, launch.configuration.values, reserved.owner, args.force_reconfigure, cancelled));
+    launch.chapters = std::move(fresh.chapters);
+    launch.frame_offsets = fresh.frame_offsets;
+    launch.flips = fresh.flips;
+  }
+  const auto node = RenderNode(launch.amd.gpu_id);
+  Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
+  auto reader = Take(hm::gpu::VaStereoVideo::Create(
+      {{Reader(launch, 0, node, true), Reader(launch, 1, node, true)}, launch.chapters, launch.frame_offsets}, cancelled));
+  const auto& left = reader->video_info(0);
+  const auto& right = reader->video_info(1);
+  const auto rate = Take(hm::media::ResolveStereoFrameRates(left.fps_n, left.fps_d, right.fps_n, right.fps_d));
+  const auto mask_time = Take(hm::stitching::read_rink_mask_frame_time(launch.configuration.values));
+  const auto reference = launch.configuration.values["stitching"]["stitch_frame_time"].as<std::string>();
+  const auto at = Take(hm::program::PlanCalibrationPositions(
+      hm::stitch_frame_time_to_nanoseconds(reference), start, make_mask ? mask_time : "auto", reader->duration(),
+      gst_util_uint64_scale_round(GST_SECOND, rate.fps_d, rate.fps_n)));
+  const auto run = [&](AmdCalibrationPass pass, GstClockTime position) {
+    const auto token = Take(hm::game_operation::NewToken());
+    Status(hm::program::RunAmdCalibrationGraph(
+        {launch, *reader, pass, reserved.owner, token, mask_time, position, start, cancelled}));
+  };
+  if (!reserved.alignment_complete || (make_mask && !at.mask_ns)) {
+    run(make_mask && !at.mask_ns ? AmdCalibrationPass::kAlignmentWithAutoMask : AmdCalibrationPass::kAlignment,
+        at.alignment_ns);
+  }
+  if (make_mask && at.mask_ns)
+    run(AmdCalibrationPass::kTimedMask, *at.mask_ns);
+  check();
+  return reserved.owner;
+}
+
 hm::pano::BlendSettings StitchBlend(const hm::program::ProgramLaunchConfig& launch) {
   auto blend = hm::pano::BlendSettings::HardSeam();
   switch (Take(hm::stitching::ParseBlendMode(launch.blend.mode))) {
@@ -266,7 +389,7 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
              launch.amd.compact_stitch_workspace,
              launch.use_cuda_pano_n,
              launch.flips,
-             {args.saved_stitch_time, args.expected_invalidation}},
+             {args.saved_stitch_time, args.expected_invalidation, static_cast<size_t>(Take(hm::program::ResolveCalibrationMaxWidth(launch.configuration)))}},
             1,
             false));
     g_print("Stitched canvas size: %d x %d\nhmstitcher: using HIP FP16\n", stitcher->width(), stitcher->height());
@@ -428,7 +551,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const auto application = args.application.empty()
       ? root / (kStreamingByDefault ? "amd_streaming_archive.yaml" : "ds_hockey_app_config.yaml")
       : std::filesystem::path(args.application);
-  auto launch = Take(hm::program::LoadProgramLaunchConfig(args.game, application, args.options, args.settings_overlay));
+  const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
+  using hm::program::LaunchStages;
+  const auto stages = args.force_reconfigure || args.calibration_only || (pending && std::string_view(pending) == "1")
+      ? LaunchStages::kPrepareCalibration : LaunchStages::kProgramOrCalibration;
+  auto launch = Take(hm::program::LoadProgramLaunchConfig(args.game, application, args.options, args.settings_overlay, stages));
   auto output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
   const auto start = args.start.value_or(output_config.start_ns);
   const auto limit = args.limit;
@@ -454,6 +581,29 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       ::setenv("HSTREAM_GAME_OPERATION_TOKEN", owned_token.c_str(), 1);
     }
   }
+  std::optional<std::string> calibrated_owner;
+  bool restarting = false;
+  if (launch.stages == LaunchStages::kPrepareCalibration) {
+    Require(!args.require_telemetry_replay && Take(hm::recording::ReadReplaySelection(launch.configuration.values)).mode ==
+                hm::recording::ReplayMode::kOff, "Historical telemetry requires its original completed calibration");
+    try {
+      calibrated_owner = Calibrate(args, launch, start);
+    } catch (const std::exception& error) {
+      g_print("HSTREAM_CALIBRATION stage=calibration status=failed message=%s\n", error.what());
+      throw;
+    }
+    g_print("HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration complete\n");
+    restarting = true;
+    launch = Take(hm::program::LoadProgramLaunchConfig(
+        args.game, application, args.options, args.settings_overlay, args.calibration_only ? LaunchStages::kStitching : LaunchStages::kProgram));
+    output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
+  }
+  const auto first_output = [&] {
+    if (restarting) {
+      restarting = false;
+      g_print("HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted\n");
+    }
+  };
   const bool managed = !hm::publication::EnvironmentManifest().empty();
   // Other supervisors also set the parent PID. Desktop Play supplies its
   // overlay selection even with Render off or no preview layers selected.
@@ -561,7 +711,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         throw Failure(absl::CancelledError("Program stopped while it prepared the preview's rink map"));
     }
   }
-  const hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, args.expected_invalidation};
+  const hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, calibrated_owner ? calibrated_owner : args.expected_invalidation,
+      static_cast<size_t>(Take(hm::program::ResolveCalibrationMaxWidth(launch.configuration)))};
   Status(hm::program::ValidateProgramCalibrationSelection(launch.saved_game, calibration));
   Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, streaming, streaming, streaming, streaming));
   hm::program::ProgramDiagnosticDrawing drawing;
@@ -1075,6 +1226,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     const hm::program::ProgressScreenRun screen_run{args.game, static_cast<int>(args.sinks.size()), bool(audio_config)};
     const auto report_progress = [&](const hm::program::StreamingProgress& at) {
       std::lock_guard<std::mutex> lock(record_mutex);
+      first_output();
       ReportProgress(
           record,
           screen.get(),
@@ -1569,6 +1721,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     next_preview_time = pair->time - first + 1;
     publish_preview_ready();
     ++frames;
+    first_output();
     const auto segment_video = pair->time - first + pair->duration;
     Require(segment_video <= uint64_t(INT64_MAX) - previous_segments, "Completed playback exceeded its clock");
     completed_video = previous_segments + segment_video;
