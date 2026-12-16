@@ -30,6 +30,9 @@ fs::path EnvironmentWorkingDirectory();
 // Validate a producer's manifest before allocating resources or writing outputs.
 // A producer lacking telemetry must not silently clear the supervisor's request.
 void ValidatePipelineStart(bool supports_telemetry);
+// Check the resolved sinks and capture against the running admission. A
+// producer that enables optional telemetry binds it for completion here.
+void AdmitPipelineOutputs(bool writes_video, bool records_telemetry);
 void RegisterOutput(const fs::path& path, const std::string& kind, bool hevc = false, int expected_fd = -1);
 // Explicit calibration replacement may retire a registered output. Caps-only
 // replacement must additionally prove that the old telemetry contains no samples.

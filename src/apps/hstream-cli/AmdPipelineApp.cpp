@@ -33,15 +33,8 @@
 #include "AmdPlaybackRecord.h"
 #include "AmdProgressScreen.h"
 #include "PlaybackProgress.h"
-#include "hstream/src/libs/program/ProgramRunConfiguration.h"
-#ifdef HSTREAM_STREAMING_PROGRAM
 #include "RuntimePropertyAllowlist.h"
 #include "TelemetryConfiguration.h"
-#include "hstream/src/libs/program/ProgramTelemetryConfig.h"
-#include "hstream/src/libs/program/RecordedSeekCamera.h"
-#include "hstream/src/libs/program/StreamingProgram.h"
-#include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
-#endif
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/gst-plugins/gst-amd-program/AmdProgramGraph.h"
 #include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
@@ -67,25 +60,25 @@
 #include "hstream/src/libs/program/ProgramFileOutput.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramRunConfiguration.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
+#include "hstream/src/libs/program/ProgramTelemetryConfig.h"
+#include "hstream/src/libs/program/RecordedSeekCamera.h"
+#include "hstream/src/libs/program/StreamingProgram.h"
 #include "hstream/src/libs/program/VaOffscreenDisplay.h"
 #include "hstream/src/libs/program/VaProgramSink.h"
+#include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 
 namespace {
-// The streaming runner's play tracker is the shared element: it records the
-// telemetry and can frame by the reviewed rink map. Its cropper is the shared
-// one too, and the two take the diagnostic drawing switches. Its detector can
-// pass frames by. The default runner has no such element.
+// The explicitly selected graph also runs when capture needs its telemetry writer.
 #ifdef HSTREAM_STREAMING_PROGRAM
-constexpr bool kRecordsTelemetry = true, kFramesByRinkMap = true, kDrawsDiagnostics = true;
-constexpr bool kDetectsAtIntervals = true;
+constexpr bool kStreamingByDefault = true;
 #else
-constexpr bool kRecordsTelemetry = false, kFramesByRinkMap = false, kDrawsDiagnostics = false;
-constexpr bool kDetectsAtIntervals = false;
+constexpr bool kStreamingByDefault = false;
 #endif
 static_assert(std::atomic<int>::is_always_lock_free, "Signal cancellation requires lock-free atomics");
 std::atomic<int> interrupted{0};
@@ -209,7 +202,8 @@ class Cancellation {
 hm::gpu::VaVideoReaderConfig Reader(
     const hm::program::ProgramLaunchConfig& launch,
     size_t camera,
-    const std::filesystem::path& render_node) {
+    const std::filesystem::path& render_node,
+    bool streaming) {
   const auto metadata =
       Take(hm::media::ReadMp4VideoTrack(launch.chapters[camera].at(0), launch.amd.operation_timeout_ns, {}));
   hm::gpu::VaVideoReaderConfig reader{
@@ -219,9 +213,8 @@ hm::gpu::VaVideoReaderConfig Reader(
       launch.amd.reader_queue_frames,
       launch.amd.operation_timeout_ns,
       launch.amd.cancellation_poll_ns};
-#ifdef HSTREAM_STREAMING_PROGRAM
-  reader.maximum_output_surfaces = launch.amd.graph_reader_pool_frames;
-#endif
+  if (streaming)
+    reader.maximum_output_surfaces = launch.amd.graph_reader_pool_frames;
   return reader;
 }
 std::filesystem::path RenderNode(int gpu_id) {
@@ -279,7 +272,10 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
   Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
   const auto source = Take(
       hm::gpu::VaStereoVideo::Create(
-          {{Reader(launch, 0, node), Reader(launch, 1, node)}, launch.chapters, launch.frame_offsets}, {}));
+          {{Reader(launch, 0, node, kStreamingByDefault), Reader(launch, 1, node, kStreamingByDefault)},
+           launch.chapters,
+           launch.frame_offsets},
+          {}));
   Require(start < source->duration(), "Benchmark starts past the end of the camera pair");
   Status(source->Seek(start));
   std::unique_ptr<hm::program::AmdStitcher> stitcher;
@@ -403,7 +399,7 @@ void ReportProgress(
   screen->update(hm::program::ProgressSnapshot(run, state));
 }
 void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& owned_game, std::string& owned_token) {
-  hm::publication::ValidatePipelineStart(kRecordsTelemetry);
+  hm::publication::ValidatePipelineStart(true);
   // The terminal screen `--progress-ui` asks for, the NVIDIA application's
   // own: a status table, a progress bar, the run's output and its graph. It
   // needs stderr to be a terminal. It starts before the run prepares, and is
@@ -446,36 +442,19 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           "without it\n");
     }
   }
-#ifdef HSTREAM_STREAMING_PROGRAM
-  Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
-  // The run owns the two signals from here: its own handlers stop gracefully,
-  // and leaving this function destroys the screen, which puts the terminal
-  // back, after the guard above has forgotten it.
-  std::signal(SIGTERM, Stop);
-  std::signal(SIGINT, Stop);
-#else
-  Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
-#endif
+  if (kStreamingByDefault) {
+    Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
+    std::signal(SIGTERM, Stop);
+    std::signal(SIGINT, Stop);
+  }
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||
       args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE") || args.sinks.count("ENCODE_STITCHED_FILE");
-  Require(hm::publication::EnvironmentManifest().empty() || encoding, "Managed Program runs require an archive sink");
   const auto root = Take(hm::baseline_config::resolve_root());
-  auto launch = Take(
-      hm::program::LoadProgramLaunchConfig(
-          args.game,
-#ifdef HSTREAM_STREAMING_PROGRAM
-          root / "amd_streaming_archive.yaml",
-#else
-          args.application.empty() ? root / "ds_hockey_app_config.yaml" : std::filesystem::path(args.application),
-#endif
-          args.options,
-          args.settings_overlay));
+  const auto application = args.application.empty()
+      ? root / (kStreamingByDefault ? "amd_streaming_archive.yaml" : "ds_hockey_app_config.yaml")
+      : std::filesystem::path(args.application);
+  auto launch = Take(hm::program::LoadProgramLaunchConfig(args.game, application, args.options, args.settings_overlay));
   auto output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
-#ifdef HSTREAM_STREAMING_PROGRAM
-  Require(
-      launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 || launch.blend.mode != "laplacian",
-      "Streaming Program supports eleven Laplacian blend levels");
-#endif
   const auto start = args.start.value_or(output_config.start_ns);
   const auto limit = args.limit;
   if (args.clip_end)
@@ -496,6 +475,22 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       ::setenv("HSTREAM_GAME_OPERATION_TOKEN", owned_token.c_str(), 1);
     }
   }
+  const bool managed = !hm::publication::EnvironmentManifest().empty();
+  const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
+  const auto telemetry = Take(
+      hm::program::ResolveProgramTelemetryConfig(launch.configuration, launch.game, args.game, managed, managed_work));
+  const bool streaming = kStreamingByDefault || !telemetry.directory.empty();
+  hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
+  if (streaming) {
+    std::signal(SIGTERM, Stop);
+    std::signal(SIGINT, Stop);
+    Require(
+        launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
+            launch.blend.mode != "laplacian",
+        "Streaming Program supports eleven Laplacian blend levels");
+  } else {
+    Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
+  }
   auto initial_overlays = Take(hm::pipeline_internal::ReadPreviewOverlaySelection(launch.configuration.values));
   if (const auto* value = std::getenv("HSTREAM_UI_PREVIEW_OVERLAYS")) {
     initial_overlays = {};
@@ -504,26 +499,22 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     while (std::getline(names, name, ',')) {
       if (name.empty())
         continue;
-#ifdef HSTREAM_STREAMING_PROGRAM
       // The streaming runner draws the play tracker's own drawing and the ice mask too.
-      if (name == "play") {
+      if (streaming && name == "play") {
         initial_overlays.play = true;
         continue;
       }
-      if (name == "rink") {
+      if (streaming && name == "rink") {
         initial_overlays.rink = true;
         continue;
       }
-#endif
       Require(name == "players", "AMD Program preview does not draw the " + name + " diagnostic overlay");
       initial_overlays.players = true;
     }
   }
-#ifndef HSTREAM_STREAMING_PROGRAM
   Require(
-      !initial_overlays.play && !initial_overlays.rink,
+      streaming || (!initial_overlays.play && !initial_overlays.rink),
       "AMD Program preview currently supports only the players diagnostic overlay");
-#endif
   Require(!initial_overlays.any() || args.sinks.count("RENDER"), "Preview overlays require the RENDER sink");
   hm::pipeline_internal::PreviewOverlayRuntimeState overlay_state(initial_overlays);
   hm::program::ProgramPreviewBoxes preview_boxes;
@@ -538,13 +529,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     else
       g_printerr("HSTREAM_OUTPUT_RINK_MAP status=unavailable message=%s\n", prepared.status().ToString().c_str());
   }
-#ifdef HSTREAM_STREAMING_PROGRAM
   // The desktop's preview map: its Rink checkbox, with the size and place it
   // chose and the number of the run it starts. The answer is the one the
   // NVIDIA application gives, and the desktop's label reads it.
   std::optional<hm::program::VaBridgeRinkMap> preview_rink_map;
   if (const auto* wanted = std::getenv("HSTREAM_UI_PREVIEW_RINK_MAP");
-      wanted && std::string_view(wanted) == "1" && args.sinks.count("RENDER")) {
+      streaming && wanted && std::string_view(wanted) == "1" && args.sinks.count("RENDER")) {
     const auto* run = std::getenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
     const std::string_view run_text = run ? run : "0";
     uint64_t run_number = 0;
@@ -585,18 +575,18 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         throw Failure(absl::CancelledError("Program stopped while it prepared the preview's rink map"));
     }
   }
-#endif
   const hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, args.expected_invalidation};
   Status(hm::program::ValidateProgramCalibrationSelection(launch.saved_game, calibration));
-  Status(
-      hm::program::ValidateAmdProgramAdmission(
-          launch.configuration, kRecordsTelemetry, kFramesByRinkMap, kDrawsDiagnostics, kDetectsAtIntervals));
-#ifdef HSTREAM_STREAMING_PROGRAM
-  const auto drawing = Take(hm::program::ResolveProgramDiagnosticDrawing(launch.configuration));
+  Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, streaming, streaming, streaming, streaming));
+  hm::program::ProgramDiagnosticDrawing drawing;
+  std::optional<hm::program::ProgramRinkFraming> rink_framing;
+  if (streaming) {
+    drawing = Take(hm::program::ResolveProgramDiagnosticDrawing(launch.configuration));
+    rink_framing = Take(hm::program::ResolveProgramRinkFraming(launch.configuration));
+  }
   // Rink-aware framing needs the game's reviewed map, checked here as the
   // NVIDIA configurator checks it: after the game is claimed, and before an
   // archive or a recording is opened.
-  const auto rink_framing = Take(hm::program::ResolveProgramRinkFraming(launch.configuration));
   if (rink_framing) {
     const auto map = hm::stitching::LoadPlaybackRinkMap(launch.game);
     if (!map.ok())
@@ -605,18 +595,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
               "Rink-aware framing cannot start: " + std::string(map.status().message()) +
               ". Open Rink map and goals to review and save the map, or turn off rink-aware framing."));
   }
-#endif
   const auto output_label = launch.configuration.values["output"]["label"].as<std::string>();
   hm::publication::SetOutputLabel(output_label);
-  const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
-#ifdef HSTREAM_STREAMING_PROGRAM
-  // Whether the play tracker records its database, and where. A managed run
-  // is told now, so that it cannot complete without the database it asked for.
-  const bool managed = !hm::publication::EnvironmentManifest().empty();
-  const auto telemetry = Take(
-      hm::program::ResolveProgramTelemetryConfig(launch.configuration, launch.game, args.game, managed, managed_work));
-  if (managed)
-    hm::publication::RequireTelemetry(!telemetry.directory.empty());
   // A recording stores the text of each configuration file the settings name,
   // and of the structural file. They are read here, during startup, and not
   // after the mask review below, which waits for the operator. The two files
@@ -638,7 +618,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (!launch.inference_file.empty())
       hm::program::UseLaunchTexts(referenced_files, {{launch.inference_file, launch.inference_text}});
   }
-#endif
   {
     ReviewStopSignal interrupt(SIGINT), terminate(SIGTERM);
     Status(hm::stitching::review_saved_field_mask(launch.game.string(), args.expected_invalidation.value_or(""), [] {
@@ -695,7 +674,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       g_printerr("Program source video bitrate metadata is unavailable; retaining configured archive bitrate\n");
   }
   std::optional<hm::program::StitchedArchiveSource> stitched;
-#ifdef HSTREAM_STREAMING_PROGRAM
   if (args.sinks.count("ENCODE_STITCHED_FILE")) {
     // The saved panorama, as the selected HEVC encoder takes it: fitted inside
     // the encoder's bounds in the panorama's shape, and never enlarged.
@@ -715,7 +693,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         fit.first,
         fit.second);
   }
-#endif
   auto archives = Take(
       hm::program::ResolveProgramArchives(
           launch.configuration,
@@ -740,14 +717,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   std::map<std::string, std::unique_ptr<hm::program::ProgramFileOutput>> files;
   for (const auto& [name, archive] : archives) {
-#ifndef HSTREAM_STREAMING_PROGRAM
-    if (archive.interpolation)
+    if (!streaming && archive.interpolation)
       g_printerr(
           "AMD %s renders its crop directly at archive size. Resize method %d is unused; "
           "its crop area averages reductions of 1.75x or more, up to 4 taps per axis\n",
           archive.kind.c_str(),
           static_cast<int>(*archive.interpolation));
-#endif
     std::filesystem::create_directories(archive.path.parent_path());
     files.emplace(name, Take(hm::program::ProgramFileOutput::Create(archive.path)));
     g_print(
@@ -843,13 +818,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           render_node));
   if (scoreboard_camera_config && scoreboard_camera_config->decoder.live)
     throw Failure(absl::InvalidArgumentError("Recorded game sources require a recorded scoreboard camera"));
-#ifndef HSTREAM_STREAMING_PROGRAM
-  std::unique_ptr<hm::scoreboard::CameraSession> scoreboard_camera;
-  uint64_t scoreboard_epoch = 0;
-#endif
   auto source = Take(
       hm::gpu::VaStereoVideo::Create(
-          {{Reader(launch, 0, render_node), Reader(launch, 1, render_node)}, launch.chapters, launch.frame_offsets},
+          {{Reader(launch, 0, render_node, streaming), Reader(launch, 1, render_node, streaming)},
+           launch.chapters,
+           launch.frame_offsets},
           {}));
   std::array<double, 2> trim_seconds{};
   for (size_t camera = 0; camera < 2; ++camera) {
@@ -908,294 +881,294 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Require(offset >= 0 && offset < INT64_MAX / 2, "Audio camera start exceeds the supported clock");
     audio_source_offset = std::llround(offset);
   }
-#ifdef HSTREAM_STREAMING_PROGRAM
-  auto next_check = std::chrono::steady_clock::time_point{};
-  const auto interval =
-      std::chrono::milliseconds(launch.configuration.values["workflow"]["poll_interval_ms"].as<int64_t>());
-  const auto poll_owner = [&] {
-    const auto now = std::chrono::steady_clock::now();
-    if (now >= next_check) {
-      next_check = now + interval;
-      if (hm::game_operation::CancellationRequested())
-        Stop(SIGTERM);
-    }
-  };
-  // Every Program sink takes the cropper's one picture. An archive fits it to
-  // its own size; RENDER shows it in a window; FAKE converts it and writes
-  // nothing. The stitched archive takes the stitcher's panorama.
-  std::vector<hm::program::StreamingOutput> outputs;
-  std::optional<hm::program::StreamingPreview> preview;
-  for (const auto& name : args.sinks) {
-    const auto archive = archives.find(name);
-    if (archive == archives.end()) {
-      if (name == "RENDER") {
-        const auto* mute = std::getenv("HSTREAM_RENDER_AUDIO_MUTED");
-        std::set<std::string> channels;
-        for (const auto& [channel, window] : args.preview_windows)
-          channels.insert(channel);
-        // An offscreen preview has no window: the desktop's window ids then only name its channels.
-        preview = hm::program::StreamingPreview{
-            offscreen                          ? 0
-                : args.preview_windows.empty() ? args.window
-                                               : args.preview_windows.at("program"),
-            offscreen ? offscreen->context() : nullptr,
-            args.realtime || output_config.realtime,
-            mute && std::string(mute) == "1",
-            std::move(channels),
-            args.preview_active,
-            preview_rink_map};
-        preview->resolution = Take(hm::preview::ReadDesktopResolution(launch.configuration.values, low_memory));
-        const auto reference = Take(hm::preview::ReadPreviewReferenceGeometry(launch.configuration.values));
-        preview->overlay_reference = std::make_pair(reference.program_width, reference.program_height);
+  if (streaming) {
+    auto next_check = std::chrono::steady_clock::time_point{};
+    const auto interval =
+        std::chrono::milliseconds(launch.configuration.values["workflow"]["poll_interval_ms"].as<int64_t>());
+    const auto poll_owner = [&] {
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= next_check) {
+        next_check = now + interval;
+        if (hm::game_operation::CancellationRequested())
+          Stop(SIGTERM);
       }
-      const auto dimensions = name == "RENDER"
-          ? Take(
-                hm::preview::NativePreviewSize(
-                    *preview->resolution, output_config.width, output_config.height, launch.amd.output_pool_frames))
-          : std::make_pair(unsigned(output_config.width), unsigned(output_config.height));
+    };
+    // Every Program sink takes the cropper's one picture. An archive fits it to
+    // its own size; RENDER shows it in a window; FAKE converts it and writes
+    // nothing. The stitched archive takes the stitcher's panorama.
+    std::vector<hm::program::StreamingOutput> outputs;
+    std::optional<hm::program::StreamingPreview> preview;
+    for (const auto& name : args.sinks) {
+      const auto archive = archives.find(name);
+      if (archive == archives.end()) {
+        if (name == "RENDER") {
+          const auto* mute = std::getenv("HSTREAM_RENDER_AUDIO_MUTED");
+          std::set<std::string> channels;
+          for (const auto& [channel, window] : args.preview_windows)
+            channels.insert(channel);
+          // An offscreen preview has no window: the desktop's window ids then only name its channels.
+          preview = hm::program::StreamingPreview{
+              offscreen                          ? 0
+                  : args.preview_windows.empty() ? args.window
+                                                 : args.preview_windows.at("program"),
+              offscreen ? offscreen->context() : nullptr,
+              args.realtime || output_config.realtime,
+              mute && std::string(mute) == "1",
+              std::move(channels),
+              args.preview_active,
+              preview_rink_map};
+          preview->resolution = Take(hm::preview::ReadDesktopResolution(launch.configuration.values, low_memory));
+          const auto reference = Take(hm::preview::ReadPreviewReferenceGeometry(launch.configuration.values));
+          preview->overlay_reference = std::make_pair(reference.program_width, reference.program_height);
+        }
+        const auto dimensions = name == "RENDER"
+            ? Take(
+                  hm::preview::NativePreviewSize(
+                      *preview->resolution, output_config.width, output_config.height, launch.amd.output_pool_frames))
+            : std::make_pair(unsigned(output_config.width), unsigned(output_config.height));
+        outputs.push_back(
+            {name,
+             name == "RENDER" ? hm::program::VaProgramSinkKind::kPreview : hm::program::VaProgramSinkKind::kDiscard,
+             int(dimensions.first),
+             int(dimensions.second),
+             0,
+             0,
+             -1,
+             std::nullopt});
+        if (name == "RENDER" && args.preview_windows.count("stitched")) {
+          // The desktop retains the panorama's original pixels within its own
+          // GPU budget; Program/archive dimensions do not cap this branch.
+          const auto canvas = Take(hm::stitching::stitching_canvas_size(launch.game.string()));
+          const auto fit = Take(
+              hm::preview::NativePreviewSize(
+                  *preview->resolution, canvas.width, canvas.height, launch.amd.output_pool_frames));
+          outputs.push_back(
+              {"RENDER:stitched",
+               hm::program::VaProgramSinkKind::kPreview,
+               int(fit.first),
+               int(fit.second),
+               0,
+               0,
+               -1,
+               std::nullopt,
+               true});
+          preview->stitched_window = offscreen ? 0 : args.preview_windows.at("stitched");
+        }
+        for (int camera = 0; name == "RENDER" && camera < 2; ++camera) {
+          // Each source channel shows its camera's picture as the stitcher is
+          // given it, fitted the same way.
+          const auto channel = "source" + std::to_string(camera);
+          if (!args.preview_windows.count(channel))
+            continue;
+          const auto& track = source->video_info(camera);
+          const auto fit = Take(
+              hm::preview::NativePreviewSize(
+                  *preview->resolution, track.displayWidth(), track.displayHeight(), launch.amd.output_pool_frames));
+          outputs.push_back(
+              {"RENDER:" + channel,
+               hm::program::VaProgramSinkKind::kPreview,
+               int(fit.first),
+               int(fit.second),
+               0,
+               0,
+               -1,
+               std::nullopt,
+               false,
+               camera});
+          preview->camera_windows[camera] = offscreen ? 0 : args.preview_windows.at(channel);
+        }
+        continue;
+      }
+      const auto& encoded = archive->second;
       outputs.push_back(
           {name,
-           name == "RENDER" ? hm::program::VaProgramSinkKind::kPreview : hm::program::VaProgramSinkKind::kDiscard,
-           int(dimensions.first),
-           int(dimensions.second),
-           0,
-           0,
-           -1,
-           std::nullopt});
-      if (name == "RENDER" && args.preview_windows.count("stitched")) {
-        // The desktop retains the panorama's original pixels within its own
-        // GPU budget; Program/archive dimensions do not cap this branch.
-        const auto canvas = Take(hm::stitching::stitching_canvas_size(launch.game.string()));
-        const auto fit = Take(
-            hm::preview::NativePreviewSize(
-                *preview->resolution, canvas.width, canvas.height, launch.amd.output_pool_frames));
-        outputs.push_back(
-            {"RENDER:stitched",
-             hm::program::VaProgramSinkKind::kPreview,
-             int(fit.first),
-             int(fit.second),
-             0,
-             0,
-             -1,
-             std::nullopt,
-             true});
-        preview->stitched_window = offscreen ? 0 : args.preview_windows.at("stitched");
-      }
-      for (int camera = 0; name == "RENDER" && camera < 2; ++camera) {
-        // Each source channel shows its camera's picture as the stitcher is
-        // given it, fitted the same way.
-        const auto channel = "source" + std::to_string(camera);
-        if (!args.preview_windows.count(channel))
-          continue;
-        const auto& track = source->video_info(camera);
-        const auto fit = Take(
-            hm::preview::NativePreviewSize(
-                *preview->resolution, track.displayWidth(), track.displayHeight(), launch.amd.output_pool_frames));
-        outputs.push_back(
-            {"RENDER:" + channel,
-             hm::program::VaProgramSinkKind::kPreview,
-             int(fit.first),
-             int(fit.second),
-             0,
-             0,
-             -1,
-             std::nullopt,
-             false,
-             camera});
-        preview->camera_windows[camera] = offscreen ? 0 : args.preview_windows.at(channel);
-      }
-      continue;
+           encoded.hevc ? hm::program::VaProgramSinkKind::kHevcMp4 : hm::program::VaProgramSinkKind::kH264Mp4,
+           encoded.output.width,
+           encoded.output.height,
+           encoded.output.bitrate_kbps,
+           encoded.output.keyframe_interval,
+           files.at(name)->fd(),
+           encoded.interpolation,
+           encoded.kind == "stitched"});
     }
-    const auto& encoded = archive->second;
-    outputs.push_back(
-        {name,
-         encoded.hevc ? hm::program::VaProgramSinkKind::kHevcMp4 : hm::program::VaProgramSinkKind::kH264Mp4,
-         encoded.output.width,
-         encoded.output.height,
-         encoded.output.bitrate_kbps,
-         encoded.output.keyframe_interval,
-         files.at(name)->fd(),
-         encoded.interpolation,
-         encoded.kind == "stitched"});
-  }
-  std::optional<hm::program::StreamingTelemetry> recording;
-  if (!telemetry.directory.empty()) {
-    hm::program::ProgramRunRecord record;
-    record.start_ns = start;
-    // Each camera's saved start on its own clock, as the NVIDIA application records it.
+    std::optional<hm::program::StreamingTelemetry> recording;
+    if (!telemetry.directory.empty()) {
+      hm::program::ProgramRunRecord record;
+      record.start_ns = start;
+      // Each camera's saved start on its own clock, as the NVIDIA application records it.
+      for (size_t camera = 0; camera < 2; ++camera) {
+        const auto& info = source->video_info(camera);
+        record.camera_start_ns[camera] =
+            Take(hm::program::CameraStartNs(launch.frame_offsets[camera], info.fps_n, info.fps_d));
+      }
+      record.telemetry_directory = telemetry.directory;
+      record.telemetry_game_id = telemetry.game_id;
+      record.application_file = launch.application_file;
+      record.camera_file = launch.camera_file;
+      record.inference_file = launch.inference_file;
+      if (rink_framing)
+        record.rink_camera_directory = launch.game;
+      auto archive = hm::program::ProgramRunConfiguration(launch.configuration, launch.saved_game, record);
+      for (size_t camera = 0; camera < 2; ++camera) {
+        const auto& info = source->video_info(camera);
+        auto settings = archive["resolved"]["pipeline"]["source" + std::to_string(camera)];
+        settings["camera-fps-n"] = info.fps_n;
+        settings["camera-fps-d"] = info.fps_d;
+      }
+      archive["source-files"] = Take(hm::recording::SnapshotReplaySources(archive["resolved"], launch.game));
+      if (launch.telemetry_replay) {
+        archive["launch"]["detector-origin-time-ns"] = launch.telemetry_replay->detector_origin_ns();
+        archive["observation-detector"] = launch.telemetry_replay->detector_configuration();
+        archive["observation-labels"] = launch.telemetry_replay->labels();
+        archive["resolved"]["pipeline"]["primary-gie"]["interval"] = launch.telemetry_replay->detector_interval();
+      }
+      archive["referenced-files"] = referenced_files;
+      recording =
+          hm::program::StreamingTelemetry{telemetry.directory, telemetry.game_id, [archive](GstClockTime first_sample) {
+                                            auto stored = YAML::Clone(archive);
+                                            hm::program::SetFirstSampleTime(stored, first_sample);
+                                            return YAML::Dump(stored) + "\n";
+                                          }};
+    }
+    // A seek takes the camera from the newest of the game's published
+    // recordings that fits this run, as the NVIDIA application does, and says
+    // which it took and why it passed over the others.
+    hm::program::SeekingRun seeking;
+    seeking.game = launch.game;
+    seeking.game_id = args.game;
+    seeking.output_generation =
+        launch.configuration.values["rink"]["stitched_output_generation"].as<std::string>(std::string());
+    seeking.videos = YAML::Clone(launch.configuration.values["game"]["videos"]);
     for (size_t camera = 0; camera < 2; ++camera) {
       const auto& info = source->video_info(camera);
-      record.camera_start_ns[camera] =
+      seeking.camera_start_ns[camera] =
           Take(hm::program::CameraStartNs(launch.frame_offsets[camera], info.fps_n, info.fps_d));
     }
-    record.telemetry_directory = telemetry.directory;
-    record.telemetry_game_id = telemetry.game_id;
-    record.application_file = launch.application_file;
-    record.camera_file = launch.camera_file;
-    record.inference_file = launch.inference_file;
-    if (rink_framing)
-      record.rink_camera_directory = launch.game;
-    auto archive = hm::program::ProgramRunConfiguration(launch.configuration, launch.saved_game, record);
-    for (size_t camera = 0; camera < 2; ++camera) {
-      const auto& info = source->video_info(camera);
-      auto settings = archive["resolved"]["pipeline"]["source" + std::to_string(camera)];
-      settings["camera-fps-n"] = info.fps_n;
-      settings["camera-fps-d"] = info.fps_d;
-    }
-    archive["source-files"] = Take(hm::recording::SnapshotReplaySources(archive["resolved"], launch.game));
-    if (launch.telemetry_replay) {
-      archive["launch"]["detector-origin-time-ns"] = launch.telemetry_replay->detector_origin_ns();
-      archive["observation-detector"] = launch.telemetry_replay->detector_configuration();
-      archive["observation-labels"] = launch.telemetry_replay->labels();
-      archive["resolved"]["pipeline"]["primary-gie"]["interval"] = launch.telemetry_replay->detector_interval();
-    }
-    archive["referenced-files"] = referenced_files;
-    recording =
-        hm::program::StreamingTelemetry{telemetry.directory, telemetry.game_id, [archive](GstClockTime first_sample) {
-                                          auto stored = YAML::Clone(archive);
-                                          hm::program::SetFirstSampleTime(stored, first_sample);
-                                          return YAML::Dump(stored) + "\n";
-                                        }};
+    const auto seed_camera = [&seeking](uint64_t position, const std::function<bool(const std::string&)>& apply) {
+      const auto began = std::chrono::steady_clock::now();
+      std::vector<hm::program::PassedRecording> passed;
+      const auto found = hm::program::SeedFromRecording(seeking, position, apply, &passed);
+      for (const auto& recording : passed)
+        g_print("HSTREAM_SEEK_TRACKER skipped=%s reason=%s\n", recording.database.c_str(), recording.reason.c_str());
+      if (!found) {
+        g_print("HSTREAM_SEEK_TRACKER source=last-position\n");
+        return;
+      }
+      const auto elapsed =
+          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+      g_print(
+          "HSTREAM_SEEK_TRACKER source=recording database=%s origin=recorded elapsed_ms=%lld\n",
+          found->database.c_str(),
+          static_cast<long long>(elapsed));
+    };
+    const char* clip_reason = "interrupted";
+    auto report_clip = absl::MakeCleanup([&] {
+      if (args.clip_end)
+        g_print("HSTREAM_CLIP_RESULT reason=%s\n", clip_reason);
+    });
+    // Each archive is read back from its pinned descriptor once its output
+    // has ended: the frames the run completed, in the codec and at the size it
+    // announced. The runner asks before it declares the run complete, so a
+    // recording is not closed as complete over an archive that is not.
+    const auto verify_archives = [&](uint64_t frames) -> absl::Status {
+      for (const auto& [name, archive] : archives) {
+        const auto track = hm::media::ReadMp4VideoTrack(
+            "/proc/self/fd/" + std::to_string(files.at(name)->fd()), launch.amd.operation_timeout_ns, AbortRequested);
+        if (!track.ok())
+          return track.status();
+        if (track->frames != frames ||
+            track->codec != (archive.hevc ? hm::media::VideoCodec::kHevc : hm::media::VideoCodec::kH264) ||
+            track->width != archive.output.width || track->height != archive.output.height)
+          return absl::InvalidArgumentError(
+              "Streaming Program " + archive.kind + " archive does not match the completed graph (" +
+              std::to_string(track->frames) + "/" + std::to_string(frames) + ")");
+      }
+      return absl::OkStatus();
+    };
+    // The runner reports each completed pair from an output's thread and asks
+    // for a reset from its own.
+    std::mutex record_mutex;
+    hm::AmdPlaybackRecord record(std::chrono::steady_clock::now());
+    const hm::program::ProgressScreenRun screen_run{args.game, static_cast<int>(args.sinks.size()), bool(audio_config)};
+    const auto report_progress = [&](const hm::program::StreamingProgress& at) {
+      std::lock_guard<std::mutex> lock(record_mutex);
+      ReportProgress(
+          record,
+          screen.get(),
+          screen_run,
+          at.position_ns,
+          at.horizon_ns,
+          at.duration,
+          at.fps_n,
+          at.fps_d,
+          at.generation);
+    };
+    const auto reset_rates = [&] {
+      std::lock_guard<std::mutex> lock(record_mutex);
+      record.Reset(std::chrono::steady_clock::now());
+    };
+    // Every archive draws the reviewed rink map, where the game has one that
+    // fits its calibration. Without one the run goes on, and has said why.
+    std::optional<hm::program::VaBridgeRinkMap> rink_map;
+    if (output_rink_map)
+      rink_map = hm::program::VaBridgeRinkMap{output_rink_map, rink_settings.options};
+    const auto completed = Take(
+        hm::program::RunStreamingProgram(
+            {launch,
+             output_config,
+             outputs,
+             calibration,
+             *source,
+             audio_config ? &*audio_config : nullptr,
+             audio_source_offset,
+             start,
+             limit,
+             args.clip_end,
+             AbortRequested,
+             DrainRequested,
+             [] { Stop(SIGINT); },
+             poll_owner,
+             recording ? &*recording : nullptr,
+             rink_map ? &*rink_map : nullptr,
+             rink_framing,
+             verify_archives,
+             report_progress,
+             reset_rates,
+             preview ? &*preview : nullptr,
+             &overlay_state,
+             drawing,
+             // What a running graph may be told by name: the list the NVIDIA
+             // application keeps, less three properties this runner has no
+             // owner for yet. The stitched output's epoch belongs to live
+             // rotation, and the scoreboard's corners and their selection to
+             // the interactive selector.
+             [](std::string_view element, std::string_view property) {
+               return hm::pipeline::is_allowlisted_runtime_property(element, property) &&
+                   property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon" &&
+                   property != "scoreboard-reselect";
+             },
+             seed_camera,
+             // The screen's graph panel shows the runner's graph, read when it
+             // plays and again after a seek has replaced the cameras' elements.
+             screen && args.progress_graph ? std::function<void(const hm::pipeline::GstPipelineGraphInfo&)>(
+                                                 [&screen](const hm::pipeline::GstPipelineGraphInfo& graph) {
+                                                   screen->setGraphSnapshot(hm::program::ProgressGraphSnapshot(graph));
+                                                 })
+                                           : nullptr}));
+    // A stop before the first pair ends the run as cancelled. A run that a seek
+    // put at the recording's end completes with no pair, as the default runner's does.
+    if (!completed.frames && std::string_view(completed.reason) == "interrupted")
+      throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
+    // No ReleaseOutputDescriptor here: the bridges owning the sinks are locals
+    // of the streaming runner's own Render, so their duplicated descriptors are
+    // closed by the time it returns. Commit's NFS cleanup needs that. Hoisting
+    // a bridge out of Render would silently bring the silly-rename back.
+    commit(completed.frames, completed.tracks);
+    clip_reason = DrainRequested() ? "interrupted" : completed.reason;
+    return;
   }
-#ifdef HSTREAM_STREAMING_PROGRAM
-  // A seek takes the camera from the newest of the game's published
-  // recordings that fits this run, as the NVIDIA application does, and says
-  // which it took and why it passed over the others.
-  hm::program::SeekingRun seeking;
-  seeking.game = launch.game;
-  seeking.game_id = args.game;
-  seeking.output_generation =
-      launch.configuration.values["rink"]["stitched_output_generation"].as<std::string>(std::string());
-  seeking.videos = YAML::Clone(launch.configuration.values["game"]["videos"]);
-  for (size_t camera = 0; camera < 2; ++camera) {
-    const auto& info = source->video_info(camera);
-    seeking.camera_start_ns[camera] =
-        Take(hm::program::CameraStartNs(launch.frame_offsets[camera], info.fps_n, info.fps_d));
-  }
-  const auto seed_camera = [&seeking](uint64_t position, const std::function<bool(const std::string&)>& apply) {
-    const auto began = std::chrono::steady_clock::now();
-    std::vector<hm::program::PassedRecording> passed;
-    const auto found = hm::program::SeedFromRecording(seeking, position, apply, &passed);
-    for (const auto& recording : passed)
-      g_print("HSTREAM_SEEK_TRACKER skipped=%s reason=%s\n", recording.database.c_str(), recording.reason.c_str());
-    if (!found) {
-      g_print("HSTREAM_SEEK_TRACKER source=last-position\n");
-      return;
-    }
-    const auto elapsed =
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
-    g_print(
-        "HSTREAM_SEEK_TRACKER source=recording database=%s origin=recorded elapsed_ms=%lld\n",
-        found->database.c_str(),
-        static_cast<long long>(elapsed));
-  };
-#endif
-  const char* clip_reason = "interrupted";
-  auto report_clip = absl::MakeCleanup([&] {
-    if (args.clip_end)
-      g_print("HSTREAM_CLIP_RESULT reason=%s\n", clip_reason);
-  });
-  // Each archive is read back from its pinned descriptor once its output
-  // has ended: the frames the run completed, in the codec and at the size it
-  // announced. The runner asks before it declares the run complete, so a
-  // recording is not closed as complete over an archive that is not.
-  const auto verify_archives = [&](uint64_t frames) -> absl::Status {
-    for (const auto& [name, archive] : archives) {
-      const auto track = hm::media::ReadMp4VideoTrack(
-          "/proc/self/fd/" + std::to_string(files.at(name)->fd()), launch.amd.operation_timeout_ns, AbortRequested);
-      if (!track.ok())
-        return track.status();
-      if (track->frames != frames ||
-          track->codec != (archive.hevc ? hm::media::VideoCodec::kHevc : hm::media::VideoCodec::kH264) ||
-          track->width != archive.output.width || track->height != archive.output.height)
-        return absl::InvalidArgumentError(
-            "Streaming Program " + archive.kind + " archive does not match the completed graph (" +
-            std::to_string(track->frames) + "/" + std::to_string(frames) + ")");
-    }
-    return absl::OkStatus();
-  };
-  // The runner reports each completed pair from an output's thread and asks
-  // for a reset from its own.
-  std::mutex record_mutex;
-  hm::AmdPlaybackRecord record(std::chrono::steady_clock::now());
-  const hm::program::ProgressScreenRun screen_run{args.game, static_cast<int>(args.sinks.size()), bool(audio_config)};
-  const auto report_progress = [&](const hm::program::StreamingProgress& at) {
-    std::lock_guard<std::mutex> lock(record_mutex);
-    ReportProgress(
-        record,
-        screen.get(),
-        screen_run,
-        at.position_ns,
-        at.horizon_ns,
-        at.duration,
-        at.fps_n,
-        at.fps_d,
-        at.generation);
-  };
-  const auto reset_rates = [&] {
-    std::lock_guard<std::mutex> lock(record_mutex);
-    record.Reset(std::chrono::steady_clock::now());
-  };
-  // Every archive draws the reviewed rink map, where the game has one that
-  // fits its calibration. Without one the run goes on, and has said why.
-  std::optional<hm::program::VaBridgeRinkMap> rink_map;
-  if (output_rink_map)
-    rink_map = hm::program::VaBridgeRinkMap{output_rink_map, rink_settings.options};
-  const auto completed = Take(
-      hm::program::RunStreamingProgram(
-          {launch,
-           output_config,
-           outputs,
-           calibration,
-           *source,
-           audio_config ? &*audio_config : nullptr,
-           audio_source_offset,
-           start,
-           limit,
-           args.clip_end,
-           AbortRequested,
-           DrainRequested,
-           [] { Stop(SIGINT); },
-           poll_owner,
-           recording ? &*recording : nullptr,
-           rink_map ? &*rink_map : nullptr,
-           rink_framing,
-           verify_archives,
-           report_progress,
-           reset_rates,
-           preview ? &*preview : nullptr,
-           &overlay_state,
-           drawing,
-           // What a running graph may be told by name: the list the NVIDIA
-           // application keeps, less three properties this runner has no
-           // owner for yet. The stitched output's epoch belongs to live
-           // rotation, and the scoreboard's corners and their selection to
-           // the interactive selector.
-           [](std::string_view element, std::string_view property) {
-             return hm::pipeline::is_allowlisted_runtime_property(element, property) &&
-                 property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon" &&
-                 property != "scoreboard-reselect";
-           },
-           seed_camera,
-           // The screen's graph panel shows the runner's graph, read when it
-           // plays and again after a seek has replaced the cameras' elements.
-           screen && args.progress_graph
-               ? std::function<void(const hm::pipeline::GstPipelineGraphInfo&)>(
-                     [&screen](const hm::pipeline::GstPipelineGraphInfo& graph) {
-                       screen->setGraphSnapshot(hm::program::ProgressGraphSnapshot(graph));
-                     })
-               : nullptr}));
-  // A stop before the first pair ends the run as cancelled. A run that a seek
-  // put at the recording's end completes with no pair, as the default runner's does.
-  if (!completed.frames && std::string_view(completed.reason) == "interrupted")
-    throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
-  // No ReleaseOutputDescriptor here: the bridges owning the sinks are locals
-  // of the streaming runner's own Render, so their duplicated descriptors are
-  // closed by the time it returns. Commit's NFS cleanup needs that. Hoisting
-  // a bridge out of Render would silently bring the silly-rename back.
-  commit(completed.frames, completed.tracks);
-  clip_reason = DrainRequested() ? "interrupted" : completed.reason;
-#else
+  std::unique_ptr<hm::scoreboard::CameraSession> scoreboard_camera;
+  uint64_t scoreboard_epoch = 0;
   Status(source->Seek(start));
   auto pair = Take(source->Read());
   Require(pair.has_value(), "The requested start has no complete stereo frame");
@@ -1684,7 +1657,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   publish_preview_ready();
   commit(frames, tracks);
-#endif
 }
 } // namespace
 

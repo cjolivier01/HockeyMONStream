@@ -494,6 +494,27 @@ void ValidatePipelineStart(bool supports_telemetry) {
   if (!supports_telemetry && run["telemetry_required"].as<bool>(false))
     fail("This pipeline does not support the requested telemetry capture");
 }
+void AdmitPipelineOutputs(bool writes_video, bool records_telemetry) {
+  const auto manifest = EnvironmentManifest();
+  if (manifest.empty())
+    return;
+  ManifestLock lock(manifest);
+  auto run = load(manifest);
+  if (run["state"].as<std::string>() != "running")
+    fail("Managed pipeline requires a running manifest");
+  const bool telemetry_only = run["telemetry_only"].as<bool>(false);
+  const bool telemetry_required = run["telemetry_required"].as<bool>(false);
+  if (telemetry_only && writes_video)
+    fail("Telemetry-only publication cannot start a video archive");
+  if (!telemetry_only && !writes_video)
+    fail("Archive publication requires a video sink");
+  if ((telemetry_only || telemetry_required) && !records_telemetry)
+    fail("Publication requires telemetry capture");
+  if (records_telemetry && !telemetry_required) {
+    run["telemetry_required"] = true;
+    save_run(run);
+  }
+}
 static fs::path create_run(const fs::path& game, const fs::path& output_root, const std::string& id) {
   ValidateRunId(id);
   const fs::path logical_game = fs::absolute(game).lexically_normal();

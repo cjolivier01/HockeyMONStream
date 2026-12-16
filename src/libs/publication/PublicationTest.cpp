@@ -428,6 +428,36 @@ int main(int argc, char** argv) {
           "archive and telemetry-only admissions retain their required output sets");
       require(count(game, ".db") == 0 && count(game, ".mp4") == 0, "invalid output set cannot publish");
     }
+    for (const std::string mode : {"archive", "mixed", "telemetry-only"}) {
+      const bool telemetry_only = mode == "telemetry-only";
+      const auto game = base / ("resolved-outputs-" + mode) / "game";
+      fs::create_directories(game);
+      const auto manifest = pub::CreateRun(game, game.parent_path() / "work", "run-outputs");
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      const auto accepts = [](bool video, bool telemetry) {
+        try {
+          pub::AdmitPipelineOutputs(video, telemetry);
+          return true;
+        } catch (const std::exception&) {
+          return false;
+        }
+      };
+      require(!accepts(!telemetry_only, true), "a created manifest cannot admit outputs");
+      pub::BeginRun(manifest, mode != "archive", telemetry_only);
+      require(!accepts(false, false), "a managed run requires a publishable output");
+      require(accepts(false, true) == telemetry_only, "only telemetry-only runs admit capture without video");
+      require(accepts(true, false) == (mode == "archive"), "mixed and telemetry-only runs require capture");
+      require(accepts(true, true) == !telemetry_only, "telemetry-only rejects extra video before encoding");
+      require(!accepts(true, false), "a producer cannot clear a previous capture request");
+      const auto run = YAML::LoadFile(manifest.string());
+      require(
+          run["telemetry_required"].as<bool>() && run["outputs"].size() == 0,
+          "resolved capture is now required and admission itself created no output");
+      pub::CompletePipeline(false, 0);
+      require(!accepts(!telemetry_only, true), "a stopped run cannot admit new outputs");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+    }
+    pub::AdmitPipelineOutputs(false, false); // An unmanaged preview has no publication requirements.
     {
       const auto game = base / "producer-admission/game";
       fs::create_directories(game);

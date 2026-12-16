@@ -23,7 +23,7 @@ namespace hm::program {
 // an interval other than zero.
 absl::Status ValidateAmdProgramAdmission(
     const config::ProgramConfiguration& config,
-    bool records_telemetry = false,
+    bool shared_play_tracker = false,
     bool frames_by_rink_map = false,
     bool draws_diagnostics = false,
     bool detects_at_intervals = false);
