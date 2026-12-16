@@ -26,7 +26,6 @@
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/gst-plugins/gst-telemetry-replay/TelemetryReplayElement.h"
-#include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/PipelineInspector.h"
@@ -201,7 +200,7 @@ GstElement* AttachCameraPreviews(GstElement* graph, GstElement* stitch, const St
   return cameras;
 }
 
-void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest& r) {
+void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest& r, double rotation) {
   const auto& launch = r.launch;
   const auto& amd = launch.amd;
   const auto& out = r.program;
@@ -219,10 +218,8 @@ void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest
                     << ";max-output-width=" << r.calibration.max_output_width
                     << ";use-cuda-pano-n=" << launch.use_cuda_pano_n
                     << ";compact-workspace=" << amd.compact_stitch_workspace;
-  if (r.stitching_only) {
-    const auto rotation = Take(ResolveCalibrationRotation(launch.configuration));
+  if (r.stitching_only)
     stitch_properties << ";post-stitch-rotate-degrees=" << std::setprecision(17) << rotation;
-  }
   const auto stage = launch.configuration.values["pipeline"];
   g_object_set(
       stitch,
@@ -263,10 +260,11 @@ void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest
 ProgramElements AddStitchedPlaybackElements(
     GstElement* graph,
     const StreamingProgramRequest& r,
-    Observations& observed) {
+    Observations& observed,
+    double rotation) {
   ProgramElements result{};
   result.stitch = Add(graph, gst_element_factory_make("hmstitcher", "hmstitcher0"), "hmstitcher");
-  ConfigurePlaybackStitcher(result.stitch, r);
+  ConfigurePlaybackStitcher(result.stitch, r, rotation);
   g_object_set(result.stitch, "high-bit-depth-output", TRUE, nullptr);
   result.cameras = AttachCameraPreviews(graph, result.stitch, r);
   const bool discard = r.outputs.front().kind == VaProgramSinkKind::kDiscard;
@@ -357,7 +355,7 @@ ProgramElements AddProgramElements(
   for (const auto& output : r.outputs)
     if (!output.panorama && output.camera < 0)
       handoffs.push_back(Add(graph, NewProgramHandoffSink(8 + amd.reader_queue_frames), "Program handoff"));
-  ConfigurePlaybackStitcher(stitch, r);
+  ConfigurePlaybackStitcher(stitch, r, 0);
   const auto stage = cfg["pipeline"];
   // With rink framing the play tracker also reads the game's reviewed rink
   // map from the game's directory, which it is given here.
@@ -588,18 +586,13 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   Require(register_hstream_batch_demux(), "Cannot register Program demux");
   Observations observed;
   std::pair<int, int> canvas; // The stitcher's panorama.
+  const double rotation = r.stitching_only ? Take(ResolveCalibrationRotation(launch.configuration)) : 0.;
   {
     auto artifacts = Take(stitching::lock_stitching_artifacts_for_load(launch.game.string(), r.calibration.max_output_width));
     Require(
         artifacts.artifact_lock && !artifacts.generation_id.empty(),
         "Streaming Program requires saved Hugin calibration");
     Check(ValidateLockedProgramCalibration(launch.game, r.calibration, *artifacts.artifact_lock));
-    double rotation = 0;
-    if (r.stitching_only) {
-      const auto angle = get_node(launch.configuration.values, "stitching.post_stitch_rotate_degrees");
-      if (angle && !angle->IsNull())
-        rotation = angle->as<double>();
-    }
     observed.generation = Take(stitching::stitched_output_generation_id(
         artifacts.generation_id, rotation, artifacts.canvas_size.width, artifacts.canvas_size.height));
     canvas = {int(artifacts.canvas_size.width), int(artifacts.canvas_size.height)};
@@ -615,7 +608,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   });
   ProgramElements elements{};
   if (r.stitching_only) {
-    elements = AddStitchedPlaybackElements(graph.get(), r, observed);
+    elements = AddStitchedPlaybackElements(graph.get(), r, observed, rotation);
   } else {
     gchar* directory = g_dir_make_tmp("hstream-stream-camera-XXXXXX", nullptr);
     Require(directory, "Could not create private Program camera directory");

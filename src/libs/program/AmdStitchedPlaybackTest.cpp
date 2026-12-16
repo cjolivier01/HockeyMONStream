@@ -38,7 +38,8 @@ void Run(const fs::path& app) {
          "source-canvas-width=896\nsource-canvas-height=384\ncanvas-width=448\ncanvas-height=192\n"
          "max-output-width-applied=1\nmax-canvas-dimension-applied=0\n";
   std::ofstream(game / "_hockeymon" / "config.yaml")
-      << "game: {videos: {left: [left.mp4], right: [right.mp4]}, stitching: {frame_offsets: {left: 0, right: 0}}}\n";
+      << "game: {videos: {left: [left.mp4], right: [right.mp4]}, stitching: {frame_offsets: {left: 0, right: 0}}}\n"
+         "stitching: {post_stitch_rotate_degrees: 0}\n";
   gpu::test::WriteMain10Camera(game / "left.mp4", 384, 192, 25, 16, 72);
   gpu::test::WriteMain10Camera(game / "right.mp4", 256, 128, 50, 32, 135);
   setenv("HOME", tmp.path.c_str(), 1);
@@ -49,7 +50,9 @@ void Run(const fs::path& app) {
       program::LoadProgramLaunchConfig(
           "game",
           app,
-          {"pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0,pipeline.hmaudio1.enable=0,pipeline.primary-gie.config-file=/missing/detector.yaml"},
+          {"pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0,pipeline.hmaudio1.enable=0,pipeline.primary-gie.config-file=/missing/detector.yaml",
+           // The stitcher and the frame-generation check must both use this higher-ranked angle.
+           "pipeline.hmstitcher.post-stitch-rotate-degrees=7.5"},
           {},
           program::LaunchStages::kStitching));
   char pci[32];
