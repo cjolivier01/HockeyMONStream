@@ -39,17 +39,24 @@ int main() {
     Check(parse({}).ok() && !parse({})->benchmark_detection, "Program launch selected a benchmark");
     auto result = parse({"--require-telemetry-replay"});
     Check(result.ok() && result->require_telemetry_replay, "Historical observation requirement was lost");
-    result = parse({"--stitching-calibration-only", "--stitching-calibration-with-ice-mask", "-f",
-                    "--enable-sinks=RENDER", "--ui-preview-windows=stitched:11,source0:12", "--ui-preview-active=none"});
-    Check(result.ok() && result->calibration_only && result->calibration_with_mask && result->force_reconfigure &&
-              result->preview_windows.at("stitched") == 11 && result->preview_active == "none",
-          "The desktop's calibration preview was lost");
+    result = parse(
+        {"--stitching-calibration-only",
+         "--stitching-calibration-with-ice-mask",
+         "-f",
+         "--enable-sinks=RENDER",
+         "--ui-preview-windows=stitched:11,source0:12",
+         "--ui-preview-active=none"});
+    Check(
+        result.ok() && result->calibration_only && result->calibration_with_mask && result->force_reconfigure &&
+            result->preview_windows.at("stitched") == 11 && result->preview_active == "none",
+        "The desktop's calibration preview was lost");
     result = parse({"--stitching-calibration-only", "--enable-sinks=RENDER", "--show-scaled=0.5"});
     Check(result.ok() && result->show_scale == 0.5, "External calibration preview scale was lost");
-    Check(!parse({"--stitching-calibration-with-ice-mask"}).ok() &&
-              !parse({"--benchmark-detection", "--force-reconfigure"}).ok() &&
-              !parse({"--stitching-calibration-only", "--enable-sinks=ENCODE_FILE"}).ok(),
-          "Invalid calibration mode was accepted");
+    Check(
+        !parse({"--stitching-calibration-with-ice-mask"}).ok() &&
+            !parse({"--benchmark-detection", "--force-reconfigure"}).ok() &&
+            !parse({"--stitching-calibration-only", "--enable-sinks=ENCODE_FILE"}).ok(),
+        "Invalid calibration mode was accepted");
     result = parse({"--clip-end-time=01:02.5"});
     Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
     result = parse({"--settings-overlay", "ordered,inputs=2.yaml"});

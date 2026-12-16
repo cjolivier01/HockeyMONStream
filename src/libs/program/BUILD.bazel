@@ -1002,7 +1002,7 @@ cc_library(
         "//src/libs/common:preview_resolution",
         "//src/libs/recording:telemetry_replay",
         "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
-        ":amd_graph_plugins", ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
+        ":amd_graph_plugins", ":archive_interpolation", ":audio_config", ":calibration", ":calibration_graph_settings", ":launch_config", ":output_config",
         ":diagnostic_drawing", ":pipeline_inspector", ":program_handoff_sink", ":rink_framing", ":rotation_controls",
         "//src/libs/pipeline_controller:gst_property_service",
         ":runtime_control", ":runtime_properties", ":scoreboard_cropper_properties",

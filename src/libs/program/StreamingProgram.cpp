@@ -1,4 +1,5 @@
 #include "hstream/src/libs/program/StreamingProgram.h"
+#include "hstream/src/libs/program/CalibrationGraphSettings.h"
 
 #include <gst-nvevent.h>
 #include <gstnvdsmeta.h>
@@ -219,9 +220,8 @@ void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest
                     << ";use-cuda-pano-n=" << launch.use_cuda_pano_n
                     << ";compact-workspace=" << amd.compact_stitch_workspace;
   if (r.stitching_only) {
-    const auto rotation = get_node(launch.configuration.values, "stitching.post_stitch_rotate_degrees");
-    if (rotation && rotation->IsScalar())
-      stitch_properties << ";post-stitch-rotate-degrees=" << std::setprecision(17) << rotation->as<double>();
+    const auto rotation = Take(ResolveCalibrationRotation(launch.configuration));
+    stitch_properties << ";post-stitch-rotate-degrees=" << std::setprecision(17) << rotation;
   }
   const auto stage = launch.configuration.values["pipeline"];
   g_object_set(

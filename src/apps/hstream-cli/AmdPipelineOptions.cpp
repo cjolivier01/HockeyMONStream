@@ -21,7 +21,8 @@ struct RawOptions {
   gchar *output_label{}, *stitch_time{}, *invalidation{}, *settings_overlay{};
   gchar **applications{}, **options{};
   gboolean realtime{false}, show{false}, benchmark_stitching{false}, benchmark_detection{false};
-  gboolean require_telemetry_replay{false}, calibration_only{false}, calibration_with_mask{false}, force_reconfigure{false};
+  gboolean require_telemetry_replay{false}, calibration_only{false}, calibration_with_mask{false},
+      force_reconfigure{false};
   gdouble show_scale{-1};
   gboolean progress_ui{false}, progress_graph{false}, progress_no_graph{false}, progress_no_capture{false};
   // Read as text, so that a number the launch did not give is a null pointer
@@ -146,10 +147,20 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
          &raw.preview_active,
          "Initial desktop preview",
          "CHANNEL|none"},
-        {"stitching-calibration-only", 0, 0, G_OPTION_ARG_NONE, &raw.calibration_only,
-         "Calibrate and play the stitched panorama", nullptr},
-        {"stitching-calibration-with-ice-mask", 0, 0, G_OPTION_ARG_NONE, &raw.calibration_with_mask,
-         "Prepare the rink mask in stitching-only mode", nullptr},
+        {"stitching-calibration-only",
+         0,
+         0,
+         G_OPTION_ARG_NONE,
+         &raw.calibration_only,
+         "Calibrate and play the stitched panorama",
+         nullptr},
+        {"stitching-calibration-with-ice-mask",
+         0,
+         0,
+         G_OPTION_ARG_NONE,
+         &raw.calibration_with_mask,
+         "Prepare the rink mask in stitching-only mode",
+         nullptr},
         {"force-reconfigure", 'f', 0, G_OPTION_ARG_NONE, &raw.force_reconfigure, "Force reconfiguration", nullptr},
         {"show-scaled", 0, 0, G_OPTION_ARG_DOUBLE, &raw.show_scale, "Scale the external stitched preview", "RATIO"},
         {"show", 0, 0, G_OPTION_ARG_NONE, &raw.show, "Show the selected render output", nullptr},
@@ -219,13 +230,16 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     result.calibration_only = raw.calibration_only;
     result.calibration_with_mask = raw.calibration_with_mask;
     result.force_reconfigure = raw.force_reconfigure;
-    Require(!raw.calibration_with_mask || raw.calibration_only,
-            "--stitching-calibration-with-ice-mask requires --stitching-calibration-only");
-    Require(!(raw.calibration_only || raw.force_reconfigure) || !(raw.benchmark_stitching || raw.benchmark_detection),
-            "Benchmarks require a saved calibration");
+    Require(
+        !raw.calibration_with_mask || raw.calibration_only,
+        "--stitching-calibration-with-ice-mask requires --stitching-calibration-only");
+    Require(
+        !(raw.calibration_only || raw.force_reconfigure) || !(raw.benchmark_stitching || raw.benchmark_detection),
+        "Benchmarks require a saved calibration");
     if (raw.show_scale != -1) {
-      Require(std::isfinite(raw.show_scale) && raw.show_scale >= 0 && raw.calibration_only,
-              "--show-scaled requires a nonnegative stitched-preview scale in calibration-only mode");
+      Require(
+          std::isfinite(raw.show_scale) && raw.show_scale >= 0 && raw.calibration_only,
+          "--show-scaled requires a nonnegative stitched-preview scale in calibration-only mode");
       result.show_scale = raw.show_scale;
     }
     result.benchmark_stitching = raw.benchmark_stitching;
@@ -264,9 +278,12 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
             result.sinks.count("RENDER"),
         "Preview options require the RENDER sink");
     if (raw.calibration_only)
-      Require(std::all_of(result.sinks.begin(), result.sinks.end(), [](const auto& sink) {
-                return sink == "RENDER" || sink == "FAKE";
-              }), "Stitched calibration playback supports the RENDER and FAKE sinks");
+      Require(
+          std::all_of(
+              result.sinks.begin(),
+              result.sinks.end(),
+              [](const auto& sink) { return sink == "RENDER" || sink == "FAKE"; }),
+          "Stitched calibration playback supports the RENDER and FAKE sinks");
     if (raw.preview_windows || raw.preview_active) {
       Require(
           raw.preview_windows && *raw.preview_windows && raw.preview_active && *raw.preview_active,
@@ -291,7 +308,8 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
             "Duplicate desktop preview target");
       }
       const char* required = raw.calibration_only ? "stitched" : "program";
-      Require(result.preview_windows.count(required), std::string("Desktop preview requires a ") + required + " window");
+      Require(
+          result.preview_windows.count(required), std::string("Desktop preview requires a ") + required + " window");
       result.preview_active = raw.preview_active;
       Require(
           result.preview_active == "none" || result.preview_windows.count(result.preview_active),

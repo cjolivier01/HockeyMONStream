@@ -113,9 +113,9 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
   auto baseline = baseline_config::load();
   if (!baseline.ok())
     return baseline.status();
-  auto user_snapshot =
-      stages == LaunchStages::kProgram || stages == LaunchStages::kProgramOrCalibration
-          ? user_config::load_snapshot_or_create() : user_config::load_snapshot();
+  auto user_snapshot = stages == LaunchStages::kProgram || stages == LaunchStages::kProgramOrCalibration
+      ? user_config::load_snapshot_or_create()
+      : user_config::load_snapshot();
   if (!user_snapshot.ok())
     return user_snapshot.status();
   const YAML::Node& user = user_snapshot->values;
@@ -134,7 +134,8 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
           (get_node_value(**game, "hstream_ui.stitching_calibration.status", std::string()) == "pending" ||
            get_node_value(**game, "hstream_ui.stitching_calibration.rink_mask_status", std::string()) == "pending");
       stages = !*game || pending || !get_node(**game, "game.videos.left") || !get_node(**game, "game.videos.right")
-          ? LaunchStages::kPrepareCalibration : LaunchStages::kProgram;
+          ? LaunchStages::kPrepareCalibration
+          : LaunchStages::kProgram;
     }
     result.stages = stages;
     if (!*game && stages != LaunchStages::kPrepareCalibration)
@@ -156,7 +157,12 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
       stitching::RestoreCalibrationBackendChoices(game_settings);
     }
     auto merged = hm::config::ResolveProgramConfiguration(
-        baseline->values, user, game_settings, native, option_groups, settings_overlay.empty() ? nullptr : &overlay,
+        baseline->values,
+        user,
+        game_settings,
+        native,
+        option_groups,
+        settings_overlay.empty() ? nullptr : &overlay,
         stages == LaunchStages::kPrepareCalibration ? stitching::PreserveLegacyInputLensSelection : nullptr);
     if (!merged.ok())
       return merged.status();
