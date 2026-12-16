@@ -786,7 +786,7 @@ bool verify_playlist_clock(const fs::path& executable, const fs::path& root, con
               "URI-MULTIPLE",
               "RENDER",
               false,
-              {},
+              {{"HM_TEST_RUNTIME_SEEK_REWIND_PUBLICATION_DELAY_MS", "500"}},
               {"--render-realtime",
                "--options=pipeline.primary-gie.enable=0,pipeline.hmstitcher.enable=0,"
                "pipeline.ds-playtracker.enable=0,pipeline.player-analytics.enable=0"}),
@@ -821,8 +821,10 @@ bool verify_playlist_clock(const fs::path& executable, const fs::path& root, con
       if (!expect(
               playback.Send("@seek 0 2\n") &&
                   playback.WaitFor("HSTREAM_SEEK status=ok generation=2 position_ns=0", rewind_mark),
-              "rewind without an initial chapter trim must present its first output"))
+              "rewind without an initial chapter trim must present its first output")) {
+        playback.DumpOutput();
         return false;
+      }
       progress_mark = playback.Mark();
     }
   }

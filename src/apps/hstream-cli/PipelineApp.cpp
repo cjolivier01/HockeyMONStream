@@ -7287,6 +7287,10 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       g_printerr("runtime command failed: process pause/resume requires a positive generation\n");
       return false;
     }
+    if (prepare_process_pause && runtime_seek_pending_) {
+      g_printerr("runtime process pause failed: seek still pending\n");
+      return false;
+    }
     if (prepare_process_pause && generation > process_pause_generation_) {
       // Freeze the shared GStreamer clock and the audio device before the UI
       // stops process threads. Otherwise the physical playback cursor advances
@@ -10110,13 +10114,14 @@ gboolean PipelineApplication::recreate_pipeline_impl(
   auto* hm_app = static_cast<HmApp*>(app_ctx_ptr);
   const uint64_t initial_position_ns = initial_pipeline_position_ns(hm_app);
   const absl::Status position_status =
-      hm_app->configurator().prepare_initial_pipeline_position(hm_app->pipeline, hm_app->config, initial_position_ns);
+      hm_app->configurator().prepare_initial_pipeline_position(
+          hm_app->pipeline, hm_app->config, initial_position_ns, runtime_seek_restart);
   if (!position_status.ok()) {
     NVGSTDS_ERR_MSG_V("Failed to restore initial pipeline position: %s", position_status.ToString().c_str());
     return FALSE;
   }
   if (app_ctx_ptr->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured &&
-      !arm_uri_playlist_initial_seeks(&app_ctx_ptr->pipeline.multi_src_bin)) {
+      !arm_uri_playlist_initial_seeks(&app_ctx_ptr->pipeline.multi_src_bin, runtime_seek_restart)) {
     NVGSTDS_ERR_MSG_V("Failed to arm replacement URI-playlist chapter seeks before preroll");
     return FALSE;
   }
@@ -10482,12 +10487,12 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   if (post_create_delay_ms > 0)
     g_usleep(static_cast<gulong>(post_create_delay_ms) * 1000);
   const auto positioned = app->configurator().prepare_initial_pipeline_position(
-      app->pipeline, app->config, initial_pipeline_position_ns(app));
+      app->pipeline, app->config, initial_pipeline_position_ns(app), /*runtime_seek=*/true);
   if (!positioned.ok()) {
     g_printerr("Source seek positioning failed: %s\n", positioned.ToString().c_str());
     return FALSE;
   }
-  if (sources.uri_playlist_initial_offsets_configured && !arm_uri_playlist_initial_seeks(&sources)) {
+  if (sources.uri_playlist_initial_offsets_configured && !arm_uri_playlist_initial_seeks(&sources, true)) {
     g_printerr("Could not arm the replacement playlist chapter seeks\n");
     return FALSE;
   }
@@ -10584,6 +10589,11 @@ void PipelineApplication::runtime_seek_recreation_worker(AppCtx* app_ctx, uint64
     g_printerr("Runtime seek reconstruction threw an exception: %s\n", error.what());
   } catch (...) {
     g_printerr("Runtime seek reconstruction threw an unknown exception\n");
+  }
+  if (success && target_ns == 0) {
+    const guint delay_ms = test_delay_ms("HM_TEST_RUNTIME_SEEK_REWIND_PUBLICATION_DELAY_MS");
+    if (delay_ms > 0)
+      g_usleep(static_cast<gulong>(delay_ms) * 1000);
   }
   RuntimeSeekRecreationResult result{
       .application = this,

@@ -333,7 +333,7 @@ gboolean configure_uri_playlist_initial_offsets(
 /** Configure a non-paired URI playlist to begin at a logical timestamp before preroll. */
 gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin* bin, guint64 start_time_ns);
 /** Gate replacement-pipeline decoded buffers until their chapter-local seeks have completed. */
-gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin* bin);
+gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin* bin, gboolean hold_for_publication = FALSE);
 /** Seek each selected physical chapter near its trim frontier before replacement-pipeline sequence admission. */
 gboolean seek_uri_playlist_initial_positions(NvDsSrcParentBin* bin);
 /** Return the largest chapter-local decoded-trimming fallback distance for the current initial seek. */

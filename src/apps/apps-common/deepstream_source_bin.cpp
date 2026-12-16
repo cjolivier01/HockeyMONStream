@@ -5075,7 +5075,7 @@ gboolean configure_uri_playlist_initial_offsets(
 }
 
 gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin* bin, guint64 start_time_ns) {
-  if (!bin || bin->uri_playlist_exact_pairing_enabled || bin->num_bins == 0 || start_time_ns == 0) {
+  if (!bin || bin->uri_playlist_exact_pairing_enabled || bin->num_bins == 0) {
     return FALSE;
   }
   GstState state = GST_STATE_VOID_PENDING;
@@ -5094,6 +5094,8 @@ gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin* bin, guint64 
     if (!source->uri_list || source->num_uri_list == 0 || !source->config) {
       return FALSE;
     }
+    if (start_time_ns == 0)
+      continue; // Rewind always selects the first chapter.
     while (plans[source_id].index < source->num_uri_list) {
       const GstClockTime duration =
           hm::uri_playlist_internal::discover_uri_playlist_duration(source->uri_list[plans[source_id].index]);
@@ -5158,7 +5160,7 @@ gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin* bin, guint64 
   return configured;
 }
 
-gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin* bin) {
+gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin* bin, gboolean hold_for_publication) {
   if (!bin || !bin->uri_playlist_initial_offsets_configured) {
     return FALSE;
   }
@@ -5182,7 +5184,9 @@ gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin* bin) {
     can_arm = FALSE;
   }
   if (can_arm) {
-    bin->uri_playlist_initial_seek_pending = FALSE;
+    // A rewind or an exact chapter boundary needs no physical seek, but
+    // still needs its first decoded buffers held for the new observer.
+    bin->uri_playlist_initial_seek_pending = hold_for_publication;
     bin->uri_playlist_initial_seek_fallback_ns = 0;
     for (guint source_id = 0; source_id < bin->num_bins; ++source_id) {
       bin->uri_playlist_initial_seek_pending =
