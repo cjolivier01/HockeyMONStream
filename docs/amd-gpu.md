@@ -1445,8 +1445,9 @@ reopened in the embedded Stitched surface, retained its maps, and stopped normal
 after 78 frames. The game recorded the optional mask as omitted. The AMD render
 test covers source selection and display scaling. The saved-calibration Qt seek
 test still needs the on-demand diagnostic frame capture to verify the displayed
-frame after a jump. Standalone clean commands, live Program rotation, and
-scoreboard polygon selection also remain open.
+frame after a jump. Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched
+archive in the desktop prevents that launch. Stitched archive output in this mode,
+standalone clean commands, live Program rotation, and scoreboard polygon selection remain open.
 
 ## Shared Program configuration
 

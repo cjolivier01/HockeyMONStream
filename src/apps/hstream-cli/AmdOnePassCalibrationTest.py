@@ -69,6 +69,11 @@ def main():
         calibration.update(status="pending", rink_mask_status="pending", stale_from="rink-mask", artifacts_invalidated=True)
         config.write_text(yaml.safe_dump(saved, sort_keys=False))
         # Disabling the window must also skip its EGL setup on a GLX desktop.
+        stale = run(cli, game, start, env, "--stitching-calibration-only", "--clean-expected-invalidation-id=" + owner,
+                    "--options=game.stitching.frame_offsets.left=17.5", succeeds=False)
+        assert "saved camera synchronization" in stale and (state / "stitching_generation_id").read_bytes() == generation
+        after_refusal = yaml.safe_load(config.read_text())
+        assert after_refusal["game"]["stitching"]["frame_offsets"] == saved["game"]["stitching"]["frame_offsets"]
         preview = run(cli, game, start, dict(env, GST_GL_PLATFORM="glx"), "--stitching-calibration-only",
                       "--enable-sinks=RENDER", "--show-scaled=0", "--clean-expected-invalidation-id=" + owner)
         assert check_restart(preview) == 0, "Calibration-only playback ran analytics"

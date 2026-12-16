@@ -83,6 +83,7 @@
 #include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
 
 namespace {
 // The explicitly selected graph also runs when capture needs its telemetry writer.
@@ -303,6 +304,33 @@ std::string Calibrate(
       ::setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", reserved.owner.c_str(), 1) == 0,
       "Cannot export the reserved calibration owner");
   const bool make_mask = !args.calibration_only || args.calibration_with_mask;
+  // The desktop leaves an owned alignment in place when it invalidates just
+  // the rink mask. Use the camera paths and offsets that made those maps.
+  const bool pending_mask = reserved.cleanup == Cleanup::kNone &&
+      hm::get_node_value(launch.saved_game, "hstream_ui.stitching_calibration.stale_from", std::string()) ==
+          "rink-mask" &&
+      hm::get_node_as(launch.saved_game, "hstream_ui.stitching_calibration.artifacts_invalidated", false) &&
+      !hm::stitching::HasStitchingReframeIntent(launch.saved_game);
+  const bool reuse_maps = reserved.alignment_complete || pending_mask;
+  if (reuse_maps) {
+    auto saved = Take(
+        hm::program::LoadProgramLaunchConfig(
+            args.game,
+            launch.application_file,
+            args.options,
+            args.settings_overlay,
+            hm::program::LaunchStages::kStitching));
+    Status(hm::program::ValidateSavedMaskSources(saved));
+    launch.chapters = std::move(saved.chapters);
+    launch.frame_offsets = saved.frame_offsets;
+    launch.flips = saved.flips;
+  }
+  if (pending_mask && !reserved.alignment_complete) {
+    const auto width = Take(hm::program::ResolveCalibrationMaxWidth(launch.configuration));
+    Require(
+        Take(hm::stitching::is_stitching_configured(launch.game.string(), width)),
+        "The retained alignment no longer matches the saved artifacts");
+  }
   if (reserved.alignment_complete) {
     const auto width = launch.configuration.values["stitching"]["max_output_width"].as<int>();
     std::string generation;
@@ -323,7 +351,7 @@ std::string Calibrate(
       return reserved.owner;
   }
   check();
-  PrepareCalibrationAssets(launch, !reserved.alignment_complete);
+  PrepareCalibrationAssets(launch, !reuse_maps);
   check();
   if (reserved.cleanup != Cleanup::kNone) {
     const auto cleanup = reserved.cleanup;
@@ -344,22 +372,10 @@ std::string Calibrate(
             args.settings_overlay,
             hm::program::LaunchStages::kPrepareCalibration));
   }
-  if (reserved.alignment_complete) {
-    auto saved = Take(
-        hm::program::LoadProgramLaunchConfig(
-            args.game,
-            launch.application_file,
-            args.options,
-            args.settings_overlay,
-            hm::program::LaunchStages::kStitching));
-    Status(hm::program::ValidateSavedMaskSources(saved));
-    launch.chapters = std::move(saved.chapters);
-    launch.frame_offsets = saved.frame_offsets;
-    launch.flips = saved.flips;
-  } else {
+  if (!reuse_maps) {
     auto fresh = Take(
         hm::program::PrepareCalibrationSources(
-            launch.game, launch.configuration.values, reserved.owner, args.force_reconfigure, cancelled));
+            launch.game, launch.configuration, reserved.owner, args.force_reconfigure, cancelled));
     launch.chapters = std::move(fresh.chapters);
     launch.frame_offsets = fresh.frame_offsets;
     launch.flips = fresh.flips;
