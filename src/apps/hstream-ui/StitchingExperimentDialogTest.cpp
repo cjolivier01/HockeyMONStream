@@ -4562,8 +4562,13 @@ QImage inspect_finished_candidate(StitchingExperimentDialog& dialog, int row, bo
     if (auto* viewer = dialog.findChild<QDialog*>("stitchExperimentFrameInspector")) {
       auto* frames = viewer->findChild<QTableWidget*>("stitchExperimentSelectedFrames");
       auto* edit = viewer->findChild<QPushButton*>("stitchExperimentEditMatches");
+      const auto loaded = [&](const char* name) {
+        auto* view = static_cast<CalibrationFrameView*>(viewer->findChild<QGraphicsView*>(name));
+        return view && !view->pixmap().isNull();
+      };
       inspected = viewer->windowTitle() == "Calibration frames — " + candidate && frames && frames->rowCount() == 1 &&
-          edit && edit->isEnabled() == idle;
+          loaded("stitchExperimentSelectedLeft") && loaded("stitchExperimentSelectedRight") && edit &&
+          edit->text() == "Edit matches…" && edit->isEnabled() == idle;
       viewer->accept();
     }
   });
