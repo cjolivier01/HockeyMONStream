@@ -1374,8 +1374,9 @@ def write_report(args, runs, metadata):
               "its log names the class it was asked for. Two cases that both run at the source baseline are limited "
               "by decoding, and their rates say nothing about the stitchers. GPU busy then does: it is the share of "
               "the measured time the GPU was working, as its driver reports it, with SM occupancy where the GPU has "
-              "that counter, and at one rate the lower figure is the cheaper stitcher. Its range over a case's runs is "
-              "beside it: one much wider than another case's is a run during which something else used the GPU.", "",
+              "that counter, and at one rate the lower figure is the cheaper stitcher. Its range over a stitching "
+              "case's runs is beside it: one much wider than another case's is a run during which something else used "
+              "the GPU.", "",
               run_sentence(args) + " Case order reverses on alternate repetitions.", "",
               ("AMD reads synchronized camera pairs through the Program VA readers. The baseline discards each pair "
                "after VA conversion. Each stitching case also runs the saved HIP FP16 stitcher and releases its "

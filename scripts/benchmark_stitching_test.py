@@ -352,13 +352,24 @@ Missing plugins
                 table = cells(console)
                 self.assertIn(['Seam', '2-camera', 'FPS', 'Runs', 'BlendN', 'FPS', 'Runs'], table)
                 self.assertIn(['Alpha', '60.50', '1/2', '—', '0/2', 'running'], table)
+                # The baseline's line is above the table, whose rows are the three seams alone, in the order the
+                # first round runs them.
+                headings = ('Source', 'Seam', 'Laplacian', 'Alpha', 'Hard')
+                self.assertEqual(tuple(row[0] for row in table if row and row[0] in headings), headings)
                 # The status line names the run in hand with its stitcher.
                 self.assertIn('Round 1/2 · Alpha · BlendN', [row.strip('│ ') for row in panel(console)])
                 # A finished run goes to its own stitcher's cell.
                 console.finish({'case': 'alpha-blend-n', 'mode': 'alpha', 'blend_n': True,
                                 'repetition': 1, 'wall_seconds': 30, 'fps': 57.25, 'valid': True})
                 self.assertIn(['Alpha', '60.50', '1/2', '57.25', '1/2'], cells(console))
-                # A case's second run replaces its rate and is counted with the first.
+                # Between two runs the panel has no run in hand.
+                self.assertIn('Preparing next run', [row.strip('│ ') for row in panel(console)])
+                # A case's second run replaces its rate and is counted with the first: a slower one here,
+                # a faster one below.
+                console.case(bench.Case('decode'), 2, 2)
+                console.finish({'case': 'decode', 'mode': 'decode', 'blend_n': False,
+                                'repetition': 2, 'wall_seconds': 5, 'fps': 101.25, 'valid': True})
+                self.assertEqual(baseline_row(console), 'Source baseline · 101.25 FPS · 2/2')
                 console.case(bench.Case('alpha'), 2, 2)
                 console.finish({'case': 'alpha', 'mode': 'alpha', 'blend_n': False,
                                 'repetition': 2, 'wall_seconds': 40, 'fps': 61.75, 'valid': True})
@@ -384,6 +395,15 @@ Missing plugins
         self.assertIn('✓ Round 1 · Alpha · 2-camera: 60.50 FPS · 0:40', plain)
         self.assertIn('✓ Round 1 · Alpha · BlendN: 57.25 FPS · 0:30', plain)
         self.assertIn('✗ Round 2 · Alpha · BlendN: fixture failure · 0:03', plain)
+        # The headings and the "Measuring" lines of a redirected suite are not printed around the panel.
+        scrollback = [line.strip() for line in plain.splitlines()]
+        for line in ('Round 1 of 2', 'Alpha', 'Measuring BlendN...'):
+            self.assertNotIn(line, scrollback)
+        # A cell reaches the terminal in the colour of its state: a finished case's rate and runs in green,
+        # the run in hand in bold cyan, a failed one in bold red and one not started dim.
+        for cell in ('\033[32m102.50', '\033[32m1/2', '\033[1;36m0/2 running', '\033[1;31m1/2 failed',
+                     '\033[2m0/2'):
+            self.assertIn(cell, text)
         self.assertIsNone(console.live)
         self.assertIn('\033[?25h', text)  # Cursor restored even when the suite raises.
 
@@ -577,6 +597,10 @@ Missing plugins
         self.assertEqual(text.partition('GPU load and bottleneck evidence')[2].split()[:7],
                          ['Seam', 'Stitcher', 'GPU', 'busy', 'Run', 'range', 'Evidence'])
         self.assertIn('Source/decode baseline: 100.00 FPS per camera · GPU busy 12.3%\n', text)
+        # The seams' table comes first, then the baseline's line, the evidence and the report's path.
+        parts = ('Stitching results · mean FPS', 'Source/decode baseline:', 'GPU load and bottleneck evidence',
+                 'Report: /tmp/report.md')
+        self.assertEqual(sorted(parts, key=text.index), list(parts))
         self.assertEqual(bench.gpu_load(None), '—')
         self.assertEqual(bench.gpu_load({'fps': 1}), '—')
         self.assertEqual(bench.gpu_load({'hardware': {'gpu_percent': 0}}), '0.0%')
@@ -602,18 +626,27 @@ Missing plugins
             return {'case': case.name, 'valid': True, 'fps': fps, 'hardware': hardware, 'repetition': repetition}
 
         two, n = bench.Case('laplacian'), bench.Case('laplacian', True)
-        runs = [run(bench.Case('decode'), {'gpu_percent': 13.1, 'decoder_percent': 99}),
+        # The source baseline's four runs are about a rate of 100 and a GPU busy of 13.1%. Neither mean is the
+        # median or the first or last run, and the lowest and the highest run are the second and the third.
+        runs = [run(bench.Case('decode'), {'gpu_percent': 13.2, 'decoder_percent': 99}, fps=101),
+                run(bench.Case('decode'), {'gpu_percent': 12.5, 'decoder_percent': 99}, 2, fps=97),
+                run(bench.Case('decode'), {'gpu_percent': 14.0, 'decoder_percent': 99}, 3, fps=104),
+                run(bench.Case('decode'), {'gpu_percent': 12.7, 'decoder_percent': 99}, 4, fps=98),
                 run(two, {'gpu_percent': 49.2, 'sm_occupancy_percent': 27.5, 'decoder_percent': 99}),
                 run(two, {'gpu_percent': 49.4, 'sm_occupancy_percent': 27.7, 'decoder_percent': 99}, 2),
                 run(n, {'gpu_percent': 55}),
                 run(n, {'gpu_percent': 57}, 2),
-                # Another seam, at other rates.
-                run(bench.Case('alpha'), {'gpu_percent': 30}, fps=80),
+                # Another seam, at other rates: its two-camera stitcher has four runs of that kind too.
+                run(bench.Case('alpha'), {'gpu_percent': 30.2}, fps=81),
+                run(bench.Case('alpha'), {'gpu_percent': 29.5}, 2, fps=77),
+                run(bench.Case('alpha'), {'gpu_percent': 31.0}, 3, fps=84),
+                run(bench.Case('alpha'), {'gpu_percent': 29.7}, 4, fps=78),
                 run(bench.Case('alpha', True), {'gpu_percent': 31}, fps=84)]
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(game_id='example', output=Path(directory), seconds=60, warmup=15)
             summary = bench.write_report(args, runs, {'gpu_type': 'nvidia', 'source_formats': [{'r_frame_rate': '60/1'}] * 2})
             report = (Path(directory) / 'REPORT.md').read_text()
+            written = json.loads((Path(directory) / 'summary.json').read_text())['summary']
             # A case none of whose runs read a GPU counter has no range.
             uncounted = bench.write_report(args, [run(two, {'decoder_percent': 99})],
                                            {'gpu_type': 'nvidia', 'source_formats': []})[two.name]
@@ -627,16 +660,28 @@ Missing plugins
              'Near hardware decode ceiling'],
             ['laplacian', 'BlendN', '92.12', '92.12–92.12', '92.1%', '-5.0%', '56.0%', '55.0–57.0',
              'Below source baseline; CPU, I/O or synchronization needs profiling']])
-        # Each seam's N-camera stitcher is compared with the two-camera one of that seam.
+        # Each seam's N-camera stitcher is compared with the two-camera one of that seam. A rate and a GPU
+        # busy figure are the mean of the case's runs, and their ranges the lowest and the highest run.
         alpha = [[cell.strip() for cell in line.strip('|').split('|')] for line in report.splitlines()
                  if line.startswith('| alpha')]
-        self.assertEqual([row[:3] + row[5:6] for row in alpha],
-                         [['alpha', '2-camera', '80.00', '—'], ['alpha', 'BlendN', '84.00', '+5.0%']])
+        self.assertEqual([row[:4] + row[5:8] for row in alpha],
+                         [['alpha', '2-camera', '80.00', '77.00–84.00', '—', '30.1%', '29.5–31.0'],
+                          ['alpha', 'BlendN', '84.00', '84.00–84.00', '+5.0%', '31.0%', '31.0–31.0']])
         self.assertEqual((summary[two.name]['gpu_busy_range'], summary[n.name]['gpu_busy_range']),
                          ([49.2, 49.4], [55, 57]))
+        # summary.json has those ranges, and the source baseline's two, which REPORT.md leaves out.
+        self.assertEqual([written[case.name].get('gpu_busy_range') for case in (bench.Case('decode'), two, n)],
+                         [[12.5, 14.0], [49.2, 49.4], [55, 57]])
+        self.assertEqual((written['decode']['fps'], written['decode']['min_fps'], written['decode']['max_fps']),
+                         (100, 97, 104))
+        # It has bottleneck evidence for the stitching cases and none for the baseline.
+        self.assertEqual(['bottleneck' in written[case.name] for case in (bench.Case('decode'), two, n)],
+                         [False, True, True])
         self.assertNotIn('gpu_busy_range', uncounted)
         self.assertEqual((bench.gpu_load(uncounted), bench.gpu_load_range(uncounted)), ('—', '—'))
-        self.assertIn('(slower camera, never the sum). GPU busy: 13.1%.\n', report)
+        # The baseline's line gives the two means alone.
+        self.assertIn('\nSource/decode baseline: **100.00 FPS per camera** (slower camera, never the sum). '
+                      'GPU busy: 13.1%.\n', report)
 
     def test_calibrated_overlap_uses_mapping_coverage(self):
         try:
@@ -1109,7 +1154,8 @@ Missing plugins
                              [(case.name, case.stitcher) for case in bench.cases()])
             self.assertTrue((output / 'games/game/left.mp4').is_symlink())
             self.assertIn('Completed 7/7 runs', text)
-            for line in ('    Measuring 2-camera...', '    Measuring BlendN...',
+            for line in ('    Measuring source/decode baseline...', '    Measuring 2-camera...',
+                         '    Measuring BlendN...',
                          '  ✓ Round 1 · Hard seam · BlendN: 62.00 FPS · 0:00'):
                 self.assertIn(line + '\n', text)
             report = (output / 'REPORT.md').read_text()
@@ -1117,6 +1163,8 @@ Missing plugins
                     if row.startswith('|')]
             self.assertEqual(rows[0], ['Seam', 'Stitcher', 'FPS', 'Run range', '% of source baseline',
                                        'BlendN vs 2-camera', 'GPU busy', 'GPU busy range', 'Evidence'])
+            # GitHub draws a table only when the row under its heading has as many cells.
+            self.assertEqual(len(rows[1]), len(rows[0]))
             # The stand-in has no GPU counters to sample.
             self.assertEqual({(row[6], row[7]) for row in rows[2:]}, {('—', '—')})
             self.assertIn('Source/decode baseline: **102.00 FPS per camera** (slower camera, never the sum).\n', report)
@@ -1133,8 +1181,8 @@ Missing plugins
                           'limited by decoding, and their rates say nothing about the stitchers. GPU busy then does: '
                           'it is the share of the measured time the GPU was working, as its driver reports it, with SM '
                           'occupancy where the GPU has that counter, and at one rate the lower figure is the cheaper '
-                          "stitcher. Its range over a case's runs is beside it: one much wider than another case's is "
-                          'a run during which something else used the GPU.\n', report)
+                          "stitcher. Its range over a stitching case's runs is beside it: one much wider than another "
+                          "case's is a run during which something else used the GPU.\n", report)
             for label in ('Pipeline: `DEC ×2 (NVDEC) ━▶ [STITCH (CUDA)] ━▶ discard · not run: DETECT, TRACK, CROP, '
                           'ENC`',
                           'Each run lasts 2 wall seconds from its first FPS sample with frames, however much video '

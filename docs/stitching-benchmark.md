@@ -64,9 +64,10 @@ therefore give each case's **GPU busy** beside its rate: the share of the
 measured time the GPU was working, as the driver reports it, with SM occupancy
 where the GPU has NVML's GPM counters. At one frame rate the lower figure is
 the cheaper stitcher. It is the mean of the case's runs, as the rate is, and
-its lowest and highest run are beside it: a range much wider than another
-case's is a run during which something else used the GPU. The source
-baseline's figure is what decoding and conversion cost without a stitcher.
+a stitching case's lowest and highest run are beside it: a range much wider
+than another case's is a run during which something else used the GPU. The
+source baseline's figure is what decoding and conversion cost without a
+stitcher.
 
 ## Output
 
@@ -85,9 +86,9 @@ times. Its table has a row for each seam, with the last rate and the completed
 runs of the two stitchers side by side, and the source/decode baseline on a
 line above it. A bar shows how far through its minute the current run is.
 Completed results remain in the scrollback. The final table gives each seam's
-rate on either stitcher and BlendN against 2-camera, followed by each case's
-GPU busy, its run range and the bottleneck evidence. Display refreshes are
-capped at twice per
+rate on either stitcher and BlendN against 2-camera, followed by the source
+baseline's rate and GPU busy and by each stitching case's GPU busy, its run
+range and the bottleneck evidence. Display refreshes are capped at twice per
 second on the log reader thread; they do not change the FPS samples.
 `NO_COLOR` or `TERM=dumb` disables colors and animation. Redirected output uses
 plain progress lines and tables; logs and saved reports contain no color
@@ -154,9 +155,11 @@ python3 scripts/benchmark_stitching.py --game-id=caha-golden-bears \
 
 Reports default to `~/benchmarks/stitching-<game>-<host>-<timestamp>/`:
 
-- `REPORT.md` and `summary.json`: each case's FPS and repetition range, GPU
-  busy with its run range, and bottleneck evidence. `REPORT.md` also gives
-  each rate against the source baseline and BlendN against 2-camera.
+- `REPORT.md` and `summary.json`: each stitching case's FPS and repetition
+  range, GPU busy with its run range, and bottleneck evidence, and the source
+  baseline's rate and GPU busy. `summary.json` has the baseline's two ranges
+  as well; `REPORT.md` does not. `REPORT.md` also gives each stitching rate
+  against the source baseline and BlendN against 2-camera.
 - `metadata.json`: host, build/plugin hashes, native revision, dependency pin
   changes, source formats, configuration hashes and original calibration state.
 - Per-case directories: exact command, logs, timestamped FPS, hardware samples
