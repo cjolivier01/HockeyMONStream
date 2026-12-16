@@ -834,6 +834,30 @@ bool verify_playlist_clock(const fs::path& executable, const fs::path& root, con
     playback.DumpOutput();
     return false;
   }
+  // Without a real-time sink the last second may finish before the next
+  // main-loop timer. The seek reply must precede the endpoint EOS.
+  PipelineProcess endpoint;
+  const auto unequal = root / "clock-endpoint.yaml";
+  exit_code = -1;
+  if (!expect(
+          write_playlist_seek_config(unequal, video, tracker, 1) &&
+              endpoint.Start(
+                  executable,
+                  unequal,
+                  "URI-MULTIPLE",
+                  "RENDER",
+                  true,
+                  {},
+                  {"--options=pipeline.primary-gie.enable=0,pipeline.hmstitcher.enable=0,"
+                   "pipeline.ds-playtracker.enable=0,pipeline.player-analytics.enable=0"}) &&
+              endpoint.WaitFor("Pipeline running") && endpoint.Send("@seek 60000000000 4\n") &&
+              endpoint.WaitFor(
+                  "HSTREAM_SEEK status=ok generation=4 position_ns=59000000000", 0, std::chrono::seconds(20)) &&
+              endpoint.WaitForExit(&exit_code, std::chrono::seconds(20)) && exit_code == 0,
+          "unpaced endpoint seek must complete before clean EOS")) {
+    endpoint.DumpOutput();
+    return false;
+  }
   return true;
 }
 
