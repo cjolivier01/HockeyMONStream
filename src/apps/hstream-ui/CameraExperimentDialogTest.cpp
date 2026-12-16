@@ -206,15 +206,18 @@ bool wait_until(const std::function<bool()>& ready, int timeout_ms = 60000) {
   return false;
 }
 
-bool edit_trial(CameraExperimentDialog& dialog) {
-  auto* enabled = widget<QCheckBox>(dialog, "experimentOverride_Follower_Box_Scale_x100");
+bool apply_trial(CameraExperimentDialog& dialog) {
   auto* comparison = widget<QComboBox>(dialog, "experimentComparison");
   const int count = comparison->count();
-  const bool original = enabled->isChecked();
-  enabled->setChecked(!original);
   widget<QPushButton>(dialog, "experimentApply")->click();
   return wait_until(
       [&] { return comparison->count() > count && widget<QPushButton>(dialog, "experimentPrepare")->isEnabled(); });
+}
+
+bool edit_trial(CameraExperimentDialog& dialog) {
+  auto* enabled = widget<QCheckBox>(dialog, "experimentOverride_Follower_Box_Scale_x100");
+  enabled->setChecked(!enabled->isChecked());
+  return apply_trial(dialog);
 }
 
 bool live_tuning_preview(const QStringList& args) {
@@ -1690,7 +1693,7 @@ bool e2e(const QStringList& raw_args) {
   widget<QLineEdit>(dialog, "experimentTrialName")->setText("A · slower pan");
   camera_capture_test::write_json(
       QDir(artifacts).filePath("control-context-trial.json"), camera_control_snapshot(dialog));
-  if (!edit_trial(dialog))
+  if (!apply_trial(dialog))
     return false;
   if (!widget<QTabWidget>(dialog, "experimentControlTabs")->isEnabled())
     return false;

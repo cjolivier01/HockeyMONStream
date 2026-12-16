@@ -4928,6 +4928,14 @@ uint64_t PipelineApplication::playback_horizon_ns(AppCtx* app_ctx) const {
   return horizon_ns;
 }
 
+uint64_t PipelineApplication::observed_playback_position_ns(guint index) {
+  std::lock_guard<std::mutex> lock(playback_timing_mu_);
+  const auto observed = observed_playback_by_instance_.find(index);
+  return observed == observed_playback_by_instance_.end()
+      ? GST_CLOCK_TIME_NONE
+      : observed->second.processed_ns(runtime_playback_offset_ns_.load(std::memory_order_acquire));
+}
+
 hm::PlaybackProgressMetrics PipelineApplication::collect_progress_metrics(AppCtx* app_ctx) {
   hm::PlaybackProgressMetrics metrics;
   if (!app_ctx || !app_ctx->pipeline.pipeline ||
@@ -4949,23 +4957,15 @@ hm::PlaybackProgressMetrics PipelineApplication::collect_progress_metrics(AppCtx
     // absolute source seek (e.g. 09:42), before even one inferred frame exists.
     // The observer's relative timeline is the sole scan progress authority.
     processed_ns = player_frame_scan_->progress().elapsed_ns.value_or(GST_CLOCK_TIME_NONE);
-  } else if (time_limit_seconds_ > 0) {
-    // The same startup query ambiguity applies to ordinary Program playback.
-    // A timed run uses the completed-output clock for both reporting and stop
-    // accounting; another pipeline's first output cannot make this one ready.
-    std::lock_guard<std::mutex> lock(playback_timing_mu_);
-    const auto observed = observed_playback_by_instance_.find(app_ctx->index);
-    if (observed != observed_playback_by_instance_.end()) {
-      processed_ns = observed->second.processed_ns(runtime_playback_offset_ns_.load(std::memory_order_acquire));
-    }
+  } else if (time_limit_seconds_ > 0 || app_ctx->pipeline.multi_src_bin.has_uri_playlist) {
+    // A position query can report an audio sink's clock or an upstream chapter
+    // offset even before the first picture. Use completed output for playlists.
+    processed_ns = observed_playback_position_ns(app_ctx->index);
   } else if (
       gst_element_query_position(app_ctx->pipeline.pipeline, GST_FORMAT_TIME, &queried_position) &&
       queried_position >= 0) {
     processed_ns = static_cast<uint64_t>(queried_position);
-    if (app_ctx->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
-      const uint64_t runtime_offset_ns = runtime_playback_offset_ns_.load(std::memory_order_acquire);
-      processed_ns = processed_ns > G_MAXUINT64 - runtime_offset_ns ? G_MAXUINT64 : processed_ns + runtime_offset_ns;
-    } else if (start_time_ns_ > 0 && processed_ns >= start_time_ns_) {
+    if (start_time_ns_ > 0 && processed_ns >= start_time_ns_) {
       processed_ns -= start_time_ns_;
     }
   }
@@ -7647,17 +7647,16 @@ bool PipelineApplication::seek_runtime_impl(
 
   uint64_t clamped_target_ns = target_ns;
   if (relative_delta_ns.has_value()) {
-    gint64 pipeline_position_ns = -1;
-    if (!gst_element_query_position(pipeline, GST_FORMAT_TIME, &pipeline_position_ns) || pipeline_position_ns < 0) {
-      return reject("failed", "position-unavailable");
-    }
-    const uint64_t queried_position = static_cast<uint64_t>(pipeline_position_ns);
-    uint64_t relative_position = 0;
-    if (app_context->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
-      const uint64_t runtime_offset_ns = runtime_playback_offset_ns_.load(std::memory_order_acquire);
-      relative_position =
-          queried_position > G_MAXUINT64 - runtime_offset_ns ? G_MAXUINT64 : runtime_offset_ns + queried_position;
+    uint64_t relative_position;
+    if (app_context->pipeline.multi_src_bin.has_uri_playlist) {
+      relative_position = observed_playback_position_ns(app_context->index);
+      if (relative_position == GST_CLOCK_TIME_NONE)
+        return reject("failed", "position-unavailable");
     } else {
+      gint64 pipeline_position_ns = -1;
+      if (!gst_element_query_position(pipeline, GST_FORMAT_TIME, &pipeline_position_ns) || pipeline_position_ns < 0)
+        return reject("failed", "position-unavailable");
+      const auto queried_position = static_cast<uint64_t>(pipeline_position_ns);
       relative_position = queried_position > start_time_ns_ ? queried_position - start_time_ns_ : 0;
     }
     const gint64 delta_ns = *relative_delta_ns;
@@ -9684,11 +9683,9 @@ void PipelineApplication::observe_processed_output(
       gst_structure_free(structure);
     }
   }
-  if (time_limit_seconds_ > 0 && batch_meta && !player_frame_scan_ &&
+  if ((time_limit_seconds_ > 0 || app_ctx->pipeline.multi_src_bin.has_uri_playlist) &&
+      batch_meta && !player_frame_scan_ &&
       hm::pipeline_internal::stitch_frame_should_account_playback(stitching_calibration_blocks_playback_accounting())) {
-    const uint64_t limit_ns = clip_end_time_ns_ > start_time_ns_
-        ? clip_end_time_ns_ - start_time_ns_
-        : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
     uint64_t processed_ns = GST_CLOCK_TIME_NONE;
     {
       std::lock_guard<std::mutex> lock(playback_timing_mu_);
@@ -9711,6 +9708,11 @@ void PipelineApplication::observe_processed_output(
       }
       processed_ns = observed.processed_ns(runtime_playback_offset_ns_.load(std::memory_order_acquire));
     }
+    if (time_limit_seconds_ <= 0)
+      return;
+    const uint64_t limit_ns = clip_end_time_ns_ > start_time_ns_
+        ? clip_end_time_ns_ - start_time_ns_
+        : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
     record_timed_run_progress(processed_ns);
     if (processed_ns != GST_CLOCK_TIME_NONE && processed_ns >= limit_ns) {
       if (clip_end_time_ns_ > start_time_ns_ && processed_ns >= clip_end_time_ns_ - start_time_ns_) {
@@ -10447,8 +10449,12 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
     g_usleep(static_cast<gulong>(post_create_delay_ms) * 1000);
   const auto positioned = app->configurator().prepare_initial_pipeline_position(
       app->pipeline, app->config, initial_pipeline_position_ns(app));
-  if (!positioned.ok() || !arm_uri_playlist_initial_seeks(&sources)) {
+  if (!positioned.ok()) {
     g_printerr("Source seek positioning failed: %s\n", positioned.ToString().c_str());
+    return FALSE;
+  }
+  if (sources.uri_playlist_initial_offsets_configured && !arm_uri_playlist_initial_seeks(&sources)) {
+    g_printerr("Could not arm the replacement playlist chapter seeks\n");
     return FALSE;
   }
   for (const auto& link : links) {

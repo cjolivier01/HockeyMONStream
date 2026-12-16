@@ -768,6 +768,62 @@ bool write_playlist_seek_config(
   return output.good();
 }
 
+// A pair of synthetic chapters needs no detector or calibrated rink. Exercise
+// the zero-origin clock independently of the Program tracker and its fixtures.
+bool verify_playlist_clock(const fs::path& executable, const fs::path& root, const fs::path& video) {
+  const auto config = root / "playlist-clock.yaml";
+  const auto tracker = root / "clock-tracker.yaml";
+  if (!write_playtracker_config(tracker) || !write_playlist_seek_config(config, video, tracker))
+    return false;
+  PipelineProcess playback;
+  if (!expect(
+          playback.Start(
+              executable,
+              config,
+              "URI-MULTIPLE",
+              "RENDER",
+              false,
+              {},
+              {"--render-realtime",
+               "--options=pipeline.primary-gie.enable=0,pipeline.hmstitcher.enable=0,"
+               "pipeline.ds-playtracker.enable=0,pipeline.player-analytics.enable=0"}),
+          "playlist clock fixture must start"))
+    return false;
+  size_t progress_mark = 0;
+  for (const unsigned generation : {1U, 3U}) {
+    if (!expect(
+            playback.WaitForProgressAtOrBeyond(1, progress_mark, std::chrono::seconds(12)),
+            "a zero-origin playlist must report completed output"))
+      return false;
+    const auto seek_mark = playback.Mark();
+    const auto response = "HSTREAM_SEEK status=ok generation=" + std::to_string(generation) + " position_ns=";
+    std::string line;
+    if (!expect(
+            playback.Send("@seek-relative 10000000000 " + std::to_string(generation) + "\n") &&
+                playback.WaitForLine(response, seek_mark, std::chrono::seconds(20), &line),
+            "relative seek from the zero epoch must complete"))
+      return false;
+    const auto target = std::strtoull(line.c_str() + response.size(), nullptr, 10);
+    if (!expect(
+            target >= 10'000'000'000ULL && target < 60'000'000'000ULL,
+            "relative +10s shortly after the origin must remain in the first minute"))
+      return false;
+    if (generation == 1) {
+      const auto rewind_mark = playback.Mark();
+      if (!expect(
+              playback.Send("@seek 0 2\n") &&
+                  playback.WaitFor("HSTREAM_SEEK status=ok generation=2 position_ns=0", rewind_mark),
+              "rewind without an initial chapter trim must present its first output"))
+        return false;
+      progress_mark = playback.Mark();
+    }
+  }
+  int exit_code = -1;
+  return expect(
+      playback.Interrupt() && playback.WaitForExit(&exit_code) && exit_code == 0,
+      "the playlist clock fixture must stop normally");
+}
+
 bool verify_managed_stop_publication(const fs::path& executable, const fs::path& root, const fs::path& video) {
   for (const std::string mode : {"finish", "paused-finish", "interrupt"}) {
     const fs::path game = root / ("managed-stop-" + mode);
@@ -869,7 +925,8 @@ int main(int argc, char** argv) {
   const fs::path error_config = root / "pipeline-error.yaml";
   const fs::path archive = root / "archive.mkv";
   const bool stop_publication_only = ::getenv("HSTREAM_RUNTIME_CONTROL_TEST_STOP_PUBLICATION_ONLY") != nullptr;
-  const char* input_seconds = stop_publication_only ? "60" : "1800";
+  const bool playlist_clock_only = ::getenv("HSTREAM_RUNTIME_CONTROL_TEST_PLAYLIST_CLOCK_ONLY") != nullptr;
+  const char* input_seconds = stop_publication_only || playlist_clock_only ? "60" : "1800";
   ok &= expect(fs::create_directory(home), "isolated hstream-cli HOME must be created");
   ok &= expect(
       run_command({
@@ -882,6 +939,14 @@ int main(int argc, char** argv) {
           "-pix_fmt",  "yuv420p",      video.string(),
       }),
       "synthetic seekable input must be generated");
+  if (playlist_clock_only) {
+    ok = ok && verify_playlist_clock(argv[1], root, video);
+    if (ok)
+      fs::remove_all(root);
+    else
+      std::cerr << "playlist clock fixture retained at " << root << '\n';
+    return ok ? 0 : 1;
+  }
   if (ok && !verify_managed_stop_publication(argv[1], root, video))
     return 1;
   if (stop_publication_only)

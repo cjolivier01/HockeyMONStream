@@ -144,3 +144,18 @@ The desktop transition check presented nonblank Program and Stitched previews an
 activated the camera route. Its source-only seek timed out in both the patched
 build and the original build with a diagnostic table refusal and matching preview
 budget. This existing seek failure is separate from the startup memory regression.
+
+On December 16, the same Quadro and Blackhawks recording reproduced the
+source-only +10 s timeout under DeepStream 9.2. The old relative position
+query returned 47,805 s when completed video had advanced 0.62 s from the
+configured 414 s start. Playlist progress and relative seeks now follow the
+completed-output clock across chapter trims and zero-origin rewinds. On a
+GPU display, run the focused `pipeline_runtime_control_test` with
+`HSTREAM_RUNTIME_CONTROL_TEST_PLAYLIST_CLOCK_ONLY=1`. It uses paced local
+rendering, seeks +10 s, rewinds to zero, repeats the jump and stops.
+
+With the corrected target, the replacement Quadro decoders reported CUDA
+out of memory. A diagnostic full pipeline rebuild presented the first source
+jump and then exhausted its buffer pool on the following seek. The normal
+source-only replacement path remains in use. The 5090 browser presented both
+Source and Stitched after the jump on DeepStream 9.1.1.

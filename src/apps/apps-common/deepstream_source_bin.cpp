@@ -4768,6 +4768,7 @@ gboolean create_multi_source_bin(guint num_sub_bins, NvDsSourceConfig* configs, 
   bin->uri_playlist_barrier_initialized = TRUE;
   bin->uri_playlist_next_frame_sequence = 0;
   bin->uri_playlist_paired_video_end = GST_CLOCK_TIME_NONE;
+  bin->has_uri_playlist = uri_playlist_source_count > 0;
   bin->uri_playlist_exact_pairing_enabled = uri_playlist_source_count == 2;
   bin->uri_playlist_terminal = FALSE;
   bin->uri_playlist_barrier_failed = FALSE;
