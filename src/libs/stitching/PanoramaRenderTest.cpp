@@ -17,6 +17,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
@@ -726,7 +727,7 @@ bool seam_detail_tests() {
 // Camera 0 covers the canvas columns [0, width) of every row and camera 1 the columns [offset,
 // offset + width) of the rows from `top` down. The overlap is then a rectangle whose upper edge
 // is camera 1's top image edge, with a strip of camera 0 alone above it that is `top` rows thick.
-// The cameras agree on the canvas column `agreed` and nowhere else, so the seam is that column.
+// The unconstrained seam follows `agreed`, the only column where the cameras agree.
 // It enters the overlap there, and the camera boundary follows camera 1's top edge from there to
 // camera 0's last column: width - agreed label changes with camera 0 alone above them, beside the
 // height - top changes of the seam itself.
@@ -774,44 +775,108 @@ bool seam_edge_tests() {
   struct Layout {
     int height;
     int top;
-    int on_edge;
-    // The on-edge pixels the count must give, or -1 where the strip is too thin to count.
-    int counted;
-    bool rendered;
+    int distance;
+    bool retry;
     const char* message;
   };
   const Layout layouts[] = {
       // More than 800 boundary pixels: the bound is the sixteen pixels.
-      {1024, 16, 16, 16, true, "sixteen image-edge pixels in 1024 must render"},
-      {1024, 16, 17, 17, false, "seventeen image-edge pixels in 1025 must be declined"},
+      {1024, 16, 16, false, "sixteen image-edge pixels in 1024 must keep the original seam"},
+      {1024, 16, 17, true, "seventeen image-edge pixels in 1025 must move the endpoint"},
       // Fewer: the bound is the 2% share.
-      {336, 16, 6, 6, true, "six image-edge pixels in 326, 1.8%, must render"},
-      {336, 16, 7, 7, false, "seven image-edge pixels in 327, 2.1%, must be declined"},
+      {336, 16, 6, false, "six image-edge pixels in 326, 1.8%, must keep the original seam"},
+      {336, 16, 7, true, "seven image-edge pixels in 327, 2.1%, must move the endpoint"},
       // A strip of single coverage sixteen pixels thick is an image edge with picture beyond it.
       // One of fifteen is not, however long the boundary runs along it.
-      {1024, 15, 40, -1, true, "a strip fifteen pixels thick must not count as an image edge"},
-      {1024, 16, 40, 40, false, "a strip sixteen pixels thick must count as an image edge"},
+      {1024, 15, 40, false, "a strip fifteen pixels thick must not count as an image edge"},
+      {1024, 16, 40, true, "a strip sixteen pixels thick must count as an image edge"},
   };
   for (const Layout& layout : layouts) {
-    const SteppedScene scene = stepped_scene(width, layout.height, offset, layout.top, width - layout.on_edge);
+    const int agreed = width - layout.distance;
+    const SteppedScene scene = stepped_scene(width, layout.height, offset, layout.top, agreed);
     const auto seam = stitching::ComputePanoramaSeam(scene.maps, scene.stills);
-    const int inside = layout.height - layout.top;
-    if (layout.rendered) {
-      bool placed = seam.ok();
-      for (int y = 0; placed && y < layout.height; ++y)
-        placed = seam->column[static_cast<size_t>(y)] == width - layout.on_edge;
-      ok &= expect(placed, std::string(layout.message) + ": the seam must be the agreed column");
-      ok &= expect(
-          seam.ok() && seam->edge_pixels == std::max(layout.counted, 0) &&
-              seam->boundary_pixels == inside + std::max(layout.counted, 0),
-          std::string(layout.message) + ": " +
-              (seam.ok() ? std::to_string(seam->edge_pixels) + " of " + std::to_string(seam->boundary_pixels)
-                         : seam.status().ToString()));
-    } else {
-      const std::string counted =
-          " for " + std::to_string(layout.counted) + " of " + std::to_string(inside + layout.counted) + " pixels";
-      ok &= expect(declined(seam.status(), "image edge" + counted), layout.message);
+    if (!expect(seam.ok(), std::string(layout.message) + ": " + seam.status().ToString())) {
+      ok = false;
+      continue;
     }
+    if (layout.retry) {
+      // Enter at the corner, then follow the agreement again once it is reachable.
+      ok &= expect(
+          seam->column[layout.top] == width - 1 && seam->edge_pixels == 1 && seam->column.back() == agreed,
+          layout.message);
+    } else {
+      const int counted = layout.top < 16 ? 0 : layout.distance;
+      ok &= expect(
+          std::all_of(seam->column.begin(), seam->column.end(), [&](int x) { return x == agreed; }) &&
+              seam->edge_pixels == counted && seam->boundary_pixels == layout.height - layout.top + counted,
+          layout.message);
+    }
+  }
+
+  // Here the images touch without overlapping for the first rows. No search
+  // can move that part of the boundary. Check both limits after the retry.
+  for (const auto& [height, touching] : {std::pair{1025, 17}, std::pair{327, 7}}) {
+    const int agreed = 768;
+    SteppedScene scene = stepped_scene(width, height, offset, 0, agreed);
+    auto& left = scene.maps.cameras[0];
+    auto& right = scene.maps.cameras[1];
+    for (cv::Mat* map : {&left.x, &left.y})
+      (*map)(cv::Rect(agreed, 0, width - agreed, touching)).setTo(kUnmapped);
+    for (cv::Mat* map : {&right.x, &right.y})
+      (*map)(cv::Rect(0, 0, agreed - offset, touching)).setTo(kUnmapped);
+    const auto seam = stitching::ComputePanoramaSeam(scene.maps, scene.stills);
+    ok &= expect(
+        declined(
+            seam.status(), "image edge for " + std::to_string(touching) + " of " + std::to_string(height) + " pixels"),
+        "an unavoidable stretch on an image edge must still be declined");
+  }
+  return ok;
+}
+
+// The right image ends inside the left one, as at the bottom of the leveled
+// Blackhawks view. The outlines cross at x=900, then the overlap continues
+// for another 24 rows and ends over 200 columns away. Following it to its last row
+// puts a long stretch of the boundary on the right camera's image edge.
+bool seam_crossing_tests() {
+  bool ok = true;
+  constexpr int width = 1000, height = 600, offset = 480, crossing = 550;
+  for (bool flip : {false, true}) {
+    SteppedScene scene = stepped_scene(width, height, offset, 0, 640);
+    const auto row = [&](int y) { return flip ? height - 1 - y : y; };
+    auto& left_map = scene.maps.cameras[0];
+    auto& right_map = scene.maps.cameras[1];
+    for (int y = crossing - 50; y < height; ++y) {
+      const int end = 900 - 2 * (y - crossing);
+      for (cv::Mat* map : {&left_map.x, &left_map.y})
+        map->row(row(y)).colRange(end, width).setTo(kUnmapped);
+      const int tip = y < crossing + 24 ? 900 - 10 * (y - crossing) : offset;
+      for (cv::Mat* map : {&right_map.x, &right_map.y})
+        map->row(row(y)).colRange(tip - offset, width).setTo(kUnmapped);
+    }
+    if (flip) {
+      for (auto& still : scene.stills)
+        still.convertTo(still, CV_16UC3, 257);
+      std::swap(scene.maps.cameras[0], scene.maps.cameras[1]);
+      std::swap(scene.stills[0], scene.stills[1]);
+    }
+    const auto seam = stitching::ComputePanoramaSeam(scene.maps, scene.stills);
+    if (!expect(seam.ok(), "the seam must reach the crossing: " + seam.status().ToString()))
+      return false;
+    // The last right-only row ends the allowed range at 902, the next
+    // left-only tail starts it at 898. One step either way at the crossing.
+    ok &= expect(
+        seam->edge_pixels <= 2 && std::abs(seam->column[row(crossing)] - 900) <= 3 && seam->column[row(0)] == 640,
+        "the seam must leave at the outline crossing and keep following the matching detail away from it");
+    bool continuous = true;
+    for (int y = 1; y < height; ++y)
+      continuous &= std::abs(seam->column[y] - seam->column[y - 1]) <= 1;
+    ok &= expect(continuous, "the constrained search must move by at most one column a row");
+    const int left = flip ? 255 : 0;
+    bool tip_on_left = true;
+    for (int y = crossing + 1; y < crossing + 24; ++y)
+      for (int x = offset; x < 900 - 2 * (y - crossing); ++x)
+        tip_on_left &= seam->labels.at<uint8_t>(row(y), x) == left;
+    ok &= expect(tip_on_left, "the overlap past the crossing must stay with the surrounding camera");
   }
   return ok;
 }
@@ -1712,6 +1777,7 @@ int main() {
   ok &= production_grid_tests();
   ok &= seam_detail_tests();
   ok &= seam_edge_tests();
+  ok &= seam_crossing_tests();
   ok &= decline_tests();
   ok &= artifact_form_tests<uint8_t>(root);
   ok &= artifact_form_tests<uint16_t>(root);
