@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <deque>
 #include <exception>
 #include <future>
@@ -272,8 +273,12 @@ void PublishEvent(const Request& request, QJsonObject value) {
   value.insert("run", QString::fromStdString(request.run_id));
   value.insert("stage", 0);
   value.insert("generation", 1);
-  std::cout << "HSTREAM_CAMERA_EXPERIMENT " << QJsonDocument(value).toJson(QJsonDocument::Compact).constData()
-            << std::endl;
+  // The GPU thread also logs to stdout during seeks. Publish the prefix,
+  // JSON and delimiter together so a diagnostic cannot split a state record.
+  const QByteArray line = "HSTREAM_CAMERA_EXPERIMENT " + QJsonDocument(value).toJson(QJsonDocument::Compact) + '\n';
+  require(std::fwrite(line.constData(), 1, line.size(), stdout) == static_cast<size_t>(line.size()) &&
+              std::fflush(stdout) == 0,
+          "Could not publish camera experiment event");
 }
 
 class Commands {

@@ -377,8 +377,8 @@ and trial rectangles to the same sample and reports guide diagnostics. Existing
 output files are refused. For matched GPU screenshots and a moving A/B playback
 check, the dialog test accepts `--rink-comparison RECORDING.db GAME_DIRECTORY
 ARTIFACT_DIR OFFSET DURATION PLAYBACK_START`; the final value is the original
-source-time launch origin in seconds. This check captures three matching samples
-from both views; images stay outside the source repository.
+source-time launch origin in seconds. Use a clip with at least nine samples. The test uses anticipation alone and checks the three quarter points. After seeking back to the beginning, it captures samples one, eight and nine
+from both views. Keep images outside the source repository.
 
 ## Preview controls and drawings
 

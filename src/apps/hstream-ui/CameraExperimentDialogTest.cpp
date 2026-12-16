@@ -1346,9 +1346,16 @@ bool rink_comparison(const QStringList& args) {
     return false;
   }
   enabled->setChecked(true);
+  widget<QCheckBox>(dialog, "experimentRinkAnticipate")->setChecked(true);
+  widget<QCheckBox>(dialog, "experimentRinkGoals")->setChecked(false);
+  widget<QCheckBox>(dialog, "experimentRinkZoom")->setChecked(false);
+  auto* views = widget<QComboBox>(dialog, "experimentComparison");
+  // Prepare may have already appended a current-config trial.
+  const int native_view = views->count();
+  const int rink_view = native_view + 1;
   widget<QTabWidget>(dialog, "experimentControlTabs")->setCurrentIndex(3);
   widget<QLineEdit>(dialog, "experimentTrialName")->setText("Rink-aware framing");
-  if (!edit_trial(dialog))
+  if (!apply_trial(dialog))
     return false;
   widget<QPushButton>(dialog, "experimentPlay")->click();
   auto* screenshot = widget<QPushButton>(dialog, "experimentScreenshot");
@@ -1358,14 +1365,16 @@ bool rink_comparison(const QStringList& args) {
     return false;
   }
   auto* play = widget<QPushButton>(dialog, "experimentPlay");
-  auto* views = widget<QComboBox>(dialog, "experimentComparison");
   auto* timeline = widget<QSlider>(dialog, "experimentTimeline");
   auto* target = widget<QWidget>(dialog, "experimentVideoTarget");
   auto* label = widget<QLabel>(dialog, "experimentFrameStatus");
   // Exercise moving playback for both trajectories before matched stills.
-  if (views->count() != 4 || !views->itemText(2).contains("native") || !views->itemText(3).contains("rink-aware"))
+  if (views->count() != rink_view + 1 || !views->itemText(native_view).endsWith(" · native") ||
+      !views->itemText(rink_view).endsWith(" · rink-aware")) {
+    std::cerr << "Apply did not append the native and rink-aware comparison views\n";
     return false;
-  for (int view : {3, 2}) {
+  }
+  for (int view : {rink_view, native_view}) {
     views->setCurrentIndex(view);
     if (!wait_until([&] { return screenshot->isEnabled(); }, 60000))
       return false;
@@ -1380,9 +1389,11 @@ bool rink_comparison(const QStringList& args) {
     if (!wait_until([&] { return trial_controls->isEnabled(); }, 60000))
       return false;
   }
-  for (int part : {1, 2, 3}) {
-    const int frame = timeline->maximum() * part / 4;
-    for (int view : {2, 3}) {
+  // Revisit the beginning after the quarter points to check the warmup
+  // samples in both trajectories after a backward seek.
+  for (int part : {1, 2, 3, 0, -7, -8}) {
+    const int frame = part < 0 ? -part : timeline->maximum() * part / 4;
+    for (int view : {native_view, rink_view}) {
       const int inspected = timeline->value();
       views->setCurrentIndex(view);
       if (!wait_until([&] { return screenshot->isEnabled(); }, 60000))
@@ -1397,7 +1408,8 @@ bool rink_comparison(const QStringList& args) {
           !screenshot->isEnabled() || timeline->value() != frame)
         return false;
       QString error;
-      const QString name = QString("%1-%2").arg(view == 2 ? "baseline" : "rink").arg(part);
+      const QString name = QString("%1-%2").arg(view == native_view ? "baseline" : "rink").arg(
+          part > 0 ? QString::number(part) : QString("sample-%1").arg(frame));
       const QString path = QDir(args[4]).filePath(name + ".png");
       if (!dialog.captureScreenshot(path, &error)) {
         std::cerr << error.toStdString() << '\n';
