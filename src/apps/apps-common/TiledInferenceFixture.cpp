@@ -20,6 +20,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 GST_DEBUG_CATEGORY(NVDS_APP);
@@ -78,9 +79,10 @@ std::string Error(GstElement* pipeline) {
 }
 } // namespace
 int main(int argc, char** argv) {
-  if (argc != 7 && argc != 8) {
-    std::cerr
-        << "Usage: tiled_inference_fixture INFER_YAML IMAGE_OR_PNG_DIR TILED_0_OR_1 OVERLAP MERGE_IOU RUNS [BOXES_TSV]\n";
+  const bool native_defaults = argc == 9 && g_strcmp0(argv[8], "--native-fp32-defaults") == 0;
+  if (argc != 7 && argc != 8 && !native_defaults) {
+    std::cerr << "Usage: tiled_inference_fixture INFER_YAML IMAGE_OR_PNG_DIR TILED_0_OR_1 "
+                 "OVERLAP MERGE_IOU RUNS [BOXES_TSV [--native-fp32-defaults]]\n";
     return 2;
   }
   gst_init(&argc, &argv);
@@ -92,7 +94,7 @@ int main(int argc, char** argv) {
     const int runs = std::stoi(argv[6]);
     Check(runs > 0, "Positive run count required");
     std::ofstream report;
-    if (argc == 8) {
+    if (argc >= 8) {
       report.exceptions(std::ios::badbit | std::ios::failbit);
       report.open(argv[7]);
       report << std::setprecision(std::numeric_limits<float>::max_digits10);
@@ -134,14 +136,14 @@ int main(int argc, char** argv) {
     node["enable"] = 1;
     node["plugin-type"] = 0;
     node["config-file"] = argv[1];
-    node["batch-size"] = tiled ? 2 : 1;
+    const auto config = report.is_open() ? YAML::LoadFile(argv[1]) : YAML::Node{};
+    node["batch-size"] = native_defaults ? config["property"]["batch-size"].as<unsigned>() : (tiled ? 2u : 1u);
     node["interval"] = 0;
     node["tiled-inference"]["enable"] = int(tiled);
     node["tiled-inference"]["overlap"] = std::stod(argv[4]);
     node["tiled-inference"]["merge-iou"] = std::stof(argv[5]);
     Check(parse_gie_yaml(&owner.config, "primary-gie", node, "."), "Cannot parse primary GIE settings");
     if (report.is_open()) {
-      const auto config = YAML::LoadFile(argv[1]);
       const auto property = config["property"];
       const auto native_path = [&](const char* key) {
         const std::filesystem::path path(property[key].as<std::string>());
@@ -153,7 +155,14 @@ int main(int argc, char** argv) {
       const auto gpu = property["gpu-id"].as<unsigned>();
       const int precision = property["network-mode"].as<int>();
       Check(precision == 0 || precision == 2, "The pinned detector comparison requires FP32 or FP16");
-      if (precision == 0) {
+      std::string backend = "tensorrt";
+      if (native_defaults) {
+        Check(
+            precision == 0 && !g_getenv("NVIDIA_TF32_OVERRIDE"),
+            "Native FP32 defaults require network-mode 0 and an unset NVIDIA_TF32_OVERRIDE");
+        backend = "tensorrt-fp32-default-b" + std::to_string(owner.config.batch_size);
+      } else if (precision == 0) {
+        backend = "tensorrt-fp32-no-tf32";
         Check(
             g_strcmp0(g_getenv("NVIDIA_TF32_OVERRIDE"), "0") == 0,
             "Set NVIDIA_TF32_OVERRIDE=0 before starting the FP32 reference fixture");
@@ -171,7 +180,7 @@ int main(int argc, char** argv) {
           "Use a fresh TensorRT engine path so the reference is built from the reported ONNX");
       hm::detection::WriteDetectorFixtureRun(
           report,
-          precision == 0 ? "tensorrt-fp32-no-tf32" : "tensorrt",
+          backend.c_str(),
           config,
           onnx,
           property["labelfile-path"] ? native_path("labelfile-path") : std::filesystem::path{},

@@ -36,10 +36,13 @@ The saved-game graph fixture connects mixed-camera decode and stitching,
 saved rink filtering, tracking, camera policy and crop. It checks flushing
 seeks and a fitted, watermarked archive, including HEVC Main 10. The opt-in
 primary detector reproduced NVIDIA's inputs on all 32 pinned frames.
-Native MIGraphX FP16 missed the 99% box gate on both AMD GPUs; the corpus ran
-`config_infer_yolov8_hockey.yaml` and `config_infer_yolov8_hockey_fp16.yaml`,
-not the hockey-roles detector the baseline has shipped since December 6. With
-explicit FP32 and TF32 disabled on the NVIDIA reference, both AMD GPUs passed.
+The shipped FP32 hockey-roles detector passed on both AMD GPUs against
+the RTX 5090 using the configured TensorRT batch size and native math settings.
+In full-frame mode 1,436 of 1,437 matched boxes met both tolerances. Tiled
+inference had 1,433 of 1,435. The corpus produced person and official detections.
+Goalie coverage remains open. The older CrowdHuman FP16 model missed the 99%
+box gate on both AMD GPUs. Its explicit FP32 control passed with TF32 disabled
+on the NVIDIA reference.
 Three recorded 4K graph runs on the RX 9060 XT measured a median 21.133 fps.
 Their 3,596 camera rectangles per run matched the direct AMD policy using
 the production fixed-edge setting.
