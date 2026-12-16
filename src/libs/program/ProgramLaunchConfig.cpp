@@ -125,9 +125,9 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     auto game = stitching::load_game_config_file(hm::game_storage::StateDirectory(result.game) / "config.yaml");
     if (!game.ok())
       return game.status();
-    if (!*game)
+    if (!*game && stages != LaunchStages::kPrepareCalibration)
       return absl::FailedPreconditionError("Program requires saved game configuration and calibration");
-    result.saved_game = YAML::Clone(**game);
+    result.saved_game = *game ? YAML::Clone(**game) : YAML::Node(YAML::NodeType::Map);
     result.application_file = fs::absolute(application_file);
     result.application_text = ReadText(result.application_file);
     const auto native = YAML::Load(result.application_text);
@@ -139,17 +139,17 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
       overlay = *loaded;
     }
     auto merged = hm::config::ResolveProgramConfiguration(
-        baseline->values, user, **game, native, option_groups, settings_overlay.empty() ? nullptr : &overlay);
+        baseline->values, user, result.saved_game, native, option_groups, settings_overlay.empty() ? nullptr : &overlay);
     if (!merged.ok())
       return merged.status();
     result.configuration = std::move(*merged);
     const auto blend = ResolveProgramBlendSettings(
-        {baseline->values, user, **game}, result.configuration.values, result.configuration.ranks);
+        {baseline->values, user, result.saved_game}, result.configuration.values, result.configuration.ranks);
     if (!blend.ok())
       return blend.status();
     result.blend = blend->settings;
     const auto pano_n = ResolveProgramUseCudaPanoN(
-        {baseline->values, user, **game}, result.configuration.values, result.configuration.ranks);
+        {baseline->values, user, result.saved_game}, result.configuration.values, result.configuration.ranks);
     if (!pano_n.ok())
       return pano_n.status();
     result.use_cuda_pano_n = pano_n->enabled;
@@ -163,6 +163,8 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     if (!settings.ok())
       return settings.status();
     result.amd = *settings;
+    if (stages == LaunchStages::kPrepareCalibration)
+      return result;
     const fs::path user_directory = user_snapshot->path.parent_path();
     const hm::config::ReferenceRoots roots{
         result.application_file.parent_path(), baseline->root, result.game, user_directory, fs::current_path()};

@@ -54,6 +54,24 @@ int main(int argc, char** argv) {
     YAML::Node user = YAML::Load("rink: {camera: {zoom_in_aggressiveness: 37}}");
     user["paths"]["game-root"] = game_root.string();
     Write(user_dir / "hstream.yaml", user);
+    const auto prepare = hm::program::LoadProgramLaunchConfig(
+        "game",
+        config_root / "app.yaml",
+        {"stitching.calibration_frame_count=7"},
+        {},
+        hm::program::LaunchStages::kPrepareCalibration);
+    Check(prepare.ok(), prepare.status().ToString());
+    Check(
+        prepare->game == game_dir && prepare->saved_game.IsMap() && prepare->saved_game.size() == 0 &&
+            prepare->chapters[0].empty() && prepare->chapters[1].empty() && prepare->inference_file.empty() &&
+            prepare->configuration.values["stitching"]["calibration_frame_count"].as<int>() == 7,
+        "Preparing a fresh calibration did not preserve launch settings or assumed saved sources");
+    Check(
+        !fs::exists(game_dir / "_hockeymon" / "config.yaml"),
+        "Resolving calibration inputs published settings before ownership");
+    Check(
+        absl::IsFailedPrecondition(hm::program::LoadProgramLaunchConfig("game", config_root / "app.yaml", {}).status()),
+        "Saved playback accepted a game with no calibration");
     YAML::Node game = YAML::Load(
         "game:\n  videos: {left: [left0.mp4, left1.mp4], right: [right.mp4]}\n"
         "  stitching: {frame_offsets: {left: 2.5, right: 0}}\n"
