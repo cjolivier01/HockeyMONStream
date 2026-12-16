@@ -30,6 +30,7 @@ cc_test(
     deps = [
         ":calibration_sources",
         "//src/libs/common:process",
+        "//src/libs/media:stereo_frame_plan",
         "@com_google_absl//absl/cleanup",
     ],
 )
@@ -488,7 +489,7 @@ cc_library(
     srcs = ["CalibrationGraphSettings.cpp"],
     hdrs = ["CalibrationGraphSettings.h"],
     include_prefix = "hstream/src/libs/program",
-    deps = ["//src/libs/common:config_layers", "//src/libs/common:config_path"],
+    deps = ["//src/libs/common:config_layers", "//src/libs/common:config_path", "//src/libs/stitching:stitching_algorithms"],
 )
 
 cc_test(

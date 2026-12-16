@@ -60,6 +60,13 @@ absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequ
   if (!width.ok())
     return width.status();
 
+  const auto rotation = ResolveCalibrationRotation(r.launch.configuration);
+  if (!rotation.ok())
+    return rotation.status();
+  const auto renderer = ResolveCalibrationCanvasRenderer(r.launch.configuration);
+  if (!renderer.ok())
+    return renderer.status();
+
   const bool timed = r.pass == AmdCalibrationPass::kTimedMask;
   std::ostringstream properties;
   properties.precision(17);
@@ -67,8 +74,9 @@ absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequ
              << ";calibration-frame-count=" << *frame_count << ";calibration-run-generation=" << r.run_generation
              << ";calibration-playback-start-ns=" << r.playback_start
              << ";calibrate-field-mask=" << (r.pass != AmdCalibrationPass::kAlignment) << ";mask-preparation=1"
-             << ";max-output-width=" << *width << ";blend-mode=" << r.launch.blend.mode
-             << ";blend-feather-fraction=" << r.launch.blend.feather_fraction
+             << ";canvas-renderer=" << stitching::CanvasRendererName(*renderer)
+             << ";post-stitch-rotate-degrees=" << *rotation << ";max-output-width=" << *width
+             << ";blend-mode=" << r.launch.blend.mode << ";blend-feather-fraction=" << r.launch.blend.feather_fraction
              << ";compact-workspace=" << r.launch.amd.compact_stitch_workspace
              << ";use-cuda-pano-n=" << r.launch.use_cuda_pano_n;
   if (timed) {
@@ -79,8 +87,6 @@ absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequ
                << ";rink-mask-input-max-raw-bytes=" << limits->max_raw_bytes
                << ";rink-mask-input-max-file-bytes=" << limits->max_file_bytes;
   }
-  if (const auto angle = get_node(config, "stitching.post_stitch_rotate_degrees"); angle && angle->IsScalar())
-    properties << ";post-stitch-rotate-degrees=" << angle->as<double>();
   const auto stage = config["pipeline"]["hmstitcher"];
   // A zero calibration reference captures the first pairs at playback start,
   // even when playback starts later in the recording.

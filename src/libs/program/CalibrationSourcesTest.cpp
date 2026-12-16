@@ -11,6 +11,7 @@
 
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/libs/common/Process.h"
+#include "hstream/src/libs/media/StereoFramePlan.h"
 
 namespace fs = std::filesystem;
 
@@ -63,23 +64,41 @@ void MakeChapter(const fs::path& game) {
 void CheckPositions() {
   using hm::program::PlanCalibrationPositions;
   constexpr uint64_t second = 1000000000;
-  const auto first = PlanCalibrationPositions(0, second, "auto", 10 * second, second);
+  const auto first = PlanCalibrationPositions(0, second, "auto", 10 * second, 1, 1);
   Check(first.ok() && first->alignment_ns == second && !first->mask_ns, "Automatic reference must use Playback start");
-  const auto timed = PlanCalibrationPositions(2 * second, second, "-3", 10 * second, second);
+  const auto timed = PlanCalibrationPositions(2 * second, second, "-3", 10 * second, 1, 1);
   Check(
       timed.ok() && timed->alignment_ns == 2 * second && timed->mask_ns == 7 * second,
       "Independent alignment and end-relative mask reference");
-  const auto tail = PlanCalibrationPositions(-1, 0, "0", 10 * second, second);
+  const auto tail = PlanCalibrationPositions(-1, 0, "0", 10 * second, 1, 1);
   Check(tail.ok() && tail->alignment_ns == 9 * second && tail->mask_ns == 0, "Last complete pair bounds the tail");
-  const auto start = PlanCalibrationPositions(-int64_t(10 * second), second, "auto", 10 * second, second);
+  // The VA reader seeks to the first frame at or after the planned time.
+  // For three 30 fps frames, a rounded interval of 33333333 ns used to
+  // choose 66666667 ns, which advances the reader to the end of the clip.
+  for (const auto [fps_n, fps_d] : {std::pair{30, 1}, std::pair{60000, 1001}}) {
+    for (const int count : {1, 3, 60}) {
+      for (const double offset : {0., 0.25, 0.5}) {
+        const uint64_t end = std::ceil(offset) + count;
+        const uint64_t duration = (end - offset) * fps_d * second / fps_n;
+        const auto end_relative = PlanCalibrationPositions(-1, 0, "auto", duration, fps_n, fps_d);
+        Check(end_relative.ok(), end_relative.status().ToString());
+        const auto pair =
+            hm::media::PlanStereoFrames(double(end_relative->alignment_ns) / second, offset, offset, fps_n, fps_d);
+        Check(
+            pair.ok() && pair->left_frame == end - 1 && pair->right_frame == end - 1,
+            "End-relative seek must decode the last complete pair on the fractional clock");
+      }
+    }
+  }
+  const auto start = PlanCalibrationPositions(-int64_t(10 * second), second, "auto", 10 * second, 1, 1);
   Check(start.ok() && start->alignment_ns == 0, "Exact beginning relative to the end");
   Check(
-      !PlanCalibrationPositions(std::numeric_limits<int64_t>::min(), 0, "auto", second, second).ok() &&
-          !PlanCalibrationPositions(second, 0, "auto", second, second).ok() &&
-          !PlanCalibrationPositions(0, second, "auto", second, second).ok() &&
-          !PlanCalibrationPositions(0, 0, "1", second, second).ok() &&
-          !PlanCalibrationPositions(0, 0, "bad", second, second).ok() &&
-          !PlanCalibrationPositions(0, 0, "auto", second, 0).ok(),
+      !PlanCalibrationPositions(std::numeric_limits<int64_t>::min(), 0, "auto", second, 1, 1).ok() &&
+          !PlanCalibrationPositions(second, 0, "auto", second, 1, 1).ok() &&
+          !PlanCalibrationPositions(0, second, "auto", second, 1, 1).ok() &&
+          !PlanCalibrationPositions(0, 0, "1", second, 1, 1).ok() &&
+          !PlanCalibrationPositions(0, 0, "bad", second, 1, 1).ok() &&
+          !PlanCalibrationPositions(0, 0, "auto", second, 0, 1).ok(),
       "Invalid alignment, mask, duration or camera interval");
 }
 

@@ -85,8 +85,12 @@ absl::StatusOr<CalibrationReferencePositions> PlanCalibrationPositions(
     uint64_t playback_start_ns,
     const std::string& rink_mask_frame_time,
     uint64_t duration_ns,
-    uint64_t frame_interval_ns) {
-  if (frame_interval_ns == 0 || duration_ns == std::numeric_limits<uint64_t>::max() || duration_ns < frame_interval_ns)
+    int fps_n,
+    int fps_d) {
+  if (fps_n <= 0 || fps_d <= 0 || uint64_t(fps_d) * 1000000000 < uint64_t(fps_n))
+    return absl::InvalidArgumentError("Calibration requires a positive frame rate on the nanosecond clock");
+  const uint64_t period_numerator = uint64_t(fps_d) * 1000000000;
+  if (duration_ns == std::numeric_limits<uint64_t>::max() || duration_ns < period_numerator / fps_n)
     return absl::FailedPreconditionError("Calibration requires a complete frame on the synchronized recording clock");
   CalibrationReferencePositions result{playback_start_ns, std::nullopt};
   if (stitch_reference_ns != 0) {
@@ -95,7 +99,12 @@ absl::StatusOr<CalibrationReferencePositions> PlanCalibrationPositions(
     if (stitch_reference_ns < 0) {
       if (magnitude > duration_ns)
         return absl::OutOfRangeError("First calibration frame is outside the synchronized recording");
-      result.alignment_ns = std::min(duration_ns - magnitude, duration_ns - frame_interval_ns);
+      // Duration is truncated to whole nanoseconds. Round the period up here:
+      // a seek one nanosecond after the last frame advances the reader to EOS.
+      // A single frame can have a duration one nanosecond below that period.
+      const uint64_t period_ceil = (period_numerator + fps_n - 1) / fps_n;
+      const uint64_t last_seek = duration_ns > period_ceil ? duration_ns - period_ceil : 0;
+      result.alignment_ns = std::min(duration_ns - magnitude, last_seek);
     } else {
       result.alignment_ns = magnitude;
     }

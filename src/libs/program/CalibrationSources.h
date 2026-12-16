@@ -42,6 +42,7 @@ absl::StatusOr<CalibrationReferencePositions> PlanCalibrationPositions(
     uint64_t playback_start_ns,
     const std::string& rink_mask_frame_time,
     uint64_t duration_ns,
-    uint64_t frame_interval_ns);
+    int fps_n,
+    int fps_d);
 
 } // namespace hm::program
