@@ -1043,11 +1043,21 @@ absl::StatusOr<AssetSpec> AssetManager::EnsureNamedAtPath(
     const fs::path& target,
     const Limits& limits,
     const std::function<bool()>& cancelled) {
+  return EnsureNamedAtPath(configs, ConfigTransform{}, name, target, limits, cancelled);
+}
+
+absl::StatusOr<AssetSpec> AssetManager::EnsureNamedAtPath(
+    const std::vector<fs::path>& configs,
+    const ConfigTransform& transform,
+    const std::string& name,
+    const fs::path& target,
+    const Limits& limits,
+    const std::function<bool()>& cancelled) {
   if (name.empty())
     return absl::InvalidArgumentError("Requested pretrained asset name may not be empty");
   if (target.empty())
     return absl::InvalidArgumentError("Requested pretrained asset runtime target may not be empty");
-  auto assets = Discover(configs, limits);
+  auto assets = Discover(configs, transform, limits);
   if (!assets.ok())
     return assets.status();
   auto selected = select_named_assets(*assets, {name});

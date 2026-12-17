@@ -95,6 +95,13 @@ class AssetManager {
       const std::filesystem::path& target,
       const Limits& limits = {},
       const std::function<bool()>& cancelled = {});
+  static absl::StatusOr<AssetSpec> EnsureNamedAtPath(
+      const std::vector<std::filesystem::path>& configs,
+      const ConfigTransform& transform,
+      const std::string& name,
+      const std::filesystem::path& target,
+      const Limits& limits = {},
+      const std::function<bool()>& cancelled = {});
   // Ensures a trusted, caller-selected absolute cache target. URL and digest
   // remain mandatory; limits, symlink checks and atomic publication still apply.
   // Cancellation also interrupts lock waiting and the HTTPS transfer.

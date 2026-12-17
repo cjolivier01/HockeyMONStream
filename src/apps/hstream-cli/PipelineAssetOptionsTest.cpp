@@ -79,6 +79,7 @@ int main(int argc, char** argv) {
     std::ofstream parent(root / "configs" / "app.yaml");
     parent << "pretrained-assets:\n"
               "  - name: calibration model\n"
+              "    on-demand: true\n"
               "    url: https://example.invalid/calibration.bin\n"
               "    sha256: "
            << (hash.ok() ? *hash : std::string(64, '0'))
@@ -112,6 +113,15 @@ int main(int argc, char** argv) {
   ok &= expect(
       initial_assets.ok() && initial_assets->size() == 1 && initial_assets->front().name == "calibration model",
       "initial discovery must defer the default detector until saved game/user overrides are resolved");
+  fs::remove(root / "configs" / "default-detector.yaml");
+  const auto matcher = hm::assets::AssetManager::EnsureNamedAtPath(
+      {root / "configs" / "app.yaml"},
+      hm::pipeline_internal::defer_inference_asset_discovery,
+      "calibration model",
+      root / "pretrained" / "model.bin");
+  ok &= expect(
+      matcher.ok() && matcher->on_demand && matcher->target == root / "pretrained" / "model.bin",
+      "named matcher verification must succeed when the unused detector config is unavailable");
   auto nested = YAML::Load(
       "pipeline:\n  primary-gie:\n    config-file: default.yaml\n"
       "  secondary-gie0:\n    config-file: secondary.yaml\n  hmstitcher:\n    config-file: calibration.yaml\n");

@@ -258,7 +258,7 @@ void PrepareCalibrationAssets(
     const auto name = Take(hm::stitching::feature_matcher_asset_to_ensure(matcher, selected));
     if (!name.empty()) {
       const auto target = Take(hm::stitching::feature_matcher_model_target_path(matcher, selected));
-      const auto verified = Take(AssetManager::EnsureNamedAtPath(files, name, target, {}, cancelled));
+      const auto verified = Take(AssetManager::EnsureNamedAtPath(files, calibration_assets, name, target, {}, cancelled));
       Status(hm::stitching::bind_feature_matcher_model_path(matcher, verified.target, selected));
     }
   }
