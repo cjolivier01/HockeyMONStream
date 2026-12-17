@@ -14,6 +14,7 @@
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/AmdStitchedPlayback.h"
 #include "hstream/src/libs/program/VaOffscreenDisplay.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 
 namespace {
 using namespace hm;
@@ -39,7 +40,8 @@ void Run(const fs::path& app) {
          "max-output-width-applied=1\nmax-canvas-dimension-applied=0\n";
   std::ofstream(game / "_hockeymon" / "config.yaml")
       << "game: {videos: {left: [left.mp4], right: [right.mp4]}, stitching: {frame_offsets: {left: 0, right: 0}}}\n"
-         "stitching: {post_stitch_rotate_degrees: 0}\n";
+         "stitching: {post_stitch_rotate_degrees: 0}\n"
+         "hstream_ui: {stitching_calibration: {invalidation_id: solved, status: complete}}\n";
   gpu::test::WriteMain10Camera(game / "left.mp4", 384, 192, 25, 16, 72);
   gpu::test::WriteMain10Camera(game / "right.mp4", 256, 128, 50, 32, 135);
   setenv("HOME", tmp.path.c_str(), 1);
@@ -70,11 +72,13 @@ void Run(const fs::path& app) {
       launch.amd.cancellation_poll_ns,
       launch.amd.graph_reader_pool_frames};
   auto reader = Take(gpu::VaStereoVideo::Create({{src, src}, launch.chapters, launch.frame_offsets}, {}));
+  program::ProgramCalibrationRequest calibration{{}, {}, 448};
   auto run = [&](bool render,
                  const std::map<std::string, uintptr_t>& windows,
                  const std::string& active,
                  std::optional<double> scale,
-                 const std::string& input = {}) {
+                 const std::string& input = {},
+                 const std::string& expected_error = {}) {
     int commands[2];
     Check(pipe(commands) == 0 && dup2(commands[0], STDIN_FILENO) >= 0, "Cannot set up playback commands");
     close(commands[0]);
@@ -91,7 +95,7 @@ void Run(const fs::path& app) {
     program::AmdStitchedPlaybackRequest request{
         launch,
         *reader,
-        {{}, {}, 448},
+        calibration,
         0,
         8 * GST_SECOND / 25,
         {},
@@ -112,14 +116,48 @@ void Run(const fs::path& app) {
           clock_ok = clock_ok && sample.fps_n == 25 * sample.fps_d;
         },
         [] {}};
-    const auto result = Take(program::RunAmdStitchedPlayback(request));
+    auto played = program::RunAmdStitchedPlayback(request);
     close(commands[1]);
+    if (!expected_error.empty()) {
+      Check(
+          !played.ok() && played.status().message().find(expected_error) != std::string_view::npos && frames == 0,
+          "Restart accepted different inputs or failed elsewhere: " + played.status().ToString());
+      return std::string{};
+    }
+    const auto result = Take(std::move(played));
     Check(
         clock_ok && result.frames == (stopped ? 0 : 8) && result.tracks == 0 && frames == result.frames,
         "Wrong stitched playback frame count or mixed-rate pair clock");
     std::lock_guard lock(records_mutex);
     return records;
   };
+  const auto fingerprint = Take(stitching::CalibrationCameraFingerprint(launch.saved_game));
+  calibration.invalidation_id = "solved";
+  {
+    auto artifacts = Take(stitching::HuginProject::RecoverAndLock(game));
+    calibration.restart = program::ProgramCalibrationRequest::Restart{
+        fingerprint, Take(stitching::HuginProject::GenerationId(game, *artifacts))};
+  }
+  auto offsets = launch.frame_offsets;
+  offsets[0] += 1;
+  {
+    auto shifted = Take(gpu::VaStereoVideo::Create({{src, src}, launch.chapters, offsets}, {}));
+    reader.swap(shifted);
+    run(false, {}, {}, {}, {}, "Playback reader differs from the calibrated camera sources");
+    reader.swap(shifted);
+  }
+  auto edited = YAML::Clone(launch.saved_game);
+  edited["game"]["stitching"]["frame_offsets"]["left"] = offsets[0];
+  const auto publish = [&](const YAML::Node& config) {
+    auto lock = Take(stitching::GameConfigTransactionLock::Acquire(game));
+    const auto status = stitching::publish_game_config(game, YAML::Dump(config));
+    Check(status.ok(), status.ToString());
+  };
+  publish(edited);
+  run(false, {}, {}, {}, {}, "Camera sources changed during calibration");
+  publish(launch.saved_game);
+  run(false, {}, {}, {});
+  calibration.restart.reset();
   const auto discard = run(false, {}, {}, {});
   Check(discard.find("HSTREAM_AMD_STITCHED_PREVIEW") == std::string::npos, "FAKE opened a render window");
   const auto disabled = run(true, {}, {}, 0.0);

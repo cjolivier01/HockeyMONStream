@@ -1147,7 +1147,8 @@ cc_test(
     deps = [
         ":amd_stitched_playback", ":va_offscreen_display",
         "//src/libs/gpu/vaapi:va_camera_test_file", "//src/libs/gpu/vaapi:va_hip_frame",
-        "//src/libs/media:test_mp4", "//src/libs/stitching:homography_maps",
+        "//src/libs/media:test_mp4", "//src/libs/stitching:game_config", "//src/libs/stitching:homography_maps",
+        "//src/libs/stitching:hugin_project",
         "@opencv_linux//:opencv",
     ],
 )

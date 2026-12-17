@@ -274,7 +274,7 @@ void EnforceCalibrationCount(const char* name, unsigned count) {
   }
 }
 
-std::string Calibrate(
+hm::program::ProgramCalibrationRequest Calibrate(
     const hm::program::AmdPipelineOptions& args,
     hm::program::ProgramLaunchConfig& launch,
     GstClockTime start) {
@@ -308,9 +308,10 @@ std::string Calibrate(
   // the rink mask. Use the camera paths and offsets that made those maps.
   const bool pending_mask = reserved.cleanup == Cleanup::kNone && hm::program::HasPendingProgramMask(launch.saved_game);
   const bool reuse_maps = reserved.alignment_complete || pending_mask;
-  std::string camera_fingerprint;
+  hm::program::ProgramCalibrationRequest playback{args.saved_stitch_time, reserved.owner};
+  auto& completed = playback.restart.emplace();
   if (reuse_maps) {
-    camera_fingerprint = Take(hm::stitching::CalibrationCameraFingerprint(launch.saved_game));
+    completed.camera_fingerprint = Take(hm::stitching::CalibrationCameraFingerprint(launch.saved_game));
     auto saved = Take(
         hm::program::LoadProgramLaunchConfig(
             args.game,
@@ -318,7 +319,7 @@ std::string Calibrate(
             args.options,
             args.settings_overlay,
             hm::program::LaunchStages::kStitching));
-    Status(hm::stitching::ValidateCalibrationCameraFingerprint(saved.saved_game, camera_fingerprint));
+    Status(hm::stitching::ValidateCalibrationCameraFingerprint(saved.saved_game, completed.camera_fingerprint));
     Status(hm::program::ValidateSavedCalibrationSources(saved, saved.saved_game));
     launch.chapters = std::move(saved.chapters);
     launch.frame_offsets = saved.frame_offsets;
@@ -332,22 +333,23 @@ std::string Calibrate(
   }
   if (reserved.alignment_complete) {
     const auto width = launch.configuration.values["stitching"]["max_output_width"].as<int>();
-    std::string generation;
     {
       auto maps = Take(hm::stitching::lock_validated_stitching_artifacts(launch.game.string(), width));
       Require(bool(maps.artifact_lock), "The completed alignment no longer matches the saved artifacts");
-      generation = std::move(maps.generation_id);
+      completed.hugin_generation = std::move(maps.generation_id);
     }
     if (!make_mask) {
-      Status(hm::program::CompleteProgramAlignment(launch, reserved.owner, generation, camera_fingerprint, true));
-      return reserved.owner;
+      Status(
+          hm::program::CompleteProgramAlignment(
+              launch, reserved.owner, completed.hugin_generation, completed.camera_fingerprint, true));
+      return playback;
     }
     const double angle = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
     const auto mask_status =
         hm::get_node_value(launch.saved_game, "hstream_ui.stitching_calibration.rink_mask_status", std::string());
     if (mask_status != "omitted" && mask_status != "pending" &&
         hm::stitching::is_field_mask_configured_for_stitching_config(launch.game.string(), width, angle, reserved.owner))
-      return reserved.owner;
+      return playback;
   }
   check();
   if (!reuse_maps || make_mask)
@@ -383,7 +385,7 @@ std::string Calibrate(
     launch.chapters = std::move(fresh.chapters);
     launch.frame_offsets = fresh.frame_offsets;
     launch.flips = fresh.flips;
-    camera_fingerprint = std::move(fresh.camera_fingerprint);
+    completed.camera_fingerprint = std::move(fresh.camera_fingerprint);
   }
   const auto node = RenderNode(launch.amd.gpu_id);
   Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
@@ -403,7 +405,6 @@ std::string Calibrate(
           rate.fps_d));
   const auto run = [&](AmdCalibrationPass pass, GstClockTime position) {
     const auto token = Take(hm::game_operation::NewToken());
-    std::string generation;
     Status(
         hm::program::RunAmdCalibrationGraph(
             {launch,
@@ -412,13 +413,15 @@ std::string Calibrate(
              reserved.owner,
              token,
              mask_time,
-             camera_fingerprint,
+             completed.camera_fingerprint,
              position,
              start,
              cancelled,
-             &generation}));
+             &completed.hugin_generation}));
     if (pass == AmdCalibrationPass::kAlignment)
-      Status(hm::program::CompleteProgramAlignment(launch, reserved.owner, generation, camera_fingerprint, !make_mask));
+      Status(
+          hm::program::CompleteProgramAlignment(
+              launch, reserved.owner, completed.hugin_generation, completed.camera_fingerprint, !make_mask));
   };
   if (!reserved.alignment_complete || (make_mask && !at.mask_ns)) {
     run(make_mask && !at.mask_ns ? AmdCalibrationPass::kAlignmentWithAutoMask : AmdCalibrationPass::kAlignment,
@@ -427,7 +430,7 @@ std::string Calibrate(
   if (make_mask && at.mask_ns)
     run(AmdCalibrationPass::kTimedMask, *at.mask_ns);
   check();
-  return reserved.owner;
+  return playback;
 }
 
 hm::pano::BlendSettings StitchBlend(const hm::program::ProgramLaunchConfig& launch) {
@@ -718,7 +721,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
     }
   }
-  std::optional<std::string> calibrated_owner;
+  hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, args.expected_invalidation};
   bool restarting = false;
   const auto report_restart_failure = absl::MakeCleanup([&] {
     if (restarting)
@@ -731,7 +734,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                 hm::recording::ReplayMode::kOff,
         "Historical telemetry requires its original completed calibration");
     try {
-      calibrated_owner = Calibrate(args, launch, start);
+      calibration = Calibrate(args, launch, start);
     } catch (const std::exception& error) {
       g_print("HSTREAM_CALIBRATION stage=calibration status=failed message=%s\n", error.what());
       throw;
@@ -754,11 +757,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       g_print("HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted\n");
     }
   };
-  const hm::program::ProgramCalibrationRequest calibration{
-      args.saved_stitch_time,
-      calibrated_owner ? calibrated_owner : args.expected_invalidation,
-      static_cast<size_t>(Take(hm::program::ResolveCalibrationMaxWidth(launch.configuration)))};
+  calibration.max_output_width = Take(hm::program::ResolveCalibrationMaxWidth(launch.configuration));
   Status(hm::program::ValidateProgramCalibrationSelection(launch.saved_game, calibration));
+  if (calibration.restart)
+    Status(hm::program::ValidateSavedCalibrationSources(launch, launch.saved_game));
   if (args.calibration_only) {
     const auto node = RenderNode(launch.amd.gpu_id);
     Status(hm::gpu::SetVaImportMode(launch.amd.va_import));

@@ -13,6 +13,11 @@ struct ProgramCalibrationRequest {
   std::optional<std::string> reference_time, invalidation_id;
   // Effective canvas bound under which this launch loads the mapping generation.
   size_t max_output_width{0};
+  // Kept only across the transition from calibration to its own playback.
+  struct Restart {
+    std::string camera_fingerprint, hugin_generation;
+  };
+  std::optional<Restart> restart = std::nullopt;
 };
 
 // Compare against saved configuration, independently of launch overrides.
@@ -24,5 +29,6 @@ absl::Status ValidateProgramCalibrationSelection(const YAML::Node& saved, const 
 absl::Status ValidateLockedProgramCalibration(
     const std::filesystem::path& game,
     const ProgramCalibrationRequest& request,
-    const stitching::HuginProject::ArtifactLock& artifact_lock);
+    const stitching::HuginProject::ArtifactLock& artifact_lock,
+    const std::string& loaded_generation);
 } // namespace hm::program

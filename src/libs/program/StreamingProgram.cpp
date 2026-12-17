@@ -582,6 +582,13 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
               r.outputs.end(),
               [](const StreamingOutput& output) { return output.kind != VaProgramSinkKind::kDiscard; }),
       "A recording Program run with an archive needs its archives verified");
+  if (r.calibration.restart) {
+    Check(ValidateProgramCalibrationSelection(launch.saved_game, r.calibration));
+    Check(ValidateSavedCalibrationSources(launch, launch.saved_game));
+    Require(
+        r.reader.uses_sources(launch.chapters, launch.frame_offsets),
+        "Playback reader differs from the calibrated camera sources");
+  }
   Check(LoadAmdGraphPlugins());
   Require(register_hstream_batch_demux(), "Cannot register Program demux");
   Observations observed;
@@ -592,7 +599,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     Require(
         artifacts.artifact_lock && !artifacts.generation_id.empty(),
         "Streaming Program requires saved Hugin calibration");
-    Check(ValidateLockedProgramCalibration(launch.game, r.calibration, *artifacts.artifact_lock));
+    Check(ValidateLockedProgramCalibration(
+        launch.game, r.calibration, *artifacts.artifact_lock, artifacts.generation_id));
     observed.generation = Take(stitching::stitched_output_generation_id(
         artifacts.generation_id, rotation, artifacts.canvas_size.width, artifacts.canvas_size.height));
     canvas = {int(artifacts.canvas_size.width), int(artifacts.canvas_size.height)};

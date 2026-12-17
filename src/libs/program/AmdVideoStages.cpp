@@ -168,7 +168,8 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
     Require(
         artifacts.artifact_lock && artifacts.load_snapshot,
         absl::FailedPreconditionError("Program requires compatible saved stitching artifacts"));
-    Status(ValidateLockedProgramCalibration(config.game_directory, config.calibration, *artifacts.artifact_lock));
+    Status(ValidateLockedProgramCalibration(
+        config.game_directory, config.calibration, *artifacts.artifact_lock, artifacts.generation_id));
     pano::ControlMasks masks;
     // Either call below can end with the masks of a second load, from the files, under a lock
     // of its own, when the renderer's images could not be used or did not verify.
@@ -187,7 +188,8 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
     bool loaded_again = false;
     Status(stitching::VerifyLoadedControlMasks(&artifacts, config.game_directory, config.calibration.max_output_width, &masks, &loaded_again));
     if (masks_loaded_again || loaded_again)
-      Status(ValidateLockedProgramCalibration(config.game_directory, config.calibration, *artifacts.artifact_lock));
+      Status(ValidateLockedProgramCalibration(
+          config.game_directory, config.calibration, *artifacts.artifact_lock, artifacts.generation_id));
     Require(
         masks.canvas_width() == artifacts.canvas_size.width && masks.canvas_height() == artifacts.canvas_size.height,
         absl::FailedPreconditionError("Loaded Program control masks changed validated geometry"));
