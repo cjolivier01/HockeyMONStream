@@ -89,10 +89,34 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input, control_points: 750, frame_count: 3}}\n"
       "stitching: {camera_fov: broken-for-playback}\n");
   const std::string guard = "--clean-expected-invalidation-id=solve";
-  std::ofstream(seam) << "stale seam on a game without config.yaml";
-  Check(
-      run({"--clean"}) && !fs::exists(seam),
-      "Default clean did not find the bundled application from an unrelated working directory and baseline-only root");
+  const char* const empty_documents[] = {nullptr, "", "# No game overrides\n"};
+  for (const std::string mode : {"--clean", "--clean-from-control-points"}) {
+    for (const char* document : empty_documents) {
+      fs::remove(path);
+      if (document)
+        std::ofstream(path) << document;
+      std::ofstream(seam) << "generated seam";
+      std::ofstream(left) << "synchronized input";
+      Check(!run({mode, guard}) && fs::exists(seam) && fs::exists(left), "A stale guard admitted cleanup");
+      if (document) {
+        std::ifstream after(path);
+        Check(std::string(std::istreambuf_iterator<char>(after), {}) == document, "Stale guard rewrote config.yaml");
+      } else {
+        Check(!fs::exists(path), "Stale guard created config.yaml");
+      }
+      Check(
+          run({mode}) && !fs::exists(seam) && fs::exists(left) == (mode == "--clean-from-control-points"),
+          "Bundled cleanup failed on a game without private settings: " + mode);
+    }
+    for (const std::string document : {"settings\n", "[broken]\n", "settings: [\n"}) {
+      std::ofstream(path) << document;
+      std::ofstream(seam) << "generated seam";
+      std::ofstream(left) << "synchronized input";
+      Check(!run({mode}) && fs::exists(seam) && fs::exists(left), "Invalid game configuration admitted cleanup");
+      std::ifstream after(path);
+      Check(std::string(std::istreambuf_iterator<char>(after), {}) == document, "Rejected cleanup rewrote config.yaml");
+    }
+  }
   Check(hm::cli_test::CheckSelectedCleanup(game, [&](const std::vector<const char*>& flags) {
           return run({flags.begin(), flags.end()});
         }), "Selection replacement must validate the launch sampling before publishing or deleting artifacts");

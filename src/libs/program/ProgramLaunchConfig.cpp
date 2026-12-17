@@ -279,7 +279,7 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     }
     if (!*game && stages != LaunchStages::kPrepareCalibration && stages != LaunchStages::kCleanStitching)
       return absl::FailedPreconditionError("Program requires saved game configuration and calibration");
-    result.saved_game = *game ? YAML::Clone(**game) : YAML::Node(YAML::NodeType::Map);
+    result.saved_game.reset(*game ? YAML::Clone(**game) : YAML::Node(YAML::NodeType::Map));
     result.application_file = fs::absolute(application_file);
     result.application_text = ReadText(result.application_file);
     const auto native = YAML::Load(result.application_text);
@@ -290,7 +290,11 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
         return loaded.status();
       overlay = *loaded;
     }
-    YAML::Node game_settings = result.saved_game;
+    // A native save can leave an empty config.yaml. Keep the original document for
+    // cleanup's locked comparison, and apply its empty settings as a map.
+    YAML::Node game_settings = stages == LaunchStages::kCleanStitching && result.saved_game.IsNull()
+        ? YAML::Node(YAML::NodeType::Map)
+        : result.saved_game;
     const auto resolve = [&] {
       const bool prepare = stages == LaunchStages::kPrepareCalibration;
       if (prepare) {
