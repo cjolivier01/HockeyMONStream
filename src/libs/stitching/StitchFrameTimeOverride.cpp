@@ -198,8 +198,11 @@ absl::StatusOr<size_t> configured_stitching_calibration_frame_count_from_environ
   return static_cast<size_t>(parsed);
 }
 
-absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config) {
+absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config, bool clean_only) {
   const auto value = get_node(config, "hstream_ui.stitching_calibration.control_points");
+  // Older pending captures kept the budget only in the canonical game setting.
+  if (clean_only && !value && get_node(config, "stitching.control_point_limit"))
+    return read_control_point_limit(config);
   if (!value.has_value() || !value->IsScalar()) {
     return absl::InvalidArgumentError("Stitching calibration must persist a positive control_points value");
   }
@@ -294,7 +297,7 @@ absl::Status ValidatePendingStitchingCleanup(
       return absl::AbortedError("Stitching cleanup state changed before cleanup");
   }
   size_t points, count;
-  HM_ASSIGN_OR_RETURN(points, persisted_stitching_control_points(game));
+  HM_ASSIGN_OR_RETURN(points, persisted_stitching_control_points(game, /*clean_only=*/true));
   HM_ASSIGN_OR_RETURN(count, persisted_stitching_calibration_frame_count(game));
   HM_RETURN_IF_ERROR(enforce_stitching_control_points_environment(points, /*publish=*/false));
 

@@ -310,6 +310,24 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(run({"--clean", guard}) && !fs::exists(seam),
         "Lower-layer aliases displaced the worker's canonical saved frame count");
   fs::remove(defaults);
+  auto legacy_sampling = YAML::Clone(canonical_game);
+  legacy_sampling["stitching"]["control_point_limit"] = 400;
+  legacy_sampling["hstream_ui"]["stitching_calibration"].remove("control_points");
+  for (const char* scope : {"--clean", "--clean-from-control-points"}) {
+    write(legacy_sampling);
+    const auto before = YAML::Dump(load());
+    Check(!run({scope, guard, "--options=stitching.control_point_limit=401"}) && fs::exists(seam) &&
+              YAML::Dump(load()) == before,
+          "Cleanup displaced a legacy capture's canonical control-point limit");
+    setenv("HM_MAX_CONTROL_POINTS", "401", 1);
+    Check(!run({scope, guard}) && fs::exists(seam) && YAML::Dump(load()) == before,
+          "Cleanup allowed the worker environment to displace a legacy capture's control-point limit");
+    unsetenv("HM_MAX_CONTROL_POINTS");
+    Check(run({scope, guard}) && !fs::exists(seam), "Cleanup rejected a matching legacy control-point limit");
+  }
+  legacy_sampling["hstream_ui"]["stitching_calibration"]["control_points"] = "invalid";
+  write(legacy_sampling);
+  Check(!run({"--clean", guard}) && fs::exists(seam), "A canonical limit hid an invalid saved control-point stamp");
   auto unrepresentable = YAML::Clone(sampling);
   unrepresentable["hstream_ui"]["stitching_calibration"]["control_points"] = "2147483648";
   write(unrepresentable);

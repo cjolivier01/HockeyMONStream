@@ -23,7 +23,7 @@ absl::Status ValidateStitchingCleanupReference(
     const YAML::Node& game,
     const YAML::Node& lower,
     const std::optional<YAML::Node>& requested);
-absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config);
+absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config, bool clean_only = false);
 absl::Status enforce_stitching_control_points_environment(size_t control_points, bool publish = true);
 absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count, bool publish = true);
 // Check the launch against the persisted pending generation before offline cleanup can edit or delete anything.

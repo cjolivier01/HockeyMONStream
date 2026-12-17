@@ -8717,7 +8717,7 @@ absl::Status Configurator::complete_configuration(
     }
     if (loaded_status == "pending") {
       size_t control_points = 0;
-      HM_ASSIGN_OR_RETURN(control_points, persisted_stitching_control_points(config_));
+      HM_ASSIGN_OR_RETURN(control_points, persisted_stitching_control_points(config_, clean_requested));
       loaded_control_points = control_points;
       HM_ASSIGN_OR_RETURN(
           loaded_frame_count,
@@ -8816,7 +8816,7 @@ absl::Status Configurator::complete_configuration(
         stitching_artifacts_precleaned = true;
       } else if (current_status == "pending") {
         size_t current_control_points = 0;
-        HM_ASSIGN_OR_RETURN(current_control_points, persisted_stitching_control_points(current));
+        HM_ASSIGN_OR_RETURN(current_control_points, persisted_stitching_control_points(current, clean_requested));
         if (!loaded_control_points.has_value() || current_control_points != *loaded_control_points) {
           return absl::AbortedError("Stitching control-point limit changed before pipeline launch");
         }

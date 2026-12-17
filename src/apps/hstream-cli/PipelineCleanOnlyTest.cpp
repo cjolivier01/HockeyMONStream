@@ -204,6 +204,22 @@ int main(int argc, char** argv) {
     }
   }
 
+  const std::string legacy_sampling =
+      "stitching: {calibration_frame_count: 3, control_point_limit: 400}\n"
+      "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input}}\n";
+  const char* legacy_guard = "--clean-expected-invalidation-id=solve";
+  for (const char* scope : {"--clean", "--clean-from-control-points"}) {
+    std::ofstream(config) << legacy_sampling;
+    std::ofstream(seam) << "regenerated";
+    if (run_clean("fresh-clean-sampling", {scope, legacy_guard, "--options=stitching.control_point_limit=401"}, nullptr) ||
+        !fs::exists(seam) || config_bytes() != legacy_sampling ||
+        !run_clean("fresh-clean-sampling", {scope, legacy_guard}, nullptr) || fs::exists(seam)) {
+      std::cerr << "FAIL: guarded cleanup must match the legacy capture's canonical control-point limit\n";
+      fs::remove_all(root);
+      return 1;
+    }
+  }
+
   const fs::path partial_game = root / "games" / "partial-clean-only-test";
   fs::create_directories(partial_game / "_hockeymon");
   std::ofstream(partial_game / "_hockeymon/left.png") << "synchronized left input\n";
