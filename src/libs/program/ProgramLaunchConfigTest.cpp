@@ -240,6 +240,30 @@ int main(int argc, char** argv) {
         absl::IsAborted(hm::program::ReserveProgramCalibration(*changed, reserved->owner, false, 0).status()) &&
             YAML::Dump(claimed) == YAML::Dump(YAML::LoadFile(saved_path.string())),
         "A change to the inherited reference time redefined a pending solve");
+    auto saved_view = YAML::Clone(claimed);
+    auto view_state = saved_view["hstream_ui"]["stitching_calibration"];
+    view_state["reframe"]["source_owner"] = reserved->owner;
+    view_state["reframe"]["desired_owner"] = "view-owner";
+    view_state["reframe"]["source_backend_generation"] = YAML::Clone(stamp["backend_generation"]);
+    view_state["invalidation_id"] = "view-owner";
+    view_state["stale_from"] = "canvas";
+    view_state.remove("backend_generation");
+    Write(saved_path, saved_view);
+    auto changed_view = prepare_options({"stitching.stitch_frame_time=00:00:15"});
+    Check(changed_view.ok(), changed_view.status().ToString());
+    Check(
+        absl::IsAborted(hm::program::ReserveProgramCalibration(*changed_view, "view-owner", false, 0).status()) &&
+            YAML::Dump(saved_view) == YAML::Dump(YAML::LoadFile(saved_path.string())),
+        "An explicit runtime override silently changed a saved view's source reference");
+    auto reviewed = prepare_options();
+    Check(reviewed.ok(), reviewed.status().ToString());
+    const auto view_generation = hm::program::ReserveProgramCalibration(*reviewed, "view-owner", false, 2000000000);
+    Check(view_generation.ok(), view_generation.status().ToString());
+    Check(
+        reviewed->configuration.values["stitching"]["stitch_frame_time"].as<std::string>() == "00:00:00" &&
+            !static_cast<const YAML::Node&>(reviewed->saved_game)["stitching"]["stitch_frame_time"],
+        "Resuming a saved view lost its source reference or wrote it as a private preference");
+    Write(saved_path, claimed);
     user.remove("stitching");
     Write(user_dir / "hstream.yaml", user);
     auto restart = hm::program::LoadProgramLaunchConfig(

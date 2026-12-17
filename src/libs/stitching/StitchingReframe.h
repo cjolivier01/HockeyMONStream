@@ -25,6 +25,9 @@ struct StitchingReframeIntent {
   size_t runtime_max_canvas_dimension{0};
 };
 
+// The reference retained by the pending view's original solve, if both owner IDs match.
+std::optional<std::string> BoundStitchingReframeSourceReference(const YAML::Node& config);
+
 // Presence includes malformed non-null records, which must fail validation
 // before any caller attempts ordinary cleanup or matching.
 bool HasStitchingReframeIntent(const YAML::Node& config);

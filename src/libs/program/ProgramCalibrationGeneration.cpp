@@ -60,12 +60,24 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     if (!choices)
       return absl::InternalError("Missing effective calibration backend choices");
 
+    // A pending view reuses the source solve. Apply its reference below
+    // explicit game and launch settings, which must still agree with it.
+    const auto reframe_reference = stitching::BoundStitchingReframeSourceReference(saved);
+    const auto time_rank = launch.configuration.ranks.find("stitching.stitch_frame_time");
+    if (reframe_reference && (time_rank == launch.configuration.ranks.end() || time_rank->second < 2))
+      effective["stitching"]["stitch_frame_time"] = *reframe_reference;
     stitching::StitchingCalibrationControls controls;
     HM_ASSIGN_OR_RETURN(controls, stitching::ReadStitchingCalibrationControls(effective));
     std::optional<int64_t> desired_time, lower_time;
     HM_ASSIGN_OR_RETURN(desired_time, stitching::ParseRinkMaskFrameTime(controls.frame_time));
     HM_ASSIGN_OR_RETURN(
         lower_time, stitching::ParseRinkMaskFrameTime(lower["stitching"]["stitch_frame_time"].as<std::string>()));
+    if (reframe_reference) {
+      std::optional<int64_t> source_time;
+      HM_ASSIGN_OR_RETURN(source_time, stitching::ParseRinkMaskFrameTime(*reframe_reference));
+      if (source_time != desired_time)
+        return absl::AbortedError("Calibration reference time differs from the saved view's source solve");
+    }
     bool bind_reference = true;
     Cleanup cleanup = Cleanup::kNone;
     if (resume) {
@@ -95,7 +107,7 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
         // A pending promoted plan records the scan reference even if the old
         // game has no private preference. Check it below before publishing.
         const bool selected = state == "pending" && !choices->calibration_frame_selection_fingerprint.empty();
-        if (!selected && desired_time != lower_time)
+        if (!selected && !reframe_reference && desired_time != lower_time)
           return absl::AbortedError("Calibration reference time changed for the current generation");
         // Historical alignment can finish its mask without attesting a reference that its solve never recorded.
         bind_reference = state != "complete";
@@ -130,7 +142,7 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     }
     // A selected plan also binds the exact spelling in the private document.
     // Keep inherited time out of the private preferences while pinning it to this solve below.
-    if (choices->calibration_frame_selection_fingerprint.empty()) {
+    if (!reframe_reference && choices->calibration_frame_selection_fingerprint.empty()) {
       if (desired_time == lower_time)
         remove_yaml_key_path(worker, {"stitching", "stitch_frame_time"});
       else

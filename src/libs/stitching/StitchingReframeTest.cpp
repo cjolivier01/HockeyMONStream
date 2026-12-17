@@ -1178,7 +1178,8 @@ bool test_review_publication(
   require(reserve_stitching_backend_generation_in_config(before, "completed-solve", choices(before)));
   constexpr uint64_t source_start = 5'000'000'000, later_start = 11'000'000'000;
   if (inherited_reference) {
-    before["stitching"]["stitch_frame_time"] = FormatRinkMaskFrameTime(inherited_reference);
+    // The shared UI planner sees the new Defaults value in both merged documents.
+    before["stitching"]["stitch_frame_time"] = "00:00:23";
     auto state = before["hstream_ui"]["stitching_calibration"];
     state["status"] = "pending";
     require(bind_stitching_capture_reference(before, "completed-solve", *inherited_reference, source_start));
@@ -1208,8 +1209,10 @@ bool test_review_publication(
     const auto effective = YAML::Clone(desired);
     if (inherited)
       desired["stitching"].remove("stitch_frame_time");
-    if (!value(
-            PrepareResolvedStitchingReframeIntentLocked(root, before, effective, "review-owner", desired, nullptr, true)))
+    const auto plan = value(PrepareStitchingCalibrationControlsLocked(
+        root, value(ReadStitchingCalibrationState(desired, before)), value(ReadStitchingCalibrationControls(effective)),
+        before, effective, "review-owner", false, false, false, false, desired));
+    if (!plan.alignment_reused || !plan.review_required)
       throw std::runtime_error("Review fixture did not retain alignment");
     pending(desired, "review-owner");
     if (reserved)

@@ -7001,6 +7001,20 @@ game:
     calibration["artifacts_invalidated"] = false;
     calibration["reframe"] = "malformed-but-must-preserve-the-alignment";
     protected_config["stitching"].remove("control_point_selection");
+    auto inherited_view = YAML::Clone(protected_config);
+    inherited_view["stitching"].remove("stitch_frame_time");
+    auto view_state = inherited_view["hstream_ui"]["stitching_calibration"];
+    view_state.remove("backend_generation");
+    view_state["reframe"] = YAML::Load(
+        "{desired_owner: protected-view, source_owner: original-solve, "
+        "source_backend_generation: {invalidation_id: original-solve, stitch_frame_time: '-00:00:01'}}");
+    ok &= expect(
+        hm::stitching::publish_game_config(reframe_dir, YAML::Dump(inherited_view) + "\n").ok(),
+        "Save pending view with an inherited source reference");
+    hm::Configurator inherited("protected-reframe", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        inherited.configure().ok() && inherited.config()["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01",
+        "The CLI must restore the source solve's reference before running a pending view edit");
     const std::string saved = YAML::Dump(protected_config) + "\n";
     ok &= expect(hm::stitching::publish_game_config(reframe_dir, saved).ok(), "pending view fixture must publish");
     std::ofstream(reframe_dir / "_hockeymon/autooptimiser_out.pto") << "saved accepted alignment\n";

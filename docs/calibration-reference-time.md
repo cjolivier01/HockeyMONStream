@@ -34,8 +34,9 @@ reference wraps a multi-pair sample. A retry must use those same values.
 A promoted frame selection keeps its original scan reference and the physical
 timestamps of its chosen frames. Changing Defaults cannot move that scan.
 If Play discovers missing alignment maps, the existing owner must still use
-its recorded capture. Reframing keeps the original solve's reference and any
-Playback start it recorded, even when ordinary playback starts elsewhere.
+its recorded capture. Reframing keeps the original solve's reference after
+Defaults changes. It carries the recorded Playback start even when ordinary
+playback starts elsewhere.
 An unchanged desktop or browser Play carries that clock to its new runtime
 owner after checking the backend choices of the completed or pending solve.
 An unguarded forced solve gets a new owner and can start

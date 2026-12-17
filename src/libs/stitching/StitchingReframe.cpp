@@ -69,6 +69,24 @@ void overlay(YAML::Node& destination, const YAML::Node& source) {
   }
 }
 
+std::optional<std::string> reframe_reference(const YAML::Node& config) {
+  const auto state = calibration(config);
+  // A view edit keeps the reference that produced the original maps. Once its
+  // new owner is pending, the source claim is retained in the edit itself.
+  auto reference = saved_stitch_frame_time(config);
+  if (!reference && text_or(node_at(state, {"status"})) == "complete" &&
+      !text_or(node_at(state, {"backend_generation", "invalidation_id"})).empty()) {
+    // An unchanged Play can allocate a runtime owner before starting. Capture
+    // validates the original completed backend claim against the published maps.
+    const auto time = node_at(state, {"backend_generation", "stitch_frame_time"});
+    if (time.IsScalar())
+      reference = time.as<std::string>();
+  }
+  if (!reference)
+    reference = BoundStitchingReframeSourceReference(config);
+  return reference;
+}
+
 absl::StatusOr<YAML::Node> effective_config(const YAML::Node& config) {
   if (!config || !config.IsMap())
     return absl::InvalidArgumentError("Reframe configuration must be a map");
@@ -95,26 +113,7 @@ absl::StatusOr<YAML::Node> effective_config(const YAML::Node& config) {
   // the saved solver tuple.
   const auto state = calibration(config);
   const auto intent = node_at(state, {"reframe"});
-  // A view edit keeps the reference that produced the original maps. Once its
-  // new owner is pending, the source claim is retained in the edit itself.
-  auto reference = saved_stitch_frame_time(config);
-  if (!reference && text_or(node_at(state, {"status"})) == "complete" &&
-      !text_or(node_at(state, {"backend_generation", "invalidation_id"})).empty()) {
-    // An unchanged Play can allocate a runtime owner before starting. Capture
-    // validates the original completed backend claim against the published maps.
-    const auto time = node_at(state, {"backend_generation", "stitch_frame_time"});
-    if (time.IsScalar())
-      reference = time.as<std::string>();
-  }
-  if (!reference && intent.IsMap() &&
-      text_or(intent["desired_owner"]) == text_or(node_at(state, {"invalidation_id"}))) {
-    const auto source = node_at(intent, {"source_backend_generation"});
-    const auto source_owner = text_or(intent["source_owner"]);
-    const auto time = node_at(source, {"stitch_frame_time"});
-    if (!source_owner.empty() && source_owner == text_or(node_at(source, {"invalidation_id"})) && time.IsScalar())
-      reference = time.as<std::string>();
-  }
-  if (reference)
+  if (const auto reference = reframe_reference(config))
     effective["stitching"]["stitch_frame_time"] = *reference;
   const auto selection = node_at(config, {"stitching", "control_point_selection"});
   if (intent.IsMap() && (!selection || selection.IsNull())) {
@@ -714,6 +713,20 @@ absl::StatusOr<std::string> FileSha256(
   return file_sha256(path, maximum_bytes, follow_symlink);
 }
 
+std::optional<std::string> BoundStitchingReframeSourceReference(const YAML::Node& config) {
+  const auto state = calibration(config);
+  const auto intent = node_at(state, {"reframe"});
+  const auto owner = text_or(node_at(state, {"invalidation_id"}));
+  if (!intent.IsMap() || owner.empty() || text_or(intent["desired_owner"]) != owner)
+    return std::nullopt;
+  const auto source = node_at(intent, {"source_backend_generation"});
+  const auto source_owner = text_or(intent["source_owner"]);
+  const auto time = node_at(source, {"stitch_frame_time"});
+  if (!source_owner.empty() && source_owner == text_or(node_at(source, {"invalidation_id"})) && time.IsScalar())
+    return time.as<std::string>();
+  return std::nullopt;
+}
+
 bool HasStitchingReframeIntent(const YAML::Node& config) {
   const YAML::Node value = node_at(config, {"hstream_ui", "stitching_calibration", "reframe"});
   return value && !value.IsNull();
@@ -788,6 +801,18 @@ static absl::StatusOr<bool> prepare_reframe_intent_locked(
     } else {
       HM_ASSIGN_OR_RETURN(before, effective_config(before_config));
       HM_ASSIGN_OR_RETURN(desired, effective_config(desired_config));
+    }
+    // An unchanged inherited preference in the two merged UI forms may now
+    // come from a newer Defaults file. The compact game's claim still owns
+    // the reference of the alignment being edited.
+    const auto preference = node_at(desired_private, {"stitching", "stitch_frame_time"});
+    if ((!preference || preference.IsNull()) &&
+        text_or(node_at(before, {"stitching", "stitch_frame_time"})) ==
+            text_or(node_at(desired, {"stitching", "stitch_frame_time"}))) {
+      if (const auto reference = reframe_reference(desired_private)) {
+        before["stitching"]["stitch_frame_time"] = *reference;
+        desired["stitching"]["stitch_frame_time"] = *reference;
+      }
     }
     Snapshot original;
     Snapshot requested;

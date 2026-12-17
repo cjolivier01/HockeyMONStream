@@ -174,7 +174,9 @@ absl::StatusOr<std::optional<std::string>> checked_stitch_frame_reference(
     const YAML::Node& game,
     const std::optional<YAML::Node>& requested = std::nullopt) {
   try {
-    const auto bound = stitching::bound_stitch_frame_time(game);
+    auto bound = stitching::bound_stitch_frame_time(game);
+    if (!bound)
+      bound = stitching::BoundStitchingReframeSourceReference(game);
     if (!bound)
       return std::nullopt;
     const auto time = stitch_frame_time_to_nanoseconds(*bound);
