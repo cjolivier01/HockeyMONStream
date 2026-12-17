@@ -1,6 +1,7 @@
 #include "hstream/src/libs/common/ConfigLayers.h"
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 
 #include "absl/strings/str_split.h"
@@ -9,6 +10,15 @@
 
 namespace hm::config {
 namespace {
+constexpr std::array<const char*, 4> kFrameCountPaths{
+    "pipeline.hmstitcher.calibration-frame-count",
+    "pipeline.hmstitcher.calibration_frame_count",
+    "hstream_ui.stitching_calibration.frame_count",
+    "stitching.calibration_frame_count"};
+constexpr std::array<const char*, 2> kControlPointPaths{
+    "hstream_ui.stitching_calibration.control_points",
+    "stitching.control_point_limit"};
+
 YAML::Node MergeRaw(const YAML::Node& base, const YAML::Node& overlay, bool warn_if_key_not_in_dest) {
   if (!overlay.IsMap()) {
     return base;
@@ -78,11 +88,20 @@ void RecordLeafRanks(const YAML::Node& input, const std::string& prefix, int ran
   }
 }
 
+bool IsCalibrationSamplingOption(const std::string& path) {
+  return std::find(kFrameCountPaths.begin(), kFrameCountPaths.end(), path) != kFrameCountPaths.end() ||
+      std::find(kControlPointPaths.begin(), kControlPointPaths.end(), path) != kControlPointPaths.end();
+}
+
+bool HasExplicitControlPointLimit(const LeafRanks& ranks) {
+  return std::any_of(kControlPointPaths.begin(), kControlPointPaths.end(), [&](const char* path) {
+    const auto rank = ranks.find(path);
+    return rank != ranks.end() && rank->second == 3;
+  });
+}
+
 absl::StatusOr<std::optional<size_t>> ExplicitCalibrationFrameCount(const YAML::Node& values, const LeafRanks& ranks) {
-  for (const char* path : {"pipeline.hmstitcher.calibration-frame-count",
-                           "pipeline.hmstitcher.calibration_frame_count",
-                           "hstream_ui.stitching_calibration.frame_count",
-                           "stitching.calibration_frame_count"}) {
+  for (const char* path : kFrameCountPaths) {
     const auto rank = ranks.find(path);
     if (rank != ranks.end() && rank->second == 3)
       return ReadFrameCount(values, path);

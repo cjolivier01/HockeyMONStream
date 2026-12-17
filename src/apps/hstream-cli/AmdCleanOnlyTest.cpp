@@ -122,6 +122,66 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       run({"--clean"}) && !fs::exists(seam),
       "Default clean did not find the bundled application from an unrelated working directory and baseline-only root");
+  const auto empty = YAML::Load("{}");
+  auto finished = YAML::Clone(saved);
+  finished["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+  finished["stitching"]["calibration_frame_count"] = 3;
+  const std::string new_time = "--stitch-frame-time=00:00:02";
+  for (const auto& original : {empty, finished}) {
+    for (const auto& option :
+         {"pipeline.hmstitcher.calibration_frame_count=bad",
+          "hstream_ui.stitching_calibration.control_points=invalid"}) {
+      write(original);
+      Check(
+          !run({"--clean", new_time, "--options=" + std::string(option)}) && fs::exists(seam) && fs::exists(left) &&
+              YAML::Dump(load()) == YAML::Dump(original),
+          "Invalid sampling setting changed a fresh calibration: " + std::string(option));
+    }
+    const std::vector<std::string> flags{
+        "--clean",
+        new_time,
+        "--options=pipeline.hmstitcher.calibration-frame-count=7,"
+        "stitching.calibration_frame_count=5,hstream_ui.stitching_calibration.control_points=600"};
+    for (const auto& [key, value] :
+         {std::pair{"HM_MAX_CONTROL_POINTS", "601"}, std::pair{"HM_STITCH_CALIBRATION_FRAME_COUNT", "5"}}) {
+      write(original);
+      setenv(key, value, 1);
+      Check(
+          !run(flags) && fs::exists(seam) && fs::exists(left) && YAML::Dump(load()) == YAML::Dump(original),
+          "Conflicting worker sampling changed a fresh calibration: " + std::string(key));
+      unsetenv(key);
+    }
+    write(original);
+    Check(run(flags) && !fs::exists(seam), "Fresh calibration could not use explicit launch sampling");
+    const auto stamp = load()["hstream_ui"]["stitching_calibration"];
+    Check(
+        stamp["frame_count"].as<int>() == 7 && stamp["control_points"].as<int>() == 600,
+        "Fresh calibration discarded the launch sampling settings");
+    std::ofstream(seam) << "regenerated";
+    Check(run(flags) && !fs::exists(seam), "The same launch rejected the new generation's saved sampling");
+  }
+  write(empty);
+  setenv("HM_MAX_CONTROL_POINTS", "630", 1);
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "6", 1);
+  Check(run({"--clean", new_time}) && !fs::exists(seam), "Fresh calibration could not use environment sampling");
+  unsetenv("HM_MAX_CONTROL_POINTS");
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  const auto environment_stamp = load()["hstream_ui"]["stitching_calibration"];
+  Check(
+      environment_stamp["frame_count"].as<int>() == 6 && environment_stamp["control_points"].as<int>() == 630,
+      "Fresh calibration lost its environment sampling settings");
+
+  const fs::path defaults = root / "home/.config/hstream-ui/defaults.yaml";
+  fs::create_directories(defaults.parent_path());
+  std::ofstream(defaults) << "stitching: {calibration_frame_count: 8, control_point_limit: 640}\n";
+  write(empty);
+  Check(run({"--clean", new_time}) && !fs::exists(seam), "Fresh calibration could not inherit capture defaults");
+  const auto inherited = load()["hstream_ui"]["stitching_calibration"];
+  Check(
+      inherited["frame_count"].as<int>() == 8 && inherited["control_points"].as<int>() == 640,
+      "Fresh calibration lost its inherited capture defaults");
+  fs::remove(defaults);
+
   enum class StopMethod { kSignal, kRequestStop, kRepresentedRequestStop };
   for (auto method : {StopMethod::kSignal, StopMethod::kRequestStop, StopMethod::kRepresentedRequestStop}) {
     write(saved);
@@ -244,8 +304,6 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   auto canonical_game = YAML::Clone(sampling);
   canonical_game["stitching"]["calibration_frame_count"] = 3;
   canonical_game["hstream_ui"]["stitching_calibration"].remove("frame_count");
-  const fs::path defaults = root / "home/.config/hstream-ui/defaults.yaml";
-  fs::create_directories(defaults.parent_path());
   std::ofstream(defaults) << "hstream_ui: {stitching_calibration: {frame_count: 4}}\n"
                           << "pipeline: {hmstitcher: {calibration-frame-count: 5}}\n";
   write(canonical_game);

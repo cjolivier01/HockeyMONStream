@@ -19,6 +19,9 @@ using LeafRanks = std::map<std::string, int>;
 YAML::Node MergeNodes(const YAML::Node& base, const YAML::Node& overlay, bool warn_if_key_not_in_dest);
 void RecordLeafRanks(const YAML::Node& overlay, const std::string& prefix, int rank, LeafRanks& ranks);
 
+bool IsCalibrationSamplingOption(const std::string& path);
+bool HasExplicitControlPointLimit(const LeafRanks& ranks);
+
 // The launch can use either native spelling, UI bookkeeping or the canonical count, in that order.
 // Without a launch setting, the worker takes the canonical count from the merged persistent layers.
 absl::StatusOr<std::optional<size_t>> ExplicitCalibrationFrameCount(const YAML::Node& values, const LeafRanks& ranks);

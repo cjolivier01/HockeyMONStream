@@ -55,5 +55,6 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     const YAML::Node& lower,
     const YAML::Node& effective,
     int64_t requested_ns,
-    const std::string& expected_owner);
+    const std::string& expected_owner,
+    const std::map<std::string, int>* cleanup_ranks);
 } // namespace hm::stitching

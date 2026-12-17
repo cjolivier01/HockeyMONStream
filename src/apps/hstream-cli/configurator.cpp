@@ -8039,7 +8039,8 @@ absl::Status Configurator::persist_effective_stitching_backend_choices(
 
 absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
     const std::string& normalized_stitch_frame_time,
-    const std::string& expected_invalidation_id) {
+    const std::string& expected_invalidation_id,
+    bool clean_only) {
   const std::string requested = normalized_stitch_frame_time.empty() ? "00:00:00" : normalized_stitch_frame_time;
   int64_t requested_time_ns = 0;
   try {
@@ -8080,7 +8081,12 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
   HM_ASSIGN_OR_RETURN(
       edit,
       stitching::ReconcileStitchFrameTimeOverride(
-          latest, lower_layer_config_, config_, requested_time_ns, reconciled_invalidation_id));
+          latest,
+          lower_layer_config_,
+          config_,
+          requested_time_ns,
+          reconciled_invalidation_id,
+          clean_only ? &explicit_value_ranks_ : nullptr));
   if (edit.fixed_reference) {
     config_["stitching"]["stitch_frame_time"] = *edit.fixed_reference;
     return false;
@@ -8099,6 +8105,8 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
   const auto calibration = get_node(latest, "hstream_ui.stitching_calibration");
   if (calibration.has_value()) {
     config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(*calibration);
+    if (clean_only && (*calibration)["frame_count"])
+      config_["stitching"]["calibration_frame_count"] = YAML::Clone((*calibration)["frame_count"]);
   } else {
     remove_yaml_key_path(config_, {"hstream_ui", "stitching_calibration"});
   }

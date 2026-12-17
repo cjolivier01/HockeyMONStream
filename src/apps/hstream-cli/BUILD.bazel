@@ -442,6 +442,7 @@ cc_test(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["PipelineCleanOnlyTest.cpp"],
+    deps = ["@yaml-cpp"],
     args = [
         "$(location :hstream-cli)",
         "$(location //configs:ds_hockey_configure_stitching.yaml)",

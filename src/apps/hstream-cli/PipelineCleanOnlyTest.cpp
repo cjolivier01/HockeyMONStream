@@ -9,6 +9,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "yaml-cpp/yaml.h"
+
 namespace fs = std::filesystem;
 
 int main(int argc, char** argv) {
@@ -128,6 +130,55 @@ int main(int argc, char** argv) {
                                                   /*append_calibration_config=*/false,
                                                   /*unrelated_working_directory=*/true) &&
       !fs::exists(full_game / "_hockeymon/seam_file.png");
+
+  const fs::path sampling = root / "games/fresh-clean-sampling/_hockeymon";
+  fs::create_directories(sampling);
+  const auto seam = sampling / "seam_file.png", config = sampling / "config.yaml";
+  std::ofstream(seam) << "seam";
+  const char* time = "--stitch-frame-time=00:00:02";
+  const std::vector<const char*> explicit_sampling{
+      "--clean", time, "--options=stitching.calibration_frame_count=7,stitching.control_point_limit=600"};
+  if (run_clean(
+          "fresh-clean-sampling",
+          {"--clean", time, "--options=pipeline.hmstitcher.calibration_frame_count=bad"},
+          nullptr) ||
+      !fs::exists(seam) || fs::exists(config) || !run_clean("fresh-clean-sampling", explicit_sampling, nullptr) ||
+      fs::exists(seam)) {
+    std::cerr << "FAIL: fresh cleanup must validate explicit sampling before publication and deletion\n";
+    fs::remove_all(root);
+    return 1;
+  }
+  const auto stamp = YAML::LoadFile(config.string())["hstream_ui"]["stitching_calibration"];
+  std::ofstream(seam) << "regenerated";
+  if (stamp["frame_count"].as<int>() != 7 || stamp["control_points"].as<int>() != 600 ||
+      !run_clean("fresh-clean-sampling", explicit_sampling, nullptr) || fs::exists(seam)) {
+    std::cerr << "FAIL: repeating the same cleanup must agree with the newly persisted sampling\n";
+    fs::remove_all(root);
+    return 1;
+  }
+
+  std::ofstream(config) << "stitching: {calibration_frame_count: 3}\n"
+                        << "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: completed, "
+                        << "frame_count: 3, control_points: 750}}\n";
+  std::ofstream(seam) << "old seam";
+  const std::vector<const char*> successor{
+      "--clean",
+      time,
+      "--options=pipeline.hmstitcher.calibration-frame-count=1,stitching.calibration_frame_count=5,"
+      "hstream_ui.stitching_calibration.control_points=600"};
+  if (!run_clean("fresh-clean-sampling", successor, nullptr) || fs::exists(seam)) {
+    std::cerr << "FAIL: a completed calibration could not accept new launch sampling\n";
+    fs::remove_all(root);
+    return 1;
+  }
+  const auto next = YAML::LoadFile(config.string())["hstream_ui"]["stitching_calibration"];
+  std::ofstream(seam) << "regenerated";
+  if (next["frame_count"].as<int>() != 1 || next["control_points"].as<int>() != 600 ||
+      !run_clean("fresh-clean-sampling", successor, nullptr) || fs::exists(seam)) {
+    std::cerr << "FAIL: completed cleanup failed to retain or reuse the winning sampling options\n";
+    fs::remove_all(root);
+    return 1;
+  }
 
   const fs::path partial_game = root / "games" / "partial-clean-only-test";
   fs::create_directories(partial_game / "_hockeymon");

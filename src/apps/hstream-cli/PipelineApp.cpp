@@ -100,6 +100,7 @@
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/assets/AssetManager.h"
 #include "hstream/src/libs/camera/AutoFocus.h"
+#include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ManagedObject.h"
 #include "hstream/src/libs/common/PreviewOverlayMeta.h"
 #include "hstream/src/libs/common/Status.h"
@@ -1543,7 +1544,8 @@ absl::Status PipelineApplication::configureInstances(
             if (current_stage_ < 0 && kv_item.first != "runtime.gpu_memory_profile" &&
                 kv_item.first != "runtime.gpu-memory-profile" && kv_item.first != "stitching.canvas_renderer" &&
                 kv_item.first != "pipeline.hmstitcher.canvas-renderer" &&
-                kv_item.first != "stitching.stitch_frame_time" && kv_item.first != "playback.start_seconds") {
+                kv_item.first != "stitching.stitch_frame_time" && kv_item.first != "playback.start_seconds" &&
+                !(clean_only_requested && hm::config::IsCalibrationSamplingOption(kv_item.first))) {
               continue;
             }
             layer[kv_item.first] = kv_item.second;
@@ -1717,7 +1719,7 @@ absl::Status PipelineApplication::configureInstances(
         HM_ASSIGN_OR_RETURN(
             stitch_frame_time_changed,
             app_ctx->configurator().reconcile_stitch_frame_time_override(
-                stitch_frame_time_override_config_value_, expected_owner));
+                stitch_frame_time_override_config_value_, expected_owner, clean_only_requested));
         if (stitch_frame_time_changed) {
           if (!expected_owner.empty()) {
             // Reconciliation checked this guard under the game lock. A deliberate

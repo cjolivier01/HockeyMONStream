@@ -376,7 +376,8 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     const YAML::Node& lower,
     const YAML::Node& effective,
     int64_t requested_ns,
-    const std::string& expected_owner) try {
+    const std::string& expected_owner,
+    const config::LeafRanks* cleanup_ranks) try {
   const std::string requested = FormatRinkMaskFrameTime(requested_ns);
   int64_t lower_ns;
   HM_ASSIGN_OR_RETURN(lower_ns, private_stitch_frame_time(lower));
@@ -417,18 +418,35 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     HM_ASSIGN_OR_RETURN(configured_limit, read_control_point_limit(effective));
     size_t points = static_cast<size_t>(configured_limit);
     const auto saved_points = get_node(game, "hstream_ui.stitching_calibration.control_points");
-    if (saved_points) {
+    const bool launch_points = cleanup_ranks && config::HasExplicitControlPointLimit(*cleanup_ranks);
+    if (saved_points && !launch_points) {
       points = saved_points->as<size_t>();
       if (!points)
         return absl::InvalidArgumentError("Stitching control points must be a positive integer");
-    } else if (const char* value = std::getenv("HM_MAX_CONTROL_POINTS"); value && *value) {
+    } else if (const char* value = std::getenv("HM_MAX_CONTROL_POINTS"); value && *value && !launch_points) {
       const char* end = value + std::strlen(value);
       const auto parsed = std::from_chars(value, end, points);
       if (parsed.ec != std::errc{} || parsed.ptr != end || points == 0)
         return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive platform-sized integer");
     }
+    std::optional<size_t> requested_count;
+    if (cleanup_ranks)
+      HM_ASSIGN_OR_RETURN(requested_count, config::ExplicitCalibrationFrameCount(effective, *cleanup_ranks));
     size_t count;
-    HM_ASSIGN_OR_RETURN(count, saved_or_environment_stitching_calibration_frame_count(game));
+    const auto saved_count = get_node(game, "stitching.calibration_frame_count");
+    const char* environment_count = std::getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+    if (requested_count) {
+      count = *requested_count;
+      // A stored canonical preference and its generation stamp must describe the same capture.
+      if (saved_count)
+        game["stitching"]["calibration_frame_count"] = count;
+    } else if (
+        cleanup_ranks && !(environment_count && *environment_count) && !saved_count &&
+        !get_node(game, "hstream_ui.stitching_calibration.frame_count")) {
+      HM_ASSIGN_OR_RETURN(count, config::EffectiveCalibrationFrameCount(effective, *cleanup_ranks));
+    } else {
+      HM_ASSIGN_OR_RETURN(count, saved_or_environment_stitching_calibration_frame_count(game));
+    }
     auto stamp = game["hstream_ui"]["stitching_calibration"];
     stamp["control_points"] = points;
     stamp["frame_count"] = count;
@@ -437,6 +455,8 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     stamp["stale_from"] = "input";
     stamp["artifacts_invalidated"] = false;
     stamp["invalidation_id"] = owner;
+    if (cleanup_ranks)
+      HM_RETURN_IF_ERROR(ValidatePendingStitchingCleanup(game, game));
     ClearStitchingReframeIntent(game);
   }
   return StitchFrameTimeEdit{changed, true, std::nullopt};
