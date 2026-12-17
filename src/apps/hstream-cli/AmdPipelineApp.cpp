@@ -666,6 +666,7 @@ void CleanStitching(
           std::filesystem::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
       if (YAML::Dump(latest) != YAML::Dump(saved))
         throw Failure(absl::AbortedError("Game settings changed before stitching cleanup"));
+      Status(recover_player_frame_selection(launch.game, saved).status());
       Status(ValidatePendingStitchingCleanup(
           saved, config, launch.configuration.ranks, args.saved_stitch_time.has_value()));
       // A reserved capture overrides inherited defaults. Only settings supplied
@@ -679,13 +680,7 @@ void CleanStitching(
       Status(ValidateStitchingCleanupReference(saved, lower, requested));
       // A completed capture edit checks the live output owner. Recover an abandoned
       // legacy generation in this snapshot so a later refusal leaves the file intact.
-      bool recovered_output = false;
-      if (hm::get_node(saved, "rink.stitched_output_pending_generation") ||
-          hm::get_node(saved, "rink.stitched_output_pending_authorization_id")) {
-        recovered_output = Take(reconcile_inactive_live_stitched_output_locked(launch.game, saved));
-        if (Take(live_stitched_output_authorization_is_active(saved)))
-          throw Failure(absl::AbortedError("Live stitched-output authorization prevents cleanup"));
-      }
+      Status(reconcile_stitching_cleanup_output_locked(launch.game, saved));
       StitchFrameTimeEdit edit;
       if (args.saved_stitch_time) {
         edit = Take(ReconcileStitchFrameTimeOverride(
@@ -710,7 +705,7 @@ void CleanStitching(
         throw Failure(
             absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion"));
       Status(check_cleanup(*lock));
-      if (recovered_output || edit.publish)
+      if (edit.publish)
         Status(publish_game_config(launch.game, YAML::Dump(saved) + "\n"));
     }
     const bool from_points = args.clean == hm::program::AmdCleanMode::kControlPoints ||
@@ -721,8 +716,9 @@ void CleanStitching(
       Take(CancelStitchingReframeIntent(launch.game, saved["hstream_ui"]["stitching_calibration"], check_cleanup));
     hm::ScopedStepTimer timer("calibration", "invalidate", from_points ? "control-points" : "all");
     Status(
-        from_points ? clean_stitching_artifacts_from_control_points(launch.game.string(), owner, nullptr, check_cleanup)
-                    : clean_stitching_artifacts(launch.game.string(), owner, nullptr, check_cleanup));
+        from_points
+            ? clean_stitching_artifacts_from_control_points(launch.game.string(), owner, nullptr, check_cleanup, true)
+            : clean_stitching_artifacts(launch.game.string(), owner, nullptr, check_cleanup, true));
     return;
   }
   throw Failure(absl::FailedPreconditionError("No active hmstitcher configuration is eligible for cleaning"));

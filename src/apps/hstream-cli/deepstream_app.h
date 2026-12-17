@@ -302,11 +302,11 @@ class HmApp : public _AppCtx {
     return app_config_file_;
   }
 
-  absl::Status load_config() {
+  absl::Status load_config(bool clean_only = false) {
     const auto config_root = hm::baseline_config::resolve_root();
     if (!config_root.ok())
       return config_root.status();
-    configurator_ = std::make_unique<hm::Configurator>(game_id_, config_root->string(), override_gpu_id_);
+    configurator_ = std::make_unique<hm::Configurator>(game_id_, config_root->string(), override_gpu_id_, clean_only);
     return configurator_->configure();
   }
 

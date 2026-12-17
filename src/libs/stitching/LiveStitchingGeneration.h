@@ -58,6 +58,9 @@ absl::StatusOr<bool> reconcile_inactive_live_stitched_output_authorization(const
 absl::StatusOr<bool> reconcile_inactive_live_stitched_output_locked(
     const std::filesystem::path& root, YAML::Node& config);
 
+// Standalone cleanup can retire abandoned output in its private document. A live owner refuses cleanup.
+absl::Status reconcile_stitching_cleanup_output_locked(const std::filesystem::path& root, YAML::Node& config);
+
 // Authorizes one exact live rotation generation. The authorization preserves
 // the completed generation's Hugin identity and dimensions and records the
 // pending generation without invalidating completed-generation geometry. A

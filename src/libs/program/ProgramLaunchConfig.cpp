@@ -261,7 +261,11 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
       return root.status();
     ProgramLaunchConfig result{};
     result.game = fs::absolute(*root / game_id);
-    auto game = stitching::load_game_config_file(hm::game_storage::StateDirectory(result.game) / "config.yaml");
+    auto game = stitching::load_game_config_file(
+        hm::game_storage::StateDirectory(result.game) / "config.yaml",
+        /*advisory_read=*/false,
+        stages == LaunchStages::kCleanStitching ? stitching::PlayerFrameSelectionRead::kDeferRecovery
+                                                : stitching::PlayerFrameSelectionRead::kRecoverAndPublish);
     if (!game.ok())
       return game.status();
     const bool ordinary_play = stages == LaunchStages::kProgramOrCalibration;

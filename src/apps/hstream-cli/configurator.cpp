@@ -7709,8 +7709,12 @@ void Configurator::log_enabled_bins(const YAML::Node& pipeline) const {
   }
 }
 
-Configurator::Configurator(const std::string& game_id, const std::string& config_root_dir, int override_gpu_id)
-    : game_id_(game_id), config_root_dir_(config_root_dir), override_gpu_id_(override_gpu_id) {
+Configurator::Configurator(
+    const std::string& game_id,
+    const std::string& config_root_dir,
+    int override_gpu_id,
+    bool clean_only)
+    : clean_only_(clean_only), game_id_(game_id), config_root_dir_(config_root_dir), override_gpu_id_(override_gpu_id) {
   // Constructor
 }
 Configurator::~Configurator() {
@@ -7848,7 +7852,14 @@ absl::StatusOr<std::optional<YAML::Node>> Configurator::load_private_config() {
   if (private_config_file.parent_path().empty() || !fs::is_directory(private_config_file.parent_path())) {
     return std::nullopt;
   }
-  auto private_config = stitching::load_game_config_file(private_config_file);
+  const auto read_private = [&]() {
+    return stitching::load_game_config_file(
+        private_config_file,
+        /*advisory_read=*/false,
+        clean_only_ ? stitching::PlayerFrameSelectionRead::kDeferRecovery
+                    : stitching::PlayerFrameSelectionRead::kRecoverAndPublish);
+  };
+  auto private_config = read_private();
   if (!private_config.ok())
     return private_config.status();
   if (!private_config->has_value())
@@ -7867,15 +7878,18 @@ absl::StatusOr<std::optional<YAML::Node>> Configurator::load_private_config() {
           (pending_authorization && pending_authorization.IsDefined());
     }
   }
-  if (!requires_live_output_reconciliation)
-    return *private_config;
-
-  auto live_output_reconciliation = stitching::reconcile_inactive_live_stitched_output_authorization(game_dir.string());
-  if (!live_output_reconciliation.ok()) {
-    std::cerr << live_output_reconciliation.status() << '\n';
-    return live_output_reconciliation.status();
+  if (requires_live_output_reconciliation && !clean_only_) {
+    auto live_output_reconciliation =
+        stitching::reconcile_inactive_live_stitched_output_authorization(game_dir.string());
+    if (!live_output_reconciliation.ok()) {
+      std::cerr << live_output_reconciliation.status() << '\n';
+      return live_output_reconciliation.status();
+    }
+    HM_ASSIGN_OR_RETURN(private_config, read_private());
   }
-  return stitching::load_game_config_file(private_config_file);
+  if (clean_only_ && private_config->has_value())
+    HM_RETURN_IF_ERROR(stitching::recover_player_frame_selection(game_dir, **private_config).status());
+  return *private_config;
 }
 
 absl::Status Configurator::save_private_config(
@@ -8068,6 +8082,9 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
     return false;
 
   const fs::path game_dir = resolved_game_dir();
+  std::unique_ptr<stitching::HuginProject::ArtifactLock> artifacts;
+  if (clean_only)
+    HM_ASSIGN_OR_RETURN(artifacts, stitching::HuginProject::RecoverAndLock(game_dir));
   auto config_transaction = stitching::GameConfigTransactionLock::Acquire(game_dir);
   if (!config_transaction.ok())
     return config_transaction.status();
@@ -8088,9 +8105,13 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
   constexpr char selection_path[] = "stitching.calibration_frame_selection";
   const bool check_selection =
       clean_only && (get_node(private_config_, selection_path) || get_node(latest, selection_path));
+  if (check_selection)
+    HM_RETURN_IF_ERROR(stitching::recover_player_frame_selection(game_dir, latest).status());
   // A selected plan and its launch overrides must still describe the same game after waiting for the lock.
   if (check_selection && YAML::Dump(latest) != YAML::Dump(persisted_private_config_))
     return absl::AbortedError("Game settings changed before replacing the selected frames");
+  if (clean_only)
+    HM_RETURN_IF_ERROR(stitching::reconcile_stitching_cleanup_output_locked(game_dir, latest));
   stitching::StitchFrameTimeEdit edit;
   HM_ASSIGN_OR_RETURN(
       edit,
@@ -8885,8 +8906,10 @@ absl::Status Configurator::complete_configuration(
     hm::ScopedStepTimer invalidate_timer(
         "calibration", "invalidate", effective_clean_from_control_points ? "control-points" : "all");
     absl::Status clean_status = effective_clean_from_control_points
-        ? stitching::clean_stitching_artifacts_from_control_points(game_dir.string(), effective_invalidation_id)
-        : stitching::clean_stitching_artifacts(game_dir.string(), effective_invalidation_id);
+        ? stitching::clean_stitching_artifacts_from_control_points(
+              game_dir.string(), effective_invalidation_id, nullptr, {}, clean_requested)
+        : stitching::clean_stitching_artifacts(
+              game_dir.string(), effective_invalidation_id, nullptr, {}, clean_requested);
     invalidate_timer.Stop();
     if (!clean_status.ok()) {
       if (clean_requested || auto_clean_pending_invalidation || (force && !effective_invalidation_id.empty())) {

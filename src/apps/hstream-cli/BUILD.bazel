@@ -442,7 +442,8 @@ cc_test(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["CleanSelectedFramesTest.h", "PipelineCleanOnlyTest.cpp"],
-    deps = ["//src/libs/stitching:player_frame_selection", "@yaml-cpp"],
+    deps = ["//src/libs/stitching:player_frame_selection", "//src/libs/stitching:player_frame_input_store",
+            "@opencv_linux//:opencv", "@yaml-cpp"],
     args = [
         "$(location :hstream-cli)",
         "$(location //configs:ds_hockey_configure_stitching.yaml)",
@@ -462,7 +463,8 @@ cc_test(
     data = [":hstream-cli", "//configs:baseline.yaml"],
     deps = [
         "//src/libs/common:game_operation_owner", "//src/libs/stitching:game_config",
-        "//src/libs/stitching:player_frame_selection", "@com_google_absl//absl/cleanup",
+        "//src/libs/stitching:player_frame_selection", "//src/libs/stitching:player_frame_input_store",
+        "@opencv_linux//:opencv", "@com_google_absl//absl/cleanup",
     ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,

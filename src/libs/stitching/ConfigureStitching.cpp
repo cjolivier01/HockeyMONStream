@@ -1998,7 +1998,8 @@ absl::Status clean_stitching_artifacts_impl(
     bool preserve_synchronized_inputs,
     const std::string& expected_invalidation_id,
     size_t* removed_count,
-    const StitchingCleanupCheck& check_cleanup) {
+    const StitchingCleanupCheck& check_cleanup,
+    bool standalone_clean) {
   if (removed_count)
     *removed_count = 0;
   if (game_dir.empty()) {
@@ -2025,17 +2026,22 @@ absl::Status clean_stitching_artifacts_impl(
   // Asked once: the config lock held here keeps the file from appearing or going.
   bool has_config = false;
   HM_ASSIGN_OR_RETURN(has_config, private_config_exists(cfg_file_path));
+  YAML::Node config;
   if (has_config) {
     try {
-      const YAML::Node config = YAML::LoadFile(cfg_file_path.string());
+      config = YAML::LoadFile(cfg_file_path.string());
+      if (standalone_clean) {
+        HM_RETURN_IF_ERROR(recover_player_frame_selection(game_dir_path, config).status());
+        HM_RETURN_IF_ERROR(reconcile_stitching_cleanup_output_locked(game_dir_path, config));
+      }
       if (HasStitchingReframeIntent(config))
         return absl::FailedPreconditionError(
             "Cannot clean the saved alignment while a view edit is pending. Explicitly cancel that edit "
             "before requesting a new solve; the existing calibration has been preserved.");
       // A live rotation can acquire authorization after a caller's preflight.
       // Legacy saves with only a pending generation never held an authorization.
-      const YAML::Node rink = config["rink"];
-      if (rink && rink.IsMap() && rink["stitched_output_pending_authorization_id"]) {
+      const YAML::Node rink = std::as_const(config)["rink"];
+      if (!standalone_clean && rink && rink.IsMap() && rink["stitched_output_pending_authorization_id"]) {
         bool active;
         HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(config));
         if (active)
@@ -2051,8 +2057,7 @@ absl::Status clean_stitching_artifacts_impl(
   if (!preserve_synchronized_inputs && has_config) {
     try {
       std::string selected_fingerprint;
-      HM_ASSIGN_OR_RETURN(
-          selected_fingerprint, player_frame_selection_fingerprint(YAML::LoadFile(cfg_file_path.string())));
+      HM_ASSIGN_OR_RETURN(selected_fingerprint, player_frame_selection_fingerprint(config));
       preserve_synchronized_inputs = !selected_fingerprint.empty();
     } catch (const YAML::Exception& exception) {
       return absl::InvalidArgumentError(
@@ -2097,15 +2102,14 @@ absl::Status clean_stitching_artifacts_impl(
 
   if (has_config) {
     try {
-      YAML::Node cfg = YAML::LoadFile(cfg_file_path.string());
       if (preserve_synchronized_inputs) {
-        remove_control_point_dependent_cache_keys(cfg);
+        remove_control_point_dependent_cache_keys(config);
       } else {
-        remove_cleanable_stitching_cache_keys(cfg);
+        remove_cleanable_stitching_cache_keys(config);
       }
       std::ostringstream out;
-      if (!is_empty_yaml_document(cfg)) {
-        out << cfg << "\n";
+      if (!is_empty_yaml_document(config)) {
+        out << config << "\n";
       }
       HM_RETURN_IF_ERROR(publish_game_config(game_dir_path, out.str()));
     } catch (const YAML::Exception& ex) {
@@ -2130,18 +2134,30 @@ absl::Status clean_stitching_artifacts(
     const std::string& game_dir,
     const std::string& expected_invalidation_id,
     size_t* removed_files,
-    const StitchingCleanupCheck& check_cleanup) {
+    const StitchingCleanupCheck& check_cleanup,
+    bool standalone_clean) {
   return clean_stitching_artifacts_impl(
-      game_dir, /*preserve_synchronized_inputs=*/false, expected_invalidation_id, removed_files, check_cleanup);
+      game_dir,
+      /*preserve_synchronized_inputs=*/false,
+      expected_invalidation_id,
+      removed_files,
+      check_cleanup,
+      standalone_clean);
 }
 
 absl::Status clean_stitching_artifacts_from_control_points(
     const std::string& game_dir,
     const std::string& expected_invalidation_id,
     size_t* removed_files,
-    const StitchingCleanupCheck& check_cleanup) {
+    const StitchingCleanupCheck& check_cleanup,
+    bool standalone_clean) {
   return clean_stitching_artifacts_impl(
-      game_dir, /*preserve_synchronized_inputs=*/true, expected_invalidation_id, removed_files, check_cleanup);
+      game_dir,
+      /*preserve_synchronized_inputs=*/true,
+      expected_invalidation_id,
+      removed_files,
+      check_cleanup,
+      standalone_clean);
 }
 
 enum class SeamValidationMode {

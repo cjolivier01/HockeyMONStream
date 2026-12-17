@@ -1447,7 +1447,7 @@ absl::Status PipelineApplication::initializeInstances(CleanupStack& cleanup_stac
       app_ctx->config.multi_source_config[0].uri = g_strdup_printf("%s", input_uris_[i]);
       g_free(input_uris_[i]);
     }
-    HM_RETURN_IF_ERROR(app_ctx->load_config());
+    HM_RETURN_IF_ERROR(app_ctx->load_config(clean_stitching_artifacts_ || clean_stitching_from_control_points_));
     long stage = 0;
     if (g_str_has_suffix(app_ctx->app_config_file().c_str(), ".yml") ||
         g_str_has_suffix(app_ctx->app_config_file().c_str(), ".yaml")) {

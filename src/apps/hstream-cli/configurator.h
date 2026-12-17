@@ -98,7 +98,11 @@ class Configurator {
  public:
   static constexpr int kUseConfigFileGpu = -1;
 
-  Configurator(const std::string& game_id, const std::string& config_root_dir, int override_gpu_id);
+  Configurator(
+      const std::string& game_id,
+      const std::string& config_root_dir,
+      int override_gpu_id,
+      bool clean_only = false);
   virtual ~Configurator();
   absl::StatusOr<YAML::Node> load_config();
 
@@ -313,6 +317,7 @@ class Configurator {
 
   YAML::Node auto_config(YAML::Node&& config);
 
+  const bool clean_only_;
   const std::string game_id_;
   const std::string config_root_dir_;
   const int override_gpu_id_;

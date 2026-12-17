@@ -7,6 +7,9 @@
 #include <string>
 #include <vector>
 
+#include <opencv2/imgcodecs.hpp>
+
+#include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 
 namespace hm::cli_test {
@@ -43,12 +46,58 @@ inline YAML::Node Selected(const fs::path& game, bool wrapped = false) {
   return st::PlayerFrameSelectionPlanYaml(plan);
 }
 
+inline bool CheckDeferredSelectionRecovery(
+    const fs::path& game,
+    const std::function<bool(const std::vector<const char*>&)>& run) {
+  auto plan = st::ParsePlayerFrameSelectionPlan(Selected(game)).value();
+  plan.context["output_rotation_degrees"] = "0.000000";
+  plan.fingerprint = st::PlayerFrameSelectionFingerprint(plan).value();
+  const auto image = game / "selected.png";
+  if (!cv::imwrite(image.string(), cv::Mat(4, 8, CV_8UC3, cv::Scalar::all(120))) ||
+      !st::PublishPlayerFrameInputs(game, plan, {{image, image}}).ok())
+    return false;
+  auto saved = YAML::Load(
+      "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: capture, control_points: 750,"
+      " frame_count: 1}}");
+  auto selection = st::PlayerFrameSelectionPlanYaml(plan);
+  // A legacy YAML round-trip reformatted this field, even though the retained bundle is intact.
+  selection["context"]["output_rotation_degrees"] = "0.0";
+  saved["stitching"]["calibration_frame_selection"] = selection;
+  saved["rink"]["stitched_output_pending_generation"] = "abandoned";
+  const auto original = YAML::Dump(saved) + "\n# Keep this document on refusal\n";
+  const auto state = game / "_hockeymon";
+  const auto config = state / "config.yaml", seam = state / "seam_file.png", input = state / "left.png";
+  std::ofstream(config) << original;
+  std::ofstream(seam) << "seam";
+  std::ofstream(input) << "selected input";
+  for (const auto& flags : std::vector<std::vector<const char*>>{
+           {"--clean", "--clean-expected-invalidation-id=stale"},
+           {"--clean-from-control-points",
+            "--clean-expected-invalidation-id=capture",
+            "--options=stitching.stitch_frame_time=7"}}) {
+    if (run(flags) || !fs::exists(seam) || !fs::exists(input))
+      return false;
+    std::ifstream after(config);
+    if (std::string(std::istreambuf_iterator<char>(after), {}) != original)
+      return false;
+  }
+  if (!run({"--clean", "--clean-expected-invalidation-id=capture", "--stitch-frame-time=00:00:05"}) ||
+      fs::exists(seam) || !fs::exists(input))
+    return false;
+  const auto result = YAML::LoadFile(config.string());
+  const auto repaired = st::ParsePlayerFrameSelectionPlan(result["stitching"]["calibration_frame_selection"]);
+  return repaired.ok() && repaired->fingerprint == plan.fingerprint &&
+      !result["rink"]["stitched_output_pending_generation"];
+}
+
 inline bool CheckSelectedCleanup(
     const fs::path& game,
     const std::function<bool(const std::vector<const char*>&)>& run) {
   const auto state = game / "_hockeymon";
   fs::create_directories(state);
   const auto path = state / "config.yaml", seam = state / "seam_file.png", left = state / "left.png";
+  if (!CheckDeferredSelectionRecovery(game, run))
+    return false;
   // Generic configuration accepts seconds and abbreviated clocks for the same stored input.
   for (const bool selected : {false, true}) {
     auto game_config = YAML::Load(

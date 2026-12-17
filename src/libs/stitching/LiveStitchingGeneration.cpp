@@ -8,6 +8,7 @@
 #include "hstream/src/libs/stitching/TransactionState.h"
 
 #include <yaml-cpp/yaml.h>
+#include <utility>
 
 #include <cctype>
 #include <cmath>
@@ -380,6 +381,18 @@ absl::StatusOr<bool> reconcile_inactive_live_stitched_output_locked(const fs::pa
     return absl::InvalidArgumentError(
         "Unable to reconcile inactive live stitched-output authorization: " + std::string(exception.what()));
   }
+}
+
+absl::Status reconcile_stitching_cleanup_output_locked(const fs::path& root, YAML::Node& config) {
+  const auto& document = std::as_const(config);
+  const auto rink = document.IsMap() ? document["rink"] : YAML::Node();
+  if (!rink || !rink.IsMap() ||
+      (!rink["stitched_output_pending_generation"] && !rink["stitched_output_pending_authorization_id"]))
+    return absl::OkStatus();
+  HM_RETURN_IF_ERROR(reconcile_inactive_live_stitched_output_locked(root, config).status());
+  bool active;
+  HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(config));
+  return active ? absl::AbortedError("Live stitched-output authorization prevents cleanup") : absl::OkStatus();
 }
 
 absl::StatusOr<bool> reconcile_inactive_live_stitched_output_authorization(const std::string& game_dir) {
