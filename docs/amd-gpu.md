@@ -1465,8 +1465,12 @@ and with Hugin 2023.0.0 the RX 9060 XT produced 1923×602. Replaying the same
 PTO and arguments directly through each host's `pano_modify` reproduced the
 difference three times without running either GPU graph. Before HStream applied
 the 2048-pixel limit, the tool selected 17597×5227 on the first host and
-17440×5129 on the second. Matching the tools across hosts and checking other
-saved-view edits remain open.
+17440×5129 on the second. Running the RX 9060 XT host's exact `pano_modify`
+binary and libraries on the 780M reproduced the 1923×602 result. The RTX 4090
+also applied the saved edit and restarted playback with Hugin 2023.0.0.
+Both PTO files, all six mapping TIFFs and the seam PNG matched byte for byte
+across all three GPUs with the matched tool. Other saved-view edits still
+need hardware checks.
 
 ## Shared Program configuration
 

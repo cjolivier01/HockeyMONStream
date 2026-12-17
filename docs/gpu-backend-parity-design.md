@@ -282,7 +282,9 @@ Program output. In Qt, fresh calibration reached the interactive crop and Stitch
 preview, and a cached alignment with a pending optional mask restarted and stopped
 cleanly. Both AMD GPUs applied the same saved leveling edit and retained all
 159 control points. The two hosts' `pano_modify` installations chose different
-canvas sizes from identical inputs. Standalone clean commands, other saved-view edits, diagnostic
+canvas sizes from identical inputs. With the same tool and libraries, the
+RTX 4090 and both AMD GPUs produced identical maps and seam. Standalone
+clean commands, other saved-view edits, diagnostic
 frame capture for Qt seek verification, live rotation and map assistance remain
 open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
@@ -1552,7 +1554,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. Live rotation's epoch and the scoreboard selector's two properties stay refused | 8 |
 | Terminal progress UI and its options | Both AMD runners draw the NVIDIA application's screen under `--progress-ui`, with its options. The opt-in streaming CLI's graph panel shows its graph | 8 |
 | AMD package, installed runtime layout, installed `run.sh` | Missing | 8 |
-| Automatic calibration, stitching calibration mode, reframe, and their CLI options | Fresh Program and Stitched-only calibration work. Both AMD GPUs applied a saved leveling edit. Standalone clean, other saved-view edits and matching the cross-host canvas geometry remain open. | 9a |
+| Automatic calibration, stitching calibration mode, reframe, and their CLI options | Fresh Program and Stitched-only calibration work. Both AMD GPUs applied a saved leveling edit with identical maps using the same Hugin tool. Standalone clean and other saved-view edits remain open. | 9a |
 | Timed rink mask | The graph passed on both AMD GPUs. Normal CLI Play generated its timed mask and reached Program on the Radeon 780M. | 9b |
 | Live rotation | Missing | 9b: a changed output regenerates the mask |
 | Rink map editor's mask assistance | Missing | 9b |
