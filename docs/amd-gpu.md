@@ -1438,6 +1438,10 @@ the playback restart. A private 14-chapter game on the Radeon 780M produced 15
 Program frames and 130 tracked-player observations with a 2,048-pixel canvas
 limit. The same `amd_one_pass_calibration_test` passed on the RX 9060 XT. It
 disables the scoreboard overlay because the fresh game has no reviewed polygon.
+With telemetry selected and every video archive disabled, the test checks the
+announced SQLite path and game ID, one row per output frame, the tracked-player
+observation count and the absence of a video file. Desktop Play on the Radeon
+780M also published a database with 16 frames and 180 observations in this mode.
 Ordinary Play also regenerated a timed mask after its requested time moved from
 one to two seconds before the end, while retaining the same alignment generation.
 

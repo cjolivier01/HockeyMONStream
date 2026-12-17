@@ -56,10 +56,11 @@ def main():
         config = state / "config.yaml"
         rejected = run(cli, game, start, env, "--options=pipeline.hmstitcher.post-stitch-rotate-degrees=17", succeeds=False)
         assert "rotat" in rejected.lower() and not config.exists(), rejected[-4000:]
-        database_dir = root / "telemetry" / game.name
+        database_dir = root / "telemetry"
         log = run(cli, game, start, env, "--options=stitching.stitch_frame_time=00:00:30",
                   "--stitch-frame-time=00:00:00", "--options=telemetry.enabled=1,"
-                  "pipeline.ds-playtracker.private-properties.telemetry-db-dir=" + str(database_dir))
+                  f"pipeline.ds-playtracker.private-properties.telemetry-db-dir={database_dir},"
+                  f"pipeline.ds-playtracker.private-properties.telemetry-game-id={game.name}")
         tracks = check_restart(log)
         manifests = re.findall(r"^HSTREAM_TELEMETRY manifest=(.+)$", log, re.M)
         assert len(manifests) == 1 and Path(manifests[0]).parent == database_dir, manifests
