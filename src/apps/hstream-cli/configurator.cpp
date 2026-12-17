@@ -8719,7 +8719,10 @@ absl::Status Configurator::complete_configuration(
       size_t control_points = 0;
       HM_ASSIGN_OR_RETURN(control_points, persisted_stitching_control_points(config_));
       loaded_control_points = control_points;
-      HM_ASSIGN_OR_RETURN(loaded_frame_count, persisted_stitching_calibration_frame_count(config_));
+      HM_ASSIGN_OR_RETURN(
+          loaded_frame_count,
+          clean_requested ? hm::config::EffectiveCalibrationFrameCount(config_, explicit_value_ranks_)
+                          : persisted_stitching_calibration_frame_count(config_));
     }
 
     // load_config() and this final launch boundary are separated by command-line

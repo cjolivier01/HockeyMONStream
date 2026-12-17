@@ -1545,7 +1545,7 @@ absl::Status PipelineApplication::configureInstances(
                 kv_item.first != "runtime.gpu-memory-profile" && kv_item.first != "stitching.canvas_renderer" &&
                 kv_item.first != "pipeline.hmstitcher.canvas-renderer" &&
                 kv_item.first != "stitching.stitch_frame_time" && kv_item.first != "playback.start_seconds" &&
-                !(clean_only_requested && hm::config::IsCalibrationSamplingOption(kv_item.first))) {
+                !(clean_only_requested && hm::config::IsStitchingCleanupOption(kv_item.first))) {
               continue;
             }
             layer[kv_item.first] = kv_item.second;

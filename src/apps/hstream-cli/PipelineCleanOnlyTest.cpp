@@ -180,6 +180,30 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  const std::string guard = "--clean-expected-invalidation-id=" + next["invalidation_id"].as<std::string>();
+  std::ofstream(seam) << "regenerated";
+  if (!run_clean("fresh-clean-sampling", {"--clean", guard.c_str(), successor.back()}, nullptr) || fs::exists(seam)) {
+    std::cerr << "FAIL: a guarded resume must use the same winning count as generation creation\n";
+    fs::remove_all(root);
+    return 1;
+  }
+
+  const auto config_bytes = [&] {
+    std::ifstream input(config);
+    return std::string(std::istreambuf_iterator<char>(input), {});
+  };
+  const auto pending_bytes = config_bytes();
+  std::ofstream(seam) << "regenerated";
+  for (const char* field : {"status=complete", "invalidation_id=other", "artifacts_invalidated=true"}) {
+    const std::string option = std::string("--options=hstream_ui.stitching_calibration.") + field;
+    if (run_clean("fresh-clean-sampling", {"--clean", guard.c_str(), option.c_str()}, nullptr) || !fs::exists(seam) ||
+        config_bytes() != pending_bytes) {
+      std::cerr << "FAIL: calibration-stage cleanup discarded a contradictory admission setting: " << field << '\n';
+      fs::remove_all(root);
+      return 1;
+    }
+  }
+
   const fs::path partial_game = root / "games" / "partial-clean-only-test";
   fs::create_directories(partial_game / "_hockeymon");
   std::ofstream(partial_game / "_hockeymon/left.png") << "synchronized left input\n";

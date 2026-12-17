@@ -88,8 +88,11 @@ void RecordLeafRanks(const YAML::Node& input, const std::string& prefix, int ran
   }
 }
 
-bool IsCalibrationSamplingOption(const std::string& path) {
-  return std::find(kFrameCountPaths.begin(), kFrameCountPaths.end(), path) != kFrameCountPaths.end() ||
+bool IsStitchingCleanupOption(const std::string& path) {
+  return path == "hstream_ui.stitching_calibration.status" ||
+      path == "hstream_ui.stitching_calibration.invalidation_id" ||
+      path == "hstream_ui.stitching_calibration.artifacts_invalidated" ||
+      std::find(kFrameCountPaths.begin(), kFrameCountPaths.end(), path) != kFrameCountPaths.end() ||
       std::find(kControlPointPaths.begin(), kControlPointPaths.end(), path) != kControlPointPaths.end();
 }
 
