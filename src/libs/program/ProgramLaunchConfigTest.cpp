@@ -452,15 +452,15 @@ int main(int argc, char** argv) {
             replacement_map->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints &&
             missing_map->saved_game["hstream_ui"]["stitching_calibration"]["status"].as<std::string>() == "pending",
         "A missing map did not reserve a fresh alignment generation");
-    auto edited = YAML::Clone(completed);
-    auto edited_state = edited["hstream_ui"]["stitching_calibration"];
+    auto edited_game = YAML::Clone(completed);
+    auto edited_state = edited_game["hstream_ui"]["stitching_calibration"];
     edited_state["frame_count"] = 1;
     edited_state.remove("backend_generation"); // Older completed solves did not reserve these choices.
-    edited["stitching"]["calibration_frame_count"] = 1;
-    edited["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, edited);
+    edited_game["stitching"]["calibration_frame_count"] = 1;
+    edited_game["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, edited_game);
     const std::string manual(64, 'a');
-    edited["stitching"]["manual_control_points"] = manual;
-    Write(saved_path, edited);
+    edited_game["stitching"]["manual_control_points"] = manual;
+    Write(saved_path, edited_game);
     auto edited_launch = play();
     Check(edited_launch.ok(), edited_launch.status().ToString());
     const auto retained = hm::program::ReserveProgramCalibration(*edited_launch, {}, false, 0);
@@ -469,7 +469,7 @@ int main(int argc, char** argv) {
         retained->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints &&
             edited_launch->saved_game["stitching"]["manual_control_points"].as<std::string>() == manual &&
             YAML::Dump(edited_launch->saved_game["stitching"]["calibration_frame_selection"]) ==
-                YAML::Dump(edited["stitching"]["calibration_frame_selection"]),
+                YAML::Dump(edited_game["stitching"]["calibration_frame_selection"]),
         "Replacing missing maps discarded edited matches or selected frames");
     Write(saved_path, completed);
     fs::create_symlink("unrelated-file", map);
