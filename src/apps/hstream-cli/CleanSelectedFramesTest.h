@@ -360,7 +360,8 @@ inline bool CheckConfigurationMustBeMap(const fs::path& game, const Launcher& la
 
 // A plain cleanup compares the launch only with what a pending stamp records. The desktop's first
 // stamps named no frame count, and a count replacement can leave one without a control-point limit.
-// A guard names the generation, and the worker that resumes it needs the whole stamp.
+// A guard names the generation: the worker that resumes it needs the limit, and reads a missing
+// frame count as the baseline's.
 inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launcher) {
   const CleanGame files(game, launcher);
   const std::string guard = "--clean-expected-invalidation-id=solve";
