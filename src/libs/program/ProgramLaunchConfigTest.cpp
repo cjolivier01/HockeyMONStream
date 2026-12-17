@@ -305,6 +305,15 @@ int main(int argc, char** argv) {
     for (const auto& name : hm::stitching::required_stitch_artifact_names())
       std::ofstream(saved_path.parent_path() / name) << "metadata-only fixture";
     std::ofstream(saved_path.parent_path() / "seam_file.png") << "seam";
+    const auto provenance = saved_path.parent_path() / hm::stitching::kStitchCanvasProvenanceArtifact;
+    const auto write_canvas = [&](bool capped) {
+      std::ofstream(provenance)
+          << "version=2\nmax-output-width=" << (capped ? 1024 : 0)
+          << "\nmax-canvas-dimension=0\nsource-canvas-width=2048\nsource-canvas-height=1024\ncanvas-width="
+          << (capped ? 1024 : 2048) << "\ncanvas-height=" << (capped ? 512 : 1024)
+          << "\nmax-output-width-applied=" << capped << "\nmax-canvas-dimension-applied=0\n";
+    };
+    write_canvas(false);
     Write(saved_path, claimed);
     restart = hm::program::LoadProgramLaunchConfig(
         "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kPrepareCalibration);
@@ -356,7 +365,46 @@ int main(int argc, char** argv) {
     user.remove("stitching");
     Write(user_dir / "hstream.yaml", user);
     Write(saved_path, completed);
-    const auto provenance = saved_path.parent_path() / hm::stitching::kStitchCanvasProvenanceArtifact;
+    const auto wide = play({"stitching.max_output_width=4096"});
+    Check(
+        wide.ok() && wide->stages == hm::program::LaunchStages::kProgram,
+        "A width that leaves the full canvas unchanged should use the saved alignment");
+    write_canvas(true);
+    const auto same_width = play({"pipeline.hmstitcher.properties.max-output-width=1024"});
+    Check(
+        same_width.ok() && same_width->stages == hm::program::LaunchStages::kProgram,
+        "The saved canvas was needlessly rebuilt at the same effective limit");
+    auto uncapped = play();
+    Check(
+        uncapped.ok() && uncapped->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Removing the applied width cap did not prepare a full-size canvas");
+    auto narrower = play({"pipeline.hmstitcher.properties.max-output-width=512"});
+    Check(
+        narrower.ok() && narrower->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "An oversized saved canvas was selected for ordinary Play");
+    const auto rebuild = [&](const YAML::Node& state) {
+      Write(saved_path, state);
+      auto launch = prepare_options({"stitching.max_output_width=512"});
+      Check(launch.ok(), launch.status().ToString());
+      const auto pinned = hm::program::ReserveProgramCalibration(*launch, reserved->owner, false);
+      Check(
+          absl::IsAborted(pinned.status()) && YAML::Dump(YAML::LoadFile(saved_path.string())) == YAML::Dump(state),
+          "A pinned calibration was replaced with an incompatible canvas");
+      const auto resize = hm::program::ReserveProgramCalibration(*launch, {}, false);
+      Check(resize.ok(), resize.status().ToString());
+      Check(
+          resize->owner != reserved->owner && !resize->alignment_complete &&
+              resize->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints,
+          "Resizing the canvas did not reserve a fresh solve with the synchronized inputs");
+    };
+    rebuild(completed);
+    auto mask_only = YAML::Clone(completed);
+    auto mask_state = mask_only["hstream_ui"]["stitching_calibration"];
+    mask_state["status"] = mask_state["rink_mask_status"] = "pending";
+    mask_state["stale_from"] = "rink-mask";
+    mask_state["artifacts_invalidated"] = true;
+    rebuild(mask_only);
+    Write(saved_path, completed);
     fs::remove(provenance);
     auto legacy_maps = play();
     Check(
@@ -368,7 +416,7 @@ int main(int argc, char** argv) {
             migration->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints,
         "Playback selected a provenance-less alignment for reuse");
     Write(saved_path, completed);
-    std::ofstream(provenance) << "metadata-only fixture";
+    write_canvas(false);
     const auto map = saved_path.parent_path() / "mapping_0001_y.tif";
     fs::remove(map);
     auto missing_map = play();

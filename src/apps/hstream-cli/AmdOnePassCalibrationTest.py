@@ -11,12 +11,12 @@ import yaml
 from AmdProgramLifecycleTest import clean_environment
 
 
-def run(cli, game, start, env, *extra, succeeds=True):
+def run(cli, game, start, env, *extra, succeeds=True, width=2048):
     command = [cli, "-g", game.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
                "--start-time=" + start, "-t=0.25",
                "--options=stitching.control_point_matcher=akaze-hamming,stitching.control_point_filtering.epipolar_ransac=true,"
                "stitching.control_point_filtering.homography_consistency=true,pipeline.hmstitcher.calibration-frame-count=1,"
-               "stitching.max_output_width=2048,stitching.rink_mask_frame_time=-00:00:01,telemetry.enabled=0,"
+               f"stitching.max_output_width={width},stitching.rink_mask_frame_time=-00:00:01,telemetry.enabled=0,"
                "pipeline.hmplaycropper.show-scoreboard=0",
                "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml", *extra]
     result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -75,12 +75,26 @@ def main():
         assert saved["rink"]["mask_frame"]["selection"] == "-00:00:02"
         assert calibration["invalidation_id"] == owner and (state / "stitching_generation_id").read_bytes() == generation
 
+        # Changing only the effective canvas limit invalidates the maps at ordinary Play entry.
+        resized = run(cli, game, start, env, "--options=stitching.rink_mask_frame_time=-2", width=1536)
+        check_restart(resized)
+        saved = yaml.safe_load(config.read_text())
+        calibration = saved["hstream_ui"]["stitching_calibration"]
+        assert calibration["invalidation_id"] != owner
+        assert (state / "stitching_generation_id").read_bytes() != generation
+        provenance = (state / "stitching_canvas_provenance").read_text()
+        assert "max-output-width=1536" in provenance.splitlines()
+        width = int(re.search(r"^canvas-width=(\d+)$", provenance, re.M)[1])
+        assert 0 < width <= 1536
+        owner = calibration["invalidation_id"]
+        generation = (state / "stitching_generation_id").read_bytes()
+
         # The desktop can retain valid alignment when only the rink mask is stale.
         calibration.update(status="pending", rink_mask_status="pending", stale_from="rink-mask", artifacts_invalidated=True)
         config.write_text(yaml.safe_dump(saved, sort_keys=False))
         # Disabling the window must also skip its EGL setup on a GLX desktop.
         stale = run(cli, game, start, env, "--stitching-calibration-only", "--clean-expected-invalidation-id=" + owner,
-                    "--options=game.stitching.frame_offsets.left=17.5", succeeds=False)
+                    "--options=game.stitching.frame_offsets.left=17.5", succeeds=False, width=1536)
         assert "saved camera synchronization" in stale and (state / "stitching_generation_id").read_bytes() == generation
         after_refusal = yaml.safe_load(config.read_text())
         assert after_refusal["game"]["stitching"]["frame_offsets"] == saved["game"]["stitching"]["frame_offsets"]
@@ -94,7 +108,7 @@ def main():
         app.parent.mkdir()
         app.write_text(yaml.safe_dump(application, sort_keys=False))
         preview = run(cli, game, start, dict(env, GST_GL_PLATFORM="glx"), "-c", str(app), "--stitching-calibration-only",
-                      "--enable-sinks=RENDER", "--show-scaled=0", "--clean-expected-invalidation-id=" + owner)
+                      "--enable-sinks=RENDER", "--show-scaled=0", "--clean-expected-invalidation-id=" + owner, width=1536)
         assert check_restart(preview) == 0, "Calibration-only playback ran analytics"
         assert "HSTREAM_AMD_STITCHED_PREVIEW" not in preview
         final = yaml.safe_load(config.read_text())["hstream_ui"]["stitching_calibration"]

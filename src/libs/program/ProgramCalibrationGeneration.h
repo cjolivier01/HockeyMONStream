@@ -12,6 +12,8 @@ struct ProgramCalibrationGeneration {
   bool alignment_complete;
   stitching::StitchingCalibrationCleanup cleanup;
 };
+// The desktop can invalidate just the mask while retaining the solved camera alignment.
+bool HasPendingProgramMask(const YAML::Node& saved);
 absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     ProgramLaunchConfig& launch,
     const std::optional<std::string>& expected_owner,

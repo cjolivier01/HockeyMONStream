@@ -83,7 +83,6 @@
 #include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
-#include "hstream/src/libs/stitching/StitchingReframe.h"
 
 namespace {
 // The explicitly selected graph also runs when capture needs its telemetry writer.
@@ -310,11 +309,7 @@ std::string Calibrate(
   const bool make_mask = !args.calibration_only || args.calibration_with_mask;
   // The desktop leaves an owned alignment in place when it invalidates just
   // the rink mask. Use the camera paths and offsets that made those maps.
-  const bool pending_mask = reserved.cleanup == Cleanup::kNone &&
-      hm::get_node_value(launch.saved_game, "hstream_ui.stitching_calibration.stale_from", std::string()) ==
-          "rink-mask" &&
-      hm::get_node_as(launch.saved_game, "hstream_ui.stitching_calibration.artifacts_invalidated", false) &&
-      !hm::stitching::HasStitchingReframeIntent(launch.saved_game);
+  const bool pending_mask = reserved.cleanup == Cleanup::kNone && hm::program::HasPendingProgramMask(launch.saved_game);
   const bool reuse_maps = reserved.alignment_complete || pending_mask;
   if (reuse_maps) {
     auto saved = Take(

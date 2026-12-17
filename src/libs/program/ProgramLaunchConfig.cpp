@@ -195,6 +195,12 @@ absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInpu
   return result;
 }
 
+absl::StatusOr<bool> SavedProgramCanvasMatchesLaunch(const ProgramLaunchConfig& launch) {
+  int width;
+  HM_ASSIGN_OR_RETURN(width, ResolveCalibrationMaxWidth(launch.configuration));
+  return stitching::saved_canvas_matches_limits(launch.game, width);
+}
+
 absl::Status ValidateSavedMaskSources(const ProgramLaunchConfig& launch) {
   for (size_t side = 0; side < launch.chapters.size(); ++side) {
     const std::string role = side ? "right" : "left";
@@ -289,7 +295,10 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     HM_ASSIGN_OR_RETURN(result.configuration, resolve());
     if (ordinary_play && stages == LaunchStages::kProgram) {
       bool current;
-      HM_ASSIGN_OR_RETURN(current, CachedMaskMatchesLaunch(result, lower));
+      HM_ASSIGN_OR_RETURN(current, SavedProgramCanvasMatchesLaunch(result));
+      if (current) {
+        HM_ASSIGN_OR_RETURN(current, CachedMaskMatchesLaunch(result, lower));
+      }
       if (!current) {
         stages = LaunchStages::kPrepareCalibration;
         HM_ASSIGN_OR_RETURN(result.configuration, resolve());

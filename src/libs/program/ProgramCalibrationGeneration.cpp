@@ -13,6 +13,13 @@
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 
 namespace hm::program {
+bool HasPendingProgramMask(const YAML::Node& saved) {
+  return get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending" &&
+      get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "rink-mask" &&
+      get_node_as(saved, "hstream_ui.stitching_calibration.artifacts_invalidated", false) &&
+      !stitching::HasStitchingReframeIntent(saved);
+}
+
 absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     ProgramLaunchConfig& launch,
     const std::optional<std::string>& expected_owner,
@@ -47,12 +54,18 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     const auto saved_owner = get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
     std::string owner = saved_owner;
     const auto state = get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string());
-    bool lost_inputs = false, lost_alignment = false;
-    if (state == "complete" && !force) {
+    const bool retained_alignment = state == "complete" || HasPendingProgramMask(saved);
+    bool lost_inputs = false, lost_alignment = false, incompatible_canvas = false;
+    if (retained_alignment && !force) {
       SavedProgramCalibrationInputs inputs;
       HM_ASSIGN_OR_RETURN(inputs, InspectSavedProgramCalibrationInputs(launch.game, saved));
       lost_inputs = !inputs.has_sources;
-      lost_alignment = !inputs.has_alignment || lost_inputs;
+      if (inputs.has_alignment && !lost_inputs) {
+        bool compatible;
+        HM_ASSIGN_OR_RETURN(compatible, SavedProgramCanvasMatchesLaunch(launch));
+        incompatible_canvas = !compatible;
+      }
+      lost_alignment = !inputs.has_alignment || lost_inputs || incompatible_canvas;
     }
     // Desktop Restart has already staged an input-stage generation. An unpinned
     // --force-reconfigure starts its own, even when a previous run is pending.
@@ -61,7 +74,7 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
          (expected_owner &&
           get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "input" &&
           !stitching::HasStitchingReframeIntent(saved)));
-    const bool resume = !owner.empty() && (resume_pending || (state == "complete" && !force && !lost_alignment));
+    const bool resume = !owner.empty() && !lost_alignment && (resume_pending || (state == "complete" && !force));
     if (!resume && expected_owner)
       return absl::AbortedError("A replacement calibration requires a new generation");
     if (!resume)
@@ -140,8 +153,8 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
       stitching::PreserveLegacyInputLensSelection(before_effective, layers.at(2));
       stitching::StitchingCalibrationState before;
       HM_ASSIGN_OR_RETURN(before, stitching::ReadStitchingCalibrationState(saved, before_effective));
-      if (before.status == "complete" && !force) {
-        // An ownerless historical solve or one whose inputs/maps disappeared needs a new alignment.
+      if (retained_alignment && !force) {
+        // A missing or incompatible alignment needs a new generation. Keep usable synchronized inputs.
         before.status.clear();
         before.stale_from = !saved_owner.empty() && !lost_inputs ? "features" : "input";
         before.artifacts_invalidated = false;
@@ -161,8 +174,8 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
               owner,
               force,
               lost_inputs,
-              false,
-              false,
+              incompatible_canvas,
+              incompatible_canvas,
               worker));
       cleanup = plan.cleanup;
       // A forced solve may have released selected inputs and manual matches.

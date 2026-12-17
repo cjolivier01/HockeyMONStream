@@ -76,6 +76,10 @@ int fresh_stitch_lstat(const char* path, struct stat* metadata);
 // are ignored consistently by generation and validation paths.
 std::optional<size_t> live_stitch_max_canvas_dimension();
 
+// Compares the published canvas provenance with the requested width and live dimension limit.
+// Playback still verifies the dimensions and contents of the mapping artifacts under its lock.
+absl::StatusOr<bool> saved_canvas_matches_limits(const std::filesystem::path& game, size_t max_output_width);
+
 // Shared by the lightweight checker and Hugin publication so crash recovery
 // and the accepted transaction manifests cannot diverge.
 const std::vector<std::string>& required_stitch_artifact_names();

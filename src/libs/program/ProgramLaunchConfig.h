@@ -46,6 +46,9 @@ struct ProgramLaunchConfig {
   std::shared_ptr<recording::TelemetryReplay> telemetry_replay;
 };
 
+// Checks whether the saved maps were generated at the canvas scale this launch needs.
+absl::StatusOr<bool> SavedProgramCanvasMatchesLaunch(const ProgramLaunchConfig& launch);
+
 // A separately generated mask is bound to the camera pair that made the alignment.
 absl::Status ValidateSavedMaskSources(const ProgramLaunchConfig& launch);
 
