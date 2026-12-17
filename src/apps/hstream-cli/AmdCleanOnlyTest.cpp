@@ -122,8 +122,17 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   const fs::path defaults = root / "home/.config/hstream-ui/defaults.yaml";
   fs::create_directories(defaults.parent_path());
 
-  enum class StopMethod { kSignal, kRequestStop, kRepresentedRequestStop };
-  for (auto method : {StopMethod::kSignal, StopMethod::kRequestStop, StopMethod::kRepresentedRequestStop}) {
+  // A force release is the desktop's Review ownership action: the claim goes and a record of
+  // the release stays, which the configuration lock refuses. A plain release leaves no record,
+  // so only the check under the locks sees it. Neither is a stop request: the cleaner reports
+  // a failure, not a cancellation.
+  enum class StopMethod { kSignal, kRequestStop, kRepresentedRequestStop, kForceRelease, kRelease };
+  for (auto method :
+       {StopMethod::kSignal,
+        StopMethod::kRequestStop,
+        StopMethod::kRepresentedRequestStop,
+        StopMethod::kForceRelease,
+        StopMethod::kRelease}) {
     write(saved);
     std::string represented_token;
     if (method == StopMethod::kRepresentedRequestStop) {
@@ -155,19 +164,34 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     Check(
         waiting && fs::exists(seam) && fs::exists(left) && YAML::Dump(load()) == YAML::Dump(saved),
         "Cleanup changed files before the stop request");
+    fs::path tombstone;
     if (method == StopMethod::kSignal) {
       Check(kill(child, SIGTERM) == 0, "Cannot signal the cleaner");
     } else {
       auto admission = Take(hm::game_operation::Lock::Acquire(game));
       auto owner = Take(admission->Read());
       Check(owner && !owner->cancel_requested, "Expected an active game operation");
-      Check(admission->RequestCancel(owner->token, owner->revision).ok(), "Cannot record the desktop stop request");
+      if (method == StopMethod::kForceRelease) {
+        Check(
+            admission->Recover(owner->token, owner->revision, /*force=*/true, "test").ok(),
+            "Cannot force-release the cleaner's claim");
+        tombstone = state / ("game-operation-revoked-" + owner->token + ".yaml");
+        Check(fs::exists(tombstone), "A force release left no record");
+      } else if (method == StopMethod::kRelease) {
+        Check(admission->Release(owner->token, owner->revision, true).ok(), "Cannot release the cleaner's claim");
+      } else {
+        Check(admission->RequestCancel(owner->token, owner->revision).ok(), "Cannot record the desktop stop request");
+      }
     }
     close(lock);
     const auto code = exit_code(child);
+    const bool claim_lost = method == StopMethod::kForceRelease || method == StopMethod::kRelease;
     Check(
-        code == 128 + SIGTERM && fs::exists(seam) && fs::exists(left) && YAML::Dump(load()) == YAML::Dump(saved),
-        "Cleanup interrupted while waiting for the artifact lock changed the game or failed to report cancellation");
+        code == (claim_lost ? 1 : 128 + SIGTERM) && fs::exists(seam) && fs::exists(left) &&
+            YAML::Dump(load()) == YAML::Dump(saved),
+        "Cleanup stopped while waiting for the artifact lock changed the game or reported the wrong outcome");
+    if (!tombstone.empty())
+      fs::remove(tombstone);
     auto admission = Take(hm::game_operation::Lock::Acquire(game));
     auto owner = Take(admission->Read());
     if (method == StopMethod::kRepresentedRequestStop) {
@@ -178,7 +202,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       unsetenv("HSTREAM_GAME_OPERATION_GAME");
       unsetenv("HSTREAM_GAME_OPERATION_TOKEN");
     } else {
-      Check(!owner, "Cancelled standalone cleaner retained its own claim");
+      Check(!owner, "Stopped standalone cleaner retained or replaced a claim");
     }
   }
   for (bool guarded : {false, true}) {
