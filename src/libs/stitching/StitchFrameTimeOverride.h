@@ -51,7 +51,8 @@ struct StitchFrameTimeEdit {
 };
 
 // Edit a private snapshot under the config transaction. A matching bound reference or selected
-// plan keeps its original spelling. Publish the snapshot only after all admission checks succeed.
+// plan keeps its original spelling. Standalone cleanup replaces a changed promoted count in this
+// same snapshot, using the original launch sampling settings. Publish only after all checks succeed.
 absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     YAML::Node& game,
     const YAML::Node& lower,

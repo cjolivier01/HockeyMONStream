@@ -2231,8 +2231,9 @@ capture and creates a new generation. A pending capture keeps its reserved
 reference. Full cleanup preserves a
 promoted frame selection and its synchronized inputs. To replace the selection
 while changing the reference, explicitly set a different calibration frame count
-in the same command. The shared transaction preserves the stored representation
-of equivalent references. A reference edit that starts a solve records the launch's
+in the same command. Both launchers validate the replacement count, reference and
+control-point limit before releasing the saved selection and manual matches. The
+shared transaction preserves the stored representation of equivalent references. A reference edit that starts a solve records the launch's
 effective frame count and control-point limit before deleting artifacts. When the
 game has no saved sampling values, worker environment settings can supply them.
 A pending solve binds both values. If either worker setting conflicts, cleanup leaves the

@@ -8057,7 +8057,9 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
   // Changing the frame count explicitly replaces the selected plan. Other
   // settings, including reference time, must never silently discard it.
   std::string reconciled_invalidation_id = expected_invalidation_id;
-  HM_RETURN_IF_ERROR(reconcile_selected_frame_count_override(expected_invalidation_id, &reconciled_invalidation_id));
+  // Offline cleanup applies the count and reference in the same unpublished document.
+  if (!clean_only)
+    HM_RETURN_IF_ERROR(reconcile_selected_frame_count_override(expected_invalidation_id, &reconciled_invalidation_id));
 
   // A config-only invocation can use the CLI timestamp for positioning, but
   // has no game-private config.yaml to own. Avoid treating the game-root
@@ -8083,6 +8085,12 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
     return absl::InvalidArgumentError("Failed to load private stitch-frame state: " + std::string(error.what()));
   }
 
+  constexpr char selection_path[] = "stitching.calibration_frame_selection";
+  const bool check_selection =
+      clean_only && (get_node(private_config_, selection_path) || get_node(latest, selection_path));
+  // A selected plan and its launch overrides must still describe the same game after waiting for the lock.
+  if (check_selection && YAML::Dump(latest) != YAML::Dump(persisted_private_config_))
+    return absl::AbortedError("Game settings changed before replacing the selected frames");
   stitching::StitchFrameTimeEdit edit;
   HM_ASSIGN_OR_RETURN(
       edit,
@@ -8100,6 +8108,11 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
   if (edit.publish)
     HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(latest) + "\n"));
 
+  if (check_selection && !get_node(latest, selection_path)) {
+    remove_yaml_key_path(config_, {"stitching", "calibration_frame_selection"});
+    remove_yaml_key_path(config_, {"stitching", "calibration_frame_inputs_fingerprint"});
+    remove_yaml_key_path(config_, {"stitching", "manual_control_points"});
+  }
   private_config_ = YAML::Clone(latest);
   persisted_private_config_ = YAML::Clone(latest);
   // Reloading a reference-time override must preserve the same private intent

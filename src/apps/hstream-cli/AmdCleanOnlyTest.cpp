@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <thread>
 
+#include "CleanSelectedFramesTest.h"
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -30,36 +31,6 @@ template <class T>
 T Take(absl::StatusOr<T> result) {
   Check(result.ok(), result.status().ToString());
   return std::move(*result);
-}
-
-YAML::Node Selected(const fs::path& game, bool wrapped = false) {
-  st::PlayerFrameSelectionPlan plan;
-  plan.settings.frame_count = 1;
-  for (const auto* key :
-       {"source_context",
-        "baseline_generation",
-        "output_generation",
-        "detector_identity",
-        "rink_mask_sha256",
-        "rink_mask_revision",
-        "fieldmask_settings",
-        "output_rotation_degrees"})
-    plan.context[key] = "fixture";
-  plan.context["decode_anchor_ns"] = "5000000000";
-  if (wrapped) {
-    plan.context["scan_clock"] = "wrapped-elapsed-v1";
-    plan.context["scan_reference_ns"] = "-1000000000";
-  }
-  st::PlayerFrameObservation pair;
-  for (size_t i = 0; i < 2; ++i) {
-    auto chapter = game / (i ? "right.mp4" : "left.mp4");
-    std::ofstream(chapter) << "camera";
-    plan.sources.push_back(Take(st::BindPlayerFrameSource(chapter)));
-    pair.pair.cameras[i] = {chapter.string(), 0};
-  }
-  plan.selected.push_back(pair);
-  plan.fingerprint = Take(st::PlayerFrameSelectionFingerprint(plan));
-  return st::PlayerFrameSelectionPlanYaml(plan);
 }
 
 void Test(const fs::path& executable, const fs::path& baseline) {
@@ -122,6 +93,9 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       run({"--clean"}) && !fs::exists(seam),
       "Default clean did not find the bundled application from an unrelated working directory and baseline-only root");
+  Check(hm::cli_test::CheckSelectedCleanup(game, [&](const std::vector<const char*>& flags) {
+          return run({flags.begin(), flags.end()});
+        }), "Selection replacement must validate the launch sampling before publishing or deleting artifacts");
   const auto empty = YAML::Load("{}");
   auto finished = YAML::Clone(saved);
   finished["hstream_ui"]["stitching_calibration"]["status"] = "complete";
@@ -596,7 +570,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       run({"--clean", guard}) && !fs::exists(seam) && !load()["hstream_ui"]["stitching_calibration"]["reframe"],
       "Explicit clean did not supersede the matching saved view");
   saved["hstream_ui"]["stitching_calibration"]["frame_count"] = 1;
-  saved["stitching"]["calibration_frame_selection"] = Selected(game);
+  saved["stitching"]["calibration_frame_selection"] = hm::cli_test::Selected(game);
   write(saved);
   Check(
       run({"--clean", "--clean-from-control-points", guard}) && !fs::exists(seam) && fs::exists(left) &&
@@ -605,7 +579,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
 
   for (const bool wrapped : {false, true}) {
     auto retained = YAML::Clone(saved);
-    retained["stitching"]["calibration_frame_selection"] = Selected(game, wrapped);
+    retained["stitching"]["calibration_frame_selection"] = hm::cli_test::Selected(game, wrapped);
     const std::string original = wrapped ? "-00:00:01.000" : "00:00:05.000";
     write(retained);
     Check(

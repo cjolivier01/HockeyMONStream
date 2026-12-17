@@ -401,13 +401,24 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
   const std::string requested = FormatRinkMaskFrameTime(requested_ns);
   int64_t lower_ns;
   HM_ASSIGN_OR_RETURN(lower_ns, private_stitch_frame_time(lower));
+  std::string owner = expected_owner;
+  bool replaced_selection = false;
+  const auto selection = get_node(game, "stitching.calibration_frame_selection");
+  if (cleanup_ranks && selection && !selection->IsNull()) {
+    std::optional<size_t> count;
+    HM_ASSIGN_OR_RETURN(count, config::ExplicitCalibrationFrameCount(effective, *cleanup_ranks));
+    if (count && *count != (*selection)["selected"].size()) {
+      HM_RETURN_IF_ERROR(player_frame_selection_fingerprint(game).status());
+      HM_ASSIGN_OR_RETURN(owner, ReplaceSelectedFrameCount(game, *count, owner));
+      replaced_selection = true;
+    }
+  }
   const auto explicit_value = get_node(game, "stitching.stitch_frame_time");
   std::optional<std::string> bound;
   HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(game));
-  HM_RETURN_IF_ERROR(validate_stitching_generation_owner(game, expected_owner));
+  HM_RETURN_IF_ERROR(validate_stitching_generation_owner(game, owner));
   const auto current = explicit_value ? std::optional(explicit_value->as<std::string>()) : bound;
   const int64_t current_ns = current ? stitch_frame_time_to_nanoseconds(*current) : lower_ns;
-  std::string owner = expected_owner;
   if (bound && !owner.empty() && current_ns != requested_ns) {
     if (get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) != "complete")
       return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
@@ -423,10 +434,16 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     return StitchFrameTimeEdit{false, false, selected};
   if (bound && current_ns == requested_ns)
     return StitchFrameTimeEdit{false, false, current};
-  const bool changed = current_ns != requested_ns;
+  const bool changed = replaced_selection || current_ns != requested_ns;
   const bool persist = requested_ns != lower_ns;
   if (!changed && persist == explicit_value.has_value())
     return StitchFrameTimeEdit{};
+  if (cleanup_ranks && get_node(game, "rink.stitched_output_pending_authorization_id")) {
+    bool active;
+    HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(game));
+    if (active)
+      return absl::AbortedError("Live stitched-output authorization prevents cleanup");
+  }
   if (persist)
     game["stitching"]["stitch_frame_time"] = requested;
   else

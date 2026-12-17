@@ -611,30 +611,6 @@ void ClaimPipelineGame(const std::filesystem::path& game, std::filesystem::path&
   }
 }
 
-bool OverrideCleanReference(
-    const hm::program::ProgramLaunchConfig& launch,
-    const YAML::Node& lower,
-    const std::string& time,
-    YAML::Node& game,
-    std::string& owner) {
-  using namespace hm::stitching;
-  const auto reference = hm::stitch_frame_time_to_nanoseconds(time);
-  bool replaced = false;
-  if (const auto selection = hm::get_node(game, "stitching.calibration_frame_selection");
-      selection && !Take(player_frame_selection_fingerprint(game)).empty()) {
-    const auto count = Take(hm::config::ExplicitCalibrationFrameCount(launch.configuration.values, launch.configuration.ranks));
-    if (count && *count != (*selection)["selected"].size()) {
-      owner = Take(ReplaceSelectedFrameCount(game, *count, owner));
-      replaced = true;
-    }
-  }
-  const auto edit = Take(ReconcileStitchFrameTimeOverride(
-      game, lower, launch.configuration.values, reference, owner, &launch.configuration.ranks));
-  if (edit.changed)
-    owner = game["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
-  return replaced || edit.publish;
-}
-
 void CleanStitching(
     const hm::program::AmdPipelineOptions& args,
     std::filesystem::path& owned_game,
@@ -710,8 +686,14 @@ void CleanStitching(
         if (Take(live_stitched_output_authorization_is_active(saved)))
           throw Failure(absl::AbortedError("Live stitched-output authorization prevents cleanup"));
       }
-      const bool reference_edited =
-          args.saved_stitch_time && OverrideCleanReference(launch, lower, *args.saved_stitch_time, saved, owner);
+      StitchFrameTimeEdit edit;
+      if (args.saved_stitch_time) {
+        edit = Take(ReconcileStitchFrameTimeOverride(
+            saved, lower, config, hm::stitch_frame_time_to_nanoseconds(*args.saved_stitch_time), owner,
+            &launch.configuration.ranks));
+        if (edit.changed)
+          owner = saved["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
+      }
       if (args.start || hm::get_node(layers.back(), "playback.start_seconds")) {
         const auto start =
             args.start ? *args.start : Take(hm::program::ResolveProgramPlaybackStart(launch.configuration));
@@ -721,14 +703,14 @@ void CleanStitching(
           hm::get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending")
         owner = hm::get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
       Status(validate_pending_stitching_invalidation(saved, owner));
-      if (reference_edited)
+      if (edit.publish)
         Status(ValidatePendingStitchingCleanup(saved, saved));
       if (!owner.empty() && !HasStitchingReframeIntent(saved) &&
           hm::get_node_as(saved, "hstream_ui.stitching_calibration.artifacts_invalidated", false))
         throw Failure(
             absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion"));
       Status(check_cleanup(*lock));
-      if (recovered_output || reference_edited)
+      if (recovered_output || edit.publish)
         Status(publish_game_config(launch.game, YAML::Dump(saved) + "\n"));
     }
     const bool from_points = args.clean == hm::program::AmdCleanMode::kControlPoints ||

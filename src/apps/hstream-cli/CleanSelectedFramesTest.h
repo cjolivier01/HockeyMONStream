@@ -1,0 +1,97 @@
+#pragma once
+
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+
+namespace hm::cli_test {
+namespace fs = std::filesystem;
+namespace st = hm::stitching;
+
+inline YAML::Node Selected(const fs::path& game, bool wrapped = false) {
+  st::PlayerFrameSelectionPlan plan;
+  plan.settings.frame_count = 1;
+  for (const auto* key :
+       {"source_context",
+        "baseline_generation",
+        "output_generation",
+        "detector_identity",
+        "rink_mask_sha256",
+        "rink_mask_revision",
+        "fieldmask_settings",
+        "output_rotation_degrees"})
+    plan.context[key] = "fixture";
+  plan.context["decode_anchor_ns"] = "5000000000";
+  if (wrapped) {
+    plan.context["scan_clock"] = "wrapped-elapsed-v1";
+    plan.context["scan_reference_ns"] = "-1000000000";
+  }
+  st::PlayerFrameObservation pair;
+  for (size_t i = 0; i < 2; ++i) {
+    auto chapter = game / (i ? "right.mp4" : "left.mp4");
+    std::ofstream(chapter) << "camera";
+    plan.sources.push_back(st::BindPlayerFrameSource(chapter).value());
+    pair.pair.cameras[i] = {chapter.string(), 0};
+  }
+  plan.selected.push_back(pair);
+  plan.fingerprint = st::PlayerFrameSelectionFingerprint(plan).value();
+  return st::PlayerFrameSelectionPlanYaml(plan);
+}
+
+inline bool CheckSelectedCleanup(
+    const fs::path& game,
+    const std::function<bool(const std::vector<const char*>&)>& run) {
+  const auto state = game / "_hockeymon";
+  fs::create_directories(state);
+  const auto path = state / "config.yaml", seam = state / "seam_file.png", left = state / "left.png";
+  YAML::Node saved = YAML::Load(
+      "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: promoted, control_points: 750,"
+      " frame_count: 1, match_snapshot: saved}}\n"
+      "stitching: {stitch_frame_time: '00:00:05', manual_control_points: saved}\n");
+  saved["stitching"]["calibration_frame_selection"] = Selected(game);
+  const auto original = YAML::Dump(saved) + "\n# Keep the complete selection on refusal\n";
+  const auto reset = [&] {
+    std::ofstream(path) << original;
+    std::ofstream(seam) << "generated seam";
+    std::ofstream(left) << "synchronized input";
+  };
+  const auto flags = [](const char* time, const char* points) {
+    return std::vector<const char*>{"--clean", time, "--options=pipeline.hmstitcher.calibration-frame-count=2", points};
+  };
+  const char* new_time = "--stitch-frame-time=00:00:02";
+  const char* limit = "--options=hstream_ui.stitching_calibration.control_points=600";
+  auto stale = flags(new_time, limit);
+  stale.push_back("--clean-expected-invalidation-id=superseded");
+  for (const auto& invalid :
+       {flags(new_time, "--options=hstream_ui.stitching_calibration.control_points=bad"),
+        flags("--stitch-frame-time=invalid", limit),
+        stale}) {
+    reset();
+    if (run(invalid) || !fs::exists(seam) || !fs::exists(left))
+      return false;
+    std::ifstream after(path);
+    if (std::string(std::istreambuf_iterator<char>(after), {}) != original)
+      return false;
+  }
+  for (const char* time : {"00:00:02", "00:00:05"}) {
+    const std::string option = std::string("--stitch-frame-time=") + time;
+    reset();
+    if (!run(flags(option.c_str(), limit)) || fs::exists(seam) || fs::exists(left))
+      return false;
+    const auto after = YAML::LoadFile(path.string());
+    const auto calibration = after["hstream_ui"]["stitching_calibration"];
+    if (after["stitching"]["calibration_frame_selection"] || after["stitching"]["manual_control_points"] ||
+        calibration["match_snapshot"] || calibration["frame_count"].as<int>() != 2 ||
+        calibration["control_points"].as<int>() != 600 ||
+        calibration["invalidation_id"].as<std::string>() == "promoted" ||
+        after["stitching"]["stitch_frame_time"].as<std::string>() != time)
+      return false;
+  }
+  return true;
+}
+} // namespace hm::cli_test
