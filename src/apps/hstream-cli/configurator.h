@@ -128,7 +128,8 @@ class Configurator {
   absl::Status persist_stitch_frame_time_override(const std::string& normalized_stitch_frame_time);
   absl::Status persist_effective_stitching_backend_choices(
       const std::string& expected_invalidation_id = {},
-      std::optional<uint64_t> playback_start_ns = std::nullopt);
+      std::optional<uint64_t> playback_start_ns = std::nullopt,
+      const std::string& replaced_owner = {});
   absl::StatusOr<bool> reconcile_stitch_frame_time_override(
       const std::string& normalized_stitch_frame_time,
       const std::string& expected_invalidation_id = {});
@@ -159,6 +160,10 @@ class Configurator {
 
   bool stitching_calibration_required() const {
     return stitching_calibration_required_;
+  }
+  // A separate configure-only graph also consumes calibration pairs, without a one-pass playback restart.
+  bool uses_calibration_position() const {
+    return stitching_calibration_required_ || stitching_matcher_model_required_;
   }
   // Project the actual completed native configuration without loading files,
   // changing preferences or provisioning models.
@@ -219,7 +224,8 @@ class Configurator {
       const std::string& expected_invalidation_id,
       bool remove_canvas_artifacts,
       const stitching::StitchingBackendChoices* backend_choices,
-      std::optional<uint64_t> playback_start_ns = std::nullopt);
+      std::optional<uint64_t> playback_start_ns = std::nullopt,
+      const std::string& replaced_owner = {});
   absl::Status ensure_user_config_snapshot();
   std::filesystem::path resolved_game_dir();
   void record_explicit_overlay(const YAML::Node& overlay, const std::string& prefix, int rank);

@@ -5203,7 +5203,7 @@ absl::Status Configurator::setup_stitcher_and_masks(
           field_mask_configured,
           calibrate_field_mask,
           calibration_completion_requested);
-      if (stitching_calibration_required_)
+      if (uses_calibration_position())
         stitching_calibration_start_stage_ = is_configured ? "rink-mask" : "input";
       if (configure_only && is_configured && !force && !timed_mask_preparation) {
         if (!retained_rink_mask_input_format_)
@@ -8073,7 +8073,8 @@ absl::Status Configurator::save_private_config_with_backend_claim(
     const std::string& expected_invalidation_id,
     bool remove_canvas_artifacts,
     const stitching::StitchingBackendChoices* backend_choices,
-    std::optional<uint64_t> playback_start_ns) {
+    std::optional<uint64_t> playback_start_ns,
+    const std::string& replaced_owner) {
   HM_RETURN_IF_ERROR(ensure_user_config_snapshot());
   const fs::path game_dir = resolved_game_dir();
   auto config_lock = stitching::GameConfigTransactionLock::Acquire(game_dir);
@@ -8087,8 +8088,15 @@ absl::Status Configurator::save_private_config_with_backend_claim(
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Failed to merge private config: " + std::string(error.what()));
   }
-  HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, expected_invalidation_id));
-  if (!expected_invalidation_id.empty()) {
+  HM_RETURN_IF_ERROR(
+      stitching::validate_stitching_generation_owner(
+          latest, replaced_owner.empty() ? expected_invalidation_id : replaced_owner));
+  if (!replaced_owner.empty()) {
+    HM_RETURN_IF_ERROR(
+        stitching::validate_no_pending_live_stitched_output_authorization_file_locked(private_config_file));
+    if (YAML::Dump(latest) != YAML::Dump(persisted_private_config_))
+      return absl::AbortedError("Game settings changed before restarting the calibration");
+  } else if (!expected_invalidation_id.empty()) {
     HM_RETURN_IF_ERROR(
         checked_stitch_frame_reference(latest, get_node(config_, "stitching.stitch_frame_time")).status());
   }
@@ -8181,14 +8189,15 @@ absl::Status Configurator::resolve_effective_stitching_camera(bool force_video_d
 
 absl::Status Configurator::persist_effective_stitching_backend_choices(
     const std::string& expected_invalidation_id,
-    std::optional<uint64_t> playback_start_ns) {
+    std::optional<uint64_t> playback_start_ns,
+    const std::string& replaced_owner) {
   std::optional<stitching::StitchingBackendChoices> choices;
   HM_ASSIGN_OR_RETURN(choices, stitching::PrepareCalibrationBackendChoices(
       config_, lower_layer_config_, private_config_, persisted_private_config_, explicit_value_ranks_,
       loaded_generated_stitching_backend_choices_, !expected_invalidation_id.empty()));
   if (choices) {
     HM_RETURN_IF_ERROR(save_private_config_with_backend_claim(
-        private_config_, expected_invalidation_id, false, &*choices, playback_start_ns));
+        private_config_, expected_invalidation_id, false, &*choices, playback_start_ns, replaced_owner));
     loaded_generated_stitching_backend_choices_ = false;
   }
   return absl::OkStatus();
@@ -8930,6 +8939,26 @@ absl::Status Configurator::complete_configuration(
       return absl::InvalidArgumentError("Cannot prepare the saved stitching alignment: " + std::string(error.what()));
     }
   }
+  // A standalone force deliberately replaces the previous capture, including its Playback start.
+  const auto previous_owner =
+      get_node_value(config_, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+  std::string replaced_owner;
+  if (force && !clean_requested && has_active_hmstitcher && clean_expected_invalidation_id.empty() &&
+      !previous_owner.empty()) {
+    gchar* generated = g_uuid_string_random();
+    if (!generated)
+      return absl::InternalError("Unable to create a forced calibration owner");
+    auto calibration = private_config_["hstream_ui"]["stitching_calibration"];
+    calibration["invalidation_id"] = std::string(generated);
+    g_free(generated);
+    calibration["status"] = "pending";
+    calibration["rink_mask_status"] = "pending";
+    calibration["stale_from"] = "input";
+    calibration["artifacts_invalidated"] = false;
+    calibration.remove("backend_generation");
+    config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(calibration);
+    replaced_owner = previous_owner;
+  }
   const std::string loaded_invalidation_id =
       get_node_value(config_, "hstream_ui.stitching_calibration.invalidation_id", std::string());
   const std::string loaded_status = get_node_value(config_, "hstream_ui.stitching_calibration.status", std::string());
@@ -8960,7 +8989,8 @@ absl::Status Configurator::complete_configuration(
       return absl::AbortedError("The pending view edit belongs to a different calibration owner");
   }
   if (!clean_requested && has_active_hmstitcher) {
-    HM_RETURN_IF_ERROR(persist_effective_stitching_backend_choices(effective_invalidation_id, playback_start_ns));
+    HM_RETURN_IF_ERROR(
+        persist_effective_stitching_backend_choices(effective_invalidation_id, playback_start_ns, replaced_owner));
   }
   if (has_cleanup_owner && !effective_invalidation_id.empty()) {
     bool loaded_invalidation_matches = loaded_invalidation_id == effective_invalidation_id;
@@ -9182,13 +9212,20 @@ absl::Status Configurator::complete_configuration(
   HM_RETURN_IF_ERROR(setup_stitcher_and_masks(pipeline, game_dir, force, pipeline_has_hmstitcher));
   artifacts_timer.Stop();
   const auto claim_runtime_calibration = [&]() -> absl::Status {
-    if (!stitching_calibration_required_)
+    if (!uses_calibration_position())
       return absl::OkStatus();
-    if (!loaded_control_points.has_value() && loaded_status == "complete") {
+    const bool capture = stitching_calibration_start_stage_ == "input" && playback_start_ns.has_value();
+    const bool lost_mask_alignment = capture && loaded_status == "pending" && loaded_stale_from == "rink-mask";
+    if ((!loaded_control_points.has_value() && loaded_status == "complete") || lost_mask_alignment) {
       size_t control_points = 0;
       HM_ASSIGN_OR_RETURN(control_points, persisted_stitching_control_points(config_));
       size_t frame_count = 0;
       HM_ASSIGN_OR_RETURN(frame_count, persisted_stitching_calibration_frame_count(config_));
+
+      // An unguarded Play only learns here that the completed owner needs new input frames.
+      // Materialize the worker tuple for that owner before binding its capture below.
+      if (capture && effective_invalidation_id.empty() && !loaded_invalidation_id.empty())
+        HM_RETURN_IF_ERROR(persist_effective_stitching_backend_choices(loaded_invalidation_id));
 
       auto config_transaction = stitching::GameConfigTransactionLock::Acquire(game_dir);
       if (!config_transaction.ok())
@@ -9215,13 +9252,16 @@ absl::Status Configurator::complete_configuration(
             get_node_value(current, "hstream_ui.stitching_calibration.stale_from", std::string()) ==
                 calibration_start_stage &&
             current_artifacts_invalidated;
-        if ((current_status != loaded_status && !matching_pending_claim) ||
+        if ((lost_mask_alignment && !matching_pending_claim &&
+             get_node_value(current, "hstream_ui.stitching_calibration.stale_from", std::string()) != "rink-mask") ||
+            (current_status != loaded_status && !matching_pending_claim) ||
             current_invalidation_id != loaded_invalidation_id || current_control_points != control_points ||
             current_frame_count != frame_count) {
           return absl::AbortedError("Completed stitching calibration state changed before pipeline launch");
         }
         if (!current_invalidation_id.empty()) {
           YAML::Node calibration = current["hstream_ui"]["stitching_calibration"];
+          const auto original = YAML::Dump(calibration);
           if (!matching_pending_claim) {
             // A missing rink mask does not invalidate an already solved
             // alignment. Keeping complete makes cancel/reopen followed by a
@@ -9233,8 +9273,16 @@ absl::Status Configurator::complete_configuration(
             else
               calibration["stale_from"] = calibration_start_stage;
             calibration["artifacts_invalidated"] = true;
-            HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(current) + "\n"));
           }
+          if (capture) {
+            int64_t reference_ns;
+            HM_ASSIGN_OR_RETURN(reference_ns, private_stitch_frame_time(config_));
+            HM_RETURN_IF_ERROR(
+                stitching::bind_stitching_capture_reference(
+                    current, current_invalidation_id, reference_ns, *playback_start_ns));
+          }
+          if (original != YAML::Dump(calibration))
+            HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(current) + "\n"));
           config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(calibration);
           private_config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(calibration);
           persisted_private_config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(calibration);

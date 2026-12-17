@@ -7059,6 +7059,77 @@ game:
       "runtime-discovered missing mappings with custom projection parameters must share the reserved owner before "
       "Hugin publication can begin");
 
+  // Ordinary Play discovers lost maps only after inspecting the completed alignment.
+  // Its first capture and an already-loaded peer must use the same physical pair.
+  {
+    const fs::path game = games / "reopened-capture";
+    const fs::path path = game / "_hockeymon/config.yaml";
+    fs::create_directories(path.parent_path());
+    auto legacy = YAML::Clone(runtime_claim_config);
+    legacy["stitching"]["stitch_frame_time"] = "00:00:00";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(legacy) + "\n").ok(), "Publish completed solve");
+    hm::Configurator first("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    hm::Configurator peer("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(first.configure().ok() && peer.configure().ok(), "Load both completed contexts");
+    const auto play = [&](hm::Configurator& launch, unsigned start, bool force = false) {
+      return launch.complete_configuration(force, false, false, {}, false, -1.0, {}, false, start * GST_SECOND);
+    };
+    const auto first_status = play(first, 5);
+    const auto claimed = YAML::LoadFile(path.string());
+    const auto state = claimed["hstream_ui"]["stitching_calibration"];
+    const auto start = hm::get_node(state, "backend_generation.playback_start_ns");
+    ok &= expect(
+        !absl::IsAborted(first_status) && first.stitching_calibration_required() && start &&
+            start->as<uint64_t>() == 5 * GST_SECOND && state["status"].as<std::string>() == "pending" &&
+            hm::stitching::bound_stitch_frame_time(claimed) == "00:00:00",
+        "Reopening a legacy completion must reserve its actual capture before decoding");
+    ok &= expect(absl::IsAborted(play(peer, 30)), "A preloaded peer must preserve the reopened capture");
+
+    auto complete = YAML::Clone(claimed);
+    complete["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(complete) + "\n").ok(), "Restore completion");
+    hm::Configurator retry("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        retry.configure().ok() && absl::IsAborted(play(retry, 30)) &&
+            YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"]["status"].as<std::string>() ==
+                "complete",
+        "A recovered input solve must reject a different start before changing completion");
+    auto pending_mask = YAML::Clone(complete);
+    auto mask_state = pending_mask["hstream_ui"]["stitching_calibration"];
+    mask_state["status"] = "pending";
+    mask_state["stale_from"] = "rink-mask";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(pending_mask) + "\n").ok(), "Stage mask recovery");
+    hm::Configurator mask("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        mask.configure().ok() && absl::IsAborted(play(mask, 30)),
+        "A pending mask whose maps disappeared cannot change the alignment's capture");
+
+    auto two_stage = YAML::Clone(legacy);
+    two_stage["pipeline"]["hmstitcher"]["one-pass-mode"] = 0;
+    two_stage["pipeline"]["hmstitcher"]["configure-only"] = 1;
+    two_stage["stitching"]["stitch_frame_time"] = "00:00:07";
+    two_stage["stitching"]["rink_mask_frame_time"] = "auto";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(two_stage) + "\n").ok(), "Stage configure-only");
+    hm::Configurator separate("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(separate.configure().ok(), "Load configure-only stage");
+    const auto separate_status = play(separate, 30);
+    ok &= expect(
+        !absl::IsAborted(separate_status) && separate.uses_calibration_position() &&
+            !separate.stitching_calibration_required() &&
+            hm::stitching::bound_stitch_frame_time(YAML::LoadFile(path.string())) == "00:00:07",
+        "The dedicated configuration stage must seek its reference without requesting a playback restart");
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(pending_mask) + "\n").ok(), "Restore mask retry");
+    hm::Configurator forced("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(forced.configure().ok(), "Load forced capture");
+    const auto forced_status = play(forced, 30, true);
+    const auto replacement = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
+    const auto fresh_start = hm::get_node(replacement, "backend_generation.playback_start_ns");
+    ok &= expect(
+        !absl::IsAborted(forced_status) && fresh_start && fresh_start->as<uint64_t>() == 30 * GST_SECOND &&
+            replacement["invalidation_id"].as<std::string>() != state["invalidation_id"].as<std::string>(),
+        "A standalone force at a new start must own a new capture");
+  }
+
   const fs::path superseded_complete_dir = games / "superseded-complete";
   fs::create_directories(superseded_complete_dir);
   YAML::Node reserved_complete_config(YAML::NodeType::Map);
