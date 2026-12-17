@@ -347,7 +347,13 @@ absl::StatusOr<std::string> RinkMaskCameraFingerprint(const YAML::Node& config) 
     if (const auto value = get_node(config, path))
       inputs[path] = YAML::Clone(*value);
   }
-  return hash_text(YAML::Dump(inputs));
+  // A constructed empty map and the same map read from disk have different
+  // default emitter styles. Hash both in flow style across the publication.
+  YAML::Emitter encoded;
+  encoded << YAML::Flow << inputs;
+  if (!encoded.good())
+    return absl::InvalidArgumentError("Cannot encode rink-mask camera inputs: " + encoded.GetLastError());
+  return hash_text(encoded.c_str());
 }
 
 absl::Status ValidateRinkMaskCameraFingerprint(const YAML::Node& config, const std::string& expected) {
