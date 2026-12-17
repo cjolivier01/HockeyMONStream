@@ -3450,12 +3450,18 @@ game:
     // An active stage with a pending solve that records no limit: the cleaner owns that solve and
     // refuses it, and a launch goes on to the checks it always made.
     const auto no_limit = stamp(pending + "frame_count: 3");
+    const auto artifact_lock = dir / ".hstream-stitch.lock";
     auto ordinary = reconcile(no_limit, false, inherited, {}, active);
+    const bool launch_left_artifacts_unlocked = !fs::exists(artifact_lock);
     auto cleanup = reconcile(no_limit, true, inherited, {}, active);
     ok &= expect(
         ordinary.ready && ordinary.edit.ok() && !*ordinary.edit && cleanup.ready && !cleanup.edit.ok() &&
             unchanged(cleanup, no_limit),
         "Only a cleanup compares the pending solve its stage resumes when the reference starts none");
+    // The cleanup recovers and locks the artifacts it is about to delete before it reads the game.
+    ok &= expect(
+        launch_left_artifacts_unlocked && fs::exists(artifact_lock),
+        "Only a cleanup takes the artifact lock where it reconciles the reference");
 
     // A completed calibration without a capture receipt, edited under its guard: a launch keeps
     // the ID it was given and a cleanup issues the next solve's.
@@ -3496,34 +3502,13 @@ game:
         ordinary.ready && ordinary.edit.ok() && !*ordinary.edit && !ordinary.saved["stitching"]["stitch_frame_time"] &&
             cleanup.ready && absl::IsAborted(cleanup.edit.status()) && unchanged(cleanup, applied),
         "Only a cleanup refuses a redundant reference on a solve whose cleanup is already recorded");
-
-    // A launch keeps the counts it names, canonical and in the stamp's spelling, as they were
-    // read: its later comparison refuses the conflict. A cleanup takes the saved stamp's count
-    // for the canonical key and keeps the stamp-spelled one the launch named.
-    const auto counted = stamp(pending + "control_points: 750, frame_count: 3");
-    ordinary = reconcile(counted, false, other, {}, {{"stitching.calibration_frame_count", "8"}});
-    ok &= expect(
-        ordinary.ready && ordinary.edit.ok() && *ordinary.edit &&
-            ordinary.effective["stitching"]["calibration_frame_count"].as<int>() == 8,
-        "A launch's canonical frame count was replaced by the saved stamp's");
-    const Options spelled{{"hstream_ui.stitching_calibration.frame_count", "3"}};
-    ordinary = reconcile(counted, false, inherited, {}, {{"hstream_ui.stitching_calibration.frame_count", "8"}});
-    cleanup = reconcile(stamp(pending + "control_points: 750"), true, inherited, "solve", spelled);
-    const auto effective_count = [](const Outcome& outcome) {
-      const auto count = outcome.effective["hstream_ui"]["stitching_calibration"]["frame_count"];
-      return count ? count.as<int>() : 0;
-    };
-    ok &= expect(
-        ordinary.ready && ordinary.edit.ok() && effective_count(ordinary) == 3 && cleanup.ready && cleanup.edit.ok() &&
-            effective_count(cleanup) == 3,
-        "The saved stamp replaces a launch's stamp-spelled count for a launch, and not for a cleanup");
   }
 
   {
     // A cleanup and a forced launch both cancel a pending view edit and take the saved stamp for
-    // their own. The cleanup keeps a count it named in the stamp's spelling, which its last
-    // comparison reads by rank. The forced launch drops it with the rest of its stamp, as before,
-    // and stages its capture with the game's count.
+    // their own, so a count either named in the stamp's spelling goes with the old stamp. The
+    // cleanup compared that count before it wrote, and its last comparison reads the game it
+    // loaded: it goes on and cleans. The forced launch stages its capture with the game's count.
     const auto dir = games / "view-count" / "_hockeymon";
     fs::create_directories(dir);
     const auto path = dir / "config.yaml", seam = dir / "seam_file.png";
@@ -3559,7 +3544,7 @@ game:
     ok &= expect(
         cleaned.ready && absl::IsCancelled(cleaned.status) && !fs::exists(seam) && !cleaned.stamp["reframe"] &&
             cleaned.stamp["invalidation_id"].as<std::string>() == "view",
-        "A cleanup that cancels a view edit must keep the stamp-spelled count it named and clean");
+        "A cleanup that cancels a view edit must not compare its launch again, and clean");
     const auto forced = launch_with(false, "8");
     for (size_t i = 0; i < 2; ++i) {
       if (previous[i])
@@ -3571,6 +3556,50 @@ game:
         forced.ready && !forced.stamp["reframe"] && forced.stamp["invalidation_id"].as<std::string>() != "view" &&
             forced.stamp["frame_count"] && forced.stamp["frame_count"].as<int>() == 3,
         "A forced launch that cancels a view edit must take the saved stamp whole and stage the game's count");
+
+    // A launch that resumes a pending solve is compared with it where master compares it, from its
+    // effective configuration: a limit it names in the stamp's spelling, or a canonical count,
+    // that the saved solve does not have stops it there. Only a cleanup, which was compared
+    // before it wrote, reads the saved game at that point.
+    struct Named {
+      const char* solve;
+      const char* key;
+      const char* value;
+      const char* refusal;
+    };
+    for (const auto& [solve, key, value, refusal] :
+         {Named{
+              "control_points: 750, frame_count: 3",
+              "hstream_ui.stitching_calibration.control_points",
+              "751",
+              "control-point limit changed before pipeline launch"},
+          Named{
+              "control_points: 750",
+              "stitching.calibration_frame_count",
+              "5",
+              "frame count changed before pipeline launch"}}) {
+      for (const char* name : published)
+        g_unsetenv(name);
+      std::ofstream(path) << "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: view,"
+                             " stale_from: input, "
+                          << solve << "}}\n";
+      hm::Configurator launch("view-count", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const bool ready = launch.configure().ok() &&
+          launch.underlay_config("pipeline", canonical_clean_pipeline_path.string()) &&
+          launch.apply_config_item(key, value).ok();
+      const auto status = launch.complete_configuration(false, false, false, "view", false, -1.0, root);
+      if (!absl::IsAborted(status) || std::string(status.message()).find(refusal) == std::string::npos)
+        std::cerr << "launch that names " << key << ": " << status << '\n';
+      ok &= expect(
+          ready && absl::IsAborted(status) && std::string(status.message()).find(refusal) != std::string::npos,
+          "A launch must be compared with the pending solve it resumes from its effective configuration");
+    }
+    for (size_t i = 0; i < 2; ++i) {
+      if (previous[i])
+        g_setenv(published[i], previous[i]->c_str(), TRUE);
+      else
+        g_unsetenv(published[i]);
+    }
   }
 
   {
