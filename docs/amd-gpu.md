@@ -2249,11 +2249,14 @@ effective frame count and control-point limit before deleting artifacts. When th
 game has no saved sampling values, worker environment settings can supply them.
 A pending solve binds the values its stamp records. If a launch or worker setting
 contradicts one, cleanup leaves the game configuration and stitching artifacts in
-place. Under a guard the comparison covers both values. A control-point limit that
-neither the stamp nor the game's `stitching.control_point_limit` holds is refused. A
-frame count that neither the stamp nor the game's `stitching.calibration_frame_count`
-holds is read as the baseline's. A plain cleanup does not compare a value that
-neither holds. The cleaner takes the artifact and
+place. A cleanup that owns the pending solve compares both values. It owns it under
+a guard, and when the application stage enables the stitcher (`hmstitcher: enable`),
+which resumes the pending solve it finds; no shipped application file does that. A
+control-point limit that neither the stamp nor the game's
+`stitching.control_point_limit` holds is then refused, and a frame count that neither
+the stamp nor the game's `stitching.calibration_frame_count` holds is read as the
+baseline's. A cleanup without an owner does not compare a value that neither holds.
+The cleaner takes the artifact and
 configuration locks once and holds them to its last write. It looks for a stop
 once, just before its first write. A signal or a desktop **Request stop** that has
 arrived by then leaves the seam and the configuration as they were; past that

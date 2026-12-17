@@ -34,14 +34,15 @@ absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& conf
 absl::Status enforce_stitching_control_points_environment(size_t control_points, bool publish = true);
 absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count, bool publish = true);
 // Check the launch against the persisted pending generation before offline cleanup can edit or delete anything.
-// A guarded launch names that generation: its control-point limit has to be recorded, and a frame count
-// it leaves out is the baseline's. Without a guard only the values the stamp records are compared.
+// A cleanup owns that generation when a guard names it or an active stitcher's stage resumes it: the
+// control-point limit then has to be recorded, and a frame count the stamp leaves out is the baseline's.
+// Without an owner only the values the stamp records are compared.
 absl::Status ValidatePendingStitchingCleanup(
     const YAML::Node& game,
     const YAML::Node& effective,
     const std::map<std::string, int>& ranks = {},
     bool edit_reference = false,
-    bool guarded = true);
+    bool owned = true);
 absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::Node& config);
 absl::StatusOr<size_t> configured_stitching_calibration_frame_count_from_environment();
 absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(const YAML::Node& config);

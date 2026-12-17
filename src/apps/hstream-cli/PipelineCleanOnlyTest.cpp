@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -298,7 +300,10 @@ hstream_ui:
   // The cases both launchers have to decide alike, each on a game of its own.
   const auto shared = [&](const char* game_id, bool (*check)(const fs::path&, const hm::cli_test::Launcher&)) {
     return check(root / "games" / game_id, [&, game_id](const std::vector<const char*>& flags) {
-      return run_clean(game_id, flags, nullptr);
+      // A case that names an application of its own runs with that one alone.
+      const bool own_application =
+          std::any_of(flags.begin(), flags.end(), [](const char* flag) { return std::string_view(flag) == "-c"; });
+      return run_clean(game_id, flags, nullptr, nullptr, /*append_calibration_config=*/!own_application);
     });
   };
   if (!shared("clean-not-a-map", hm::cli_test::CheckConfigurationMustBeMap) ||

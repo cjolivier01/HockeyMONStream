@@ -358,10 +358,11 @@ inline bool CheckConfigurationMustBeMap(const fs::path& game, const Launcher& la
   return true;
 }
 
-// A plain cleanup compares the launch only with what a pending stamp records. The desktop's first
-// stamps named no frame count, and a count replacement can leave one without a control-point limit.
-// A guard names the generation: the worker that resumes it needs the limit, and reads a missing
-// frame count as the baseline's.
+// A cleanup without an owner compares the launch only with what a pending stamp records. The
+// desktop's first stamps named no frame count, and a count replacement can leave one without a
+// control-point limit.
+// A guard names the generation, and an active stitcher's stage resumes the one it finds: the
+// worker then needs the limit, and reads a missing frame count as the baseline's.
 inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launcher) {
   const CleanGame files(game, launcher);
   const std::string guard = "--clean-expected-invalidation-id=solve";
@@ -403,6 +404,26 @@ inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launch
   fs::remove(files.defaults);
   if (!refused)
     return Failed("a guarded cleanup admitted a frame count that its pending generation does not have");
+  // An application whose stitcher is active resumes the pending generation it finds, which gives
+  // the cleanup that generation as its owner without a guard. A reference edit starts a
+  // generation of its own instead, stamped with the launch's count.
+  const std::string application = (game.parent_path().parent_path() / "active-stitcher.yaml").string();
+  std::ofstream(application) << "application: {stage: 0, complete-configuration: 1}\n"
+                             << "hmstitcher: {enable: 1, one-pass-mode: 1}\n";
+  files.Write(no_limit);
+  if (files.run({"-c", application, "--clean"}) || !files.Kept(no_limit))
+    return Failed("an active stitcher's cleanup admitted a pending generation without its control-point limit");
+  std::ofstream(files.defaults) << "stitching: {calibration_frame_count: 8}\n";
+  files.Write(no_count);
+  const bool resumed = !files.run({"-c", application, "--clean"}) && files.Kept(no_count);
+  files.Write(no_count);
+  const bool restamped = files.run({"-c", application, "--clean", "--stitch-frame-time=00:00:02"}) &&
+      !fs::exists(files.seam) && files.Load()["hstream_ui"]["stitching_calibration"]["frame_count"].as<int>() == 8;
+  fs::remove(files.defaults);
+  if (!resumed)
+    return Failed("an active stitcher's cleanup admitted a frame count that its pending generation does not have");
+  if (!restamped)
+    return Failed("an active stitcher's reference edit did not start a generation with the launch's frame count");
   return true;
 }
 

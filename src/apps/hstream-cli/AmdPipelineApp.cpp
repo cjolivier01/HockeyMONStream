@@ -663,7 +663,7 @@ void CleanStitching(
         config,
         launch.configuration.ranks,
         args.saved_stitch_time.has_value(),
-        /*guarded=*/args.expected_invalidation.has_value()));
+        /*owned=*/args.expected_invalidation.has_value()));
     // A reserved capture overrides inherited defaults. Only settings supplied
     // for this launch can disagree with it. The dedicated edit is reconciled below.
     const auto requested = args.saved_stitch_time
@@ -695,8 +695,14 @@ void CleanStitching(
       Status(ValidateStitchingCleanupPlaybackStart(saved, start));
     }
     owner = Take(ResolveStitchingCleanupOwner(saved, owner, active));
-    if (edit.publish)
+    if (edit.publish) {
       Status(ValidatePendingStitchingCleanup(saved, saved));
+    } else if (!owner.empty() && !args.expected_invalidation) {
+      // A stage whose stitcher is active resumes the pending generation it finds, as a guard
+      // would, and the worker then wants that generation's whole stamp. No edit is pending here.
+      Status(ValidatePendingStitchingCleanup(
+          saved, config, launch.configuration.ranks, /*edit_reference=*/false, /*owned=*/true));
+    }
     const bool from_points = args.clean == hm::program::AmdCleanMode::kControlPoints ||
         !Take(player_frame_selection_fingerprint(saved)).empty() ||
         (active && !owner.empty() &&
