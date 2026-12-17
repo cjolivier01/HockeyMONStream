@@ -37,6 +37,17 @@ int main() {
     const auto original = YAML::Dump(saved);
     Check(ValidateProgramCalibrationSelection(saved, requested).ok(), "Equivalent reference spellings differ");
     Check(ValidateProgramCalibrationSelection(saved, {"219", "original"}).ok(), "Seconds reference differs");
+    auto inherited = YAML::Clone(saved);
+    inherited["stitching"].remove("stitch_frame_time");
+    auto claim = inherited["hstream_ui"]["stitching_calibration"]["backend_generation"];
+    claim["invalidation_id"] = "original";
+    claim["stitch_frame_time"] = "00:03:39";
+    Check(ValidateProgramCalibrationSelection(inherited, requested).ok(), "Inherited solve reference was unavailable");
+    claim["invalidation_id"] = "old";
+    Check(!ValidateProgramCalibrationSelection(inherited, requested).ok(), "Stale solve supplied its reference");
+    claim["invalidation_id"] = "original";
+    inherited["stitching"]["stitch_frame_time"] = "00:01:00";
+    Check(!ValidateProgramCalibrationSelection(inherited, requested).ok(), "Conflicting game reference accepted");
     auto fractional = YAML::Clone(saved);
     fractional["stitching"]["stitch_frame_time"] = "00:03:39.125";
     Check(

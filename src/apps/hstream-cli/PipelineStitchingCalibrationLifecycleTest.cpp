@@ -1207,6 +1207,54 @@ int main(int argc, char** argv) {
     return ok ? 0 : 1;
   }
 
+  {
+    // The legacy graph sees a single reference pair. Its two calibration inputs
+    // must still come from the signed sampling plan, including the wrapped pair.
+    const fs::path signed_root = root / "signed-games";
+    const fs::path signed_game = signed_root / "proto";
+    const fs::path config_path = signed_game / "_hockeymon/config.yaml";
+    fs::create_directories(config_path.parent_path());
+    for (const char* camera : {"left.mp4", "right.mp4"})
+      fs::create_symlink(game / camera, signed_game / camera);
+    ok &= expect(write_game_config(config_path, 128, "unused", false, 2, "akaze-hamming"), "Write signed fixture");
+    auto config = YAML::LoadFile(config_path.string());
+    config["hstream_ui"].remove("stitching_calibration");
+    config["stitching"]["control_point_limit"] = 128;
+    config["stitching"]["camera_config"] = "manual";
+    config["stitching"]["camera_automation"]["fov"] = false;
+    config["stitching"]["camera_automation"]["lens"] = false;
+    config["stitching"]["input_lens"] =
+        YAML::Load("{projection: rectilinear, optimization: auto, distortion: [0, 0, 0], center_offset: [0, 0]}");
+    config["stitching"]["mapping_backend"] = "opencv-magsac";
+    config["stitching"]["projection"] = "rectilinear";
+    std::ofstream(config_path) << YAML::Dump(config) << '\n';
+    PipelineProcess legacy;
+    legacy.AddArgument("--options=stitching.stitch_frame_time=-00:00:01,playback.start_seconds=10");
+    int exit_code = -1;
+    ok &= expect(
+        legacy.Start(
+            argv[1], configure_only_pipeline_config, signed_root, plugin_directory, {}, 128, false, {}, 0, {}, false) &&
+            legacy.WaitForExit(&exit_code, kCalibrationTimeout) && exit_code == 0,
+        "First configure-only stage must solve from its effective signed reference");
+    // At 15 fps on this one-minute fixture the first sample is at 59 s.
+    // Half the interval from 10 s to the end wraps the second sample to 34 s.
+    for (const char* camera : {"left.mp4", "right.mp4"})
+      for (const int sample : {59, 34}) {
+        const auto still = std::string("keyframe seek/decode \"") + camera + "\" requested=" + std::to_string(sample) +
+            " decoded=" + std::to_string(sample) + " ";
+        ok &= expect(legacy.output().find(still) != std::string::npos, still.c_str());
+      }
+    if (!ok) {
+      legacy.DumpOutput("first signed configure-only solve");
+      std::cerr << "fixture retained at " << root << '\n';
+      return 1;
+    }
+    if (std::getenv("HM_TEST_SIGNED_CONFIGURE_ONLY")) {
+      fs::remove_all(root);
+      return 0;
+    }
+  }
+
   PipelineProcess ordinary_uri;
   if (ok) {
     ok = [&] {
@@ -2083,8 +2131,17 @@ int main(int argc, char** argv) {
               "rotation-invalidated playback must reach PLAYING before restart completes")) {
         return false;
       }
-      return stop_successfully(
-          &rotated, "rotation-invalidated post-calibration playback must remain controllable after restart");
+      if (!stop_successfully(
+              &rotated, "rotation-invalidated post-calibration playback must remain controllable after restart"))
+        return false;
+      const auto state =
+          YAML::LoadFile((game / "_hockeymon/config.yaml").string())["hstream_ui"]["stitching_calibration"];
+      const auto successor = state["invalidation_id"].as<std::string>();
+      return expect(
+          !successor.empty() && successor != zero_time_invalidation_id &&
+              state["backend_generation"]["invalidation_id"].as<std::string>() == successor &&
+              state["backend_generation"]["stitch_frame_time"].as<std::string>() == "00:00:02",
+          "A guarded edit of a completed calibration must solve under a new owner with its requested reference");
     }();
   }
 

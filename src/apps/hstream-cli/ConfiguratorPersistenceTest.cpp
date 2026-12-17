@@ -92,7 +92,8 @@ struct ConfiguratorTestAccess {
   }
 
   static absl::Status import_stitching_orientation(Configurator* configurator, const std::filesystem::path& game_dir) {
-    return configurator->import_stitching_orientation(game_dir);
+    return stitching::ImportCalibrationOrientation(
+        game_dir, configurator->active_stitching_invalidation_id_, configurator->config_, configurator->private_config_);
   }
 
   static void set_memory_profile_layers(
@@ -131,10 +132,12 @@ absl::StatusOr<YAML::Node> player_selection_fixture(
     const fs::path& directory,
     size_t frame_count = 1,
     double left_frame_offset = 0.0,
-    bool frozen_optics = false) {
+    bool frozen_optics = false,
+    bool store_reference = true) {
   using namespace hm::stitching;
   YAML::Node config;
-  config["stitching"]["stitch_frame_time"] = "00:00:08";
+  if (store_reference)
+    config["stitching"]["stitch_frame_time"] = "00:00:08";
   PlayerFrameSelectionPlan plan;
   plan.settings.frame_count = frame_count;
   PlayerFrameObservation anchor;
@@ -3350,6 +3353,90 @@ game:
           (**final_config)["hstream_ui"]["keep"].as<bool>(),
       "Configurator first save must retain keys created after its absent baseline");
 
+  {
+    const auto dir = games / "bound-reference" / "_hockeymon";
+    fs::create_directories(dir);
+    const auto path = dir / "config.yaml";
+    const std::string owner = "reserved-by-amd";
+    for (const std::string time : {"00:00:09", "-00:00:01.500"}) {
+      YAML::Node compact;
+      auto claim = compact["hstream_ui"]["stitching_calibration"];
+      claim["status"] = "pending";
+      claim["invalidation_id"] = owner;
+      claim["backend_generation"]["invalidation_id"] = owner;
+      claim["backend_generation"]["stitch_frame_time"] = time;
+      std::ofstream(path) << compact << '\n';
+      hm::Configurator resumed("bound-reference", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const auto loaded = resumed.configure();
+      const auto reference = hm::get_node_value(resumed.config(), "stitching.stitch_frame_time", std::string());
+      const auto matches = resumed.reconcile_stitch_frame_time_override(time, owner);
+      const auto conflict = resumed.reconcile_stitch_frame_time_override("00:00:08", owner);
+      ok &= expect(
+          loaded.ok() && reference == time && matches.ok() && !*matches && absl::IsAborted(conflict.status()) &&
+              YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(compact),
+          "NVIDIA must seek the reserved AMD reference across different Defaults and reject a guarded override");
+
+      std::ofstream(dir / "seam_file.png") << "unmodified";
+      const bool configured = resumed.underlay_config("pipeline", canonical_clean_pipeline_path.string()) &&
+          resumed.apply_config_item("stitching.stitch_frame_time", "00:00:08").ok();
+      const auto clean = resumed.complete_configuration(false, true, false, owner, false, -1.0, root);
+      ok &= expect(
+          configured && absl::IsAborted(clean) &&
+              clean.message().find("reserved calibration reference") != std::string::npos &&
+              fs::exists(dir / "seam_file.png") && YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(compact),
+          "A conflicting settings overlay must fail before NVIDIA invalidates the reserved game");
+
+      // The ordinary unguarded CLI can deliberately request a new solve.
+      const auto replaced = resumed.reconcile_stitch_frame_time_override("00:00:08");
+      const auto latest = YAML::LoadFile(path.string());
+      ok &= expect(
+          replaced.ok() && *replaced && !hm::stitching::bound_stitch_frame_time(latest) &&
+              latest["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != owner,
+          "Changing the reference without an owner must start a new solve even when it equals local Defaults");
+
+      claim["status"] = "complete";
+      std::ofstream(path) << compact << '\n';
+      hm::Configurator finished("bound-reference", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const auto ready = finished.configure();
+      const auto stale = finished.reconcile_stitch_frame_time_override("00:00:08", "superseded-owner");
+      const bool intact = YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(compact);
+      const auto edited = finished.reconcile_stitch_frame_time_override("00:00:08", owner);
+      const auto edited_state = YAML::LoadFile(path.string());
+      const auto successor = edited_state["hstream_ui"]["stitching_calibration"];
+      ok &= expect(
+          ready.ok() && absl::IsAborted(stale.status()) && intact && edited.ok() && *edited &&
+              successor["invalidation_id"].as<std::string>() != owner &&
+              successor["status"].as<std::string>() == "pending" && !hm::stitching::bound_stitch_frame_time(edited_state),
+          "Only the current completed owner may request a new capture with a different reference");
+    }
+  }
+
+  {
+    const auto dir = games / "playback-start-claim" / "_hockeymon";
+    fs::create_directories(dir);
+    const auto path = dir / "config.yaml";
+    const std::string owner = "calibration-playback-start";
+    YAML::Node compact;
+    compact["stitching"]["stitch_frame_time"] = "00:00:00";
+    compact["hstream_ui"]["stitching_calibration"]["invalidation_id"] = owner;
+    compact["hstream_ui"]["stitching_calibration"]["status"] = "pending";
+    std::ofstream(path) << compact << '\n';
+
+    hm::Configurator first("playback-start-claim", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    const uint64_t start = 270ULL * GST_SECOND;
+    ok &= expect(first.configure().ok() && first.persist_effective_stitching_backend_choices(owner, start).ok(),
+                 "NVIDIA must reserve the playback start used by a zero calibration reference");
+    const auto bound = YAML::LoadFile(path.string());
+    const auto claim_start = hm::get_node(bound, "hstream_ui.stitching_calibration.backend_generation.playback_start_ns");
+    ok &= expect(claim_start && claim_start->as<uint64_t>() == start, "The calibration claim lost its playback start");
+    hm::Configurator retry("playback-start-claim", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        retry.configure().ok() && retry.persist_effective_stitching_backend_choices(owner, start).ok() &&
+            absl::IsAborted(retry.persist_effective_stitching_backend_choices(owner, start + GST_SECOND)) &&
+            YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(bound),
+        "A same-owner resume changed the physical frame at the zero reference");
+  }
+
   const fs::path stitch_override_dir = games / "stitch-override";
   fs::create_directories(stitch_override_dir);
   fs::create_directories(stitch_override_dir / "_hockeymon");
@@ -3956,6 +4043,30 @@ game:
     const std::optional<std::string> saved_environment_count =
         previous_environment_count ? std::optional<std::string>(previous_environment_count) : std::nullopt;
     g_unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+    {
+      const auto dir = games / "reserved-selected-frames";
+      fs::create_directories(dir / "_hockeymon");
+      const auto path = dir / "_hockeymon/config.yaml";
+      auto selected = player_selection_fixture(dir);
+      if (!expect(selected.ok(), "Reserved player selection must bind its source pair"))
+        return 1;
+      auto state = (*selected)["hstream_ui"]["stitching_calibration"];
+      state["status"] = "pending";
+      state["invalidation_id"] = "current-owner";
+      state["backend_generation"]["invalidation_id"] = "current-owner";
+      state["backend_generation"]["stitch_frame_time"] = "00:00:08";
+      std::ofstream(path) << *selected << '\n';
+      const auto before = YAML::Dump(YAML::LoadFile(path.string()));
+      hm::Configurator resumed("reserved-selected-frames", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const bool loaded =
+          resumed.configure().ok() && resumed.apply_config_item("stitching.calibration_frame_count", "2").ok();
+      const auto changed = resumed.reconcile_stitch_frame_time_override("00:00:09", "current-owner");
+      if (!absl::IsAborted(changed.status()))
+        std::cerr << "Guarded selected-frame override returned " << changed.status() << '\n';
+      ok &= expect(
+          loaded && absl::IsAborted(changed.status()) && YAML::Dump(YAML::LoadFile(path.string())) == before,
+          "A guarded count change must not release a reserved frame plan before checking its reference");
+    }
     const fs::path no_count_dir = games / "selected-frame-missing-count";
     fs::create_directories(no_count_dir);
     fs::create_directories(no_count_dir / "_hockeymon");
@@ -4110,7 +4221,10 @@ game:
     else
       g_unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
 
-    YAML::Node selected_private = YAML::Clone(*selected_fixture);
+    const auto compact = player_selection_fixture(selected_generation_dir, 1, 0.0, true, false);
+    if (!expect(compact.ok(), "Inherited frame selection must bind the original pair"))
+      return 1;
+    YAML::Node selected_private = YAML::Clone(*compact);
     const std::string generation = "selected-frame-generation-a";
     selected_private["pipeline"]["application"]["complete-configuration"] = 1;
     selected_private["pipeline"]["hmstitcher"]["enable"] = 1;
@@ -4130,8 +4244,10 @@ game:
     hm::Configurator selected_generation(
         "selected-frame-generation", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
     const auto loaded = selected_generation.configure();
-    const auto persisted = selected_generation.persist_effective_stitching_backend_choices(generation);
-    const auto persisted_again = selected_generation.persist_effective_stitching_backend_choices(generation);
+    const auto requested = selected_generation.apply_config_item("stitching.stitch_frame_time", "00:00:08");
+    const auto persisted = selected_generation.persist_effective_stitching_backend_choices(generation, 5 * GST_SECOND);
+    const auto persisted_again =
+        selected_generation.persist_effective_stitching_backend_choices(generation, 9 * GST_SECOND);
     const auto after = hm::stitching::load_game_config_file(selected_generation_dir / "_hockeymon/config.yaml");
     const auto expected_fingerprint = hm::stitching::player_frame_selection_fingerprint(selected_private);
     const auto claimed = after.ok() && after->has_value()
@@ -4139,9 +4255,12 @@ game:
               **after, "hstream_ui.stitching_calibration.backend_generation.calibration_frame_selection_fingerprint")
         : std::optional<YAML::Node>();
     ok &= expect(
-        published.ok() && loaded.ok() && persisted.ok() && persisted_again.ok() && claimed &&
-            expected_fingerprint.ok() && claimed->as<std::string>() == *expected_fingerprint,
-        "Configurator must preserve the selected plan fingerprint in repeated worker generation claims");
+        published.ok() && loaded.ok() && requested.ok() && persisted.ok() && persisted_again.ok() && claimed &&
+            expected_fingerprint.ok() && claimed->as<std::string>() == *expected_fingerprint &&
+            hm::stitching::bound_stitch_frame_time(**after) == "00:00:08" &&
+            !hm::get_node(**after, "stitching.stitch_frame_time") &&
+            hm::stitching::validate_player_frame_selection_sources(**after).ok(),
+        "Native reservation must bind the inherited scan reference and preserve the promoted frame fingerprint");
     std::map<std::string, std::optional<std::string>> saved_environment;
     for (const char* key : {"HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT"}) {
       const char* value = g_getenv(key);
@@ -6882,6 +7001,20 @@ game:
     calibration["artifacts_invalidated"] = false;
     calibration["reframe"] = "malformed-but-must-preserve-the-alignment";
     protected_config["stitching"].remove("control_point_selection");
+    auto inherited_view = YAML::Clone(protected_config);
+    inherited_view["stitching"].remove("stitch_frame_time");
+    auto view_state = inherited_view["hstream_ui"]["stitching_calibration"];
+    view_state.remove("backend_generation");
+    view_state["reframe"] = YAML::Load(
+        "{desired_owner: protected-view, source_owner: original-solve, "
+        "source_backend_generation: {invalidation_id: original-solve, stitch_frame_time: '-00:00:01'}}");
+    ok &= expect(
+        hm::stitching::publish_game_config(reframe_dir, YAML::Dump(inherited_view) + "\n").ok(),
+        "Save pending view with an inherited source reference");
+    hm::Configurator inherited("protected-reframe", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        inherited.configure().ok() && inherited.config()["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01",
+        "The CLI must restore the source solve's reference before running a pending view edit");
     const std::string saved = YAML::Dump(protected_config) + "\n";
     ok &= expect(hm::stitching::publish_game_config(reframe_dir, saved).ok(), "pending view fixture must publish");
     std::ofstream(reframe_dir / "_hockeymon/autooptimiser_out.pto") << "saved accepted alignment\n";
@@ -6964,6 +7097,133 @@ game:
           claimed_runtime_calibration["invalidation_id"].as<std::string>() == "runtime-claim-a",
       "runtime-discovered missing mappings with custom projection parameters must share the reserved owner before "
       "Hugin publication can begin");
+
+  for (const bool separate : {false, true}) {
+    const std::string name = separate ? "first-negative-configure-only" : "first-negative-one-pass";
+    const fs::path game = games / name;
+    fs::create_directories(game / "_hockeymon");
+    auto first = YAML::Clone(runtime_claim_config);
+    first.remove("hstream_ui");
+    first["pipeline"]["hmstitcher"]["one-pass-mode"] = int(!separate);
+    first["pipeline"]["hmstitcher"]["configure-only"] = int(separate);
+    first["stitching"]["rink_mask_frame_time"] = "auto";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(first) + "\n").ok(), "Stage first signed solve");
+    hm::Configurator launch(name, baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        launch.configure().ok() && launch.apply_config_item("stitching.stitch_frame_time", "-00:00:01").ok(),
+        "Resolve signed first-run reference above the private game");
+    const auto status = launch.complete_configuration(false, false, false, {}, false, -1.0, {}, false, 5 * GST_SECOND);
+    const auto saved = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    const auto owner = launch.active_stitching_invalidation_id();
+    const auto reference = hm::stitching::saved_stitch_frame_time(saved);
+    if (owner.empty() || !reference)
+      std::cerr << name << " could not reserve the first reference: " << status << '\n';
+    ok &= expect(
+        !absl::IsAborted(status) && launch.stitching_matcher_model_required() && launch.uses_calibration_position() &&
+            !owner.empty() && reference == "-00:00:01" && !hm::get_node(saved, "stitching.stitch_frame_time") &&
+            hm::stitching::validate_stitching_capture_reference(saved, owner, -GST_SECOND, 5 * GST_SECOND).ok() &&
+            absl::IsAborted(
+                hm::stitching::validate_stitching_capture_reference(saved, owner, -GST_SECOND, 10 * GST_SECOND)),
+        "A first multi-pair solve must bind the inherited signed reference and its actual Playback start");
+  }
+
+  {
+    const fs::path game = games / "unowned-reference-conflict";
+    fs::create_directories(game / "_hockeymon");
+    auto config = YAML::Clone(runtime_claim_config);
+    config.remove("hstream_ui");
+    config["stitching"]["stitch_frame_time"] = "-00:00:02";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(config) + "\n").ok(), "Stage saved reference");
+    hm::Configurator launch(game.filename().string(), baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        launch.configure().ok() && launch.apply_config_item("stitching.stitch_frame_time", "-00:00:01").ok(),
+        "Load conflicting launch-only reference");
+    const auto status = launch.complete_configuration(false, false, false, {}, false, -1.0, {}, false, 5 * GST_SECOND);
+    ok &= expect(
+        absl::IsFailedPrecondition(status) && status.message().find("--stitch-frame-time") != std::string::npos,
+        "An unowned solve cannot use its private reference after seeking to a different launch time");
+  }
+
+  // Ordinary Play discovers lost maps only after inspecting the completed alignment.
+  // Its first capture and an already-loaded peer must use the same physical pair.
+  {
+    const fs::path game = games / "reopened-capture";
+    const fs::path path = game / "_hockeymon/config.yaml";
+    fs::create_directories(path.parent_path());
+    auto legacy = YAML::Clone(runtime_claim_config);
+    legacy["stitching"]["stitch_frame_time"] = "00:00:00";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(legacy) + "\n").ok(), "Publish completed solve");
+    hm::Configurator first("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    hm::Configurator peer("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(first.configure().ok() && peer.configure().ok(), "Load both completed contexts");
+    const auto play = [&](hm::Configurator& launch, unsigned start, bool force = false) {
+      return launch.complete_configuration(force, false, false, {}, false, -1.0, {}, false, start * GST_SECOND);
+    };
+    const auto first_status = play(first, 5);
+    const auto claimed = YAML::LoadFile(path.string());
+    const auto state = claimed["hstream_ui"]["stitching_calibration"];
+    const auto start = hm::get_node(state, "backend_generation.playback_start_ns");
+    ok &= expect(
+        !absl::IsAborted(first_status) && first.stitching_calibration_required() && start &&
+            start->as<uint64_t>() == 5 * GST_SECOND && state["status"].as<std::string>() == "pending" &&
+            hm::stitching::bound_stitch_frame_time(claimed) == "00:00:00",
+        "Reopening a legacy completion must reserve its actual capture before decoding");
+    ok &= expect(absl::IsAborted(play(peer, 30)), "A preloaded peer must preserve the reopened capture");
+
+    auto complete = YAML::Clone(claimed);
+    complete["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(complete) + "\n").ok(), "Restore completion");
+    hm::Configurator retry("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        retry.configure().ok() && absl::IsAborted(play(retry, 30)) &&
+            YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"]["status"].as<std::string>() ==
+                "complete",
+        "A recovered input solve must reject a different start before changing completion");
+    auto pending_mask = YAML::Clone(complete);
+    auto mask_state = pending_mask["hstream_ui"]["stitching_calibration"];
+    mask_state["status"] = "pending";
+    mask_state["stale_from"] = "rink-mask";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(pending_mask) + "\n").ok(), "Stage mask recovery");
+    hm::Configurator mask("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        mask.configure().ok() && absl::IsAborted(play(mask, 30)),
+        "A pending mask whose maps disappeared cannot change the alignment's capture");
+
+    auto two_stage = YAML::Clone(legacy);
+    two_stage["pipeline"]["hmstitcher"]["one-pass-mode"] = 0;
+    two_stage["pipeline"]["hmstitcher"]["configure-only"] = 1;
+    two_stage["stitching"]["stitch_frame_time"] = "00:00:07";
+    two_stage["stitching"]["rink_mask_frame_time"] = "auto";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(two_stage) + "\n").ok(), "Stage configure-only");
+    hm::Configurator separate("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(separate.configure().ok(), "Load configure-only stage");
+    const auto separate_status = play(separate, 30);
+    ok &= expect(
+        !absl::IsAborted(separate_status) && separate.uses_calibration_position() &&
+            !separate.stitching_calibration_required() &&
+            hm::stitching::bound_stitch_frame_time(YAML::LoadFile(path.string())) == "00:00:07",
+        "The dedicated configuration stage must seek its reference without requesting a playback restart");
+    auto failed = YAML::Clone(complete);
+    auto failed_state = failed["hstream_ui"]["stitching_calibration"];
+    failed_state["status"] = "failed";
+    failed_state.remove("control_points");
+    failed_state.remove("frame_count");
+    failed["stitching"]["control_point_limit"] = 1500;
+    failed["stitching"]["calibration_frame_count"] = 4;
+    ok &=
+        expect(hm::stitching::publish_game_config(game, YAML::Dump(failed) + "\n").ok(), "Stage a failed legacy solve");
+    hm::Configurator forced("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(forced.configure().ok(), "Load forced capture");
+    const auto forced_status = play(forced, 30, true);
+    const auto replacement = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
+    const auto fresh_start = hm::get_node(replacement, "backend_generation.playback_start_ns");
+    ok &= expect(
+        !absl::IsAborted(forced_status) &&
+            forced.active_stitching_invalidation_id() == replacement["invalidation_id"].as<std::string>() &&
+            fresh_start && fresh_start->as<uint64_t>() == 30 * GST_SECOND &&
+            replacement["invalidation_id"].as<std::string>() != state["invalidation_id"].as<std::string>(),
+        "A standalone force at a new start must own a new capture");
+  }
 
   const fs::path superseded_complete_dir = games / "superseded-complete";
   fs::create_directories(superseded_complete_dir);

@@ -265,6 +265,34 @@ bool test_session_and_frames_overlap(const fs::path& root) {
   }
 
   {
+    // Calibration owns publication of orientation and offsets together. Once
+    // both roles are known, cancellation must still leave the game untouched.
+    const auto game = two_camera_game(root, "staged", clip, true, true);
+    for (const bool cancel_after_inference : {false, true}) {
+      Session session;
+      YAML::Node staged;
+      const auto status = configure_game_orientation(
+          game.string(),
+          [&]() -> absl::StatusOr<RinkOrientationInference> { return session.inference(); },
+          "pending",
+          [&] { return cancel_after_inference && session.inferred_on.size() == 2; },
+          {},
+          {},
+          nullptr,
+          true,
+          &staged);
+      ok &= expect(!roles_saved(game), "staged camera orientation wrote a partial game config");
+      if (cancel_after_inference)
+        ok &= expect(absl::IsCancelled(status) && !staged["game"], "cancelled orientation staged a camera pair");
+      else
+        ok &= expect(
+            status.ok() && staged["game"]["videos"]["left"][0].as<std::string>() == "cam1/clip.avi" &&
+                staged["game"]["videos"]["right"][0].as<std::string>() == "cam2/clip.avi",
+            "staged camera orientation did not return the ordered pair");
+    }
+  }
+
+  {
     // The pair's two reads run at once where OpenCV can be told the decoder's
     // thread count, which is from 4.7 (cv::CAP_PROP_N_THREADS). With an older
     // one the second camera's read does not begin while the first's is under

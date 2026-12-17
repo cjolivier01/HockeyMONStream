@@ -1487,6 +1487,7 @@ absl::Status PipelineApplication::configureInstances(
   std::vector<std::shared_ptr<HmApp>> valid_app_contexts;
   std::vector<double> stage_stitch_output_rotations;
   std::optional<std::string> stage_video_converter;
+  bool stage_playback_start_resolved = false;
   const bool clean_only_requested = clean_stitching_artifacts_ || clean_stitching_from_control_points_;
   for (size_t i = 0; i < app_contexts.size(); ++i) {
     auto& app_ctx = app_contexts[i];
@@ -1507,6 +1508,20 @@ absl::Status PipelineApplication::configureInstances(
       continue;
     }
     if (yaml_config) {
+      const char* run_owner = g_getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
+      const bool follow_forced_owner = force_reconfigure_ && !clean_stitching_expected_invalidation_id_ && run_owner &&
+          *run_owner && !clean_only_requested;
+      // Later contexts may have been loaded before this launch reserved a new capture.
+      const bool follow_new_owner = !published_calibration_owner_.empty() && !clean_only_requested &&
+          hm::get_node_value(
+              app_ctx->configurator().config(), "hstream_ui.stitching_calibration.invalidation_id", std::string()) !=
+              published_calibration_owner_;
+      std::string expected_owner = follow_forced_owner ? run_owner
+          : !published_calibration_owner_.empty()       ? published_calibration_owner_
+          : clean_stitching_expected_invalidation_id_   ? clean_stitching_expected_invalidation_id_
+                                                       : "";
+      if (follow_forced_owner || follow_new_owner)
+        HM_RETURN_IF_ERROR(app_ctx->load_config());
       if (!app_ctx->underlay_config("pipeline", app_ctx->app_config_file())) {
         NVGSTDS_ERR_MSG_V("Failed to merge in config file '%s'", app_ctx->app_config_file().c_str());
         app_ctx->return_value = -1;
@@ -1523,12 +1538,12 @@ absl::Status PipelineApplication::configureInstances(
         std::map<std::string, std::string> layer;
         for (const std::map<std::string, std::string>& options : pipeline_options_) {
           for (const auto& kv_item : options) {
-            // Legacy stage -1 deliberately ignores playback overrides, but
-            // calibration still needs the selected memory policy, and the
-            // renderer of the maps this stage makes.
+            // The separate solve consumes the same capture clock as one-pass.
+            // Program output overrides still belong to the playback stage.
             if (current_stage_ < 0 && kv_item.first != "runtime.gpu_memory_profile" &&
                 kv_item.first != "runtime.gpu-memory-profile" && kv_item.first != "stitching.canvas_renderer" &&
-                kv_item.first != "pipeline.hmstitcher.canvas-renderer") {
+                kv_item.first != "pipeline.hmstitcher.canvas-renderer" &&
+                kv_item.first != "stitching.stitch_frame_time" && kv_item.first != "playback.start_seconds") {
               continue;
             }
             layer[kv_item.first] = kv_item.second;
@@ -1605,7 +1620,7 @@ absl::Status PipelineApplication::configureInstances(
       // clean-only eligible context reapplies them here so CLI source/sink
       // values still win over loaded subconfigs.
       HM_RETURN_IF_ERROR(apply_pipeline_options());
-      if (!playback_defaults_resolved_ && current_stage_ >= 0) {
+      if (!playback_defaults_resolved_ && !stage_playback_start_resolved) {
         const auto playback = app_ctx->configurator().config()["playback"];
         try {
           const double seconds = playback["start_seconds"].as<double>();
@@ -1614,20 +1629,23 @@ absl::Status PipelineApplication::configureInstances(
             return absl::InvalidArgumentError("playback.start_seconds must fit nonnegative nanoseconds");
           if (!explicit_start_time_)
             start_time_ns_ = static_cast<uint64_t>(static_cast<long double>(seconds) * GST_SECOND);
-          const bool paced_default = playback["realtime"].as<bool>();
-          ui_preview_realtime_ = ui_preview_realtime_ ||
-              (!encode_job_ && !headless_render_video_ && !benchmark_detection_ && paced_default);
-          if (clip_end_time_ns_ > 0) {
-            const auto watchdog = hm::ClipEndWatchdogSeconds(
-                start_time_ns_,
-                clip_end_time_ns_,
-                time_limit_seconds_ > 0 ? static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND : 0);
-            if (!watchdog.ok())
-              return watchdog.status();
-            if (time_limit_seconds_ <= 0)
-              time_limit_seconds_ = *watchdog;
+          stage_playback_start_resolved = true;
+          if (current_stage_ >= 0) {
+            const bool paced_default = playback["realtime"].as<bool>();
+            ui_preview_realtime_ = ui_preview_realtime_ ||
+                (!encode_job_ && !headless_render_video_ && !benchmark_detection_ && paced_default);
+            if (clip_end_time_ns_ > 0) {
+              const auto watchdog = hm::ClipEndWatchdogSeconds(
+                  start_time_ns_,
+                  clip_end_time_ns_,
+                  time_limit_seconds_ > 0 ? static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND : 0);
+              if (!watchdog.ok())
+                return watchdog.status();
+              if (time_limit_seconds_ <= 0)
+                time_limit_seconds_ = *watchdog;
+            }
+            playback_defaults_resolved_ = true;
           }
-          playback_defaults_resolved_ = true;
         } catch (const YAML::Exception& error) {
           return absl::InvalidArgumentError(std::string("Invalid playback settings: ") + error.what());
         }
@@ -1686,17 +1704,6 @@ absl::Status PipelineApplication::configureInstances(
         if (!clean_eligible || clean_only_action_completed_) {
           continue;
         }
-        if (stitch_frame_time_set_) {
-          bool stitch_frame_time_changed = false;
-          HM_ASSIGN_OR_RETURN(
-              stitch_frame_time_changed,
-              app_ctx->configurator().reconcile_stitch_frame_time_override(
-                  stitch_frame_time_override_config_value_,
-                  clean_stitching_expected_invalidation_id_ ? clean_stitching_expected_invalidation_id_ : ""));
-          if (stitch_frame_time_changed) {
-            g_print("Changed stitch-frame time; stitching calibration is pending from the input stage\n");
-          }
-        }
       } else {
         // Canonical baseline/user/game/CLI settings must be translated before
         // active-stage inspection (notably stitching.enabled and rotation).
@@ -1704,27 +1711,36 @@ absl::Status PipelineApplication::configureInstances(
         HM_ASSIGN_OR_RETURN(
             active_stitcher_before_configuration, active_stitch_output_rotation(app_ctx->configurator().config()));
       }
-      if (stitch_frame_time_set_ && active_stitcher_before_configuration.has_value()) {
+      if (stitch_frame_time_set_ && (clean_only_requested || active_stitcher_before_configuration.has_value())) {
         bool stitch_frame_time_changed = false;
         HM_ASSIGN_OR_RETURN(
             stitch_frame_time_changed,
             app_ctx->configurator().reconcile_stitch_frame_time_override(
-                stitch_frame_time_override_config_value_,
-                clean_stitching_expected_invalidation_id_ ? clean_stitching_expected_invalidation_id_ : ""));
+                stitch_frame_time_override_config_value_, expected_owner));
         if (stitch_frame_time_changed) {
+          if (!expected_owner.empty()) {
+            // Reconciliation checked this guard under the game lock. A deliberate
+            // edit of a completed capture issues a successor for the new solve.
+            expected_owner = hm::get_node_value(
+                app_ctx->configurator().config(), "hstream_ui.stitching_calibration.invalidation_id", std::string());
+            if (!g_setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", expected_owner.c_str(), TRUE))
+              return absl::InternalError("Unable to publish the edited calibration owner");
+          }
           g_print("Changed stitch-frame time; stitching calibration is pending from the input stage\n");
         }
       }
 
       // Now auto-configure stuff as needed, i.e. dependent pipelines or stitching (if needed)
       absl::Status configuration_status = app_ctx->complete_configuration(
-          force_reconfigure_ && !rink_mask_alignment_prepared_,
+          force_reconfigure_ && !follow_forced_owner && !rink_mask_alignment_prepared_,
           clean_stitching_artifacts_,
           clean_stitching_from_control_points_,
-          clean_stitching_expected_invalidation_id_ ? clean_stitching_expected_invalidation_id_ : "",
+          expected_owner,
           show_ || show_render_scale_ == 0.0,
           show_render_scale_,
-          stitching_calibration_only_ || int8_sample_output_);
+          stitching_calibration_only_ || int8_sample_output_,
+          stitching_player_scan_output_ || stitching_materialize_selected_frames_ ? std::nullopt
+                                                                                  : std::optional{start_time_ns_});
       if (configuration_status.code() == absl::StatusCode::kCancelled) {
         if (!clean_stitching_artifacts_ && !clean_stitching_from_control_points_) {
           return configuration_status;
@@ -1827,6 +1843,7 @@ absl::Status PipelineApplication::configureInstances(
         if (!g_setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", active_invalidation_id.c_str(), /*overwrite=*/TRUE)) {
           return absl::InternalError("Unable to publish the saved stitching invalidation ID to runtime plugins");
         }
+        published_calibration_owner_ = active_invalidation_id;
       }
       constexpr const char* kCalibrationRunGenerationPath =
           "pipeline.hmstitcher.private-properties.calibration-run-generation";
@@ -2122,7 +2139,7 @@ absl::Status PipelineApplication::createPipelines(
   resolved_stitch_frame_positions_.clear();
   if (stitch_frame_time_ns_ < 0) {
     for (const auto& app : app_contexts) {
-      if (!app->configurator().stitching_calibration_required())
+      if (!app->configurator().uses_calibration_position())
         continue;
       if (app->config.num_source_sub_bins != 2)
         return absl::FailedPreconditionError("End-relative calibration requires two recorded cameras");
@@ -2297,7 +2314,7 @@ absl::Status PipelineApplication::createPipelines(
             [](const hm::gst::PluginProperty& property) { return property.name == "calibration-run-generation"; }),
         stitcher_private_properties.end());
     const uint64_t initial_position_ns = initial_pipeline_position_ns(app_contexts[i].get());
-    if (app_contexts[i]->configurator().stitching_calibration_required() && initial_position_ns != 0 &&
+    if (app_contexts[i]->configurator().uses_calibration_position() && initial_position_ns != 0 &&
         !app_contexts[i]->pipeline.multi_src_bin.uri_playlist_exact_pairing_enabled) {
       return absl::FailedPreconditionError(
           "A nonzero calibration start requires exactly two URI-MULTIPLE camera sources so calibration can be "
@@ -8485,7 +8502,7 @@ uint64_t PipelineApplication::initial_pipeline_position_ns(const HmApp* app_ctx)
   const uint64_t configured_position = hm::pipeline_internal::stitch_frame_initial_position(
       start_time_ns_,
       stitch_frame_time_ns_,
-      app_ctx && app_ctx->configurator().stitching_calibration_required(),
+      app_ctx && app_ctx->configurator().uses_calibration_position(),
       app_ctx && stitch_frame_rewound_contexts_.count(app_ctx) != 0,
       resolved == resolved_stitch_frame_positions_.end() ? std::nullopt : std::optional<uint64_t>(resolved->second));
   const uint64_t runtime_offset_ns = runtime_playback_offset_ns_.load(std::memory_order_acquire);

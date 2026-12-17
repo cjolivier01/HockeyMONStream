@@ -1,5 +1,6 @@
 #pragma once
 
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -7,6 +8,8 @@
 #include "yaml-cpp/yaml.h"
 
 namespace hm {
+// Remove a mapped leaf and prune any parents it leaves empty.
+bool remove_yaml_key_path(YAML::Node& root, const std::initializer_list<std::string>& path);
 bool has_node(const YAML::Node& n, const std::string& dot_string, bool non_null);
 
 // Dot-separated map keys, optionally followed by :index to select a sequence

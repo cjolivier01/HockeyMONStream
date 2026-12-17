@@ -45,6 +45,8 @@ class VaStereoVideo {
   absl::StatusOr<std::optional<VaStereoFrame>> Read(const std::function<bool()>& interrupt = {});
   void Cancel() noexcept;
   GstClockTime duration() const;
+  // Synchronized timestamp of the last decodable pair after both native trims.
+  GstClockTime last_pair_time() const;
   const media::Mp4VideoTrack& video_info(size_t camera) const;
 
  private:

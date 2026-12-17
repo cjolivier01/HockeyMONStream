@@ -757,6 +757,8 @@ absl::Status StitcherPriv::ensure_stitcher() {
           "Stitching maps changed since experiment preparation; select the recorded geometry and prepare again");
   }
   if (!artifacts->artifact_lock) {
+    if (mask_preparation_ && mask_frame_.recording_time_ns)
+      return absl::FailedPreconditionError("Timed rink mask preparation requires existing calibrated stitching maps");
     const absl::Status repair_bounds = hm::stitching::validate_stitch_seam_repair_artifact_bounds(config_file_);
     if (!repair_bounds.ok() && !absl::IsNotFound(repair_bounds)) {
       return repair_bounds;
@@ -957,6 +959,12 @@ absl::Status StitcherPriv::PreCapsInit(DSCustom_CreateParams* params) {
     absl::MutexLock lk(&stitcher_mu_);
     needs_calibration_frames = needs_calibration_frames || (one_pass_mode_ && !has_stitcher());
   }
+  // Both backends seek to the mask frame separately from the alignment
+  // reference. If the maps disappeared or failed to load, solving or
+  // reframing here would use a camera pair selected only for the mask.
+  if (mask_preparation_ && mask_frame_.recording_time_ns &&
+      (needs_calibration_frames || reframe_pending_ || materialize_selected_frames_only_))
+    return absl::FailedPreconditionError("Timed rink mask preparation requires loaded calibrated stitching maps");
   if (needs_calibration_frames && !reframe_pending_)
     HM_RETURN_IF_ERROR(initialize_calibration_frame_selection());
 
@@ -1183,12 +1191,12 @@ absl::Status StitcherPriv::initialize_calibration_frame_selection() {
     return absl::InvalidArgumentError("Selected-frame input cache reference must be a fingerprint");
   const std::string required_cache = cached_marker && !cached_marker.IsNull() ? cached_marker.as<std::string>() : "";
   const YAML::Node selection = stitching_config["calibration_frame_selection"];
-  const auto reference = stitching_config["stitch_frame_time"];
   try {
-    if (reference && hm::stitch_frame_time_to_nanoseconds(reference.as<std::string>()) < 0) {
-      if (!selection || selection.IsNull())
-        end_relative_calibration_ = true;
-    }
+    const auto anchor = stitching_config["stitch_frame_time"];
+    const auto reference =
+        anchor ? std::make_optional(anchor.as<std::string>()) : stitching::bound_stitch_frame_time(*config);
+    if (reference && hm::stitch_frame_time_to_nanoseconds(*reference) < 0 && (!selection || selection.IsNull()))
+      end_relative_calibration_ = true;
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError("Invalid first calibration frame: " + std::string(error.what()));
   }
@@ -1347,6 +1355,43 @@ absl::Status StitcherPriv::configure_one_pass_from_surfaces(
   }});
 }
 
+absl::Status StitcherPriv::solve_calibration(
+    const std::vector<hm::stitching::StitchingCalibrationFramePair>& frame_pairs) {
+  // The next load in this process can adopt images rendered by this solve.
+  const stitching::HuginProject::RenderedImagesRequest rendered_images;
+  const auto cancelled = [this] { return calibration_cancelled_.load(std::memory_order_acquire); };
+  if (end_relative_calibration_) {
+    std::optional<YAML::Node> config;
+    HM_ASSIGN_OR_RETURN(
+        config, stitching::load_game_config_file(hm::game_storage::StatePath(config_file_, "config.yaml")));
+    if (!config)
+      return absl::NotFoundError("Calibration config disappeared");
+    std::vector<stitching::CalibrationFrameInput> inputs;
+    HM_ASSIGN_OR_RETURN(
+        inputs,
+        stitching::EndRelativeCalibrationInputs(
+            config_file_, *config, calibration_frame_count_, cancelled, calibration_playback_start_ns_));
+    return stitching::configure_stitching(
+        config_file_,
+        inputs,
+        calibration_invalidation_id_,
+        cancelled,
+        max_output_width_,
+        captured_frame_selection_fingerprint_,
+        materialize_selected_frames_only_,
+        canvas_renderer_);
+  }
+  return stitching::configure_stitching(
+      config_file_,
+      frame_pairs,
+      calibration_invalidation_id_,
+      cancelled,
+      max_output_width_,
+      captured_frame_selection_fingerprint_,
+      materialize_selected_frames_only_,
+      canvas_renderer_);
+}
+
 absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
     const std::vector<hm::stitching::StitchingCalibrationFramePair>& frame_pairs) {
   if (frame_pairs.empty()) {
@@ -1389,42 +1434,7 @@ absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
         }
         orientation_ran_ = true;
       }
-      // This element's next load takes what the solve renders in process: ask for its images.
-      const stitching::HuginProject::RenderedImagesRequest rendered_images;
-      absl::Status configure_status;
-      if (end_relative_calibration_) {
-        auto config = stitching::load_game_config_file(hm::game_storage::StatePath(config_file_, "config.yaml"));
-        if (!config.ok() || !*config)
-          return config.ok() ? absl::NotFoundError("Calibration config disappeared") : config.status();
-        std::vector<stitching::CalibrationFrameInput> inputs;
-        HM_ASSIGN_OR_RETURN(
-            inputs,
-            stitching::EndRelativeCalibrationInputs(
-                config_file_,
-                **config,
-                calibration_frame_count_,
-                [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
-                calibration_playback_start_ns_));
-        configure_status = stitching::configure_stitching(
-            config_file_,
-            inputs,
-            calibration_invalidation_id_,
-            [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
-            max_output_width_,
-            captured_frame_selection_fingerprint_,
-            materialize_selected_frames_only_,
-            canvas_renderer_);
-      } else {
-        configure_status = stitching::configure_stitching(
-            config_file_,
-            frame_pairs,
-            calibration_invalidation_id_,
-            [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
-            max_output_width_,
-            captured_frame_selection_fingerprint_,
-            materialize_selected_frames_only_,
-            canvas_renderer_);
-      }
+      const auto configure_status = solve_calibration(frame_pairs);
       if (!configure_status.ok()) {
         std::cerr << configure_status << "\n" << std::flush;
         if (absl::IsCancelled(configure_status)) {
@@ -2519,17 +2529,7 @@ absl::Status StitcherPriv::GenerateOutput(
           // resolved Left/Right assignment. Rediscovery here would discard
           // runtime-only scoreboard exclusions and explicit camera roles.
           orientation_ran_ = true;
-          // The stage this process runs next, when there is one, loads what this solve renders.
-          const stitching::HuginProject::RenderedImagesRequest rendered_images;
-          absl::Status configure_status = stitching::configure_stitching(
-              config_file_,
-              batch_calibration_frame_pairs,
-              calibration_invalidation_id_,
-              [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
-              max_output_width_,
-              captured_frame_selection_fingerprint_,
-              /*materialize_selected_frames_only=*/false,
-              canvas_renderer_);
+          const auto configure_status = solve_calibration(batch_calibration_frame_pairs);
           if (!configure_status.ok()) {
             std::cerr << configure_status << "\n" << std::flush;
             return to_status(CudaStatus(
@@ -2767,6 +2767,11 @@ absl::Status StitcherPriv::GenerateOutput(
           YAML::Node saved_config = saved->value_or(YAML::Node(YAML::NodeType::Map));
           std::string requested_time;
           HM_ASSIGN_OR_RETURN(requested_time, stitching::read_rink_mask_frame_time(saved_config));
+          if (mask_preparation_ && frame.selection != requested_time)
+            return report_calibration_failure(absl::AbortedError("Rink mask frame selection changed before capture"));
+          if (mask_preparation_ && requested_time != "auto" && !frame.recording_time_ns)
+            return report_calibration_failure(
+                absl::FailedPreconditionError("Timed rink mask preparation requires its recording position"));
           std::optional<stitching::RinkMaskInput> retained;
           const auto is_cancelled = [this] { return calibration_cancelled_.load(std::memory_order_acquire); };
           const std::string input_format = stitcher_rgb10_fp16_ ? "half4-bits" : "rgba8";
@@ -2840,7 +2845,7 @@ absl::Status StitcherPriv::GenerateOutput(
             if (identity.generation_id != hugin_generation)
               return report_calibration_failure(absl::AbortedError("Rink-mask input mapping changed"));
             identity_timer.Stop();
-            if (mask_preparation_ && frame.selection == requested_time && frame.recording_time_ns) {
+            if (mask_preparation_) {
               stitching::RinkMaskInputDescription description;
               description.width = canvas->width();
               description.height = canvas->height();

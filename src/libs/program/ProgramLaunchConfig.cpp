@@ -11,8 +11,11 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/UserConfig.h"
+#include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
+#include "hstream/src/libs/stitching/AutoInputLens.h"
+#include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
@@ -125,9 +128,9 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     auto game = stitching::load_game_config_file(hm::game_storage::StateDirectory(result.game) / "config.yaml");
     if (!game.ok())
       return game.status();
-    if (!*game)
+    if (!*game && stages != LaunchStages::kPrepareCalibration)
       return absl::FailedPreconditionError("Program requires saved game configuration and calibration");
-    result.saved_game = YAML::Clone(**game);
+    result.saved_game = *game ? YAML::Clone(**game) : YAML::Node(YAML::NodeType::Map);
     result.application_file = fs::absolute(application_file);
     result.application_text = ReadText(result.application_file);
     const auto native = YAML::Load(result.application_text);
@@ -138,31 +141,45 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
         return loaded.status();
       overlay = *loaded;
     }
+    YAML::Node game_settings = result.saved_game;
+    if (stages == LaunchStages::kPrepareCalibration) {
+      game_settings.reset(YAML::Clone(result.saved_game));
+      stitching::RestoreCalibrationBackendChoices(game_settings);
+    }
     auto merged = hm::config::ResolveProgramConfiguration(
-        baseline->values, user, **game, native, option_groups, settings_overlay.empty() ? nullptr : &overlay);
+        baseline->values, user, game_settings, native, option_groups, settings_overlay.empty() ? nullptr : &overlay,
+        stages == LaunchStages::kPrepareCalibration ? stitching::PreserveLegacyInputLensSelection : nullptr);
     if (!merged.ok())
       return merged.status();
     result.configuration = std::move(*merged);
     const auto blend = ResolveProgramBlendSettings(
-        {baseline->values, user, **game}, result.configuration.values, result.configuration.ranks);
+        {baseline->values, user, game_settings}, result.configuration.values, result.configuration.ranks);
     if (!blend.ok())
       return blend.status();
     result.blend = blend->settings;
     const auto pano_n = ResolveProgramUseCudaPanoN(
-        {baseline->values, user, **game}, result.configuration.values, result.configuration.ranks);
+        {baseline->values, user, game_settings}, result.configuration.values, result.configuration.ranks);
     if (!pano_n.ok())
       return pano_n.status();
     result.use_cuda_pano_n = pano_n->enabled;
-    // The calibration's map renderer. This launch renders no maps and reads nothing else from the
-    // key, but a value that names no renderer is the configuration error here that it is for the
-    // NVIDIA application, which checks it on every run.
-    const auto canvas_renderer = stitching::read_canvas_renderer(result.configuration.values);
+    const auto canvas_renderer = ResolveCalibrationCanvasRenderer(result.configuration);
     if (!canvas_renderer.ok())
       return canvas_renderer.status();
     auto settings = ResolveAmdProgramSettings(result.configuration.values);
     if (!settings.ok())
       return settings.status();
     result.amd = *settings;
+    if (stages == LaunchStages::kPrepareCalibration) {
+      const auto count = ResolveCalibrationFrameCount(result.configuration);
+      if (!count.ok())
+        return count.status();
+      const auto width = ResolveCalibrationMaxWidth(result.configuration);
+      if (!width.ok())
+        return width.status();
+      result.configuration.values["stitching"]["calibration_frame_count"] = *count;
+      result.configuration.values["stitching"]["max_output_width"] = *width;
+      return result;
+    }
     const fs::path user_directory = user_snapshot->path.parent_path();
     const hm::config::ReferenceRoots roots{
         result.application_file.parent_path(), baseline->root, result.game, user_directory, fs::current_path()};

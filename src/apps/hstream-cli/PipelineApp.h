@@ -433,6 +433,7 @@ class PipelineApplication {
   int64_t stitch_frame_time_ns_{0};
   std::map<const AppCtx*, uint64_t> resolved_stitch_frame_positions_;
   std::string stitch_frame_time_override_config_value_;
+  std::string published_calibration_owner_;
   bool stitch_frame_time_set_{false};
   bool stitch_frame_time_loaded_from_config_{false};
   std::set<const AppCtx*> stitch_frame_rewound_contexts_;

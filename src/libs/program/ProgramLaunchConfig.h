@@ -12,7 +12,7 @@
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 
 namespace hm::program {
-enum class LaunchStages { kProgram, kStitching };
+enum class LaunchStages { kProgram, kStitching, kPrepareCalibration };
 struct ProgramLaunchConfig {
   // camera_file and inference_file are the two referenced files the launch
   // read, where it found them. The three texts are those files and the
@@ -27,7 +27,7 @@ struct ProgramLaunchConfig {
   bool use_cuda_pano_n;
   std::optional<detection::TileInferenceSettings> tiling;
   std::array<std::vector<std::filesystem::path>, 2> chapters;
-  std::array<double, 2> frame_offsets;
+  std::array<double, 2> frame_offsets{};
   std::pair<float, float> tracker_edge_angles;
   std::array<media::FrameFlip, 2> flips{};
   std::shared_ptr<recording::TelemetryReplay> telemetry_replay;
@@ -37,7 +37,8 @@ struct ProgramLaunchConfig {
 // Game root follows the existing baseline/user/environment contract. Native
 // app YAML is explicit; user/game/launch overrides preserve the CLI's precedence.
 // Camera configuration is returned in memory; no runtime YAML is published.
-// Original camera lists and synchronization must already be saved by calibration.
+// Playback and benchmarks read saved camera lists and synchronization.
+// kPrepareCalibration loads the settings used to discover these sources on a fresh game.
 absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const std::string& game_id,
     const std::filesystem::path& application_file,

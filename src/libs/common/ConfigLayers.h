@@ -43,6 +43,10 @@ struct ProgramConfiguration {
   std::vector<YAML::Node> layers;
 };
 
+// A caller that imports legacy persistent settings may adapt the merged
+// document immediately after each user/game layer, before launch overrides.
+using PersistentLayerTransform = void (*)(YAML::Node& merged, const YAML::Node& layer);
+
 // Immutable input snapshots. Baseline -> user -> game, then native application
 // structural underlay in pipeline, then the optional run-only settings overlay
 // followed by CLI --options groups. Every group uses
@@ -55,5 +59,6 @@ absl::StatusOr<ProgramConfiguration> ResolveProgramConfiguration(
     const YAML::Node& game,
     const YAML::Node& native_app,
     const std::vector<std::string>& option_groups,
-    const YAML::Node* settings_overlay = nullptr);
+    const YAML::Node* settings_overlay = nullptr,
+    PersistentLayerTransform after_persistent_layer = nullptr);
 } // namespace hm::config

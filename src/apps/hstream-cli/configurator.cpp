@@ -1,6 +1,7 @@
 #include "configurator.h"
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
+#include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/OutputLabel.h"
 #include "hstream/src/libs/common/PinnedFile.h"
@@ -13,7 +14,6 @@
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
-#include "hstream/src/libs/stitching/SourceIdentity.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
@@ -72,7 +72,6 @@
 #include "hstream/src/libs/common/KeyframeInterval.h"
 #include "hstream/src/libs/common/PlayTrackerConfigRoles.h"
 #include "hstream/src/libs/common/Process.h"
-#include "hstream/src/libs/common/RunAhead.h"
 #include "hstream/src/libs/common/Status.h"
 #include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/TensorRtGpuIdentity.h"
@@ -85,6 +84,7 @@
 #include "hstream/src/libs/program/ArchiveInterpolation.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/program/VideoConverter.h"
+#include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -165,6 +165,30 @@ absl::StatusOr<int64_t> private_stitch_frame_time(const YAML::Node& config) {
     return stitch_frame_time_to_nanoseconds(value->as<std::string>());
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError("Invalid stitching.stitch_frame_time: " + std::string(error.what()));
+  }
+}
+
+// A compact game can inherit its preference and still bind the time used by
+// this particular solve. Only a claim belonging to the current owner supplies it.
+absl::StatusOr<std::optional<std::string>> checked_stitch_frame_reference(
+    const YAML::Node& game,
+    const std::optional<YAML::Node>& requested = std::nullopt) {
+  try {
+    auto bound = stitching::bound_stitch_frame_time(game);
+    if (!bound)
+      bound = stitching::BoundStitchingReframeSourceReference(game);
+    if (!bound)
+      return std::nullopt;
+    const auto time = stitch_frame_time_to_nanoseconds(*bound);
+    const auto saved = get_node(game, "stitching.stitch_frame_time");
+    for (const auto& candidate : {saved, requested}) {
+      if (candidate && stitch_frame_time_to_nanoseconds(candidate->as<std::string>()) != time)
+        return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
+    }
+    // A selected frame plan also binds the spelling of an explicit game preference.
+    return saved ? saved->as<std::string>() : *bound;
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError("Invalid reserved stitch-frame time: " + std::string(error.what()));
   }
 }
 
@@ -603,76 +627,6 @@ bool is_enabled(YAML::Node n) {
   return false;
 }
 
-std::optional<YAML::Node> map_child(const YAML::Node& node, const std::string& key) {
-  if (!node.IsMap()) {
-    return std::nullopt;
-  }
-  for (const auto& item : node) {
-    if (item.first.as<std::string>() == key) {
-      return item.second;
-    }
-  }
-  return std::nullopt;
-}
-
-bool remove_yaml_key_path(YAML::Node& root, const std::initializer_list<std::string>& path) {
-  if (!root.IsMap() || path.size() == 0) {
-    return false;
-  }
-  std::vector<std::string> keys(path.begin(), path.end());
-  YAML::Node current = root;
-  std::vector<std::pair<YAML::Node, std::string>> path_nodes;
-  for (size_t i = 0, n = keys.size(); i + 1 < n; ++i) {
-    if (!current.IsMap()) {
-      return false;
-    }
-    std::optional<YAML::Node> next = map_child(current, keys.at(i));
-    if (!next.has_value() || !next->IsDefined()) {
-      return false;
-    }
-    path_nodes.emplace_back(current, keys.at(i));
-    // YAML::Node assignment writes through the current handle and can replace
-    // the node it aliases (including the config root). reset() only rebinds
-    // this traversal handle to the selected child.
-    current.reset(*next);
-  }
-  if (!current.IsMap()) {
-    return false;
-  }
-  const std::string& leaf_key = keys.back();
-  std::optional<YAML::Node> leaf = map_child(current, leaf_key);
-  if (!leaf.has_value() || !leaf->IsDefined()) {
-    return false;
-  }
-  current.remove(leaf_key);
-  for (auto it = path_nodes.rbegin(); it != path_nodes.rend(); ++it) {
-    YAML::Node parent = it->first;
-    const std::string& key = it->second;
-    YAML::Node child = parent[key];
-    if (!child.IsMap() || child.size() != 0) {
-      break;
-    }
-    parent.remove(key);
-  }
-  return true;
-}
-
-bool restore_generated_worker_choices(YAML::Node& config) {
-  const bool provider = stitching::restore_generated_control_point_execution_provider(config);
-  const bool selection = stitching::restore_generated_control_point_selection(config);
-  const bool resolution = stitching::restore_generated_control_point_resolution(config);
-  const bool filtering = stitching::restore_generated_control_point_filtering(config);
-  const bool rink = stitching::restore_generated_stitch_rink_context(config);
-  const bool mask_time = stitching::restore_generated_rink_mask_frame_time(config);
-  return stitching::restore_generated_stitching_backend_choices(config) || selection || provider || resolution ||
-      filtering || rink || mask_time;
-}
-
-bool is_cam_video_key(const std::string& key) {
-  static const std::regex cam_pattern(R"(cam[0-9]+)", std::regex::icase);
-  return std::regex_match(key, cam_pattern);
-}
-
 void remove_rotation_dependent_rink_cache_keys(YAML::Node& config);
 void remove_control_point_dependent_stitching_cache_keys(YAML::Node& config);
 
@@ -935,16 +889,6 @@ void set_container_from_output_extension(YAML::Node& sink_node, const fs::path& 
   } else if (ext == ".mkv") {
     sink_node["container"] = sink_schema::kContainerMkv;
   }
-}
-
-YAML::Node ensure_game_frame_offsets_node(YAML::Node& config) {
-  std::optional<YAML::Node> game_offsets = get_node(config, "game.stitching.frame_offsets");
-  if (!game_offsets.has_value() || !game_offsets->IsMap()) {
-    std::optional<YAML::Node> legacy_offsets = get_node(config, "stitching.frame_offsets");
-    config["game"]["stitching"]["frame_offsets"] =
-        legacy_offsets.has_value() && legacy_offsets->IsMap() ? *legacy_offsets : YAML::Node(YAML::NodeType::Map);
-  }
-  return config["game"]["stitching"]["frame_offsets"];
 }
 
 void set_all_field_values(
@@ -1252,118 +1196,6 @@ configurator_internal::AutomaticHighBitDepthDecision configurator_internal::deci
   decision.enabled =
       decision.source_count > 0 && decision.unknown_source_count == 0 && decision.minimum_source_bit_depth >= 10;
   return decision;
-}
-
-namespace {
-
-// The record of what the given Left and Right playlists would be inferred and
-// synchronized from, with the starts, flips and method the configuration has,
-// and of the frame offsets given, Left then Right.
-absl::StatusOr<stitching::SourceIdentity> current_source_identity(
-    const YAML::Node& config,
-    const fs::path& game_dir,
-    const std::vector<std::string>& left,
-    const std::vector<std::string>& right,
-    const std::string& rink_model,
-    const std::array<double, 2>& frame_offsets) {
-  try {
-    stitching::CameraSourceStarts starts;
-    HM_ASSIGN_OR_RETURN(
-        starts,
-        stitching::ReadCameraSourceStarts(get_node(config, "stitching.input_start_times").value_or(YAML::Node())));
-    stitching::CameraFrameFlips flips;
-    HM_ASSIGN_OR_RETURN(
-        flips, stitching::ReadCameraFrameFlips(get_node(config, "stitching.input_cameras").value_or(YAML::Node())));
-    const auto method = get_node(config, "stitching.sync_method");
-    if (!method.has_value() || !method->IsScalar())
-      return absl::InvalidArgumentError("stitching.sync_method is not set");
-    return stitching::CurrentSourceIdentity(
-        game_dir, left, right, starts, flips, method->as<std::string>(), rink_model, frame_offsets);
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError("Cannot read the game's source identity inputs: " + std::string(error.what()));
-  }
-}
-
-// Saved frame offsets, Left then Right, as they read back; nothing unless both are numbers.
-std::optional<std::array<double, 2>> read_frame_offsets(const YAML::Node& offsets) {
-  try {
-    return std::array<double, 2>{offsets["left"].as<double>(), offsets["right"].as<double>()};
-  } catch (const YAML::Exception&) {
-    return std::nullopt;
-  }
-}
-
-// One playlist for each camera found in the game. A pre-stitched recording is
-// not a camera.
-std::vector<std::vector<std::string>> camera_playlists(const stitching::VideosDict& discovered) {
-  std::vector<std::vector<std::string>> cameras;
-  for (const auto& [camera, chapters] : discovered) {
-    if (camera == "stitched")
-      continue;
-    auto& playlist = cameras.emplace_back();
-    for (const auto& [number, file] : chapters)
-      playlist.push_back(file);
-  }
-  return cameras;
-}
-
-// The name a record gives the rink model. The model store names the model by
-// its content hash, so that name stands for the model. A model a developer
-// names in HM_RINK_ONNX_MODEL is called whatever its file is called, and a
-// start that cannot find the model cannot name it: neither has a name here,
-// which means no record, and roles that are inferred as before.
-std::string recorded_rink_model() {
-  const char* named_by_hand = std::getenv("HM_RINK_ONNX_MODEL");
-  if (named_by_hand && *named_by_hand)
-    return {};
-  const auto file = stitching::rink_model_path();
-  return file.ok() ? file->filename().string() : std::string();
-}
-
-} // namespace
-
-bool configurator_internal::saved_camera_roles_are_current(
-    const YAML::Node& config,
-    const ExplicitStitchingVideoSelection& selection,
-    const stitching::VideosDict& discovered,
-    const fs::path& game_dir,
-    const std::string& rink_model) {
-  // Only generated roles are inferred, and only an inference leaves a record.
-  if (selection.ui_roles_are_authoritative || selection.left.empty() || selection.right.empty() ||
-      discovered.count("left") || discovered.count("right") || rink_model.empty())
-    return false;
-  const auto saved =
-      stitching::ParseSourceIdentity(get_node(config, "game.stitching.source_identity").value_or(YAML::Node()));
-  if (!saved.has_value())
-    return false;
-  // A camera that gained or lost a chapter, or a third camera, is another set of sources.
-  if (!stitching::SameCameraPlaylists(game_dir, camera_playlists(discovered), selection.left, selection.right))
-    return false;
-  // The record vouches for the offsets it holds and for no others: offsets
-  // that another writer saved are not the recorded synchronization's. A game
-  // without both offsets, after a cleanup that removed them, has none to
-  // differ: its roles are kept and gather_stitching_videos synchronizes again.
-  const bool has_offsets = has_node(config, "game.stitching.frame_offsets.left", /*non_null=*/true) &&
-      has_node(config, "game.stitching.frame_offsets.right", /*non_null=*/true);
-  const auto offsets = has_offsets
-      ? read_frame_offsets(get_node(config, "game.stitching.frame_offsets").value_or(YAML::Node()))
-      : std::optional<std::array<double, 2>>(saved->frame_offsets);
-  if (!offsets)
-    return false;
-  const auto current = current_source_identity(config, game_dir, selection.left, selection.right, rink_model, *offsets);
-  return current.ok() && *current == *saved;
-}
-
-bool configurator_internal::generated_camera_roles_expired(
-    const YAML::Node& config,
-    const ExplicitStitchingVideoSelection& selection,
-    const stitching::VideosDict& discovered,
-    const fs::path& game_dir,
-    const std::string& rink_model) {
-  // The record is read only for roles that would expire: its answer costs a
-  // stat() of every chapter.
-  return refresh_generated_camera_roles(config, selection, discovered) &&
-      !saved_camera_roles_are_current(config, selection, discovered, game_dir, rink_model);
 }
 
 absl::StatusOr<YAML::Node> configurator_internal::build_effective_playtracker_config(
@@ -5373,7 +5205,7 @@ absl::Status Configurator::setup_stitcher_and_masks(
           field_mask_configured,
           calibrate_field_mask,
           calibration_completion_requested);
-      if (stitching_calibration_required_)
+      if (uses_calibration_position())
         stitching_calibration_start_stage_ = is_configured ? "rink-mask" : "input";
       if (configure_only && is_configured && !force && !timed_mask_preparation) {
         if (!retained_rink_mask_input_format_)
@@ -6728,322 +6560,18 @@ absl::Status Configurator::apply_scoreboard_perspective(YAML::Node& pipeline) {
   return absl::OkStatus();
 }
 
-absl::Status Configurator::import_stitching_orientation(const fs::path& game_dir) {
-  const fs::path config_path = hm::game_storage::StatePath(game_dir, "config.yaml");
-  auto saved = stitching::load_game_config_file(config_path);
-  if (!saved.ok())
-    return saved.status();
-  if (!saved->has_value())
-    return absl::NotFoundError("Missing camera orientation config: " + config_path.string());
-  HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(**saved, active_stitching_invalidation_id_));
-
-  std::vector<std::string> left;
-  std::vector<std::string> right;
-  try {
-    const YAML::Node& persisted = **saved;
-    left = persisted["game"]["videos"]["left"].as<std::vector<std::string>>();
-    right = persisted["game"]["videos"]["right"].as<std::vector<std::string>>();
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError("Invalid camera orientation in " + config_path.string() + ": " + error.what());
-  }
-  if (left.empty() || right.empty())
-    return absl::InvalidArgumentError("Both camera orientations need at least one chapter in " + config_path.string());
-
-  // Orientation publishes only these assignments. Re-overlaying the entire game
-  // here would undo CLI overrides and already-materialized runtime paths, notably
-  // ds-playtracker.config-file, whose saved relative path cannot reach the plugin.
-  config_["game"]["videos"]["left"] = left;
-  config_["game"]["videos"]["right"] = right;
-  private_config_["game"]["videos"]["left"] = left;
-  private_config_["game"]["videos"]["right"] = right;
-  return absl::OkStatus();
-}
-
 absl::Status Configurator::gather_stitching_videos(
     const fs::path& game_dir,
     bool force,
     std::vector<std::string>& left_files,
     std::vector<std::string>& right_files,
     YAML::Node& offsets) {
-  stitching::SynchronizationMethod sync_method;
-  std::string sync_method_name;
-  try {
-    sync_method_name = get_node_value<std::string>(config_, "stitching.sync_method", "audio");
-    HM_ASSIGN_OR_RETURN(sync_method, stitching::parse_synchronization_method(sync_method_name));
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError("Invalid stitching.sync_method: " + std::string(error.what()));
-  }
-  const configurator_internal::ExplicitStitchingVideoSelection explicit_selection =
-      configurator_internal::select_explicit_stitching_videos(config_, force);
-  if (!explicit_selection.error.empty())
-    return absl::InvalidArgumentError(explicit_selection.error);
-  left_files = explicit_selection.left;
-  right_files = explicit_selection.right;
-  bool explicit_left = explicit_selection.left_is_explicit;
-  bool explicit_right = explicit_selection.right_is_explicit;
-  hm::ScopedStepTimer roles_timer("startup", "roles", explicit_left || explicit_right ? "explicit" : "reused");
-
-  stitching::CameraSourceStarts source_starts;
-  HM_ASSIGN_OR_RETURN(
-      source_starts,
-      stitching::ReadCameraSourceStarts(get_node(config_, "stitching.input_start_times").value_or(YAML::Node())));
-  stitching::VideosDict videos;
-  HM_ASSIGN_OR_RETURN(videos, stitching::get_available_videos(game_dir, false, &config_));
-  const bool has_cam_auto =
-      std::any_of(videos.begin(), videos.end(), [](const auto& item) { return is_cam_video_key(item.first); });
-  // Roles the operator chose are explicit. Saved ones that a start keeps are reused.
-  if (!explicit_selection.ui_roles_are_authoritative && explicit_left && explicit_right)
-    roles_timer.set_detail("reused");
-  const std::string rink_model = recorded_rink_model();
-  bool roles_inferred = false;
-  // Generated roles expire when the frames they were inferred from may have
-  // changed. A record that still describes these sources says they did not.
-  if (configurator_internal::generated_camera_roles_expired(
-          config_, explicit_selection, videos, game_dir, rink_model)) {
-    std::cerr << "Redetecting generated Left/Right assignments from the Auto camera recordings" << std::endl;
-    left_files.clear();
-    right_files.clear();
-    explicit_left = false;
-    explicit_right = false;
-    remove_yaml_key_path(config_, {"game", "videos", "left"});
-    remove_yaml_key_path(config_, {"game", "videos", "right"});
-    remove_yaml_key_path(config_, {"game", "stitching", "frame_offsets"});
-    remove_yaml_key_path(config_, {"stitching", "frame_offsets"});
-    // The record vouched for the roles and offsets being dropped.
-    remove_yaml_key_path(config_, {"game", "stitching", "source_identity"});
-    bool private_changed = remove_yaml_key_path(private_config_, {"game", "videos", "left"});
-    private_changed = remove_yaml_key_path(private_config_, {"game", "videos", "right"}) || private_changed;
-    private_changed = remove_yaml_key_path(private_config_, {"game", "stitching", "frame_offsets"}) || private_changed;
-    private_changed = remove_yaml_key_path(private_config_, {"stitching", "frame_offsets"}) || private_changed;
-    private_changed =
-        remove_yaml_key_path(private_config_, {"game", "stitching", "source_identity"}) || private_changed;
-    if (private_changed) {
-      auto spp_status = save_private_config(private_config_, active_stitching_invalidation_id_);
-      if (!spp_status.ok()) {
-        if (!active_stitching_invalidation_id_.empty())
-          return spp_status;
-        std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
-      }
-    }
-  }
-
-  HM_RETURN_IF_ERROR(
-      configurator_internal::validate_mixed_explicit_auto_playlists(
-          explicit_left,
-          explicit_right,
-          videos.count("left") ? videos.at("left").size() : 0,
-          videos.count("right") ? videos.at("right").size() : 0));
-
-  auto append_chapters = [](const stitching::VideoChapter& chapters, std::vector<std::string>& files) {
-    for (const auto& item : chapters) {
-      files.emplace_back(item.second);
-    }
-  };
-
-  if ((explicit_left || explicit_right) && left_files.empty() && videos.count("left")) {
-    // Preserve the complete independently segmented camera playlist. The lossless mux pairs decoded sequence numbers,
-    // not physical filenames, after both playlists have been constructed.
-    append_chapters(videos.at("left"), left_files);
-  }
-  if ((explicit_left || explicit_right) && right_files.empty() && videos.count("right")) {
-    append_chapters(videos.at("right"), right_files);
-  }
-
-  if ((explicit_left || explicit_right) && (left_files.empty() || right_files.empty())) {
-    if (has_cam_auto && !videos.count("left") && !videos.count("right")) {
-      return absl::InvalidArgumentError(
-          "Mixed explicit/Auto video selection cannot infer Left/Right sides from camN Auto video sets. Select both Left and Right explicitly, or use Auto for all video sets.");
-    }
-    return absl::InvalidArgumentError(
-        "Mixed explicit/Auto video selection could not resolve both sides. Select both Left and Right explicitly, or use Auto for all video sets.");
-  }
-
-  const auto chapter_warning = !left_files.empty() && !right_files.empty()
-      ? stitching::ValidateCameraChapters({{"left", left_files}, {"right", right_files}})
-      : stitching::ValidateDiscoveredCameraChapters(videos);
-  if (!chapter_warning.ok())
-    std::cerr << "Warning: " << chapter_warning.message() << " Continuing with the selected inputs.\n";
-
-  if ((explicit_left || explicit_right) && !left_files.empty() && !right_files.empty()) {
-    private_config_["game"]["videos"]["left"] = left_files;
-    private_config_["game"]["videos"]["right"] = right_files;
-    auto spp_status = save_private_config(private_config_, active_stitching_invalidation_id_);
-    if (!spp_status.ok()) {
-      if (!active_stitching_invalidation_id_.empty())
-        return spp_status;
-      std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
-    }
-  }
-
-  // What each recording is before the inference reads a frame of it.
-  std::vector<stitching::SourceIdentityChapter> sources_read;
-  // The cameras' audio for synchronization, read while their roles are inferred.
-  stitching::SynchronizationAudioAhead audio_ahead;
-  // Every chapter's track format, read meanwhile too.
-  std::future<void> formats_ahead;
-  if (left_files.empty() && right_files.empty() && !videos.count("left") && !videos.count("right")) {
-    roles_timer.set_detail("inferred");
-    // A record is the product of the inference that gave the saved roles.
-    // Roles that expired lost theirs above. A game without saved roles and a
-    // forced start come here with an earlier one and lose it now, so that
-    // none is left beside roles it was not written for when this start
-    // writes no record of its own.
-    remove_yaml_key_path(config_, {"game", "stitching", "source_identity"});
-    if (remove_yaml_key_path(private_config_, {"game", "stitching", "source_identity"})) {
-      auto spp_status = save_private_config(private_config_, active_stitching_invalidation_id_);
-      if (!spp_status.ok()) {
-        if (!active_stitching_invalidation_id_.empty())
-          return spp_status;
-        std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
-      }
-    }
-    const auto cameras = camera_playlists(videos);
-    sources_read = stitching::BindSourceChapters(game_dir, cameras);
-    // Read before anything is begun on a thread, like the save above: a map
-    // that cannot be read ends the start with nothing of the cameras read.
-    stitching::CameraFrameFlips flips;
-    HM_ASSIGN_OR_RETURN(
-        flips, stitching::ReadCameraFrameFlips(get_node(config_, "stitching.input_cameras").value_or(YAML::Node())));
-    // Only a pair of cameras can be given roles, and only a pair is read
-    // ahead of them: a folder of any other number of recordings fails at the
-    // inference, and nothing more of it is read than the inference reads.
-    const bool read_ahead = cameras.size() == 2;
-    // Two cameras whose roles are inferred are synchronized next, unless the
-    // game holds offsets for them. What audio synchronization reads of a
-    // camera does not depend on its side, so both are read meanwhile.
-    if (read_ahead && sync_method == stitching::SynchronizationMethod::kAudio &&
-        (force || !has_node(config_, "game.stitching.frame_offsets.left", /*non_null=*/true) ||
-         !has_node(config_, "game.stitching.frame_offsets.right", /*non_null=*/true))) {
-      for (const auto& playlist : cameras) {
-        std::vector<std::string> paths;
-        for (const auto& file : playlist)
-          paths.push_back(file_maybe_in_game_dir(file));
-        audio_ahead.Begin(std::move(paths), stitching::CameraSourceStart(source_starts, game_dir, playlist.front()));
-      }
-    }
-    if (read_ahead) {
-      // The start reads every chapter's track format next, and a chapter read
-      // once is remembered for the process (ReadCameraTrackFormat). Whatever a
-      // chapter's read fails on is found again, and reported, by that pass.
-      std::vector<std::string> chapters;
-      for (const auto& playlist : cameras)
-        for (const auto& file : playlist)
-          chapters.push_back(file_maybe_in_game_dir(file));
-      formats_ahead = hm::RunAhead([chapters = std::move(chapters)] {
-        hm::ScopedStepTimer timer("startup", "source-format-ahead");
-        for (const auto& chapter : chapters)
-          (void)stitching::ReadCameraTrackFormat(chapter);
-      });
-    }
-    HM_RETURN_IF_ERROR(
-        create_rink_inference_for_test_
-            ? stitching::configure_game_orientation(
-                  game_dir,
-                  create_rink_inference_for_test_,
-                  active_stitching_invalidation_id_,
-                  {},
-                  source_starts,
-                  flips,
-                  &config_)
-            : stitching::configure_orientation(
-                  game_dir, active_stitching_invalidation_id_, {}, source_starts, flips, &config_));
-    HM_RETURN_IF_ERROR(import_stitching_orientation(game_dir));
-    left_files = config_["game"]["videos"]["left"].as<std::vector<std::string>>();
-    right_files = config_["game"]["videos"]["right"].as<std::vector<std::string>>();
-    roles_inferred = true;
-  }
-
-  if (left_files.empty() && right_files.empty() && videos.count("left") && videos.count("right")) {
-    roles_timer.set_detail("named");
-    const stitching::VideoChapter& left_chapter = videos.at("left");
-    const stitching::VideoChapter& right_chapter = videos.at("right");
-    // Never intersect chapter-number keys here. Doing so drops whole files when camera chapter boundaries differ.
-    append_chapters(left_chapter, left_files);
-    append_chapters(right_chapter, right_files);
-    if (!left_files.empty() && !right_files.empty()) {
-      private_config_["game"]["videos"]["left"] = left_files;
-      private_config_["game"]["videos"]["right"] = right_files;
-      auto spp_status = save_private_config(private_config_, active_stitching_invalidation_id_);
-      if (!spp_status.ok()) {
-        if (!active_stitching_invalidation_id_.empty())
-          return spp_status;
-        std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
-      }
-    }
-  }
-
-  roles_timer.Stop();
-  hm::ScopedStepTimer sync_timer("startup", "sync", "reused");
-  if (!left_files.empty() && !right_files.empty()) {
-    HM_RETURN_IF_ERROR(
-        stitching::ValidateCameraSourceStarts(source_starts, game_dir, {left_files.front(), right_files.front()}));
-    stitching::CameraSourceStarts synchronized_starts;
-    HM_ASSIGN_OR_RETURN(
-        synchronized_starts,
-        stitching::ReadCameraSourceStarts(
-            get_node(config_, "game.stitching.input_start_times").value_or(YAML::Node())));
-    if (source_starts != synchronized_starts ||
-        !has_node(config_, "game.stitching.frame_offsets.left", /*non_null=*/true) ||
-        !has_node(config_, "game.stitching.frame_offsets.right", /*non_null=*/true) || force) {
-      sync_timer.set_detail(sync_method_name);
-      std::vector<std::string> left_paths, right_paths;
-      for (const auto& file : left_files)
-        left_paths.push_back(file_maybe_in_game_dir(file));
-      for (const auto& file : right_files)
-        right_paths.push_back(file_maybe_in_game_dir(file));
-      stitching::Synchronization sync;
-      HM_ASSIGN_OR_RETURN(
-          sync,
-          stitching::calculate_stitching_synchronization(
-              left_paths,
-              right_paths,
-              {stitching::CameraSourceStart(source_starts, game_dir, left_files.front()),
-               stitching::CameraSourceStart(source_starts, game_dir, right_files.front())},
-              sync_method,
-              &audio_ahead));
-      private_config_["game"]["stitching"]["input_start_times"] = stitching::WriteCameraSourceStarts(source_starts);
-      config_["game"]["stitching"]["input_start_times"] = stitching::WriteCameraSourceStarts(source_starts);
-      offsets["left"] = std::to_string(sync.video1_frame_offset);
-      offsets["right"] = std::to_string(sync.video2_frame_offset);
-      // ensure_game_frame_offsets_node made the offsets a map in config_ only.
-      // Saved offsets that are anything else, which only an edit by hand
-      // leaves, are replaced here: yaml-cpp throws on a key of a scalar, and
-      // nothing catches that before the process ends with the game claimed.
-      YAML::Node private_stitching = private_config_["game"]["stitching"];
-      if (!private_stitching["frame_offsets"].IsMap())
-        private_stitching["frame_offsets"] = YAML::Node(YAML::NodeType::Map);
-      private_stitching["frame_offsets"]["left"] = std::to_string(sync.video1_frame_offset);
-      private_stitching["frame_offsets"]["right"] = std::to_string(sync.video2_frame_offset);
-      // The offsets just saved, as their saved text reads back.
-      const auto saved_offsets = read_frame_offsets(offsets);
-      if (roles_inferred && !rink_model.empty() && saved_offsets) {
-        // This start inferred the roles and synchronized the cameras. Record
-        // from which sources, with those offsets, so that a later start whose
-        // sources and offsets are the same keeps both. The record names the
-        // files as they are now, so it is written only if they still are what
-        // they were before the first frame was read.
-        const auto identity =
-            current_source_identity(config_, game_dir, left_files, right_files, rink_model, *saved_offsets);
-        if (!identity.ok()) {
-          std::cerr << "Camera roles will be inferred again next time: " << identity.status() << std::endl;
-        } else if (!stitching::RecordedSourcesAre(game_dir, *identity, sources_read)) {
-          std::cerr << "Camera roles will be inferred again next time: a recording changed while this start read it"
-                    << std::endl;
-        } else {
-          const YAML::Node record = stitching::WriteSourceIdentity(*identity);
-          private_config_["game"]["stitching"]["source_identity"] = record;
-          config_["game"]["stitching"]["source_identity"] = YAML::Clone(record);
-        }
-      }
-      auto spp_status = save_private_config(private_config_, active_stitching_invalidation_id_);
-      if (!spp_status.ok()) {
-        if (!active_stitching_invalidation_id_.empty())
-          return spp_status;
-        std::cerr << "Warnings: failed to save private config: " << spp_status << std::endl;
-      }
-    }
-  }
-  return absl::OkStatus();
+  return stitching::GatherCalibrationPlaylists(
+      game_dir, force,
+      {config_, private_config_, active_stitching_invalidation_id_,
+       [&] { return save_private_config(private_config_, active_stitching_invalidation_id_); }, {},
+       create_rink_inference_for_test_},
+      left_files, right_files, offsets);
 }
 
 absl::Status Configurator::apply_frame_offsets_and_sizes(
@@ -8538,23 +8066,17 @@ absl::Status Configurator::save_private_config(
     const YAML::Node& private_config,
     const std::string& expected_invalidation_id,
     bool remove_canvas_artifacts) {
-  return save_private_config_with_backend_claim_impl(
+  return save_private_config_with_backend_claim(
       private_config, expected_invalidation_id, remove_canvas_artifacts, nullptr);
 }
 
 absl::Status Configurator::save_private_config_with_backend_claim(
     const YAML::Node& private_config,
     const std::string& expected_invalidation_id,
-    const stitching::StitchingBackendChoices& backend_choices) {
-  return save_private_config_with_backend_claim_impl(
-      private_config, expected_invalidation_id, /*remove_rink_masks=*/false, &backend_choices);
-}
-
-absl::Status Configurator::save_private_config_with_backend_claim_impl(
-    const YAML::Node& private_config,
-    const std::string& expected_invalidation_id,
     bool remove_canvas_artifacts,
-    const stitching::StitchingBackendChoices* backend_choices) {
+    const stitching::StitchingBackendChoices* backend_choices,
+    std::optional<uint64_t> playback_start_ns,
+    const std::optional<std::string>& replaced_owner) {
   HM_RETURN_IF_ERROR(ensure_user_config_snapshot());
   const fs::path game_dir = resolved_game_dir();
   auto config_lock = stitching::GameConfigTransactionLock::Acquire(game_dir);
@@ -8568,11 +8090,34 @@ absl::Status Configurator::save_private_config_with_backend_claim_impl(
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Failed to merge private config: " + std::string(error.what()));
   }
-  HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, expected_invalidation_id));
+  if (replaced_owner) {
+    HM_RETURN_IF_ERROR(
+        stitching::validate_no_pending_live_stitched_output_authorization_file_locked(private_config_file));
+    // Game publication preserves existing inline maps while the resolver
+    // constructs block maps. Compare both documents in the same style.
+    const auto snapshot = [](const YAML::Node& node) {
+      auto flow = YAML::Clone(node);
+      flow.SetStyle(YAML::EmitterStyle::Flow);
+      return YAML::Dump(flow);
+    };
+    if (get_node_value(latest, "hstream_ui.stitching_calibration.invalidation_id", std::string()) != *replaced_owner ||
+        snapshot(latest) != snapshot(persisted_private_config_))
+      return absl::AbortedError("Game settings changed before reserving the calibration");
+  } else if (!expected_invalidation_id.empty()) {
+    HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, expected_invalidation_id));
+    HM_RETURN_IF_ERROR(
+        checked_stitch_frame_reference(latest, get_node(config_, "stitching.stitch_frame_time")).status());
+  }
   YAML::Node merged = stitching::apply_game_config_diff(persisted_private_config_, private_config, latest);
   if (backend_choices != nullptr) {
     HM_RETURN_IF_ERROR(
         stitching::reserve_stitching_backend_generation_in_config(merged, expected_invalidation_id, *backend_choices));
+    if (playback_start_ns && !expected_invalidation_id.empty()) {
+      int64_t reference_ns;
+      HM_ASSIGN_OR_RETURN(reference_ns, private_stitch_frame_time(config_));
+      HM_RETURN_IF_ERROR(
+          stitching::bind_stitching_capture_reference(merged, expected_invalidation_id, reference_ns, *playback_start_ns));
+    }
   }
   std::string contents;
   if (!is_empty_yaml_document(merged))
@@ -8598,6 +8143,12 @@ absl::Status Configurator::persist_stitch_frame_time_override(const std::string&
     requested_time_ns = stitch_frame_time_to_nanoseconds(requested);
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError("Invalid stitch-frame override: " + std::string(error.what()));
+  }
+  std::optional<std::string> bound;
+  HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(private_config_, YAML::Node(requested)));
+  if (bound) {
+    config_["stitching"]["stitch_frame_time"] = *bound;
+    return absl::OkStatus();
   }
   HM_ASSIGN_OR_RETURN(lower_layer_time_ns, private_stitch_frame_time(lower_layer_config_));
   int64_t previous_time_ns = 0;
@@ -8635,758 +8186,28 @@ absl::Status Configurator::persist_stitch_frame_time_override(const std::string&
 }
 
 absl::Status Configurator::resolve_effective_stitching_camera(bool force_video_discovery) {
-  stitching::StitchCameraSelection camera;
-  HM_ASSIGN_OR_RETURN(camera, stitching::read_stitch_camera_selection(config_));
-  auto rank = [&](const char* key) {
-    const auto value = get_node(config_, key);
-    return value.has_value() && !value->IsNull() ? explicit_value_rank(key) : -1;
-  };
-  const int fov_rank = std::max(rank("stitching.camera_fov.horizontal_fov"), rank("stitching.camera_fov.vertical_fov"));
-  const int lens_rank = std::max(
-      {rank("stitching.input_lens.projection"),
-       rank("stitching.input_lens.optimization"),
-       rank("stitching.input_lens.distortion"),
-       rank("stitching.input_lens.center_offset")});
-  const int camera_rank = rank("stitching.camera_config");
-  const int auto_fov_rank = rank("stitching.camera_automation.fov"),
-            auto_lens_rank = rank("stitching.camera_automation.lens");
-  if (auto_fov_rank >= 0 && camera_rank > auto_fov_rank)
-    camera.auto_fov = camera.configuration == "auto";
-  if (auto_lens_rank >= 0 && camera_rank > auto_lens_rank)
-    camera.auto_lens = camera.configuration == "auto";
-  if (auto_fov_rank < 0 && auto_lens_rank < 0 && camera.configuration == "auto" &&
-      (std::max(fov_rank, lens_rank) > camera_rank || std::max(fov_rank, lens_rank) >= 3)) {
-    camera.configuration = "manual"; // Preserve older explicit optics.
-    camera.auto_fov = false;
-    camera.auto_lens = false;
-  } else {
-    if (fov_rank > auto_fov_rank && (fov_rank > camera_rank || fov_rank >= 3))
-      camera.auto_fov = false;
-    if (lens_rank > auto_lens_rank && (lens_rank > camera_rank || lens_rank >= 3))
-      camera.auto_lens = false;
-  }
-  const int input_cameras_rank = rank("stitching.input_cameras");
-  if (camera_rank > input_cameras_rank)
-    camera.input_cameras.clear();
-  for (auto& [source, values] : camera.input_cameras) {
-    if (rank("stitching.camera_fov.horizontal_fov") > input_cameras_rank)
-      values.horizontal_fov = camera.horizontal_fov;
-    if (rank("stitching.camera_fov.vertical_fov") > input_cameras_rank)
-      values.vertical_fov = camera.vertical_fov;
-    YAML::Node lens;
-    for (const char* key : {"projection", "optimization", "distortion", "center_offset"}) {
-      const auto path = std::string("stitching.input_lens.") + key;
-      if (rank(path.c_str()) > input_cameras_rank)
-        lens[key] = YAML::Clone(config_["stitching"]["input_lens"][key]);
-    }
-    HM_ASSIGN_OR_RETURN(values.input_lens, stitching::ReadStitchInputLens(lens, values.input_lens));
-  }
-  // Re-selecting an automatic source explicitly releases an older snapshot.
-  const int auto_rank = std::max(
-      {camera_rank, camera.automatic_fov() ? auto_fov_rank : -1, camera.automatic_lens() ? auto_lens_rank : -1});
-  if ((camera.automatic_fov() || camera.automatic_lens()) && auto_rank > rank("stitching.auto_input_lens_frozen"))
-    config_["stitching"]["auto_input_lens_frozen"] = false;
   bool live_sources = false;
   for (const auto& [_, source] : get_enabled_sources(config_["pipeline"])) {
     const int type = source["type"].as<int>();
     live_sources |= type == NV_DS_SOURCE_CAMERA_CSI || type == NV_DS_SOURCE_CAMERA_V4L2;
   }
-  const auto auto_lens =
-      stitching::ReadAutoInputLensForGame(resolved_game_dir(), config_, camera, force_video_discovery, live_sources);
-  stitching::write_stitch_camera_selection(config_, auto_lens.camera);
-  if (!auto_lens.message.empty())
-    std::cerr << auto_lens.message << std::endl;
-  return absl::OkStatus();
+  return stitching::ResolveCalibrationCamera(
+      resolved_game_dir(), config_, explicit_value_ranks_, force_video_discovery, live_sources);
 }
 
-absl::Status Configurator::persist_effective_stitching_backend_choices(const std::string& expected_invalidation_id) {
-  const auto canonical_matcher = [](const YAML::Node& root) -> absl::StatusOr<std::string> {
-    const auto node = get_node(root, "stitching.control_point_matcher");
-    if (node.has_value() && !node->IsScalar()) {
-      return absl::InvalidArgumentError("stitching.control_point_matcher must be a scalar value");
-    }
-    stitching::ControlPointMatcher matcher;
-    HM_ASSIGN_OR_RETURN(
-        matcher, stitching::ParseControlPointMatcher(node.has_value() ? node->as<std::string>() : std::string()));
-    return std::string(stitching::ControlPointMatcherName(matcher));
-  };
-  const auto canonical_backend = [](const YAML::Node& root) -> absl::StatusOr<std::string> {
-    const auto node = get_node(root, "stitching.mapping_backend");
-    if (!node.has_value()) {
-      return std::string(stitching::MappingBackendName(stitching::MappingBackend::kNona));
-    }
-    if (node.has_value() && !node->IsScalar()) {
-      return absl::InvalidArgumentError("stitching.mapping_backend must be a scalar value");
-    }
-    stitching::MappingBackend backend;
-    HM_ASSIGN_OR_RETURN(backend, stitching::ParseMappingBackend(node->as<std::string>()));
-    return std::string(stitching::MappingBackendName(backend));
-  };
-  const auto canonical_autooptimizer = [](const YAML::Node& root) -> absl::StatusOr<bool> {
-    const auto node = get_node(root, "stitching.run_autooptimizer");
-    if (!node.has_value())
-      return true;
-    if (!node->IsScalar())
-      return absl::InvalidArgumentError("stitching.run_autooptimizer must be a boolean scalar");
-    try {
-      return node->as<bool>();
-    } catch (const YAML::Exception& error) {
-      return absl::InvalidArgumentError(
-          "stitching.run_autooptimizer must be true or false: " + std::string(error.what()));
-    }
-  };
-  const auto canonical_projection = [](const YAML::Node& root) -> absl::StatusOr<std::string> {
-    const auto node = get_node(root, "stitching.projection");
-    if (node.has_value() && !node->IsScalar()) {
-      return absl::InvalidArgumentError("stitching.projection must be a scalar value");
-    }
-    stitching::StitchProjection projection = stitching::StitchProjection::kGeneralPanini;
-    HM_ASSIGN_OR_RETURN(
-        projection, stitching::ParseStitchProjection(node.has_value() ? node->as<std::string>() : std::string()));
-    return std::string(stitching::StitchProjectionName(projection));
-  };
-
-  std::string matcher_name;
-  HM_ASSIGN_OR_RETURN(matcher_name, canonical_matcher(config_));
-  std::string backend_name;
-  HM_ASSIGN_OR_RETURN(backend_name, canonical_backend(config_));
-  bool run_autooptimizer = true;
-  HM_ASSIGN_OR_RETURN(run_autooptimizer, canonical_autooptimizer(config_));
-  std::string projection_name;
-  HM_ASSIGN_OR_RETURN(projection_name, canonical_projection(config_));
-  stitching::ControlPointMatcher matcher;
-  HM_ASSIGN_OR_RETURN(matcher, stitching::ParseControlPointMatcher(matcher_name));
-  stitching::MappingBackend backend;
-  HM_ASSIGN_OR_RETURN(backend, stitching::ParseMappingBackend(backend_name));
-  stitching::StitchProjection projection;
-  HM_ASSIGN_OR_RETURN(projection, stitching::ParseStitchProjection(projection_name));
-  const auto configured_projection = get_node(config_, "stitching.projection");
-  if (backend != stitching::MappingBackend::kNona &&
-      (!configured_projection.has_value() ||
-       explicit_value_rank("stitching.projection") < explicit_value_rank("stitching.mapping_backend"))) {
-    projection = stitching::StitchProjection::kRectilinear;
-    projection_name = stitching::StitchProjectionName(projection);
+absl::Status Configurator::persist_effective_stitching_backend_choices(
+    const std::string& expected_invalidation_id,
+    std::optional<uint64_t> playback_start_ns,
+    const std::optional<std::string>& replaced_owner) {
+  std::optional<stitching::StitchingBackendChoices> choices;
+  HM_ASSIGN_OR_RETURN(choices, stitching::PrepareCalibrationBackendChoices(
+      config_, lower_layer_config_, private_config_, persisted_private_config_, explicit_value_ranks_,
+      loaded_generated_stitching_backend_choices_, !expected_invalidation_id.empty()));
+  if (choices) {
+    HM_RETURN_IF_ERROR(save_private_config_with_backend_claim(
+        private_config_, expected_invalidation_id, false, &*choices, playback_start_ns, replaced_owner));
+    loaded_generated_stitching_backend_choices_ = false;
   }
-  HM_RETURN_IF_ERROR(stitching::ValidateMappingBackendProjection(backend, projection));
-  if (backend == stitching::MappingBackend::kNona && !run_autooptimizer) {
-    return absl::InvalidArgumentError("The nona mapping backend requires stitching.run_autooptimizer=true");
-  }
-
-  const auto generated_matcher =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.control_point_matcher");
-  const auto generated_backend =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.mapping_backend");
-  const auto generated_autooptimizer =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.run_autooptimizer");
-  const auto generated_projection =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.projection");
-  const auto generated_projection_parameters =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.projection_parameters");
-  const auto generated_projection_framing =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.projection_framing");
-  const auto generated_previous_matcher =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.previous_control_point_matcher");
-  const auto generated_previous_backend =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.previous_mapping_backend");
-  const auto generated_previous_autooptimizer =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.previous_run_autooptimizer");
-  const auto generated_previous_projection =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.previous_projection");
-  const auto generated_previous_projection_parameters =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.previous_projection_parameters");
-  const auto generated_previous_projection_framing =
-      get_node(private_config_, "hstream_ui.generated_stitching_backend_choices.previous_projection_framing");
-  const auto generated_previous_generated_projection_parameters = get_node(
-      private_config_, "hstream_ui.generated_stitching_backend_choices.previous_generated_projection_parameters");
-  const auto private_matcher = get_node(private_config_, "stitching.control_point_matcher");
-  const auto private_backend = get_node(private_config_, "stitching.mapping_backend");
-  const auto private_autooptimizer = get_node(private_config_, "stitching.run_autooptimizer");
-  const auto private_projection = get_node(private_config_, "stitching.projection");
-  const auto private_projection_framing_node = get_node(private_config_, "stitching.projection_framing");
-  const auto persisted_matcher = get_node(persisted_private_config_, "stitching.control_point_matcher");
-  const auto persisted_backend = get_node(persisted_private_config_, "stitching.mapping_backend");
-  const auto persisted_autooptimizer = get_node(persisted_private_config_, "stitching.run_autooptimizer");
-  const auto persisted_projection = get_node(persisted_private_config_, "stitching.projection");
-  const auto persisted_generated_matcher =
-      get_node(persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.control_point_matcher");
-  const auto persisted_generated_backend =
-      get_node(persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.mapping_backend");
-  const auto persisted_generated_autooptimizer =
-      get_node(persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.run_autooptimizer");
-  const auto persisted_generated_projection =
-      get_node(persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.projection");
-  const auto persisted_generated_projection_parameters =
-      get_node(persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.projection_parameters");
-  const auto persisted_generated_projection_framing =
-      get_node(persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.projection_framing");
-  const auto persisted_previous_matcher = get_node(
-      persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.previous_control_point_matcher");
-  const auto persisted_previous_backend =
-      get_node(persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.previous_mapping_backend");
-  const auto persisted_previous_autooptimizer =
-      get_node(persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.previous_run_autooptimizer");
-  const auto persisted_previous_projection =
-      get_node(persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.previous_projection");
-  const auto persisted_previous_projection_parameters = get_node(
-      persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.previous_projection_parameters");
-  const auto persisted_previous_projection_framing =
-      get_node(persisted_private_config_, "hstream_ui.generated_stitching_backend_choices.previous_projection_framing");
-  const auto persisted_previous_generated_projection_parameters = get_node(
-      persisted_private_config_,
-      "hstream_ui.generated_stitching_backend_choices.previous_generated_projection_parameters");
-  const auto persisted_projection_framing = get_node(persisted_private_config_, "stitching.projection_framing");
-  const auto parsed_boolean = [](const std::optional<YAML::Node>& node) -> std::optional<bool> {
-    if (!node.has_value() || !node->IsScalar())
-      return std::nullopt;
-    try {
-      return node->as<bool>();
-    } catch (const YAML::Exception&) {
-      return std::nullopt;
-    }
-  };
-  const auto parsed_numeric_sequence = [](const std::optional<YAML::Node>& node) -> std::optional<std::vector<double>> {
-    if (!node.has_value() || !node->IsSequence())
-      return std::nullopt;
-    try {
-      std::vector<double> values;
-      values.reserve(node->size());
-      for (const YAML::Node& item : *node) {
-        if (!item.IsScalar())
-          return std::nullopt;
-        const double value = item.as<double>();
-        if (!std::isfinite(value))
-          return std::nullopt;
-        values.push_back(value);
-      }
-      return values;
-    } catch (const YAML::Exception&) {
-      return std::nullopt;
-    }
-  };
-  const auto configured_parameters =
-      [](const YAML::Node& root,
-         const std::optional<YAML::Node>& projection_node) -> std::optional<std::vector<double>> {
-    if (!projection_node.has_value() || !projection_node->IsScalar())
-      return std::nullopt;
-    try {
-      const auto projection = stitching::ParseStitchProjection(projection_node->as<std::string>());
-      if (!projection.ok())
-        return std::nullopt;
-      auto parameters = stitching::read_stitch_projection_parameters(root, *projection);
-      return parameters.ok() ? std::optional<std::vector<double>>(*parameters) : std::nullopt;
-    } catch (const YAML::Exception&) {
-      return std::nullopt;
-    }
-  };
-  const auto parsed_projection =
-      [](const std::optional<YAML::Node>& node) -> std::optional<stitching::StitchProjection> {
-    if (!node.has_value() || !node->IsScalar())
-      return std::nullopt;
-    try {
-      const auto projection = stitching::ParseStitchProjection(node->as<std::string>());
-      return projection.ok() ? std::optional<stitching::StitchProjection>(*projection) : std::nullopt;
-    } catch (const YAML::Exception&) {
-      return std::nullopt;
-    }
-  };
-  const auto parsed_framing =
-      [](const std::optional<YAML::Node>& node) -> std::optional<stitching::StitchProjectionFraming> {
-    if (!node.has_value() || !node->IsMap())
-      return std::nullopt;
-    YAML::Node wrapper(YAML::NodeType::Map);
-    wrapper["stitching"]["projection_framing"] = YAML::Clone(*node);
-    const auto framing = stitching::read_stitch_projection_framing(wrapper);
-    return framing.ok() ? std::optional<stitching::StitchProjectionFraming>(*framing) : std::nullopt;
-  };
-  const auto parsed_matcher =
-      [](const std::optional<YAML::Node>& node) -> std::optional<stitching::ControlPointMatcher> {
-    if (!node.has_value() || !node->IsScalar())
-      return std::nullopt;
-    try {
-      const auto matcher = stitching::ParseControlPointMatcher(node->as<std::string>());
-      return matcher.ok() ? std::optional<stitching::ControlPointMatcher>(*matcher) : std::nullopt;
-    } catch (const YAML::Exception&) {
-      return std::nullopt;
-    }
-  };
-  const auto parsed_backend = [](const std::optional<YAML::Node>& node) -> std::optional<stitching::MappingBackend> {
-    if (!node.has_value() || !node->IsScalar())
-      return std::nullopt;
-    try {
-      const auto backend = stitching::ParseMappingBackend(node->as<std::string>());
-      return backend.ok() ? std::optional<stitching::MappingBackend>(*backend) : std::nullopt;
-    } catch (const YAML::Exception&) {
-      return std::nullopt;
-    }
-  };
-  const std::optional<bool> generated_autooptimizer_value = parsed_boolean(generated_autooptimizer);
-  const std::optional<bool> private_autooptimizer_value = parsed_boolean(private_autooptimizer);
-  const std::optional<bool> persisted_autooptimizer_value = parsed_boolean(persisted_autooptimizer);
-  const std::optional<bool> persisted_generated_autooptimizer_value = parsed_boolean(persisted_generated_autooptimizer);
-  const std::optional<bool> persisted_previous_autooptimizer_value = parsed_boolean(persisted_previous_autooptimizer);
-  const std::optional<std::vector<double>> generated_projection_parameter_values =
-      parsed_numeric_sequence(generated_projection_parameters);
-  const std::optional<std::vector<double>> private_projection_parameter_values =
-      configured_parameters(private_config_, private_projection);
-  const std::optional<std::vector<double>> persisted_generated_projection_parameter_values =
-      parsed_numeric_sequence(persisted_generated_projection_parameters);
-  const std::optional<std::vector<double>> persisted_projection_parameter_values =
-      configured_parameters(persisted_private_config_, persisted_projection);
-  const auto generated_projection_framing_value = parsed_framing(generated_projection_framing);
-  const auto private_projection_framing_value = parsed_framing(private_projection_framing_node);
-  const auto persisted_generated_projection_framing_value = parsed_framing(persisted_generated_projection_framing);
-  const auto persisted_projection_framing_value = parsed_framing(persisted_projection_framing);
-  const auto generated_projection_value = parsed_projection(generated_projection);
-  const auto private_projection_value = parsed_projection(private_projection);
-  const auto persisted_generated_projection_value = parsed_projection(persisted_generated_projection);
-  const auto persisted_projection_value = parsed_projection(persisted_projection);
-  const auto generated_matcher_value = parsed_matcher(generated_matcher);
-  const auto private_matcher_value = parsed_matcher(private_matcher);
-  const auto persisted_matcher_value = parsed_matcher(persisted_matcher);
-  const auto persisted_generated_matcher_value = parsed_matcher(persisted_generated_matcher);
-  const auto generated_backend_value = parsed_backend(generated_backend);
-  const auto private_backend_value = parsed_backend(private_backend);
-  const auto persisted_backend_value = parsed_backend(persisted_backend);
-  const auto persisted_generated_backend_value = parsed_backend(persisted_generated_backend);
-  const auto generated_previous_projection_value = generated_previous_projection.has_value()
-      ? parsed_projection(generated_previous_projection)
-      : generated_projection_value;
-  const auto persisted_previous_projection_value = persisted_previous_projection.has_value()
-      ? parsed_projection(persisted_previous_projection)
-      : persisted_generated_projection_value;
-  const auto metadata_parameters_valid = [&parsed_numeric_sequence](
-                                             const std::optional<YAML::Node>& parameters,
-                                             const std::optional<stitching::StitchProjection>& parameter_projection) {
-    if (!parameters.has_value())
-      return true;
-    const auto values = parsed_numeric_sequence(parameters);
-    return parameter_projection.has_value() && values.has_value() &&
-        stitching::ValidateStitchProjectionParameters(*parameter_projection, *values).ok();
-  };
-  const auto previous_backend_tuple_valid = [&parsed_backend, &parsed_boolean, &parsed_projection](
-                                                const std::optional<YAML::Node>& previous_backend_node,
-                                                const std::optional<YAML::Node>& previous_projection_node,
-                                                const std::optional<YAML::Node>& previous_autooptimizer_node) {
-    const auto previous_backend_value = parsed_backend(previous_backend_node);
-    const auto previous_projection_value = parsed_projection(previous_projection_node);
-    const auto previous_autooptimizer_value = parsed_boolean(previous_autooptimizer_node);
-    if ((previous_backend_node.has_value() && !previous_backend_value.has_value()) ||
-        (previous_projection_node.has_value() && !previous_projection_value.has_value()) ||
-        (previous_autooptimizer_node.has_value() && !previous_autooptimizer_value.has_value())) {
-      return false;
-    }
-    if (!previous_backend_value.has_value())
-      return true;
-    std::optional<stitching::StitchProjection> effective_previous_projection = previous_projection_value;
-    if (!effective_previous_projection.has_value() && *previous_backend_value != stitching::MappingBackend::kNona) {
-      effective_previous_projection = stitching::StitchProjection::kRectilinear;
-    }
-    return (!effective_previous_projection.has_value() ||
-            stitching::ValidateMappingBackendProjection(*previous_backend_value, *effective_previous_projection)
-                .ok()) &&
-        (*previous_backend_value != stitching::MappingBackend::kNona || !previous_autooptimizer_value.has_value() ||
-         *previous_autooptimizer_value);
-  };
-  const bool generated_parameter_metadata_valid =
-      metadata_parameters_valid(generated_previous_projection_parameters, generated_previous_projection_value) &&
-      metadata_parameters_valid(generated_previous_generated_projection_parameters, generated_projection_value) &&
-      (!generated_previous_matcher.has_value() || parsed_matcher(generated_previous_matcher).has_value()) &&
-      (!generated_previous_backend.has_value() || parsed_backend(generated_previous_backend).has_value()) &&
-      (!generated_previous_projection.has_value() || generated_previous_projection_value.has_value()) &&
-      (!generated_previous_projection_framing.has_value() ||
-       parsed_framing(generated_previous_projection_framing).has_value()) &&
-      previous_backend_tuple_valid(
-          generated_previous_backend, generated_previous_projection, generated_previous_autooptimizer);
-  const bool persisted_parameter_metadata_valid =
-      metadata_parameters_valid(persisted_previous_projection_parameters, persisted_previous_projection_value) &&
-      metadata_parameters_valid(
-          persisted_previous_generated_projection_parameters, persisted_generated_projection_value) &&
-      (!persisted_previous_matcher.has_value() || parsed_matcher(persisted_previous_matcher).has_value()) &&
-      (!persisted_previous_backend.has_value() || parsed_backend(persisted_previous_backend).has_value()) &&
-      (!persisted_previous_projection.has_value() || persisted_previous_projection_value.has_value()) &&
-      (!persisted_previous_projection_framing.has_value() ||
-       parsed_framing(persisted_previous_projection_framing).has_value()) &&
-      previous_backend_tuple_valid(
-          persisted_previous_backend, persisted_previous_projection, persisted_previous_autooptimizer);
-  const bool generated_parameters_match_private = !generated_projection_parameters.has_value() ||
-      (generated_projection_parameter_values.has_value() && private_projection_parameter_values.has_value() &&
-       *generated_projection_parameter_values == *private_projection_parameter_values);
-  const bool persisted_generated_parameters_match = !persisted_generated_projection_parameters.has_value() ||
-      (persisted_generated_projection_parameter_values.has_value() &&
-       persisted_projection_parameter_values.has_value() &&
-       *persisted_generated_projection_parameter_values == *persisted_projection_parameter_values);
-  const bool generated_framing_matches_private = !generated_projection_framing.has_value() ||
-      (generated_projection_framing_value.has_value() && private_projection_framing_value.has_value() &&
-       *generated_projection_framing_value == *private_projection_framing_value &&
-       generated_projection_framing_value->rotation_inherited == private_projection_framing_value->rotation_inherited);
-  const bool persisted_generated_framing_matches = !persisted_generated_projection_framing.has_value() ||
-      (persisted_generated_projection_framing_value.has_value() && persisted_projection_framing_value.has_value() &&
-       *persisted_generated_projection_framing_value == *persisted_projection_framing_value &&
-       persisted_generated_projection_framing_value->rotation_inherited ==
-           persisted_projection_framing_value->rotation_inherited);
-  const bool private_values_present = private_matcher_value.has_value() && private_backend_value.has_value() &&
-      private_projection_value.has_value() && private_autooptimizer_value.has_value();
-  const bool persisted_matcher_present = persisted_matcher.has_value() && persisted_matcher->IsScalar();
-  const bool persisted_backend_present = persisted_backend.has_value() && persisted_backend->IsScalar();
-  const bool persisted_projection_present = persisted_projection.has_value() && persisted_projection->IsScalar();
-  const bool persisted_autooptimizer_present = persisted_autooptimizer_value.has_value();
-  const bool persisted_generated_projection_matches =
-      (!persisted_generated_projection.has_value() && !persisted_projection.has_value()) ||
-      (persisted_generated_projection_value.has_value() && persisted_projection_value.has_value() &&
-       *persisted_projection_value == *persisted_generated_projection_value);
-  const bool persisted_generated_autooptimizer_matches = !persisted_generated_autooptimizer_value.has_value() ||
-      (persisted_generated_autooptimizer_value.has_value() && persisted_autooptimizer_value.has_value() &&
-       *persisted_generated_autooptimizer_value == *persisted_autooptimizer_value);
-  // Older releases generated only subsets of the optimizer/projection fields.
-  // Treat the matching mandatory matcher/backend pair plus every generated
-  // optional field as one generated tuple so migrations do not preserve a
-  // generated backend as user intent.
-  const bool persisted_values_are_generated = persisted_generated_matcher_value.has_value() &&
-      persisted_generated_backend_value.has_value() && persisted_matcher_value.has_value() &&
-      persisted_backend_value.has_value() && *persisted_matcher_value == *persisted_generated_matcher_value &&
-      *persisted_backend_value == *persisted_generated_backend_value && persisted_generated_autooptimizer_matches &&
-      persisted_generated_projection_matches && persisted_generated_parameters_match &&
-      persisted_generated_framing_matches && persisted_parameter_metadata_valid;
-  const bool generated_private_values = generated_matcher_value.has_value() && generated_backend_value.has_value() &&
-      generated_autooptimizer_value.has_value() && generated_projection.has_value() &&
-      generated_projection->IsScalar() && private_values_present &&
-      *private_matcher_value == *generated_matcher_value && *private_backend_value == *generated_backend_value &&
-      private_projection_value.has_value() && generated_projection_value.has_value() &&
-      *private_projection_value == *generated_projection_value &&
-      *private_autooptimizer_value == *generated_autooptimizer_value && generated_parameters_match_private &&
-      generated_framing_matches_private && generated_parameter_metadata_valid;
-  // A failed publication can leave generated values in memory. Repeating the
-  // save must retain explicit CLI choices instead of reverting them to baseline.
-  const bool inherit_backend_choices = explicit_value_rank("stitching.control_point_matcher") < 3 &&
-      explicit_value_rank("stitching.mapping_backend") < 3 && explicit_value_rank("stitching.projection") < 3 &&
-      explicit_value_rank("stitching.run_autooptimizer") < 3 &&
-      explicit_value_rank("stitching.projection_parameters." + projection_name) < 3 &&
-      explicit_value_rank("stitching.projection_framing.auto_fov") < 3 &&
-      explicit_value_rank("stitching.projection_framing.horizontal_fov") < 3 &&
-      explicit_value_rank("stitching.projection_framing.auto_canvas") < 3 &&
-      explicit_value_rank("stitching.projection_framing.auto_crop") < 3 &&
-      explicit_value_rank("stitching.projection_framing.rotation_degrees") < 3 &&
-      explicit_value_rank("stitching.projection_framing.crop") < 3;
-  const bool effective_values_are_generated_private = inherit_backend_choices && generated_private_values &&
-      *private_matcher_value == matcher && *private_backend_value == backend && private_projection_value.has_value() &&
-      projection == *private_projection_value && run_autooptimizer == *private_autooptimizer_value;
-  YAML::Node effective_backend_config = config_;
-  if (effective_values_are_generated_private) {
-    // Repeating a worker save must recover the original private intent as well
-    // as inherited defaults, just as a fresh Configurator load would. Dropping
-    // the whole private tuple here changes a previously reserved generation.
-    YAML::Node restored_private = YAML::Clone(private_config_);
-    if (!stitching::restore_generated_stitching_backend_choices(restored_private))
-      return absl::FailedPreconditionError("Cannot restore generated stitching backend choices before saving");
-    effective_backend_config.reset(merge_nodes(YAML::Clone(lower_layer_config_), restored_private, false));
-    HM_ASSIGN_OR_RETURN(matcher_name, canonical_matcher(effective_backend_config));
-    HM_ASSIGN_OR_RETURN(backend_name, canonical_backend(effective_backend_config));
-    HM_ASSIGN_OR_RETURN(run_autooptimizer, canonical_autooptimizer(effective_backend_config));
-    HM_ASSIGN_OR_RETURN(projection_name, canonical_projection(effective_backend_config));
-    HM_ASSIGN_OR_RETURN(matcher, stitching::ParseControlPointMatcher(matcher_name));
-    HM_ASSIGN_OR_RETURN(backend, stitching::ParseMappingBackend(backend_name));
-    HM_ASSIGN_OR_RETURN(projection, stitching::ParseStitchProjection(projection_name));
-    if (backend != stitching::MappingBackend::kNona &&
-        !get_node(effective_backend_config, "stitching.projection").has_value()) {
-      projection = stitching::StitchProjection::kRectilinear;
-      projection_name = stitching::StitchProjectionName(projection);
-    }
-    HM_RETURN_IF_ERROR(stitching::ValidateMappingBackendProjection(backend, projection));
-    if (backend == stitching::MappingBackend::kNona && !run_autooptimizer) {
-      return absl::InvalidArgumentError("The nona mapping backend requires stitching.run_autooptimizer=true");
-    }
-  }
-
-  std::vector<double> projection_parameters;
-  HM_ASSIGN_OR_RETURN(
-      projection_parameters, stitching::read_stitch_projection_parameters(effective_backend_config, projection));
-  stitching::StitchProjectionFraming projection_framing;
-  HM_ASSIGN_OR_RETURN(projection_framing, stitching::read_stitch_projection_framing(effective_backend_config));
-  if (backend == stitching::MappingBackend::kNona) {
-    HM_RETURN_IF_ERROR(
-        stitching::ValidateStitchProjectionFraming(projection, projection_parameters, projection_framing));
-  }
-  stitching::StitchCameraSelection camera;
-  HM_ASSIGN_OR_RETURN(camera, stitching::read_stitch_camera_selection(config_));
-
-  config_["stitching"]["control_point_matcher"] = matcher_name;
-  config_["stitching"]["mapping_backend"] = backend_name;
-  config_["stitching"]["projection"] = projection_name;
-  config_["stitching"]["run_autooptimizer"] = run_autooptimizer;
-  stitching::write_stitch_projection_parameters(config_, projection, projection_parameters);
-  stitching::write_stitch_projection_framing(config_, projection_framing);
-  stitching::write_stitch_camera_selection(config_, camera);
-
-  stitching::ControlPointSelection selection;
-  HM_ASSIGN_OR_RETURN(selection, stitching::read_control_point_selection(config_));
-  stitching::ControlPointResolution resolution;
-  HM_ASSIGN_OR_RETURN(resolution, stitching::read_control_point_resolution(config_));
-  stitching::ControlPointFiltering filtering;
-  HM_ASSIGN_OR_RETURN(filtering, stitching::read_control_point_filtering(config_));
-  hm::onnx::ExecutionProvider provider;
-  HM_ASSIGN_OR_RETURN(provider, stitching::read_control_point_execution_provider(config_));
-  std::string calibration_frame_selection_fingerprint;
-  HM_ASSIGN_OR_RETURN(calibration_frame_selection_fingerprint, stitching::player_frame_selection_fingerprint(config_));
-  std::string manual_points;
-  HM_ASSIGN_OR_RETURN(manual_points, stitching::manual_control_point_fingerprint(config_));
-  const stitching::StitchingBackendChoices backend_choices{
-      matcher_name,
-      backend_name,
-      projection_name,
-      run_autooptimizer,
-      projection_parameters,
-      projection_framing,
-      camera,
-      resolution,
-      provider,
-      calibration_frame_selection_fingerprint,
-      manual_points,
-      filtering,
-      selection};
-
-  bool provider_changed = false;
-  HM_ASSIGN_OR_RETURN(
-      provider_changed, stitching::materialize_control_point_execution_provider(private_config_, config_));
-  bool filtering_changed = false;
-  HM_ASSIGN_OR_RETURN(filtering_changed, stitching::materialize_control_point_filtering(private_config_, config_));
-  bool selection_changed = false;
-  HM_ASSIGN_OR_RETURN(selection_changed, stitching::materialize_control_point_selection(private_config_, config_));
-  bool resolution_changed = false;
-  HM_ASSIGN_OR_RETURN(resolution_changed, stitching::materialize_control_point_resolution(private_config_, config_));
-  bool rink_context_changed = false;
-  HM_ASSIGN_OR_RETURN(rink_context_changed, stitching::materialize_stitch_rink_context(private_config_, config_));
-  bool mask_time_changed = false;
-  HM_ASSIGN_OR_RETURN(mask_time_changed, stitching::materialize_rink_mask_frame_time(private_config_, config_));
-  std::vector<double> private_projection_parameters;
-  HM_ASSIGN_OR_RETURN(
-      private_projection_parameters, stitching::read_stitch_projection_parameters(private_config_, projection));
-  // Omitted private framing leaves inherit the baseline/user layer. Comparing
-  // them against the parser's structural defaults would spuriously rewrite a
-  // restored partial map and discard its generated-choice provenance.
-  const YAML::Node private_framing_config =
-      merge_nodes(YAML::Clone(lower_layer_config_), YAML::Clone(private_config_), false);
-  stitching::StitchProjectionFraming private_projection_framing;
-  HM_ASSIGN_OR_RETURN(private_projection_framing, stitching::read_stitch_projection_framing(private_framing_config));
-  stitching::StitchProjectionFraming private_worker_framing;
-  HM_ASSIGN_OR_RETURN(private_worker_framing, stitching::read_stitch_projection_framing(private_config_));
-  const bool materializes_inherited_framing =
-      private_projection_framing == projection_framing && private_worker_framing != projection_framing;
-  const bool needs_worker_framing = !expected_invalidation_id.empty() && backend == stitching::MappingBackend::kNona &&
-      private_worker_framing != projection_framing;
-  YAML::Node private_camera_config = YAML::Clone(lower_layer_config_);
-  const YAML::Node private_stitching = private_config_["stitching"];
-  if (private_stitching && private_stitching.IsMap()) {
-    for (const char* key :
-         {"camera_configs",
-          "camera_config",
-          "camera_fov",
-          "input_lens",
-          "camera_automation",
-          "input_cameras",
-          "input_start_times"}) {
-      const YAML::Node value = private_stitching[key];
-      if (value && value.IsDefined())
-        private_camera_config["stitching"][key] = YAML::Clone(value);
-    }
-  }
-  stitching::StitchCameraSelection private_camera;
-  HM_ASSIGN_OR_RETURN(private_camera, stitching::read_stitch_camera_selection(private_camera_config));
-
-  std::optional<YAML::Node> displaced_generated_projection_parameters;
-  const auto displaced_parameters = get_node(private_config_, "stitching.projection_parameters." + projection_name);
-  if (displaced_parameters.has_value() && displaced_parameters->IsSequence())
-    displaced_generated_projection_parameters = YAML::Clone(*displaced_parameters);
-  std::optional<std::string> private_parameter_projection;
-  if (private_projection.has_value() && private_projection->IsScalar()) {
-    try {
-      const auto parsed_private_projection = stitching::ParseStitchProjection(private_projection->as<std::string>());
-      if (parsed_private_projection.ok())
-        private_parameter_projection = stitching::StitchProjectionName(*parsed_private_projection);
-    } catch (const YAML::Exception&) {
-    }
-  }
-  const bool generated_projection_displaces_inactive_parameters =
-      displaced_generated_projection_parameters.has_value() &&
-      displaced_generated_projection_parameters->IsSequence() &&
-      (!private_parameter_projection.has_value() || *private_parameter_projection != projection_name);
-
-  const auto frozen = get_node(config_, "stitching.auto_input_lens_frozen");
-  const auto private_frozen = get_node(private_config_, "stitching.auto_input_lens_frozen");
-  const bool freeze_changed =
-      frozen.has_value() && (!private_frozen.has_value() || YAML::Dump(*frozen) != YAML::Dump(*private_frozen));
-  const bool private_matches = private_matcher_value.has_value() && *private_matcher_value == matcher &&
-      private_backend_value.has_value() && *private_backend_value == backend && private_projection_value.has_value() &&
-      *private_projection_value == projection && private_autooptimizer_value.has_value() &&
-      *private_autooptimizer_value == run_autooptimizer && private_projection_parameters == projection_parameters &&
-      private_projection_framing == projection_framing && private_camera == camera &&
-      private_camera.same_automation(camera);
-  if (private_matches && !needs_worker_framing) {
-    // Materializing independent runtime choices must not expand an unchanged
-    // partial framing map or discard retained backend restoration metadata.
-    if (freeze_changed)
-      private_config_["stitching"]["auto_input_lens_frozen"] = YAML::Clone(*frozen);
-    if (freeze_changed || provider_changed || filtering_changed || selection_changed || resolution_changed ||
-        rink_context_changed || mask_time_changed || loaded_generated_stitching_backend_choices_ ||
-        !expected_invalidation_id.empty()) {
-      HM_RETURN_IF_ERROR(
-          save_private_config_with_backend_claim(private_config_, expected_invalidation_id, backend_choices));
-      loaded_generated_stitching_backend_choices_ = false;
-    }
-    return absl::OkStatus();
-  }
-
-  private_config_["stitching"]["control_point_matcher"] = matcher_name;
-  private_config_["stitching"]["mapping_backend"] = backend_name;
-  private_config_["stitching"]["projection"] = projection_name;
-  private_config_["stitching"]["run_autooptimizer"] = run_autooptimizer;
-  stitching::write_stitch_projection_parameters(private_config_, projection, projection_parameters);
-  stitching::write_stitch_projection_framing(private_config_, projection_framing);
-  stitching::write_stitch_camera_selection(private_config_, camera);
-  if (frozen.has_value())
-    private_config_["stitching"]["auto_input_lens_frozen"] = YAML::Clone(*frozen);
-  if (private_values_present && !generated_private_values && inherit_backend_choices &&
-      !materializes_inherited_framing) {
-    remove_yaml_key_path(private_config_, {"hstream_ui", "generated_stitching_backend_choices"});
-  } else {
-    private_config_["hstream_ui"]["generated_stitching_backend_choices"]["control_point_matcher"] = matcher_name;
-    private_config_["hstream_ui"]["generated_stitching_backend_choices"]["mapping_backend"] = backend_name;
-    private_config_["hstream_ui"]["generated_stitching_backend_choices"]["projection"] = projection_name;
-    private_config_["hstream_ui"]["generated_stitching_backend_choices"]["run_autooptimizer"] = run_autooptimizer;
-    YAML::Node generated_parameters(YAML::NodeType::Sequence);
-    for (double parameter : projection_parameters)
-      generated_parameters.push_back(parameter);
-    private_config_["hstream_ui"]["generated_stitching_backend_choices"]["projection_parameters"] =
-        generated_parameters;
-    YAML::Node generated_framing =
-        private_config_["hstream_ui"]["generated_stitching_backend_choices"]["projection_framing"];
-    generated_framing["auto_fov"] = projection_framing.auto_fov;
-    generated_framing["horizontal_fov"] = projection_framing.horizontal_fov;
-    generated_framing["auto_canvas"] = projection_framing.auto_canvas;
-    generated_framing["auto_crop"] = projection_framing.auto_crop;
-    generated_framing["rotation_degrees"] =
-        std::vector<double>(projection_framing.rotation_degrees.begin(), projection_framing.rotation_degrees.end());
-    generated_framing["crop"] = std::vector<double>(projection_framing.crop.begin(), projection_framing.crop.end());
-    // Generated-value restoration compares the persisted tuple without venue
-    // context; preserve omission here while immutable generation claims record
-    // the resolved rotation separately.
-    if (projection_framing.rotation_inherited)
-      generated_framing.remove("rotation_degrees");
-    if (persisted_values_are_generated && persisted_previous_matcher.has_value() &&
-        persisted_previous_matcher->IsScalar()) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_control_point_matcher"] =
-          persisted_previous_matcher->as<std::string>();
-    } else if (persisted_matcher_present && !persisted_values_are_generated) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_control_point_matcher"] =
-          persisted_matcher->as<std::string>();
-    } else {
-      remove_yaml_key_path(
-          private_config_, {"hstream_ui", "generated_stitching_backend_choices", "previous_control_point_matcher"});
-    }
-    if (persisted_values_are_generated && persisted_previous_backend.has_value() &&
-        persisted_previous_backend->IsScalar()) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_mapping_backend"] =
-          persisted_previous_backend->as<std::string>();
-    } else if (persisted_backend_present && !persisted_values_are_generated) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_mapping_backend"] =
-          persisted_backend->as<std::string>();
-    } else {
-      remove_yaml_key_path(
-          private_config_, {"hstream_ui", "generated_stitching_backend_choices", "previous_mapping_backend"});
-    }
-    const bool persisted_autooptimizer_is_generated =
-        persisted_values_are_generated && persisted_generated_autooptimizer_value.has_value();
-    if (persisted_autooptimizer_is_generated && persisted_previous_autooptimizer_value.has_value()) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_run_autooptimizer"] =
-          *persisted_previous_autooptimizer_value;
-    } else if (persisted_autooptimizer_present && !persisted_autooptimizer_is_generated) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_run_autooptimizer"] =
-          *persisted_autooptimizer_value;
-    } else {
-      remove_yaml_key_path(
-          private_config_, {"hstream_ui", "generated_stitching_backend_choices", "previous_run_autooptimizer"});
-    }
-    const bool persisted_projection_is_generated =
-        persisted_values_are_generated && persisted_generated_projection.has_value();
-    if (persisted_projection_is_generated && persisted_previous_projection.has_value() &&
-        persisted_previous_projection->IsScalar()) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_projection"] =
-          persisted_previous_projection->as<std::string>();
-    } else if (persisted_projection_present && !persisted_projection_is_generated) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_projection"] =
-          persisted_projection->as<std::string>();
-    } else {
-      remove_yaml_key_path(
-          private_config_, {"hstream_ui", "generated_stitching_backend_choices", "previous_projection"});
-    }
-    const bool persisted_parameters_are_generated =
-        persisted_values_are_generated && persisted_generated_projection_parameters.has_value();
-    std::string persisted_parameter_projection = projection_name;
-    if (persisted_projection_present) {
-      const auto parsed_persisted_projection =
-          stitching::ParseStitchProjection(persisted_projection->as<std::string>());
-      if (parsed_persisted_projection.ok())
-        persisted_parameter_projection = stitching::StitchProjectionName(*parsed_persisted_projection);
-    }
-    const auto persisted_parameter_path =
-        get_node(persisted_private_config_, "stitching.projection_parameters." + persisted_parameter_projection);
-    std::optional<YAML::Node> edited_previous_projection_parameters;
-    if (persisted_parameters_are_generated && persisted_previous_projection.has_value() &&
-        persisted_previous_projection->IsScalar() && persisted_generated_projection.has_value() &&
-        persisted_generated_projection->IsScalar()) {
-      const auto previous = stitching::ParseStitchProjection(persisted_previous_projection->as<std::string>());
-      const auto generated = stitching::ParseStitchProjection(persisted_generated_projection->as<std::string>());
-      if (previous.ok() && generated.ok() && *previous != *generated) {
-        const auto current = get_node(
-            private_config_,
-            "stitching.projection_parameters." + std::string(stitching::StitchProjectionName(*previous)));
-        if (current.has_value() && current->IsSequence())
-          edited_previous_projection_parameters = YAML::Clone(*current);
-      }
-    }
-    if (edited_previous_projection_parameters.has_value()) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_projection_parameters"] =
-          YAML::Clone(*edited_previous_projection_parameters);
-    } else if (
-        persisted_parameters_are_generated && persisted_previous_projection_parameters.has_value() &&
-        persisted_previous_projection_parameters->IsSequence()) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_projection_parameters"] =
-          YAML::Clone(*persisted_previous_projection_parameters);
-    } else if (
-        persisted_parameter_path.has_value() && persisted_parameter_path->IsSequence() &&
-        !persisted_parameters_are_generated) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_projection_parameters"] =
-          YAML::Clone(*persisted_parameter_path);
-    } else {
-      remove_yaml_key_path(
-          private_config_, {"hstream_ui", "generated_stitching_backend_choices", "previous_projection_parameters"});
-    }
-    if (generated_projection_displaces_inactive_parameters) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_generated_projection_parameters"] =
-          YAML::Clone(*displaced_generated_projection_parameters);
-    } else {
-      remove_yaml_key_path(
-          private_config_,
-          {"hstream_ui", "generated_stitching_backend_choices", "previous_generated_projection_parameters"});
-    }
-    const bool persisted_framing_is_generated =
-        persisted_values_are_generated && persisted_generated_projection_framing.has_value();
-    if (persisted_framing_is_generated && persisted_previous_projection_framing.has_value() &&
-        persisted_previous_projection_framing->IsMap()) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_projection_framing"] =
-          YAML::Clone(*persisted_previous_projection_framing);
-    } else if (
-        persisted_projection_framing.has_value() && persisted_projection_framing->IsMap() &&
-        !persisted_framing_is_generated) {
-      private_config_["hstream_ui"]["generated_stitching_backend_choices"]["previous_projection_framing"] =
-          YAML::Clone(*persisted_projection_framing);
-    } else {
-      remove_yaml_key_path(
-          private_config_, {"hstream_ui", "generated_stitching_backend_choices", "previous_projection_framing"});
-    }
-  }
-  HM_RETURN_IF_ERROR(
-      save_private_config_with_backend_claim(private_config_, expected_invalidation_id, backend_choices));
-  loaded_generated_stitching_backend_choices_ = false;
   return absl::OkStatus();
 }
 
@@ -9431,8 +8252,29 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
 
   int64_t lower_layer_time_ns = 0;
   HM_ASSIGN_OR_RETURN(lower_layer_time_ns, private_stitch_frame_time(lower_layer_config_));
+  std::optional<std::string> bound;
+  HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(latest));
   const bool private_value_present = get_node(latest, "stitching.stitch_frame_time").has_value();
   int64_t current_time_ns = lower_layer_time_ns;
+  if (bound) {
+    current_time_ns = stitch_frame_time_to_nanoseconds(*bound);
+    if (!reconciled_invalidation_id.empty()) {
+      HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, reconciled_invalidation_id));
+      if (current_time_ns != requested_time_ns) {
+        if (get_node_value(latest, "hstream_ui.stitching_calibration.status", std::string()) != "complete")
+          return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
+        // The explicit CLI edit names the completed capture it may supersede.
+        // A new ID fences old writers and the old backend's capture clock.
+        HM_RETURN_IF_ERROR(
+            stitching::validate_no_pending_live_stitched_output_authorization_file_locked(private_config_file));
+        reconciled_invalidation_id.clear();
+      }
+    }
+    if (current_time_ns == requested_time_ns) {
+      config_["stitching"]["stitch_frame_time"] = *bound;
+      return false;
+    }
+  }
   if (private_value_present)
     HM_ASSIGN_OR_RETURN(current_time_ns, private_stitch_frame_time(latest));
   const bool changed = current_time_ns != requested_time_ns;
@@ -9527,7 +8369,7 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
   // as load_config(), including explicit backend choices beneath generated
   // worker values. Preparation repeats this reconciliation between passes.
   loaded_generated_stitching_backend_choices_ =
-      restore_generated_worker_choices(private_config_) || loaded_generated_stitching_backend_choices_;
+      stitching::RestoreCalibrationBackendChoices(private_config_) || loaded_generated_stitching_backend_choices_;
   config_["stitching"]["stitch_frame_time"] = requested;
   const auto calibration = get_node(latest, "hstream_ui.stitching_calibration");
   if (calibration.has_value()) {
@@ -9601,8 +8443,13 @@ absl::Status Configurator::reconcile_selected_frame_count_override(
   HM_ASSIGN_OR_RETURN(current_selection, stitching::player_frame_selection_fingerprint(latest));
   if (current_selection != previous_selection)
     return absl::AbortedError("Selected-frame configuration changed before changing the frame count");
-  if (!expected_invalidation_id.empty())
+  if (!expected_invalidation_id.empty()) {
     HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, expected_invalidation_id));
+    std::optional<std::string> bound;
+    HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(latest));
+    if (bound)
+      return absl::AbortedError("Changing the reserved frame count requires a new calibration generation");
+  }
   std::string invalidation_id = expected_invalidation_id;
   if (invalidation_id.empty()) {
     gchar* generated = g_uuid_string_random();
@@ -9665,7 +8512,7 @@ absl::StatusOr<YAML::Node> Configurator::load_config() {
   if (private_config.has_value()) {
     const YAML::Node original_private_config = YAML::Clone(*private_config);
     private_config_ = YAML::Clone(*private_config);
-    loaded_generated_stitching_backend_choices_ = restore_generated_worker_choices(private_config_);
+    loaded_generated_stitching_backend_choices_ = stitching::RestoreCalibrationBackendChoices(private_config_);
     persisted_private_config_ =
         YAML::Clone(loaded_generated_stitching_backend_choices_ ? original_private_config : private_config_);
     record_explicit_overlay(private_config_, {}, 2);
@@ -9684,6 +8531,10 @@ absl::StatusOr<YAML::Node> Configurator::load_config() {
       HM_ASSIGN_OR_RETURN(selection, stitching::read_saved_control_point_selection(private_config_));
       config["stitching"]["control_point_selection"] = stitching::ControlPointSelectionName(selection);
     }
+    std::optional<std::string> bound;
+    HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(private_config_));
+    if (bound)
+      config["stitching"]["stitch_frame_time"] = *bound;
     hm::config::RestoreGameCalibrationFrameCount(config, private_config_, explicit_value_ranks_, 2);
   } else {
     private_config_ = YAML::Node(YAML::NodeType::Map);
@@ -9860,7 +8711,8 @@ absl::Status Configurator::complete_configuration(
     bool show_render_sink,
     double show_render_scale,
     const fs::path& pipeline_config_dir,
-    bool stitching_calibration_only) {
+    bool stitching_calibration_only,
+    std::optional<uint64_t> playback_start_ns) {
   active_stitching_invalidation_id_.clear();
   stitching_calibration_start_stage_.clear();
   validated_stitching_artifacts_.reset();
@@ -9963,6 +8815,11 @@ absl::Status Configurator::complete_configuration(
   if (clean_requested && !has_stitching_cleanup_owner) {
     return absl::FailedPreconditionError("No active hmstitcher configuration is eligible for cleaning");
   }
+  if (has_active_hmstitcher || (clean_requested && has_stitching_cleanup_owner)) {
+    HM_RETURN_IF_ERROR(
+        checked_stitch_frame_reference(persisted_private_config_, get_node(config_, "stitching.stitch_frame_time"))
+            .status());
+  }
   if (!clean_requested && has_active_hmstitcher)
     HM_RETURN_IF_ERROR(reconcile_selected_frame_count_override(clean_expected_invalidation_id));
   if (has_stitching_cleanup_owner && (clean_requested || force) && stitching::HasStitchingReframeIntent(config_)) {
@@ -10000,6 +8857,11 @@ absl::Status Configurator::complete_configuration(
       const std::string previous = YAML::Dump(latest);
       const bool had_intent = stitching::HasStitchingReframeIntent(latest);
       YAML::Node before = merge_nodes(YAML::Clone(lower_layer_config_), YAML::Clone(latest), false);
+      std::optional<std::string> bound;
+      HM_ASSIGN_OR_RETURN(
+          bound, checked_stitch_frame_reference(latest, get_node(config_, "stitching.stitch_frame_time")));
+      if (bound)
+        before["stitching"]["stitch_frame_time"] = *bound;
       stitching::ControlPointSelection saved_selection;
       HM_ASSIGN_OR_RETURN(saved_selection, stitching::read_saved_control_point_selection(latest));
       before["stitching"]["control_point_selection"] = stitching::ControlPointSelectionName(saved_selection);
@@ -10093,6 +8955,37 @@ absl::Status Configurator::complete_configuration(
       return absl::InvalidArgumentError("Cannot prepare the saved stitching alignment: " + std::string(error.what()));
     }
   }
+  // A standalone force deliberately replaces the previous capture, including its Playback start.
+  const auto previous_owner =
+      get_node_value(config_, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+  const auto stage_new_capture = [&](bool invalidated) -> absl::StatusOr<std::string> {
+    int control_points;
+    size_t frame_count;
+    HM_ASSIGN_OR_RETURN(control_points, stitching::read_control_point_limit(config_));
+    HM_ASSIGN_OR_RETURN(frame_count, saved_or_environment_stitching_calibration_frame_count(config_));
+    gchar* generated = g_uuid_string_random();
+    if (!generated)
+      return absl::InternalError("Unable to create a calibration owner");
+    const std::string owner(generated);
+    g_free(generated);
+    auto calibration = private_config_["hstream_ui"]["stitching_calibration"];
+    calibration["invalidation_id"] = owner;
+    calibration["control_points"] = control_points;
+    calibration["frame_count"] = frame_count;
+    calibration["status"] = "pending";
+    calibration["rink_mask_status"] = "pending";
+    calibration["stale_from"] = "input";
+    calibration["artifacts_invalidated"] = invalidated;
+    calibration.remove("backend_generation");
+    config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(calibration);
+    return owner;
+  };
+  std::optional<std::string> replaced_owner;
+  if (force && !clean_requested && has_active_hmstitcher && clean_expected_invalidation_id.empty() &&
+      !previous_owner.empty()) {
+    HM_RETURN_IF_ERROR(stage_new_capture(false).status());
+    replaced_owner = previous_owner;
+  }
   const std::string loaded_invalidation_id =
       get_node_value(config_, "hstream_ui.stitching_calibration.invalidation_id", std::string());
   const std::string loaded_status = get_node_value(config_, "hstream_ui.stitching_calibration.status", std::string());
@@ -10123,7 +9016,8 @@ absl::Status Configurator::complete_configuration(
       return absl::AbortedError("The pending view edit belongs to a different calibration owner");
   }
   if (!clean_requested && has_active_hmstitcher) {
-    HM_RETURN_IF_ERROR(persist_effective_stitching_backend_choices(effective_invalidation_id));
+    HM_RETURN_IF_ERROR(
+        persist_effective_stitching_backend_choices(effective_invalidation_id, playback_start_ns, replaced_owner));
   }
   if (has_cleanup_owner && !effective_invalidation_id.empty()) {
     bool loaded_invalidation_matches = loaded_invalidation_id == effective_invalidation_id;
@@ -10157,6 +9051,8 @@ absl::Status Configurator::complete_configuration(
         stitching::validate_stitching_generation_owner_file_locked(private_config_file, effective_invalidation_id));
     try {
       const YAML::Node current = YAML::LoadFile(private_config_file.string());
+      HM_RETURN_IF_ERROR(
+          checked_stitch_frame_reference(current, get_node(config_, "stitching.stitch_frame_time")).status());
       if (!clean_requested && has_active_hmstitcher) {
         bool expected_run_autooptimizer = true;
         HM_ASSIGN_OR_RETURN(
@@ -10343,13 +9239,42 @@ absl::Status Configurator::complete_configuration(
   HM_RETURN_IF_ERROR(setup_stitcher_and_masks(pipeline, game_dir, force, pipeline_has_hmstitcher));
   artifacts_timer.Stop();
   const auto claim_runtime_calibration = [&]() -> absl::Status {
-    if (!stitching_calibration_required_)
+    if (!uses_calibration_position())
       return absl::OkStatus();
-    if (!loaded_control_points.has_value() && loaded_status == "complete") {
+    const bool capture = stitching_calibration_start_stage_ == "input" && playback_start_ns.has_value();
+    if (capture && !is_camera_source && loaded_invalidation_id.empty()) {
+      int64_t reference;
+      HM_ASSIGN_OR_RETURN(reference, private_stitch_frame_time(config_));
+      // A first local solve can inherit its signed reference without a private
+      // preference. Bind that input after the artifact check proves a solve is
+      // needed, so the frame extractor and saved matches see the same anchor.
+      const auto saved = get_node(private_config_, "stitching.stitch_frame_time");
+      if (saved) {
+        int64_t saved_reference;
+        HM_ASSIGN_OR_RETURN(saved_reference, private_stitch_frame_time(private_config_));
+        if (reference != saved_reference)
+          return absl::FailedPreconditionError(
+              "The calibration reference differs from the saved game. Use --stitch-frame-time to replace it.");
+      } else if (reference != 0) {
+        std::string owner;
+        HM_ASSIGN_OR_RETURN(owner, stage_new_capture(true));
+        HM_RETURN_IF_ERROR(persist_effective_stitching_backend_choices(owner, playback_start_ns, std::string{}));
+        active_stitching_invalidation_id_ = owner;
+        HM_ASSIGN_OR_RETURN(loaded_control_points, persisted_stitching_control_points(config_));
+        HM_ASSIGN_OR_RETURN(loaded_frame_count, persisted_stitching_calibration_frame_count(config_));
+      }
+    }
+    const bool lost_mask_alignment = capture && loaded_status == "pending" && loaded_stale_from == "rink-mask";
+    if ((!loaded_control_points.has_value() && loaded_status == "complete") || lost_mask_alignment) {
       size_t control_points = 0;
       HM_ASSIGN_OR_RETURN(control_points, persisted_stitching_control_points(config_));
       size_t frame_count = 0;
       HM_ASSIGN_OR_RETURN(frame_count, persisted_stitching_calibration_frame_count(config_));
+
+      // An unguarded Play only learns here that the completed owner needs new input frames.
+      // Materialize the worker tuple for that owner before binding its capture below.
+      if (capture && effective_invalidation_id.empty() && !loaded_invalidation_id.empty())
+        HM_RETURN_IF_ERROR(persist_effective_stitching_backend_choices(loaded_invalidation_id));
 
       auto config_transaction = stitching::GameConfigTransactionLock::Acquire(game_dir);
       if (!config_transaction.ok())
@@ -10376,13 +9301,16 @@ absl::Status Configurator::complete_configuration(
             get_node_value(current, "hstream_ui.stitching_calibration.stale_from", std::string()) ==
                 calibration_start_stage &&
             current_artifacts_invalidated;
-        if ((current_status != loaded_status && !matching_pending_claim) ||
+        if ((lost_mask_alignment && !matching_pending_claim &&
+             get_node_value(current, "hstream_ui.stitching_calibration.stale_from", std::string()) != "rink-mask") ||
+            (current_status != loaded_status && !matching_pending_claim) ||
             current_invalidation_id != loaded_invalidation_id || current_control_points != control_points ||
             current_frame_count != frame_count) {
           return absl::AbortedError("Completed stitching calibration state changed before pipeline launch");
         }
         if (!current_invalidation_id.empty()) {
           YAML::Node calibration = current["hstream_ui"]["stitching_calibration"];
+          const auto original = YAML::Dump(calibration);
           if (!matching_pending_claim) {
             // A missing rink mask does not invalidate an already solved
             // alignment. Keeping complete makes cancel/reopen followed by a
@@ -10394,8 +9322,16 @@ absl::Status Configurator::complete_configuration(
             else
               calibration["stale_from"] = calibration_start_stage;
             calibration["artifacts_invalidated"] = true;
-            HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(current) + "\n"));
           }
+          if (capture) {
+            int64_t reference_ns;
+            HM_ASSIGN_OR_RETURN(reference_ns, private_stitch_frame_time(config_));
+            HM_RETURN_IF_ERROR(
+                stitching::bind_stitching_capture_reference(
+                    current, current_invalidation_id, reference_ns, *playback_start_ns));
+          }
+          if (original != YAML::Dump(calibration))
+            HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(current) + "\n"));
           config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(calibration);
           private_config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(calibration);
           persisted_private_config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(calibration);
@@ -10418,7 +9354,7 @@ absl::Status Configurator::complete_configuration(
   };
   HM_RETURN_IF_ERROR(claim_runtime_calibration());
 
-  YAML::Node offsets = ensure_game_frame_offsets_node(config_);
+  YAML::Node offsets = stitching::ensure_game_frame_offsets_node(config_);
 
   size_t area = 0, ww = 0, hh = 0;
 

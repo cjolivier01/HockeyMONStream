@@ -80,7 +80,22 @@ int main() {
     return 1;
   auto config = YAML::Load(
       "game: {videos: {left: [camera.mp4], right: [camera.mp4]}, stitching: {frame_offsets: {left: 0, right: 25}}}\nstitching: {stitch_frame_time: '-00:00:01'}");
+  auto inherited = YAML::Clone(config);
+  inherited["stitching"].remove("stitch_frame_time");
+  auto state = inherited["hstream_ui"]["stitching_calibration"];
+  state["invalidation_id"] = "active";
+  state["backend_generation"]["invalidation_id"] = "active";
+  state["backend_generation"]["stitch_frame_time"] = "-00:00:01";
+  const auto inherited_inputs = EndRelativeCalibrationInputs(game, inherited, 3, {});
   auto inputs = EndRelativeCalibrationInputs(game, config, 3, {});
+  expect(
+      inherited_inputs.ok() && inputs.ok() &&
+          inherited_inputs->at(0).left_source.seconds == inputs->at(0).left_source.seconds,
+      "Compact worker state must honor the generation's inherited end-relative reference");
+  state["backend_generation"]["invalidation_id"] = "old";
+  expect(
+      !EndRelativeCalibrationInputs(game, inherited, 3, {}).ok(),
+      "Cannot extract against a stale generation's reference");
   expect(inputs.ok(), "Prepare lazy extraction with independent effective offsets");
   if (!inputs.ok()) {
     std::cerr << inputs.status() << '\n';

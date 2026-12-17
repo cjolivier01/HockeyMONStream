@@ -191,6 +191,7 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   absl::Status configure_one_pass_from_surfaces(
       hm::surface::Surface incoming_surface_left,
       hm::surface::Surface incoming_surface_right);
+  absl::Status solve_calibration(const std::vector<hm::stitching::StitchingCalibrationFramePair>& frame_pairs);
   absl::Status configure_one_pass_from_frame_pairs(
       const std::vector<hm::stitching::StitchingCalibrationFramePair>& frame_pairs);
   absl::Status apply_post_stitch_rotation(

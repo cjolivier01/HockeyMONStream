@@ -145,6 +145,77 @@ void legacy_camera_geometry(const fs::path& game, const std::string& extension) 
 }
 
 void matrix(const fs::path& game) {
+  // Play stages a runtime owner before the CLI reserves its worker tuple.
+  for (const int64_t reference : {int64_t{0}, int64_t{-1'000'000'000}}) {
+    auto before = baseline();
+    before["stitching"]["control_point_matcher"] = "akaze-hamming";
+    const auto choices = take(st::read_stitching_backend_choices(before));
+    auto source = before["hstream_ui"]["stitching_calibration"];
+    source["status"] = "pending";
+    check(st::reserve_stitching_backend_generation_in_config(before, "source-owner", choices));
+    check(st::bind_stitching_capture_reference(before, "source-owner", reference, 5'000'000'000));
+    source["status"] = "complete";
+    before["stitching"]["stitch_frame_time"] = *st::bound_stitch_frame_time(before);
+    auto saved = YAML::Clone(before);
+    saved["stitching"].remove("stitch_frame_time");
+    const auto controls = take(st::ReadStitchingCalibrationControls(before));
+    const auto stage = [&](const YAML::Node& effective, YAML::Node& game_config) {
+      return st::PrepareStitchingCalibrationControlsLocked(
+          game, take(st::ReadStitchingCalibrationState(effective, effective)), controls, effective, effective,
+          "new-owner", false, false, false, false, game_config);
+    };
+    require(!take(stage(before, saved)).required, "Unchanged Play unexpectedly requested a new solve");
+    check(st::reserve_stitching_backend_generation_in_config(saved, "new-owner", choices));
+    require(
+        !saved["stitching"]["stitch_frame_time"] &&
+            st::bound_stitch_frame_time(saved) == st::bound_stitch_frame_time(before),
+        "Runtime reservation lost a completed solve's inherited reference");
+    check(st::validate_stitching_capture_reference(saved, "new-owner", reference, 11'000'000'000));
+    saved["hstream_ui"]["stitching_calibration"]["status"] = "pending";
+    saved["hstream_ui"]["stitching_calibration"]["stale_from"] = "input";
+    require(
+        st::validate_stitching_capture_reference(saved, "new-owner", reference, 5'000'000'000).ok() &&
+            absl::IsAborted(st::bind_stitching_capture_reference(saved, "new-owner", reference, 11'000'000'000)),
+        "Missing-map recovery accepted a different capture after unchanged Play");
+
+    for (const auto* stage_name : {"input", "features"}) {
+      auto pending = YAML::Clone(before);
+      auto state = pending["hstream_ui"]["stitching_calibration"];
+      state["status"] = "pending";
+      state["stale_from"] = stage_name;
+      state["artifacts_invalidated"] = true;
+      auto retry = YAML::Clone(pending);
+      retry["stitching"].remove("stitch_frame_time");
+      const auto plan = take(stage(pending, retry));
+      require(
+          plan.required && plan.start_stage == stage_name && plan.cleanup == st::StitchingCalibrationCleanup::kNone,
+          "Retry must resume the pending stage with its retained inputs");
+      check(st::reserve_stitching_backend_generation_in_config(retry, "new-owner", choices));
+      require(
+          st::validate_stitching_capture_reference(retry, "new-owner", reference, 5'000'000'000).ok() &&
+              absl::IsAborted(st::bind_stitching_capture_reference(retry, "new-owner", reference, 11'000'000'000)),
+          "Unchanged Play lost the pending capture's original Playback start");
+
+      auto new_sources = YAML::Clone(pending);
+      require(prepare(game, pending, new_sources, true).start_stage == "input", "New sources must restart capture");
+      check(st::reserve_stitching_backend_generation_in_config(new_sources, "new-owner", choices));
+      check(st::bind_stitching_capture_reference(new_sources, "new-owner", reference, 11'000'000'000));
+    }
+
+    auto inconsistent = YAML::Clone(before);
+    inconsistent["hstream_ui"]["stitching_calibration"]["backend_generation"]["control_point_matcher"] = "loftr";
+    auto untouched = YAML::Clone(inconsistent);
+    require(
+        !stage(inconsistent, untouched).ok() && YAML::Dump(untouched) == YAML::Dump(inconsistent),
+        "Play cannot adopt a capture clock from a different backend tuple");
+
+    auto edited = YAML::Clone(before);
+    edited["stitching"]["stitch_frame_time"] = "00:00:07";
+    require(prepare(game, before, edited).required, "Changing the reference must request a new solve");
+    check(st::reserve_stitching_backend_generation_in_config(edited, "new-owner", choices));
+    require(!st::bound_stitch_frame_time(edited), "A new solve inherited the replaced capture's reference");
+    check(st::bind_stitching_capture_reference(edited, "new-owner", 7'000'000'000, 11'000'000'000));
+  }
   for (const char* document : {"", "{}", "{stitching: {}}", "{hstream_ui: {}}", "{rink: {mask_frame: {}}}"}) {
     auto sparse = YAML::Load(document);
     const auto original = YAML::Dump(sparse);
@@ -184,7 +255,8 @@ void matrix(const fs::path& game) {
     require(
         !plan.required && plan.cleanup == st::StitchingCalibrationCleanup::kNone &&
             desired["hstream_ui"]["stitching_calibration"]["status"].as<std::string>() == "complete" &&
-            desired["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() == "new-owner",
+            desired["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() == "new-owner" &&
+            !st::bound_stitch_frame_time(desired),
         "Unchanged Play must reserve an owner without requesting calibration");
   }
   for (const auto& name :

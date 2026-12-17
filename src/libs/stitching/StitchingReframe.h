@@ -14,6 +14,8 @@ namespace hm::stitching {
 
 struct StitchingReframeIntent {
   std::string source_generation;
+  std::optional<std::string> source_bound_reference;
+  std::optional<uint64_t> source_playback_start_ns;
   std::string desired_owner;
   std::array<std::string, 2> source_image_sha256;
   HuginProject::CanvasProvenance source_provenance;
@@ -22,6 +24,9 @@ struct StitchingReframeIntent {
   // Resolved on the execution host during validation, never frozen in desired_view.
   size_t runtime_max_canvas_dimension{0};
 };
+
+// The reference retained by the pending view's original solve, if both owner IDs match.
+std::optional<std::string> BoundStitchingReframeSourceReference(const YAML::Node& config);
 
 // Presence includes malformed non-null records, which must fail validation
 // before any caller attempts ordinary cleanup or matching.

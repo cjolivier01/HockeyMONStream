@@ -398,6 +398,25 @@ absl::Status validate_pending_stitching_invalidation(
     const YAML::Node& config,
     const std::string& expected_invalidation_id);
 
+// A solve may inherit its reference time without creating a game-level override.
+std::optional<std::string> bound_stitch_frame_time(const YAML::Node& saved);
+// The explicitly saved selection takes precedence over the owner's inherited reference.
+std::optional<std::string> saved_stitch_frame_time(const YAML::Node& saved);
+
+// Freeze the reference on a pending solve and check it before capture. A zero
+// reference takes its first pair from Playback start; a negative multi-pair solve wraps there.
+// Both operations use the full backend claim already reserved for this owner.
+absl::Status bind_stitching_capture_reference(
+    YAML::Node& game,
+    const std::string& owner,
+    int64_t reference_ns,
+    uint64_t playback_start_ns);
+absl::Status validate_stitching_capture_reference(
+    const YAML::Node& game,
+    const std::string& owner,
+    int64_t reference_ns,
+    uint64_t playback_start_ns);
+
 // Accepts the same generation while it is pending or after it has completed.
 // Long-lived runtime artifact owners use this to regenerate downstream data
 // until a newer invalidation replaces their generation ID.

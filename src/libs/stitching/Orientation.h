@@ -36,6 +36,7 @@ using RinkOrientationInference = std::function<absl::StatusOr<RinkProfile>(const
 // too. The outcome is that of doing it all in turn, the session first and then
 // each camera read and inferred before the next: what fails first in that
 // order is what is returned, and nothing is saved unless all of it succeeded.
+// A caller that supplies staged_config publishes these playlists with its synchronized offsets.
 // Every thread has ended when the function returns.
 // Only a game with two cameras is read ahead so. Any other number cannot be
 // given sides: each of those frames is read at its camera's turn, and none
@@ -52,7 +53,9 @@ absl::Status configure_game_orientation(
     const std::function<bool()>& is_cancelled = {},
     const CameraSourceStarts& source_starts = {},
     const CameraFrameFlips& flips = {},
-    const YAML::Node* effective_config = nullptr);
+    const YAML::Node* effective_config = nullptr,
+    bool require_pending = false,
+    YAML::Node* staged_config = nullptr);
 
 } // namespace stitching
 } // namespace hm

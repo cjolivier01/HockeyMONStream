@@ -17,6 +17,7 @@
 #include "hstream/src/libs/common/filesystem.h"
 #include "hstream/src/libs/common/pipeline_utils.h"
 #include "hstream/src/libs/stitching/CalibrationFailure.h"
+#include "hstream/src/libs/stitching/CalibrationPlaylists.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 #include "hstream/src/libs/stitching/Orientation.h"
 #include "hstream/src/libs/stitching/RinkSegmentation.h"
@@ -55,31 +56,11 @@ bool bitrate_density_greater(
     uint64_t selected_denominator);
 
 using stitching::ExplicitStitchingVideoSelection;
+using stitching::generated_camera_roles_expired;
 using stitching::refresh_generated_camera_roles;
+using stitching::saved_camera_roles_are_current;
 using stitching::select_explicit_stitching_videos;
 using stitching::validate_mixed_explicit_auto_playlists;
-// Whether the saved generated Left/Right roles were inferred from exactly the
-// sources the game has now, and its saved offsets are the ones synchronization
-// then gave, by its game.stitching.source_identity record. A game without a
-// record, or whose record no longer matches, is not current: it behaves as it
-// did before the record existed. `rink_model` is the name the record gives
-// the model; a start with no name for it has no record.
-bool saved_camera_roles_are_current(
-    const YAML::Node& config,
-    const ExplicitStitchingVideoSelection& selection,
-    const stitching::VideosDict& discovered,
-    const std::filesystem::path& game_dir,
-    const std::string& rink_model);
-// What gather_stitching_videos decides: whether saved generated roles, and the
-// offsets saved with them, are dropped and inferred again. They are when they
-// would expire (refresh_generated_camera_roles) and no record vouches for them
-// (saved_camera_roles_are_current).
-bool generated_camera_roles_expired(
-    const YAML::Node& config,
-    const ExplicitStitchingVideoSelection& selection,
-    const stitching::VideosDict& discovered,
-    const std::filesystem::path& game_dir,
-    const std::string& rink_model);
 absl::StatusOr<std::optional<std::filesystem::path>> preserve_existing_archive_work_file(
     const std::filesystem::path& output_path);
 absl::StatusOr<std::filesystem::path> reserve_unique_archive_work_file(
@@ -145,7 +126,10 @@ class Configurator {
       const std::string& expected_invalidation_id = {},
       bool remove_canvas_artifacts = false);
   absl::Status persist_stitch_frame_time_override(const std::string& normalized_stitch_frame_time);
-  absl::Status persist_effective_stitching_backend_choices(const std::string& expected_invalidation_id = {});
+  absl::Status persist_effective_stitching_backend_choices(
+      const std::string& expected_invalidation_id = {},
+      std::optional<uint64_t> playback_start_ns = std::nullopt,
+      const std::optional<std::string>& replaced_owner = std::nullopt);
   absl::StatusOr<bool> reconcile_stitch_frame_time_override(
       const std::string& normalized_stitch_frame_time,
       const std::string& expected_invalidation_id = {});
@@ -176,6 +160,10 @@ class Configurator {
 
   bool stitching_calibration_required() const {
     return stitching_calibration_required_;
+  }
+  // A separate configure-only graph also consumes calibration pairs, without a one-pass playback restart.
+  bool uses_calibration_position() const {
+    return stitching_calibration_required_ || stitching_matcher_model_required_;
   }
   // Project the actual completed native configuration without loading files,
   // changing preferences or provisioning models.
@@ -210,7 +198,8 @@ class Configurator {
       bool show_render_sink = false,
       double show_render_scale = -1.0,
       const std::filesystem::path& pipeline_config_dir = {},
-      bool stitching_calibration_only = false);
+      bool stitching_calibration_only = false,
+      std::optional<uint64_t> playback_start_ns = std::nullopt);
 
   absl::Status prepare_initial_pipeline_position(
       NvDsPipeline& pipeline,
@@ -233,12 +222,10 @@ class Configurator {
   absl::Status save_private_config_with_backend_claim(
       const YAML::Node& private_config,
       const std::string& expected_invalidation_id,
-      const stitching::StitchingBackendChoices& backend_choices);
-  absl::Status save_private_config_with_backend_claim_impl(
-      const YAML::Node& private_config,
-      const std::string& expected_invalidation_id,
       bool remove_canvas_artifacts,
-      const stitching::StitchingBackendChoices* backend_choices);
+      const stitching::StitchingBackendChoices* backend_choices,
+      std::optional<uint64_t> playback_start_ns = std::nullopt,
+      const std::optional<std::string>& replaced_owner = std::nullopt);
   absl::Status ensure_user_config_snapshot();
   std::filesystem::path resolved_game_dir();
   void record_explicit_overlay(const YAML::Node& overlay, const std::string& prefix, int rank);
@@ -272,7 +259,6 @@ class Configurator {
       size_t max_output_width);
   void clear_materialized_scoreboard_perspective();
   absl::Status apply_scoreboard_perspective(YAML::Node& pipeline);
-  absl::Status import_stitching_orientation(const std::filesystem::path& game_dir);
   absl::Status gather_stitching_videos(
       const std::filesystem::path& game_dir,
       bool force,

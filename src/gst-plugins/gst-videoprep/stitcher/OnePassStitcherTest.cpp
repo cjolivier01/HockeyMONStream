@@ -500,6 +500,24 @@ bool expect_missing_experiment_revision_rejected(const std::string& config_dir) 
   return true;
 }
 
+bool expect_timed_mask_without_maps_rejected(const std::string& config_dir) {
+  hm::stitcher::StitcherPriv stitcher(/*gpu_id=*/0, /*batch_size=*/2);
+  stitcher.SetProperty({"one-pass-mode", "1"});
+  stitcher.SetProperty({"calibration-run-generation", "mask-only"});
+  stitcher.SetProperty({"mask-preparation", "1"});
+  stitcher.SetProperty({"rink-mask-frame-position-ns", "0"});
+  hm::DSCustom_CreateParams params{};
+  params.config_file = const_cast<char*>(config_dir.c_str());
+  params.m_inCaps = gst_caps_from_string("video/x-raw,format=RGBA,width=1280,height=720");
+  const auto status = stitcher.PreCapsInit(&params);
+  gst_caps_unref(params.m_inCaps);
+  if (!absl::IsFailedPrecondition(status) || status.message().find("stitching maps") == std::string::npos) {
+    std::cerr << "Expected mask-only preparation to reject missing maps: " << status << '\n';
+    return false;
+  }
+  return true;
+}
+
 bool expect_output_batch_size(guint input_batch_size, guint configured_batch_size, guint expected_batch_size) {
   hm::stitcher::StitcherPriv stitcher(/*gpu_id=*/0, /*batch_size=*/2);
   const guint actual_batch_size = stitcher.GetOutputBatchSize(input_batch_size, configured_batch_size);
@@ -1239,7 +1257,7 @@ int main() {
   const std::string config_dir = tmpdir.string();
   if (!expect_exact_plan_replay_and_cached_inputs(tmpdir))
     return 38;
-  if (!expect_missing_experiment_revision_rejected(config_dir))
+  if (!expect_missing_experiment_revision_rejected(config_dir) || !expect_timed_mask_without_maps_rejected(config_dir))
     return 37;
   if (!run_precaps(
           config_dir,

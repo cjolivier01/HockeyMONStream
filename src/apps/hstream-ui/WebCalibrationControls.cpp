@@ -578,8 +578,14 @@ QJsonObject RunCalibrationControlsStage(const Request& request, const std::funct
     before_effective["stitching"]["max_output_width"] =
         take(st::ResolveStitchingCalibrationMaxWidth(original, before_defaults));
     st::PreserveLegacyInputLensSelection(before_effective, original);
-    if (pending_reset && reset_stage == "canvas")
-      take(st::ValidateStitchingReframeIntentLocked(request.game, before_effective));
+    if (pending_reset && reset_stage == "canvas") {
+      auto view = YAML::Clone(before_effective);
+      const auto source = st::BoundStitchingReframeSourceReference(original);
+      const auto preference = at(original, {"stitching", "stitch_frame_time"});
+      if (source && (!preference.IsDefined() || preference.IsNull()))
+        view["stitching"]["stitch_frame_time"] = *source;
+      take(st::ValidateStitchingReframeIntentLocked(request.game, view));
+    }
     auto before = take(st::ReadStitchingCalibrationState(original, before_effective));
     // Clean retires the saved alignment. A newly resolved automatic lens or
     // another geometry edit must not narrow that fresh solve to the canvas.

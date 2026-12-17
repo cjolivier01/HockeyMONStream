@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
@@ -446,6 +447,18 @@ absl::StatusOr<StitchingCalibrationPlan> PrepareStitchingCalibrationControlsLock
     plan.required = c.geometry() || before.status != "complete" || plan.alignment_reused;
     auto calibration = staged["hstream_ui"]["stitching_calibration"];
     calibration["invalidation_id"] = owner;
+    // Play takes a new runtime owner when it uses completed maps or resumes the
+    // same pending solve. Both keep the source frames of the authenticated claim.
+    const bool pending_retry = before.status == "pending" && !c.geometry() && !plan.alignment_reused;
+    if ((!plan.required || pending_retry) && bound_stitch_frame_time(before_effective)) {
+      const auto previous = at(before_effective, {"hstream_ui", "stitching_calibration"});
+      StitchingBackendChoices choices;
+      HM_ASSIGN_OR_RETURN(choices, read_stitching_backend_choices(effective));
+      HM_RETURN_IF_ERROR(validate_stitching_backend_generation(
+          before_effective, previous["invalidation_id"].as<std::string>(), choices));
+      calibration["backend_generation"] = YAML::Clone(previous["backend_generation"]);
+      calibration["backend_generation"]["invalidation_id"] = owner;
+    }
     if (!plan.required) {
       desired_private = std::move(staged);
       return plan;

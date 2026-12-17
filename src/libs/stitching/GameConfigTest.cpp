@@ -46,6 +46,72 @@ int update_key(const fs::path& root, const std::string& key) {
   return hm::stitching::publish_game_config(root, YAML::Dump(config) + "\n").ok() ? 0 : 2;
 }
 
+bool test_reserved_playback_start() {
+  using namespace hm::stitching;
+  auto game = YAML::Load(R"(
+hstream_ui:
+  stitching_calibration:
+    status: pending
+    invalidation_id: owner
+    backend_generation: {invalidation_id: owner}
+    frame_count: 3
+)");
+  bool ok = expect(
+      absl::IsFailedPrecondition(validate_stitching_capture_reference(game, "owner", -1000000000, 123)),
+      "A multi-frame circular solve requires its wrap position");
+  ok &= expect(
+      bind_stitching_capture_reference(game, "owner", -1000000000, 123).ok() &&
+          validate_stitching_capture_reference(game, "owner", -1000000000, 123).ok() &&
+          absl::IsAborted(validate_stitching_capture_reference(game, "owner", -1000000000, 124)),
+      "Changing Playback start moved the claimed circular frame sequence");
+  auto forward = YAML::Clone(game);
+  forward["hstream_ui"]["stitching_calibration"]["backend_generation"].remove("stitch_frame_time");
+  forward["hstream_ui"]["stitching_calibration"]["backend_generation"].remove("playback_start_ns");
+  ok &= expect(
+      bind_stitching_capture_reference(forward, "owner", 1000000000, 123).ok() &&
+          validate_stitching_capture_reference(forward, "owner", 1000000000, 124).ok() &&
+          absl::IsAborted(validate_stitching_capture_reference(forward, "owner", 0, 123)),
+      "A forward solve binds the reference and leaves Playback start free");
+  auto state = game["hstream_ui"]["stitching_calibration"];
+  state["frame_count"] = 1;
+  ok &= expect(
+      validate_stitching_capture_reference(game, "owner", -1000000000, 124).ok(),
+      "A single end-relative frame has no wrap");
+  state["stale_from"] = "rink-mask";
+  state["artifacts_invalidated"] = true;
+  ok &= expect(
+      validate_stitching_capture_reference(game, "owner", 0, 124).ok(),
+      "A mask-only retry must keep its own seek position");
+  state.remove("stale_from");
+  state["backend_generation"].remove("stitch_frame_time");
+  state["backend_generation"].remove("playback_start_ns");
+  auto scan = game["stitching"]["calibration_frame_selection"]["context"];
+  scan["decode_anchor_ns"] = 5000000000LL;
+  ok &= expect(
+      validate_stitching_capture_reference(game, "owner", 5000000000LL, 124).ok() &&
+          absl::IsAborted(validate_stitching_capture_reference(game, "owner", 0, 124)),
+      "A forward selection owns the scan's decode anchor");
+  scan["scan_clock"] = "wrapped-elapsed-v1";
+  scan["scan_reference_ns"] = -1000000000LL;
+  scan["scan_playback_start_ns"] = 123;
+  ok &= expect(
+      validate_stitching_capture_reference(game, "owner", -1000000000LL, 124).ok() &&
+          absl::IsAborted(validate_stitching_capture_reference(game, "owner", 5000000000LL, 124)),
+      "A wrapped selection owns its signed reference independently of Playback start");
+  ok &= expect(
+      bind_stitching_capture_reference(game, "owner", -1000000000LL, 124).ok() &&
+          bound_stitch_frame_time(game) == "-00:00:01" &&
+          !state["backend_generation"]["playback_start_ns"] &&
+          validate_stitching_capture_reference(game, "owner", -1000000000LL, 125).ok(),
+      "Binding selected pairs keeps the signed scan reference independently of Playback start");
+  state["backend_generation"].remove("stitch_frame_time");
+  scan.remove("scan_reference_ns");
+  ok &= expect(
+      absl::IsFailedPrecondition(validate_stitching_capture_reference(game, "owner", 5000000000LL, 124)),
+      "A wrapped scan's resolved anchor cannot supply a missing signed reference");
+  return ok;
+}
+
 bool test_player_frame_selection_state(const fs::path& root) {
   using namespace hm::stitching;
   fs::create_directories(root);
@@ -157,6 +223,18 @@ bool test_player_frame_selection_state(const fs::path& root) {
             YAML::Dump(changed["stitching"]["calibration_frame_selection"]) == original_plan,
         "changed replay sources, chapter order, synchronization or anchor must fail without discarding the plan");
   }
+  auto inherited = YAML::Clone(config);
+  auto claim = inherited["hstream_ui"]["stitching_calibration"];
+  claim["invalidation_id"] = "selected";
+  claim["backend_generation"]["invalidation_id"] = "selected";
+  claim["backend_generation"]["stitch_frame_time"] = "00:00:09";
+  const auto inherited_context = player_frame_source_context(inherited, anchor.pair.timeline_pts_ns);
+  inherited["stitching"]["stitch_frame_time"] = "00:00:09";
+  const auto explicit_context = player_frame_source_context(inherited, anchor.pair.timeline_pts_ns);
+  ok &= expect(
+      inherited_context.ok() && explicit_context.ok() && *inherited_context == *context &&
+          *explicit_context != *context,
+      "Binding an inherited solve reference changed a previously scanned frame selection");
   const auto moved_anchor = player_frame_source_context(config, anchor.pair.timeline_pts_ns + 1);
   ok &= expect(moved_anchor.ok() && *moved_anchor != *context, "one nanosecond of decode anchor must change context");
   PlayerFrameSelectionPlan changed_anchor = plan;
@@ -223,6 +301,7 @@ int main() {
   fs::create_directories(root);
   std::ofstream(saved_state(root) / "config.yaml") << "unrelated:\n  keep: true\n";
   ok &= test_player_frame_selection_state(root / "player-selection");
+  ok &= test_reserved_playback_start();
 
   using hm::stitching::ControlPointSelection;
   const auto historic_selection = hm::stitching::read_saved_control_point_selection(YAML::Load("{}"));

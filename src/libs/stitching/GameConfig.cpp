@@ -1,5 +1,6 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/StatusMacros.h"
@@ -33,6 +34,111 @@
 #include <unistd.h>
 
 namespace hm::stitching {
+
+std::optional<std::string> bound_stitch_frame_time(const YAML::Node& saved) {
+  const auto owner = get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+  if (owner.empty() ||
+      owner !=
+          get_node_value(saved, "hstream_ui.stitching_calibration.backend_generation.invalidation_id", std::string()))
+    return std::nullopt;
+  const auto time = get_node(saved, "hstream_ui.stitching_calibration.backend_generation.stitch_frame_time");
+  return time ? std::make_optional(time->as<std::string>()) : std::nullopt;
+}
+
+std::optional<std::string> saved_stitch_frame_time(const YAML::Node& saved) {
+  const auto explicit_time = get_node(saved, "stitching.stitch_frame_time");
+  if (explicit_time && !explicit_time->IsNull())
+    return explicit_time->as<std::string>();
+  return bound_stitch_frame_time(saved);
+}
+
+namespace {
+absl::Status check_capture_reference(
+    const YAML::Node& game,
+    const std::string& owner,
+    int64_t reference_ns,
+    uint64_t playback_start_ns,
+    YAML::Node* bind) {
+  try {
+    const auto state = get_node(game, "hstream_ui.stitching_calibration");
+    if (!state || get_node_value(*state, "status", std::string()) != "pending" || has_node(*state, "reframe", true))
+      return absl::OkStatus();
+    if (get_node_value(*state, "stale_from", std::string()) == "rink-mask" &&
+        get_node_as(*state, "artifacts_invalidated", false))
+      return absl::OkStatus();
+    HM_RETURN_IF_ERROR(validate_pending_stitching_invalidation(game, owner));
+    if (owner.empty() || get_node_value(*state, "backend_generation.invalidation_id", std::string()) != owner)
+      return absl::AbortedError("Cannot bind a capture reference without the reserved calibration owner");
+
+    const auto reference = bound_stitch_frame_time(game);
+    if (reference) {
+      std::optional<int64_t> saved_ns;
+      HM_ASSIGN_OR_RETURN(saved_ns, ParseRinkMaskFrameTime(*reference));
+      if (saved_ns != reference_ns)
+        return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
+    }
+    if (const auto selection = get_node(game, "stitching.calibration_frame_selection");
+        selection && !selection->IsNull()) {
+      // A wrapped scan stores the signed request separately from its resolved
+      // decode anchor. Older forward-only scans used their decode anchor as
+      // the reference. Neither takes its reference from the retry's Playback start.
+      const auto clock = get_node(*selection, "context.scan_clock");
+      if (clock && clock->as<std::string>() != "wrapped-elapsed-v1")
+        return absl::FailedPreconditionError("Unknown player frame scan clock");
+      const auto selected = get_node(*selection, clock ? "context.scan_reference_ns" : "context.decode_anchor_ns");
+      if (!selected)
+        return absl::FailedPreconditionError("Player frame selection is missing its scan reference");
+      const int64_t selected_ns = selected->as<int64_t>();
+      if (selected_ns != reference_ns || (!clock && selected_ns < 0))
+        return absl::AbortedError("Stitch-frame time differs from the promoted player frame selection");
+      // Preserve the scan's signed reference for saved playback and reframe.
+      // Its selected pairs already identify the frames independently of Playback start.
+      if (bind && !reference)
+        (*bind)["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] =
+            FormatRinkMaskFrameTime(selected_ns);
+      return absl::OkStatus();
+    }
+    bool uses_start = reference_ns == 0;
+    if (reference_ns < 0) {
+      auto count = get_node(*state, "frame_count");
+      if (!count)
+        count = get_node(game, "stitching.calibration_frame_count");
+      uses_start = !count || count->as<unsigned>() != 1;
+    }
+    const auto start = get_node(*state, "backend_generation.playback_start_ns");
+    if (uses_start && start && start->as<uint64_t>() != playback_start_ns)
+      return absl::AbortedError("Playback start differs from the reserved calibration inputs");
+    if (!reference || (uses_start && !start)) {
+      if (!bind)
+        return absl::FailedPreconditionError("Calibration frames require a reserved reference and its Playback start");
+      auto claim = (*bind)["hstream_ui"]["stitching_calibration"]["backend_generation"];
+      if (!reference)
+        claim["stitch_frame_time"] = FormatRinkMaskFrameTime(reference_ns);
+      if (uses_start && !start)
+        claim["playback_start_ns"] = playback_start_ns;
+    }
+    return absl::OkStatus();
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError(std::string("Invalid calibration capture reference: ") + error.what());
+  }
+}
+} // namespace
+
+absl::Status bind_stitching_capture_reference(
+    YAML::Node& game,
+    const std::string& owner,
+    int64_t reference_ns,
+    uint64_t playback_start_ns) {
+  return check_capture_reference(game, owner, reference_ns, playback_start_ns, &game);
+}
+
+absl::Status validate_stitching_capture_reference(
+    const YAML::Node& game,
+    const std::string& owner,
+    int64_t reference_ns,
+    uint64_t playback_start_ns) {
+  return check_capture_reference(game, owner, reference_ns, playback_start_ns, nullptr);
+}
 
 absl::StatusOr<std::string> manual_control_point_fingerprint(const YAML::Node& config) {
   try {
@@ -109,6 +215,8 @@ absl::StatusOr<std::string> player_frame_source_context(const YAML::Node& config
     }
     if (!camera.input_start_times.empty())
       context["input_start_times"] = WriteCameraSourceStarts(camera.input_start_times);
+    // Version 1 records the private preference at scan time. The decode anchor
+    // already identifies the sampled frame when the reference was inherited.
     context["stitch_frame_time"] =
         stitching && stitching["stitch_frame_time"] ? stitching["stitch_frame_time"].as<std::string>() : "00:00:00";
     const YAML::Node game = config["game"];
@@ -3179,6 +3287,8 @@ absl::Status reserve_stitching_backend_generation_in_config(
     const bool claim_has_current_generation = claim && claim.IsMap() && claim["invalidation_id"] &&
         claim["invalidation_id"].IsScalar() && claim["invalidation_id"].as<std::string>() == expected_invalidation_id;
     if (!claim_has_current_generation) {
+      claim.remove("stitch_frame_time");
+      claim.remove("playback_start_ns");
       claim["invalidation_id"] = expected_invalidation_id;
       claim["control_point_matcher"] = expected_choices.control_point_matcher;
       claim["control_point_selection"] = ControlPointSelectionName(expected_choices.control_point_selection);

@@ -7,6 +7,38 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 package(default_visibility = ["//visibility:public"])
 
 cc_library(
+    name = "calibration_sources",
+    srcs = ["CalibrationSources.cpp"],
+    hdrs = ["CalibrationSources.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        "//src/libs/common:config_layers",
+        "//src/libs/common:config_path",
+        "//src/libs/common:game_storage",
+        "//src/libs/common:status_macros",
+        "//src/libs/media:frame_flip",
+        "//src/libs/stitching:calibration_playlists",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:rink_mask_frame_time",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "calibration_sources_test",
+    srcs = ["CalibrationSourcesTest.cpp"],
+    deps = [
+        ":calibration_sources",
+        "//src/libs/common:process",
+        "//src/libs/media:stereo_frame_plan",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:player_frame_selection",
+        "@com_google_absl//absl/cleanup",
+    ],
+)
+
+cc_library(
     name = "tone_control_command",
     srcs = ["ToneControlCommand.cpp"],
     hdrs = ["ToneControlCommand.h"],
@@ -456,6 +488,20 @@ cc_test(
 )
 
 cc_library(
+    name = "calibration_graph_settings",
+    srcs = ["CalibrationGraphSettings.cpp"],
+    hdrs = ["CalibrationGraphSettings.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["//src/libs/common:config_layers", "//src/libs/common:config_path", "//src/libs/stitching:stitching_algorithms"],
+)
+
+cc_test(
+    name = "calibration_graph_settings_test",
+    srcs = ["CalibrationGraphSettingsTest.cpp"],
+    deps = [":calibration_graph_settings"],
+)
+
+cc_library(
     name = "blend_settings",
     srcs = ["ProgramBlendSettings.cpp"],
     hdrs = ["ProgramBlendSettings.h"],
@@ -501,9 +547,33 @@ cc_library(
     "//src/libs/common:game_storage",
         ":amd_program_settings", ":blend_settings", ":runtime_settings_overlay", "//src/libs/common:config_layers",
         "//src/libs/common:baseline_config", "//src/libs/common:user_config",
-        "//src/libs/stitching:game_config", "//src/libs/tracking:program_camera_mapping",
+        ":calibration_graph_settings", "//src/libs/stitching:auto_input_lens",
+        "//src/libs/stitching:calibration_backend_config", "//src/libs/stitching:game_config",
+        "//src/libs/tracking:program_camera_mapping",
         "//src/libs/stitching:stitching_algorithms",
         "//src/libs/stitching:video_discovery",
+    ],
+)
+
+cc_library(
+    name = "calibration_generation",
+    srcs = ["ProgramCalibrationGeneration.cpp"],
+    hdrs = ["ProgramCalibrationGeneration.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        ":calibration",
+        ":launch_config",
+        "//src/libs/common:config_path",
+        "//src/libs/common:game_operation_owner",
+        "//src/libs/common:game_storage",
+        "//src/libs/common:status_macros",
+        "//src/libs/stitching:auto_input_lens",
+        "//src/libs/stitching:calibration_backend_config",
+        "//src/libs/stitching:hugin_project",
+        "//src/libs/stitching:rink_mask_frame_time",
+        "//src/libs/stitching:stitching_calibration_controls",
+        "//src/libs/stitching:stitching_core",
+        "//src/libs/stitching:stitching_reframe",
     ],
 )
 
@@ -520,7 +590,10 @@ cc_test(
         "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml",
         "//configs:play_tracker_config.yaml", "//configs:config_infer_yolov8m_hockey_roles.yaml",
     ],
-    deps = [":blend_settings", ":launch_config"],
+    deps = [
+        ":blend_settings", ":calibration_generation", ":launch_config",
+        "//src/libs/stitching:calibration_matches", "//src/libs/stitching:player_frame_selection", "@opencv_linux//:opencv",
+    ],
 )
 
 cc_library(
@@ -872,6 +945,49 @@ cc_test(
 )
 
 cc_library(
+    name = "amd_graph_plugins",
+    srcs = ["AmdGraphPlugins.cpp"],
+    hdrs = ["AmdGraphPlugins.h"],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = ["@com_google_absl//absl/cleanup", "@com_google_absl//absl/status:statusor", "@gstreamer"],
+)
+
+cc_library(
+    name = "amd_calibration_graph",
+    srcs = ["AmdCalibrationGraph.cpp"],
+    hdrs = ["AmdCalibrationGraph.h"],
+    data = [
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    include_prefix = "hstream/src/libs/program",
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_graph_plugins", ":calibration", ":calibration_sources", ":launch_config", ":va_stereo_graph_source",
+        "//src/libs/media:stereo_frame_plan",
+        "//src/libs/common:config_path", "//src/libs/common:game_storage",
+        "//src/libs/stitching:rink_mask_frame_time", "//src/libs/stitching:rink_mask_input_store", "//src/libs/stitching:stitching_core",
+        ":calibration_graph_settings", "//src/libs/common:utils_base",
+    ],
+)
+
+cc_test(
+    name = "amd_calibration_graph_test",
+    srcs = ["AmdCalibrationGraphTest.cpp"],
+    args = ["$(location //configs:amd_streaming_archive.yaml)"],
+    data = ["//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml"],
+    tags = ["amd-only", "manual", "local", "no-cache", "requires-amd-hw"],
+    target_compatible_with = AMD_ONLY,
+    timeout = "long",
+    deps = [
+        ":amd_calibration_graph", ":launch_config", "//src/libs/common:game_storage", "//src/libs/gpu/vaapi:va_hip_frame",
+        "//src/libs/media:mp4_video_track", "//src/libs/stitching:rink_mask_frame_time", "//src/libs/stitching:stitching_core",
+        "@com_google_absl//absl/cleanup",
+    ],
+)
+
+cc_library(
     name = "streaming_program",
     data = [
         "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
@@ -886,7 +1002,7 @@ cc_library(
         "//src/libs/common:preview_resolution",
         "//src/libs/recording:telemetry_replay",
         "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
-        ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
+        ":amd_graph_plugins", ":archive_interpolation", ":audio_config", ":calibration", ":launch_config", ":output_config",
         ":diagnostic_drawing", ":pipeline_inspector", ":program_handoff_sink", ":rink_framing", ":rotation_controls",
         "//src/libs/pipeline_controller:gst_property_service",
         ":runtime_control", ":runtime_properties", ":scoreboard_cropper_properties",

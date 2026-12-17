@@ -22,6 +22,31 @@ Chapter boundaries and camera starts are resolved independently. Seeking selects
 time; a position inside the final frame interval uses that last frame.
 Positive references retain their existing forward sampling behavior.
 
+On an RTX 4090, the one-pass and two-stage CLIs each processed a fresh copy
+of the same 14-chapter recording with a −1 s reference, Playback start at
+10 s and two requested pairs. Both decoded the first pair in chapter seven
+and the wrapped pair in chapter four. The camera filenames and all four
+decoded timestamps matched across the two launches, and both completed.
+
+A pending solve records its chosen reference in the backend generation. It also
+records Playback start when a zero reference selects the first pair or a negative
+reference wraps a multi-pair sample. A retry must use those same values.
+A promoted frame selection keeps its original scan reference and the physical
+timestamps of its chosen frames. Changing Defaults cannot move that scan.
+If Play discovers missing alignment maps, the existing owner must still use
+its recorded capture. Reframing keeps the original solve's reference after
+Defaults changes. It carries the recorded Playback start even when ordinary
+playback starts elsewhere.
+An unchanged desktop or browser Play carries that clock to its new runtime
+owner after checking the backend choices of the completed or pending solve.
+An unguarded forced solve gets a new owner and can start
+elsewhere. An explicit CLI reference edit guarded by a completed capture's ID
+also starts a new generation. A guarded pending capture keeps its original
+reference. A first NVIDIA solve that inherits a nonzero reference records it
+under the new generation so its extractor and saved matches use that reference.
+The separate NVIDIA configure-only stage uses the same capture positions.
+Playback and mask preparation with valid maps keep their own seek positions.
+
 Prefer player-rich frames is available for either reference sign. An end-relative
 scan runs to EOF, then resumes at the Playback start frozen when the candidate
 was queued (00:00:00 by default), using the remaining search duration. It wraps
