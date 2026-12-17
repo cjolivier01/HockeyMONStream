@@ -34,6 +34,7 @@ struct AmdPipelineOptions {
   std::optional<int> progress_lines, progress_refresh_ms, progress_start_threshold;
 };
 // Includes argv[0]. Parse and reject unsupported modes before opening a game,
-// loading GPU libraries or modifying output files. --help uses GLib's help.
-absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments);
+// loading GPU libraries or modifying output files. --help uses GLib's help, which
+// prints and exits; without `help` it is an unknown option and nothing is printed.
+absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments, bool help = true);
 } // namespace hm::program

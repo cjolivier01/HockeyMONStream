@@ -66,7 +66,7 @@ uint64_t Time(const char* text) {
   return time;
 }
 } // namespace
-absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments) {
+absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments, bool help) {
   try {
     Require(!arguments.empty(), "Missing executable name");
     std::vector<char*> pointers;
@@ -220,6 +220,7 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
         {nullptr}};
     auto* context = g_option_context_new("— native AMD Program playback");
     g_option_context_add_main_entries(context, entries, nullptr);
+    g_option_context_set_help_enabled(context, help);
     GError* error{};
     const bool parsed = g_option_context_parse(context, &argc, &argv, &error);
     const std::string detail = error ? error->message : "";
@@ -227,8 +228,10 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     g_option_context_free(context);
     Require(parsed && argc == 1, detail.empty() ? "Unexpected positional argument" : detail);
     const bool clean_only = raw.clean || raw.clean_from_points;
-    Require(raw.game && *raw.game, "--game-id is required");
-    Require(clean_only || (raw.sinks && *raw.sinks), "Program requires --enable-sinks");
+    if (clean_only)
+      Require(raw.game && *raw.game, "--game-id is required");
+    else
+      Require(raw.game && *raw.game && raw.sinks && *raw.sinks, "Program requires --game-id and --enable-sinks");
     Require(
         clean_only || !raw.applications || !raw.applications[1],
         "AMD Program accepts one application YAML; two-stage calibration is not supported");

@@ -2100,15 +2100,12 @@ int main(int argc, char** argv) {
     }
   }
   const bool decode_benchmark = argc >= 2 && std::string(argv[1]) == "--benchmark-decode";
-  // A cleanup needs no runtime, so a command line that names one is parsed here, and a valid one
-  // skips the runtime selection. Every other launch selects its runtime first and parses under
-  // diagnostics, as it always did: --help and an invalid option included.
-  const bool names_cleanup = !decode_benchmark && std::any_of(argv + 1, argv + argc, [](const char* argument) {
-    const std::string_view text(argument);
-    return text == "--clean" || text == "--clean-from-control-points";
-  });
-  auto options = names_cleanup ? hm::program::ParseAmdPipelineOptions({argv, argv + argc})
-                               : absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""));
+  // A cleanup needs no runtime. This first parse prints nothing and only tells whether the
+  // command line is a valid cleanup, however its flags are spelled; that alone skips the runtime
+  // selection. A command line it turns down, --help included, is parsed again under diagnostics,
+  // where master parsed it.
+  auto options = decode_benchmark ? absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""))
+                                  : hm::program::ParseAmdPipelineOptions({argv, argv + argc}, /*help=*/false);
   const bool clean_only = options.ok() && options->clean != hm::program::AmdCleanMode::kNone;
   // Before diagnostics, so the re-executed process owns the only report.
   std::vector<std::string> runtime_notes;
@@ -2180,7 +2177,7 @@ int main(int argc, char** argv) {
     cleanup_grace = baseline.values["workflow"]["shutdown_timeout_seconds"].as<int64_t>() * 1000;
     cleanup_poll = baseline.values["workflow"]["poll_interval_ms"].as<int64_t>();
     const auto args =
-        Take(names_cleanup ? std::move(options) : hm::program::ParseAmdPipelineOptions({argv, argv + argc}));
+        Take(options.ok() ? std::move(options) : hm::program::ParseAmdPipelineOptions({argv, argv + argc}));
     if (clean_only) {
       CleanStitching(args, owned_game, owned_token);
     } else {
