@@ -221,7 +221,18 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
     return points.status();
   if (!count.ok())
     return count.status();
-  const auto saved_count = get_node(**saved, "hstream_ui.stitching_calibration.frame_count");
+  auto saved_count = get_node(**saved, "hstream_ui.stitching_calibration.frame_count");
+  if (get_node_value(**saved, "hstream_ui.stitching_calibration.status", std::string()) != "complete") {
+    if (!saved_count)
+      saved_count = get_node(**saved, "stitching.calibration_frame_count");
+    const auto effective_points = stitching::read_control_point_limit(r.launch.configuration.values);
+    if (!effective_points.ok())
+      return effective_points.status();
+    if (!saved_count ||
+        (!get_node(**saved, "hstream_ui.stitching_calibration.control_points") &&
+         !get_node(**saved, "stitching.control_point_limit")) || *effective_points != *points)
+      return absl::FailedPreconditionError("AMD alignment sampling controls must match the reserved generation");
+  }
   if (saved_count && saved_count->as<unsigned>() != *count)
     return absl::FailedPreconditionError("AMD calibration frame count differs from the reserved generation");
   // The shared matcher reads HM_MAX_CONTROL_POINTS directly. A process

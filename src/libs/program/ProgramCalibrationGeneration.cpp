@@ -69,11 +69,22 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     Cleanup cleanup = Cleanup::kNone;
     if (resume) {
       HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(worker, owner));
-      const auto count = get_node(saved, "hstream_ui.stitching_calibration.frame_count");
-      const auto points = get_node(saved, "hstream_ui.stitching_calibration.control_points");
+      auto count = get_node(saved, "hstream_ui.stitching_calibration.frame_count");
+      auto points = get_node(saved, "hstream_ui.stitching_calibration.control_points");
+      if (state == "pending") {
+        if (!count)
+          count = get_node(saved, "stitching.calibration_frame_count");
+        if (!points)
+          points = get_node(saved, "stitching.control_point_limit");
+      }
       if ((count && count->as<int>() != controls.frame_count) ||
           (points && points->as<int>() != controls.control_points))
         return absl::AbortedError("Calibration sampling controls changed for the current generation");
+      if (state == "pending") {
+        auto stamp = worker["hstream_ui"]["stitching_calibration"];
+        stamp["frame_count"] = controls.frame_count;
+        stamp["control_points"] = controls.control_points;
+      }
       const auto bound_time = stitching::bound_stitch_frame_time(saved);
       const auto previous = get_node(saved, "stitching.stitch_frame_time");
       if (previous || bound_time) {

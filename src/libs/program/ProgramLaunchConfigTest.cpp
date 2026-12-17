@@ -131,6 +131,33 @@ int main(int argc, char** argv) {
       return hm::program::LoadProgramLaunchConfig(
           "game", config_root / "app.yaml", options, {}, hm::program::LaunchStages::kPrepareCalibration);
     };
+    auto pending = YAML::Clone(claimed);
+    auto pending_stamp = pending["hstream_ui"]["stitching_calibration"];
+    pending_stamp.remove("frame_count");
+    pending_stamp.remove("control_points");
+    pending["stitching"]["calibration_frame_count"] = 3;
+    pending["stitching"]["control_point_limit"] = 400;
+    Write(saved_path, pending);
+    for (const std::string option : {"stitching.calibration_frame_count=7", "stitching.control_point_limit=350"}) {
+      auto conflict = prepare_options({option});
+      Check(conflict.ok(), conflict.status().ToString());
+      Check(
+          absl::IsAborted(hm::program::ReserveProgramCalibration(*conflict, reserved->owner, false).status()) &&
+              YAML::Dump(pending) == YAML::Dump(YAML::LoadFile(saved_path.string())),
+          "An override replaced a pending calibration's private sampling controls");
+    }
+    pending["stitching"].remove("control_point_limit");
+    Write(saved_path, pending);
+    auto inherited = prepare_options({"stitching.control_point_limit=425"});
+    Check(inherited.ok(), inherited.status().ToString());
+    const auto bound = hm::program::ReserveProgramCalibration(*inherited, reserved->owner, false);
+    Check(bound.ok(), bound.status().ToString());
+    const auto bound_stamp = YAML::LoadFile(saved_path.string())["hstream_ui"]["stitching_calibration"];
+    Check(
+        bound->owner == reserved->owner && bound_stamp["frame_count"].as<int>() == 3 &&
+            bound_stamp["control_points"].as<int>() == 425,
+        "Legacy pending calibration did not bind its saved count and effective point budget");
+    Write(saved_path, claimed);
     user["stitching"]["stitch_frame_time"] = "00:00:09";
     Write(user_dir / "hstream.yaml", user);
     auto changed = prepare_options();

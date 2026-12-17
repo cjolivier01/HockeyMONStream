@@ -84,6 +84,7 @@ void Run(const char* application, bool automatic_mask) {
   state["invalidation_id"] = owner;
   state["artifacts_invalidated"] = true;
   state["control_points"] = 500;
+  launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 500;
   state["frame_count"] = 1;
   for (const auto& chapters : launch.chapters) {
     for (const auto& chapter : chapters)
@@ -125,6 +126,9 @@ void Run(const char* application, bool automatic_mask) {
       automatic_mask ? program::AmdCalibrationPass::kAlignmentWithAutoMask : program::AmdCalibrationPass::kAlignment;
   program::AmdCalibrationGraphRequest pass{
       launch, *reader, alignment, owner, "alignment", mask_time, position, playback_start, {}};
+  launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 250;
+  Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Unreserved point budget accepted");
+  launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 500;
   pass.position = position + GST_SECOND;
   Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Unreserved alignment position accepted");
   pass.position = position;
