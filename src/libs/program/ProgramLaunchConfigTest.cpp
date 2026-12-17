@@ -28,7 +28,7 @@ void Write(const fs::path& path, const YAML::Node& value) {
   output << value << '\n';
   Check(output.good(), "Cannot write fixture");
 }
-YAML::Node SelectedPlan(const fs::path& game_dir, YAML::Node& saved) {
+YAML::Node SelectedPlan(const fs::path& game_dir, YAML::Node& saved, int64_t anchor_ns) {
   namespace st = hm::stitching;
   st::PlayerFrameSelectionPlan plan;
   plan.settings.frame_count = 1;
@@ -52,7 +52,7 @@ YAML::Node SelectedPlan(const fs::path& game_dir, YAML::Node& saved) {
         "output_rotation_degrees"})
     plan.context[key] = "retained";
   st::PlayerFrameObservation frame;
-  frame.pair.timeline_pts_ns = 5 * st::kPlayerFrameSecond;
+  frame.pair.timeline_pts_ns = anchor_ns;
   plan.context["decode_anchor_ns"] = std::to_string(frame.pair.timeline_pts_ns);
   const auto context = st::player_frame_source_context(saved, frame.pair.timeline_pts_ns);
   Check(context.ok(), context.status().ToString());
@@ -457,7 +457,7 @@ int main(int argc, char** argv) {
     edited_state["frame_count"] = 1;
     edited_state.remove("backend_generation"); // Older completed solves did not reserve these choices.
     edited_game["stitching"]["calibration_frame_count"] = 1;
-    edited_game["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, edited_game);
+    edited_game["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, edited_game, 0);
     const std::string manual(64, 'a');
     edited_game["stitching"]["manual_control_points"] = manual;
     Write(saved_path, edited_game);
@@ -537,7 +537,7 @@ int main(int argc, char** argv) {
     selection_stamp.remove("backend_generation"); // A pending reservation from before immutable choices.
     selected["stitching"]["calibration_frame_count"] = 1;
     selected["stitching"]["stitch_frame_time"] = "00:00:05.000";
-    selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected);
+    selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected, 5 * hm::stitching::kPlayerFrameSecond);
     Write(saved_path, selected);
     auto original_selection = prepare_options({"stitching.stitch_frame_time=00:00:05"});
     Check(original_selection.ok(), original_selection.status().ToString());
@@ -548,7 +548,7 @@ int main(int argc, char** argv) {
         "Resuming rewrote the reference spelling bound by a selected-frame plan");
 
     selected["stitching"].remove("stitch_frame_time");
-    selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected);
+    selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected, 5 * hm::stitching::kPlayerFrameSecond);
     Check(hm::stitching::validate_player_frame_selection_sources(selected).ok(), "Invalid historical frame selection");
     const auto edited = RetainEditedMatches(game_dir, selected);
     Check(hm::stitching::ValidateCalibrationMatchInputs(edited, selected, game_dir, 1).ok(), "Invalid retained edit");
