@@ -1314,8 +1314,11 @@ bool save_trial_workflow(QStringList args) {
 }
 
 bool rink_comparison(const QStringList& args) {
-  if (args.size() != 8) {
-    std::cerr << "Usage: --rink-comparison RECORDING.db GAME_DIRECTORY ARTIFACT_DIR OFFSET DURATION PLAYBACK_START\n";
+  const QString mode = args.value(8, "anticipate");
+  if ((args.size() != 8 && args.size() != 9) ||
+      (mode != "anticipate" && mode != "goals" && mode != "zoom" && mode != "combined")) {
+    std::cerr << "Usage: --rink-comparison RECORDING.db GAME_DIRECTORY ARTIFACT_DIR OFFSET DURATION PLAYBACK_START "
+                 "[anticipate|goals|zoom|combined]\n";
     return false;
   }
   if (!QDir().mkpath(args[4]))
@@ -1346,9 +1349,17 @@ bool rink_comparison(const QStringList& args) {
     return false;
   }
   enabled->setChecked(true);
-  widget<QCheckBox>(dialog, "experimentRinkAnticipate")->setChecked(true);
-  widget<QCheckBox>(dialog, "experimentRinkGoals")->setChecked(false);
-  widget<QCheckBox>(dialog, "experimentRinkZoom")->setChecked(false);
+  const bool combined = mode == "combined";
+  auto* anticipate = widget<QCheckBox>(dialog, "experimentRinkAnticipate");
+  auto* goals = widget<QCheckBox>(dialog, "experimentRinkGoals");
+  auto* zoom = widget<QCheckBox>(dialog, "experimentRinkZoom");
+  anticipate->setChecked(combined || mode == "anticipate");
+  goals->setChecked(combined || mode == "goals");
+  zoom->setChecked(combined || mode == "zoom");
+  if (!enabled->isChecked() || anticipate->isChecked() != (combined || mode == "anticipate") ||
+      goals->isChecked() != (combined || mode == "goals") || zoom->isChecked() != (combined || mode == "zoom"))
+    return false;
+  std::cout << "Rink comparison mode: " << mode.toStdString() << '\n';
   auto* views = widget<QComboBox>(dialog, "experimentComparison");
   // Prepare may have already appended a current-config trial.
   const int native_view = views->count();
