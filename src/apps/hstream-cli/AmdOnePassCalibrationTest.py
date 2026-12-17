@@ -65,6 +65,14 @@ def main():
         generation = (state / "stitching_generation_id").read_bytes()
         owner = calibration["invalidation_id"]
 
+        # An ordinary Play changing only the sampled mask frame keeps the solved alignment.
+        retimed = run(cli, game, start, env, "--options=stitching.rink_mask_frame_time=-2")
+        assert check_restart(retimed) > 0
+        saved = yaml.safe_load(config.read_text())
+        calibration = saved["hstream_ui"]["stitching_calibration"]
+        assert saved["rink"]["mask_frame"]["selection"] == "-00:00:02"
+        assert calibration["invalidation_id"] == owner and (state / "stitching_generation_id").read_bytes() == generation
+
         # The desktop can retain valid alignment when only the rink mask is stale.
         calibration.update(status="pending", rink_mask_status="pending", stale_from="rink-mask", artifacts_invalidated=True)
         config.write_text(yaml.safe_dump(saved, sort_keys=False))

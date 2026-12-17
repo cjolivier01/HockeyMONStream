@@ -291,11 +291,12 @@ int main(int argc, char** argv) {
         mask_resume->alignment_complete && mask_resume->owner == reserved->owner &&
             mask_resume->cleanup == hm::stitching::StitchingCalibrationCleanup::kNone,
         "Mask-only retry discarded the completed alignment");
-    const auto play = [&] {
+    const auto play = [&](const std::vector<std::string>& options = {}) {
       return hm::program::LoadProgramLaunchConfig(
-          "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kProgramOrCalibration);
+          "game", config_root / "app.yaml", options, {}, hm::program::LaunchStages::kProgramOrCalibration);
     };
     auto completed = YAML::Clone(claimed);
+    completed["rink"]["mask_frame"]["selection"] = "-00:00:01";
     completed["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "omitted";
     Write(saved_path, completed);
     std::ofstream(saved_path.parent_path() / "rink_mask_0.png") << "previous mask";
@@ -309,6 +310,28 @@ int main(int argc, char** argv) {
     Check(
         ready.ok() && ready->stages == hm::program::LaunchStages::kProgram,
         "Ordinary Play should defer content validation until the actual artifact load");
+    const auto equivalent_mask = play({"stitching.rink_mask_frame_time=-1"});
+    Check(
+        equivalent_mask.ok() && equivalent_mask->stages == hm::program::LaunchStages::kProgram,
+        "Equivalent mask times made Play restart calibration");
+    const auto changed_mask = play({"stitching.rink_mask_frame_time=auto"});
+    Check(
+        changed_mask.ok() && changed_mask->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Cached Play ignored a different requested mask frame");
+    auto generated = YAML::Clone(completed);
+    generated["stitching"]["rink_mask_frame_time"] = "-00:00:01";
+    generated["hstream_ui"]["generated_rink_mask_frame_time"]["generated"] = "-00:00:01";
+    Write(saved_path, generated);
+    user["stitching"]["rink_mask_frame_time"] = "auto";
+    Write(user_dir / "hstream.yaml", user);
+    const auto inherited_mask = play();
+    Check(
+        inherited_mask.ok() && inherited_mask->stages == hm::program::LaunchStages::kPrepareCalibration &&
+            inherited_mask->configuration.values["stitching"]["rink_mask_frame_time"].as<std::string>() == "auto",
+        "A worker's materialized mask selection hid the current Defaults");
+    user.remove("stitching");
+    Write(user_dir / "hstream.yaml", user);
+    Write(saved_path, completed);
     const auto provenance = saved_path.parent_path() / hm::stitching::kStitchCanvasProvenanceArtifact;
     fs::remove(provenance);
     auto legacy_maps = play();

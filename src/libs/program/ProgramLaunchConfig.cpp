@@ -54,6 +54,26 @@ std::string ReadText(const std::filesystem::path& path) {
     throw std::runtime_error("Cannot read " + path.string());
   return text;
 }
+
+absl::StatusOr<bool> CachedMaskMatchesLaunch(const ProgramLaunchConfig& launch, const YAML::Node& lower) {
+  auto requested = launch.configuration.values;
+  if (get_node(launch.saved_game, "hstream_ui.generated_stitching_rink_context") ||
+      get_node(launch.saved_game, "hstream_ui.generated_rink_mask_frame_time")) {
+    // A previous worker can have materialized a venue or a time from Defaults
+    // or its launch. Restore the game preference before applying this launch.
+    auto game = YAML::Clone(launch.saved_game);
+    stitching::restore_generated_stitch_rink_context(game);
+    stitching::restore_generated_rink_mask_frame_time(game);
+    auto preferences = config::MergeNodes(YAML::Clone(lower), game, false);
+    requested.reset(config::MergeNodes(preferences, YAML::Clone(launch.configuration.layers.back()), false));
+  }
+  std::string desired, saved;
+  HM_ASSIGN_OR_RETURN(desired, stitching::read_rink_mask_frame_time(requested));
+  HM_ASSIGN_OR_RETURN(saved, stitching::read_rink_mask_frame_time(launch.saved_game));
+  const auto sampled = get_node(launch.saved_game, "rink.mask_frame.selection");
+  // A legacy automatic mask may have no frame record.
+  return desired == saved && (sampled ? sampled->IsScalar() && sampled->Scalar() == saved : saved == "auto");
+}
 absl::Status LoadProgramAnalytics(
     ProgramLaunchConfig& result,
     const hm::config::ReferenceRoots& roots,
@@ -224,7 +244,8 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     auto game = stitching::load_game_config_file(hm::game_storage::StateDirectory(result.game) / "config.yaml");
     if (!game.ok())
       return game.status();
-    if (stages == LaunchStages::kProgramOrCalibration) {
+    const bool ordinary_play = stages == LaunchStages::kProgramOrCalibration;
+    if (ordinary_play) {
       stages = LaunchStages::kPrepareCalibration;
       if (*game) {
         SavedProgramCalibrationInputs inputs;
@@ -236,7 +257,6 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
           stages = LaunchStages::kProgram;
       }
     }
-    result.stages = stages;
     if (!*game && stages != LaunchStages::kPrepareCalibration)
       return absl::FailedPreconditionError("Program requires saved game configuration and calibration");
     result.saved_game = *game ? YAML::Clone(**game) : YAML::Node(YAML::NodeType::Map);
@@ -251,21 +271,31 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
       overlay = *loaded;
     }
     YAML::Node game_settings = result.saved_game;
-    if (stages == LaunchStages::kPrepareCalibration) {
-      game_settings.reset(YAML::Clone(result.saved_game));
-      stitching::RestoreCalibrationBackendChoices(game_settings);
+    const auto resolve = [&] {
+      const bool prepare = stages == LaunchStages::kPrepareCalibration;
+      if (prepare) {
+        game_settings.reset(YAML::Clone(result.saved_game));
+        stitching::RestoreCalibrationBackendChoices(game_settings);
+      }
+      return hm::config::ResolveProgramConfiguration(
+          baseline->values,
+          user,
+          game_settings,
+          native,
+          option_groups,
+          settings_overlay.empty() ? nullptr : &overlay,
+          prepare ? stitching::PreserveLegacyInputLensSelection : nullptr);
+    };
+    HM_ASSIGN_OR_RETURN(result.configuration, resolve());
+    if (ordinary_play && stages == LaunchStages::kProgram) {
+      bool current;
+      HM_ASSIGN_OR_RETURN(current, CachedMaskMatchesLaunch(result, lower));
+      if (!current) {
+        stages = LaunchStages::kPrepareCalibration;
+        HM_ASSIGN_OR_RETURN(result.configuration, resolve());
+      }
     }
-    auto merged = hm::config::ResolveProgramConfiguration(
-        baseline->values,
-        user,
-        game_settings,
-        native,
-        option_groups,
-        settings_overlay.empty() ? nullptr : &overlay,
-        stages == LaunchStages::kPrepareCalibration ? stitching::PreserveLegacyInputLensSelection : nullptr);
-    if (!merged.ok())
-      return merged.status();
-    result.configuration = std::move(*merged);
+    result.stages = stages;
     const auto blend = ResolveProgramBlendSettings(
         {baseline->values, user, game_settings}, result.configuration.values, result.configuration.ranks);
     if (!blend.ok())
