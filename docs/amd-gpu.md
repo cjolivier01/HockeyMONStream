@@ -2254,9 +2254,10 @@ neither the stamp nor the game's `stitching.control_point_limit` holds is refuse
 frame count that neither the stamp nor the game's `stitching.calibration_frame_count`
 holds is read as the baseline's. A plain cleanup does not compare a value that
 neither holds. The cleaner takes the artifact and
-configuration locks once and holds them to its last write. A signal or a desktop
-**Request stop** that arrives before the first write leaves the seam and the
-configuration as they were; after that the cleanup finishes. If the cleaner's
+configuration locks once and holds them to its last write. It looks for a stop
+once, just before its first write. A signal or a desktop **Request stop** that has
+arrived by then leaves the seam and the configuration as they were; past that
+point the cleanup finishes. If the cleaner's
 claim is released, or force-released from Review ownership, while it waits for the
 artifact lock, it exits 1 and leaves both as they were. If the desktop owns
 the game, it retains its claim. A `config.yaml` that holds anything but a YAML map
