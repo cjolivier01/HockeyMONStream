@@ -126,7 +126,9 @@ class Configurator {
       const std::string& expected_invalidation_id = {},
       bool remove_canvas_artifacts = false);
   absl::Status persist_stitch_frame_time_override(const std::string& normalized_stitch_frame_time);
-  absl::Status persist_effective_stitching_backend_choices(const std::string& expected_invalidation_id = {});
+  absl::Status persist_effective_stitching_backend_choices(
+      const std::string& expected_invalidation_id = {},
+      std::optional<uint64_t> playback_start_ns = std::nullopt);
   absl::StatusOr<bool> reconcile_stitch_frame_time_override(
       const std::string& normalized_stitch_frame_time,
       const std::string& expected_invalidation_id = {});
@@ -191,7 +193,8 @@ class Configurator {
       bool show_render_sink = false,
       double show_render_scale = -1.0,
       const std::filesystem::path& pipeline_config_dir = {},
-      bool stitching_calibration_only = false);
+      bool stitching_calibration_only = false,
+      std::optional<uint64_t> playback_start_ns = std::nullopt);
 
   absl::Status prepare_initial_pipeline_position(
       NvDsPipeline& pipeline,
@@ -214,12 +217,9 @@ class Configurator {
   absl::Status save_private_config_with_backend_claim(
       const YAML::Node& private_config,
       const std::string& expected_invalidation_id,
-      const stitching::StitchingBackendChoices& backend_choices);
-  absl::Status save_private_config_with_backend_claim_impl(
-      const YAML::Node& private_config,
-      const std::string& expected_invalidation_id,
       bool remove_canvas_artifacts,
-      const stitching::StitchingBackendChoices* backend_choices);
+      const stitching::StitchingBackendChoices* backend_choices,
+      std::optional<uint64_t> playback_start_ns = std::nullopt);
   absl::Status ensure_user_config_snapshot();
   std::filesystem::path resolved_game_dir();
   void record_explicit_overlay(const YAML::Node& overlay, const std::string& prefix, int rank);

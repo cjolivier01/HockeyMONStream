@@ -1724,7 +1724,9 @@ absl::Status PipelineApplication::configureInstances(
           clean_stitching_expected_invalidation_id_ ? clean_stitching_expected_invalidation_id_ : "",
           show_ || show_render_scale_ == 0.0,
           show_render_scale_,
-          stitching_calibration_only_ || int8_sample_output_);
+          stitching_calibration_only_ || int8_sample_output_,
+          stitching_player_scan_output_ || stitching_materialize_selected_frames_ ? std::nullopt
+                                                                                  : std::optional{start_time_ns_});
       if (configuration_status.code() == absl::StatusCode::kCancelled) {
         if (!clean_stitching_artifacts_ && !clean_stitching_from_control_points_) {
           return configuration_status;

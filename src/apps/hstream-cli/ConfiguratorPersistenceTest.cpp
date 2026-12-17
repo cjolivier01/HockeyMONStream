@@ -3394,6 +3394,32 @@ game:
     }
   }
 
+  {
+    const auto dir = games / "playback-start-claim" / "_hockeymon";
+    fs::create_directories(dir);
+    const auto path = dir / "config.yaml";
+    const std::string owner = "calibration-playback-start";
+    YAML::Node compact;
+    compact["stitching"]["stitch_frame_time"] = "00:00:00";
+    compact["hstream_ui"]["stitching_calibration"]["invalidation_id"] = owner;
+    compact["hstream_ui"]["stitching_calibration"]["status"] = "pending";
+    std::ofstream(path) << compact << '\n';
+
+    hm::Configurator first("playback-start-claim", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    const uint64_t start = 270ULL * GST_SECOND;
+    ok &= expect(first.configure().ok() && first.persist_effective_stitching_backend_choices(owner, start).ok(),
+                 "NVIDIA must reserve the playback start used by a zero calibration reference");
+    const auto bound = YAML::LoadFile(path.string());
+    const auto claim_start = hm::get_node(bound, "hstream_ui.stitching_calibration.backend_generation.playback_start_ns");
+    ok &= expect(claim_start && claim_start->as<uint64_t>() == start, "The calibration claim lost its playback start");
+    hm::Configurator retry("playback-start-claim", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        retry.configure().ok() && retry.persist_effective_stitching_backend_choices(owner, start).ok() &&
+            absl::IsAborted(retry.persist_effective_stitching_backend_choices(owner, start + GST_SECOND)) &&
+            YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(bound),
+        "A same-owner resume changed the physical frame at the zero reference");
+  }
+
   const fs::path stitch_override_dir = games / "stitch-override";
   fs::create_directories(stitch_override_dir);
   fs::create_directories(stitch_override_dir / "_hockeymon");

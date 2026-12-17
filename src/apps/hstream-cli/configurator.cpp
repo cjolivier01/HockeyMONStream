@@ -8064,23 +8064,16 @@ absl::Status Configurator::save_private_config(
     const YAML::Node& private_config,
     const std::string& expected_invalidation_id,
     bool remove_canvas_artifacts) {
-  return save_private_config_with_backend_claim_impl(
+  return save_private_config_with_backend_claim(
       private_config, expected_invalidation_id, remove_canvas_artifacts, nullptr);
 }
 
 absl::Status Configurator::save_private_config_with_backend_claim(
     const YAML::Node& private_config,
     const std::string& expected_invalidation_id,
-    const stitching::StitchingBackendChoices& backend_choices) {
-  return save_private_config_with_backend_claim_impl(
-      private_config, expected_invalidation_id, /*remove_rink_masks=*/false, &backend_choices);
-}
-
-absl::Status Configurator::save_private_config_with_backend_claim_impl(
-    const YAML::Node& private_config,
-    const std::string& expected_invalidation_id,
     bool remove_canvas_artifacts,
-    const stitching::StitchingBackendChoices* backend_choices) {
+    const stitching::StitchingBackendChoices* backend_choices,
+    std::optional<uint64_t> playback_start_ns) {
   HM_RETURN_IF_ERROR(ensure_user_config_snapshot());
   const fs::path game_dir = resolved_game_dir();
   auto config_lock = stitching::GameConfigTransactionLock::Acquire(game_dir);
@@ -8103,6 +8096,12 @@ absl::Status Configurator::save_private_config_with_backend_claim_impl(
   if (backend_choices != nullptr) {
     HM_RETURN_IF_ERROR(
         stitching::reserve_stitching_backend_generation_in_config(merged, expected_invalidation_id, *backend_choices));
+    if (playback_start_ns && !expected_invalidation_id.empty()) {
+      int64_t reference_ns;
+      HM_ASSIGN_OR_RETURN(reference_ns, private_stitch_frame_time(config_));
+      HM_RETURN_IF_ERROR(
+          stitching::bind_stitching_playback_start(merged, expected_invalidation_id, reference_ns, *playback_start_ns));
+    }
   }
   std::string contents;
   if (!is_empty_yaml_document(merged))
@@ -8180,13 +8179,16 @@ absl::Status Configurator::resolve_effective_stitching_camera(bool force_video_d
       resolved_game_dir(), config_, explicit_value_ranks_, force_video_discovery, live_sources);
 }
 
-absl::Status Configurator::persist_effective_stitching_backend_choices(const std::string& expected_invalidation_id) {
+absl::Status Configurator::persist_effective_stitching_backend_choices(
+    const std::string& expected_invalidation_id,
+    std::optional<uint64_t> playback_start_ns) {
   std::optional<stitching::StitchingBackendChoices> choices;
   HM_ASSIGN_OR_RETURN(choices, stitching::PrepareCalibrationBackendChoices(
       config_, lower_layer_config_, private_config_, persisted_private_config_, explicit_value_ranks_,
       loaded_generated_stitching_backend_choices_, !expected_invalidation_id.empty()));
   if (choices) {
-    HM_RETURN_IF_ERROR(save_private_config_with_backend_claim(private_config_, expected_invalidation_id, *choices));
+    HM_RETURN_IF_ERROR(save_private_config_with_backend_claim(
+        private_config_, expected_invalidation_id, false, &*choices, playback_start_ns));
     loaded_generated_stitching_backend_choices_ = false;
   }
   return absl::OkStatus();
@@ -8684,7 +8686,8 @@ absl::Status Configurator::complete_configuration(
     bool show_render_sink,
     double show_render_scale,
     const fs::path& pipeline_config_dir,
-    bool stitching_calibration_only) {
+    bool stitching_calibration_only,
+    std::optional<uint64_t> playback_start_ns) {
   active_stitching_invalidation_id_.clear();
   stitching_calibration_start_stage_.clear();
   validated_stitching_artifacts_.reset();
@@ -8957,7 +8960,7 @@ absl::Status Configurator::complete_configuration(
       return absl::AbortedError("The pending view edit belongs to a different calibration owner");
   }
   if (!clean_requested && has_active_hmstitcher) {
-    HM_RETURN_IF_ERROR(persist_effective_stitching_backend_choices(effective_invalidation_id));
+    HM_RETURN_IF_ERROR(persist_effective_stitching_backend_choices(effective_invalidation_id, playback_start_ns));
   }
   if (has_cleanup_owner && !effective_invalidation_id.empty()) {
     bool loaded_invalidation_matches = loaded_invalidation_id == effective_invalidation_id;

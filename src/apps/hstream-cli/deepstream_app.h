@@ -326,7 +326,8 @@ class HmApp : public _AppCtx {
       const std::string& clean_expected_invalidation_id = {},
       bool show_render_sink = false,
       double show_render_scale = -1.0,
-      bool stitching_calibration_only = false) {
+      bool stitching_calibration_only = false,
+      std::optional<uint64_t> playback_start_ns = std::nullopt) {
     return configurator_->complete_configuration(
         force,
         clean_stitching_artifacts,
@@ -335,7 +336,8 @@ class HmApp : public _AppCtx {
         show_render_sink,
         show_render_scale,
         std::filesystem::path(app_config_file_).parent_path(),
-        stitching_calibration_only);
+        stitching_calibration_only,
+        playback_start_ns);
   }
 
   bool pause();
