@@ -2829,6 +2829,8 @@ foreign-key checks. On the RX 9060 XT, a headless telemetry-only run
 published 16 frames using the shipped hockey-roles detector. Canceling with
 SIGTERM left the destination empty.
 
+<a id="desktop-telemetry-only-qualification"></a>
+
 To exercise telemetry-only desktop Play on a private calibrated game, set
 `HSTREAM_UI_E2E_AMD_PROGRAM=1`, `HSTREAM_UI_E2E_AMD_TELEMETRY=1` and
 `HSTREAM_UI_E2E_GAME_ID` when running `hstream_ui_test`. Leave
@@ -2838,9 +2840,17 @@ For a cold-cache run, set `HSTREAM_UI_E2E_TIMEOUT_MS=360000`. To check the
 same database publication with **Render video** unchecked, also set
 `HSTREAM_UI_E2E_AMD_NO_PREVIEW=1`. This case waits for processed frames.
 The preview case requires a native frame on a compatible X11 display.
-On the RX 9060 XT, desktop Play with a native preview published 18 frames
-and 204 observations. With **Render video** off it published 14 frames and
-156 observations. Both runs completed through Stop with every archive off.
+With every video archive unchecked, the PCM-only fixture published the
+following SQLite counts after Stop. The run with Render off started with an
+empty detector cache on each machine. All four databases passed integrity
+and foreign-key checks and no MP4 was created.
+
+| GPU | Render video | Frames | Track observations |
+| --- | --- | ---: | ---: |
+| Radeon 780M | Off | 8 | 84 |
+| Radeon 780M | On | 14 | 156 |
+| RX 9060 XT | Off | 12 | 132 |
+| RX 9060 XT | On | 13 | 144 |
 
 Three things differ from the NVIDIA application. It lets a typed
 `pipeline.ds-playtracker.properties.plugin-private-config` replace the private
