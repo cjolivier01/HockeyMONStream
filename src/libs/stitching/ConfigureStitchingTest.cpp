@@ -10,6 +10,7 @@
 #include "hstream/src/libs/stitching/LoadSnapshotScratch.h"
 #include "hstream/src/libs/stitching/PanoramaRender.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 
 #include <opencv2/imgcodecs.hpp>
@@ -1420,6 +1421,29 @@ bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
         read_file_bytes(seam) != original_seam)
       return false;
   }
+  // The caller reads a pending view. A rotation can still authorize the retained Hugin output.
+  auto config = YAML::Load(before_cancel);
+  auto pending_view = config["hstream_ui"]["stitching_calibration"];
+  pending_view["reframe"]["desired_owner"] = "clean-owner";
+  pending_view["artifacts_invalidated"] = true;
+  if (!write_text_file(config_path, YAML::Dump(config)))
+    return false;
+  const auto rotation = authorize_live_stitched_output_rotation(game.string(), 9.0, "view-rotation");
+  if (!rotation.ok() || rotation->pending_generation.empty())
+    return false;
+  const auto live_view = read_file_bytes(config_path);
+  const auto cancel_live = CancelStitchingReframeIntent(game, pending_view);
+  if (!absl::IsAborted(cancel_live.status()) || read_file_bytes(config_path) != live_view ||
+      read_file_bytes(seam) != original_seam) {
+    std::cerr << "Cancelling a saved view changed a live output: " << cancel_live.status() << '\n';
+    return false;
+  }
+  if (!rollback_live_stitched_output_rotation(game.string(), rotation->pending_generation, rotation->authorization_id)
+           .ok())
+    return false;
+  const auto cancelled = CancelStitchingReframeIntent(game, pending_view);
+  if (!cancelled.ok() || !cancelled->has_value() || HasStitchingReframeIntent(**cancelled))
+    return false;
   // Older saves only recorded a generation, without granting a live writer authority.
   auto legacy = YAML::LoadFile(config_path.string());
   legacy["rink"]["stitched_output_pending_generation"] = live->pending_generation;

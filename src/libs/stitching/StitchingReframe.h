@@ -42,8 +42,8 @@ void ClearStitchingReframeIntent(YAML::Node& config);
 // itself, in that order. Clears the intent and the cleanup mark its plan
 // recorded, and publishes. `expected_state` is the caller's own reading of
 // hstream_ui.stitching_calibration: when the saved one differs the result is
-// Aborted and nothing is written. Returns the published private config, or
-// nothing when no edit was pending.
+// Aborted and nothing is written. A live output owner also keeps the pending view.
+// Returns the published private config, or nothing when no edit was pending.
 absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
     const std::filesystem::path& game_directory,
     const YAML::Node& expected_state,

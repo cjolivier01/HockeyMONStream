@@ -21,6 +21,7 @@
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
@@ -755,6 +756,8 @@ absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
       return absl::AbortedError("Calibration changed before explicit recalibration");
     if (!HasStitchingReframeIntent(latest))
       return std::nullopt;
+    // A live rotation can take ownership after the cleaner reads the pending view.
+    HM_RETURN_IF_ERROR(reconcile_stitching_cleanup_output_locked(directory, latest));
     ClearStitchingReframeIntent(latest);
     // The edit's plan marked cleanup as done, because a reframe deletes
     // nothing. The cleanup that follows has to be allowed to run.
