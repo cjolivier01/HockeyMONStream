@@ -2026,13 +2026,23 @@ absl::Status clean_stitching_artifacts_impl(
   HM_ASSIGN_OR_RETURN(has_config, private_config_exists(cfg_file_path));
   if (has_config) {
     try {
-      if (HasStitchingReframeIntent(YAML::LoadFile(cfg_file_path.string())))
+      const YAML::Node config = YAML::LoadFile(cfg_file_path.string());
+      if (HasStitchingReframeIntent(config))
         return absl::FailedPreconditionError(
             "Cannot clean the saved alignment while a view edit is pending. Explicitly cancel that edit "
             "before requesting a new solve; the existing calibration has been preserved.");
+      // A live rotation can acquire authorization after a caller's preflight.
+      // Legacy saves with only a pending generation never held an authorization.
+      const YAML::Node rink = config["rink"];
+      if (rink && rink.IsMap() && rink["stitched_output_pending_authorization_id"]) {
+        bool active;
+        HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(config));
+        if (active)
+          return absl::AbortedError("Live stitched-output authorization prevents cleanup");
+      }
     } catch (const YAML::Exception& error) {
       return absl::InvalidArgumentError(
-          "Cannot validate pending view edit before cleanup: " + std::string(error.what()));
+          "Cannot validate game configuration before cleanup: " + std::string(error.what()));
     }
   }
   // A retained plan binds the camera offsets and exact paired inputs. Even an

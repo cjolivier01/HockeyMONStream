@@ -1365,6 +1365,55 @@ hstream_ui:
   return true;
 }
 
+bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
+  using namespace hm::stitching;
+  const fs::path game = tmpdir / "clean-live-output";
+  if (!write_valid_stitching_artifacts(game))
+    return false;
+  const fs::path config_path = saved_state(game) / "config.yaml";
+  const fs::path seam = saved_state(game) / "seam_file.png";
+  const std::string original_seam = read_file_bytes(seam);
+  {
+    auto lock = HuginProject::RecoverAndLock(game);
+    if (!lock.ok())
+      return false;
+    const auto hugin = HuginProject::GenerationId(game, **lock);
+    if (!hugin.ok())
+      return false;
+    const auto output = stitched_output_generation_id(*hugin, 0, 160, 32);
+    if (!output.ok())
+      return false;
+    YAML::Node config;
+    config["rink"]["stitched_output_generation"] = *output;
+    auto state = config["hstream_ui"]["stitching_calibration"];
+    state["invalidation_id"] = "clean-owner";
+    state["status"] = "pending";
+    if (!write_text_file(config_path, YAML::Dump(config)))
+      return false;
+  }
+  // A live rotation obtains its authorization after the caller's cleanup preflight.
+  const auto live = authorize_live_stitched_output_rotation(game.string(), 9.0, "live-rotation");
+  if (!live.ok() || live->pending_generation.empty())
+    return false;
+  const std::string authorized_config = read_file_bytes(config_path);
+  for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
+    size_t removed = 0;
+    const auto status = clean(game.string(), "clean-owner", &removed);
+    if (!absl::IsAborted(status) || removed || read_file_bytes(config_path) != authorized_config ||
+        read_file_bytes(seam) != original_seam) {
+      std::cerr << "Cleanup changed a live output or its authorization: " << status << '\n';
+      return false;
+    }
+  }
+  if (!rollback_live_stitched_output_rotation(game.string(), live->pending_generation, live->authorization_id).ok())
+    return false;
+  // Older saves only recorded a generation, without granting a live writer authority.
+  auto legacy = YAML::LoadFile(config_path.string());
+  legacy["rink"]["stitched_output_pending_generation"] = live->pending_generation;
+  return write_text_file(config_path, YAML::Dump(legacy)) &&
+      clean_stitching_artifacts(game.string(), "clean-owner").ok() && !fs::exists(seam);
+}
+
 bool expect_clean_waits_for_transaction_locks(const fs::path& tmpdir) {
   const fs::path dir = tmpdir / "clean_locking";
   fs::remove_all(dir);
@@ -4833,7 +4882,7 @@ int main() {
     finish(tmpdir, 11);
   }
 
-  if (!expect_clean_waits_for_transaction_locks(tmpdir)) {
+  if (!expect_clean_waits_for_transaction_locks(tmpdir) || !expect_clean_preserves_live_output(tmpdir)) {
     finish(tmpdir, 9);
   }
 
