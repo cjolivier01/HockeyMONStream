@@ -71,6 +71,7 @@ void Run(const char* application, bool automatic_mask) {
   config["stitching"]["calibration_frame_count"] = 1;
   config["stitching"]["max_output_width"] = 2048;
   const std::string mask_time = automatic_mask ? "auto" : "-00:00:01";
+  launch.configuration.values["stitching"]["rink_mask_frame_time"] = mask_time;
   config["stitching"]["rink_mask_frame_time"] = mask_time;
   config["stitching"]["control_point_matcher"] = "akaze-hamming";
   config["stitching"]["control_point_filtering"]["epipolar_ransac"] = true;
@@ -188,7 +189,8 @@ void Run(const char* application, bool automatic_mask) {
     Check(program::RunAmdCalibrationGraph(pass));
     const auto frame = read_saved()["rink"]["mask_frame"];
     Check(
-        frame["selection"].as<std::string>() == pass.mask_time &&
+        frame["selection"].as<std::string>() ==
+                Take(stitching::read_rink_mask_frame_time(launch.configuration.values)) &&
             frame["recording_time_ns"].as<uint64_t>() == pass.position && frame["input_id"].as<std::string>().size() &&
             frame["sources"].size() == 2,
         "Wrong timed-mask provenance");
@@ -202,6 +204,7 @@ void Run(const char* application, bool automatic_mask) {
     std::cout << "AMD_CALIBRATION_TEST mask time_ns=" << pass.position << " input=" << frame["input_id"] << '\n';
   };
   pass.run_generation = "mask";
+  pass.mask_time = "-1";
   pass.position = reader->duration() - GST_SECOND;
   Check(reader->Seek(pass.position));
   const auto* first = Take(reader->Peek());
@@ -216,11 +219,24 @@ void Run(const char* application, bool automatic_mask) {
   pass.run_generation = "tail-mask";
   pass.mask_time = "-00:00:00.001";
   pass.position = reader->duration() - GST_MSECOND;
+  auto& settings = launch.configuration.values;
+  settings["stitching"]["rink_mask_frame_time"] = pass.mask_time;
+  const auto previous_frame = YAML::Dump(read_saved()["rink"]["mask_frame"]);
+  Check(
+      absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)) &&
+          YAML::Dump(read_saved()["rink"]["mask_frame"]) == previous_frame,
+      "Timed pass accepted a retained mask for a different saved selection");
   Check(reader->Seek(pass.position));
   Check(!Take(reader->Read()), "Test recording must end inside the requested frame interval");
   auto saved = read_saved();
   saved["stitching"]["rink_mask_frame_time"] = pass.mask_time;
   Check(stitching::publish_game_config(game, YAML::Dump(saved) + "\n"));
+  settings["stitching"]["rink_mask_frame_time"] = mask_time;
+  Check(
+      absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)) &&
+          YAML::Dump(read_saved()["rink"]["mask_frame"]) == previous_frame,
+      "Timed pass accepted a different launch selection");
+  settings["stitching"]["rink_mask_frame_time"] = pass.mask_time;
   check_timed_mask(last_pts);
 
   pass.pass = program::AmdCalibrationPass::kAlignment;

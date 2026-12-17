@@ -2767,6 +2767,11 @@ absl::Status StitcherPriv::GenerateOutput(
           YAML::Node saved_config = saved->value_or(YAML::Node(YAML::NodeType::Map));
           std::string requested_time;
           HM_ASSIGN_OR_RETURN(requested_time, stitching::read_rink_mask_frame_time(saved_config));
+          if (mask_preparation_ && frame.selection != requested_time)
+            return report_calibration_failure(absl::AbortedError("Rink mask frame selection changed before capture"));
+          if (mask_preparation_ && requested_time != "auto" && !frame.recording_time_ns)
+            return report_calibration_failure(
+                absl::FailedPreconditionError("Timed rink mask preparation requires its recording position"));
           std::optional<stitching::RinkMaskInput> retained;
           const auto is_cancelled = [this] { return calibration_cancelled_.load(std::memory_order_acquire); };
           const std::string input_format = stitcher_rgb10_fp16_ ? "half4-bits" : "rgba8";
@@ -2840,7 +2845,7 @@ absl::Status StitcherPriv::GenerateOutput(
             if (identity.generation_id != hugin_generation)
               return report_calibration_failure(absl::AbortedError("Rink-mask input mapping changed"));
             identity_timer.Stop();
-            if (mask_preparation_ && frame.selection == requested_time && frame.recording_time_ns) {
+            if (mask_preparation_) {
               stitching::RinkMaskInputDescription description;
               description.width = canvas->width();
               description.height = canvas->height();

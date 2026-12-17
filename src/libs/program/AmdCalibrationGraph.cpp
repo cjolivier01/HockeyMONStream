@@ -57,7 +57,7 @@ absl::Status BusError(GstMessage* message) {
   return absl::UnavailableError(description);
 }
 
-absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequest& r) {
+absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequest& r, const std::string& mask_time) {
   const auto& config = r.launch.configuration.values;
   const auto frame_count = ResolveCalibrationFrameCount(r.launch.configuration);
   if (!frame_count.ok())
@@ -89,7 +89,7 @@ absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequ
     const auto limits = stitching::ReadRinkMaskInputLimits(config);
     if (!limits.ok())
       return limits.status();
-    properties << ";rink-mask-frame-time=" << r.mask_time << ";rink-mask-frame-position-ns=" << r.position
+    properties << ";rink-mask-frame-time=" << mask_time << ";rink-mask-frame-position-ns=" << r.position
                << ";rink-mask-input-max-raw-bytes=" << limits->max_raw_bytes
                << ";rink-mask-input-max-file-bytes=" << limits->max_file_bytes;
   }
@@ -145,18 +145,6 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
       !GST_CLOCK_TIME_IS_VALID(r.playback_start) || !r.launch.amd.cancellation_poll_ns ||
       !r.launch.amd.operation_timeout_ns)
     return absl::InvalidArgumentError("Invalid AMD calibration pass scope, seek position or wait interval");
-  if (r.pass == AmdCalibrationPass::kTimedMask) {
-    const auto offset = stitching::ParseRinkMaskFrameTime(r.mask_time);
-    if (!offset.ok())
-      return offset.status();
-    if (!*offset)
-      return absl::InvalidArgumentError("Timed rink mask preparation requires a recording time");
-    const auto position = stitching::ResolveRinkMaskFrameTime(**offset, r.reader.duration());
-    if (!position.ok())
-      return position.status();
-    if (static_cast<GstClockTime>(*position) != r.position)
-      return absl::InvalidArgumentError("Timed rink mask position does not match the synchronized recording");
-  }
   const auto cancelled = [&] { return r.cancelled && r.cancelled(); };
   if (cancelled())
     return absl::CancelledError("Stitching calibration cancelled");
@@ -171,6 +159,30 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   auto status = stitching::validate_stitching_backend_generation(**saved, r.invalidation_id, *choices);
   if (!status.ok())
     return status;
+  std::string mask_time;
+  if (r.pass != AmdCalibrationPass::kAlignment) {
+    const auto offset = stitching::ParseRinkMaskFrameTime(r.mask_time);
+    if (!offset.ok())
+      return offset.status();
+    if (offset->has_value() != (r.pass == AmdCalibrationPass::kTimedMask))
+      return absl::InvalidArgumentError("Rink mask frame time does not match the calibration pass");
+    mask_time = stitching::FormatRinkMaskFrameTime(*offset);
+    const auto effective_time = stitching::read_rink_mask_frame_time(r.launch.configuration.values);
+    if (!effective_time.ok())
+      return effective_time.status();
+    const auto saved_time = stitching::read_rink_mask_frame_time(**saved);
+    if (!saved_time.ok())
+      return saved_time.status();
+    if (mask_time != *effective_time || mask_time != *saved_time)
+      return absl::FailedPreconditionError("Rink mask frame time differs from the launch or its saved selection");
+    if (*offset) {
+      const auto position = stitching::ResolveRinkMaskFrameTime(**offset, r.reader.duration());
+      if (!position.ok())
+        return position.status();
+      if (*position != r.position)
+        return absl::InvalidArgumentError("Timed rink mask position does not match the synchronized recording");
+    }
+  }
   if (r.pass != AmdCalibrationPass::kTimedMask) {
     const auto reference = r.launch.configuration.values["stitching"]["stitch_frame_time"].as<std::string>();
     // A historical completed alignment can need an automatic mask without
@@ -236,7 +248,7 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   gst_object_ref_sink(stitch.get());
   gst_object_ref_sink(sink.get());
   gst_bin_add_many(GST_BIN(graph.get()), stitch.get(), sink.get(), nullptr);
-  status = ConfigureStitcher(stitch.get(), r);
+  status = ConfigureStitcher(stitch.get(), r, mask_time);
   if (!status.ok())
     return status;
   g_object_set(sink.get(), "sync", FALSE, "async", FALSE, "enable-last-sample", FALSE, nullptr);
