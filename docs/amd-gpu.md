@@ -2223,8 +2223,12 @@ reference. Full cleanup preserves a
 promoted frame selection and its synchronized inputs. To replace the selection
 while changing the reference, explicitly set a different calibration frame count
 in the same command. The shared transaction preserves the stored representation
-of equivalent references. `amd_clean_only_test` exercises both scopes, interrupted
-and live output authorizations, retained frames, reference edits and stale guards.
+of equivalent references. A pending solve also binds the calibration frame count
+and control-point limit. If either worker setting conflicts, cleanup leaves the
+game configuration and stitching artifacts in place. A stop received while the
+cleaner waits for the artifact lock also preserves the seam and configuration.
+`amd_clean_only_test` exercises both scopes, interrupted and live output
+authorizations, retained frames, reference edits and stale guards.
 Camera discovery and synchronization emit the shared startup timing records on
 both backends.
 
