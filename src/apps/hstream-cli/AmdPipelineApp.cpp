@@ -2097,16 +2097,11 @@ int main(int argc, char** argv) {
     }
   }
   const bool decode_benchmark = argc >= 2 && std::string(argv[1]) == "--benchmark-decode";
-  std::optional<hm::program::AmdPipelineOptions> options;
-  if (!decode_benchmark) {
-    auto parsed = hm::program::ParseAmdPipelineOptions({argv, argv + argc});
-    if (!parsed.ok()) {
-      std::cerr << "hstream-cli: " << parsed.status() << '\n';
-      return 1;
-    }
-    options = std::move(*parsed);
-  }
-  const bool clean_only = options && options->clean != hm::program::AmdCleanMode::kNone;
+  // A valid cleanup is recognised here because it needs no runtime. Every other launch, one
+  // with invalid options included, goes on as before and reports them under diagnostics.
+  auto options = decode_benchmark ? absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""))
+                                  : hm::program::ParseAmdPipelineOptions({argv, argv + argc});
+  const bool clean_only = options.ok() && options->clean != hm::program::AmdCleanMode::kNone;
   // Before diagnostics, so the re-executed process owns the only report.
   std::vector<std::string> runtime_notes;
   std::filesystem::path selected_va_plugin;
@@ -2176,7 +2171,7 @@ int main(int argc, char** argv) {
     const auto baseline = Take(hm::baseline_config::load());
     cleanup_grace = baseline.values["workflow"]["shutdown_timeout_seconds"].as<int64_t>() * 1000;
     cleanup_poll = baseline.values["workflow"]["poll_interval_ms"].as<int64_t>();
-    const auto& args = *options;
+    const auto args = Take(std::move(options));
     if (clean_only) {
       CleanStitching(args, owned_game, owned_token);
     } else {
