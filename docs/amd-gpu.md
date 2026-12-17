@@ -1899,8 +1899,10 @@ by standalone runs, whose archives are not written there. Managed runs register 
 publisher, described below. An error flushing the directory after linking
 reports that the completed working file is already named.
 
-The CLI accepts one application YAML. It rejects the older two-YAML launch,
-unknown arguments, unsupported sinks and malformed time or preview arguments.
+Play accepts one application YAML and rejects the older two-YAML launch. A
+cleanup takes several and uses the first stage that completes configuration and
+owns the stitcher. The CLI rejects unknown arguments, unsupported sinks and
+malformed time or preview arguments.
 Fresh stereo Play runs calibration and mask generation before playback. With
 telemetry enabled, the shipped CLI selects the shared graph and can publish
 the database with every video archive off. Additional preview channels are
@@ -1908,6 +1910,7 @@ available on that graph. Interactive scoreboard selection, analytics overlays
 and distributed GPU jobs remain open. Time limits advance from completed
 Program frames. [Calibration](#amd-stitching-calibration-graph) ·
 [Desktop telemetry checks](#desktop-telemetry-only-qualification)
+
 Tracker association uses the explicit AMD geometric settings; it does not run
 NvDCF's appearance model. Compiled-model reuse follows `runtime.amd.model_cache`.
 
@@ -2235,7 +2238,7 @@ Both accept `--clean-expected-invalidation-id` and resolve the bundled applicati
 from the executable. An explicit `--stitch-frame-time=[-]HH:MM:SS[.mmm]` can
 restart an unguarded solve. A matching guard allows an edit to a completed
 capture and creates a new generation, including on older recordings without
-a backend capture record. A pending capture keeps its reserved reference. In YAML and `--options`, `5.25` and `00:00:05.250` match the same
+a backend capture record. Under a guard, a pending capture keeps its reserved reference. In YAML and `--options`, `5.25` and `00:00:05.250` match the same
 reserved capture or promoted frame selection. Full cleanup preserves a
 promoted frame selection and its synchronized inputs. To replace the selection
 while changing the reference, explicitly set a different calibration frame count
@@ -2244,12 +2247,21 @@ control-point limit before releasing the saved selection and manual matches. The
 shared transaction preserves the stored representation of equivalent references. A reference edit that starts a solve records the launch's
 effective frame count and control-point limit before deleting artifacts. When the
 game has no saved sampling values, worker environment settings can supply them.
-A pending solve binds both values. If either worker setting conflicts, cleanup leaves the
-game configuration and stitching artifacts in place. A signal or a desktop
-**Request stop** recorded while the cleaner waits for the artifact lock preserves
-the seam and configuration. If the desktop owns the game, it retains its claim.
+A pending solve binds the values its stamp records. If a launch or worker setting
+contradicts one, cleanup leaves the game configuration and stitching artifacts in
+place. A guarded cleanup needs the stamp to hold both values; a plain one does not
+compare a value the stamp leaves out. The cleaner takes the artifact and
+configuration locks once and holds them to its last write. A signal or a desktop
+**Request stop** that arrives before the first write leaves the seam and the
+configuration as they were; after that the cleanup finishes. If the desktop owns
+the game, it retains its claim. A `config.yaml` that holds anything but a YAML map
+is refused before anything is removed, by both cleaners and by the shared cleanup
+the desktop and the web adapter call.
 `amd_clean_only_test` exercises both scopes, interrupted and live output
-authorizations, retained frames, reference edits and stale guards.
+authorizations, retained frames, reference edits and stale guards. The sampling
+cases, the documents that are not maps and the stamps without a value are in
+`CleanSelectedFramesTest.h`, which `pipeline_clean_only_test` runs against the
+NVIDIA cleaner as well.
 Camera discovery and synchronization emit the shared startup timing records on
 both backends.
 
@@ -2944,10 +2956,15 @@ and foreign-key checks and no MP4 was created.
 | RX 9060 XT | Off | 12 | 132 |
 | RX 9060 XT | On | 13 | 144 |
 
-On private copies of these four recordings, standalone full cleanup (Render
-off) and control-point cleanup (Render on) removed the seam and preserved the
-published database byte for byte. All four databases passed the same SQLite
-checks after cleanup.
+The ROCm CLI then cleaned a private copy of each of these four recordings,
+with `--clean` for the two taken with Render off and
+`--clean-from-control-points` for the two taken with Render on. Each run
+removed the same 14 files: the two project files, six maps, the seam, the
+panorama, the rink mask, the stitched snapshot and the two generation records.
+Each left the published database byte for byte as it was, and all four
+databases passed the same SQLite checks afterwards. All four copies carry a
+promoted frame selection, so both commands kept the camera stills. A cleanup
+uses no GPU, and all four ran on the Radeon 780M host.
 
 Three things differ from the NVIDIA application. It lets a typed
 `pipeline.ds-playtracker.properties.plugin-private-config` replace the private
