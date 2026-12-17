@@ -13,7 +13,7 @@ HSTREAM_CLI_SRCS = glob(
         "*.cpp",
         "*.h",
     ],
-    exclude = ["*Test.cpp", "PlayerModelCache.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
+    exclude = ["*Test.cpp", "*Test.h", "PlayerModelCache.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
 )
 
 HSTREAM_CLI_COPTS = [
