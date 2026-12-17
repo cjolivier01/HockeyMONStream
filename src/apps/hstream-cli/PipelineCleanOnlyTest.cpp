@@ -287,6 +287,13 @@ hstream_ui:
       (std::istreambuf_iterator<char>(partial_config_input)), std::istreambuf_iterator<char>());
   const bool synchronization_preserved = partial_config.find("frame_offsets") != std::string::npos;
 
+  if (!hm::cli_test::CheckGuardedReframeCleanup(
+          root / "games/clean-reframe",
+          [&](const std::vector<const char*>& flags) { return run_clean("clean-reframe", flags, nullptr); })) {
+    std::cerr << "FAIL: only the current cleanup generation can cancel a pending view edit\n";
+    fs::remove_all(root);
+    return 1;
+  }
   const bool selection_replaced = hm::cli_test::CheckSelectedCleanup(
       root / "games/clean-selected", [&](const std::vector<const char*>& flags) {
         return run_clean("clean-selected", flags, nullptr);

@@ -16,6 +16,35 @@ namespace hm::cli_test {
 namespace fs = std::filesystem;
 namespace st = hm::stitching;
 
+inline bool CheckGuardedReframeCleanup(
+    const fs::path& game,
+    const std::function<bool(const std::vector<const char*>&)>& run) {
+  const auto state = game / "_hockeymon";
+  fs::create_directories(state);
+  const auto path = state / "config.yaml", seam = state / "seam_file.png", left = state / "left.png";
+  const std::string saved =
+      "# Keep the pending view edit on refusal\n"
+      "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, control_points: 750,"
+      " frame_count: 3, stale_from: canvas, artifacts_invalidated: true, reframe: {desired_owner: solve}}}\n";
+  for (const char* mode : {"--clean", "--clean-from-control-points"}) {
+    std::ofstream(path) << saved;
+    std::ofstream(seam) << "generated seam";
+    std::ofstream(left) << "synchronized input";
+    if (run({mode, "--clean-expected-invalidation-id=stale"}) || !fs::exists(seam) || !fs::exists(left))
+      return false;
+    std::ifstream after(path);
+    if (std::string(std::istreambuf_iterator<char>(after), {}) != saved)
+      return false;
+    if (!run({mode, "--clean-expected-invalidation-id=solve"}) || fs::exists(seam) ||
+        fs::exists(left) != (std::string(mode) == "--clean-from-control-points"))
+      return false;
+    const auto calibration = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
+    if (calibration["reframe"] || calibration["invalidation_id"].as<std::string>() != "solve")
+      return false;
+  }
+  return true;
+}
+
 inline YAML::Node Selected(const fs::path& game, bool wrapped = false) {
   st::PlayerFrameSelectionPlan plan;
   plan.settings.frame_count = 1;

@@ -583,18 +583,15 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   calibration["reframe"]["desired_owner"] = "solve";
   calibration["artifacts_invalidated"] = true;
   write(edited);
-  Check(
-      !run({"--clean", "--clean-expected-invalidation-id=stale"}) && fs::exists(seam) &&
-          YAML::Dump(load()) == YAML::Dump(edited),
-      "A stale guard cancelled the saved view");
   setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "other", 1);
   Check(
       !run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(edited),
       "Conflicting environment and CLI guards changed the saved view");
   unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
   Check(
-      run({"--clean", guard}) && !fs::exists(seam) && !load()["hstream_ui"]["stitching_calibration"]["reframe"],
-      "Explicit clean did not supersede the matching saved view");
+      hm::cli_test::CheckGuardedReframeCleanup(
+          game, [&](const std::vector<const char*>& flags) { return run({flags.begin(), flags.end()}); }),
+      "Only the current cleanup generation can cancel a pending view edit");
   saved["hstream_ui"]["stitching_calibration"]["frame_count"] = 1;
   saved["stitching"]["calibration_frame_selection"] = hm::cli_test::Selected(game);
   write(saved);

@@ -7965,7 +7965,12 @@ absl::Status Configurator::save_private_config_with_backend_claim(
   return status;
 }
 
-absl::Status Configurator::validate_clean_generation(bool edit_reference) const {
+absl::Status Configurator::validate_clean_generation(const std::string& expected_owner, bool edit_reference) const {
+  // A matching reference edit may reopen a completed solve. Plain guarded cleanup requires a pending solve
+  // before it can cancel its saved reframe. Cancellation checks the same calibration again under its lock.
+  HM_RETURN_IF_ERROR(
+      edit_reference ? stitching::validate_stitching_generation_owner(persisted_private_config_, expected_owner)
+                     : stitching::validate_pending_stitching_invalidation(persisted_private_config_, expected_owner));
   const auto requested = !edit_reference && explicit_value_rank("stitching.stitch_frame_time") >= 3
       ? get_node(config_, "stitching.stitch_frame_time")
       : std::nullopt;
