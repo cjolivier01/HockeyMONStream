@@ -668,7 +668,8 @@ void CleanStitching(
     if (!flag("pipeline.application.complete-configuration") || !hm::StitcherOwnsCleanup(config))
       continue;
     ClaimPipelineGame(launch.game, owned_game, owned_token);
-    if (interrupted.load(std::memory_order_relaxed))
+    const auto cancelled = [] { return interrupted.load(std::memory_order_relaxed) != 0; };
+    if (cancelled())
       throw Failure(absl::CancelledError("Stitching cleanup cancelled"));
     auto saved = YAML::Clone(launch.saved_game);
     std::string owner = args.expected_invalidation.value_or("");
@@ -705,6 +706,8 @@ void CleanStitching(
         if (Take(live_stitched_output_authorization_is_active(saved)))
           throw Failure(absl::AbortedError("Live stitched-output authorization prevents cleanup"));
       }
+      if (cancelled())
+        throw Failure(absl::CancelledError("Stitching cleanup cancelled"));
       if (publish)
         Status(publish_game_config(launch.game, YAML::Dump(saved) + "\n"));
     }
@@ -713,11 +716,11 @@ void CleanStitching(
         (active && !owner.empty() &&
          hm::get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "features");
     if (HasStitchingReframeIntent(saved))
-      Take(CancelStitchingReframeIntent(launch.game, saved["hstream_ui"]["stitching_calibration"]));
+      Take(CancelStitchingReframeIntent(launch.game, saved["hstream_ui"]["stitching_calibration"], cancelled));
     hm::ScopedStepTimer timer("calibration", "invalidate", from_points ? "control-points" : "all");
     Status(
-        from_points ? clean_stitching_artifacts_from_control_points(launch.game.string(), owner)
-                    : clean_stitching_artifacts(launch.game.string(), owner));
+        from_points ? clean_stitching_artifacts_from_control_points(launch.game.string(), owner, nullptr, cancelled)
+                    : clean_stitching_artifacts(launch.game.string(), owner, nullptr, cancelled));
     return;
   }
   throw Failure(absl::FailedPreconditionError("No active hmstitcher configuration is eligible for cleaning"));

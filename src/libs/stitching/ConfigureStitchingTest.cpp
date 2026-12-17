@@ -1398,7 +1398,7 @@ bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
   const std::string authorized_config = read_file_bytes(config_path);
   for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
     size_t removed = 0;
-    const auto status = clean(game.string(), "clean-owner", &removed);
+    const auto status = clean(game.string(), "clean-owner", &removed, {});
     if (!absl::IsAborted(status) || removed || read_file_bytes(config_path) != authorized_config ||
         read_file_bytes(seam) != original_seam) {
       std::cerr << "Cleanup changed a live output or its authorization: " << status << '\n';
@@ -1407,6 +1407,14 @@ bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
   }
   if (!rollback_live_stitched_output_rotation(game.string(), live->pending_generation, live->authorization_id).ok())
     return false;
+  const auto before_cancel = read_file_bytes(config_path);
+  for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
+    size_t removed = 1;
+    const auto status = clean(game.string(), "clean-owner", &removed, [] { return true; });
+    if (!absl::IsCancelled(status) || removed || read_file_bytes(config_path) != before_cancel ||
+        read_file_bytes(seam) != original_seam)
+      return false;
+  }
   // Older saves only recorded a generation, without granting a live writer authority.
   auto legacy = YAML::LoadFile(config_path.string());
   legacy["rink"]["stitched_output_pending_generation"] = live->pending_generation;

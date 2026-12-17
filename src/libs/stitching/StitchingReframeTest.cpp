@@ -269,6 +269,10 @@ bool test_explicit_clean_cancels_a_pending_view_edit(const fs::path& game) {
       absl::IsAborted(stale.status()) && after_stale == saved && HasStitchingReframeIntent(read()),
       "a changed calibration state aborts the cancellation and leaves the edit pending");
 
+  const auto stopped = CancelStitchingReframeIntent(game, state, [] { return true; });
+  ok &= expect(
+      absl::IsCancelled(stopped.status()) && YAML::Dump(read()) == YAML::Dump(config) && fs::exists(alignment),
+      "stopping the cleaner preserves the pending view and its alignment");
   const auto cancelled = CancelStitchingReframeIntent(game, read()["hstream_ui"]["stitching_calibration"]);
   ok &= expect(cancelled.ok() && cancelled->has_value(), "the pending edit is cancelled for the state the caller read");
   const YAML::Node published = read();

@@ -572,18 +572,21 @@ absl::StatusOr<bool> is_stitching_invalidation_cleanup_applied(
     const std::string& expected_invalidation_id);
 
 // Both cleanups report how many artifact files they removed, where asked, also
-// when they fail after removing some.
+// when they fail after removing some. Cancellation is checked with the transaction
+// locks held, immediately before any deletion. A started cleanup finishes publishing its config.
 absl::Status clean_stitching_artifacts(
     const std::string& game_dir,
     const std::string& expected_invalidation_id = {},
-    size_t* removed_files = nullptr);
+    size_t* removed_files = nullptr,
+    const std::function<bool()>& is_cancelled = {});
 
 // Invalidates control-point generation and every artifact that depends on it,
 // while preserving camera orientation and synchronization results.
 absl::Status clean_stitching_artifacts_from_control_points(
     const std::string& game_dir,
     const std::string& expected_invalidation_id = {},
-    size_t* removed_files = nullptr);
+    size_t* removed_files = nullptr,
+    const std::function<bool()>& is_cancelled = {});
 
 absl::Status configure_orientation(
     const std::string& game_dir,

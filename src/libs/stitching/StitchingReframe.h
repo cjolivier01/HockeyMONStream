@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -45,7 +46,8 @@ void ClearStitchingReframeIntent(YAML::Node& config);
 // nothing when no edit was pending.
 absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
     const std::filesystem::path& game_directory,
-    const YAML::Node& expected_state);
+    const YAML::Node& expected_state,
+    const std::function<bool()>& is_cancelled = {});
 
 // All Locked operations require artifact -> config locks held by the caller.
 // Inputs are effective configurations. Missing values inherit the shared

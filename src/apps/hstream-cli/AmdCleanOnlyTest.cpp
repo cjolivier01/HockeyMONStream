@@ -1,11 +1,15 @@
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
@@ -76,7 +80,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   setenv("HSTREAM_AMD_MIGRAPHX_RUNTIME", "/no-such-migraphx-runtime", 1);
   unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
 
-  const auto run = [&](std::vector<std::string> flags) {
+  const auto start = [&](const std::vector<std::string>& flags) {
     std::vector<std::string> args{executable.string(), "-g", "ice"};
     args.insert(args.end(), flags.begin(), flags.end());
     std::vector<char*> argv;
@@ -90,11 +94,15 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       execv(argv[0], argv.data());
       _exit(127);
     }
+    return child;
+  };
+  const auto exit_code = [](pid_t child) {
     int code;
     Check(waitpid(child, &code, 0) == child && WIFEXITED(code), "Clean worker terminated unexpectedly");
     Check(WEXITSTATUS(code) != 127, "Cannot execute clean worker");
-    return WEXITSTATUS(code) == 0;
+    return WEXITSTATUS(code);
   };
+  const auto run = [&](const std::vector<std::string>& flags) { return exit_code(start(flags)) == 0; };
   const auto seam = state / "seam_file.png", left = state / "left.png", path = state / "config.yaml";
   const auto write = [&](const YAML::Node& saved) {
     std::ofstream(path) << saved << '\n';
@@ -111,6 +119,34 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       run({"--clean"}) && !fs::exists(seam),
       "Default clean did not find the bundled application from an unrelated working directory and baseline-only root");
+  {
+    write(saved);
+    const auto lock_path = state / ".hstream-stitch.lock";
+    const int lock = open(lock_path.c_str(), O_RDWR | O_CLOEXEC);
+    Check(lock >= 0 && flock(lock, LOCK_EX) == 0, "Cannot hold the artifact lock");
+    const pid_t child = start({"--clean", guard, "--stitch-frame-time=00:00:02"});
+    // Wait until the cleaner has opened this exact inode, after claiming the game
+    // and installing its handlers. The exec closes its inherited copy of our lock.
+    bool waiting = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!waiting && std::chrono::steady_clock::now() < deadline) {
+      if (fs::exists(state / "game-operation.yaml"))
+        for (const auto& fd : fs::directory_iterator(fs::path("/proc") / std::to_string(child) / "fd")) {
+          std::error_code error;
+          if (fs::read_symlink(fd.path(), error) == lock_path)
+            waiting = true;
+        }
+      if (!waiting)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const bool signalled = kill(child, SIGTERM) == 0;
+    close(lock);
+    const auto code = exit_code(child);
+    Check(
+        waiting && signalled && code == 128 + SIGTERM && fs::exists(seam) && fs::exists(left) &&
+            YAML::Dump(load()) == YAML::Dump(saved),
+        "Cleanup interrupted while waiting for the artifact lock changed the game or failed to report cancellation");
+  }
   for (bool guarded : {false, true}) {
     for (bool partial : {false, true}) {
       write(saved);
