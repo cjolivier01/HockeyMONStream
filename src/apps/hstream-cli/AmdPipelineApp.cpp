@@ -35,6 +35,7 @@
 #include "AmdProgressScreen.h"
 #include "PlaybackProgress.h"
 #include "RuntimePropertyAllowlist.h"
+#include "StitcherOnePassConfig.h"
 #include "TelemetryConfiguration.h"
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/gst-plugins/gst-amd-program/AmdProgramGraph.h"
@@ -46,6 +47,7 @@
 #include "hstream/src/libs/common/GpuMemoryProfile.h"
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
+#include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/gpu/AmdRuntime.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
@@ -81,6 +83,7 @@
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
 
 namespace {
 // The explicitly selected graph also runs when capture needs its telemetry writer.
@@ -435,7 +438,8 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
   const auto launch = Take(
       hm::program::LoadProgramLaunchConfig(
           args.game,
-          args.application.empty() ? root / "ds_hockey_app_config.yaml" : std::filesystem::path(args.application),
+          args.applications.empty() ? root / "ds_hockey_app_config.yaml"
+                                    : std::filesystem::path(args.applications.front()),
           args.options,
           args.settings_overlay,
           detection ? hm::program::LaunchStages::kProgram : hm::program::LaunchStages::kStitching));
@@ -583,6 +587,84 @@ void ReportProgress(
   state.average_fps = shown.average_fps;
   screen->update(hm::program::ProgressSnapshot(run, state));
 }
+void ClaimPipelineGame(const std::filesystem::path& game, std::filesystem::path& owned_game, std::string& owned_token) {
+  auto admission = Take(hm::game_operation::Mutation(game));
+  // Waiting for the game lock can take indefinitely and we own nothing yet.
+  // Once it is held, keep cancellation cooperative through main's owner release.
+  std::signal(SIGTERM, Stop);
+  std::signal(SIGINT, Stop);
+  const auto current = Take(admission->Read());
+  if (current) {
+    Status(admission->Authorize(hm::game_operation::Authorization(game)));
+  } else {
+    const auto token = Take(hm::game_operation::NewToken());
+    auto owner = hm::game_operation::LocalOwner("pipeline", token, token);
+    Status(admission->Claim(owner));
+    owned_game = game;
+    owned_token = token;
+    hm::game_operation::RegisterAuthorization(owned_game, owned_token);
+    ::setenv("HSTREAM_GAME_OPERATION_GAME", owned_game.c_str(), 1);
+    ::setenv("HSTREAM_GAME_OPERATION_TOKEN", owned_token.c_str(), 1);
+  }
+}
+
+void CleanStitching(
+    const hm::program::AmdPipelineOptions& args,
+    std::filesystem::path& owned_game,
+    std::string& owned_token) {
+  using namespace hm::stitching;
+  const char* runtime_owner = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
+  Require(
+      !args.expected_invalidation || !runtime_owner || !*runtime_owner || *args.expected_invalidation == runtime_owner,
+      "--clean-expected-invalidation-id conflicts with HSTREAM_CALIBRATION_INVALIDATION_ID");
+  auto applications = args.applications;
+  if (applications.empty())
+    applications.push_back((Take(hm::baseline_config::resolve_root()) / "ds_hockey_app_config.yaml").string());
+  for (const std::filesystem::path application : applications) {
+    if (application.extension() != ".yaml" && application.extension() != ".yml")
+      continue;
+    const auto launch = Take(
+        hm::program::LoadProgramLaunchConfig(
+            args.game, application, args.options, args.settings_overlay, hm::program::LaunchStages::kCleanStitching));
+    const auto& config = launch.configuration.values;
+    const auto flag = [&](const char* key) {
+      return hm::parse_one_pass_bool(hm::get_node(config, key).value_or(YAML::Node()), false);
+    };
+    if (!flag("pipeline.application.complete-configuration") || !hm::StitcherOwnsCleanup(config))
+      continue;
+    ClaimPipelineGame(launch.game, owned_game, owned_token);
+    if (interrupted.load(std::memory_order_relaxed))
+      throw Failure(absl::CancelledError("Stitching cleanup cancelled"));
+    const auto& saved = launch.saved_game;
+    // Admission can wait behind another game owner. The checked stage and
+    // selected cleanup scope must still describe the configuration it released.
+    const auto latest = Take(load_game_config_file(hm::game_storage::StatePath(launch.game, "config.yaml")));
+    if (YAML::Dump(latest.value_or(YAML::Node(YAML::NodeType::Map))) != YAML::Dump(saved))
+      throw Failure(absl::AbortedError("Game settings changed before stitching cleanup"));
+    const bool pending =
+        hm::get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending";
+    std::string owner = args.expected_invalidation.value_or("");
+    const bool active = flag("pipeline.hmstitcher.enable");
+    if (owner.empty() && pending && active)
+      owner = hm::get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+    Status(validate_pending_stitching_invalidation(saved, owner));
+    if (args.saved_stitch_time)
+      Status(hm::program::ValidateProgramCalibrationSelection(saved, {args.saved_stitch_time, {}}));
+    const bool from_points = args.clean == hm::program::AmdCleanMode::kControlPoints ||
+        !Take(player_frame_selection_fingerprint(saved)).empty() ||
+        (active && !owner.empty() &&
+         hm::get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "features");
+    if (HasStitchingReframeIntent(saved))
+      Take(CancelStitchingReframeIntent(launch.game, saved["hstream_ui"]["stitching_calibration"]));
+    hm::ScopedStepTimer timer("calibration", "invalidate", from_points ? "control-points" : "all");
+    Status(
+        from_points ? clean_stitching_artifacts_from_control_points(launch.game.string(), owner)
+                    : clean_stitching_artifacts(launch.game.string(), owner));
+    return;
+  }
+  throw Failure(absl::FailedPreconditionError("No active hmstitcher configuration is eligible for cleaning"));
+}
+
 void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& owned_game, std::string& owned_token) {
   hm::publication::ValidatePipelineStart(true);
   // The terminal screen `--progress-ui` asks for, the NVIDIA application's
@@ -628,13 +710,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
   }
   if (kStreamingByDefault)
-    Require(args.application.empty(), "Streaming Program supports the bundled saved archive configuration only");
+    Require(args.applications.empty(), "Streaming Program supports the bundled saved archive configuration only");
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||
       args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE") || args.sinks.count("ENCODE_STITCHED_FILE");
   const auto root = Take(hm::baseline_config::resolve_root());
-  const auto application = args.application.empty()
+  const auto application = args.applications.empty()
       ? root / (kStreamingByDefault ? "amd_streaming_archive.yaml" : "ds_hockey_app_config.yaml")
-      : std::filesystem::path(args.application);
+      : std::filesystem::path(args.applications.front());
   const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
   using hm::program::LaunchStages;
   const auto stages = args.force_reconfigure || args.calibration_only || (pending && std::string_view(pending) == "1")
@@ -647,26 +729,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const auto limit = args.limit;
   if (args.clip_end)
     Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, limit.value_or(0)));
-  {
-    auto admission = Take(hm::game_operation::Mutation(launch.game));
-    // Waiting for the game lock can take indefinitely and we own nothing yet.
-    // Once it is held, keep cancellation cooperative through main's owner release.
-    std::signal(SIGTERM, Stop);
-    std::signal(SIGINT, Stop);
-    const auto current = Take(admission->Read());
-    if (current) {
-      Status(admission->Authorize(hm::game_operation::Authorization(launch.game)));
-    } else {
-      const auto token = Take(hm::game_operation::NewToken());
-      auto owner = hm::game_operation::LocalOwner("pipeline", token, token);
-      Status(admission->Claim(owner));
-      owned_game = launch.game;
-      owned_token = token;
-      hm::game_operation::RegisterAuthorization(owned_game, owned_token);
-      ::setenv("HSTREAM_GAME_OPERATION_GAME", owned_game.c_str(), 1);
-      ::setenv("HSTREAM_GAME_OPERATION_TOKEN", owned_token.c_str(), 1);
-    }
-  }
+  ClaimPipelineGame(launch.game, owned_game, owned_token);
   const bool managed = !hm::publication::EnvironmentManifest().empty();
   // Other supervisors also set the parent PID. Desktop Play supplies its
   // overlay selection even with Render off or no preview layers selected.
@@ -1971,15 +2034,28 @@ int main(int argc, char** argv) {
       return 78;
     }
   }
+  const bool decode_benchmark = argc >= 2 && std::string(argv[1]) == "--benchmark-decode";
+  std::optional<hm::program::AmdPipelineOptions> options;
+  if (!decode_benchmark) {
+    auto parsed = hm::program::ParseAmdPipelineOptions({argv, argv + argc});
+    if (!parsed.ok()) {
+      std::cerr << "hstream-cli: " << parsed.status() << '\n';
+      return 1;
+    }
+    options = std::move(*parsed);
+  }
+  const bool clean_only = options && options->clean != hm::program::AmdCleanMode::kNone;
   // Before diagnostics, so the re-executed process owns the only report.
   std::vector<std::string> runtime_notes;
   std::filesystem::path selected_va_plugin;
-  if (const auto runtime = hm::gpu::UseAmdRuntime(argv, &runtime_notes, &selected_va_plugin); !runtime.ok()) {
-    std::cerr << "hstream-cli runtime setup failed: " << runtime << '\n';
-    return 78;
+  if (!clean_only) {
+    if (const auto runtime = hm::gpu::UseAmdRuntime(argv, &runtime_notes, &selected_va_plugin); !runtime.ok()) {
+      std::cerr << "hstream-cli runtime setup failed: " << runtime << '\n';
+      return 78;
+    }
   }
   // A session set up for another vendor's GPU can name its VA driver for every process.
-  const auto va_driver = hm::gpu::UseAmdVaDriver();
+  const auto va_driver = clean_only ? std::nullopt : hm::gpu::UseAmdVaDriver();
   hm::diagnostics::Initialize("hstream-cli", argc ? argv[0] : nullptr);
   g_set_print_handler(+[](const gchar* message) {
     hm::diagnostics::Log("stdout", message ? message : "");
@@ -2021,7 +2097,7 @@ int main(int argc, char** argv) {
     g_printerr("AMD runtime: %s. `make perf-rocm` prepares the private builds.\n", note.c_str());
   if (va_driver)
     g_printerr("AMD session: %s.\n", va_driver->c_str());
-  if (argc >= 2 && std::string(argv[1]) == "--benchmark-decode") {
+  if (decode_benchmark) {
     gst_init(nullptr, nullptr);
     const auto va = hm::gpu::RequireAmdGstPlugin("va", selected_va_plugin);
     if (!va.ok())
@@ -2038,44 +2114,48 @@ int main(int argc, char** argv) {
     const auto baseline = Take(hm::baseline_config::load());
     cleanup_grace = baseline.values["workflow"]["shutdown_timeout_seconds"].as<int64_t>() * 1000;
     cleanup_poll = baseline.values["workflow"]["poll_interval_ms"].as<int64_t>();
-    const auto args = Take(hm::program::ParseAmdPipelineOptions({argv, argv + argc}));
-    const bool render = RenderVideo(args);
-    if (render) {
-      // P010 DMA-BUF import requires EGL. GStreamer's default X11 platform is
-      // GLX, which cannot negotiate this GPU-resident preview path. Select the
-      // required API before GStreamer creates any worker/context threads.
-      const auto* platform = g_getenv("GST_GL_PLATFORM");
-      Require(
-          !platform || !*platform || std::string(platform) == "egl",
-          "AMD Program preview requires GST_GL_PLATFORM=egl");
-      g_setenv("GST_GL_PLATFORM", "egl", TRUE);
-      if (PreviewOffscreen()) {
-        // The window GStreamer's GL then makes is none, on the display Run gives the sink.
-        g_setenv("GST_GL_WINDOW", "surfaceless", TRUE);
-        g_setenv("GST_GL_API", "gles2", TRUE);
-      } else if (args.window || !args.preview_windows.empty()) {
-        // A window the launch names is an X11 window, named by its ID. In a
-        // Wayland session GStreamer's GL would open the Wayland display instead
-        // and take that ID for a Wayland surface. A preview with a window of its
-        // own keeps GStreamer's choice.
-        const auto* window = g_getenv("GST_GL_WINDOW");
+    const auto& args = *options;
+    if (clean_only) {
+      CleanStitching(args, owned_game, owned_token);
+    } else {
+      const bool render = RenderVideo(args);
+      if (render) {
+        // P010 DMA-BUF import requires EGL. GStreamer's default X11 platform is
+        // GLX, which cannot negotiate this GPU-resident preview path. Select the
+        // required API before GStreamer creates any worker/context threads.
+        const auto* platform = g_getenv("GST_GL_PLATFORM");
         Require(
-            !window || !*window || std::string(window) == "x11",
-            "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11");
-        g_setenv("GST_GL_WINDOW", "x11", TRUE);
+            !platform || !*platform || std::string(platform) == "egl",
+            "AMD Program preview requires GST_GL_PLATFORM=egl");
+        g_setenv("GST_GL_PLATFORM", "egl", TRUE);
+        if (PreviewOffscreen()) {
+          // The window GStreamer's GL then makes is none, on the display Run gives the sink.
+          g_setenv("GST_GL_WINDOW", "surfaceless", TRUE);
+          g_setenv("GST_GL_API", "gles2", TRUE);
+        } else if (args.window || !args.preview_windows.empty()) {
+          // A window the launch names is an X11 window, named by its ID. In a
+          // Wayland session GStreamer's GL would open the Wayland display instead
+          // and take that ID for a Wayland surface. A preview with a window of its
+          // own keeps GStreamer's choice.
+          const auto* window = g_getenv("GST_GL_WINDOW");
+          Require(
+              !window || !*window || std::string(window) == "x11",
+              "AMD Program preview in an X11 window requires GST_GL_WINDOW=x11");
+          g_setenv("GST_GL_WINDOW", "x11", TRUE);
+        }
       }
+      XInitThreads();
+      gst_init(&argc, &argv);
+      Status(hm::gpu::RequireAmdGstPlugin("va", selected_va_plugin));
+      for (const char* name : {"coreelements", "app", "isomp4", "videoparsersbad"})
+        Status(hm::gpu::RequireAmdGstPlugin(name));
+      if (render)
+        Status(hm::gpu::RequireAmdGstPlugin("opengl"));
+      if (args.benchmark_stitching || args.benchmark_detection)
+        RunBenchmark(args);
+      else
+        Run(args, owned_game, owned_token);
     }
-    XInitThreads();
-    gst_init(&argc, &argv);
-    Status(hm::gpu::RequireAmdGstPlugin("va", selected_va_plugin));
-    for (const char* name : {"coreelements", "app", "isomp4", "videoparsersbad"})
-      Status(hm::gpu::RequireAmdGstPlugin(name));
-    if (render)
-      Status(hm::gpu::RequireAmdGstPlugin("opengl"));
-    if (args.benchmark_stitching || args.benchmark_detection)
-      RunBenchmark(args);
-    else
-      Run(args, owned_game, owned_token);
   } catch (const std::exception& error) {
     hm::diagnostics::Log("amd-error", error.what());
     std::cerr << "hstream-cli: " << error.what() << '\n';

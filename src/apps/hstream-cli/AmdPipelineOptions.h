@@ -10,8 +10,11 @@
 #include "absl/status/statusor.h"
 
 namespace hm::program {
+enum class AmdCleanMode { kNone, kAll, kControlPoints };
 struct AmdPipelineOptions {
-  std::string game, application, settings_overlay;
+  std::string game, settings_overlay;
+  std::vector<std::string> applications;
+  AmdCleanMode clean = AmdCleanMode::kNone;
   std::vector<std::string> options;
   std::set<std::string> sinks;
   std::optional<uint64_t> start, limit, clip_end;

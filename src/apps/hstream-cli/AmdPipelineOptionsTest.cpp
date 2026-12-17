@@ -63,7 +63,7 @@ int main() {
     Check(result.ok() && result->settings_overlay == "ordered,inputs=2.yaml", "Overlay filename was split");
     result = parse({"--start-time=01:02.5", "-c", "app.yaml", "--options=a=1", "-o", "b=2"});
     Check(
-        result.ok() && result->start == 62500000000 && result->application == "app.yaml" &&
+        result.ok() && result->start == 62500000000 && result->applications == std::vector<std::string>{"app.yaml"} &&
             result->options == std::vector<std::string>{"a=1", "b=2"},
         "Launch options lost");
     result = parse({"--enable-sinks=RENDER,ENCODE_FILE", "--render-window-id=1234", "--render-realtime", "--show"});

@@ -217,7 +217,7 @@ cc_test(
 # sources include files with NVIDIA's proprietary tag, which a ROCm build names nowhere.
 HSTREAM_CLI_BACKEND_SRCS = select({
     "//:use_hip": ["AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
-        "RuntimePropertyAllowlist.h", "TelemetryConfiguration.h"],
+        "RuntimePropertyAllowlist.h", "StitcherOnePassConfig.h", "TelemetryConfiguration.h"],
     "//conditions:default": HSTREAM_CLI_SRCS,
 })
 
@@ -252,7 +252,7 @@ HSTREAM_AMD_CLI_DEPS = [
     "//src/libs/program:amd_stitched_playback", "//src/libs/program:calibration_graph_settings",
     "//src/libs/program:amd_calibration_graph", "//src/libs/program:calibration_sources",
     "//src/libs/program:calibration_generation",
-    "//src/libs/stitching:game_config",
+    "//src/libs/stitching:game_config", "//src/libs/common:step_timing", "//src/libs/stitching:stitching_reframe",
     "//src/libs/media:stereo_frame_plan",
     "//src/libs/program:recorded_seek_camera", "//src/libs/program:streaming_program", "//src/libs/program:telemetry_config",
     "//src/libs/program:amd_video_stages",
@@ -311,7 +311,7 @@ cc_binary(
     name = "hstream-cli-streaming",
     srcs = [
         "AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
-        "RuntimePropertyAllowlist.h", "TelemetryConfiguration.h",
+        "RuntimePropertyAllowlist.h", "StitcherOnePassConfig.h", "TelemetryConfiguration.h",
     ],
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_STREAMING_PROGRAM"],
     data = [
@@ -447,6 +447,18 @@ cc_test(
         "//configs:baseline.yaml",
         "//configs:ds_hockey_configure_stitching.yaml",
     ],
+)
+
+cc_test(
+    name = "amd_clean_only_test",
+    srcs = ["AmdCleanOnlyTest.cpp"],
+    args = ["$(location :hstream-cli)", "$(location //configs:baseline.yaml)"],
+    data = [":hstream-cli", "//configs:baseline.yaml"],
+    deps = [
+        "//src/libs/common:game_operation_owner", "//src/libs/stitching:player_frame_selection", "@com_google_absl//absl/cleanup",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
 )
 
 cc_test(

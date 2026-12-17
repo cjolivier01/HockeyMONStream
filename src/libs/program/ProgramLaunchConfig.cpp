@@ -259,7 +259,7 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     auto root = user_config::game_root(lower);
     if (!root.ok())
       return root.status();
-    ProgramLaunchConfig result;
+    ProgramLaunchConfig result{};
     result.game = fs::absolute(*root / game_id);
     auto game = stitching::load_game_config_file(hm::game_storage::StateDirectory(result.game) / "config.yaml");
     if (!game.ok())
@@ -277,7 +277,7 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
           stages = LaunchStages::kProgram;
       }
     }
-    if (!*game && stages != LaunchStages::kPrepareCalibration)
+    if (!*game && stages != LaunchStages::kPrepareCalibration && stages != LaunchStages::kCleanStitching)
       return absl::FailedPreconditionError("Program requires saved game configuration and calibration");
     result.saved_game = *game ? YAML::Clone(**game) : YAML::Node(YAML::NodeType::Map);
     result.application_file = fs::absolute(application_file);
@@ -319,6 +319,8 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
       }
     }
     result.stages = stages;
+    if (stages == LaunchStages::kCleanStitching)
+      return result;
     const auto blend = ResolveProgramBlendSettings(
         {baseline->values, user, game_settings}, result.configuration.values, result.configuration.ranks);
     if (!blend.ok())

@@ -1122,22 +1122,7 @@ bool configurator_internal::bitrate_density_greater(
 }
 
 bool configurator_internal::hmstitcher_owns_stitching_cleanup(const YAML::Node& config) {
-  const auto stitcher = get_node(config, "pipeline.hmstitcher");
-  if (!stitcher.has_value() || !stitcher->IsMap()) {
-    return false;
-  }
-  auto bool_at = [&](const std::string& path) {
-    const auto value = get_node(config, path);
-    return value.has_value() && parse_one_pass_bool(*value, false);
-  };
-  if (bool_at("pipeline.hmstitcher.enable") || bool_at("pipeline.hmstitcher.configure-only") ||
-      bool_at("pipeline.hmstitcher.one-pass-mode")) {
-    return true;
-  }
-  if (get_node(config, "pipeline.hmstitcher.enable").has_value()) {
-    return false;
-  }
-  return bool_at("stitching.enabled");
+  return StitcherOwnsCleanup(config);
 }
 
 std::vector<std::optional<std::string>> configurator_internal::enabled_source_video_paths(const YAML::Node& pipeline) {

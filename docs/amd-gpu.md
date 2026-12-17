@@ -1468,7 +1468,7 @@ test covers source selection and display scaling. The saved-calibration Qt seek
 test still needs the on-demand diagnostic frame capture to verify the displayed
 frame after a jump. Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched
 archive in the desktop prevents that launch. Stitched archive output in this mode,
-standalone clean commands, live Program rotation, and scoreboard polygon selection remain open.
+live Program rotation, and scoreboard polygon selection remain open.
 
 A Qt Save on a private, completed 14-chapter recording requested a −1.25°
 pitch adjustment. The shipped CLI applied the saved edit on the Radeon 780M
@@ -2210,9 +2210,14 @@ finished rink mask, so the flag does not say that a complete calibration cannot
 be played.
 
 The desktop invalidates a calibration through the shared cleanup functions and
-passes its owner to the CLI. A subsequent AMD Play can rebuild it. Standalone
-`--clean` and `--clean-from-control-points` remain open. Camera discovery and
-synchronization emit the shared startup timing records on both backends.
+passes its owner to the CLI. A subsequent AMD Play can rebuild it. The standalone AMD CLI also
+accepts `--clean` and `--clean-from-control-points` without a sink or GPU runtime.
+Both use the shared artifact cleanup and accept `--clean-expected-invalidation-id`.
+Full cleanup preserves synchronized inputs when the game owns a selected frame
+plan. The AMD `amd_clean_only_test` checks both cleanup scopes, retained
+frames, a pending view edit, stale guards and a game claimed by another run.
+Camera discovery and synchronization emit the shared startup timing records on
+both backends.
 
 `VaProgramSink` observes glimagesink's draw callback and fences the GL thread
 from the processing owner before announcing `ready`. Submitted buffers and
