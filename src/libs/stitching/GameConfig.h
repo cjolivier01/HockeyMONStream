@@ -231,6 +231,8 @@ absl::StatusOr<ControlPointSelection> read_control_point_selection(const YAML::N
 // Only for an existing saved calibration/workspace. A missing mode predates
 // the switch; a frozen generation claim takes precedence over today's default.
 absl::StatusOr<ControlPointSelection> read_saved_control_point_selection(const YAML::Node& config);
+// A bare game uses the saved mode only for a completed calibration.
+absl::StatusOr<ControlPointSelection> read_game_control_point_selection(const YAML::Node& config);
 bool restore_generated_control_point_selection(YAML::Node& config);
 absl::StatusOr<bool> materialize_control_point_selection(YAML::Node& config, const YAML::Node& effective);
 
