@@ -757,6 +757,8 @@ absl::Status StitcherPriv::ensure_stitcher() {
           "Stitching maps changed since experiment preparation; select the recorded geometry and prepare again");
   }
   if (!artifacts->artifact_lock) {
+    if (!expected_hugin_generation_sha256_.empty())
+      return absl::AbortedError("The selected calibration maps are unavailable");
     if (mask_preparation_ && mask_frame_.recording_time_ns)
       return absl::FailedPreconditionError("Timed rink mask preparation requires existing calibrated stitching maps");
     const absl::Status repair_bounds = hm::stitching::validate_stitch_seam_repair_artifact_bounds(config_file_);
@@ -958,6 +960,17 @@ absl::Status StitcherPriv::PreCapsInit(DSCustom_CreateParams* params) {
   {
     absl::MutexLock lk(&stitcher_mu_);
     needs_calibration_frames = needs_calibration_frames || (one_pass_mode_ && !has_stitcher());
+    // Compare the maps actually loaded, including a fallback from renderer images to disk.
+    // Once loaded, mask publication already rechecks this generation under the Hugin lock.
+    if (!expected_hugin_generation_sha256_.empty()) {
+      auto* digest =
+          g_compute_checksum_for_string(G_CHECKSUM_SHA256, hugin_generation_id_.data(), hugin_generation_id_.size());
+      const bool matches = has_stitcher() && !reframe_pending_ && !needs_calibration_frames &&
+          !materialize_selected_frames_only_ && expected_hugin_generation_sha256_ == digest;
+      g_free(digest);
+      if (!matches)
+        return absl::AbortedError("Stitching maps changed after the alignment was selected");
+    }
   }
   // Both backends seek to the mask frame separately from the alignment
   // reference. If the maps disappeared or failed to load, solving or
@@ -1738,6 +1751,11 @@ bool StitcherPriv::SetProperty(const Property& prop) {
   if (prop.key == "emit-frame-pair-meta") {
     if (caps_initialized_ || !parse_strict_bool(prop.value, emit_frame_pair_meta_))
       return false;
+  } else if (prop.key == "expected-hugin-generation-sha256") {
+    if (caps_initialized_ || prop.value.size() != 64 ||
+        prop.value.find_first_not_of("0123456789abcdef") != std::string::npos)
+      return false;
+    expected_hugin_generation_sha256_ = prop.value;
   } else if (prop.key == "expected-artifact-revision") {
     if (caps_initialized_)
       return false;

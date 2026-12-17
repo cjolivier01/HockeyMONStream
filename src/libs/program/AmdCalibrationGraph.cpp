@@ -39,6 +39,8 @@ absl::Status CheckCompletion(const AmdCalibrationGraphRequest& r, const GstStruc
       stitching::validate_stitched_output_generation(r.launch.game.string(), output, r.invalidation_id, &hugin);
   if (!status.ok())
     return status;
+  if (!r.expected_hugin_generation.empty() && hugin != r.expected_hugin_generation)
+    return absl::AbortedError("Stitching maps changed after the alignment was selected");
   if (r.pass != AmdCalibrationPass::kAlignment &&
       !stitching::is_field_mask_configured_for_validated_generation(
           r.launch.game.string(), output, hugin, r.invalidation_id))
@@ -86,6 +88,13 @@ absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequ
              << ";compact-workspace=" << r.launch.amd.compact_stitch_workspace
              << ";use-cuda-pano-n=" << r.launch.use_cuda_pano_n;
   properties << ";calibration-camera-fingerprint=" << r.camera_fingerprint;
+  if (!r.expected_hugin_generation.empty()) {
+    // Logical Hugin IDs can contain newlines and '='. Only their digest belongs in the private property list.
+    auto* digest = g_compute_checksum_for_string(
+        G_CHECKSUM_SHA256, r.expected_hugin_generation.data(), r.expected_hugin_generation.size());
+    properties << ";expected-hugin-generation-sha256=" << digest;
+    g_free(digest);
+  }
   if (timed) {
     const auto limits = stitching::ReadRinkMaskInputLimits(config);
     if (!limits.ok())
@@ -197,6 +206,8 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   if (r.pass == AmdCalibrationPass::kTimedMask &&
       get_node_value(**saved, "hstream_ui.stitching_calibration.status", std::string()) != "complete")
     return absl::FailedPreconditionError("Timed rink mask preparation requires a completed alignment");
+  if (r.pass == AmdCalibrationPass::kTimedMask && r.expected_hugin_generation.empty())
+    return absl::FailedPreconditionError("Timed rink mask preparation requires the selected Hugin generation");
   if (r.pass != AmdCalibrationPass::kTimedMask) {
     const auto reference = r.launch.configuration.values["stitching"]["stitch_frame_time"].as<std::string>();
     // A historical completed alignment can need an automatic mask without

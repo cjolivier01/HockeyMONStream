@@ -288,6 +288,7 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   std::optional<uint64_t> calibration_playback_start_ns_;
   int max_output_width_{0};
   std::string expected_artifact_revision_;
+  std::string expected_hugin_generation_sha256_;
   bool require_decoded_frame_sequence_meta_{false};
   bool emit_frame_pair_meta_{false};
   std::optional<stitching::PlayerFrameReplaySelector> calibration_frame_selector_;

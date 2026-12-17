@@ -1442,6 +1442,8 @@ observation count and the absence of a video file. Desktop Play on the Radeon
 780M also published a database with 16 frames and 180 observations in this mode.
 Ordinary Play also regenerated a timed mask after its requested time moved from
 one to two seconds before the end, while retaining the same alignment generation.
+A separate mask pass loads the Hugin generation selected by its alignment. If the
+maps change under the same owner, the pass stops before publishing the mask.
 When calibration restarts playback, it carries the synchronized camera fingerprint
 and Hugin generation into the new reader and map load. An edit to the saved
 chapters or offsets during restart stops playback before the first frame.

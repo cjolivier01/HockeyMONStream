@@ -220,7 +220,10 @@ void Run(const char* application, bool automatic_mask) {
   const std::array<GstClockTime, 2> reference_pts{expected->cameras[0].source_pts, expected->cameras[1].source_pts};
   const std::array<GQuark, 2> reference_uris{expected->cameras[0].source_uri, expected->cameras[1].source_uri};
   g_setenv("HSTREAM_STITCH_CALIBRATION_INSPECTION", "1", TRUE);
+  std::string alignment_generation;
+  pass.validated_hugin_generation = &alignment_generation;
   Check(program::RunAmdCalibrationGraph(pass));
+  Check(!alignment_generation.empty(), "Alignment returned no Hugin generation");
   g_unsetenv("HSTREAM_STITCH_CALIBRATION_INSPECTION");
   const auto manifest = game_storage::StateDirectory(game) / "calibration-frame-inspection" / owner / "frames.yaml";
   const auto pair = YAML::LoadFile(manifest.string())["pairs"][0];
@@ -264,6 +267,27 @@ void Run(const char* application, bool automatic_mask) {
   pass.run_generation = "mask";
   pass.mask_time = "-1";
   pass.position = reader->duration() - GST_SECOND;
+  Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Timed mask accepted no alignment receipt");
+  pass.expected_hugin_generation = alignment_generation;
+  {
+    // Replace the published logical generation while the owner, cameras and valid map files remain identical.
+    // The next load adopts a content-based ID for a map set with no sidecar.
+    const auto original = read_saved();
+    const auto sidecar = game_storage::StatePath(game, "stitching_generation_id");
+    const auto previous = game_storage::StatePath(game, "original_generation_id");
+    fs::rename(sidecar, previous);
+    {
+      const auto maps = Take(stitching::lock_validated_stitching_artifacts(game.string(), 2048));
+      Check(maps.artifact_lock && maps.generation_id != alignment_generation, "Expected a different valid generation");
+    }
+    const auto replaced = program::RunAmdCalibrationGraph(pass);
+    Check(
+        !replaced.ok() && alignment_generation == pass.expected_hugin_generation &&
+            YAML::Dump(read_saved()) == YAML::Dump(original) &&
+            !fs::exists(game_storage::StatePath(game, "rink_mask_0.png")),
+        "Timed mask published or adopted replacement maps for the same calibration owner");
+    fs::rename(previous, sidecar);
+  }
   {
     const auto original = read_saved();
     auto changed = YAML::Clone(original);

@@ -15,6 +15,8 @@ struct AmdCalibrationGraphRequest {
   std::string camera_fingerprint;
   GstClockTime position, playback_start;
   std::function<bool()> cancelled;
+  // Empty when this pass solves a new alignment. A pass using retained maps must load this generation.
+  std::string expected_hugin_generation;
   // Set only on success to the artifact generation confirmed by this pass.
   std::string* validated_hugin_generation = nullptr;
 };

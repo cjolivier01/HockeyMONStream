@@ -299,19 +299,13 @@ hm::program::ProgramCalibrationRequest Calibrate(
     launch.frame_offsets = saved.frame_offsets;
     launch.flips = saved.flips;
   }
-  if (pending_mask && !reserved.alignment_complete) {
-    const auto width = Take(hm::program::ResolveCalibrationMaxWidth(launch.configuration));
-    Require(
-        Take(hm::stitching::is_stitching_configured(launch.game.string(), width)),
-        "The retained alignment no longer matches the saved artifacts");
+  const auto width = Take(hm::program::ResolveCalibrationMaxWidth(launch.configuration));
+  if (reuse_maps) {
+    auto maps = Take(hm::stitching::lock_validated_stitching_artifacts(launch.game.string(), width));
+    Require(bool(maps.artifact_lock), "The retained alignment no longer matches the saved artifacts");
+    completed.hugin_generation = std::move(maps.generation_id);
   }
   if (reserved.alignment_complete) {
-    const auto width = launch.configuration.values["stitching"]["max_output_width"].as<int>();
-    {
-      auto maps = Take(hm::stitching::lock_validated_stitching_artifacts(launch.game.string(), width));
-      Require(bool(maps.artifact_lock), "The completed alignment no longer matches the saved artifacts");
-      completed.hugin_generation = std::move(maps.generation_id);
-    }
     if (!make_mask) {
       Status(
           hm::program::CompleteProgramAlignment(
@@ -391,6 +385,7 @@ hm::program::ProgramCalibrationRequest Calibrate(
              position,
              start,
              cancelled,
+             completed.hugin_generation,
              &completed.hugin_generation}));
     if (pass == AmdCalibrationPass::kAlignment)
       Status(
