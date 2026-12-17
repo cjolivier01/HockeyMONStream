@@ -29,8 +29,9 @@ A promoted frame selection keeps its original scan reference and the physical
 timestamps of its chosen frames. Changing Defaults cannot move that scan.
 If Play discovers missing alignment maps, the existing owner must still use
 its recorded capture. An unguarded forced solve gets a new owner and can start
-elsewhere. The separate NVIDIA configure-only stage uses the same capture
-positions. Playback and mask preparation with valid maps keep their own seek
+elsewhere. A first NVIDIA solve that inherits a nonzero reference records it
+under the new generation so its extractor and saved matches use that reference.
+The separate NVIDIA configure-only stage uses the same capture positions. Playback and mask preparation with valid maps keep their own seek
 positions.
 
 Prefer player-rich frames is available for either reference sign. An end-relative

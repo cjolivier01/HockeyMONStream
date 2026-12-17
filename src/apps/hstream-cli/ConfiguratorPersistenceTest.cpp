@@ -7069,6 +7069,52 @@ game:
       "runtime-discovered missing mappings with custom projection parameters must share the reserved owner before "
       "Hugin publication can begin");
 
+  for (const bool separate : {false, true}) {
+    const std::string name = separate ? "first-negative-configure-only" : "first-negative-one-pass";
+    const fs::path game = games / name;
+    fs::create_directories(game / "_hockeymon");
+    auto first = YAML::Clone(runtime_claim_config);
+    first.remove("hstream_ui");
+    first["pipeline"]["hmstitcher"]["one-pass-mode"] = int(!separate);
+    first["pipeline"]["hmstitcher"]["configure-only"] = int(separate);
+    first["stitching"]["rink_mask_frame_time"] = "auto";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(first) + "\n").ok(), "Stage first signed solve");
+    hm::Configurator launch(name, baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        launch.configure().ok() && launch.apply_config_item("stitching.stitch_frame_time", "-00:00:01").ok(),
+        "Resolve signed first-run reference above the private game");
+    const auto status = launch.complete_configuration(false, false, false, {}, false, -1.0, {}, false, 5 * GST_SECOND);
+    const auto saved = YAML::LoadFile((game / "_hockeymon/config.yaml").string());
+    const auto owner = launch.active_stitching_invalidation_id();
+    const auto reference = hm::stitching::saved_stitch_frame_time(saved);
+    if (owner.empty() || !reference)
+      std::cerr << name << " could not reserve the first reference: " << status << '\n';
+    ok &= expect(
+        !absl::IsAborted(status) && launch.stitching_matcher_model_required() && launch.uses_calibration_position() &&
+            !owner.empty() && reference == "-00:00:01" && !hm::get_node(saved, "stitching.stitch_frame_time") &&
+            hm::stitching::validate_stitching_capture_reference(saved, owner, -GST_SECOND, 5 * GST_SECOND).ok() &&
+            absl::IsAborted(
+                hm::stitching::validate_stitching_capture_reference(saved, owner, -GST_SECOND, 10 * GST_SECOND)),
+        "A first multi-pair solve must bind the inherited signed reference and its actual Playback start");
+  }
+
+  {
+    const fs::path game = games / "unowned-reference-conflict";
+    fs::create_directories(game / "_hockeymon");
+    auto config = YAML::Clone(runtime_claim_config);
+    config.remove("hstream_ui");
+    config["stitching"]["stitch_frame_time"] = "-00:00:02";
+    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(config) + "\n").ok(), "Stage saved reference");
+    hm::Configurator launch(game.filename().string(), baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+    ok &= expect(
+        launch.configure().ok() && launch.apply_config_item("stitching.stitch_frame_time", "-00:00:01").ok(),
+        "Load conflicting launch-only reference");
+    const auto status = launch.complete_configuration(false, false, false, {}, false, -1.0, {}, false, 5 * GST_SECOND);
+    ok &= expect(
+        absl::IsFailedPrecondition(status) && status.message().find("--stitch-frame-time") != std::string::npos,
+        "An unowned solve cannot use its private reference after seeking to a different launch time");
+  }
+
   // Ordinary Play discovers lost maps only after inspecting the completed alignment.
   // Its first capture and an already-loaded peer must use the same physical pair.
   {

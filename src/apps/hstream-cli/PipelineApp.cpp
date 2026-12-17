@@ -1511,11 +1511,17 @@ absl::Status PipelineApplication::configureInstances(
       const char* run_owner = g_getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
       const bool follow_forced_owner = force_reconfigure_ && !clean_stitching_expected_invalidation_id_ && run_owner &&
           *run_owner && !clean_only_requested;
+      // All contexts are loaded before the first can reserve a previously unowned capture.
+      const bool follow_new_owner = !published_calibration_owner_.empty() && !clean_only_requested &&
+          !clean_stitching_expected_invalidation_id_ &&
+          hm::get_node_value(
+              app_ctx->configurator().config(), "hstream_ui.stitching_calibration.invalidation_id", std::string()) !=
+              published_calibration_owner_;
       const std::string expected_owner = follow_forced_owner ? run_owner
+          : follow_new_owner                                 ? published_calibration_owner_
           : clean_stitching_expected_invalidation_id_        ? clean_stitching_expected_invalidation_id_
                                                              : "";
-      // Contexts are loaded together, before the first forced context replaces the game's owner.
-      if (follow_forced_owner)
+      if (follow_forced_owner || follow_new_owner)
         HM_RETURN_IF_ERROR(app_ctx->load_config());
       if (!app_ctx->underlay_config("pipeline", app_ctx->app_config_file())) {
         NVGSTDS_ERR_MSG_V("Failed to merge in config file '%s'", app_ctx->app_config_file().c_str());
@@ -1533,12 +1539,12 @@ absl::Status PipelineApplication::configureInstances(
         std::map<std::string, std::string> layer;
         for (const std::map<std::string, std::string>& options : pipeline_options_) {
           for (const auto& kv_item : options) {
-            // Legacy stage -1 deliberately ignores playback overrides, but
-            // calibration still needs the selected memory policy, and the
-            // renderer of the maps this stage makes.
+            // The separate solve consumes the same capture clock as one-pass.
+            // Program output overrides still belong to the playback stage.
             if (current_stage_ < 0 && kv_item.first != "runtime.gpu_memory_profile" &&
                 kv_item.first != "runtime.gpu-memory-profile" && kv_item.first != "stitching.canvas_renderer" &&
-                kv_item.first != "pipeline.hmstitcher.canvas-renderer") {
+                kv_item.first != "pipeline.hmstitcher.canvas-renderer" &&
+                kv_item.first != "stitching.stitch_frame_time" && kv_item.first != "playback.start_seconds") {
               continue;
             }
             layer[kv_item.first] = kv_item.second;
@@ -1840,6 +1846,7 @@ absl::Status PipelineApplication::configureInstances(
         if (!g_setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", active_invalidation_id.c_str(), /*overwrite=*/TRUE)) {
           return absl::InternalError("Unable to publish the saved stitching invalidation ID to runtime plugins");
         }
+        published_calibration_owner_ = active_invalidation_id;
       }
       constexpr const char* kCalibrationRunGenerationPath =
           "pipeline.hmstitcher.private-properties.calibration-run-generation";

@@ -1355,6 +1355,43 @@ absl::Status StitcherPriv::configure_one_pass_from_surfaces(
   }});
 }
 
+absl::Status StitcherPriv::solve_calibration(
+    const std::vector<hm::stitching::StitchingCalibrationFramePair>& frame_pairs) {
+  // The next load in this process can adopt images rendered by this solve.
+  const stitching::HuginProject::RenderedImagesRequest rendered_images;
+  const auto cancelled = [this] { return calibration_cancelled_.load(std::memory_order_acquire); };
+  if (end_relative_calibration_) {
+    std::optional<YAML::Node> config;
+    HM_ASSIGN_OR_RETURN(
+        config, stitching::load_game_config_file(hm::game_storage::StatePath(config_file_, "config.yaml")));
+    if (!config)
+      return absl::NotFoundError("Calibration config disappeared");
+    std::vector<stitching::CalibrationFrameInput> inputs;
+    HM_ASSIGN_OR_RETURN(
+        inputs,
+        stitching::EndRelativeCalibrationInputs(
+            config_file_, *config, calibration_frame_count_, cancelled, calibration_playback_start_ns_));
+    return stitching::configure_stitching(
+        config_file_,
+        inputs,
+        calibration_invalidation_id_,
+        cancelled,
+        max_output_width_,
+        captured_frame_selection_fingerprint_,
+        materialize_selected_frames_only_,
+        canvas_renderer_);
+  }
+  return stitching::configure_stitching(
+      config_file_,
+      frame_pairs,
+      calibration_invalidation_id_,
+      cancelled,
+      max_output_width_,
+      captured_frame_selection_fingerprint_,
+      materialize_selected_frames_only_,
+      canvas_renderer_);
+}
+
 absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
     const std::vector<hm::stitching::StitchingCalibrationFramePair>& frame_pairs) {
   if (frame_pairs.empty()) {
@@ -1397,42 +1434,7 @@ absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
         }
         orientation_ran_ = true;
       }
-      // This element's next load takes what the solve renders in process: ask for its images.
-      const stitching::HuginProject::RenderedImagesRequest rendered_images;
-      absl::Status configure_status;
-      if (end_relative_calibration_) {
-        auto config = stitching::load_game_config_file(hm::game_storage::StatePath(config_file_, "config.yaml"));
-        if (!config.ok() || !*config)
-          return config.ok() ? absl::NotFoundError("Calibration config disappeared") : config.status();
-        std::vector<stitching::CalibrationFrameInput> inputs;
-        HM_ASSIGN_OR_RETURN(
-            inputs,
-            stitching::EndRelativeCalibrationInputs(
-                config_file_,
-                **config,
-                calibration_frame_count_,
-                [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
-                calibration_playback_start_ns_));
-        configure_status = stitching::configure_stitching(
-            config_file_,
-            inputs,
-            calibration_invalidation_id_,
-            [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
-            max_output_width_,
-            captured_frame_selection_fingerprint_,
-            materialize_selected_frames_only_,
-            canvas_renderer_);
-      } else {
-        configure_status = stitching::configure_stitching(
-            config_file_,
-            frame_pairs,
-            calibration_invalidation_id_,
-            [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
-            max_output_width_,
-            captured_frame_selection_fingerprint_,
-            materialize_selected_frames_only_,
-            canvas_renderer_);
-      }
+      const auto configure_status = solve_calibration(frame_pairs);
       if (!configure_status.ok()) {
         std::cerr << configure_status << "\n" << std::flush;
         if (absl::IsCancelled(configure_status)) {
@@ -2527,17 +2529,7 @@ absl::Status StitcherPriv::GenerateOutput(
           // resolved Left/Right assignment. Rediscovery here would discard
           // runtime-only scoreboard exclusions and explicit camera roles.
           orientation_ran_ = true;
-          // The stage this process runs next, when there is one, loads what this solve renders.
-          const stitching::HuginProject::RenderedImagesRequest rendered_images;
-          absl::Status configure_status = stitching::configure_stitching(
-              config_file_,
-              batch_calibration_frame_pairs,
-              calibration_invalidation_id_,
-              [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
-              max_output_width_,
-              captured_frame_selection_fingerprint_,
-              /*materialize_selected_frames_only=*/false,
-              canvas_renderer_);
+          const auto configure_status = solve_calibration(batch_calibration_frame_pairs);
           if (!configure_status.ok()) {
             std::cerr << configure_status << "\n" << std::flush;
             return to_status(CudaStatus(
