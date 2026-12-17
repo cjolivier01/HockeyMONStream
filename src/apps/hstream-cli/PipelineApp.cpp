@@ -7287,6 +7287,10 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       g_printerr("runtime command failed: process pause/resume requires a positive generation\n");
       return false;
     }
+    if (prepare_process_pause && runtime_seek_pending_) {
+      g_printerr("runtime process pause failed: seek still pending\n");
+      return false;
+    }
     if (prepare_process_pause && generation > process_pause_generation_) {
       // Freeze the shared GStreamer clock and the audio device before the UI
       // stops process threads. Otherwise the physical playback cursor advances
@@ -7727,6 +7731,7 @@ bool PipelineApplication::seek_runtime_impl(
   // Reopen sources at the selected epoch using the startup chapter/keyframe
   // planner. Retain the GPU processing graph; only legacy preview topologies
   // and standalone audio need the full reconstruction fallback.
+  runtime_seek_blocks_pause_.store(true, std::memory_order_release);
   runtime_seek_pending_ = RuntimeSeekPending{
       .app_ctx = app_context,
       .generation = generation,
@@ -7885,9 +7890,12 @@ void PipelineApplication::advance_runtime_seek() {
   // state. Recheck the blocked pads after publication as well as listening for
   // the one-shot bus notification, so an early notification cannot stall seek.
   position_initial_sources_if_ready(app_context);
+  if (try_complete_runtime_seek())
+    return;
   if (std::chrono::steady_clock::now() >= pending.deadline) {
     runtime_seek_frame_generation_.store(0, std::memory_order_release);
-    finish_runtime_seek("failed", "first-frame-timeout");
+    finish_runtime_seek(
+        "failed", pending.first_frame_pts_ns == GST_CLOCK_TIME_NONE ? "first-frame-timeout" : "playing-timeout");
     app_context->return_value = -1;
     app_context->quit = TRUE;
     quit_ = TRUE;
@@ -7895,6 +7903,40 @@ void PipelineApplication::advance_runtime_seek() {
       g_main_loop_quit(main_loop_);
     }
   }
+}
+
+// The first output can precede or follow the end of preroll. Complete on
+// whichever bus message comes last, before an unpaced pipeline can reach EOS.
+// The recurring main-context check also covers asynchronous state changes.
+bool PipelineApplication::try_complete_runtime_seek() {
+  const auto& pending = *runtime_seek_pending_;
+  AppCtx* app_context = pending.app_ctx;
+  if (pending.first_frame_pts_ns == GST_CLOCK_TIME_NONE || app_context->return_value != 0 || app_context->quit ||
+      app_context->eos_received || !pending.pipeline || pending.pipeline != app_context->pipeline.pipeline)
+    return false;
+  GstState current = GST_STATE_NULL;
+  GstState next = GST_STATE_VOID_PENDING;
+  const auto state = gst_element_get_state(pending.pipeline, &current, &next, 0);
+  if (state == GST_STATE_CHANGE_FAILURE || current != GST_STATE_PLAYING || next != GST_STATE_VOID_PENDING)
+    return false;
+  const uint64_t pts_ns = pending.first_frame_pts_ns;
+  uint64_t achieved_position_ns = pending.target_ns;
+  if (app_context->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
+    achieved_position_ns = pts_ns > G_MAXUINT64 - pending.target_ns ? G_MAXUINT64 : pending.target_ns + pts_ns;
+  } else if (app_context->pipeline.multi_src_bin.has_uri_playlist && pending.target_ns == 0) {
+    // Untrimmed chapters can have a nonzero media origin. The position is
+    // still zero, while the source PTS in the reply stays on the media clock.
+    achieved_position_ns = 0;
+  } else if (pts_ns >= start_time_ns_) {
+    achieved_position_ns = pts_ns - start_time_ns_;
+  }
+  const uint64_t horizon_ns = playback_horizon_ns(app_context);
+  if (horizon_ns != GST_CLOCK_TIME_NONE) {
+    achieved_position_ns = std::min(achieved_position_ns, horizon_ns);
+  }
+  resume_perf_measurement(&app_context->perf_struct);
+  finish_runtime_seek("ok", nullptr, achieved_position_ns, pts_ns);
+  return true;
 }
 
 void PipelineApplication::finish_runtime_seek(
@@ -7908,6 +7950,7 @@ void PipelineApplication::finish_runtime_seek(
   runtime_seek_frame_generation_.store(0, std::memory_order_release);
   const RuntimeSeekPending completed = std::move(*runtime_seek_pending_);
   runtime_seek_pending_.reset();
+  runtime_seek_blocks_pause_.store(false, std::memory_order_release);
   const bool succeeded = std::string(status) == "ok";
   if (succeeded && completed.app_ctx && completed.pipeline == completed.app_ctx->pipeline.pipeline) {
     // The output observer stays fenced through preroll and initial source
@@ -7916,11 +7959,12 @@ void PipelineApplication::finish_runtime_seek(
       g_object_set_data(G_OBJECT(tracker), hm::tracking::kCameraSeekState, nullptr);
   }
   g_print(
-      "HSTREAM_SEEK_TIMING generation=%" G_GUINT64_FORMAT " elapsed_ms=%lld\n",
+      "HSTREAM_SEEK_TIMING generation=%" G_GUINT64_FORMAT " elapsed_ms=%lld source_pts_ns=%" G_GUINT64_FORMAT "\n",
       completed.generation,
       static_cast<long long>(
           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - completed.started)
-              .count()));
+              .count()),
+      source_pts_ns);
   if (reason) {
     g_print(
         "HSTREAM_SEEK status=%s generation=%" G_GUINT64_FORMAT " reason=%s\n", status, completed.generation, reason);
@@ -8544,24 +8588,19 @@ void PipelineApplication::handle_bus_message(AppCtx* app_ctx, GstMessage* messag
     if (structure && gst_structure_has_name(structure, "hstream-runtime-seek-frame") &&
         gst_structure_get_uint64(structure, "generation", &generation) &&
         gst_structure_get_uint64(structure, "pts-ns", &pts_ns) && generation == runtime_seek_pending_->generation) {
-      uint64_t achieved_position_ns = runtime_seek_pending_->target_ns;
-      if (app_ctx->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured) {
-        achieved_position_ns = pts_ns > G_MAXUINT64 - runtime_seek_pending_->target_ns
-            ? G_MAXUINT64
-            : runtime_seek_pending_->target_ns + pts_ns;
-      } else if (pts_ns >= start_time_ns_) {
-        achieved_position_ns = pts_ns - start_time_ns_;
-      }
-      const uint64_t horizon_ns = playback_horizon_ns(app_ctx);
-      if (horizon_ns != GST_CLOCK_TIME_NONE) {
-        achieved_position_ns = std::min(achieved_position_ns, horizon_ns);
-      }
-      resume_perf_measurement(&app_ctx->perf_struct);
-      finish_runtime_seek("ok", nullptr, achieved_position_ns, pts_ns);
+      // The first output can reach the bus while the sinks are still prerolling.
+      // Keep this exact timestamp for the reply, even if later frames arrive.
+      if (runtime_seek_pending_->first_frame_pts_ns == GST_CLOCK_TIME_NONE)
+        runtime_seek_pending_->first_frame_pts_ns = pts_ns;
+      try_complete_runtime_seek();
     }
     return;
   }
   switch (GST_MESSAGE_TYPE(message)) {
+    case GST_MESSAGE_STATE_CHANGED:
+      if (GST_MESSAGE_SRC(message) == GST_OBJECT(runtime_seek_pending_->pipeline))
+        try_complete_runtime_seek();
+      break;
     case GST_MESSAGE_ERROR:
       runtime_seek_frame_generation_.store(0, std::memory_order_release);
       finish_runtime_seek("failed", "pipeline-error");
@@ -9455,6 +9494,8 @@ gboolean PipelineApplication::event_thread_func() {
       print_runtime_commands();
       break;
     case 'p':
+      if (runtime_seek_blocks_pause_.load(std::memory_order_acquire))
+        break;
       for (i = 0; i < app_ctx.size(); i++)
         if (app_ctx[i])
           pause_pipeline(app_ctx[i].get());
@@ -9576,6 +9617,8 @@ gpointer PipelineApplication::nvds_x_event_thread() {
           r = XKeysymToKeycode(display_, XK_R);
           q = XKeysymToKeycode(display_, XK_Q);
           if (e.xkey.keycode == p) {
+            if (runtime_seek_blocks_pause_.load(std::memory_order_acquire))
+              break;
             for (i = 0; i < app_ctx.size(); i++)
               if (app_ctx[i])
                 pause_pipeline(app_ctx[i].get());
@@ -10081,8 +10124,8 @@ gboolean PipelineApplication::recreate_pipeline_impl(
     NVGSTDS_ERR_MSG_V("Failed to restore initial pipeline position: %s", position_status.ToString().c_str());
     return FALSE;
   }
-  if (app_ctx_ptr->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured &&
-      !arm_uri_playlist_initial_seeks(&app_ctx_ptr->pipeline.multi_src_bin)) {
+  if ((app_ctx_ptr->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured || runtime_seek_restart) &&
+      !arm_uri_playlist_initial_seeks(&app_ctx_ptr->pipeline.multi_src_bin, runtime_seek_restart)) {
     NVGSTDS_ERR_MSG_V("Failed to arm replacement URI-playlist chapter seeks before preroll");
     return FALSE;
   }
@@ -10453,7 +10496,7 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
     g_printerr("Source seek positioning failed: %s\n", positioned.ToString().c_str());
     return FALSE;
   }
-  if (sources.uri_playlist_initial_offsets_configured && !arm_uri_playlist_initial_seeks(&sources)) {
+  if (!arm_uri_playlist_initial_seeks(&sources, /*hold_for_publication=*/true)) {
     g_printerr("Could not arm the replacement playlist chapter seeks\n");
     return FALSE;
   }
@@ -10550,6 +10593,11 @@ void PipelineApplication::runtime_seek_recreation_worker(AppCtx* app_ctx, uint64
     g_printerr("Runtime seek reconstruction threw an exception: %s\n", error.what());
   } catch (...) {
     g_printerr("Runtime seek reconstruction threw an unknown exception\n");
+  }
+  if (success && target_ns == 0) {
+    const guint delay_ms = test_delay_ms("HM_TEST_RUNTIME_SEEK_REWIND_PUBLICATION_DELAY_MS");
+    if (delay_ms > 0)
+      g_usleep(static_cast<gulong>(delay_ms) * 1000);
   }
   RuntimeSeekRecreationResult result{
       .application = this,

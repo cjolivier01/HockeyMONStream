@@ -185,11 +185,12 @@ class PipelineProcess {
   bool WaitForProgressAtOrBeyond(
       int minimum_video_seconds,
       size_t after = 0,
-      std::chrono::seconds timeout = std::chrono::seconds(8)) {
+      std::chrono::seconds timeout = std::chrono::seconds(8),
+      int* reported_seconds = nullptr) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (std::chrono::steady_clock::now() < deadline) {
       Drain();
-      if (HasProgressAtOrBeyond(minimum_video_seconds, after)) {
+      if (HasProgressAtOrBeyond(minimum_video_seconds, after, reported_seconds)) {
         return true;
       }
       int status = 0;
@@ -201,7 +202,7 @@ class PipelineProcess {
       ::poll(&fd, 1, 50);
     }
     Drain();
-    return HasProgressAtOrBeyond(minimum_video_seconds, after);
+    return HasProgressAtOrBeyond(minimum_video_seconds, after, reported_seconds);
   }
 
   bool WaitForExit(
@@ -266,7 +267,7 @@ class PipelineProcess {
     return ready();
   }
 
-  bool HasProgressAtOrBeyond(int minimum_video_seconds, size_t after) const {
+  bool HasProgressAtOrBeyond(int minimum_video_seconds, size_t after, int* reported_seconds) const {
     size_t position = after;
     while ((position = output_text_.find("**PERF:", position)) != std::string::npos) {
       const size_t line_end = output_text_.find('\n', position);
@@ -277,6 +278,8 @@ class PipelineProcess {
         int seconds = 0;
         if (std::sscanf(output_text_.c_str() + video_position, "Video %d:%d:%d", &hours, &minutes, &seconds) == 3 &&
             hours * 3600 + minutes * 60 + seconds >= minimum_video_seconds) {
+          if (reported_seconds)
+            *reported_seconds = hours * 3600 + minutes * 60 + seconds;
           return true;
         }
       }
@@ -783,7 +786,7 @@ bool verify_playlist_clock(const fs::path& executable, const fs::path& root, con
               "URI-MULTIPLE",
               "RENDER",
               false,
-              {},
+              {{"HM_TEST_RUNTIME_SEEK_REWIND_PUBLICATION_DELAY_MS", "500"}},
               {"--render-realtime",
                "--options=pipeline.primary-gie.enable=0,pipeline.hmstitcher.enable=0,"
                "pipeline.ds-playtracker.enable=0,pipeline.player-analytics.enable=0"}),
@@ -791,8 +794,9 @@ bool verify_playlist_clock(const fs::path& executable, const fs::path& root, con
     return false;
   size_t progress_mark = 0;
   for (const unsigned generation : {1U, 3U}) {
+    int elapsed = 0;
     if (!expect(
-            playback.WaitForProgressAtOrBeyond(1, progress_mark, std::chrono::seconds(12)),
+            playback.WaitForProgressAtOrBeyond(1, progress_mark, std::chrono::seconds(12), &elapsed),
             "a zero-origin playlist must report completed output"))
       return false;
     const auto seek_mark = playback.Mark();
@@ -804,24 +808,60 @@ bool verify_playlist_clock(const fs::path& executable, const fs::path& root, con
             "relative seek from the zero epoch must complete"))
       return false;
     const auto target = std::strtoull(line.c_str() + response.size(), nullptr, 10);
+    // PERF truncates to whole seconds. Allow the rest of that second and
+    // three more frames at 15 fps for command dispatch and frame alignment.
+    const auto expected = (elapsed + 10ULL) * 1'000'000'000ULL;
+    std::cout << "generation=" << generation << " elapsed_s=" << elapsed << " target_ns=" << target << '\n';
     if (!expect(
-            target >= 10'000'000'000ULL && target < 60'000'000'000ULL,
-            "relative +10s shortly after the origin must remain in the first minute"))
+            elapsed < 5 && target >= expected && target < expected + 1'200'000'000ULL,
+            "relative +10s must advance from the reported playback second"))
       return false;
     if (generation == 1) {
       const auto rewind_mark = playback.Mark();
       if (!expect(
               playback.Send("@seek 0 2\n") &&
-                  playback.WaitFor("HSTREAM_SEEK status=ok generation=2 position_ns=0", rewind_mark),
-              "rewind without an initial chapter trim must present its first output"))
+                  playback.WaitFor("HSTREAM_SEEK status=ok generation=2 position_ns=0", rewind_mark) &&
+                  playback.WaitFor(" source_pts_ns=0\n", rewind_mark),
+              "rewind without an initial chapter trim must present its first output")) {
+        playback.DumpOutput();
         return false;
+      }
       progress_mark = playback.Mark();
     }
   }
   int exit_code = -1;
-  return expect(
-      playback.Interrupt() && playback.WaitForExit(&exit_code) && exit_code == 0,
-      "the playlist clock fixture must stop normally");
+  if (!expect(
+          playback.Interrupt() && playback.WaitForExit(&exit_code) && exit_code == 0,
+          "the playlist clock fixture must stop normally")) {
+    std::cerr << "Stop exit code " << exit_code << '\n';
+    playback.DumpOutput();
+    return false;
+  }
+  // Without a real-time sink the last second may finish before the next
+  // main-loop timer. The seek reply must precede the endpoint EOS.
+  PipelineProcess endpoint;
+  const auto unequal = root / "clock-endpoint.yaml";
+  exit_code = -1;
+  if (!expect(
+          write_playlist_seek_config(unequal, video, tracker, 1) &&
+              endpoint.Start(
+                  executable,
+                  unequal,
+                  "URI-MULTIPLE",
+                  "RENDER",
+                  true,
+                  {},
+                  {"--options=pipeline.primary-gie.enable=0,pipeline.hmstitcher.enable=0,"
+                   "pipeline.ds-playtracker.enable=0,pipeline.player-analytics.enable=0"}) &&
+              endpoint.WaitFor("Pipeline running") && endpoint.Send("@seek 60000000000 4\n") &&
+              endpoint.WaitFor(
+                  "HSTREAM_SEEK status=ok generation=4 position_ns=59000000000", 0, std::chrono::seconds(20)) &&
+              endpoint.WaitForExit(&exit_code, std::chrono::seconds(20)) && exit_code == 0,
+          "unpaced endpoint seek must complete before clean EOS")) {
+    endpoint.DumpOutput();
+    return false;
+  }
+  return true;
 }
 
 bool verify_managed_stop_publication(const fs::path& executable, const fs::path& root, const fs::path& video) {

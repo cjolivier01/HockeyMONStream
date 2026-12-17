@@ -218,6 +218,7 @@ class PipelineApplication {
   void remember_scoreboard_selection(AppCtx* app_ctx, GstObject* source, const std::string& epoch);
   static void handle_bus_message_static(AppCtx* app_ctx, GstMessage* message);
   void handle_bus_message(AppCtx* app_ctx, GstMessage* message);
+  bool try_complete_runtime_seek();
   void finish_runtime_seek(
       const char* status,
       const char* reason = nullptr,
@@ -460,6 +461,7 @@ class PipelineApplication {
     GstElement* pipeline{nullptr};
     uint64_t generation{0};
     uint64_t target_ns{0};
+    uint64_t first_frame_pts_ns{GST_CLOCK_TIME_NONE};
     RuntimeSeekPhase phase{RuntimeSeekPhase::kRecreating};
     std::chrono::steady_clock::time_point deadline;
     std::chrono::steady_clock::time_point started{std::chrono::steady_clock::now()};
@@ -469,6 +471,8 @@ class PipelineApplication {
   std::thread runtime_seek_recreation_thread_;
   std::mutex runtime_seek_recreation_result_mu_;
   std::optional<RuntimeSeekRecreationResult> runtime_seek_recreation_result_;
+  // Also read from the X event thread, which cannot inspect runtime_seek_pending_.
+  std::atomic<bool> runtime_seek_blocks_pause_{false};
   std::atomic<bool> runtime_seek_recreation_active_{false};
   std::atomic<bool> pipeline_recreation_active_{false};
   std::mutex pipeline_access_mu_;
