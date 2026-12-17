@@ -4599,7 +4599,8 @@ void exercise(
     bool gpu,
     const QString& log_path,
     bool player_selection = false,
-    bool browse = false) {
+    bool browse = false,
+    bool preview_recovery = false) {
   const QString anchor = player_selection ? qEnvironmentVariable("HSTREAM_TEST_PLAYER_ANCHOR", "00:00:00") : "00:00:00";
   const QByteArray original_config = read(game + "/_hockeymon/config.yaml");
   const QStringList original_files = QDir(game).entryList(QDir::Files);
@@ -4701,6 +4702,80 @@ void exercise(
         inspect_finished_candidate(dialog, initial_rows, true) == busy_panorama, "Selected panorama changed at idle");
     answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
     require(wait_until([&] { return !dialog.isVisible(); }, 1000), "Keeping results did not close the dialog");
+    return;
+  }
+  if (preview_recovery) {
+    const auto store = OpenStitchingExperimentStore(game.toStdString());
+    require(store.ok(), "Cannot read the preview workspace");
+    auto* play = widget<QPushButton>(dialog, "previewStitchExperimentButton");
+    auto* stop = widget<QPushButton>(dialog, "stopStitchExperimentPreviewButton");
+    auto* loop = widget<QCheckBox>(dialog, "stitchExperimentLoop");
+    widget<QTimeEdit>(dialog, "stitchExperimentPreviewStart")->setTime(QTime(0, 0, 5));
+    const auto token = [&](int row) -> std::string {
+      const auto current = LoadStitchingExperimentStore(*store);
+      if (!current.ok())
+        return {};
+      std::string owner;
+      const int points = table->item(row, 1)->text().toInt();
+      for (const auto& candidate : current->experiments) {
+        if (candidate.process_session_id == 0 && candidate.process_token.empty())
+          continue;
+        if (!owner.empty() || candidate.workspace.settings.control_points != points ||
+            candidate.process_session_id <= 0 || candidate.process_token.empty())
+          return {};
+        owner = candidate.process_token;
+      }
+      return owner;
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+      const int row = initial_rows + pass;
+      require(table->item(row, 5)->text() == "Ready", "Missing completed candidate");
+      table->selectRow(row);
+      loop->setChecked(pass == 1);
+      widget<QSpinBox>(dialog, "stitchExperimentPreviewDuration")->setValue(pass ? 5 : 25);
+      const auto offset = log->toPlainText().size();
+      require(play->isEnabled(), "Cannot start the next preview");
+      play->click();
+      require(
+          wait_until(
+              [&] { return stop->isEnabled() && log->toPlainText().mid(offset).contains("message=first GPU frame presented"); },
+              120000),
+          "No GPU preview presentation");
+      const auto first = token(row);
+      require(!first.empty(), "Preview lacks a process owner");
+      if (pass == 0) {
+        table->selectRow(row + 1);
+        require(
+            table->currentRow() == row + 1 && !play->isEnabled() && token(row) == first,
+            "Selection replaced a running preview");
+      } else {
+        require(
+            wait_until(
+                [&] {
+                  const auto next = token(row);
+                  return stop->isEnabled() && !next.empty() && next != first;
+                },
+                120000),
+            "Loop did not restart with a fresh owner");
+      }
+      stop->click();
+      require(
+          wait_until([&] { return play->isEnabled() && !stop->isEnabled(); }, 60000),
+          "Preview did not stop");
+      const auto saved = LoadStitchingExperimentStore(*store);
+      require(
+          saved.ok() &&
+              std::all_of(saved->experiments.begin(), saved->experiments.end(), [](const auto& candidate) {
+                return candidate.process_session_id == 0 && candidate.process_token.empty();
+              }),
+          "Stop retained a preview owner");
+      std::cout << "Stopped " << (pass ? "restarted loop" : "first passage after selection change") << std::endl;
+    }
+    answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
+    require(wait_until([&] { return !dialog.isVisible(); }, 10000), "Keeping previews did not close the dialog");
+    const auto idle = hm::game_operation::Inspect(game.toStdString());
+    require(idle.ok() && !idle->has_value(), "Dialog retained game ownership after Close");
+    require(read(game + "/_hockeymon/config.yaml") == original_config, "Preview replaced Main");
     return;
   }
   if (gpu) {
@@ -5035,7 +5110,7 @@ int main(int argc, char** argv) {
     // Real mode requires a disposable game copy: explicit selection changes it.
     if (argc == 5 &&
         (QString(argv[1]) == "--gpu-smoke" || QString(argv[1]) == "--gpu-player-smoke" ||
-         QString(argv[1]) == "--gpu-browse")) {
+         QString(argv[1]) == "--gpu-browse" || QString(argv[1]) == "--gpu-preview-recovery")) {
       const QString repo = QString::fromLocal8Bit(argv[3]);
       exercise(
           QString::fromLocal8Bit(argv[2]),
@@ -5044,7 +5119,8 @@ int main(int argc, char** argv) {
           true,
           QString::fromLocal8Bit(argv[4]),
           QString(argv[1]) == "--gpu-player-smoke",
-          QString(argv[1]) == "--gpu-browse");
+          QString(argv[1]) == "--gpu-browse",
+          QString(argv[1]) == "--gpu-preview-recovery");
     } else {
       QTemporaryDir fixture;
       require(fixture.isValid(), "Cannot create test workspace");

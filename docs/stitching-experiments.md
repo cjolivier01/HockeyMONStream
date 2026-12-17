@@ -489,6 +489,13 @@ the first saved panorama, captured pair and retained runner log during the secon
 against that row, compares the image again at idle, and checks that editing becomes available. It closes with both
 results retained. A solve that finishes before the inspection does not qualify.
 
+For preview ownership use `--gpu-preview-recovery` with the three `--gpu-smoke` arguments, an X11 display,
+a fresh game copy and `HSTREAM_TEST_STITCHING_CONTROL_POINTS=1500,1600`. After both solves, the test selects
+the second candidate during the first preview. Play must stay disabled and the original process must retain
+ownership. After Stop, it plays the other row with a five-second loop, waits for a different process token
+and stops the new passage. Both stops must clear candidate process ownership. Closing the dialog must also
+release the game operation and leave the main configuration unchanged.
+
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.
 It then reopens the dialog, inspects Main without a runner, and solves another same-count option from retained PNGs,
