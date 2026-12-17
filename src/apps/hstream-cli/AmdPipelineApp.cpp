@@ -687,7 +687,9 @@ void CleanStitching(
       // for this launch can disagree with it. The dedicated edit is reconciled below.
       const auto requested = args.saved_stitch_time ? std::nullopt
           : hm::get_node(launch.configuration.layers.back(), "stitching.stitch_frame_time");
-      Status(checked_stitch_frame_reference(saved, requested).status());
+      const auto bound = Take(checked_stitch_frame_reference(saved, requested));
+      if (requested)
+        Status(checked_selected_frame_reference(saved, bound, *requested).status());
       bool publish = args.saved_stitch_time && OverrideCleanReference(launch, *args.saved_stitch_time, saved, owner);
       if (owner.empty() && active &&
           hm::get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending")

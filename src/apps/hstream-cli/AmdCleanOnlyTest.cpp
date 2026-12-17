@@ -268,19 +268,32 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   for (const bool wrapped : {false, true}) {
     auto retained = YAML::Clone(saved);
     retained["stitching"]["calibration_frame_selection"] = Selected(game, wrapped);
-    write(retained);
     const std::string original = wrapped ? "-00:00:01.000" : "00:00:05.000";
+    write(retained);
     Check(
-        !run({"--clean", "--stitch-frame-time=00:00:00", guard}) && fs::exists(seam) &&
-            YAML::Dump(load()) == YAML::Dump(retained),
-        "Today's inherited baseline replaced the frozen scan reference");
-    Check(run({"--clean", "--stitch-frame-time=" + original, guard}), "Equivalent scan reference rejected");
-    const auto after = load();
-    Check(!fs::exists(seam) && fs::exists(left), "Equivalent scan reference cleaned its synchronized inputs");
-    Check(!after["stitching"]["stitch_frame_time"], "Equivalent scan reference created a private preference");
-    Check(
-        Take(st::player_frame_selection_fingerprint(after)) == Take(st::player_frame_selection_fingerprint(retained)),
-        "Equivalent scan reference changed the contents of the retained plan");
+        run({"--clean", guard}) && !fs::exists(seam) && fs::exists(left) && !load()["stitching"]["stitch_frame_time"],
+        "An inherited default displaced the promoted scan reference");
+    for (const std::string option :
+         {"--stitch-frame-time=", "--options=stitching.stitch_frame_time=", "--settings-overlay="}) {
+      const auto flag = [&](const std::string& time) {
+        if (option != "--settings-overlay=")
+          return option + time;
+        std::ofstream(overlay) << "stitching: {stitch_frame_time: '" << time << "'}\n";
+        return option + overlay.string();
+      };
+      write(retained);
+      Check(
+          !run({"--clean", flag("00:00:00"), guard}) && fs::exists(seam) && fs::exists(left) &&
+              YAML::Dump(load()) == YAML::Dump(retained),
+          option + " displaced the frozen scan reference");
+      Check(run({"--clean", flag(original), guard}), option + " rejected the equivalent scan reference");
+      const auto after = load();
+      Check(!fs::exists(seam) && fs::exists(left), "Equivalent scan reference cleaned its synchronized inputs");
+      Check(!after["stitching"]["stitch_frame_time"], "Equivalent scan reference created a private preference");
+      Check(
+          Take(st::player_frame_selection_fingerprint(after)) == Take(st::player_frame_selection_fingerprint(retained)),
+          "Equivalent scan reference changed the contents of the retained plan");
+    }
   }
   auto counted = YAML::Clone(saved);
   counted["stitching"]["manual_control_points"] = "saved-edits";

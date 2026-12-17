@@ -90,6 +90,36 @@ absl::StatusOr<std::optional<std::string>> checked_stitch_frame_reference(
   }
 }
 
+absl::StatusOr<std::optional<std::string>> checked_selected_frame_reference(
+    const YAML::Node& game,
+    const std::optional<std::string>& bound,
+    const YAML::Node& requested) try {
+  std::string selection;
+  HM_ASSIGN_OR_RETURN(selection, player_frame_selection_fingerprint(game));
+  if (selection.empty())
+    return std::nullopt;
+  const auto context = get_node(game, "stitching.calibration_frame_selection.context");
+  const auto clock = get_node(*context, "scan_clock");
+  if (clock && clock->as<std::string>() != "wrapped-elapsed-v1")
+    return absl::FailedPreconditionError("Unknown player frame scan clock");
+  const auto reference = get_node(*context, clock ? "scan_reference_ns" : "decode_anchor_ns");
+  const auto saved = get_node(game, "stitching.stitch_frame_time");
+  const auto current = saved ? std::optional(saved->as<std::string>()) : bound;
+  if (!reference && (clock || !current))
+    return absl::FailedPreconditionError("Player frame selection has no recorded reference for this override");
+  const auto time = requested.as<std::string>();
+  const int64_t requested_ns = stitch_frame_time_to_nanoseconds(time);
+  // Older plans can carry just a resolved forward anchor, or only the explicit game preference.
+  if ((reference && (reference->as<int64_t>() != requested_ns || (!clock && requested_ns < 0))) ||
+      (current && stitch_frame_time_to_nanoseconds(*current) != requested_ns))
+    return absl::FailedPreconditionError(
+        "The saved player-rich frames fix the reference time. Restore that time or explicitly change the frame "
+        "count to replace the selection; the saved frames have been preserved.");
+  return current.value_or(time);
+} catch (const std::exception& error) {
+  return absl::InvalidArgumentError(std::string("Invalid player frame selection reference: ") + error.what());
+}
+
 absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::Node& config) {
   const auto ui_value = get_node(config, "hstream_ui.stitching_calibration.frame_count");
   const auto canonical_value = get_node(config, "stitching.calibration_frame_count");
@@ -232,24 +262,10 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     HM_RETURN_IF_ERROR(validate_no_pending_live_stitched_output_authorization_file_locked(private_config_file));
     owner.clear();
   }
-  std::string selection;
-  HM_ASSIGN_OR_RETURN(selection, player_frame_selection_fingerprint(game));
-  if (!selection.empty()) {
-    const auto context = get_node(game, "stitching.calibration_frame_selection.context");
-    const auto clock = get_node(*context, "scan_clock");
-    if (clock && clock->as<std::string>() != "wrapped-elapsed-v1")
-      return absl::FailedPreconditionError("Unknown player frame scan clock");
-    const auto reference = get_node(*context, clock ? "scan_reference_ns" : "decode_anchor_ns");
-    if (!reference && (clock || !current))
-      return absl::FailedPreconditionError("Player frame selection has no recorded reference for this override");
-    // Older plans can carry just a resolved forward anchor, or only the explicit game preference.
-    if ((reference && (reference->as<int64_t>() != requested_ns || (!clock && requested_ns < 0))) ||
-        ((current || !reference) && current_ns != requested_ns))
-      return absl::FailedPreconditionError(
-          "The saved player-rich frames fix the reference time. Restore that time or explicitly change the frame "
-          "count to replace the selection; the saved frames have been preserved.");
-    return StitchFrameTimeEdit{false, false, current.value_or(requested)};
-  }
+  std::optional<std::string> selected;
+  HM_ASSIGN_OR_RETURN(selected, checked_selected_frame_reference(game, bound, YAML::Node(requested)));
+  if (selected)
+    return StitchFrameTimeEdit{false, false, selected};
   if (bound && current_ns == requested_ns)
     return StitchFrameTimeEdit{false, false, current};
   const bool changed = current_ns != requested_ns;

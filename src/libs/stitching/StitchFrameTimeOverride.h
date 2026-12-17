@@ -14,6 +14,11 @@ absl::StatusOr<int64_t> private_stitch_frame_time(const YAML::Node& config);
 absl::StatusOr<std::optional<std::string>> checked_stitch_frame_reference(
     const YAML::Node& game,
     const std::optional<YAML::Node>& requested = std::nullopt);
+// Compare an explicit launch request to retained scan inputs, preserving a saved preference's spelling.
+absl::StatusOr<std::optional<std::string>> checked_selected_frame_reference(
+    const YAML::Node& game,
+    const std::optional<std::string>& bound,
+    const YAML::Node& requested);
 absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::Node& config);
 absl::StatusOr<size_t> configured_stitching_calibration_frame_count_from_environment();
 absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(const YAML::Node& config);
