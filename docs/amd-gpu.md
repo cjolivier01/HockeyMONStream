@@ -2234,8 +2234,8 @@ accepts `--clean` and `--clean-from-control-points` without a sink or GPU runtim
 Both accept `--clean-expected-invalidation-id` and resolve the bundled application
 from the executable. An explicit `--stitch-frame-time=[-]HH:MM:SS[.mmm]` can
 restart an unguarded solve. A matching guard allows an edit to a completed
-capture and creates a new generation. A pending capture keeps its reserved
-reference. In YAML and `--options`, `5.25` and `00:00:05.250` match the same
+capture and creates a new generation, including on older recordings without
+a backend capture record. A pending capture keeps its reserved reference. In YAML and `--options`, `5.25` and `00:00:05.250` match the same
 reserved capture or promoted frame selection. Full cleanup preserves a
 promoted frame selection and its synchronized inputs. To replace the selection
 while changing the reference, explicitly set a different calibration frame count
@@ -2943,6 +2943,11 @@ and foreign-key checks and no MP4 was created.
 | Radeon 780M | On | 14 | 156 |
 | RX 9060 XT | Off | 12 | 132 |
 | RX 9060 XT | On | 13 | 144 |
+
+On private copies of these four recordings, standalone full cleanup (Render
+off) and control-point cleanup (Render on) removed the seam and preserved the
+published database byte for byte. All four databases passed the same SQLite
+checks after cleanup.
 
 Three things differ from the NVIDIA application. It lets a typed
 `pipeline.ds-playtracker.properties.plugin-private-config` replace the private
