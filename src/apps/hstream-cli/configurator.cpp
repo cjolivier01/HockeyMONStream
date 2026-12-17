@@ -7952,6 +7952,11 @@ absl::Status Configurator::save_private_config_with_backend_claim(
 }
 
 absl::Status Configurator::validate_clean_generation(bool edit_reference) const {
+  const auto requested = !edit_reference && explicit_value_rank("stitching.stitch_frame_time") >= 3
+      ? get_node(config_, "stitching.stitch_frame_time")
+      : std::nullopt;
+  HM_RETURN_IF_ERROR(
+      stitching::ValidateStitchingCleanupReference(persisted_private_config_, lower_layer_config_, requested));
   return stitching::ValidatePendingStitchingCleanup(
       persisted_private_config_, config_, explicit_value_ranks_, edit_reference);
 }

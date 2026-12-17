@@ -151,6 +151,28 @@ int main(int argc, char** argv) {
       (std::istreambuf_iterator<char>(partial_config_input)), std::istreambuf_iterator<char>());
   const bool synchronization_preserved = partial_config.find("frame_offsets") != std::string::npos;
 
+  const fs::path reference_game = root / "games" / "unreserved-reference" / "_hockeymon";
+  fs::create_directories(reference_game);
+  const fs::path reference_config = reference_game / "config.yaml", reference_seam = reference_game / "seam_file.png";
+  const std::string reference_yaml =
+      "# Before the worker reserves its capture\n"
+      "stitching: {stitch_frame_time: '00:00:02'}\n"
+      "hstream_ui: {stitching_calibration: {control_points: 750, frame_count: 4, status: pending, invalidation_id: one}}\n";
+  std::ofstream(reference_config) << reference_yaml;
+  std::ofstream(reference_seam) << "generated seam\n";
+  const bool changed_reference_refused = !run_clean(
+      "unreserved-reference",
+      {"--clean", "--clean-expected-invalidation-id=one", "--options=stitching.stitch_frame_time=00:00:08"},
+      nullptr);
+  std::ifstream reference_input(reference_config);
+  const std::string after_reference((std::istreambuf_iterator<char>(reference_input)), {});
+  const bool reference_preserved =
+      changed_reference_refused && fs::exists(reference_seam) && after_reference == reference_yaml &&
+      run_clean(
+          "unreserved-reference",
+          {"--clean", "--clean-expected-invalidation-id=one", "--options=stitching.stitch_frame_time=00:00:02.000"},
+          nullptr) &&
+      !fs::exists(reference_seam);
   const fs::path combined_game = root / "games" / "combined-clean-only-test";
   fs::create_directories(combined_game / "_hockeymon");
   std::ofstream(combined_game / "_hockeymon/left.png") << "synchronized left input\n";
@@ -256,7 +278,7 @@ int main(int argc, char** argv) {
   const bool no_asset_download = !fs::exists(root / "home" / ".hstream" / "models");
   fs::remove_all(root);
   if (!full_clean_ok || !default_config_from_executable || !partial_clean_ok || !synchronization_preserved ||
-      !combined_clean_ok || !mismatched_runtime_token_rejected || !incomplete_context_skipped ||
+      !reference_preserved || !combined_clean_ok || !mismatched_runtime_token_rejected || !incomplete_context_skipped ||
       !incomplete_subconfig_skipped || !configure_only_clean_ok || !one_pass_clean_ok || !malformed_camera_ignored ||
       !missing_tracker_ignored || !no_asset_download) {
     std::cerr << "FAIL: clean-only modes must respect dependency boundaries without downloading pretrained models\n";

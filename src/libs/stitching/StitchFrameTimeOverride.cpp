@@ -121,6 +121,38 @@ absl::StatusOr<std::optional<std::string>> checked_selected_frame_reference(
   return absl::InvalidArgumentError(std::string("Invalid player frame selection reference: ") + error.what());
 }
 
+absl::Status ValidateStitchingCleanupReference(
+    const YAML::Node& game,
+    const YAML::Node& lower,
+    const std::optional<YAML::Node>& requested) try {
+  std::optional<std::string> bound;
+  HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(game, requested));
+  if (!requested)
+    return absl::OkStatus();
+  std::optional<std::string> selected;
+  HM_ASSIGN_OR_RETURN(selected, checked_selected_frame_reference(game, bound, *requested));
+  if (bound || selected ||
+      get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) != "pending" ||
+      get_node_value(game, "hstream_ui.stitching_calibration.invalidation_id", std::string()).empty())
+    return absl::OkStatus();
+
+  // Before capture reservation, Program resumes the saved preference or its inherited baseline/user value.
+  const auto saved = get_node(game, "stitching.stitch_frame_time");
+  const auto reference = saved ? saved : get_node(lower, "stitching.stitch_frame_time");
+  if (!reference)
+    return absl::InvalidArgumentError("Missing inherited stitch-frame time for the pending calibration");
+  std::optional<int64_t> current, desired;
+  HM_ASSIGN_OR_RETURN(current, ParseRinkMaskFrameTime(reference->as<std::string>()));
+  HM_ASSIGN_OR_RETURN(desired, ParseRinkMaskFrameTime(requested->as<std::string>()));
+  if (!current || !desired)
+    return absl::InvalidArgumentError("Pending stitching calibration requires an explicit reference time");
+  if (current != desired)
+    return absl::AbortedError("Calibration reference time changed for the current generation");
+  return absl::OkStatus();
+} catch (const YAML::Exception& error) {
+  return absl::InvalidArgumentError(std::string("Invalid pending stitch-frame time: ") + error.what());
+}
+
 absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::Node& config) {
   const auto ui_value = get_node(config, "hstream_ui.stitching_calibration.frame_count");
   const auto canonical_value = get_node(config, "stitching.calibration_frame_count");

@@ -18,6 +18,11 @@ absl::StatusOr<std::optional<std::string>> checked_selected_frame_reference(
     const YAML::Node& game,
     const std::optional<std::string>& bound,
     const YAML::Node& requested);
+// Generic launch overrides must agree with the pending solve, including before its worker reserves a capture.
+absl::Status ValidateStitchingCleanupReference(
+    const YAML::Node& game,
+    const YAML::Node& lower,
+    const std::optional<YAML::Node>& requested);
 absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config);
 absl::Status enforce_stitching_control_points_environment(size_t control_points, bool publish = true);
 absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count, bool publish = true);

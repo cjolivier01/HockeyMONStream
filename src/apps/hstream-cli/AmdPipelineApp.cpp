@@ -613,13 +613,12 @@ void ClaimPipelineGame(const std::filesystem::path& game, std::filesystem::path&
 
 bool OverrideCleanReference(
     const hm::program::ProgramLaunchConfig& launch,
+    const YAML::Node& lower,
     const std::string& time,
     YAML::Node& game,
     std::string& owner) {
   using namespace hm::stitching;
   const auto reference = hm::stitch_frame_time_to_nanoseconds(time);
-  const auto& layers = launch.configuration.layers;
-  const auto lower = hm::config::MergeNodes(YAML::Clone(layers.at(0)), YAML::Clone(layers.at(1)), false);
   bool replaced = false;
   if (const auto selection = hm::get_node(game, "stitching.calibration_frame_selection");
       selection && !Take(player_frame_selection_fingerprint(game)).empty()) {
@@ -696,9 +695,11 @@ void CleanStitching(
       // for this launch can disagree with it. The dedicated edit is reconciled below.
       const auto requested = args.saved_stitch_time ? std::nullopt
           : hm::get_node(launch.configuration.layers.back(), "stitching.stitch_frame_time");
-      const auto bound = Take(checked_stitch_frame_reference(saved, requested));
-      if (requested)
-        Status(checked_selected_frame_reference(saved, bound, *requested).status());
+      const auto& layers = launch.configuration.layers;
+      const auto lower = requested || args.saved_stitch_time
+          ? hm::config::MergeNodes(YAML::Clone(layers.at(0)), YAML::Clone(layers.at(1)), false)
+          : YAML::Node();
+      Status(ValidateStitchingCleanupReference(saved, lower, requested));
       // A completed capture edit checks the live output owner. Recover an abandoned
       // legacy generation in this snapshot so a later refusal leaves the file intact.
       bool recovered_output = false;
@@ -709,7 +710,7 @@ void CleanStitching(
           throw Failure(absl::AbortedError("Live stitched-output authorization prevents cleanup"));
       }
       const bool reference_edited =
-          args.saved_stitch_time && OverrideCleanReference(launch, *args.saved_stitch_time, saved, owner);
+          args.saved_stitch_time && OverrideCleanReference(launch, lower, *args.saved_stitch_time, saved, owner);
       if (owner.empty() && active &&
           hm::get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending")
         owner = hm::get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());

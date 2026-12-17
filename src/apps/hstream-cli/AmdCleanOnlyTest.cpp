@@ -288,6 +288,40 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   claim["invalidation_id"] = "solve";
   claim["stitch_frame_time"] = "00:00:07";
   const auto overlay = configs / "runtime-settings.yaml";
+  // A pending solve may have no backend reservation yet. Its original reference still controls cleanup.
+  std::ofstream(defaults) << "stitching: {stitch_frame_time: '00:00:06'}\n";
+  for (bool private_time : {false, true}) {
+    auto unbound = YAML::Clone(saved);
+    if (private_time)
+      unbound["stitching"]["stitch_frame_time"] = "00:00:02";
+    const std::string equivalent = private_time ? "00:00:02.000" : "00:00:06.000";
+    for (bool use_overlay : {false, true}) {
+      const auto option = [&](const std::string& time) {
+        if (!use_overlay)
+          return "--options=stitching.stitch_frame_time=" + time;
+        std::ofstream(overlay) << "stitching: {stitch_frame_time: '" << time << "'}\n";
+        return "--settings-overlay=" + overlay.string();
+      };
+      write(unbound);
+      const auto before = YAML::Dump(unbound) + "\n# Preserve the pending capture on refusal\n";
+      std::ofstream(path) << before;
+      Check(
+          !run({"--clean", guard, option("00:00:08")}) && fs::exists(seam) && fs::exists(left),
+          "Cleanup admitted a different launch reference before capture reservation");
+      std::ifstream after(path);
+      Check(
+          std::string(std::istreambuf_iterator<char>(after), {}) == before,
+          "Refusing an unreserved reference override changed the private document");
+      Check(
+          run({"--clean", guard, option(equivalent)}) && !fs::exists(seam),
+          "Cleanup refused the pending capture's equivalent private or inherited reference");
+      auto saved_time = load()["stitching"]["stitch_frame_time"];
+      Check(
+          private_time ? saved_time.as<std::string>() == "00:00:02" : !saved_time,
+          "An equivalent launch reference changed the pending capture's saved preference");
+    }
+  }
+  fs::remove(defaults);
   std::ofstream(overlay) << "stitching: {stitch_frame_time: '00:00:08'}\n";
   for (const std::string& option :
        {std::string("--options=stitching.stitch_frame_time=00:00:08"), "--settings-overlay=" + overlay.string()}) {
