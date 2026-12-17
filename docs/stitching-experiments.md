@@ -482,6 +482,13 @@ display capture per passage. Desktop captures may be black under Xwayland even w
 video; the existing `@capture-preview-frame stitched /path/to/frame.png` runner command can verify the presented
 frame directly. These one-shot diagnostic readbacks are not part of steady-state production playback.
 
+For the paired candidate browsing check use `--gpu-browse` with the same three arguments, a fresh game copy,
+`HSTREAM_TEST_STITCHING_CONTROL_POINTS=1500,1800`, `HSTREAM_TEST_HEADLESS=1` and `QT_QPA_PLATFORM=offscreen`.
+Set `HSTREAM_TEST_SCREENSHOT_DIR` to an existing private directory to keep the two widget captures. The test opens
+the first saved panorama, captured pair and retained runner log during the second solve. It checks both dialog titles
+against that row, compares the image again at idle, and checks that editing becomes available. It closes with both
+results retained. A solve that finishes before the inspection does not qualify.
+
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.
 It then reopens the dialog, inspects Main without a runner, and solves another same-count option from retained PNGs,

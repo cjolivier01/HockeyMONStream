@@ -4530,13 +4530,76 @@ void exercise_player_cancellation(const QString& game, const QString& root) {
   require(wait_until([&] { return !waiting.isVisible(); }, 1000), "Cancelled player dialog did not close");
 }
 
+// Use a real saved panorama and open both modal readers while the next
+// calibration is running. Selection and the saved image must survive idle.
+QImage inspect_finished_candidate(StitchingExperimentDialog& dialog, int row, bool idle) {
+  auto* table = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
+  auto* inspect = widget<QPushButton>(dialog, "inspectStitchExperimentFramesButton");
+  auto* view_log = widget<QPushButton>(dialog, "viewStitchExperimentRunnerLogButton");
+  auto* still = widget<QWidget>(dialog, "stitchExperimentStillPreview");
+  if (!idle)
+    table->selectRow(row);
+  require(
+      wait_until([&] { return still->isVisible() && inspect->isEnabled() && view_log->isEnabled(); }, 10000),
+      "Selected result did not expose a panorama, frames and runner log");
+  require(table->currentRow() == row, "Completed candidate lost the selection");
+  const auto candidate = table->item(row, 0)->text();
+  const auto image = still->grab().toImage();
+  require(!image.isNull() && image.width() > 0 && image.height() > 0, "Could not capture the selected panorama");
+  bool varied = false;
+  for (int y = 0; y < image.height() && !varied; y += 8)
+    for (int x = 0; x < image.width(); x += 8)
+      if (image.pixel(x, y) != image.pixel(0, 0)) {
+        varied = true;
+        break;
+      }
+  require(varied, "Selected panorama is blank");
+  const auto directory = qEnvironmentVariable("HSTREAM_TEST_SCREENSHOT_DIR");
+  if (!directory.isEmpty())
+    require(image.save(directory + (idle ? "/idle.png" : "/busy.png")), "Could not save panorama capture");
+  bool inspected = false;
+  QTimer::singleShot(0, &dialog, [&] {
+    if (auto* viewer = dialog.findChild<QDialog*>("stitchExperimentFrameInspector")) {
+      auto* frames = viewer->findChild<QTableWidget*>("stitchExperimentSelectedFrames");
+      auto* edit = viewer->findChild<QPushButton*>("stitchExperimentEditMatches");
+      const auto loaded = [&](const char* name) {
+        auto* view = static_cast<CalibrationFrameView*>(viewer->findChild<QGraphicsView*>(name));
+        return view && !view->pixmap().isNull();
+      };
+      inspected = viewer->windowTitle() == "Calibration frames — " + candidate && frames && frames->rowCount() == 1 &&
+          loaded("stitchExperimentSelectedLeft") && loaded("stitchExperimentSelectedRight") && edit &&
+          edit->text() == "Edit matches…" && edit->isEnabled() == idle;
+      viewer->accept();
+    }
+  });
+  inspect->click();
+  require(inspected, "Expected one frame pair and match editing only after completion");
+  bool solved = false;
+  QTimer::singleShot(0, &dialog, [&] {
+    if (auto* viewer = dialog.findChild<QDialog*>("stitchExperimentRunnerLogViewer")) {
+      auto* text = viewer->findChild<QPlainTextEdit*>("stitchExperimentRetainedRunnerLog");
+      solved = viewer->windowTitle() == "Runner output — " + candidate && text &&
+          text->toPlainText().contains("HSTREAM_CALIBRATION");
+      viewer->accept();
+    }
+  });
+  view_log->click();
+  require(solved, "Selected candidate did not retain the calibration log");
+  require(table->currentRow() == row, "Inspection changed the selected candidate");
+  if (!idle)
+    require(table->item(row + 1, 5)->text() == "Calibrating…", "Sibling finished before inspection");
+  std::cout << "Inspected " << (idle ? "idle" : "busy") << " panorama, calibration log and frames" << std::endl;
+  return image;
+}
+
 void exercise(
     const QString& game,
     const QString& runner,
     const QString& repo,
     bool gpu,
     const QString& log_path,
-    bool player_selection = false) {
+    bool player_selection = false,
+    bool browse = false) {
   const QString anchor = player_selection ? qEnvironmentVariable("HSTREAM_TEST_PLAYER_ANCHOR", "00:00:00") : "00:00:00";
   const QByteArray original_config = read(game + "/_hockeymon/config.yaml");
   const QStringList original_files = QDir(game).entryList(QDir::Files);
@@ -4614,10 +4677,32 @@ void exercise(
   require(read(game + "/_hockeymon/config.yaml") == original_config, "Queue changed source config");
   start->click();
   auto* status = widget<QLabel>(dialog, "stitchExperimentStatus");
+  QImage busy_panorama;
+  if (browse) {
+    require(
+        wait_until(
+            [&] {
+              return (table->item(initial_rows, 5)->text() == "Ready" &&
+                      table->item(initial_rows + 1, 5)->text() == "Calibrating…") ||
+                  status->text().startsWith("Batch complete.");
+            },
+            900000) &&
+            !status->text().startsWith("Batch complete."),
+        "No finished candidate during the second solve");
+    busy_panorama = inspect_finished_candidate(dialog, initial_rows, false);
+  }
   require(
       wait_until([&] { return status->text().startsWith("Batch complete."); }, gpu ? 900000 : 10000),
       "Batch did not finish");
   require(read(game + "/_hockeymon/config.yaml") == original_config, "Calibration changed source config");
+  if (browse) {
+    require(table->item(initial_rows + 1, 5)->text() == "Ready", "Second solve failed");
+    require(
+        inspect_finished_candidate(dialog, initial_rows, true) == busy_panorama, "Selected panorama changed at idle");
+    answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
+    require(wait_until([&] { return !dialog.isVisible(); }, 1000), "Keeping results did not close the dialog");
+    return;
+  }
   if (gpu) {
     if (player_selection)
       require(
@@ -4948,7 +5033,9 @@ int main(int argc, char** argv) {
       return 0;
     }
     // Real mode requires a disposable game copy: explicit selection changes it.
-    if (argc == 5 && (QString(argv[1]) == "--gpu-smoke" || QString(argv[1]) == "--gpu-player-smoke")) {
+    if (argc == 5 &&
+        (QString(argv[1]) == "--gpu-smoke" || QString(argv[1]) == "--gpu-player-smoke" ||
+         QString(argv[1]) == "--gpu-browse")) {
       const QString repo = QString::fromLocal8Bit(argv[3]);
       exercise(
           QString::fromLocal8Bit(argv[2]),
@@ -4956,7 +5043,8 @@ int main(int argc, char** argv) {
           repo,
           true,
           QString::fromLocal8Bit(argv[4]),
-          QString(argv[1]) == "--gpu-player-smoke");
+          QString(argv[1]) == "--gpu-player-smoke",
+          QString(argv[1]) == "--gpu-browse");
     } else {
       QTemporaryDir fixture;
       require(fixture.isValid(), "Cannot create test workspace");
