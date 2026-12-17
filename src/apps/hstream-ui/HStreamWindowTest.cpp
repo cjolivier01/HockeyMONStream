@@ -20970,6 +20970,11 @@ bool run_saved_leveling_e2e(HStreamWindow* window, const QString& game_id) {
   return expect(passed, "Genuine saved leveling must regenerate, stop, and reopen with the reviewed angles");
 }
 
+int e2e_playback_timeout_ms() {
+  const int configured = qEnvironmentVariableIntValue("HSTREAM_UI_E2E_TIMEOUT_MS");
+  return configured > 0 ? configured : 120000;
+}
+
 #ifdef HSTREAM_USE_HIP
 // The ordinary AMD runner answers these controls in its Program preview.
 bool exercise_amd_program_preview_controls(
@@ -21101,7 +21106,8 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
     return false;
   const auto ready = [&] { return surface->property("previewRendererState").toString() == "ready"; };
   if (!expect(
-          QTest::qWaitFor([&] { return ready() || window->pipelineStateText() == "STOPPED"; }, 120000) && ready(),
+          QTest::qWaitFor([&] { return ready() || window->pipelineStateText() == "STOPPED"; }, e2e_playback_timeout_ms()) &&
+              ready(),
           "AMD Program must present a native GPU frame through the desktop"))
     return false;
   auto* pipeline = window->findChild<QProcess*>();
@@ -22637,8 +22643,7 @@ bool run_real_pipeline_e2e(HStreamWindow* window, const QString& game_id) {
     window->grab().save(QDir(artifact_dir).filePath("ui-failed.png"));
     write_e2e_text(QDir(artifact_dir).filePath("pipeline.log"), window->completeLogText());
   };
-  const int timeout_ms = qEnvironmentVariableIntValue("HSTREAM_UI_E2E_TIMEOUT_MS");
-  const int deadline_ms = timeout_ms > 0 ? timeout_ms : 120000;
+  const int deadline_ms = e2e_playback_timeout_ms();
   const quint64 previous_generation = HStreamWindowTestAccess::pipelineRunGeneration(window);
   const QString requested_game = game_id_edit->text().trimmed();
   QElapsedTimer timer;

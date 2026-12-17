@@ -2826,6 +2826,13 @@ foreign-key checks. On the RX 9060 XT, a headless telemetry-only run
 published 16 frames using the shipped hockey-roles detector. Canceling with
 SIGTERM left the destination empty.
 
+To exercise telemetry-only desktop Play on a private calibrated game, set
+`HSTREAM_UI_E2E_AMD_PROGRAM=1`, `HSTREAM_UI_E2E_AMD_TELEMETRY=1` and
+`HSTREAM_UI_E2E_GAME_ID` when running `hstream_ui_test`. Leave
+`HSTREAM_UI_E2E_AMD_ARCHIVES` unset. The first frame can take longer than
+the test's default two minutes while MIGraphX compiles an uncached detector.
+For a cold-cache run, set `HSTREAM_UI_E2E_TIMEOUT_MS=360000`.
+
 Three things differ from the NVIDIA application. It lets a typed
 `pipeline.ds-playtracker.properties.plugin-private-config` replace the private
 properties, the telemetry directory with them; this runner refuses that key
