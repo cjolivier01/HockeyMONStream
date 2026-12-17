@@ -193,6 +193,19 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       run({"--clean", "--stitch-frame-time=00:00:00.000"}) && !load()["stitching"]["stitch_frame_time"],
       "A reference equal to the baseline was left in game preferences");
 
+  auto completed = YAML::Clone(legacy);
+  completed["stitching"]["stitch_frame_time"] = "00:00:02";
+  auto capture = completed["hstream_ui"]["stitching_calibration"]["backend_generation"];
+  capture["invalidation_id"] = "solve";
+  capture["stitch_frame_time"] = "00:00:02";
+  write(completed);
+  Check(run({"--clean", guard, changed_time}) && !fs::exists(seam), "Completed capture edit failed");
+  const auto next = load();
+  Check(
+      next["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != "solve" &&
+          next["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500",
+      "Editing a completed capture reused its source generation");
+
   auto edited = YAML::Clone(saved);
   auto calibration = edited["hstream_ui"]["stitching_calibration"];
   calibration["reframe"]["desired_owner"] = "solve";

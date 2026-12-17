@@ -2214,8 +2214,9 @@ passes its owner to the CLI. A subsequent AMD Play can rebuild it. The standalon
 accepts `--clean` and `--clean-from-control-points` without a sink or GPU runtime.
 Both accept `--clean-expected-invalidation-id` and resolve the bundled application
 from the executable. An explicit `--stitch-frame-time=[-]HH:MM:SS[.mmm]` can
-restart an unguarded solve or update a matching revision whose reference is still
-unreserved. A guarded, reserved reference must match. Full cleanup preserves a
+restart an unguarded solve. A matching guard allows an edit to a completed
+capture and creates a new generation. A pending capture keeps its reserved
+reference. Full cleanup preserves a
 promoted frame selection and its synchronized inputs. To replace the selection
 while changing the reference, explicitly set a different calibration frame count
 in the same command. The shared transaction preserves the stored representation

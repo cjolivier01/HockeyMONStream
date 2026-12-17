@@ -629,9 +629,13 @@ bool OverrideCleanReference(
       replaced = true;
     }
   }
-  const auto edit = Take(
-      ReconcileStitchFrameTimeOverride(
-          game, lower, launch.configuration.values, reference, owner, hm::game_storage::StatePath(launch.game, "config.yaml")));
+  const auto edit = Take(ReconcileStitchFrameTimeOverride(
+      game,
+      lower,
+      launch.configuration.values,
+      reference,
+      owner,
+      hm::game_storage::StatePath(launch.game, "config.yaml")));
   if (edit.changed)
     owner = game["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
   return replaced || edit.publish;
