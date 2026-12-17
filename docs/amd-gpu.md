@@ -2251,8 +2251,7 @@ A pending solve binds the values that its stamp, or the game's canonical key for
 the value, records. If a launch option, a settings overlay or a worker setting
 contradicts one, cleanup leaves the game configuration and stitching artifacts in
 place. A cleanup that owns the pending solve compares both values with the launch's
-whole configuration, the user's Defaults included, as the worker that resumes the
-solve will. It owns it under
+whole configuration, the user's Defaults included. It owns it under
 a guard, and when the application stage enables the stitcher (`hmstitcher: enable`),
 which resumes the pending solve it finds; no shipped application file does that. A
 control-point limit that neither the stamp nor the game's
