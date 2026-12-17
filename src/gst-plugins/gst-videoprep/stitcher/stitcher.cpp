@@ -757,6 +757,8 @@ absl::Status StitcherPriv::ensure_stitcher() {
           "Stitching maps changed since experiment preparation; select the recorded geometry and prepare again");
   }
   if (!artifacts->artifact_lock) {
+    if (mask_preparation_ && mask_frame_.recording_time_ns)
+      return absl::FailedPreconditionError("Timed rink mask preparation requires existing calibrated stitching maps");
     const absl::Status repair_bounds = hm::stitching::validate_stitch_seam_repair_artifact_bounds(config_file_);
     if (!repair_bounds.ok() && !absl::IsNotFound(repair_bounds)) {
       return repair_bounds;
@@ -957,6 +959,12 @@ absl::Status StitcherPriv::PreCapsInit(DSCustom_CreateParams* params) {
     absl::MutexLock lk(&stitcher_mu_);
     needs_calibration_frames = needs_calibration_frames || (one_pass_mode_ && !has_stitcher());
   }
+  // Both backends seek to the mask frame separately from the alignment
+  // reference. If the maps disappeared or failed to load, solving or
+  // reframing here would use a camera pair selected only for the mask.
+  if (mask_preparation_ && mask_frame_.recording_time_ns &&
+      (needs_calibration_frames || reframe_pending_ || materialize_selected_frames_only_))
+    return absl::FailedPreconditionError("Timed rink mask preparation requires loaded calibrated stitching maps");
   if (needs_calibration_frames && !reframe_pending_)
     HM_RETURN_IF_ERROR(initialize_calibration_frame_selection());
 

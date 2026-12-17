@@ -183,6 +183,9 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
         return absl::InvalidArgumentError("Timed rink mask position does not match the synchronized recording");
     }
   }
+  if (r.pass == AmdCalibrationPass::kTimedMask &&
+      get_node_value(**saved, "hstream_ui.stitching_calibration.status", std::string()) != "complete")
+    return absl::FailedPreconditionError("Timed rink mask preparation requires a completed alignment");
   if (r.pass != AmdCalibrationPass::kTimedMask) {
     const auto reference = r.launch.configuration.values["stitching"]["stitch_frame_time"].as<std::string>();
     // A historical completed alignment can need an automatic mask without

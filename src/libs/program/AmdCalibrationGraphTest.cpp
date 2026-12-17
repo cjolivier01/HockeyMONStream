@@ -139,6 +139,16 @@ void Run(const char* application, bool automatic_mask) {
   }
   Check(!read_saved()["rink"]["stitched_output_generation"], "Conflicting calibration positions published output");
   if (!automatic_mask) {
+    auto premature = pass;
+    premature.pass = program::AmdCalibrationPass::kTimedMask;
+    premature.run_generation = "mask-before-alignment";
+    premature.position = reader->duration() - GST_SECOND;
+    const auto rejected = program::RunAmdCalibrationGraph(premature);
+    Check(absl::IsFailedPrecondition(rejected) && rejected.message().find("completed alignment") != std::string::npos,
+          "Timed mask preparation was allowed to solve at the mask frame");
+    Check(read_saved()["hstream_ui"]["stitching_calibration"]["status"].as<std::string>() == "pending" &&
+              !fs::exists(game_storage::StatePath(game, "autooptimiser_out.pto")),
+          "A premature timed mask pass published an alignment");
     for (const auto* name : {"HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT"}) {
       const char* previous = g_getenv(name);
       const std::optional<std::string> original = previous ? std::make_optional(std::string(previous)) : std::nullopt;
