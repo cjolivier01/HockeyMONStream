@@ -1,5 +1,6 @@
 #include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "OutputRinkMap.h"
+#include "PreviewQueueTask.h"
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
@@ -8,8 +9,6 @@
 #include "hstream/src/libs/common/PacedPlaybackConfig.h"
 #include "hstream/src/libs/common/ProcessDiagnostics.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
-#include "hstream/src/libs/common/ShutdownWatchdog.h"
-#include "hstream/src/libs/common/pipeline_utils.h"
 #include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/detection/TileInferenceConfig.h"
 #include "hstream/src/libs/program/ToneControlCommand.h"
@@ -2736,8 +2735,7 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
                               guint gpu_id) -> bool {
       if (!queue || !ingress_isolation || !isolation || !converter || !caps_filter || !sink)
         return false;
-      if (!hm::gpu_preview::use_camera_display(sink, preview_displays_[channel]))
-        return false;
+      hm::preview::MarkDesktopQueue(queue);
       hm::gpu_preview::set_overlay_reference_geometry(sink, reference.program_width, reference.program_height);
       const auto paced = hm::gst::PacedPlayback::Find(app_contexts.front()->pipeline.pipeline);
       const guint pool_frames = paced ? paced->settings().preview_frames : 1;
@@ -10892,15 +10890,6 @@ int main(int argc, char* argv[]) {
   hm::gpu_preview::initialize_process();
   PipelineApplication app;
   absl::Status status = app.run(argc, argv);
-  if (gst_is_initialized()) {
-    // Retire the process-wide streaming task pool only after the final
-    // graph. Otherwise GLX thread destructors can race driver shutdown
-    // when the UI restarts a session that replaced its source previews.
-    hm::ShutdownWatchdog watchdog(
-        "Streaming task pool shutdown",
-        hm::parse_watchdog_budget_us(g_getenv("HM_SHUTDOWN_WATCHDOG_SECONDS"), 8 * G_USEC_PER_SEC));
-    gst_task_cleanup_all();
-  }
   disable_perf_measurement();
   try {
     hm::publication::CompletePipeline(status.ok() && !app.was_interrupted(), app.publication_start_ms());
