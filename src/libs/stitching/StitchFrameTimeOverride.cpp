@@ -351,10 +351,15 @@ absl::Status ValidatePendingStitchingCleanup(
     size_t points;
     HM_ASSIGN_OR_RETURN(points, persisted_stitching_control_points(game, /*clean_only=*/true));
     HM_RETURN_IF_ERROR(enforce_stitching_control_points_environment(points, /*publish=*/false));
-    int launch_points;
-    HM_ASSIGN_OR_RETURN(launch_points, read_control_point_limit(effective));
-    if (points != static_cast<size_t>(launch_points))
-      return absl::AbortedError("Stitching control-point limit changed before cleanup");
+    // Without an owner the launch contests the limit only by naming one. read_control_point_limit
+    // prefers the stamp's spelling from any layer, so a user default would otherwise outrank a limit
+    // the game keeps in its canonical key.
+    if (owned || config::HasExplicitControlPointLimit(ranks)) {
+      int launch_points;
+      HM_ASSIGN_OR_RETURN(launch_points, read_control_point_limit(effective));
+      if (points != static_cast<size_t>(launch_points))
+        return absl::AbortedError("Stitching control-point limit changed before cleanup");
+    }
   }
   if (!owned && !recorded("hstream_ui.stitching_calibration.frame_count", "stitching.calibration_frame_count"))
     return absl::OkStatus();

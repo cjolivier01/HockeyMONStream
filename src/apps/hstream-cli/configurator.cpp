@@ -7976,8 +7976,14 @@ absl::Status Configurator::validate_clean_generation(const std::string& expected
       : std::nullopt;
   HM_RETURN_IF_ERROR(
       stitching::ValidateStitchingCleanupReference(persisted_private_config_, lower_layer_config_, requested));
+  // A guard makes the cleanup the owner of the pending solve, and so does a stage whose stitcher is
+  // active, which resumes the solve it finds. With a reference edit that second case waits until the
+  // edit is known: reconcile_stitch_frame_time_override compares where the edit starts no solve.
+  bool owned = !expected_owner.empty();
+  if (!owned && !edit_reference)
+    HM_ASSIGN_OR_RETURN(owned, get_yaml_bool_value(config_, "pipeline.hmstitcher.enable", false));
   return stitching::ValidatePendingStitchingCleanup(
-      persisted_private_config_, config_, explicit_value_ranks_, edit_reference, !expected_owner.empty());
+      persisted_private_config_, config_, explicit_value_ranks_, edit_reference, owned);
 }
 
 absl::Status Configurator::validate_clean_playback_start(bool explicit_start, uint64_t start_ns) const {
@@ -8127,6 +8133,16 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
           requested_time_ns,
           reconciled_invalidation_id,
           clean_only ? &explicit_value_ranks_ : nullptr));
+  if (clean_only && !edit.changed && expected_invalidation_id.empty()) {
+    // An active stitcher's stage resumes the pending solve it finds. An edit that starts no solve
+    // leaves that one to be compared whole, before the redundant reference or anything else is published.
+    bool active;
+    HM_ASSIGN_OR_RETURN(active, get_yaml_bool_value(config_, "pipeline.hmstitcher.enable", false));
+    if (active)
+      HM_RETURN_IF_ERROR(
+          stitching::ValidatePendingStitchingCleanup(
+              latest, config_, explicit_value_ranks_, /*edit_reference=*/false, /*owned=*/true));
+  }
   if (edit.fixed_reference) {
     config_["stitching"]["stitch_frame_time"] = *edit.fixed_reference;
     return false;

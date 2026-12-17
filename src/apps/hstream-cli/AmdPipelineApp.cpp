@@ -695,14 +695,13 @@ void CleanStitching(
       Status(ValidateStitchingCleanupPlaybackStart(saved, start));
     }
     owner = Take(ResolveStitchingCleanupOwner(saved, owner, active));
-    if (edit.publish) {
-      Status(ValidatePendingStitchingCleanup(saved, saved));
-    } else if (!owner.empty() && !args.expected_invalidation) {
-      // A stage whose stitcher is active resumes the pending generation it finds, as a guard
-      // would, and the worker then wants that generation's whole stamp. No edit is pending here.
+    // A stage whose stitcher is active resumes the pending generation it finds, as a guard
+    // would, and the worker then wants that generation's whole stamp. An edit that started a
+    // generation has stamped it with the launch's sampling and checked the stamp; one that only
+    // dropped a redundant reference has not.
+    if (!edit.changed && !owner.empty() && !args.expected_invalidation)
       Status(ValidatePendingStitchingCleanup(
           saved, config, launch.configuration.ranks, /*edit_reference=*/false, /*owned=*/true));
-    }
     const bool from_points = args.clean == hm::program::AmdCleanMode::kControlPoints ||
         !Take(player_frame_selection_fingerprint(saved)).empty() ||
         (active && !owner.empty() &&
@@ -2101,10 +2100,15 @@ int main(int argc, char** argv) {
     }
   }
   const bool decode_benchmark = argc >= 2 && std::string(argv[1]) == "--benchmark-decode";
-  // A valid cleanup is recognised here because it needs no runtime. Every other launch, one
-  // with invalid options included, goes on as before and reports them under diagnostics.
-  auto options = decode_benchmark ? absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""))
-                                  : hm::program::ParseAmdPipelineOptions({argv, argv + argc});
+  // A cleanup needs no runtime, so a command line that names one is parsed here, and a valid one
+  // skips the runtime selection. Every other launch selects its runtime first and parses under
+  // diagnostics, as it always did: --help and an invalid option included.
+  const bool names_cleanup = !decode_benchmark && std::any_of(argv + 1, argv + argc, [](const char* argument) {
+    const std::string_view text(argument);
+    return text == "--clean" || text == "--clean-from-control-points";
+  });
+  auto options = names_cleanup ? hm::program::ParseAmdPipelineOptions({argv, argv + argc})
+                               : absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""));
   const bool clean_only = options.ok() && options->clean != hm::program::AmdCleanMode::kNone;
   // Before diagnostics, so the re-executed process owns the only report.
   std::vector<std::string> runtime_notes;
@@ -2175,7 +2179,8 @@ int main(int argc, char** argv) {
     const auto baseline = Take(hm::baseline_config::load());
     cleanup_grace = baseline.values["workflow"]["shutdown_timeout_seconds"].as<int64_t>() * 1000;
     cleanup_poll = baseline.values["workflow"]["poll_interval_ms"].as<int64_t>();
-    const auto args = Take(std::move(options));
+    const auto args =
+        Take(names_cleanup ? std::move(options) : hm::program::ParseAmdPipelineOptions({argv, argv + argc}));
     if (clean_only) {
       CleanStitching(args, owned_game, owned_token);
     } else {
