@@ -1461,8 +1461,12 @@ and RX 9060 XT. Both runs kept all 159 control points, the input project and
 both camera stills, generated new maps, completed the requested generation
 and played 15 Stitched frames. The two hosts produced different canvases
 from the same input and edit. With Hugin 2025.0.1 the 780M produced 1907×608,
-and with Hugin 2023.0.0 the RX 9060 XT produced 1923×602. The cause of the
-dimension difference and other saved-view edits remain open.
+and with Hugin 2023.0.0 the RX 9060 XT produced 1923×602. Replaying the same
+PTO and arguments directly through each host's `pano_modify` reproduced the
+difference three times without running either GPU graph. Before HStream applied
+the 2048-pixel limit, the tool selected 17597×5227 on the first host and
+17440×5129 on the second. Matching the tools across hosts and checking other
+saved-view edits remain open.
 
 ## Shared Program configuration
 

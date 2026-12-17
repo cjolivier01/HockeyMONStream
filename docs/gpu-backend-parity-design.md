@@ -281,8 +281,8 @@ On the Radeon 780M, normal Play from 14 unconfigured chapters reached tracked
 Program output. In Qt, fresh calibration reached the interactive crop and Stitched
 preview, and a cached alignment with a pending optional mask restarted and stopped
 cleanly. Both AMD GPUs applied the same saved leveling edit and retained all
-159 control points. The resulting canvas dimensions differed between the two
-hosts. Standalone clean commands, other saved-view edits, diagnostic
+159 control points. The two hosts' `pano_modify` installations chose different
+canvas sizes from identical inputs. Standalone clean commands, other saved-view edits, diagnostic
 frame capture for Qt seek verification, live rotation and map assistance remain
 open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
