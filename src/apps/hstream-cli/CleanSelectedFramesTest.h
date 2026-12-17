@@ -358,9 +358,9 @@ inline bool CheckConfigurationMustBeMap(const fs::path& game, const Launcher& la
   return true;
 }
 
-// A cleanup without an owner compares the launch only with what a pending stamp records. The
-// desktop's first stamps named no frame count, and a count replacement can leave one without a
-// control-point limit.
+// A cleanup without an owner compares the launch only with what a pending stamp, or the game's
+// canonical key for the value, records. The desktop's first stamps named no frame count, and a
+// count replacement can leave one without a control-point limit.
 // A guard names the generation, and an active stitcher's stage resumes the one it finds: the
 // worker then needs the limit, and reads a missing frame count as the baseline's.
 inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launcher) {
@@ -526,6 +526,15 @@ inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher)
     if (!files.run({scope, guard}) || fs::exists(files.seam))
       return Failed("cleanup rejected a matching legacy control-point limit");
   }
+  // Without an owner too, the game's canonical keys bind a stamp that leaves the value out.
+  for (const std::string scope : {"--clean", "--clean-from-control-points"}) {
+    for (const std::string option :
+         {"--options=stitching.control_point_limit=401", "--options=stitching.calibration_frame_count=4"}) {
+      files.Write(legacy_sampling);
+      if (files.run({scope, option}) || !files.Kept(legacy_sampling))
+        return Failed("a cleanup without an owner displaced a canonical saved value: " + scope + " " + option);
+    }
+  }
   legacy_sampling["hstream_ui"]["stitching_calibration"]["control_points"] = "invalid";
   files.Write(legacy_sampling);
   if (files.run({"--clean", guard}) || !fs::exists(files.seam))
@@ -535,6 +544,17 @@ inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher)
   files.Write(unrepresentable);
   if (files.run({"--clean", guard}) || !files.Kept(unrepresentable))
     return Failed("cleanup accepted a control-point limit beyond the worker's integer range");
+  // A launch frame count replaces a promoted selection only together with a reference edit.
+  auto selected_solve = PendingSolve();
+  selected_solve["hstream_ui"]["stitching_calibration"]["frame_count"] = 1;
+  selected_solve["stitching"]["calibration_frame_selection"] = Selected(game);
+  for (const auto& flags : std::vector<std::vector<std::string>>{
+           {"--clean", guard, "--options=pipeline.hmstitcher.calibration-frame-count=2"},
+           {"--clean", "--options=pipeline.hmstitcher.calibration-frame-count=2"}}) {
+    files.Write(selected_solve);
+    if (files.run(flags) || !files.Kept(selected_solve))
+      return Failed("a launch frame count displaced a promoted selection without a reference edit");
+  }
   return true;
 }
 
@@ -599,6 +619,32 @@ inline bool CheckFreshSampling(const fs::path& game, const Launcher& launcher) {
   const auto inherited_stamp = files.Load()["hstream_ui"]["stitching_calibration"];
   if (inherited_stamp["frame_count"].as<int>() != 8 || inherited_stamp["control_points"].as<int>() != 640)
     return Failed("a fresh calibration lost its inherited capture defaults");
+  // A pending solve edited under its guard keeps its ID. Any other edit starts a solve with a new one.
+  const std::string guard = "--clean-expected-invalidation-id=solve";
+  const auto owner = [&] {
+    return files.Load()["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
+  };
+  files.Write(PendingSolve());
+  if (!files.run({"--clean", guard, new_time}) || owner() != "solve")
+    return Failed("a pending solve edited under its guard did not keep its ID");
+  files.Write(PendingSolve());
+  if (!files.run({"--clean", new_time}) || owner().empty() || owner() == "solve")
+    return Failed("a pending solve edited without its guard kept its ID");
+  files.Write(finished);
+  if (!files.run({"--clean", guard, new_time}) || owner().empty() || owner() == "solve")
+    return Failed("a completed calibration edited under its guard kept its ID");
+  return true;
+}
+
+// A game without private settings has none after its cleanup either.
+inline bool CheckNoSettingsCreated(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  for (const std::string mode : {"--clean", "--clean-from-control-points"}) {
+    fs::remove(files.config);
+    files.Artifacts();
+    if (!files.run({mode}) || fs::exists(files.seam) || fs::exists(files.config))
+      return Failed(mode + " failed on a game without private settings or created them");
+  }
   return true;
 }
 } // namespace hm::cli_test

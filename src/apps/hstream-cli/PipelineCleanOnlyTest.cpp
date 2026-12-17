@@ -309,7 +309,8 @@ hstream_ui:
   if (!shared("clean-not-a-map", hm::cli_test::CheckConfigurationMustBeMap) ||
       !shared("clean-pending-sampling", hm::cli_test::CheckPendingSampling) ||
       !shared("clean-unrecorded-sampling", hm::cli_test::CheckUnrecordedSampling) ||
-      !shared("clean-fresh-sampling", hm::cli_test::CheckFreshSampling)) {
+      !shared("clean-fresh-sampling", hm::cli_test::CheckFreshSampling) ||
+      !shared("clean-no-settings", hm::cli_test::CheckNoSettingsCreated)) {
     std::cerr << "FAIL: the NVIDIA cleaner decided a shared cleanup case differently\n";
     fs::remove_all(root);
     return 1;

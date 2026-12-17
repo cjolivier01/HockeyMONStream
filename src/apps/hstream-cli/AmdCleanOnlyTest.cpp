@@ -107,6 +107,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       Check(
           run({mode}) && !fs::exists(seam) && fs::exists(left) == (mode == "--clean-from-control-points"),
           "Bundled cleanup failed on a game without private settings: " + mode);
+      Check(document || !fs::exists(path), "Cleanup created config.yaml for a game without private settings");
     }
   }
   const auto launcher = [&](const std::vector<const char*>& flags) { return run({flags.begin(), flags.end()}); };
@@ -119,6 +120,9 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       hm::cli_test::CheckFreshSampling(game, launcher),
       "A reference edit must stamp the launch's sampling and refuse what the worker would");
+  Check(
+      hm::cli_test::CheckNoSettingsCreated(game, launcher),
+      "A cleanup must not create settings for a game that has none");
   const fs::path defaults = root / "home/.config/hstream-ui/defaults.yaml";
   fs::create_directories(defaults.parent_path());
 
@@ -128,13 +132,23 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   // a failure, not a cancellation. So it does when the game's settings were saved again while
   // it waited with the ones it had loaded.
   enum class StopMethod { kSignal, kRequestStop, kRepresentedRequestStop, kForceRelease, kRelease, kSettingsSaved };
+  // Each with a reference edit, whose publication is the cleaner's first write, and without one,
+  // where the first write is the deletion.
+  struct Stop {
+    StopMethod method;
+    bool edit;
+  };
+  std::vector<Stop> stops;
   for (auto method :
        {StopMethod::kSignal,
         StopMethod::kRequestStop,
         StopMethod::kRepresentedRequestStop,
         StopMethod::kForceRelease,
         StopMethod::kRelease,
-        StopMethod::kSettingsSaved}) {
+        StopMethod::kSettingsSaved})
+    for (const bool edit : {true, false})
+      stops.push_back({method, edit});
+  for (const auto& [method, edit] : stops) {
     write(saved);
     std::string represented_token;
     if (method == StopMethod::kRepresentedRequestStop) {
@@ -148,7 +162,10 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     const auto lock_path = state / ".hstream-stitch.lock";
     const int lock = open(lock_path.c_str(), O_RDWR | O_CLOEXEC);
     Check(lock >= 0 && flock(lock, LOCK_EX) == 0, "Cannot hold the artifact lock");
-    const pid_t child = start({"--clean", guard, "--stitch-frame-time=00:00:02"});
+    std::vector<std::string> stopped{"--clean", guard};
+    if (edit)
+      stopped.push_back("--stitch-frame-time=00:00:02");
+    const pid_t child = start(stopped);
     // Wait until the cleaner has opened this exact inode, after claiming the game
     // and installing its handlers. The exec closes its inherited copy of our lock.
     bool waiting = false;
@@ -233,7 +250,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       "Launch sampling that contradicts a pending solve must leave it as it was");
   Check(
       hm::cli_test::CheckUnrecordedSampling(game, launcher),
-      "A plain cleanup compares the launch only with what a pending stamp records");
+      "A cleanup without an owner compares only what a pending solve records, and one with an owner both values");
   const std::string stamp_option = "--options=hstream_ui.stitching_calibration.";
   for (const char* contradiction : {"status=complete", "invalidation_id=other", "artifacts_invalidated=true"}) {
     write(saved);

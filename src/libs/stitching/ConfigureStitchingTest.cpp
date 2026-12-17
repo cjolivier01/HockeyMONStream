@@ -1472,6 +1472,28 @@ bool expect_clean_requires_a_map(const fs::path& tmpdir) {
       !fs::exists(seam);
 }
 
+// A game without private settings has none after a cleanup either: only a document the cleanup
+// read is published again.
+bool expect_clean_creates_no_config(const fs::path& tmpdir) {
+  using namespace hm::stitching;
+  const fs::path game = tmpdir / "clean-without-settings";
+  const fs::path config_path = saved_state(game) / "config.yaml";
+  const fs::path seam = saved_state(game) / "seam_file.png";
+  for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
+    for (const bool standalone : {false, true}) {
+      if (!write_text_file(seam, "seam") || fs::exists(config_path))
+        return false;
+      size_t removed = 0;
+      const auto status = clean(game.string(), "", &removed, standalone);
+      if (!status.ok() || removed != 1 || fs::exists(seam) || fs::exists(config_path)) {
+        std::cerr << "Cleanup of a game without settings failed or created them: " << status << '\n';
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 bool expect_clean_waits_for_transaction_locks(const fs::path& tmpdir) {
   const fs::path dir = tmpdir / "clean_locking";
   fs::remove_all(dir);
@@ -4941,7 +4963,7 @@ int main() {
   }
 
   if (!expect_clean_waits_for_transaction_locks(tmpdir) || !expect_clean_preserves_live_output(tmpdir) ||
-      !expect_clean_requires_a_map(tmpdir)) {
+      !expect_clean_requires_a_map(tmpdir) || !expect_clean_creates_no_config(tmpdir)) {
     finish(tmpdir, 9);
   }
 
