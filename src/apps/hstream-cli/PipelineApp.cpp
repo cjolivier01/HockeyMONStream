@@ -1511,16 +1511,15 @@ absl::Status PipelineApplication::configureInstances(
       const char* run_owner = g_getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
       const bool follow_forced_owner = force_reconfigure_ && !clean_stitching_expected_invalidation_id_ && run_owner &&
           *run_owner && !clean_only_requested;
-      // All contexts are loaded before the first can reserve a previously unowned capture.
+      // Later contexts may have been loaded before this launch reserved a new capture.
       const bool follow_new_owner = !published_calibration_owner_.empty() && !clean_only_requested &&
-          !clean_stitching_expected_invalidation_id_ &&
           hm::get_node_value(
               app_ctx->configurator().config(), "hstream_ui.stitching_calibration.invalidation_id", std::string()) !=
               published_calibration_owner_;
-      const std::string expected_owner = follow_forced_owner ? run_owner
-          : follow_new_owner                                 ? published_calibration_owner_
-          : clean_stitching_expected_invalidation_id_        ? clean_stitching_expected_invalidation_id_
-                                                             : "";
+      std::string expected_owner = follow_forced_owner ? run_owner
+          : !published_calibration_owner_.empty()       ? published_calibration_owner_
+          : clean_stitching_expected_invalidation_id_   ? clean_stitching_expected_invalidation_id_
+                                                       : "";
       if (follow_forced_owner || follow_new_owner)
         HM_RETURN_IF_ERROR(app_ctx->load_config());
       if (!app_ctx->underlay_config("pipeline", app_ctx->app_config_file())) {
@@ -1705,16 +1704,6 @@ absl::Status PipelineApplication::configureInstances(
         if (!clean_eligible || clean_only_action_completed_) {
           continue;
         }
-        if (stitch_frame_time_set_) {
-          bool stitch_frame_time_changed = false;
-          HM_ASSIGN_OR_RETURN(
-              stitch_frame_time_changed,
-              app_ctx->configurator().reconcile_stitch_frame_time_override(
-                  stitch_frame_time_override_config_value_, expected_owner));
-          if (stitch_frame_time_changed) {
-            g_print("Changed stitch-frame time; stitching calibration is pending from the input stage\n");
-          }
-        }
       } else {
         // Canonical baseline/user/game/CLI settings must be translated before
         // active-stage inspection (notably stitching.enabled and rotation).
@@ -1722,13 +1711,21 @@ absl::Status PipelineApplication::configureInstances(
         HM_ASSIGN_OR_RETURN(
             active_stitcher_before_configuration, active_stitch_output_rotation(app_ctx->configurator().config()));
       }
-      if (stitch_frame_time_set_ && active_stitcher_before_configuration.has_value()) {
+      if (stitch_frame_time_set_ && (clean_only_requested || active_stitcher_before_configuration.has_value())) {
         bool stitch_frame_time_changed = false;
         HM_ASSIGN_OR_RETURN(
             stitch_frame_time_changed,
             app_ctx->configurator().reconcile_stitch_frame_time_override(
                 stitch_frame_time_override_config_value_, expected_owner));
         if (stitch_frame_time_changed) {
+          if (!expected_owner.empty()) {
+            // Reconciliation checked this guard under the game lock. A deliberate
+            // edit of a completed capture issues a successor for the new solve.
+            expected_owner = hm::get_node_value(
+                app_ctx->configurator().config(), "hstream_ui.stitching_calibration.invalidation_id", std::string());
+            if (!g_setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", expected_owner.c_str(), TRUE))
+              return absl::InternalError("Unable to publish the edited calibration owner");
+          }
           g_print("Changed stitch-frame time; stitching calibration is pending from the input stage\n");
         }
       }

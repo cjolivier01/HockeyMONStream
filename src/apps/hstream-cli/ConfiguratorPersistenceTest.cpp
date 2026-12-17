@@ -3393,6 +3393,21 @@ game:
           replaced.ok() && *replaced && !hm::stitching::bound_stitch_frame_time(latest) &&
               latest["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != owner,
           "Changing the reference without an owner must start a new solve even when it equals local Defaults");
+
+      claim["status"] = "complete";
+      std::ofstream(path) << compact << '\n';
+      hm::Configurator finished("bound-reference", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const auto ready = finished.configure();
+      const auto stale = finished.reconcile_stitch_frame_time_override("00:00:08", "superseded-owner");
+      const bool intact = YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(compact);
+      const auto edited = finished.reconcile_stitch_frame_time_override("00:00:08", owner);
+      const auto edited_state = YAML::LoadFile(path.string());
+      const auto successor = edited_state["hstream_ui"]["stitching_calibration"];
+      ok &= expect(
+          ready.ok() && absl::IsAborted(stale.status()) && intact && edited.ok() && *edited &&
+              successor["invalidation_id"].as<std::string>() != owner &&
+              successor["status"].as<std::string>() == "pending" && !hm::stitching::bound_stitch_frame_time(edited_state),
+          "Only the current completed owner may request a new capture with a different reference");
     }
   }
 

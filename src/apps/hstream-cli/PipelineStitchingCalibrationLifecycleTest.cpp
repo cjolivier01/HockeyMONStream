@@ -2131,8 +2131,17 @@ int main(int argc, char** argv) {
               "rotation-invalidated playback must reach PLAYING before restart completes")) {
         return false;
       }
-      return stop_successfully(
-          &rotated, "rotation-invalidated post-calibration playback must remain controllable after restart");
+      if (!stop_successfully(
+              &rotated, "rotation-invalidated post-calibration playback must remain controllable after restart"))
+        return false;
+      const auto state =
+          YAML::LoadFile((game / "_hockeymon/config.yaml").string())["hstream_ui"]["stitching_calibration"];
+      const auto successor = state["invalidation_id"].as<std::string>();
+      return expect(
+          !successor.empty() && successor != zero_time_invalidation_id &&
+              state["backend_generation"]["invalidation_id"].as<std::string>() == successor &&
+              state["backend_generation"]["stitch_frame_time"].as<std::string>() == "00:00:02",
+          "A guarded edit of a completed calibration must solve under a new owner with its requested reference");
     }();
   }
 

@@ -8258,7 +8258,15 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
     current_time_ns = stitch_frame_time_to_nanoseconds(*bound);
     if (!reconciled_invalidation_id.empty()) {
       HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, reconciled_invalidation_id));
-      HM_RETURN_IF_ERROR(checked_stitch_frame_reference(latest, YAML::Node(requested)).status());
+      if (current_time_ns != requested_time_ns) {
+        if (get_node_value(latest, "hstream_ui.stitching_calibration.status", std::string()) != "complete")
+          return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
+        // The explicit CLI edit names the completed capture it may supersede.
+        // A new ID fences old writers and the old backend's capture clock.
+        HM_RETURN_IF_ERROR(
+            stitching::validate_no_pending_live_stitched_output_authorization_file_locked(private_config_file));
+        reconciled_invalidation_id.clear();
+      }
     }
     if (current_time_ns == requested_time_ns) {
       config_["stitching"]["stitch_frame_time"] = *bound;
