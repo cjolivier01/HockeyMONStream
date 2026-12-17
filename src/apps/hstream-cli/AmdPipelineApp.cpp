@@ -298,7 +298,7 @@ std::string Calibrate(
       "HM_MAX_CONTROL_POINTS", Take(hm::stitching::read_control_point_limit(launch.configuration.values)));
   EnforceCalibrationCount(
       "HM_STITCH_CALIBRATION_FRAME_COUNT", Take(hm::program::ResolveCalibrationFrameCount(launch.configuration)));
-  auto reserved = Take(hm::program::ReserveProgramCalibration(launch, owner, args.force_reconfigure));
+  auto reserved = Take(hm::program::ReserveProgramCalibration(launch, owner, args.force_reconfigure, start));
   Require(
       ::setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", reserved.owner.c_str(), 1) == 0,
       "Cannot export the reserved calibration owner");

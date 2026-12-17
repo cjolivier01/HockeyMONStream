@@ -280,12 +280,12 @@ int main(int argc, char** argv) {
     Write(saved_path, pending_mask);
     auto forced_launch = prepare_options();
     Check(forced_launch.ok(), forced_launch.status().ToString());
-    const auto pinned_mask = hm::program::ReserveProgramCalibration(*forced_launch, reserved->owner, true);
+    const auto pinned_mask = hm::program::ReserveProgramCalibration(*forced_launch, reserved->owner, true, 0);
     Check(
         absl::IsAborted(pinned_mask.status()) &&
             YAML::Dump(YAML::LoadFile(saved_path.string())) == YAML::Dump(pending_mask),
         "A pinned force request claimed a mask-only generation");
-    const auto forced = hm::program::ReserveProgramCalibration(*forced_launch, {}, true);
+    const auto forced = hm::program::ReserveProgramCalibration(*forced_launch, {}, true, 0);
     Check(forced.ok(), forced.status().ToString());
     Check(
         forced->owner != reserved->owner && forced->cleanup == hm::stitching::StitchingCalibrationCleanup::kAll &&
@@ -293,7 +293,7 @@ int main(int argc, char** argv) {
         "Standalone force reused a pending alignment");
     auto staged_force = prepare_options();
     Check(staged_force.ok(), staged_force.status().ToString());
-    const auto pinned_force = hm::program::ReserveProgramCalibration(*staged_force, forced->owner, true);
+    const auto pinned_force = hm::program::ReserveProgramCalibration(*staged_force, forced->owner, true, 0);
     Check(
         pinned_force.ok() && pinned_force->owner == forced->owner &&
             pinned_force->cleanup == hm::stitching::StitchingCalibrationCleanup::kAll,
@@ -404,11 +404,11 @@ int main(int argc, char** argv) {
       Write(saved_path, state);
       auto launch = prepare_options({"stitching.max_output_width=512"});
       Check(launch.ok(), launch.status().ToString());
-      const auto pinned = hm::program::ReserveProgramCalibration(*launch, reserved->owner, false);
+      const auto pinned = hm::program::ReserveProgramCalibration(*launch, reserved->owner, false, 0);
       Check(
           absl::IsAborted(pinned.status()) && YAML::Dump(YAML::LoadFile(saved_path.string())) == YAML::Dump(state),
           "A pinned calibration was replaced with an incompatible canvas");
-      const auto resize = hm::program::ReserveProgramCalibration(*launch, {}, false);
+      const auto resize = hm::program::ReserveProgramCalibration(*launch, {}, false, 0);
       Check(resize.ok(), resize.status().ToString());
       Check(
           resize->owner != reserved->owner && !resize->alignment_complete &&
@@ -428,7 +428,7 @@ int main(int argc, char** argv) {
     Check(
         legacy_maps.ok() && legacy_maps->stages == hm::program::LaunchStages::kPrepareCalibration,
         "Alignment without canvas provenance must regenerate before playback");
-    const auto migration = hm::program::ReserveProgramCalibration(*legacy_maps, {}, false);
+    const auto migration = hm::program::ReserveProgramCalibration(*legacy_maps, {}, false, 0);
     Check(
         migration.ok() && !migration->alignment_complete && migration->owner != reserved->owner &&
             migration->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints,
@@ -443,10 +443,10 @@ int main(int argc, char** argv) {
         "Missing alignment map did not restart preparation");
     const auto unchanged = YAML::Dump(YAML::LoadFile(saved_path.string()));
     Check(
-        absl::IsAborted(hm::program::ReserveProgramCalibration(*missing_map, reserved->owner, false).status()) &&
+        absl::IsAborted(hm::program::ReserveProgramCalibration(*missing_map, reserved->owner, false, 0).status()) &&
             unchanged == YAML::Dump(YAML::LoadFile(saved_path.string())),
         "A worker pinned to a missing alignment was allowed to replace it");
-    const auto replacement_map = hm::program::ReserveProgramCalibration(*missing_map, {}, false);
+    const auto replacement_map = hm::program::ReserveProgramCalibration(*missing_map, {}, false, 0);
     Check(
         replacement_map.ok() && !replacement_map->alignment_complete && replacement_map->owner != reserved->owner &&
             replacement_map->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints &&
@@ -463,7 +463,7 @@ int main(int argc, char** argv) {
     Write(saved_path, edited);
     auto edited_launch = play();
     Check(edited_launch.ok(), edited_launch.status().ToString());
-    const auto retained = hm::program::ReserveProgramCalibration(*edited_launch, {}, false);
+    const auto retained = hm::program::ReserveProgramCalibration(*edited_launch, {}, false, 0);
     Check(retained.ok(), retained.status().ToString());
     Check(
         retained->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints &&
@@ -483,7 +483,7 @@ int main(int argc, char** argv) {
     Check(
         missing_offset.ok() && missing_offset->stages == hm::program::LaunchStages::kPrepareCalibration,
         "Saved cameras without both offsets skipped synchronization");
-    const auto resync = hm::program::ReserveProgramCalibration(*missing_offset, {}, false);
+    const auto resync = hm::program::ReserveProgramCalibration(*missing_offset, {}, false, 0);
     Check(
         resync.ok() && !resync->alignment_complete && resync->owner != reserved->owner,
         "Missing synchronization reused the completed solve");
