@@ -36,6 +36,8 @@ timestamps of its chosen frames. Changing Defaults cannot move that scan.
 If Play discovers missing alignment maps, the existing owner must still use
 its recorded capture. Reframing keeps the original solve's reference and any
 Playback start it recorded, even when ordinary playback starts elsewhere.
+An unchanged desktop or browser Play carries that clock to its new runtime
+owner after checking the completed solve's backend choices.
 An unguarded forced solve gets a new owner and can start
 elsewhere. An explicit CLI reference edit guarded by a completed capture's ID
 also starts a new generation. A guarded pending capture keeps its original

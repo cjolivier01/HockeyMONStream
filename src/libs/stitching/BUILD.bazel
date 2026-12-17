@@ -1316,6 +1316,7 @@ cc_library(
   name = "stitching_calibration_controls",
   srcs = ["StitchingCalibrationControls.cpp"],
   hdrs = ["StitchingCalibrationControls.h"],
+  implementation_deps = [":stitching_core"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   deps = [
