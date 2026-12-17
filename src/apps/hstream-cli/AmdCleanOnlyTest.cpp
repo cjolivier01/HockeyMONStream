@@ -110,6 +110,12 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       Check(document || !fs::exists(path), "Cleanup created config.yaml for a game without private settings");
     }
   }
+  // A launch that names no cleanup selects its runtime before it parses, as it always did. The
+  // runtime this test names does not exist, so neither --help nor an unknown option gets further.
+  for (const char* flag : {"--help", "--no-such-option"})
+    Check(
+        exit_code(start({flag})) == 78,
+        std::string("A launch without a cleanup parsed its options before selecting a runtime: ") + flag);
   const auto launcher = [&](const std::vector<const char*>& flags) { return run({flags.begin(), flags.end()}); };
   Check(
       hm::cli_test::CheckSelectedCleanup(game, launcher),

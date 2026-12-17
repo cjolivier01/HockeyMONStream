@@ -346,6 +346,7 @@ inline YAML::Node PendingSolve() {
 }
 
 // A saved configuration that is not a map is refused before anything is removed or rewritten.
+// A file with no document in it is a game without settings, and cleans.
 inline bool CheckConfigurationMustBeMap(const fs::path& game, const Launcher& launcher) {
   const CleanGame files(game, launcher);
   for (const std::string mode : {"--clean", "--clean-from-control-points"}) {
@@ -353,6 +354,11 @@ inline bool CheckConfigurationMustBeMap(const fs::path& game, const Launcher& la
       files.WriteText(document);
       if (files.run({mode}) || !fs::exists(files.seam) || !fs::exists(files.left) || files.Text() != document)
         return Failed(mode + " cleaned or rewrote a configuration that is not a map: " + document);
+    }
+    for (const std::string document : {"", "# No game overrides\n"}) {
+      files.WriteText(document);
+      if (!files.run({mode}) || fs::exists(files.seam))
+        return Failed(mode + " refused a configuration file that holds no document");
     }
   }
   return true;
@@ -424,6 +430,32 @@ inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launch
     return Failed("an active stitcher's cleanup admitted a frame count that its pending generation does not have");
   if (!restamped)
     return Failed("an active stitcher's reference edit did not start a generation with the launch's frame count");
+  // A reference option equal to the inherited time only drops a redundant saved reference: it
+  // starts no solve. The resumed generation is still compared whole, before that is published,
+  // and so is one with a pending view edit, before the edit is cancelled.
+  const std::string same_time = "--stitch-frame-time=00:00:00";
+  auto redundant = YAML::Clone(no_count);
+  redundant["stitching"]["stitch_frame_time"] = "00:00:00";
+  auto viewed = YAML::Clone(no_count);
+  viewed["hstream_ui"]["stitching_calibration"]["stale_from"] = "canvas";
+  viewed["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
+  viewed["hstream_ui"]["stitching_calibration"]["reframe"]["desired_owner"] = "solve";
+  std::ofstream(files.defaults) << "stitching: {calibration_frame_count: 8}\n";
+  files.Write(redundant);
+  const bool redundant_refused = !files.run({"-c", application, "--clean", same_time}) && files.Kept(redundant);
+  files.Write(viewed);
+  const bool viewed_refused = !files.run({"-c", application, "--clean"}) && files.Kept(viewed);
+  fs::remove(files.defaults);
+  if (!redundant_refused)
+    return Failed("an active stitcher's cleanup dropped a redundant reference before comparing the solve it resumes");
+  if (!viewed_refused)
+    return Failed("an active stitcher's cleanup cancelled a view edit before comparing the solve it resumes");
+  // Without an owner the same option goes on, whatever the stamp leaves out.
+  auto redundant_limit = YAML::Clone(no_limit);
+  redundant_limit["stitching"]["stitch_frame_time"] = "00:00:00";
+  files.Write(redundant_limit);
+  if (!files.run({"--clean", same_time}) || fs::exists(files.seam))
+    return Failed("a redundant reference made a cleanup without an owner compare a value its stamp leaves out");
   // The resumed generation also decides what a plain --clean does: nothing when its cleanup is
   // already recorded, and the control-point scope when it is stale from the features on.
   auto applied = PendingSolve();
@@ -526,6 +558,21 @@ inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher)
     if (!files.run({scope, guard}) || fs::exists(files.seam))
       return Failed("cleanup rejected a matching legacy control-point limit");
   }
+  // The user's Defaults can hold a limit in the stamp's spelling, which read_control_point_limit
+  // prefers to the game's canonical key. That is no launch setting: a cleanup without an owner
+  // goes on, and one that owns the solve compares the two as the worker would.
+  std::ofstream(files.defaults) << "hstream_ui: {stitching_calibration: {control_points: 640}}\n";
+  bool defaults_admitted = true, defaults_owned = true;
+  for (const std::string scope : {"--clean", "--clean-from-control-points"}) {
+    files.Write(legacy_sampling);
+    defaults_owned = defaults_owned && !files.run({scope, guard}) && files.Kept(legacy_sampling);
+    defaults_admitted = defaults_admitted && files.run({scope}) && !fs::exists(files.seam);
+  }
+  fs::remove(files.defaults);
+  if (!defaults_admitted)
+    return Failed("a user default displaced a canonical saved limit in a cleanup without an owner");
+  if (!defaults_owned)
+    return Failed("a guarded cleanup did not compare a user default with the canonical saved limit");
   // Without an owner too, the game's canonical keys bind a stamp that leaves the value out.
   for (const std::string scope : {"--clean", "--clean-from-control-points"}) {
     for (const std::string option :
