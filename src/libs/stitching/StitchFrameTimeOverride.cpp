@@ -238,13 +238,28 @@ absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_
   return absl::OkStatus();
 }
 
-absl::Status ValidatePendingStitchingCleanupSampling(
+absl::Status ValidatePendingStitchingCleanup(
     const YAML::Node& game,
     const YAML::Node& effective,
-    const std::map<std::string, int>* reference_edit_ranks) try {
-  if (get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) != "pending" ||
-      get_node_value(game, "hstream_ui.stitching_calibration.invalidation_id", std::string()).empty())
+    const std::map<std::string, int>& ranks,
+    bool edit_reference) try {
+  const auto owner = get_node_value(game, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+  if (owner.empty() || get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) != "pending")
     return absl::OkStatus();
+  HM_RETURN_IF_ERROR(validate_pending_stitching_invalidation(effective, owner));
+  const std::string applied_key = "hstream_ui.stitching_calibration.artifacts_invalidated";
+  // A compact game can omit the cleanup mark. Only an explicit launch override contests it.
+  if (const auto rank = ranks.find(applied_key); rank != ranks.end() && rank->second >= 3) {
+    const auto applied = [&](const YAML::Node& document) {
+      const auto value = get_node(document, applied_key);
+      if (!value)
+        return false;
+      const auto text = value->as<std::string>();
+      return text == "1" || (text != "0" && value->as<bool>());
+    };
+    if (applied(game) != applied(effective))
+      return absl::AbortedError("Stitching cleanup state changed before cleanup");
+  }
   size_t points, count;
   HM_ASSIGN_OR_RETURN(points, persisted_stitching_control_points(game));
   HM_ASSIGN_OR_RETURN(count, persisted_stitching_calibration_frame_count(game));
@@ -258,8 +273,8 @@ absl::Status ValidatePendingStitchingCleanupSampling(
   // release a promoted plan. Workers then take the requested count for its successor.
   const auto selection = get_node(game, "stitching.calibration_frame_selection");
   std::optional<size_t> replacement;
-  if (reference_edit_ranks && selection && !selection->IsNull()) {
-    HM_ASSIGN_OR_RETURN(replacement, ExplicitSelectedFrameCount(effective, *reference_edit_ranks));
+  if (edit_reference && selection && !selection->IsNull()) {
+    HM_ASSIGN_OR_RETURN(replacement, ExplicitSelectedFrameCount(effective, ranks));
     if (replacement && *replacement == (*selection)["selected"].size())
       replacement.reset();
   }

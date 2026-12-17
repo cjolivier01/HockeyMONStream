@@ -684,8 +684,8 @@ void CleanStitching(
           std::filesystem::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
       if (YAML::Dump(latest) != YAML::Dump(saved))
         throw Failure(absl::AbortedError("Game settings changed before stitching cleanup"));
-      Status(ValidatePendingStitchingCleanupSampling(
-          saved, config, args.saved_stitch_time ? &launch.configuration.ranks : nullptr));
+      Status(ValidatePendingStitchingCleanup(
+          saved, config, launch.configuration.ranks, args.saved_stitch_time.has_value()));
       // A reserved capture overrides inherited defaults. Only settings supplied
       // for this launch can disagree with it. The dedicated edit is reconciled below.
       const auto requested = args.saved_stitch_time ? std::nullopt
@@ -699,7 +699,7 @@ void CleanStitching(
         owner = hm::get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
       Status(validate_pending_stitching_invalidation(saved, owner));
       if (publish)
-        Status(ValidatePendingStitchingCleanupSampling(saved, saved));
+        Status(ValidatePendingStitchingCleanup(saved, saved));
       if (!owner.empty() && !HasStitchingReframeIntent(saved) &&
           hm::get_node_as(saved, "hstream_ui.stitching_calibration.artifacts_invalidated", false))
         throw Failure(

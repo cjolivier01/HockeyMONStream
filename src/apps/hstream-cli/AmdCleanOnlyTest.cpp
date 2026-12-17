@@ -196,6 +196,17 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   write(malformed);
   Check(!run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(malformed),
         "Cleanup admitted a pending generation without its saved control-point limit");
+  const std::string stamp_option = "--options=hstream_ui.stitching_calibration.";
+  for (const char* contradiction : {"status=complete", "invalidation_id=other", "artifacts_invalidated=true"}) {
+    write(saved);
+    Check(
+        !run({"--clean", guard, stamp_option + contradiction}) && fs::exists(seam) && fs::exists(left) &&
+            YAML::Dump(load()) == YAML::Dump(saved),
+        std::string("An explicit cleanup override contradicted the pending game: ") + contradiction);
+  }
+  write(saved);
+  Check(run({"--clean", guard, stamp_option + "artifacts_invalidated=0"}) && !fs::exists(seam),
+        "An equivalent explicit cleanup mark blocked the pending generation");
   auto precleaned = YAML::Clone(saved);
   precleaned["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
   write(precleaned);

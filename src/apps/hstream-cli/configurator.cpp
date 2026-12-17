@@ -7951,9 +7951,9 @@ absl::Status Configurator::save_private_config_with_backend_claim(
   return status;
 }
 
-absl::Status Configurator::validate_clean_sampling(bool edit_reference) const {
-  return stitching::ValidatePendingStitchingCleanupSampling(
-      persisted_private_config_, config_, edit_reference ? &explicit_value_ranks_ : nullptr);
+absl::Status Configurator::validate_clean_generation(bool edit_reference) const {
+  return stitching::ValidatePendingStitchingCleanup(
+      persisted_private_config_, config_, explicit_value_ranks_, edit_reference);
 }
 
 absl::Status Configurator::persist_stitch_frame_time_override(const std::string& normalized_stitch_frame_time) {
