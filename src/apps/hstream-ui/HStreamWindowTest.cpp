@@ -21063,6 +21063,23 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
   const bool render_preview = !qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_NO_PREVIEW");
   if (!expect(render_preview || capture, "AMD playback without a preview must exercise telemetry capture"))
     return false;
+  // On GStreamer 1.24 an unrestricted ALSA null device can hang while probing DSD rates.
+  // Database-only qualification needs a PCM monitor so it can drain even on an unattended host.
+  std::optional<QTemporaryDir> audio_dir;
+  if (capture && !archives && !qEnvironmentVariableIsSet("ALSA_CONFIG_PATH")) {
+    const auto path = audio_dir.emplace().filePath("asound.conf");
+    if (!audio_dir->isValid() ||
+        !write_e2e_text(path,
+                        "pcm.hstream_test_null { type null }\n"
+                        "pcm.!default { type linear slave { pcm hstream_test_null format S16_LE } }\n"
+                        "ctl.!default { type null }\n") ||
+        !qputenv("ALSA_CONFIG_PATH", QFile::encodeName(path)))
+      return false;
+  }
+  const absl::Cleanup restore_audio = [&] {
+    if (audio_dir)
+      qunsetenv("ALSA_CONFIG_PATH");
+  };
   auto* game = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
   auto* start = require_child<QPushButton>(window, "startPipelineButton");

@@ -2193,8 +2193,11 @@ check plays to ALSA's `default` device. Where PipeWire is installed, its
 file that includes the system configuration says, and the check then needs a
 logged-in session with an output: without one it ends at `Unable to set hw
 params for playback`. A file that holds only `pcm.!default { type null }` and
-`ctl.!default { type null }` gives the check its null device; rocky passes
-with it.
+`ctl.!default { type null }` worked on rocky. On ripper the unrestricted
+null device stalls in GStreamer 1.24's DSD rate probe, including with a single
+`audiotestsrc` buffer. The telemetry-only check uses a PCM-only ALSA null
+device when `ALSA_CONFIG_PATH` is unset. An explicit audio configuration
+takes precedence.
 
 The native NVIDIA CLI's typed `set-tone-controls` transaction and
 `query-tone-controls` capability/readback are not implemented
@@ -2835,6 +2838,9 @@ For a cold-cache run, set `HSTREAM_UI_E2E_TIMEOUT_MS=360000`. To check the
 same database publication with **Render video** unchecked, also set
 `HSTREAM_UI_E2E_AMD_NO_PREVIEW=1`. This case waits for processed frames.
 The preview case requires a native frame on a compatible X11 display.
+On the RX 9060 XT, desktop Play with a native preview published 18 frames
+and 204 observations. With **Render video** off it published 14 frames and
+156 observations. Both runs completed through Stop with every archive off.
 
 Three things differ from the NVIDIA application. It lets a typed
 `pipeline.ds-playtracker.properties.plugin-private-config` replace the private
