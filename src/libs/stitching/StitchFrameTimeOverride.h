@@ -19,6 +19,14 @@ absl::StatusOr<std::optional<std::string>> checked_selected_frame_reference(
     const YAML::Node& game,
     const std::optional<std::string>& bound,
     const YAML::Node& requested);
+absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config);
+absl::Status enforce_stitching_control_points_environment(size_t control_points, bool publish = true);
+absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count, bool publish = true);
+// Check the disk, launch and environment values before an offline cleanup can change the pending solve.
+absl::Status ValidatePendingStitchingCleanupSampling(
+    const YAML::Node& game,
+    const YAML::Node& effective,
+    const std::map<std::string, int>* reference_edit_ranks = nullptr);
 absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::Node& config);
 absl::StatusOr<size_t> configured_stitching_calibration_frame_count_from_environment();
 absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(const YAML::Node& config);

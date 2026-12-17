@@ -152,7 +152,9 @@ constexpr const char* kEnableFlagField = "enable";
 constexpr const char* kDefaultOutputVideoName = "program_8k_output.mkv";
 constexpr const char* kLegacyDefaultOutputName = "out.mkv";
 using stitching::checked_stitch_frame_reference;
-using stitching::configured_stitching_calibration_frame_count_from_environment;
+using stitching::enforce_stitching_calibration_frame_count_environment;
+using stitching::enforce_stitching_control_points_environment;
+using stitching::persisted_stitching_control_points;
 using stitching::persisted_stitching_calibration_frame_count;
 using stitching::private_stitch_frame_time;
 using stitching::saved_or_environment_stitching_calibration_frame_count;
@@ -178,77 +180,6 @@ absl::Status apply_hmstitcher_calibration_sample_span(YAML::Node& pipeline, cons
     private_properties.remove("calibration-sample-span-ns");
     private_properties.remove("calibration_sample_span_ns");
   }
-  return absl::OkStatus();
-}
-
-absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config) {
-  const auto value = get_node(config, "hstream_ui.stitching_calibration.control_points");
-  if (!value.has_value() || !value->IsScalar()) {
-    return absl::InvalidArgumentError("Stitching calibration must persist a positive control_points value");
-  }
-  try {
-    const uint64_t control_points = value->as<uint64_t>();
-    if (control_points == 0 || control_points > std::numeric_limits<size_t>::max()) {
-      return absl::InvalidArgumentError(
-          "Stitching calibration control_points must be a positive platform-sized integer");
-    }
-    return static_cast<size_t>(control_points);
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError("Invalid stitching calibration control_points: " + std::string(error.what()));
-  }
-}
-
-absl::Status enforce_stitching_control_points_environment(size_t control_points) {
-  const char* configured = g_getenv("HM_MAX_CONTROL_POINTS");
-  if (configured && *configured) {
-    if (!std::all_of(configured, configured + std::strlen(configured), [](unsigned char character) {
-          return std::isdigit(character);
-        })) {
-      return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive integer");
-    }
-    size_t consumed = 0;
-    unsigned long long runtime_control_points = 0;
-    try {
-      runtime_control_points = std::stoull(configured, &consumed);
-    } catch (const std::exception&) {
-      return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive integer");
-    }
-    if (consumed != std::strlen(configured) || runtime_control_points == 0 ||
-        runtime_control_points > std::numeric_limits<size_t>::max()) {
-      return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive platform-sized integer");
-    }
-    if (runtime_control_points != control_points) {
-      return absl::InvalidArgumentError(TO_STRING(
-          "HM_MAX_CONTROL_POINTS=" << runtime_control_points
-                                   << " conflicts with pending stitching calibration control_points="
-                                   << control_points));
-    }
-  } else if (!g_setenv("HM_MAX_CONTROL_POINTS", std::to_string(control_points).c_str(), /*overwrite=*/TRUE)) {
-    return absl::InternalError("Unable to publish saved stitching control points to calibration workers");
-  }
-  std::cout << "Using persisted stitching calibration control-point limit " << control_points << std::endl;
-  return absl::OkStatus();
-}
-
-absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count) {
-  const char* configured = g_getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
-  if (configured && *configured) {
-    auto runtime_frame_count_or = configured_stitching_calibration_frame_count_from_environment();
-    if (!runtime_frame_count_or.ok())
-      return runtime_frame_count_or.status();
-    const size_t runtime_frame_count = *runtime_frame_count_or;
-    if (runtime_frame_count != frame_count) {
-      return absl::InvalidArgumentError(TO_STRING(
-          "HM_STITCH_CALIBRATION_FRAME_COUNT="
-          << runtime_frame_count << " conflicts with pending stitching calibration frame_count=" << frame_count));
-    }
-  } else if (!g_setenv(
-                 "HM_STITCH_CALIBRATION_FRAME_COUNT",
-                 std::to_string(frame_count).c_str(),
-                 /*overwrite=*/TRUE)) {
-    return absl::InternalError("Unable to publish saved stitching calibration frame count to calibration workers");
-  }
-  std::cout << "Using persisted stitching calibration frame count " << frame_count << std::endl;
   return absl::OkStatus();
 }
 
@@ -8018,6 +7949,11 @@ absl::Status Configurator::save_private_config_with_backend_claim(
   if (status.ok())
     persisted_private_config_ = YAML::Clone(private_config);
   return status;
+}
+
+absl::Status Configurator::validate_clean_sampling(bool edit_reference) const {
+  return stitching::ValidatePendingStitchingCleanupSampling(
+      persisted_private_config_, config_, edit_reference ? &explicit_value_ranks_ : nullptr);
 }
 
 absl::Status Configurator::persist_stitch_frame_time_override(const std::string& normalized_stitch_frame_time) {

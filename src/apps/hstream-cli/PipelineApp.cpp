@@ -1704,6 +1704,7 @@ absl::Status PipelineApplication::configureInstances(
         if (!clean_eligible || clean_only_action_completed_) {
           continue;
         }
+        HM_RETURN_IF_ERROR(app_ctx->configurator().validate_clean_sampling(stitch_frame_time_set_));
       } else {
         // Canonical baseline/user/game/CLI settings must be translated before
         // active-stage inspection (notably stitching.enabled and rotation).

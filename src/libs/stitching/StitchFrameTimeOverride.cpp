@@ -165,6 +165,115 @@ absl::StatusOr<size_t> configured_stitching_calibration_frame_count_from_environ
   return static_cast<size_t>(parsed);
 }
 
+absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config) {
+  const auto value = get_node(config, "hstream_ui.stitching_calibration.control_points");
+  if (!value.has_value() || !value->IsScalar()) {
+    return absl::InvalidArgumentError("Stitching calibration must persist a positive control_points value");
+  }
+  try {
+    const uint64_t control_points = value->as<uint64_t>();
+    if (control_points == 0 || control_points > std::numeric_limits<size_t>::max()) {
+      return absl::InvalidArgumentError(
+          "Stitching calibration control_points must be a positive platform-sized integer");
+    }
+    return static_cast<size_t>(control_points);
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError("Invalid stitching calibration control_points: " + std::string(error.what()));
+  }
+}
+
+absl::Status enforce_stitching_control_points_environment(size_t control_points, bool publish) {
+  const char* configured = g_getenv("HM_MAX_CONTROL_POINTS");
+  if (configured && *configured) {
+    if (!std::all_of(configured, configured + std::strlen(configured), [](unsigned char character) {
+          return std::isdigit(character);
+        })) {
+      return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive integer");
+    }
+    size_t consumed = 0;
+    unsigned long long runtime_control_points = 0;
+    try {
+      runtime_control_points = std::stoull(configured, &consumed);
+    } catch (const std::exception&) {
+      return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive integer");
+    }
+    if (consumed != std::strlen(configured) || runtime_control_points == 0 ||
+        runtime_control_points > std::numeric_limits<size_t>::max()) {
+      return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive platform-sized integer");
+    }
+    if (runtime_control_points != control_points) {
+      return absl::InvalidArgumentError(TO_STRING(
+          "HM_MAX_CONTROL_POINTS=" << runtime_control_points
+                                   << " conflicts with pending stitching calibration control_points="
+                                   << control_points));
+    }
+  } else if (publish && !g_setenv("HM_MAX_CONTROL_POINTS", std::to_string(control_points).c_str(), /*overwrite=*/TRUE)) {
+    return absl::InternalError("Unable to publish saved stitching control points to calibration workers");
+  }
+  if (publish)
+    std::cout << "Using persisted stitching calibration control-point limit " << control_points << std::endl;
+  return absl::OkStatus();
+}
+
+absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count, bool publish) {
+  const char* configured = g_getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  if (configured && *configured) {
+    auto runtime_frame_count_or = configured_stitching_calibration_frame_count_from_environment();
+    if (!runtime_frame_count_or.ok())
+      return runtime_frame_count_or.status();
+    const size_t runtime_frame_count = *runtime_frame_count_or;
+    if (runtime_frame_count != frame_count) {
+      return absl::InvalidArgumentError(TO_STRING(
+          "HM_STITCH_CALIBRATION_FRAME_COUNT="
+          << runtime_frame_count << " conflicts with pending stitching calibration frame_count=" << frame_count));
+    }
+  } else if (publish && !g_setenv(
+                 "HM_STITCH_CALIBRATION_FRAME_COUNT",
+                 std::to_string(frame_count).c_str(),
+                 /*overwrite=*/TRUE)) {
+    return absl::InternalError("Unable to publish saved stitching calibration frame count to calibration workers");
+  }
+  if (publish)
+    std::cout << "Using persisted stitching calibration frame count " << frame_count << std::endl;
+  return absl::OkStatus();
+}
+
+absl::Status ValidatePendingStitchingCleanupSampling(
+    const YAML::Node& game,
+    const YAML::Node& effective,
+    const std::map<std::string, int>* reference_edit_ranks) try {
+  if (get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) != "pending" ||
+      get_node_value(game, "hstream_ui.stitching_calibration.invalidation_id", std::string()).empty())
+    return absl::OkStatus();
+  size_t points, count;
+  HM_ASSIGN_OR_RETURN(points, persisted_stitching_control_points(game));
+  HM_ASSIGN_OR_RETURN(count, persisted_stitching_calibration_frame_count(game));
+  HM_RETURN_IF_ERROR(enforce_stitching_control_points_environment(points, /*publish=*/false));
+
+  size_t launch_points;
+  HM_ASSIGN_OR_RETURN(launch_points, persisted_stitching_control_points(effective));
+  if (points != launch_points)
+    return absl::AbortedError("Stitching control-point limit changed before cleanup");
+  // Only an explicit count change accompanying a dedicated reference edit can
+  // release a promoted plan. Workers then take the requested count for its successor.
+  const auto selection = get_node(game, "stitching.calibration_frame_selection");
+  std::optional<size_t> replacement;
+  if (reference_edit_ranks && selection && !selection->IsNull()) {
+    HM_ASSIGN_OR_RETURN(replacement, ExplicitSelectedFrameCount(effective, *reference_edit_ranks));
+    if (replacement && *replacement == (*selection)["selected"].size())
+      replacement.reset();
+  }
+  if (!replacement) {
+    size_t launch_count;
+    HM_ASSIGN_OR_RETURN(launch_count, persisted_stitching_calibration_frame_count(effective));
+    if (count != launch_count)
+      return absl::AbortedError("Stitching calibration frame count changed before cleanup");
+  }
+  return enforce_stitching_calibration_frame_count_environment(replacement.value_or(count), /*publish=*/false);
+} catch (const YAML::Exception& error) {
+  return absl::InvalidArgumentError(std::string("Invalid pending stitching calibration: ") + error.what());
+}
+
 absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(const YAML::Node& config) {
   if (get_node(config, "hstream_ui.stitching_calibration.frame_count").has_value() ||
       get_node(config, "stitching.calibration_frame_count").has_value()) {

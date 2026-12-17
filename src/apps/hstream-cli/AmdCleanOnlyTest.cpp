@@ -79,6 +79,8 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   setenv("HSTREAM_AMD_VA_RUNTIME", "/no-such-va-runtime", 1);
   setenv("HSTREAM_AMD_MIGRAPHX_RUNTIME", "/no-such-migraphx-runtime", 1);
   unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
+  unsetenv("HM_MAX_CONTROL_POINTS");
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
 
   const auto start = [&](const std::vector<std::string>& flags) {
     std::vector<std::string> args{executable.string(), "-g", "ice"};
@@ -112,7 +114,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   const auto load = [&] { return YAML::LoadFile(path.string()); };
   YAML::Node saved = YAML::Load(
       "game: {stitching: {frame_offsets: {left: 3, right: 0}}}\n"
-      "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input}}\n"
+      "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input, control_points: 750, frame_count: 3}}\n"
       "stitching: {camera_fov: broken-for-playback}\n");
   const std::string guard = "--clean-expected-invalidation-id=solve";
   std::ofstream(seam) << "stale seam on a game without config.yaml";
@@ -162,6 +164,38 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       run({"--clean", "--clean-from-control-points"}) && !fs::exists(left),
       "Full clean must win when both cleanup modes are named");
+  auto sampling = YAML::Clone(saved);
+  const std::string changed_time = "--stitch-frame-time=-00:00:01.500";
+  for (const auto& [name, conflicting] :
+       {std::pair{"HM_MAX_CONTROL_POINTS", "751"}, std::pair{"HM_STITCH_CALIBRATION_FRAME_COUNT", "1"}}) {
+    setenv(name, conflicting, 1);
+    write(sampling);
+    for (const auto& flags : std::vector<std::vector<std::string>>{
+             {"--clean", guard}, {"--clean-from-control-points"}, {"--clean", guard, changed_time}}) {
+      Check(
+          !run(flags) && fs::exists(seam) && fs::exists(left) && YAML::Dump(load()) == YAML::Dump(sampling),
+          std::string(name) + " conflicted with the pending solve but its state or artifacts changed");
+    }
+    unsetenv(name);
+  }
+  setenv("HM_MAX_CONTROL_POINTS", "750", 1);
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "3", 1);
+  write(sampling);
+  Check(run({"--clean-from-control-points", guard}) && !fs::exists(seam) && fs::exists(left),
+        "A matching pending calibration environment blocked clean");
+  unsetenv("HM_MAX_CONTROL_POINTS");
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  for (const char* option : {"--options=hstream_ui.stitching_calibration.control_points=751",
+                             "--options=stitching.calibration_frame_count=4"}) {
+    write(sampling);
+    Check(!run({"--clean", guard, option}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(sampling),
+          "A launch sampling override displaced the pending solve");
+  }
+  auto malformed = YAML::Clone(sampling);
+  malformed["hstream_ui"]["stitching_calibration"].remove("control_points");
+  write(malformed);
+  Check(!run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(malformed),
+        "Cleanup admitted a pending generation without its saved control-point limit");
   auto precleaned = YAML::Clone(saved);
   precleaned["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
   write(precleaned);
@@ -204,7 +238,6 @@ void Test(const fs::path& executable, const fs::path& baseline) {
           !fs::exists(seam) && !load()["stitching"]["stitch_frame_time"],
       "Cleanup rejected an equivalent reference supplied above the settings overlay");
 
-  const std::string changed_time = "--stitch-frame-time=-00:00:01.500";
   auto abandoned = YAML::Clone(precleaned);
   abandoned["rink"]["stitched_output_pending_generation"] = "old-interrupted-output";
   abandoned["stitching"]["stitch_frame_time"] = "00:00:02";
@@ -294,6 +327,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       run({"--clean", guard}) && !fs::exists(seam) && !load()["hstream_ui"]["stitching_calibration"]["reframe"],
       "Explicit clean did not supersede the matching saved view");
+  saved["hstream_ui"]["stitching_calibration"]["frame_count"] = 1;
   saved["stitching"]["calibration_frame_selection"] = Selected(game);
   write(saved);
   Check(
@@ -336,6 +370,11 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   counted["hstream_ui"]["stitching_calibration"]["match_snapshot"] = "saved-match";
   write(counted);
   const std::string count = "--options=pipeline.hmstitcher.calibration-frame-count=2";
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "3", 1);
+  Check(
+      !run({"--clean", guard, changed_time, count}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(counted),
+      "A conflicting worker count replaced a promoted frame selection");
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "2", 1);
   Check(
       !run({"--clean", changed_time, count, "--clean-expected-invalidation-id=stale"}) && fs::exists(seam) &&
           YAML::Dump(load()) == YAML::Dump(counted),
@@ -343,6 +382,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       run({"--clean", guard, changed_time, count}) && !fs::exists(left) && !fs::exists(seam),
       "Explicit count and reference changes did not release selected frames");
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
   const auto replaced = load();
   Check(
       !replaced["stitching"]["calibration_frame_selection"] && !replaced["stitching"]["manual_control_points"] &&
