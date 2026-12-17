@@ -20,7 +20,6 @@ cc_library(
         "//src/libs/stitching:calibration_playlists",
         "//src/libs/stitching:game_config",
         "//src/libs/stitching:rink_mask_frame_time",
-        "//src/libs/stitching:rink_mask_input_store",
         "@com_google_absl//absl/status:statusor",
         "@yaml-cpp",
     ],
@@ -35,7 +34,6 @@ cc_test(
         "//src/libs/media:stereo_frame_plan",
         "//src/libs/stitching:game_config",
         "//src/libs/stitching:player_frame_selection",
-        "//src/libs/stitching:rink_mask_input_store",
         "@com_google_absl//absl/cleanup",
     ],
 )
@@ -971,7 +969,8 @@ cc_library(
         ":amd_graph_plugins", ":calibration", ":calibration_sources", ":launch_config", ":va_stereo_graph_source",
         "//src/libs/media:stereo_frame_plan",
         "//src/libs/common:config_path", "//src/libs/common:game_storage",
-        "//src/libs/stitching:rink_mask_frame_time", "//src/libs/stitching:rink_mask_input_store", "//src/libs/stitching:stitching_core",
+        "//src/libs/stitching:game_config", "//src/libs/stitching:rink_mask_frame_time",
+        "//src/libs/stitching:rink_mask_input_store", "//src/libs/stitching:stitching_core",
         ":calibration_graph_settings", "//src/libs/common:utils_base",
     ],
 )
@@ -986,7 +985,7 @@ cc_test(
     timeout = "long",
     deps = [
         ":amd_calibration_graph", ":launch_config", "//src/libs/common:game_storage", "//src/libs/gpu/vaapi:va_hip_frame",
-        "//src/libs/media:mp4_video_track", "//src/libs/stitching:rink_mask_frame_time", "//src/libs/stitching:rink_mask_input_store",
+        "//src/libs/media:mp4_video_track", "//src/libs/stitching:game_config", "//src/libs/stitching:rink_mask_frame_time",
         "//src/libs/stitching:stitching_core", "@com_google_absl//absl/cleanup",
     ],
 )

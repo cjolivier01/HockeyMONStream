@@ -25,5 +25,6 @@ absl::Status CompleteProgramAlignment(
     const ProgramLaunchConfig& launch,
     const std::string& owner,
     const std::string& hugin_generation,
+    const std::string& camera_fingerprint,
     bool omit_mask);
 } // namespace hm::program

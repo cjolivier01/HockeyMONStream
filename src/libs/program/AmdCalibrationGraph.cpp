@@ -19,6 +19,7 @@
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
 #include "hstream/src/libs/stitching/CalibrationCompletion.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
@@ -84,8 +85,7 @@ absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequ
              << ";blend-mode=" << r.launch.blend.mode << ";blend-feather-fraction=" << r.launch.blend.feather_fraction
              << ";compact-workspace=" << r.launch.amd.compact_stitch_workspace
              << ";use-cuda-pano-n=" << r.launch.use_cuda_pano_n;
-  if (r.pass != AmdCalibrationPass::kAlignment)
-    properties << ";rink-mask-camera-fingerprint=" << r.camera_fingerprint;
+  properties << ";calibration-camera-fingerprint=" << r.camera_fingerprint;
   if (timed) {
     const auto limits = stitching::ReadRinkMaskInputLimits(config);
     if (!limits.ok())
@@ -160,18 +160,18 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   auto status = stitching::validate_stitching_backend_generation(**saved, r.invalidation_id, *choices);
   if (!status.ok())
     return status;
+  if (!r.reader.uses_sources(r.launch.chapters, r.launch.frame_offsets))
+    return absl::FailedPreconditionError("Calibration reader differs from the requested camera sources");
+  status = ValidateSavedCalibrationSources(r.launch, **saved);
+  if (!status.ok())
+    return status;
+  if (r.camera_fingerprint.empty())
+    return absl::FailedPreconditionError("Calibration requires the reserved camera fingerprint");
+  status = stitching::ValidateCalibrationCameraFingerprint(**saved, r.camera_fingerprint);
+  if (!status.ok())
+    return status;
   std::string mask_time;
   if (r.pass != AmdCalibrationPass::kAlignment) {
-    if (!r.reader.uses_sources(r.launch.chapters, r.launch.frame_offsets))
-      return absl::FailedPreconditionError("Rink mask reader differs from the requested camera sources");
-    status = ValidateSavedMaskSources(r.launch, **saved);
-    if (!status.ok())
-      return status;
-    if (r.camera_fingerprint.empty())
-      return absl::FailedPreconditionError("Rink mask preparation requires the reserved camera fingerprint");
-    status = stitching::ValidateRinkMaskCameraFingerprint(**saved, r.camera_fingerprint);
-    if (!status.ok())
-      return status;
     const auto offset = stitching::ParseRinkMaskFrameTime(r.mask_time);
     if (!offset.ok())
       return offset.status();

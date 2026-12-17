@@ -1675,7 +1675,7 @@ int main() {
         auto edited = YAML::Clone(original);
         edited["game"]["stitching"]["frame_offsets"]["left"] = 5.25;
         auto frame = description.frame;
-        const auto fingerprint = RinkMaskCameraFingerprint(original);
+        const auto fingerprint = CalibrationCameraFingerprint(original);
         if (!fingerprint.ok())
           return 1;
         frame.expected_camera_fingerprint = *fingerprint;

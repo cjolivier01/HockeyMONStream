@@ -36,7 +36,8 @@ absl::Status reframe_stitching(
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled,
     size_t max_output_width,
-    const std::optional<CanvasRenderer>& canvas_renderer = std::nullopt);
+    const std::optional<CanvasRenderer>& canvas_renderer = std::nullopt,
+    const std::string& expected_camera_fingerprint = {});
 
 struct RinkProfile;
 
@@ -594,7 +595,8 @@ absl::Status configure_stitching(
     size_t max_output_width = 0,
     const std::string& captured_frame_selection_fingerprint = {},
     bool materialize_selected_frames_only = false,
-    const std::optional<CanvasRenderer>& canvas_renderer = std::nullopt);
+    const std::optional<CanvasRenderer>& canvas_renderer = std::nullopt,
+    const std::string& expected_camera_fingerprint = {});
 
 // Validate that `${game_dir}/_hockeymon/seam_file.png` exists.
 //

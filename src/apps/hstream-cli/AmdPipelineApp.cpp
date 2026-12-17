@@ -82,8 +82,8 @@
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
 #include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
-#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
 namespace {
 // The explicitly selected graph also runs when capture needs its telemetry writer.
@@ -310,7 +310,7 @@ std::string Calibrate(
   const bool reuse_maps = reserved.alignment_complete || pending_mask;
   std::string camera_fingerprint;
   if (reuse_maps) {
-    camera_fingerprint = Take(hm::stitching::RinkMaskCameraFingerprint(launch.saved_game));
+    camera_fingerprint = Take(hm::stitching::CalibrationCameraFingerprint(launch.saved_game));
     auto saved = Take(
         hm::program::LoadProgramLaunchConfig(
             args.game,
@@ -318,8 +318,8 @@ std::string Calibrate(
             args.options,
             args.settings_overlay,
             hm::program::LaunchStages::kStitching));
-    Status(hm::stitching::ValidateRinkMaskCameraFingerprint(saved.saved_game, camera_fingerprint));
-    Status(hm::program::ValidateSavedMaskSources(saved, saved.saved_game));
+    Status(hm::stitching::ValidateCalibrationCameraFingerprint(saved.saved_game, camera_fingerprint));
+    Status(hm::program::ValidateSavedCalibrationSources(saved, saved.saved_game));
     launch.chapters = std::move(saved.chapters);
     launch.frame_offsets = saved.frame_offsets;
     launch.flips = saved.flips;
@@ -339,7 +339,7 @@ std::string Calibrate(
       generation = std::move(maps.generation_id);
     }
     if (!make_mask) {
-      Status(hm::program::CompleteProgramAlignment(launch, reserved.owner, generation, true));
+      Status(hm::program::CompleteProgramAlignment(launch, reserved.owner, generation, camera_fingerprint, true));
       return reserved.owner;
     }
     const double angle = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
@@ -418,7 +418,7 @@ std::string Calibrate(
              cancelled,
              &generation}));
     if (pass == AmdCalibrationPass::kAlignment)
-      Status(hm::program::CompleteProgramAlignment(launch, reserved.owner, generation, !make_mask));
+      Status(hm::program::CompleteProgramAlignment(launch, reserved.owner, generation, camera_fingerprint, !make_mask));
   };
   if (!reserved.alignment_complete || (make_mask && !at.mask_ns)) {
     run(make_mask && !at.mask_ns ? AmdCalibrationPass::kAlignmentWithAutoMask : AmdCalibrationPass::kAlignment,

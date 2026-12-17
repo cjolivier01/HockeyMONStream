@@ -3883,6 +3883,7 @@ absl::Status HuginProject::ConfigureOnce(
     if (error)
       return absl::InternalError("Unable to inspect calibration frame selection: " + error.message());
     YAML::Node current_config = has_config ? YAML::LoadFile(config_path.string()) : YAML::Node();
+    HM_RETURN_IF_ERROR(ValidateCalibrationCameraFingerprint(current_config, options.expected_camera_fingerprint));
     std::string current_selection;
     HM_ASSIGN_OR_RETURN(current_selection, player_frame_selection_fingerprint(current_config));
     // Compare even an ordinary worker's empty fingerprint: a newly added plan

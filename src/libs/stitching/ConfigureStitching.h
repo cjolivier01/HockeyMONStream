@@ -48,6 +48,7 @@ absl::Status configure_stitching(
     size_t max_output_width = 0,
     const std::string& captured_frame_selection_fingerprint = {},
     bool materialize_selected_frames_only = false,
-    const std::optional<CanvasRenderer>& canvas_renderer = std::nullopt);
+    const std::optional<CanvasRenderer>& canvas_renderer = std::nullopt,
+    const std::string& expected_camera_fingerprint = {});
 
 } // namespace hm::stitching

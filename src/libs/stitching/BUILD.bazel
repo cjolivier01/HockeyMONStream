@@ -163,6 +163,7 @@ cc_library(
   name = "game_config",
   srcs = ["GameConfig.cpp", "InputLens.cpp", "CameraSourceStart.cpp"],
   hdrs = ["GameConfig.h", "InputLens.h", "CameraSourceStart.h"],
+  implementation_deps = ["//src/libs/assets:asset_manager"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   deps = [
@@ -1419,7 +1420,7 @@ cc_library(
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   linkopts = ["-lcrypto", "-ltiff", "-lz", "-pthread"],
-  implementation_deps = ["//src/libs/common:config_path", "//src/libs/common:step_timing"],
+  implementation_deps = ["//src/libs/common:step_timing"],
   deps = [
     "//src/libs/common:game_storage",
     ":calibration_frame_exif",

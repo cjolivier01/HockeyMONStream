@@ -1379,7 +1379,8 @@ absl::Status StitcherPriv::solve_calibration(
         max_output_width_,
         captured_frame_selection_fingerprint_,
         materialize_selected_frames_only_,
-        canvas_renderer_);
+        canvas_renderer_,
+        mask_frame_.expected_camera_fingerprint);
   }
   return stitching::configure_stitching(
       config_file_,
@@ -1389,7 +1390,8 @@ absl::Status StitcherPriv::solve_calibration(
       max_output_width_,
       captured_frame_selection_fingerprint_,
       materialize_selected_frames_only_,
-      canvas_renderer_);
+      canvas_renderer_,
+      mask_frame_.expected_camera_fingerprint);
 }
 
 absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
@@ -1529,7 +1531,8 @@ absl::StatusOr<videoprep::RuntimeOutputSize> StitcherPriv::PrepareRuntimeOutputS
           calibration_invalidation_id_,
           [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
           max_output_width_,
-          canvas_renderer_);
+          canvas_renderer_,
+          mask_frame_.expected_camera_fingerprint);
       if (!status.ok())
         return absl::IsCancelled(status) ? status : report_fatal_calibration_failure(status);
     }
@@ -1902,7 +1905,7 @@ bool StitcherPriv::SetProperty(const Property& prop) {
       mask_input_limits_->max_file_bytes = bytes;
   } else if (prop.key == "rink-mask-frame-time") {
     mask_frame_.selection = prop.value;
-  } else if (prop.key == "rink-mask-camera-fingerprint") {
+  } else if (prop.key == "calibration-camera-fingerprint" || prop.key == "rink-mask-camera-fingerprint") {
     mask_frame_.expected_camera_fingerprint = prop.value;
   } else if (prop.key == "rink-mask-frame-position-ns") {
     mask_frame_.recording_time_ns = std::stoull(prop.value);
@@ -2768,7 +2771,7 @@ absl::Status StitcherPriv::GenerateOutput(
             return report_calibration_failure(saved.status());
           YAML::Node saved_config = saved->value_or(YAML::Node(YAML::NodeType::Map));
           HM_RETURN_IF_ERROR(
-              stitching::ValidateRinkMaskCameraFingerprint(saved_config, frame.expected_camera_fingerprint));
+              stitching::ValidateCalibrationCameraFingerprint(saved_config, frame.expected_camera_fingerprint));
           std::string requested_time;
           HM_ASSIGN_OR_RETURN(requested_time, stitching::read_rink_mask_frame_time(saved_config));
           if (mask_preparation_ && frame.selection != requested_time)

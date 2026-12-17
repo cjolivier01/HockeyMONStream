@@ -49,8 +49,8 @@ struct ProgramLaunchConfig {
 // Checks whether the saved maps were generated at the canvas scale this launch needs.
 absl::StatusOr<bool> SavedProgramCanvasMatchesLaunch(const ProgramLaunchConfig& launch);
 
-// A separately generated mask is bound to the camera pair that made the alignment.
-absl::Status ValidateSavedMaskSources(const ProgramLaunchConfig& launch, const YAML::Node& saved_game);
+// Checks the reader's ordered inputs against the saved calibration cameras.
+absl::Status ValidateSavedCalibrationSources(const ProgramLaunchConfig& launch, const YAML::Node& saved_game);
 
 // Resolve saved Program playback configuration before GPU/model preparation.
 // Game root follows the existing baseline/user/environment contract. Native

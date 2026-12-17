@@ -398,6 +398,10 @@ absl::Status validate_pending_stitching_invalidation(
     const YAML::Node& config,
     const std::string& expected_invalidation_id);
 
+// Binds the ordered camera chapters, synchronization and orientation used to capture calibration frames.
+absl::StatusOr<std::string> CalibrationCameraFingerprint(const YAML::Node& config);
+absl::Status ValidateCalibrationCameraFingerprint(const YAML::Node& config, const std::string& expected);
+
 // A solve may inherit its reference time without creating a game-level override.
 std::optional<std::string> bound_stitch_frame_time(const YAML::Node& saved);
 // The explicitly saved selection takes precedence over the owner's inherited reference.

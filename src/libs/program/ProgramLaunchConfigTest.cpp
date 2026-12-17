@@ -337,8 +337,8 @@ int main(int argc, char** argv) {
           "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kStitching);
       Check(cameras.ok(), cameras.status().ToString());
       Check(
-          hm::program::ValidateSavedMaskSources(*cameras, cameras->saved_game).ok() &&
-              absl::IsFailedPrecondition(hm::program::ValidateSavedMaskSources(*cameras, reserved_sources)),
+          hm::program::ValidateSavedCalibrationSources(*cameras, cameras->saved_game).ok() &&
+              absl::IsFailedPrecondition(hm::program::ValidateSavedCalibrationSources(*cameras, reserved_sources)),
           "A camera edit after reservation was accepted for a cached mask");
     }
     Write(saved_path, reserved_sources);
@@ -651,14 +651,14 @@ int main(int argc, char** argv) {
             YAML::Dump(run->saved_game) == YAML::Dump(game),
         "The run must preserve ordered filenames, apply explicit options last and retain the saved calibration");
     Check(
-        hm::program::ValidateSavedMaskSources(*result, result->saved_game).ok() &&
-            absl::IsFailedPrecondition(hm::program::ValidateSavedMaskSources(*run, run->saved_game)),
+        hm::program::ValidateSavedCalibrationSources(*result, result->saved_game).ok() &&
+            absl::IsFailedPrecondition(hm::program::ValidateSavedCalibrationSources(*run, run->saved_game)),
         "The timed mask must use the ordered chapters of the completed alignment");
     const auto shifted = hm::program::LoadProgramLaunchConfig(
         "game", config_root / "app.yaml", {"game.stitching.frame_offsets.left=5.25"});
     Check(
         shifted.ok() &&
-            absl::IsFailedPrecondition(hm::program::ValidateSavedMaskSources(*shifted, shifted->saved_game)),
+            absl::IsFailedPrecondition(hm::program::ValidateSavedCalibrationSources(*shifted, shifted->saved_game)),
         "Mask-only recovery must reject a launch that changes the saved physical camera offset");
     const auto run_blend = [&](const char* settings, const std::vector<std::string>& options) {
       Write(overlay_path, YAML::Load(settings));

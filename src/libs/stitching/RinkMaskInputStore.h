@@ -28,10 +28,6 @@ struct RinkMaskFrameProvenance {
   std::string expected_camera_fingerprint;
 };
 
-// Binds the ordered camera chapters, synchronization and orientation used for mask capture.
-absl::StatusOr<std::string> RinkMaskCameraFingerprint(const YAML::Node& config);
-absl::Status ValidateRinkMaskCameraFingerprint(const YAML::Node& config, const std::string& expected);
-
 struct RinkMaskInputLimits {
   uint64_t max_raw_bytes;
   uint64_t max_file_bytes;

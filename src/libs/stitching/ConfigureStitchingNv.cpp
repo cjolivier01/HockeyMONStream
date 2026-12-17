@@ -111,7 +111,8 @@ absl::Status configure_stitching(
     size_t max_output_width,
     const std::string& captured_frame_selection_fingerprint,
     bool materialize_selected_frames_only,
-    const std::optional<CanvasRenderer>& canvas_renderer) {
+    const std::optional<CanvasRenderer>& canvas_renderer,
+    const std::string& expected_camera_fingerprint) {
   std::vector<CalibrationFrameInput> inputs;
   inputs.reserve(pairs.size());
   for (const auto& pair : pairs) {
@@ -129,7 +130,8 @@ absl::Status configure_stitching(
       max_output_width,
       captured_frame_selection_fingerprint,
       materialize_selected_frames_only,
-      canvas_renderer);
+      canvas_renderer,
+      expected_camera_fingerprint);
 }
 
 absl::Status configure_stitching(

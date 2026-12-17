@@ -24,7 +24,6 @@
 #include <utility>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
-#include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -333,38 +332,6 @@ absl::Status check_tiff(TIFF* tiff, const RinkMaskInputDescription& d) {
   return absl::OkStatus();
 }
 } // namespace
-
-absl::StatusOr<std::string> RinkMaskCameraFingerprint(const YAML::Node& config) {
-  YAML::Node inputs(YAML::NodeType::Map);
-  for (const char* path :
-       {"game.videos.left",
-        "game.videos.right",
-        "game.stitching.frame_offsets",
-        "stitching.frame_offsets",
-        "game.stitching.input_start_times",
-        "stitching.input_start_times",
-        "stitching.input_cameras"}) {
-    if (const auto value = get_node(config, path))
-      inputs[path] = YAML::Clone(*value);
-  }
-  // A constructed empty map and the same map read from disk have different
-  // default emitter styles. Hash both in flow style across the publication.
-  YAML::Emitter encoded;
-  encoded << YAML::Flow << inputs;
-  if (!encoded.good())
-    return absl::InvalidArgumentError("Cannot encode rink-mask camera inputs: " + encoded.GetLastError());
-  return hash_text(encoded.c_str());
-}
-
-absl::Status ValidateRinkMaskCameraFingerprint(const YAML::Node& config, const std::string& expected) {
-  if (!expected.empty()) {
-    std::string current;
-    HM_ASSIGN_OR_RETURN(current, RinkMaskCameraFingerprint(config));
-    if (current != expected)
-      return absl::AbortedError("Camera sources changed during rink mask preparation");
-  }
-  return absl::OkStatus();
-}
 
 absl::StatusOr<RinkMaskInputLimits> ReadRinkMaskInputLimits(const YAML::Node& config) {
   try {

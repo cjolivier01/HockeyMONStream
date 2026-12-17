@@ -209,10 +209,12 @@ absl::Status CompleteProgramAlignment(
     const ProgramLaunchConfig& launch,
     const std::string& owner,
     const std::string& hugin_generation,
+    const std::string& camera_fingerprint,
     bool omit_mask) {
   try {
-    if (owner.empty() || hugin_generation.empty())
-      return absl::InvalidArgumentError("Alignment completion requires its calibration owner and artifact generation");
+    if (owner.empty() || hugin_generation.empty() || camera_fingerprint.empty())
+      return absl::InvalidArgumentError(
+          "Alignment completion requires the calibration owner, artifact generation and camera fingerprint");
     auto artifacts = stitching::HuginProject::RecoverAndLock(launch.game);
     if (!artifacts.ok())
       return artifacts.status();
@@ -226,6 +228,7 @@ absl::Status CompleteProgramAlignment(
     const auto path = game_storage::StatePath(launch.game, "config.yaml");
     auto current = YAML::LoadFile(path.string());
     HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(current, owner));
+    HM_RETURN_IF_ERROR(stitching::ValidateCalibrationCameraFingerprint(current, camera_fingerprint));
     auto state = current["hstream_ui"]["stitching_calibration"];
     const bool pending = state["status"].as<std::string>() == "pending";
     if (pending) {

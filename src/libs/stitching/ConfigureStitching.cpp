@@ -3795,7 +3795,8 @@ absl::Status create_control_points(
     size_t max_output_width,
     const std::string& captured_frame_selection_fingerprint,
     bool materialize_selected_frames_only,
-    const std::optional<CanvasRenderer>& canvas_renderer) {
+    const std::optional<CanvasRenderer>& canvas_renderer,
+    const std::string& expected_camera_fingerprint) {
   if (frame_pairs.empty()) {
     return absl::InvalidArgumentError("Stitching calibration requires at least one synchronized frame pair");
   }
@@ -4654,6 +4655,7 @@ absl::Status create_control_points(
   options.projection_parameters = backend_choices.projection_parameters;
   options.projection_framing = backend_choices.projection_framing;
   options.expected_invalidation_id = expected_invalidation_id;
+  options.expected_camera_fingerprint = expected_camera_fingerprint;
   options.expected_backend_choices = backend_choices;
   options.akaze_calibration = std::move(akaze_calibration);
   // Captured stills are files in the scratch directory, which goes when this returns.
@@ -6311,7 +6313,7 @@ absl::Status save_rink_profile_locked(
         return configured_generation.status();
       current_output_generation = *configured_generation;
     }
-    HM_RETURN_IF_ERROR(ValidateRinkMaskCameraFingerprint(config, frame.expected_camera_fingerprint));
+    HM_RETURN_IF_ERROR(ValidateCalibrationCameraFingerprint(config, frame.expected_camera_fingerprint));
     std::string current_mask_time;
     HM_ASSIGN_OR_RETURN(current_mask_time, read_rink_mask_frame_time(config));
     if (current_mask_time != frame.selection)
@@ -7571,7 +7573,8 @@ absl::Status reframe_stitching(
     const std::string& expected_invalidation_id,
     const std::function<bool()>& is_cancelled,
     size_t max_output_width,
-    const std::optional<CanvasRenderer>& canvas_renderer) {
+    const std::optional<CanvasRenderer>& canvas_renderer,
+    const std::string& expected_camera_fingerprint) {
   if (expected_invalidation_id.empty())
     return absl::FailedPreconditionError("Reusing the saved alignment requires a pending calibration owner");
   const fs::path config_path = hm::game_storage::StateDirectory(game_dir) / "config.yaml";
@@ -7635,6 +7638,7 @@ absl::Status reframe_stitching(
     try {
       const YAML::Node current = YAML::LoadFile(config_path.string());
       HM_RETURN_IF_ERROR(validate_pending_stitching_invalidation(current, expected_invalidation_id));
+      HM_RETURN_IF_ERROR(ValidateCalibrationCameraFingerprint(current, expected_camera_fingerprint));
       if (YAML::Dump(current["hstream_ui"]["stitching_calibration"]["reframe"]) != request)
         return absl::AbortedError("Saved alignment request changed while generating the view");
       const auto validated = ValidateStitchingReframeIntentLocked(game_dir, current);
@@ -7706,13 +7710,20 @@ absl::Status configure_stitching(
     size_t max_output_width,
     const std::string& captured_frame_selection_fingerprint,
     bool materialize_selected_frames_only,
-    const std::optional<CanvasRenderer>& canvas_renderer) {
+    const std::optional<CanvasRenderer>& canvas_renderer,
+    const std::string& expected_camera_fingerprint) {
   std::optional<YAML::Node> config;
   HM_ASSIGN_OR_RETURN(config, load_game_config_file(hm::game_storage::StateDirectory(game_dir) / "config.yaml"));
   if (materialize_selected_frames_only && config && HasStitchingReframeIntent(*config))
     return absl::FailedPreconditionError("Frame materialization cannot execute a pending view edit");
   if (config && HasStitchingReframeIntent(*config))
-    return reframe_stitching(game_dir, expected_invalidation_id, is_cancelled, max_output_width, canvas_renderer);
+    return reframe_stitching(
+        game_dir,
+        expected_invalidation_id,
+        is_cancelled,
+        max_output_width,
+        canvas_renderer,
+        expected_camera_fingerprint);
   HM_RETURN_IF_ERROR(create_control_points(
       game_dir,
       frame_pairs,
@@ -7721,7 +7732,8 @@ absl::Status configure_stitching(
       max_output_width,
       captured_frame_selection_fingerprint,
       materialize_selected_frames_only,
-      canvas_renderer));
+      canvas_renderer,
+      expected_camera_fingerprint));
   return absl::OkStatus();
 }
 

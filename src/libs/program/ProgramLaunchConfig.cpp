@@ -201,7 +201,7 @@ absl::StatusOr<bool> SavedProgramCanvasMatchesLaunch(const ProgramLaunchConfig& 
   return stitching::saved_canvas_matches_limits(launch.game, width);
 }
 
-absl::Status ValidateSavedMaskSources(const ProgramLaunchConfig& launch, const YAML::Node& saved_game) {
+absl::Status ValidateSavedCalibrationSources(const ProgramLaunchConfig& launch, const YAML::Node& saved_game) {
   stitching::CameraFrameFlips flips;
   HM_ASSIGN_OR_RETURN(
       flips, stitching::ReadCameraFrameFlips(get_node(saved_game, "stitching.input_cameras").value_or(YAML::Node())));
@@ -209,20 +209,21 @@ absl::Status ValidateSavedMaskSources(const ProgramLaunchConfig& launch, const Y
     const std::string role = side ? "right" : "left";
     const auto chapters = get_node(saved_game, "game.videos." + role);
     if (!chapters || !chapters->IsSequence() || chapters->size() != launch.chapters[side].size())
-      return absl::FailedPreconditionError("Rink mask requires the alignment's saved camera chapters: " + role);
+      return absl::FailedPreconditionError("Calibration requires the alignment's saved camera chapters: " + role);
     for (size_t i = 0; i < chapters->size(); ++i) {
       const auto chapter = (*chapters)[i];
       if (!chapter.IsScalar() ||
           (launch.game / chapter.Scalar()).lexically_normal() != launch.chapters[side][i].lexically_normal())
-        return absl::FailedPreconditionError("Rink mask requires the alignment's saved camera chapter: " + role);
+        return absl::FailedPreconditionError("Calibration requires the alignment's saved camera chapter: " + role);
     }
     media::FrameFlip flip;
     HM_ASSIGN_OR_RETURN(flip, stitching::SourceFrameFlip(flips, launch.game, chapters->as<std::vector<std::string>>()));
     if (!(flip == launch.flips[side]))
-      return absl::FailedPreconditionError("Rink mask requires the alignment's saved camera flip: " + role);
+      return absl::FailedPreconditionError("Calibration requires the alignment's saved camera flip: " + role);
     const auto offset = CameraOffset(saved_game, role);
     if (!offset || offset->as<double>(-1.) != launch.frame_offsets[side])
-      return absl::FailedPreconditionError("Rink mask requires the alignment's saved camera synchronization: " + role);
+      return absl::FailedPreconditionError(
+          "Calibration requires the alignment's saved camera synchronization: " + role);
   }
   return absl::OkStatus();
 }

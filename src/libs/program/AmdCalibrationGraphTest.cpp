@@ -11,8 +11,8 @@
 #include "hstream/src/libs/program/AmdCalibrationGraph.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
-#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -139,10 +139,33 @@ void Run(const char* application, bool automatic_mask) {
       owner,
       "alignment",
       mask_time,
-      Take(stitching::RinkMaskCameraFingerprint(config)),
+      Take(stitching::CalibrationCameraFingerprint(config)),
       position,
       playback_start,
       {}};
+  if (!automatic_mask) {
+    const auto original = read_saved();
+    auto changed = YAML::Clone(original);
+    const auto chapter = inputs.chapters[0].front().filename().string();
+    auto starts = changed["game"]["stitching"]["input_start_times"];
+    starts[chapter] = starts[chapter].as<double>(0.) + 1.;
+    Check(stitching::publish_game_config(game, YAML::Dump(changed) + "\n"));
+    const auto stale = program::RunAmdCalibrationGraph(pass);
+    Check(
+        absl::IsAborted(stale) && !fs::exists(game_storage::StatePath(game, "stitching_generation_id")),
+        "Alignment adopted a camera start edited after reservation");
+    Check(stitching::publish_game_config(game, YAML::Dump(original) + "\n"));
+    launch.frame_offsets[0] += 1;
+    Check(
+        absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)),
+        "Alignment accepted a reader opened with different synchronization");
+    launch.frame_offsets = inputs.frame_offsets;
+    auto unbound = pass;
+    unbound.camera_fingerprint.clear();
+    Check(
+        absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(unbound)),
+        "Alignment accepted an unbound camera configuration");
+  }
   launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 250;
   Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Unreserved point budget accepted");
   launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 500;
