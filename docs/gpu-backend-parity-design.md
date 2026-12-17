@@ -42,7 +42,7 @@ NVIDIA application sources stay outside the AMD build.
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. The shipped FP32 hockey-roles detector passed full-frame and tiled comparisons on both AMD GPUs across two 32-frame corpora. All nine full-frame and eight tiled goalie boxes agreed with the RTX 5090. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | Both AMD GPUs missed the low-memory NVIDIA hockey-roles reference in both modes at stock FP32 and explicit FP16. The person-only CrowdHuman FP16 model misses the 99% gate in both modes. Ground-truth goalie accuracy remains unmeasured. Stitched-game cross-backend tracking still needs qualification. |
 | 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Desktop Play and the default CLI record with the shared play tracker. Managed runs publish the database alone or with the selected archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The [cutover gate](#feature-ownership), which is every feature row with an M of 8 or less and not only the ones AMD has. Of those, six are still refused: single-panorama playback, post-stitch rotation, other detector output contracts, other codecs and containers, independent audio, and running with a mandatory stage off. Then the desktop cases against the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
-| 9–12 — calibration, analytics, services and retirement | The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. In a ROCm build an ONNX session asked for on the GPU runs on the CPU, so the rink model that calibration uses loads on an AMD host. | Automatic calibration, of which [the application's half](#stitching-calibration-on-amd) is missing. Streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
+| 9–12 — calibration, analytics, services and retirement | AMD Play calibrates fresh stereo recordings and restarts Program or Stitched playback. Both AMD GPUs passed automatic and separately timed rink-mask generation and a saved leveling edit. The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | [Remaining calibration and editing workflows](#stitching-calibration-on-amd), streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 With **DriveGPT database** checked and video exports off, AMD desktop Play
 published a database on the Radeon 780M. The headless RX 9060 XT run also
@@ -285,7 +285,12 @@ cleanly. Both AMD GPUs applied the same saved leveling edit and retained all
 canvas sizes from identical inputs. With the same tool and libraries, the
 RTX 4090 and both AMD GPUs produced identical maps and seam. The standalone
 CLI also runs full and control-point cleanup with the shared ownership and
-selection guards. Other saved-view edits, diagnostic
+selection guards. The RTX 4090 ran the same three 60-second 4K exports at a
+median 77.313 fps on master and 77.161 fps with the calibration restart.
+Both peaked at 7,216 MiB above idle.
+[https://github.com/cjolivier01/HockeyMONStream/pull/662](https://github.com/cjolivier01/HockeyMONStream/pull/662)
+
+Other saved-view edits, diagnostic
 frame capture for Qt seek verification, live rotation and map assistance remain
 open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
@@ -304,8 +309,9 @@ already had them.
   preview does.
 - **ripper's virtual display takes none of the preview's pictures.** With
   GStreamer 1.24.2 and Mesa 25.2 the preview's own pipeline ends as
-  `not-negotiated` under `xvfb-run`, so the desktop's AMD check runs on rocky
-  only.
+  `not-negotiated` under `xvfb-run`. The RX 9060 XT passed desktop
+  telemetry capture with preview on and off under GPU-accelerated Xwayland.
+  [Desktop telemetry checks on both GPUs](amd-gpu.md#desktop-telemetry-only-qualification)
 - **A game copy got a new generation on another host.** A private copy that
   rocky had played was given a new generation token by a plain CLI run on
   ripper, and its rink mask then counted as stale. The identity file binds each

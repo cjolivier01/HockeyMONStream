@@ -1883,12 +1883,15 @@ by standalone runs, whose archives are not written there. Managed runs register 
 publisher, described below. An error flushing the directory after linking
 reports that the completed working file is already named.
 
-The CLI accepts one application YAML and rejects two-stage calibration, unknown
-arguments, unsupported sinks and malformed time/preview arguments. Time limits
-advance from completed Program frames. In the default CLI, additional desktop
-preview channels, interactive scoreboard selection, analytics overlays,
-telemetry, managed jobs and automatic calibration are still integration work;
-the streaming CLI has the preview channels and the telemetry.
+The CLI accepts one application YAML. It rejects the older two-YAML launch,
+unknown arguments, unsupported sinks and malformed time or preview arguments.
+Fresh stereo Play runs calibration and mask generation before playback. With
+telemetry enabled, the shipped CLI selects the shared graph and can publish
+the database with every video archive off. Additional preview channels are
+available on that graph. Interactive scoreboard selection, analytics overlays
+and distributed GPU jobs remain open. Time limits advance from completed
+Program frames. [Calibration](#amd-stitching-calibration-graph) ·
+[Desktop telemetry checks](#desktop-telemetry-only-qualification)
 Tracker association uses the explicit AMD geometric settings; it does not run
 NvDCF's appearance model. Compiled-model reuse follows `runtime.amd.model_cache`.
 
