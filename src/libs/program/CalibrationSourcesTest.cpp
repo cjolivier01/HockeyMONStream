@@ -141,9 +141,14 @@ void FreezePair(YAML::Node& saved, const fs::path& game) {
 }
 
 void CheckSources(const fs::path& game) {
-  using hm::program::PrepareCalibrationSources;
   const fs::path state = game / "_hockeymon" / "config.yaml";
   fs::create_directory(state.parent_path());
+  const auto prepare = [&](const hm::config::ProgramConfiguration& launch,
+                           const std::string& generation,
+                           const std::function<bool()>& cancelled) {
+    const auto reserved = YAML::LoadFile(state.string());
+    return hm::program::PrepareCalibrationSources(game, launch, reserved, generation, false, cancelled);
+  };
   const YAML::Node initial =
       YAML::Load("hstream_ui: {stitching_calibration: {status: pending, invalidation_id: first}}\nunrelated: keep");
   std::ofstream(state) << initial << '\n';
@@ -156,12 +161,12 @@ void CheckSources(const fs::path& game) {
       "{horizontal_fov: 110, vertical_fov: 70, flip_horizontal: true, input_lens: "
       "{projection: rectilinear, optimization: auto, distortion: [0,0,0], center_offset: [0,0]}}");
   MakeChapter(game);
-  Check(absl::IsAborted(PrepareCalibrationSources(game, launch, "old", false, {}).status()), "Stale generation");
+  Check(absl::IsAborted(prepare(launch, "old", {}).status()), "Stale generation");
   Check(
-      absl::IsCancelled(PrepareCalibrationSources(game, launch, "first", false, [] { return true; }).status()),
+      absl::IsCancelled(prepare(launch, "first", [] { return true; }).status()),
       "Cancellation before startup");
   Check(YAML::Dump(YAML::LoadFile(state.string())) == YAML::Dump(initial), "Cancelled or stale runs published sources");
-  const auto prepared = PrepareCalibrationSources(game, launch, "first", false, {});
+  const auto prepared = prepare(launch, "first", {});
   Check(prepared.ok(), prepared.status().ToString());
   Check(
       prepared->chapters[0] == std::vector<fs::path>{game / "left-1.mkv", game / "left-2.mkv"} &&
@@ -178,6 +183,17 @@ void CheckSources(const fs::path& game) {
           saved["game"]["stitching"]["input_start_times"].IsMap() && !saved["run_only"] && !saved["stitching"] &&
           saved["unrelated"].as<std::string>() == "keep",
       "Only generated state may enter the private config");
+  // The effective inputs can already be stale when preparation enters. A
+  // same-owner offset edit after reservation must survive the final publication.
+  auto edited = YAML::Clone(saved);
+  edited["game"]["stitching"]["frame_offsets"]["left"] = 5;
+  std::ofstream(state) << edited << '\n';
+  auto resolved = hm::config::ProgramConfiguration{};
+  resolved.values = YAML::Clone(saved);
+  resolved.values["stitching"]["sync_method"] = "audio";
+  const auto stale = hm::program::PrepareCalibrationSources(game, resolved, saved, "first", false, {});
+  Check(absl::IsAborted(stale.status()) && YAML::Dump(YAML::LoadFile(state.string())) == YAML::Dump(edited),
+        "Camera preparation overwrote a same-generation edit made after reservation");
   // An existing modern map may still inherit one camera's legacy offset.
   // The cameras have identical audio, so a new synchronization would give zero.
   auto legacy = hm::config::ProgramConfiguration{};
@@ -186,7 +202,7 @@ void CheckSources(const fs::path& game) {
   legacy.values["stitching"]["frame_offsets"] = YAML::Load("{left: 4.25, right: 9}");
   legacy.values["game"]["stitching"]["frame_offsets"] = YAML::Load("{left: null, right: 1}");
   std::ofstream(state) << legacy.values << '\n';
-  const auto inherited = PrepareCalibrationSources(game, legacy, "first", false, {});
+  const auto inherited = prepare(legacy, "first", {});
   Check(inherited.ok(), inherited.status().ToString());
   Check(inherited->frame_offsets == std::array{4.25, 1.}, "A missing modern offset lost its legacy fallback");
   // A launch-only pair and its fractional offsets must also be usable by
@@ -201,7 +217,7 @@ void CheckSources(const fs::path& game) {
     if (existing)
       before["game"]["stitching"]["source_identity"] = "obsolete";
     std::ofstream(state) << before << '\n';
-    const auto supplied = PrepareCalibrationSources(game, launch, "first", false, {});
+    const auto supplied = prepare(launch, "first", {});
     Check(supplied.ok(), supplied.status().ToString());
     const auto published = YAML::LoadFile(state.string());
     for (unsigned side = 0; side < 2; ++side) {
@@ -231,7 +247,7 @@ void CheckSources(const fs::path& game) {
     launch.ranks = {{"game.stitching.frame_offsets.left", 3}};
     if (complete_launch_offsets)
       launch.ranks["game.stitching.frame_offsets.right"] = 3;
-    const auto replaced = PrepareCalibrationSources(game, launch, "first", false, {});
+    const auto replaced = prepare(launch, "first", {});
     Check(replaced.ok(), replaced.status().ToString());
     const std::array<double, 2> expected = complete_launch_offsets ? std::array{2.5, 0.} : std::array{1., 1.};
     Check(replaced->frame_offsets == expected, "New camera playlists retained previous synchronization");
@@ -247,7 +263,7 @@ void CheckSources(const fs::path& game) {
   const auto before_invalid = YAML::Dump(YAML::LoadFile(state.string()));
   config["game"]["stitching"]["frame_offsets"]["left"] = -2;
   Check(
-      absl::IsInvalidArgument(PrepareCalibrationSources(game, launch, "first", false, {}).status()) &&
+      absl::IsInvalidArgument(prepare(launch, "first", {}).status()) &&
           YAML::Dump(YAML::LoadFile(state.string())) == before_invalid,
       "Invalid offset changed the saved calibration inputs");
   // A cancellation arriving after discovery but before publication holds the
@@ -257,7 +273,7 @@ void CheckSources(const fs::path& game) {
   config["hstream_ui"]["video_roles"]["right"] = std::vector<std::string>{"right.mkv"};
   const auto before = YAML::Dump(YAML::LoadFile(state.string()));
   int checks = 0;
-  const auto interrupted = PrepareCalibrationSources(game, launch, "first", false, [&] { return ++checks >= 3; });
+  const auto interrupted = prepare(launch, "first", [&] { return ++checks >= 3; });
   Check(
       absl::IsCancelled(interrupted.status()) && YAML::Dump(YAML::LoadFile(state.string())) == before,
       "Cancellation must not replace playlists under the game lock");
@@ -266,7 +282,7 @@ void CheckSources(const fs::path& game) {
   checks = 0;
   auto competing = YAML::LoadFile(state.string());
   competing["game"]["videos"]["left"] = std::vector<std::string>{"competing.mkv"};
-  const auto raced = PrepareCalibrationSources(game, launch, "first", false, [&] {
+  const auto raced = prepare(launch, "first", [&] {
     if (++checks == 3)
       std::ofstream(state) << competing << '\n';
     return false;
@@ -280,7 +296,7 @@ void CheckSources(const fs::path& game) {
   hm::config::ProgramConfiguration compatible;
   compatible.values = YAML::Clone(saved);
   compatible.values["stitching"]["sync_method"] = "audio";
-  const auto keep = PrepareCalibrationSources(game, compatible, "first", false, {});
+  const auto keep = prepare(compatible, "first", {});
   Check(keep.ok(), keep.status().ToString());
   const auto original = YAML::Dump(YAML::LoadFile(state.string()));
   for (const bool change_offsets : {true, false}) {
@@ -290,7 +306,7 @@ void CheckSources(const fs::path& game) {
       changed.values["game"]["stitching"]["frame_offsets"]["left"] = 2.5;
     else
       changed.values["game"]["videos"]["left"] = std::vector<std::string>{"left-2.mkv"};
-    const auto result = PrepareCalibrationSources(game, changed, "first", false, {});
+    const auto result = prepare(changed, "first", {});
     Check(
         absl::IsFailedPrecondition(result.status()) && YAML::Dump(YAML::LoadFile(state.string())) == original,
         "A launch changed the source geometry of a frozen selection");
@@ -298,7 +314,7 @@ void CheckSources(const fs::path& game) {
   saved["hstream_ui"]["stitching_calibration"]["status"] = "complete";
   std::ofstream(state) << saved << '\n';
   Check(
-      absl::IsAborted(PrepareCalibrationSources(game, launch, "first", false, {}).status()),
+      absl::IsAborted(prepare(launch, "first", {}).status()),
       "Completed generation must reject preparation");
 }
 } // namespace

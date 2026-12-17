@@ -17,6 +17,7 @@ namespace fs = std::filesystem;
 absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
     const fs::path& game,
     const config::ProgramConfiguration& configuration,
+    const YAML::Node& reserved_game,
     const std::string& generation,
     bool force,
     const std::function<bool()>& cancelled) {
@@ -31,9 +32,9 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
       return loaded.status();
     if (!loaded->has_value())
       return absl::FailedPreconditionError("Camera preparation requires a saved pending stitching generation");
-    YAML::Node previous = **loaded;
-    HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(previous, generation));
-    YAML::Node saved = YAML::Clone(previous);
+    HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(**loaded, generation));
+    HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(reserved_game, generation));
+    YAML::Node saved = YAML::Clone(reserved_game);
     YAML::Node effective = YAML::Clone(configuration.values);
     stitching::CameraFrameFlips flips;
     HM_ASSIGN_OR_RETURN(
@@ -105,7 +106,8 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
     const auto latest = YAML::LoadFile(config_path.string());
     HM_RETURN_IF_ERROR(stitching::validate_pending_stitching_invalidation(latest, generation));
     // Preserve unrelated edits and reject changes to the settings used for
-    // orientation or synchronization while either was running.
+    // orientation or synchronization since the caller resolved the inputs. An
+    // edit can precede this function's initial ownership check.
     for (const char* path :
          {"game.videos.left",
           "game.videos.right",
@@ -124,10 +126,10 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
         return field ? YAML::Dump(*field) : std::string();
       };
       const auto current = value(latest);
-      if (current != value(previous) && current != value(saved))
+      if (current != value(reserved_game) && current != value(saved))
         return absl::AbortedError("Camera configuration changed during preparation: " + std::string(path));
     }
-    const auto merged = stitching::apply_game_config_diff(previous, saved, latest);
+    const auto merged = stitching::apply_game_config_diff(reserved_game, saved, latest);
     HM_RETURN_IF_ERROR(stitching::validate_player_frame_selection_sources(merged));
     const auto serialized = YAML::Dump(merged);
     if (serialized != YAML::Dump(latest))

@@ -22,11 +22,13 @@ struct CalibrationSources {
 };
 
 // Called after the caller has claimed the game and reserved its generation.
-// The resolved configuration includes all launch layers. Only generated roles,
-// synchronization and their provenance are written back to the game.
+// The resolved configuration includes launch overlays. reserved_game is the
+// private game snapshot used to prepare those inputs, after any cleanup. An
+// intervening edit to the camera inputs must survive the worker's publication.
 absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
     const std::filesystem::path& game,
     const config::ProgramConfiguration& configuration,
+    const YAML::Node& reserved_game,
     const std::string& generation,
     bool force,
     const std::function<bool()>& cancelled);
