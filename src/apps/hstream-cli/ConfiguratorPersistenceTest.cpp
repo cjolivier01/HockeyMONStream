@@ -132,10 +132,12 @@ absl::StatusOr<YAML::Node> player_selection_fixture(
     const fs::path& directory,
     size_t frame_count = 1,
     double left_frame_offset = 0.0,
-    bool frozen_optics = false) {
+    bool frozen_optics = false,
+    bool store_reference = true) {
   using namespace hm::stitching;
   YAML::Node config;
-  config["stitching"]["stitch_frame_time"] = "00:00:08";
+  if (store_reference)
+    config["stitching"]["stitch_frame_time"] = "00:00:08";
   PlayerFrameSelectionPlan plan;
   plan.settings.frame_count = frame_count;
   PlayerFrameObservation anchor;
@@ -4204,7 +4206,10 @@ game:
     else
       g_unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
 
-    YAML::Node selected_private = YAML::Clone(*selected_fixture);
+    const auto compact = player_selection_fixture(selected_generation_dir, 1, 0.0, true, false);
+    if (!expect(compact.ok(), "Inherited frame selection must bind the original pair"))
+      return 1;
+    YAML::Node selected_private = YAML::Clone(*compact);
     const std::string generation = "selected-frame-generation-a";
     selected_private["pipeline"]["application"]["complete-configuration"] = 1;
     selected_private["pipeline"]["hmstitcher"]["enable"] = 1;
@@ -4224,8 +4229,10 @@ game:
     hm::Configurator selected_generation(
         "selected-frame-generation", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
     const auto loaded = selected_generation.configure();
-    const auto persisted = selected_generation.persist_effective_stitching_backend_choices(generation);
-    const auto persisted_again = selected_generation.persist_effective_stitching_backend_choices(generation);
+    const auto requested = selected_generation.apply_config_item("stitching.stitch_frame_time", "00:00:08");
+    const auto persisted = selected_generation.persist_effective_stitching_backend_choices(generation, 5 * GST_SECOND);
+    const auto persisted_again =
+        selected_generation.persist_effective_stitching_backend_choices(generation, 9 * GST_SECOND);
     const auto after = hm::stitching::load_game_config_file(selected_generation_dir / "_hockeymon/config.yaml");
     const auto expected_fingerprint = hm::stitching::player_frame_selection_fingerprint(selected_private);
     const auto claimed = after.ok() && after->has_value()
@@ -4233,9 +4240,12 @@ game:
               **after, "hstream_ui.stitching_calibration.backend_generation.calibration_frame_selection_fingerprint")
         : std::optional<YAML::Node>();
     ok &= expect(
-        published.ok() && loaded.ok() && persisted.ok() && persisted_again.ok() && claimed &&
-            expected_fingerprint.ok() && claimed->as<std::string>() == *expected_fingerprint,
-        "Configurator must preserve the selected plan fingerprint in repeated worker generation claims");
+        published.ok() && loaded.ok() && requested.ok() && persisted.ok() && persisted_again.ok() && claimed &&
+            expected_fingerprint.ok() && claimed->as<std::string>() == *expected_fingerprint &&
+            hm::stitching::bound_stitch_frame_time(**after) == "00:00:08" &&
+            !hm::get_node(**after, "stitching.stitch_frame_time") &&
+            hm::stitching::validate_player_frame_selection_sources(**after).ok(),
+        "Native reservation must bind the inherited scan reference and preserve the promoted frame fingerprint");
     std::map<std::string, std::optional<std::string>> saved_environment;
     for (const char* key : {"HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT"}) {
       const char* value = g_getenv(key);

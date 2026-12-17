@@ -84,6 +84,7 @@ hstream_ui:
       "A mask-only retry must keep its own seek position");
   state.remove("stale_from");
   state["backend_generation"].remove("stitch_frame_time");
+  state["backend_generation"].remove("playback_start_ns");
   auto scan = game["stitching"]["calibration_frame_selection"]["context"];
   scan["decode_anchor_ns"] = 5000000000LL;
   ok &= expect(
@@ -97,6 +98,13 @@ hstream_ui:
       validate_stitching_capture_reference(game, "owner", -1000000000LL, 124).ok() &&
           absl::IsAborted(validate_stitching_capture_reference(game, "owner", 5000000000LL, 124)),
       "A wrapped selection owns its signed reference independently of Playback start");
+  ok &= expect(
+      bind_stitching_capture_reference(game, "owner", -1000000000LL, 124).ok() &&
+          bound_stitch_frame_time(game) == "-00:00:01" &&
+          !state["backend_generation"]["playback_start_ns"] &&
+          validate_stitching_capture_reference(game, "owner", -1000000000LL, 125).ok(),
+      "Binding selected pairs keeps the signed scan reference independently of Playback start");
+  state["backend_generation"].remove("stitch_frame_time");
   scan.remove("scan_reference_ns");
   ok &= expect(
       absl::IsFailedPrecondition(validate_stitching_capture_reference(game, "owner", 5000000000LL, 124)),

@@ -91,6 +91,11 @@ absl::Status check_capture_reference(
       const int64_t selected_ns = selected->as<int64_t>();
       if (selected_ns != reference_ns || (!clock && selected_ns < 0))
         return absl::AbortedError("Stitch-frame time differs from the promoted player frame selection");
+      // Preserve the scan's signed reference for saved playback and reframe.
+      // Its selected pairs already identify the frames independently of Playback start.
+      if (bind && !reference)
+        (*bind)["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] =
+            FormatRinkMaskFrameTime(selected_ns);
       return absl::OkStatus();
     }
     bool uses_start = reference_ns == 0;
