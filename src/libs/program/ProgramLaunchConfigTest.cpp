@@ -274,6 +274,30 @@ int main(int argc, char** argv) {
     const auto resumed = hm::program::ReserveProgramCalibration(*restart, reserved->owner, false, 0);
     Check(resumed.ok(), resumed.status().ToString());
     Check(resumed->owner == reserved->owner && !resumed->alignment_complete, "Retry changed the pending generation");
+    auto pending_mask = YAML::Clone(claimed);
+    pending_mask["hstream_ui"]["stitching_calibration"]["stale_from"] = "rink-mask";
+    pending_mask["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
+    Write(saved_path, pending_mask);
+    auto forced_launch = prepare_options();
+    Check(forced_launch.ok(), forced_launch.status().ToString());
+    const auto pinned_mask = hm::program::ReserveProgramCalibration(*forced_launch, reserved->owner, true);
+    Check(
+        absl::IsAborted(pinned_mask.status()) &&
+            YAML::Dump(YAML::LoadFile(saved_path.string())) == YAML::Dump(pending_mask),
+        "A pinned force request claimed a mask-only generation");
+    const auto forced = hm::program::ReserveProgramCalibration(*forced_launch, {}, true);
+    Check(forced.ok(), forced.status().ToString());
+    Check(
+        forced->owner != reserved->owner && forced->cleanup == hm::stitching::StitchingCalibrationCleanup::kAll &&
+            forced_launch->saved_game["hstream_ui"]["stitching_calibration"]["stale_from"].as<std::string>() == "input",
+        "Standalone force reused a pending alignment");
+    auto staged_force = prepare_options();
+    Check(staged_force.ok(), staged_force.status().ToString());
+    const auto pinned_force = hm::program::ReserveProgramCalibration(*staged_force, forced->owner, true);
+    Check(
+        pinned_force.ok() && pinned_force->owner == forced->owner &&
+            pinned_force->cleanup == hm::stitching::StitchingCalibrationCleanup::kAll,
+        "The desktop could not resume its staged forced calibration");
     claimed["hstream_ui"]["stitching_calibration"]["status"] = "complete";
     claimed["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "pending";
     claimed["game"]["videos"] = YAML::Load("{left: [left.mp4], right: [right.mp4]}");

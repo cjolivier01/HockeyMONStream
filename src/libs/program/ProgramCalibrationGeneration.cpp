@@ -54,7 +54,14 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
       lost_inputs = !inputs.has_sources;
       lost_alignment = !inputs.has_alignment || lost_inputs;
     }
-    const bool resume = !owner.empty() && (state == "pending" || (state == "complete" && !force && !lost_alignment));
+    // Desktop Restart has already staged an input-stage generation. An unpinned
+    // --force-reconfigure starts its own, even when a previous run is pending.
+    const bool resume_pending = state == "pending" &&
+        (!force ||
+         (expected_owner &&
+          get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "input" &&
+          !stitching::HasStitchingReframeIntent(saved)));
+    const bool resume = !owner.empty() && (resume_pending || (state == "complete" && !force && !lost_alignment));
     if (!resume && expected_owner)
       return absl::AbortedError("A replacement calibration requires a new generation");
     if (!resume)
