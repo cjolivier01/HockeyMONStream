@@ -19,6 +19,7 @@
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
 #include "hstream/src/libs/stitching/CalibrationCompletion.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
@@ -27,22 +28,33 @@ namespace {
 using Element = std::unique_ptr<GstElement, decltype(&gst_object_unref)>;
 using Message = std::unique_ptr<GstMessage, decltype(&gst_message_unref)>;
 
-absl::Status CheckCompletion(const AmdCalibrationGraphRequest& r, const GstStructure* record) {
+absl::Status CheckCompletion(
+    const AmdCalibrationGraphRequest& r,
+    const GstStructure* record,
+    std::string& hugin,
+    std::string& mask_fingerprint) {
   const char* output = gst_structure_get_string(record, "output-generation");
   const char* scope = gst_structure_get_string(record, "calibration-scope");
   if (!output || !*output || !scope ||
       stitching::calibration_completion_scope(output, r.invalidation_id, r.run_generation) != scope)
     return absl::AbortedError("Stitcher completion belongs to a different calibration generation");
 
-  std::string hugin;
   const auto status =
       stitching::validate_stitched_output_generation(r.launch.game.string(), output, r.invalidation_id, &hugin);
   if (!status.ok())
     return status;
-  if (r.pass != AmdCalibrationPass::kAlignment &&
-      !stitching::is_field_mask_configured_for_validated_generation(
-          r.launch.game.string(), output, hugin, r.invalidation_id))
-    return absl::FailedPreconditionError("Rink mask does not match the completed stitching calibration");
+  if (!r.expected_hugin_generation.empty() && hugin != r.expected_hugin_generation)
+    return absl::AbortedError("Stitching maps changed after the alignment was selected");
+  if (r.pass != AmdCalibrationPass::kAlignment) {
+    const char* published = gst_structure_get_string(record, "mask-fingerprint");
+    if (!published || !*published)
+      return absl::DataLossError("Stitcher did not identify its published rink mask");
+    const auto verified =
+        stitching::validate_selected_field_mask(r.launch.game.string(), output, hugin, r.invalidation_id, published);
+    if (!verified.ok())
+      return verified;
+    mask_fingerprint = published;
+  }
   return absl::OkStatus();
 }
 
@@ -85,6 +97,11 @@ absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequ
              << ";blend-mode=" << r.launch.blend.mode << ";blend-feather-fraction=" << r.launch.blend.feather_fraction
              << ";compact-workspace=" << r.launch.amd.compact_stitch_workspace
              << ";use-cuda-pano-n=" << r.launch.use_cuda_pano_n;
+  properties << ";calibration-camera-fingerprint=" << r.camera_fingerprint;
+  if (r.pass != AmdCalibrationPass::kAlignment)
+    properties << ";emit-calibration-mask-fingerprint=1";
+  if (!r.expected_hugin_generation.empty())
+    properties << ExpectedHuginGenerationProperty(r.expected_hugin_generation);
   if (timed) {
     const auto limits = stitching::ReadRinkMaskInputLimits(config);
     if (!limits.ok())
@@ -159,6 +176,16 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   auto status = stitching::validate_stitching_backend_generation(**saved, r.invalidation_id, *choices);
   if (!status.ok())
     return status;
+  if (!r.reader.uses_sources(r.launch.chapters, r.launch.frame_offsets))
+    return absl::FailedPreconditionError("Calibration reader differs from the requested camera sources");
+  status = ValidateSavedCalibrationSources(r.launch, **saved);
+  if (!status.ok())
+    return status;
+  if (r.camera_fingerprint.empty())
+    return absl::FailedPreconditionError("Calibration requires the reserved camera fingerprint");
+  status = stitching::ValidateCalibrationCameraFingerprint(**saved, r.camera_fingerprint);
+  if (!status.ok())
+    return status;
   std::string mask_time;
   if (r.pass != AmdCalibrationPass::kAlignment) {
     const auto offset = stitching::ParseRinkMaskFrameTime(r.mask_time);
@@ -186,6 +213,8 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   if (r.pass == AmdCalibrationPass::kTimedMask &&
       get_node_value(**saved, "hstream_ui.stitching_calibration.status", std::string()) != "complete")
     return absl::FailedPreconditionError("Timed rink mask preparation requires a completed alignment");
+  if (r.pass == AmdCalibrationPass::kTimedMask && r.expected_hugin_generation.empty())
+    return absl::FailedPreconditionError("Timed rink mask preparation requires the selected Hugin generation");
   if (r.pass != AmdCalibrationPass::kTimedMask) {
     const auto reference = r.launch.configuration.values["stitching"]["stitch_frame_time"].as<std::string>();
     // A historical completed alignment can need an automatic mask without
@@ -294,6 +323,8 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   // ONNX or an operator is busy, so the bus and cancellation must remain live
   // independently of the next source read.
   std::atomic<bool> done{false}, source_failed{false};
+  std::string hugin;
+  std::string mask_fingerprint;
   bool completed = false;
   std::thread monitor([&] {
     bool active = false;
@@ -320,7 +351,7 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
           GST_MESSAGE_SRC(message.get()) == GST_OBJECT(stitch.get())) {
         const auto* record = gst_message_get_structure(message.get());
         if (record && gst_structure_has_name(record, "hstream-stitching-calibration-complete")) {
-          status = CheckCompletion(r, record);
+          status = CheckCompletion(r, record, hugin, mask_fingerprint);
           completed = status.ok();
           break;
         }
@@ -363,7 +394,13 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
     return status;
   if (!input.ok() && !(completed && absl::IsAborted(input)))
     return input;
-  return completed ? absl::OkStatus() : absl::DataLossError("Stitcher did not confirm calibration completion");
+  if (!completed)
+    return absl::DataLossError("Stitcher did not confirm calibration completion");
+  if (r.validated_hugin_generation)
+    *r.validated_hugin_generation = std::move(hugin);
+  if (r.validated_mask_fingerprint && r.pass != AmdCalibrationPass::kAlignment)
+    *r.validated_mask_fingerprint = std::move(mask_fingerprint);
+  return absl::OkStatus();
 }
 } // namespace
 

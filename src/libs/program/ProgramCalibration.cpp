@@ -88,8 +88,13 @@ absl::Status ValidateProgramCalibrationSelection(const YAML::Node& saved, const 
       if (request.invalidation_id->empty() || !owner || !owner->IsScalar() ||
           owner->as<std::string>() != *request.invalidation_id || !state || !state->IsScalar() ||
           state->as<std::string>() != "complete")
-        return absl::FailedPreconditionError(
-            "AMD playback requires the requested completed calibration revision; automatic calibration is unavailable");
+        return absl::FailedPreconditionError("AMD playback requires the requested calibration revision to be complete");
+    }
+    if (request.restart) {
+      if (request.restart->camera_fingerprint.empty() || request.restart->hugin_generation.empty() ||
+          !request.invalidation_id)
+        return absl::FailedPreconditionError("Playback restart requires its calibration owner, cameras and artifacts");
+      return stitching::ValidateCalibrationCameraFingerprint(saved, request.restart->camera_fingerprint);
     }
     return absl::OkStatus();
   } catch (const std::exception& error) {
@@ -100,8 +105,11 @@ absl::Status ValidateProgramCalibrationSelection(const YAML::Node& saved, const 
 absl::Status ValidateLockedProgramCalibration(
     const std::filesystem::path& game,
     const ProgramCalibrationRequest& request,
-    const stitching::HuginProject::ArtifactLock&) {
-  if (!request.reference_time && !request.invalidation_id)
+    const stitching::HuginProject::ArtifactLock&,
+    const std::string& loaded_generation) {
+  if (request.restart && request.restart->hugin_generation != loaded_generation)
+    return absl::AbortedError("Stitching maps changed before playback could restart");
+  if (!request.reference_time && !request.invalidation_id && !request.restart)
     return absl::OkStatus();
   auto saved = stitching::load_game_config_file(hm::game_storage::StateDirectory(game) / "config.yaml");
   if (!saved.ok())

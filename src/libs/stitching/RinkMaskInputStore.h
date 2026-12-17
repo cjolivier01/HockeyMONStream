@@ -24,6 +24,8 @@ struct RinkMaskFrameProvenance {
   // The transaction adopts only this small reference. Payloads never enter
   // rink rollback snapshots; their original source paths remain historical.
   std::string input_id;
+  // Live publication guard. This is not part of the retained input's identity.
+  std::string expected_camera_fingerprint;
 };
 
 struct RinkMaskInputLimits {

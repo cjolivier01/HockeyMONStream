@@ -123,7 +123,8 @@ namespace hm::program {
 absl::StatusOr<GstElement*> CreateSavedFieldMask(
     const std::filesystem::path& game,
     float raise_center_by_height,
-    float lower_bottom_by_height) {
+    float lower_bottom_by_height,
+    const std::string& expected_mask_fingerprint) {
   if (game.empty() || !std::isfinite(raise_center_by_height) || !std::isfinite(lower_bottom_by_height))
     return absl::InvalidArgumentError("Rink pruning requires a game directory and finite box offsets");
   auto settings = std::make_unique<DsFieldMaskInitParams>();
@@ -131,6 +132,7 @@ absl::StatusOr<GstElement*> CreateSavedFieldMask(
   settings->raise_bbox_center_by_height_ratio = raise_center_by_height;
   settings->lower_bbox_bottom_by_height_ratio = lower_bottom_by_height;
   settings->require_existing_mask = true;
+  settings->expected_mask_fingerprint = expected_mask_fingerprint;
   static const bool registered = gst_plugin_register_static(
       GST_VERSION_MAJOR,
       GST_VERSION_MINOR,

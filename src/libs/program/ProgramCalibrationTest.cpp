@@ -31,6 +31,7 @@ int main() {
   using hm::program::ValidateProgramCalibrationSelection;
   try {
     const auto saved = YAML::Load(
+        "game: {videos: {left: [left.mp4], right: [right.mp4]}, stitching: {frame_offsets: {left: 0, right: 0}}}\n"
         "stitching: {stitch_frame_time: '00:03:39.000'}\n"
         "hstream_ui: {stitching_calibration: {invalidation_id: original, status: complete}}\n");
     const ProgramCalibrationRequest requested{"00:03:39", "original"};
@@ -110,7 +111,41 @@ int main() {
     {
       auto artifacts = hm::stitching::HuginProject::RecoverAndLock(game.path);
       Check(artifacts.ok(), artifacts.status().ToString());
-      Check(ValidateLockedProgramCalibration(game.path, requested, **artifacts).ok(), "Current owner was rejected");
+      Check(
+          ValidateLockedProgramCalibration(game.path, requested, **artifacts, "original-maps").ok(),
+          "Current owner was rejected");
+    }
+    // A same-owner camera edit can arrive before the restart reloads config or
+    // while the restarted reader and models are opening, before the maps load.
+    auto restart = requested;
+    const auto fingerprint = hm::stitching::CalibrationCameraFingerprint(saved);
+    Check(fingerprint.ok(), fingerprint.status().ToString());
+    restart.restart = ProgramCalibrationRequest::Restart{*fingerprint, "original-maps"};
+    Check(ValidateProgramCalibrationSelection(saved, restart).ok(), "The calibrated cameras failed restart");
+    auto edited = YAML::Clone(saved);
+    edited["game"]["stitching"]["frame_offsets"]["left"] = 1;
+    publish(edited);
+    Check(absl::IsAborted(ValidateProgramCalibrationSelection(edited, restart)), "Restart used an edited camera");
+    {
+      auto artifacts = hm::stitching::HuginProject::RecoverAndLock(game.path);
+      Check(artifacts.ok(), artifacts.status().ToString());
+      Check(
+          absl::IsAborted(ValidateLockedProgramCalibration(game.path, restart, **artifacts, "original-maps")),
+          "Camera edit passed the restart's locked artifact check");
+      Check(
+          ValidateLockedProgramCalibration(game.path, requested, **artifacts, "original-maps").ok(),
+          "A separate playback acquired the previous run's camera pin");
+    }
+    publish(saved);
+    {
+      auto artifacts = hm::stitching::HuginProject::RecoverAndLock(game.path);
+      Check(artifacts.ok(), artifacts.status().ToString());
+      Check(
+          ValidateLockedProgramCalibration(game.path, restart, **artifacts, "original-maps").ok(),
+          "The completed maps failed restart");
+      Check(
+          absl::IsAborted(ValidateLockedProgramCalibration(game.path, restart, **artifacts, "replacement-maps")),
+          "Restart admitted replacement maps for the same owner and cameras");
     }
     // The source/model setup interval can contain another completed solve.
     // The old launch snapshot still passes, but the artifact-loading boundary
@@ -123,7 +158,7 @@ int main() {
       auto artifacts = hm::stitching::HuginProject::RecoverAndLock(game.path);
       Check(artifacts.ok(), artifacts.status().ToString());
       Check(
-          !ValidateLockedProgramCalibration(game.path, requested, **artifacts).ok(),
+          !ValidateLockedProgramCalibration(game.path, requested, **artifacts, "original-maps").ok(),
           "Replacement calibration passed the artifact-loading check");
     }
     publish(fractional);
@@ -131,7 +166,7 @@ int main() {
       auto artifacts = hm::stitching::HuginProject::RecoverAndLock(game.path);
       Check(artifacts.ok(), artifacts.status().ToString());
       Check(
-          !ValidateLockedProgramCalibration(game.path, requested, **artifacts).ok(),
+          !ValidateLockedProgramCalibration(game.path, requested, **artifacts, "original-maps").ok(),
           "Changed reference passed the artifact-loading check");
     }
     return 0;

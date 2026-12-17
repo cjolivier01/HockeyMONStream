@@ -4019,6 +4019,40 @@ int main(int argc, char** argv) {
       backend_changed_during_hugin && absl::IsAborted(mismatched_backend_hugin) &&
           project_after_mismatched_backend == previous_project,
       "Hugin publication must abort when the worker-visible projection changes under its generation claim");
+  // The capture reader is already open. Keep its generation if synchronization
+  // changes under the same owner while the replacement maps are being rendered.
+  {
+    const auto path = saved_state(root / "game") / "config.yaml";
+    backend_claim["game"]["stitching"]["frame_offsets"]["left"] = 0;
+    std::ofstream(path) << backend_claim << '\n';
+    const auto fingerprint = hm::stitching::CalibrationCameraFingerprint(backend_claim);
+    if (!expect(fingerprint.ok(), "Cannot fingerprint the original camera configuration"))
+      return 1;
+    options.expected_camera_fingerprint = *fingerprint;
+    const auto sidecar = saved_state(root / "game") / hm::stitching::kStitchGenerationArtifact;
+    const auto generation = read_binary_file(sidecar);
+    options.expected_backend_choices.reset();
+    bool edited = false;
+    options.progress = [&](const std::string& stage, const std::string& status, const std::string&) {
+      if (stage == "canvas" && status == "started" && !edited) {
+        auto document = YAML::LoadFile(path.string());
+        document["game"]["stitching"]["frame_offsets"]["left"] = 7;
+        std::ofstream(path) << document << '\n';
+        edited = true;
+      }
+    };
+    const auto result = hm::stitching::HuginProject::Configure(root / "game", matches, options);
+    const auto after = YAML::LoadFile(path.string());
+    if (result.message().find("Camera sources changed") == std::string::npos)
+      std::cerr << "Camera edit during Hugin publication: " << result << '\n';
+    ok &= expect(
+        edited && absl::IsAborted(result) && result.message().find("Camera sources changed") != std::string::npos &&
+            after["game"]["stitching"]["frame_offsets"]["left"].as<int>() == 7 &&
+            after["hstream_ui"]["stitching_calibration"]["status"].as<std::string>() == "pending" &&
+            !generation.empty() && read_binary_file(sidecar) == generation,
+        "Hugin must preserve the old maps and camera edit when its captured inputs change before publication");
+    options.expected_camera_fingerprint.clear();
+  }
   options.expected_invalidation_id.clear();
   options.expected_backend_choices.reset();
   {

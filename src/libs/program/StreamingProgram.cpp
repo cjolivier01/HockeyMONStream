@@ -1,4 +1,5 @@
 #include "hstream/src/libs/program/StreamingProgram.h"
+#include "hstream/src/libs/program/CalibrationGraphSettings.h"
 
 #include <gst-nvevent.h>
 #include <gstnvdsmeta.h>
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <mutex>
 #include <set>
@@ -72,8 +74,7 @@ GstElement* Add(GstElement* graph, GstElement* element, const char* name) {
   return element;
 }
 struct Observations {
-  // The stitched output this run produces: the pinned calibration, unrotated,
-  // at its canvas. Every frame must carry it.
+  // Every frame carries the pinned calibration, applied rotation and canvas.
   std::string generation;
   std::mutex mutex;
   std::condition_variable changed;
@@ -83,6 +84,14 @@ struct Observations {
   // run has that end, and the pairs whose picture has reached it.
   bool program_end = false;
   uint64_t ended = 0;
+  std::function<void(uint64_t, GstClockTime)> discard;
+  uint64_t discarded = 0;
+  static GstPadProbeReturn OnDiscard(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<Observations*>(data);
+    auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+    self.discard(self.discarded++, GST_BUFFER_PTS(buffer));
+    return GST_PAD_PROBE_OK;
+  }
   static GstPadProbeReturn OnProgramEnd(GstPad*, GstPadProbeInfo*, gpointer data) {
     auto& self = *static_cast<Observations*>(data);
     {
@@ -102,7 +111,7 @@ struct Observations {
     if (!epoch || epoch->generation() != self.generation) {
       auto* element = gst_pad_get_parent_element(pad);
       GST_ELEMENT_ERROR(
-          element, STREAM, FAILED, ("The stitched output is not the saved calibration's unrotated output"), (nullptr));
+          element, STREAM, FAILED, ("The stitched frame belongs to a different output generation"), (nullptr));
       gst_object_unref(element);
       return GST_PAD_PROBE_DROP;
     }
@@ -177,6 +186,110 @@ struct ProgramElements {
   std::vector<GstElement*> handoffs; // One for each Program output, in the request's order.
 };
 
+GstElement* AttachCameraPreviews(GstElement* graph, GstElement* stitch, const StreamingProgramRequest& r) {
+  // A source channel shows a camera's picture as the stitcher is given it:
+  // the pair of them, behind a tee. The stitcher and the previews' branches
+  // read the pair and its metadata, and none writes to them: the stitcher's
+  // output carries metadata of its own.
+  GstElement* cameras = nullptr;
+  if (std::any_of(
+          r.outputs.begin(), r.outputs.end(), [](const StreamingOutput& output) { return output.camera >= 0; })) {
+    cameras = Add(graph, gst_element_factory_make("tee", nullptr), "tee");
+    Require(gst_element_link(cameras, stitch), "Cannot link the cameras and the stitcher");
+  }
+  return cameras;
+}
+
+void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest& r, double rotation) {
+  const auto& launch = r.launch;
+  const auto& amd = launch.amd;
+  const auto& out = r.program;
+  // This runner stitches in high bit depth, and there the tone controls
+  // belong to the stitcher, as the NVIDIA configurator places them: the
+  // panorama carries them into the Program picture and the stitched archive
+  // alike, and the cropper is given none. The desktop sends its tone controls
+  // to the element this record names: the stitcher when the precision is on.
+  // The record says the precision is this runner's choice, and names no
+  // sources, since it did not read their depth to make it.
+  g_print("HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0\n");
+  std::ostringstream stitch_properties;
+  stitch_properties << "one-pass-mode=0;high-bit-depth=1;fused-rgb10-remap=1;blend-mode=" << launch.blend.mode
+                    << ";blend-feather-fraction=" << launch.blend.feather_fraction
+                    << ";max-output-width=" << r.calibration.max_output_width
+                    << ";use-cuda-pano-n=" << launch.use_cuda_pano_n
+                    << ";compact-workspace=" << amd.compact_stitch_workspace;
+  if (r.calibration.restart)
+    stitch_properties << ExpectedHuginGenerationProperty(r.calibration.restart->hugin_generation);
+  if (r.stitching_only)
+    stitch_properties << ";post-stitch-rotate-degrees=" << std::setprecision(17) << rotation;
+  const auto stage = launch.configuration.values["pipeline"];
+  g_object_set(
+      stitch,
+      "plugin-type",
+      "hmstitcher",
+      "gpu-id",
+      guint(amd.gpu_id),
+      "config-file",
+      launch.game.c_str(),
+      "num-output-buffers",
+      stage["hmstitcher"]["num-output-buffers"].as<guint>(),
+      "output-pool-extra-buffers",
+      0u,
+      "plugin-private-config",
+      stitch_properties.str().c_str(),
+      // The private string above is what the stitcher reads, and the typed
+      // property is what a reader of the graph sees. Setting only the first
+      // left the Pipeline tab saying high-bit-depth stitching was off while
+      // the record beside it said it was on.
+      "high-bit-depth",
+      TRUE,
+      nullptr);
+  // The tone is given as the stitcher's own properties, as the NVIDIA
+  // application gives it. A property then reads what the element applies:
+  // the Pipeline tab shows it, and a batch of property commands that fails
+  // puts it back.
+  g_object_set(
+      stitch,
+      "shadow-lift",
+      gdouble(out.render.shadow_lift_percent),
+      "shadow-lift-black-point",
+      gboolean(out.render.lift_shadow_black_point),
+      "exposure",
+      gdouble(out.render.exposure),
+      nullptr);
+}
+
+ProgramElements AddStitchedPlaybackElements(
+    GstElement* graph,
+    const StreamingProgramRequest& r,
+    Observations& observed,
+    double rotation) {
+  ProgramElements result{};
+  result.stitch = Add(graph, gst_element_factory_make("hmstitcher", "hmstitcher0"), "hmstitcher");
+  ConfigurePlaybackStitcher(result.stitch, r, rotation);
+  g_object_set(result.stitch, "high-bit-depth-output", TRUE, nullptr);
+  result.cameras = AttachCameraPreviews(graph, result.stitch, r);
+  const bool discard = r.outputs.front().kind == VaProgramSinkKind::kDiscard;
+  auto* sink = discard ? Add(graph, gst_element_factory_make("fakesink", nullptr), "calibration discard")
+                       : Add(graph, NewProgramHandoffSink(8 + r.launch.amd.reader_queue_frames), "stitched handoff");
+  if (discard) {
+    g_object_set(sink, "sync", FALSE, "async", FALSE, "enable-last-sample", FALSE, nullptr);
+  } else {
+    result.handoffs.push_back(sink);
+  }
+  auto* demux = Add(graph, gst_element_factory_make("hstreambatchdemux", nullptr), "stitched demux");
+  Pad source(gst_element_request_pad_simple(demux, "src_0"), gst_object_unref);
+  Pad input(gst_element_get_static_pad(sink, "sink"), gst_object_unref);
+  Require(
+      gst_element_link(result.stitch, demux) && source && input &&
+          gst_pad_link(source.get(), input.get()) == GST_PAD_LINK_OK,
+      "Cannot attach the stitched playback output");
+  gst_pad_add_probe(input.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
+  if (discard)
+    gst_pad_add_probe(input.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnDiscard, &observed, nullptr);
+  return result;
+}
+
 ProgramElements AddProgramElements(
     GstElement* graph,
     const StreamingProgramRequest& r,
@@ -221,7 +334,8 @@ ProgramElements AddProgramElements(
           Take(CreateSavedFieldMask(
               launch.game,
               bounds["raise_bbox_center_by_height_ratio"].as<float>(),
-              bounds["lower_bbox_bottom_by_height_ratio"].as<float>())),
+              bounds["lower_bbox_bottom_by_height_ratio"].as<float>(),
+              r.calibration.restart ? r.calibration.restart->mask_fingerprint : "")),
           "hmfieldmask");
   auto* tracker = launch.telemetry_replay && launch.telemetry_replay->mode() == recording::ReplayMode::kTracks
       ? Add(graph,
@@ -244,54 +358,8 @@ ProgramElements AddProgramElements(
   for (const auto& output : r.outputs)
     if (!output.panorama && output.camera < 0)
       handoffs.push_back(Add(graph, NewProgramHandoffSink(8 + amd.reader_queue_frames), "Program handoff"));
-  // This runner stitches in high bit depth, and there the tone controls
-  // belong to the stitcher, as the NVIDIA configurator places them: the
-  // panorama carries them into the Program picture and the stitched archive
-  // alike, and the cropper is given none. The desktop sends its tone controls
-  // to the element this record names: the stitcher when the precision is on.
-  // The record says the precision is this runner's choice, and names no
-  // sources, since it did not read their depth to make it.
-  g_print("HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0\n");
-  std::ostringstream stitch_properties;
-  stitch_properties << "one-pass-mode=0;high-bit-depth=1;fused-rgb10-remap=1;blend-mode=" << launch.blend.mode
-                    << ";blend-feather-fraction=" << launch.blend.feather_fraction
-                    << ";use-cuda-pano-n=" << launch.use_cuda_pano_n
-                    << ";compact-workspace=" << amd.compact_stitch_workspace;
+  ConfigurePlaybackStitcher(stitch, r, 0);
   const auto stage = cfg["pipeline"];
-  g_object_set(
-      stitch,
-      "plugin-type",
-      "hmstitcher",
-      "gpu-id",
-      guint(amd.gpu_id),
-      "config-file",
-      launch.game.c_str(),
-      "num-output-buffers",
-      stage["hmstitcher"]["num-output-buffers"].as<guint>(),
-      "output-pool-extra-buffers",
-      0u,
-      "plugin-private-config",
-      stitch_properties.str().c_str(),
-      // The private string above is what the stitcher reads, and the typed
-      // property is what a reader of the graph sees. Setting only the first
-      // left the Pipeline tab saying high-bit-depth stitching was off while
-      // the record beside it said it was on.
-      "high-bit-depth",
-      TRUE,
-      nullptr);
-  // The tone is given as the stitcher's own properties, as the NVIDIA
-  // application gives it. A property then reads what the element applies:
-  // the Pipeline tab shows it, and a batch of property commands that fails
-  // puts it back.
-  g_object_set(
-      stitch,
-      "shadow-lift",
-      gdouble(out.render.shadow_lift_percent),
-      "shadow-lift-black-point",
-      gboolean(out.render.lift_shadow_black_point),
-      "exposure",
-      gdouble(out.render.exposure),
-      nullptr);
   // With rink framing the play tracker also reads the game's reviewed rink
   // map from the game's directory, which it is given here.
   const auto camera_properties =
@@ -460,23 +528,29 @@ ProgramElements AddProgramElements(
   Pad meta(gst_element_get_static_pad(tracker, "src"), gst_object_unref);
   gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
 
-  // A source channel shows a camera's picture as the stitcher is given it:
-  // the pair of them, behind a tee. The stitcher and the previews' branches
-  // read the pair and its metadata, and none writes to them: the stitcher's
-  // output carries metadata of its own.
-  GstElement* cameras = nullptr;
-  if (std::any_of(
-          r.outputs.begin(), r.outputs.end(), [](const StreamingOutput& output) { return output.camera >= 0; })) {
-    cameras = Add(graph, gst_element_factory_make("tee", nullptr), "tee");
-    Require(gst_element_link(cameras, stitch), "Cannot link the cameras and the stitcher");
-  }
+  auto* cameras = AttachCameraPreviews(graph, stitch, r);
   return {stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard.camera, std::move(handoffs)};
 }
 
 StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto& launch = r.launch;
+  const char* main_channel = r.stitching_only ? "stitched" : "program";
   const auto& amd = launch.amd;
   Require(!r.outputs.empty(), "Streaming Program needs an output");
+  if (r.stitching_only) {
+    Require(
+        !r.telemetry && !r.seed_camera && !launch.telemetry_replay && !r.rink_framing && !r.outputs.front().panorama &&
+            r.outputs.front().camera < 0 &&
+            (r.outputs.front().kind == VaProgramSinkKind::kPreview ||
+             (r.outputs.size() == 1 && r.outputs.front().kind == VaProgramSinkKind::kDiscard)) &&
+            std::all_of(
+                r.outputs.begin() + 1,
+                r.outputs.end(),
+                [](const auto& out) {
+                  return out.camera >= 0 && out.kind == VaProgramSinkKind::kPreview && !out.panorama;
+                }),
+        "Stitched playback requires its panorama monitor or discard sink and optional camera previews");
+  }
   Require(bool(r.progress) && bool(r.reset_rates), "Streaming Program needs its playback record");
   // The previews of one picture: Program's with camera -1 and no panorama,
   // the panorama's, or a camera's.
@@ -511,44 +585,75 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
               r.outputs.end(),
               [](const StreamingOutput& output) { return output.kind != VaProgramSinkKind::kDiscard; }),
       "A recording Program run with an archive needs its archives verified");
+  if (r.calibration.restart) {
+    Require(
+        r.stitching_only || !r.calibration.restart->mask_fingerprint.empty(),
+        "Program restart requires the rink mask selected by calibration");
+    Check(ValidateProgramCalibrationSelection(launch.saved_game, r.calibration));
+    Check(ValidateSavedCalibrationSources(launch, launch.saved_game));
+    Require(
+        r.reader.uses_sources(launch.chapters, launch.frame_offsets),
+        "Playback reader differs from the calibrated camera sources");
+  }
   Check(LoadAmdGraphPlugins());
   Require(register_hstream_batch_demux(), "Cannot register Program demux");
   Observations observed;
   std::pair<int, int> canvas; // The stitcher's panorama.
+  const double rotation = r.stitching_only ? Take(ResolveCalibrationRotation(launch.configuration)) : 0.;
   {
-    auto artifacts = Take(stitching::lock_stitching_artifacts_for_load(launch.game.string(), 0));
+    auto artifacts = Take(stitching::lock_stitching_artifacts_for_load(launch.game.string(), r.calibration.max_output_width));
     Require(
         artifacts.artifact_lock && !artifacts.generation_id.empty(),
         "Streaming Program requires saved Hugin calibration");
-    Check(ValidateLockedProgramCalibration(launch.game, r.calibration, *artifacts.artifact_lock));
-    // An AMD launch is admitted with no post-stitch rotation, and the stitcher is given none.
-    observed.generation = Take(
-        stitching::stitched_output_generation_id(
-            artifacts.generation_id, 0, artifacts.canvas_size.width, artifacts.canvas_size.height));
+    Check(ValidateLockedProgramCalibration(
+        launch.game, r.calibration, *artifacts.artifact_lock, artifacts.generation_id));
+    observed.generation = Take(stitching::stitched_output_generation_id(
+        artifacts.generation_id, rotation, artifacts.canvas_size.width, artifacts.canvas_size.height));
     canvas = {int(artifacts.canvas_size.width), int(artifacts.canvas_size.height)};
   }
-  gchar* directory = g_dir_make_tmp("hstream-stream-camera-XXXXXX", nullptr);
-  Require(directory, "Could not create private Program camera directory");
-  const fs::path config_dir(directory);
-  g_free(directory);
-  auto remove_dir = absl::MakeCleanup([&] {
-    std::error_code ec;
-    fs::remove_all(config_dir, ec);
-  });
-  const auto camera_config = config_dir / "camera.yaml";
-  YAML::Node doc;
-  doc["play-tracker"] = launch.camera;
-  {
-    std::ofstream file(camera_config);
-    file.exceptions(std::ios::failbit | std::ios::badbit);
-    file << doc;
-    file.close();
+  if (r.calibration.restart && !r.stitching_only) {
+    // Telemetry can announce its database during caps negotiation. Refuse a replaced mask before the graph
+    // starts, and check the same fingerprint on the pixels the field-mask element adopts at its first frame.
+    Check(
+        stitching::validate_selected_field_mask(
+            launch.game.string(),
+            observed.generation,
+            r.calibration.restart->hugin_generation,
+            *r.calibration.invalidation_id,
+            r.calibration.restart->mask_fingerprint));
   }
+  Object graph(gst_pipeline_new(r.stitching_only ? "stitched-playback" : "streaming-program"), gst_object_unref);
+  Require(bool(graph), "Could not create the playback graph");
+  fs::path config_dir;
+  auto remove_dir = absl::MakeCleanup([&] {
+    if (!config_dir.empty()) {
+      std::error_code ec;
+      fs::remove_all(config_dir, ec);
+    }
+  });
+  ProgramElements elements{};
+  if (r.stitching_only) {
+    elements = AddStitchedPlaybackElements(graph.get(), r, observed, rotation);
+  } else {
+    gchar* directory = g_dir_make_tmp("hstream-stream-camera-XXXXXX", nullptr);
+    Require(directory, "Could not create private Program camera directory");
+    config_dir = directory;
+    g_free(directory);
 
-  Object graph(gst_pipeline_new("streaming-program"), gst_object_unref);
-  Require(bool(graph), "Could not create Program graph");
-  const auto [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_camera, handoffs] =
-      AddProgramElements(graph.get(), r, camera_config, canvas, observed);
+    const auto camera_config = config_dir / "camera.yaml";
+    YAML::Node doc;
+    doc["play-tracker"] = launch.camera;
+    {
+      std::ofstream file(camera_config);
+      file.exceptions(std::ios::failbit | std::ios::badbit);
+      file << doc;
+      file.close();
+    }
+
+    elements = AddProgramElements(graph.get(), r, camera_config, canvas, observed);
+  }
+  const auto& [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_camera, handoffs] =
+      elements;
 
   VaStereoSourceConfig source_config{};
   source_config.gpu_id = amd.gpu_id;
@@ -671,6 +776,17 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   size_t program_output = 0;
   for (size_t index = 0; index < r.outputs.size(); ++index) {
     const auto& output = r.outputs[index];
+    if (r.stitching_only && output.kind == VaProgramSinkKind::kDiscard) {
+      // This sink drops the completed GPU panorama directly. Its callback
+      // reports the same pair clock as a rendering branch.
+      observed.discard = [&, index](uint64_t sequence, GstClockTime pts) {
+        const GstClockTime step = GST_SECOND * guint64(pair_rate_d);
+        const auto duration =
+            gst_util_uint64_scale(sequence + 1, step, pair_rate_n) - gst_util_uint64_scale(sequence, step, pair_rate_n);
+        delivered(index, sequence, pts, duration);
+      };
+      continue;
+    }
     const bool archive = output.kind == VaProgramSinkKind::kHevcMp4 || output.kind == VaProgramSinkKind::kH264Mp4;
     const bool preview = output.kind == VaProgramSinkKind::kPreview;
     Require(
@@ -820,12 +936,15 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         ? Take(playcropper::VaArchiveFilter(static_cast<ArchiveInterpolation>(r.preview->resolution->interpolation)))
         : preview ? gpu::RgbResizeFilter::kArea
                   : gpu::RgbResizeFilter::kNearest;
-    owned.push_back(
-        Take(VaProgramBridge::Create(handoffs[program_output++], sink, filter, std::move(audio), completed, rink_map)));
+    auto* handoff = handoffs[program_output++];
+    owned.push_back(Take(
+        r.stitching_only
+            ? VaProgramBridge::CreateStitchedMonitor(handoff, sink, filter, canvas, std::move(audio), completed)
+            : VaProgramBridge::Create(handoff, sink, filter, std::move(audio), completed, rink_map)));
     bridges.push_back(owned.back().get());
     if (preview) {
       shown = owned.back().get();
-      channels["program"] = {shown, output.width, output.height};
+      channels[main_channel] = {shown, output.width, output.height};
     }
   }
   const auto cancel_outputs = [&] {
@@ -1080,7 +1199,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       std::unique_lock lock(mutex);
       earlier_frames += observed.frames;
       earlier_video += covered;
-      observed.frames = observed.ended = submitted = 0;
+      observed.frames = observed.ended = observed.discarded = submitted = 0;
       covered = 0;
       std::fill(accepted.begin(), accepted.end(), 0);
       bus_reserved = true;
@@ -1097,8 +1216,9 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     // The flush leaves the tracker its tracks. Its stream is ended and
     // started again, as the NVIDIA application does at a seek, so the tracks
     // of the old position do not carry over. Object ids go on counting.
-    if (!gst_element_send_event(seek_tracker, gst_nvevent_new_pad_deleted(0)) ||
-        !gst_element_send_event(seek_tracker, gst_nvevent_new_pad_added(0)))
+    if (seek_tracker &&
+        (!gst_element_send_event(seek_tracker, gst_nvevent_new_pad_deleted(0)) ||
+         !gst_element_send_event(seek_tracker, gst_nvevent_new_pad_added(0))))
       return absl::InternalError("The tracker refused its reset at a seek");
     const auto next = r.reader.Peek();
     if (!next.ok())
@@ -1268,17 +1388,21 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // written back as one, since that would turn off the launch's own boxes.
   const auto adopt_player_drawing = [&] {
     guint layers = 0;
+    if (!cropper)
+      return;
     g_object_get(cropper, "player-drawing-layers", &layers, nullptr);
     if (live_layers ? *live_layers == layers : layers == 0)
       return;
     apply_player_drawing(layers);
   };
   const auto set_layers = [&](bool players, bool play, bool rink) -> absl::Status {
-    guint flags = 0;
-    g_object_get(play_tracker, "preview-overlay-flags", &flags, nullptr);
-    flags = players || map_players || drawn_boxes ? flags | 1u : flags & ~1u;
-    flags = play ? flags | 2u : flags & ~2u;
-    g_object_set(play_tracker, "preview-overlay-flags", flags, nullptr);
+    if (play_tracker) {
+      guint flags = 0;
+      g_object_get(play_tracker, "preview-overlay-flags", &flags, nullptr);
+      flags = players || map_players || drawn_boxes ? flags | 1u : flags & ~1u;
+      flags = play ? flags | 2u : flags & ~2u;
+      g_object_set(play_tracker, "preview-overlay-flags", flags, nullptr);
+    }
     if (rink)
       load_rink_mask();
     const auto mask = rink ? rink_mask : nullptr;
@@ -1289,7 +1413,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       return mask ? "HSTREAM_PREVIEW_OVERLAY channel=" + std::string(channel) + " rink-mask=" + rink_mask_file
                   : std::string();
     };
-    const auto status = shown->SetPreviewLayers(players, play, mask, record("program"));
+    const auto status = shown->SetPreviewLayers(players, play, mask, record(main_channel));
     return status.ok() && stitched ? stitched->SetPreviewLayers(players, play, mask, record("stitched")) : status;
   };
   const auto select_preview = [&](const std::string& channel, uint64_t generation) -> absl::Status {
@@ -1487,6 +1611,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
              return absl::OkStatus();
            },
            [&](uint32_t layers) -> absl::StatusOr<bool> {
+             if (!cropper)
+               return false;
              apply_player_drawing(guint(layers));
              return true;
            },

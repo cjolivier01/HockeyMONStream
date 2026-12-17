@@ -4,6 +4,9 @@
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 
 namespace hm::program {
+// Logical Hugin IDs can contain newlines and '='. Encode their digest for the stitcher's private property list.
+std::string ExpectedHuginGenerationProperty(const std::string& generation);
+
 // A launch-only override may use the native spelling sent by the desktop.
 // The canonical count includes the count restored from older private games.
 absl::StatusOr<unsigned> ResolveCalibrationFrameCount(const config::ProgramConfiguration& configuration);

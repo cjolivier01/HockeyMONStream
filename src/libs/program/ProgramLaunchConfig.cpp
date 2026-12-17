@@ -3,25 +3,35 @@
 #include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/stitching/CameraSourceStart.h"
 
+#include <cerrno>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
 
 namespace hm::program {
 namespace {
+std::optional<YAML::Node> CameraOffset(const YAML::Node& config, const std::string& role) {
+  auto value = get_node(config, "game.stitching.frame_offsets." + role);
+  if (!value || value->IsNull())
+    value = get_node(config, "stitching.frame_offsets." + role);
+  return value;
+}
 int Rank(const hm::config::LeafRanks& ranks, const std::string& key) {
   const auto found = ranks.find(key);
   return found == ranks.end() ? 0 : found->second;
@@ -43,6 +53,26 @@ std::string ReadText(const std::filesystem::path& path) {
   if (!input.is_open() || input.bad())
     throw std::runtime_error("Cannot read " + path.string());
   return text;
+}
+
+absl::StatusOr<bool> CachedMaskMatchesLaunch(const ProgramLaunchConfig& launch, const YAML::Node& lower) {
+  auto requested = launch.configuration.values;
+  if (get_node(launch.saved_game, "hstream_ui.generated_stitching_rink_context") ||
+      get_node(launch.saved_game, "hstream_ui.generated_rink_mask_frame_time")) {
+    // A previous worker can have materialized a venue or a time from Defaults
+    // or its launch. Restore the game preference before applying this launch.
+    auto game = YAML::Clone(launch.saved_game);
+    stitching::restore_generated_stitch_rink_context(game);
+    stitching::restore_generated_rink_mask_frame_time(game);
+    auto preferences = config::MergeNodes(YAML::Clone(lower), game, false);
+    requested.reset(config::MergeNodes(preferences, YAML::Clone(launch.configuration.layers.back()), false));
+  }
+  std::string desired, saved;
+  HM_ASSIGN_OR_RETURN(desired, stitching::read_rink_mask_frame_time(requested));
+  HM_ASSIGN_OR_RETURN(saved, stitching::read_rink_mask_frame_time(launch.saved_game));
+  const auto sampled = get_node(launch.saved_game, "rink.mask_frame.selection");
+  // A legacy automatic mask may have no frame record.
+  return desired == saved && (sampled ? sampled->IsScalar() && sampled->Scalar() == saved : saved == "auto");
 }
 absl::Status LoadProgramAnalytics(
     ProgramLaunchConfig& result,
@@ -99,6 +129,111 @@ absl::Status LoadProgramAnalytics(
   return absl::OkStatus();
 }
 } // namespace
+absl::StatusOr<bool> HasSavedProgramCalibrationSources(const YAML::Node& saved) {
+  if (!saved.IsMap())
+    return absl::InvalidArgumentError("Saved game configuration must be a map");
+  for (const char* path :
+       {"game",
+        "game.videos",
+        "game.stitching",
+        "game.stitching.frame_offsets",
+        "stitching",
+        "stitching.frame_offsets",
+        "hstream_ui",
+        "hstream_ui.stitching_calibration"}) {
+    const auto node = get_node(saved, path);
+    if (node && !node->IsNull() && !node->IsMap())
+      return absl::InvalidArgumentError(std::string(path) + " must be a map");
+  }
+  bool has_sources = true;
+  for (const std::string role : {"left", "right"}) {
+    const auto videos = get_node(saved, "game.videos." + role);
+    if (!videos || videos->IsNull() || (videos->IsSequence() && !videos->size())) {
+      has_sources = false;
+    } else {
+      if (!videos->IsSequence())
+        return absl::InvalidArgumentError("Camera chapters must be a sequence: " + role);
+      for (const auto& chapter : *videos)
+        if (!chapter.IsScalar() || chapter.Scalar().empty())
+          return absl::InvalidArgumentError("Camera chapter must be a nonempty local path: " + role);
+    }
+    const auto offset = CameraOffset(saved, role);
+    if (!offset || offset->IsNull()) {
+      has_sources = false;
+    } else {
+      const auto frames = offset->as<double>(-1.);
+      if (!std::isfinite(frames) || frames < 0.)
+        return absl::InvalidArgumentError("Camera synchronization must be a finite nonnegative frame offset: " + role);
+    }
+  }
+  return has_sources;
+}
+
+absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInputs(
+    const std::filesystem::path& game,
+    const YAML::Node& saved) {
+  SavedProgramCalibrationInputs result{false, true, false};
+  HM_ASSIGN_OR_RETURN(result.has_sources, HasSavedProgramCalibrationSources(saved));
+  const auto directory = game_storage::StateDirectory(game);
+  const auto present = [&](const std::string& name) -> absl::StatusOr<bool> {
+    const auto path = directory / name;
+    struct stat info{};
+    if (stitching::fresh_stitch_lstat(path.c_str(), &info) != 0) {
+      if (errno == ENOENT)
+        return false;
+      return absl::FailedPreconditionError("Cannot inspect " + path.string() + ": " + std::strerror(errno));
+    }
+    if (!S_ISREG(info.st_mode) || info.st_size <= 0)
+      return absl::FailedPreconditionError("Invalid calibration artifact: " + path.string());
+    if (static_cast<uint64_t>(info.st_size) > stitching::maximum_stitch_artifact_bytes(name))
+      return absl::ResourceExhaustedError("Oversized calibration artifact: " + path.string());
+    return true;
+  };
+  for (const auto& name : stitching::required_stitch_artifact_names()) {
+    bool exists;
+    HM_ASSIGN_OR_RETURN(exists, present(name));
+    result.has_alignment &= exists;
+  }
+  bool seam;
+  HM_ASSIGN_OR_RETURN(seam, present("seam_file.png"));
+  result.has_alignment &= seam;
+  HM_ASSIGN_OR_RETURN(result.has_mask, present("rink_mask_0.png"));
+  return result;
+}
+
+absl::StatusOr<bool> SavedProgramCanvasMatchesLaunch(const ProgramLaunchConfig& launch) {
+  int width;
+  HM_ASSIGN_OR_RETURN(width, ResolveCalibrationMaxWidth(launch.configuration));
+  return stitching::saved_canvas_matches_limits(launch.game, width);
+}
+
+absl::Status ValidateSavedCalibrationSources(const ProgramLaunchConfig& launch, const YAML::Node& saved_game) {
+  stitching::CameraFrameFlips flips;
+  HM_ASSIGN_OR_RETURN(
+      flips, stitching::ReadCameraFrameFlips(get_node(saved_game, "stitching.input_cameras").value_or(YAML::Node())));
+  for (size_t side = 0; side < launch.chapters.size(); ++side) {
+    const std::string role = side ? "right" : "left";
+    const auto chapters = get_node(saved_game, "game.videos." + role);
+    if (!chapters || !chapters->IsSequence() || chapters->size() != launch.chapters[side].size())
+      return absl::FailedPreconditionError("Calibration requires the alignment's saved camera chapters: " + role);
+    for (size_t i = 0; i < chapters->size(); ++i) {
+      const auto chapter = (*chapters)[i];
+      if (!chapter.IsScalar() ||
+          (launch.game / chapter.Scalar()).lexically_normal() != launch.chapters[side][i].lexically_normal())
+        return absl::FailedPreconditionError("Calibration requires the alignment's saved camera chapter: " + role);
+    }
+    media::FrameFlip flip;
+    HM_ASSIGN_OR_RETURN(flip, stitching::SourceFrameFlip(flips, launch.game, chapters->as<std::vector<std::string>>()));
+    if (!(flip == launch.flips[side]))
+      return absl::FailedPreconditionError("Calibration requires the alignment's saved camera flip: " + role);
+    const auto offset = CameraOffset(saved_game, role);
+    if (!offset || offset->as<double>(-1.) != launch.frame_offsets[side])
+      return absl::FailedPreconditionError(
+          "Calibration requires the alignment's saved camera synchronization: " + role);
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const std::string& game_id,
     const std::filesystem::path& application_file,
@@ -113,8 +248,9 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
   auto baseline = baseline_config::load();
   if (!baseline.ok())
     return baseline.status();
-  auto user_snapshot =
-      stages == LaunchStages::kProgram ? user_config::load_snapshot_or_create() : user_config::load_snapshot();
+  auto user_snapshot = stages == LaunchStages::kProgram || stages == LaunchStages::kProgramOrCalibration
+      ? user_config::load_snapshot_or_create()
+      : user_config::load_snapshot();
   if (!user_snapshot.ok())
     return user_snapshot.status();
   const YAML::Node& user = user_snapshot->values;
@@ -128,6 +264,19 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     auto game = stitching::load_game_config_file(hm::game_storage::StateDirectory(result.game) / "config.yaml");
     if (!game.ok())
       return game.status();
+    const bool ordinary_play = stages == LaunchStages::kProgramOrCalibration;
+    if (ordinary_play) {
+      stages = LaunchStages::kPrepareCalibration;
+      if (*game) {
+        SavedProgramCalibrationInputs inputs;
+        HM_ASSIGN_OR_RETURN(inputs, InspectSavedProgramCalibrationInputs(result.game, **game));
+        const auto status = get_node_value(**game, "hstream_ui.stitching_calibration.status", std::string());
+        const auto mask = get_node_value(**game, "hstream_ui.stitching_calibration.rink_mask_status", std::string());
+        if (inputs.has_sources && inputs.has_alignment && inputs.has_mask && status != "pending" && mask != "pending" &&
+            mask != "omitted")
+          stages = LaunchStages::kProgram;
+      }
+    }
     if (!*game && stages != LaunchStages::kPrepareCalibration)
       return absl::FailedPreconditionError("Program requires saved game configuration and calibration");
     result.saved_game = *game ? YAML::Clone(**game) : YAML::Node(YAML::NodeType::Map);
@@ -142,16 +291,34 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
       overlay = *loaded;
     }
     YAML::Node game_settings = result.saved_game;
-    if (stages == LaunchStages::kPrepareCalibration) {
-      game_settings.reset(YAML::Clone(result.saved_game));
-      stitching::RestoreCalibrationBackendChoices(game_settings);
+    const auto resolve = [&] {
+      const bool prepare = stages == LaunchStages::kPrepareCalibration;
+      if (prepare) {
+        game_settings.reset(YAML::Clone(result.saved_game));
+        stitching::RestoreCalibrationBackendChoices(game_settings);
+      }
+      return hm::config::ResolveProgramConfiguration(
+          baseline->values,
+          user,
+          game_settings,
+          native,
+          option_groups,
+          settings_overlay.empty() ? nullptr : &overlay,
+          prepare ? stitching::PreserveLegacyInputLensSelection : nullptr);
+    };
+    HM_ASSIGN_OR_RETURN(result.configuration, resolve());
+    if (ordinary_play && stages == LaunchStages::kProgram) {
+      bool current;
+      HM_ASSIGN_OR_RETURN(current, SavedProgramCanvasMatchesLaunch(result));
+      if (current) {
+        HM_ASSIGN_OR_RETURN(current, CachedMaskMatchesLaunch(result, lower));
+      }
+      if (!current) {
+        stages = LaunchStages::kPrepareCalibration;
+        HM_ASSIGN_OR_RETURN(result.configuration, resolve());
+      }
     }
-    auto merged = hm::config::ResolveProgramConfiguration(
-        baseline->values, user, game_settings, native, option_groups, settings_overlay.empty() ? nullptr : &overlay,
-        stages == LaunchStages::kPrepareCalibration ? stitching::PreserveLegacyInputLensSelection : nullptr);
-    if (!merged.ok())
-      return merged.status();
-    result.configuration = std::move(*merged);
+    result.stages = stages;
     const auto blend = ResolveProgramBlendSettings(
         {baseline->values, user, game_settings}, result.configuration.values, result.configuration.ranks);
     if (!blend.ok())
@@ -201,9 +368,7 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
         result.chapters[index].push_back(path.is_absolute() ? path : result.game / path);
         chapter_names[name].push_back(path.string());
       }
-      auto offset = get_node(result.configuration.values, "game.stitching.frame_offsets." + name);
-      if (!offset || offset->IsNull())
-        offset = get_node(result.configuration.values, "stitching.frame_offsets." + name);
+      const auto offset = CameraOffset(result.configuration.values, name);
       if (!offset || !offset->IsScalar())
         return absl::FailedPreconditionError("Program requires saved camera synchronization: " + name);
       result.frame_offsets[index] = offset->as<double>();

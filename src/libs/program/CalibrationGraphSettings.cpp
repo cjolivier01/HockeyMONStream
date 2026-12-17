@@ -1,11 +1,20 @@
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 
+#include <glib.h>
+
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 #include "hstream/src/libs/common/ConfigPath.h"
 
 namespace hm::program {
+std::string ExpectedHuginGenerationProperty(const std::string& generation) {
+  std::unique_ptr<gchar, decltype(&g_free)> digest(
+      g_compute_checksum_for_string(G_CHECKSUM_SHA256, generation.data(), generation.size()), g_free);
+  return std::string(";expected-hugin-generation-sha256=") + digest.get();
+}
+
 absl::StatusOr<unsigned> ResolveCalibrationFrameCount(const config::ProgramConfiguration& configuration) {
   // These are the spellings used by the NVIDIA configurator when an explicit
   // count is supplied for a promoted frame selection, in descending priority.

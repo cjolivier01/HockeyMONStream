@@ -998,14 +998,11 @@ long double constrained_scale(const CanvasProvenance& provenance, size_t width, 
   return scale;
 }
 
-bool artifacts_are_compatible(
-    const CanvasProvenance& provenance,
-    const CanvasSize& canvas,
-    size_t max_output_width,
-    size_t max_canvas_dimension) {
-  if (provenance.canvas_width != canvas.width || provenance.canvas_height != canvas.height ||
-      (max_output_width > 0 && canvas.width > max_output_width) ||
-      (max_canvas_dimension > 0 && (canvas.width > max_canvas_dimension || canvas.height > max_canvas_dimension))) {
+bool canvas_matches_limits(const CanvasProvenance& provenance, size_t max_output_width) {
+  const size_t max_canvas_dimension = live_stitch_max_canvas_dimension().value_or(0);
+  if ((max_output_width > 0 && provenance.canvas_width > max_output_width) ||
+      (max_canvas_dimension > 0 &&
+       std::max(provenance.canvas_width, provenance.canvas_height) > max_canvas_dimension)) {
     return false;
   }
   if (provenance.max_output_width_applied || provenance.max_canvas_dimension_applied) {
@@ -2720,6 +2717,13 @@ bool stitch_filesystem_class_has_unreliable_metadata(const fs::path& directory) 
   }
 }
 
+absl::StatusOr<bool> saved_canvas_matches_limits(const fs::path& game, size_t max_output_width) {
+  auto provenance = read_canvas_provenance(hm::game_storage::StateDirectory(game));
+  if (!provenance.ok())
+    return provenance.status();
+  return canvas_matches_limits(*provenance, max_output_width);
+}
+
 absl::StatusOr<CanvasConstraintCompatibility> check_canvas_constraint_locked_impl(
     const fs::path& game_dir,
     size_t max_output_width,
@@ -2755,8 +2759,8 @@ absl::StatusOr<CanvasConstraintCompatibility> check_canvas_constraint_locked_imp
     }
     return provenance.status();
   }
-  const bool compatible =
-      artifacts_are_compatible(*provenance, *canvas, max_output_width, live_stitch_max_canvas_dimension().value_or(0));
+  const bool compatible = provenance->canvas_width == canvas->width && provenance->canvas_height == canvas->height &&
+      canvas_matches_limits(*provenance, max_output_width);
   if (!compatible) {
     return CanvasConstraintCompatibility{
         .artifacts_compatible = false,

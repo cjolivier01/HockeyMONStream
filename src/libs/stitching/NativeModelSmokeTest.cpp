@@ -21,9 +21,11 @@ bool required() {
   return value != nullptr && std::string(value) == "1";
 }
 
-fs::path model_path(const char* variable, const char* filename) {
+fs::path model_path(const char* variable, const char* filename, const char* model_directory = nullptr) {
   if (const char* value = std::getenv(variable); value != nullptr && *value != '\0')
     return value;
+  if (model_directory && *model_directory)
+    return fs::path(model_directory) / filename;
   const char* home = std::getenv("HOME");
   return fs::path(home == nullptr ? "/nonexistent" : home) / ".hstream/models" / filename;
 }
@@ -66,8 +68,10 @@ int main() {
   const fs::path rink_path = model_path("HM_RINK_ONNX_MODEL", "ice-rink-mask2former-swin-s-2c231f9f4897779d.onnx");
   const fs::path matcher_path = model_path(
       "HM_SUPERPOINT_LIGHTGLUE_ONNX_MODEL",
-      *provider == hm::onnx::ExecutionProvider::kCuda ? "superpoint-lightglue-cuda-k2048-59460a88dac888ad.onnx"
-                                                      : "superpoint-lightglue-k2048-d63a61e3b1667c0b.onnx");
+      hm::onnx::InitialExecutionProvider(*provider) == hm::onnx::ExecutionProvider::kCuda
+          ? "superpoint-lightglue-cuda-k2048-59460a88dac888ad.onnx"
+          : "superpoint-lightglue-k2048-d63a61e3b1667c0b.onnx",
+      std::getenv("HM_NATIVE_MODEL_DIR"));
   const fs::path legacy_aliked_path =
       model_path("HM_FEATURE_MATCHER_ONNX_MODEL", "aliked-lightglue-k2048-ea4a4ab2cb556958.onnx");
   const fs::path dedode_path =

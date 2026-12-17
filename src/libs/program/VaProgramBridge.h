@@ -79,6 +79,15 @@ class VaProgramBridge {
       std::pair<int, int> panorama,
       FrameCompleted completed,
       std::optional<VaBridgeRinkMap> rink_map = std::nullopt);
+  // The main calibration monitor shows the same marked panorama and owns
+  // the local audio and realtime clock when there is no Program branch.
+  static absl::StatusOr<std::unique_ptr<VaProgramBridge>> CreateStitchedMonitor(
+      GstElement* handoff,
+      const VaProgramSinkConfig& sink,
+      gpu::RgbResizeFilter filter,
+      std::pair<int, int> panorama,
+      std::optional<VaBridgeAudio> audio,
+      FrameCompleted completed);
   // A source channel's preview: one camera's picture as the stitcher is given
   // it, fitted to the preview sink's size. The picture has its camera's own
   // size, whatever the branch's caps say: they are the pair's, and the two

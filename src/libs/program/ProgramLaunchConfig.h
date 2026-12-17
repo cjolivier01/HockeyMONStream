@@ -12,8 +12,24 @@
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 
 namespace hm::program {
-enum class LaunchStages { kProgram, kStitching, kPrepareCalibration };
+enum class LaunchStages { kProgram, kStitching, kPrepareCalibration, kProgramOrCalibration };
+struct SavedProgramCalibrationInputs {
+  bool has_sources;
+  bool has_alignment;
+  bool has_mask;
+};
+
+// Complete saved playlists and synchronization offsets for reopening calibrated cameras.
+absl::StatusOr<bool> HasSavedProgramCalibrationSources(const YAML::Node& saved);
+
+// Advisory file metadata for stage selection. The calibration reservation repeats this check
+// under the publication locks, and the playback loader verifies the actual generation.
+absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInputs(
+    const std::filesystem::path& game,
+    const YAML::Node& saved);
+
 struct ProgramLaunchConfig {
+  LaunchStages stages{LaunchStages::kProgram};
   // camera_file and inference_file are the two referenced files the launch
   // read, where it found them. The three texts are those files and the
   // structural file as the launch parsed them.
@@ -33,12 +49,19 @@ struct ProgramLaunchConfig {
   std::shared_ptr<recording::TelemetryReplay> telemetry_replay;
 };
 
+// Checks whether the saved maps were generated at the canvas scale this launch needs.
+absl::StatusOr<bool> SavedProgramCanvasMatchesLaunch(const ProgramLaunchConfig& launch);
+
+// Checks the reader's ordered inputs against the saved calibration cameras.
+absl::Status ValidateSavedCalibrationSources(const ProgramLaunchConfig& launch, const YAML::Node& saved_game);
+
 // Resolve saved Program playback configuration before GPU/model preparation.
 // Game root follows the existing baseline/user/environment contract. Native
 // app YAML is explicit; user/game/launch overrides preserve the CLI's precedence.
 // Camera configuration is returned in memory; no runtime YAML is published.
 // Playback and benchmarks read saved camera lists and synchronization.
 // kPrepareCalibration loads the settings used to discover these sources on a fresh game.
+// kProgramOrCalibration selects preparation for fresh or pending games before resolving analytics.
 absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     const std::string& game_id,
     const std::filesystem::path& application_file,

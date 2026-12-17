@@ -38,7 +38,6 @@ int main() {
   write_model(package_models / dedode);
   write_model(package_models / loftr);
   write_model(user_models / rink);
-  write_model(user_models / superpoint);
   write_model(user_models / superpoint_cpu);
   write_model(user_models / dedode);
 
@@ -53,6 +52,22 @@ int main() {
   ::unsetenv("HM_LOFTR_ONNX_MODEL");
 
   bool ok = true;
+  // Only the CPU graph is installed. The saved provider request is CUDA on both backends.
+  const auto provider = hm::onnx::InitialExecutionProvider(hm::onnx::ExecutionProvider::kCuda);
+  const auto matcher = hm::stitching::ControlPointMatcher::kSuperPointLightGlue;
+  const auto first_asset = hm::stitching::feature_matcher_asset_to_ensure(matcher, provider);
+  const auto first_path = hm::stitching::feature_matcher_model_path(matcher, provider);
+#ifdef HSTREAM_USE_HIP
+  ok &= expect(
+      first_asset.ok() && *first_asset == "superpoint-lightglue" &&
+          first_path.ok() && *first_path == user_models / superpoint_cpu,
+      "ROCm must provision and load only the CPU SuperPoint graph for a CUDA request");
+#else
+  ok &= expect(
+      first_asset.ok() && *first_asset == "superpoint-lightglue-cuda" && !first_path.ok(),
+      "CUDA must still provision its own SuperPoint graph before using the CPU fallback");
+#endif
+  write_model(user_models / superpoint);
   ok &= expect(
       !hm::stitching::feature_matcher_model_override_configured(hm::stitching::ControlPointMatcher::kDeDoDeLightGlue),
       "the default user cache must not be mistaken for an explicit DeDoDe override");

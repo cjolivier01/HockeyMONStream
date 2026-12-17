@@ -179,6 +179,10 @@ struct StreamingProgramRequest {
   // after a seek has replaced the cameras' elements. For a terminal screen
   // that shows the graph.
   std::function<void(const pipeline::GstPipelineGraphInfo&)> topology;
+  // During calibration playback the primary output is the whole panorama.
+  // It owns the monitor audio and clock; optional camera previews stay on
+  // their source taps. The graph has no Program analytics or cropper.
+  bool stitching_only = false;
 };
 
 struct StreamingProgramResult {

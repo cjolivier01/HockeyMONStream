@@ -177,6 +177,10 @@ void CheckSources(const fs::path& game) {
           prepared->flips[0] == hm::media::FrameFlip{true, false} && !prepared->flips[1].enabled(),
       "Synchronized lag and per-camera flips");
   auto saved = YAML::LoadFile(state.string());
+  const auto fingerprint = hm::stitching::CalibrationCameraFingerprint(saved);
+  Check(
+      fingerprint.ok() && prepared->camera_fingerprint == *fingerprint,
+      "Fresh sources must carry the fingerprint of the synchronized camera state they published");
   Check(
       saved["game"]["videos"]["left"].size() == 2 && saved["game"]["videos"]["right"].size() == 1 &&
           saved["game"]["stitching"]["frame_offsets"]["left"].as<double>() == 0 &&

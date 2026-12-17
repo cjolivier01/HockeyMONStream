@@ -178,8 +178,9 @@ struct VaProgramBridge::Impl {
     Descriptor descriptor{buffer};
     auto* source = descriptor.Read();
     if (!source || !source->surfaceList || source->batchSize != 1 || !input_info.finfo ||
-        (!own_size && (source->surfaceList[0].width != static_cast<unsigned>(input_info.width) ||
-                       source->surfaceList[0].height != static_cast<unsigned>(input_info.height))))
+        (!own_size &&
+         (source->surfaceList[0].width != static_cast<unsigned>(input_info.width) ||
+          source->surfaceList[0].height != static_cast<unsigned>(input_info.height))))
       return absl::InvalidArgumentError("Program surface disagrees with its negotiated caps");
     const auto format = dsbase::SdkEnumCode(source->surfaceList[0].colorFormat);
     const auto expected = GST_VIDEO_INFO_FORMAT(&input_info);
@@ -583,6 +584,18 @@ absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitched
   if (panorama.first < sink.video.width || panorama.second < sink.video.height)
     return absl::InvalidArgumentError("The Stitched preview cannot enlarge the panorama");
   return OpenHiddenPreview(handoff, sink, filter, panorama, std::move(completed), std::move(rink_map));
+}
+
+absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateStitchedMonitor(
+    GstElement* handoff,
+    const VaProgramSinkConfig& sink,
+    gpu::RgbResizeFilter filter,
+    std::pair<int, int> panorama,
+    std::optional<VaBridgeAudio> audio,
+    FrameCompleted completed) {
+  if (sink.kind != VaProgramSinkKind::kPreview)
+    return absl::InvalidArgumentError("A stitched monitor requires a preview window");
+  return Open(handoff, sink, filter, std::move(audio), panorama, std::move(completed));
 }
 
 absl::StatusOr<std::unique_ptr<VaProgramBridge>> VaProgramBridge::CreateCameraPreview(

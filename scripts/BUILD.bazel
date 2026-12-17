@@ -153,6 +153,8 @@ py_test(
     main = "check_licence_tags_test.py",
 )
 
+exports_files(["reference_run_user_config.yaml"], visibility = ["//src/apps/hstream-cli:__pkg__"])
+
 # docs/reference-run.md: the run that speed and GPU memory are measured on.
 py_test(
     name = "reference_run_test",

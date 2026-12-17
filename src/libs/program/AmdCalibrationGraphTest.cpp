@@ -11,6 +11,7 @@
 #include "hstream/src/libs/program/AmdCalibrationGraph.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 
 namespace {
@@ -86,9 +87,15 @@ void Run(const char* application, bool automatic_mask) {
   state["control_points"] = 500;
   launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 500;
   state["frame_count"] = 1;
-  for (const auto& chapters : launch.chapters) {
-    for (const auto& chapter : chapters)
-      fs::create_symlink(fs::canonical(chapter), game / chapter.filename());
+  for (size_t side = 0; side < launch.chapters.size(); ++side) {
+    std::vector<std::string> names;
+    for (auto& chapter : launch.chapters[side]) {
+      const auto local = game / chapter.filename();
+      fs::create_symlink(fs::canonical(chapter), local);
+      chapter = local;
+      names.push_back(local.filename().string());
+    }
+    config["game"]["videos"][side ? "right" : "left"] = names;
   }
   Check(
       stitching::reserve_stitching_backend_generation_in_config(
@@ -126,7 +133,39 @@ void Run(const char* application, bool automatic_mask) {
   const auto alignment =
       automatic_mask ? program::AmdCalibrationPass::kAlignmentWithAutoMask : program::AmdCalibrationPass::kAlignment;
   program::AmdCalibrationGraphRequest pass{
-      launch, *reader, alignment, owner, "alignment", mask_time, position, playback_start, {}};
+      launch,
+      *reader,
+      alignment,
+      owner,
+      "alignment",
+      mask_time,
+      Take(stitching::CalibrationCameraFingerprint(config)),
+      position,
+      playback_start,
+      {}};
+  if (!automatic_mask) {
+    const auto original = read_saved();
+    auto changed = YAML::Clone(original);
+    const auto chapter = inputs.chapters[0].front().filename().string();
+    auto starts = changed["game"]["stitching"]["input_start_times"];
+    starts[chapter] = starts[chapter].as<double>(0.) + 1.;
+    Check(stitching::publish_game_config(game, YAML::Dump(changed) + "\n"));
+    const auto stale = program::RunAmdCalibrationGraph(pass);
+    Check(
+        absl::IsAborted(stale) && !fs::exists(game_storage::StatePath(game, "stitching_generation_id")),
+        "Alignment adopted a camera start edited after reservation");
+    Check(stitching::publish_game_config(game, YAML::Dump(original) + "\n"));
+    launch.frame_offsets[0] += 1;
+    Check(
+        absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)),
+        "Alignment accepted a reader opened with different synchronization");
+    launch.frame_offsets = inputs.frame_offsets;
+    auto unbound = pass;
+    unbound.camera_fingerprint.clear();
+    Check(
+        absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(unbound)),
+        "Alignment accepted an unbound camera configuration");
+  }
   launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 250;
   Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Unreserved point budget accepted");
   launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 500;
@@ -181,7 +220,12 @@ void Run(const char* application, bool automatic_mask) {
   const std::array<GstClockTime, 2> reference_pts{expected->cameras[0].source_pts, expected->cameras[1].source_pts};
   const std::array<GQuark, 2> reference_uris{expected->cameras[0].source_uri, expected->cameras[1].source_uri};
   g_setenv("HSTREAM_STITCH_CALIBRATION_INSPECTION", "1", TRUE);
+  std::string alignment_generation, published_mask;
+  pass.validated_mask_fingerprint = &published_mask;
+  pass.validated_hugin_generation = &alignment_generation;
   Check(program::RunAmdCalibrationGraph(pass));
+  Check(!alignment_generation.empty(), "Alignment returned no Hugin generation");
+  Check((!published_mask.empty()) == automatic_mask, "Only a mask-producing pass must return its mask fingerprint");
   g_unsetenv("HSTREAM_STITCH_CALIBRATION_INSPECTION");
   const auto manifest = game_storage::StateDirectory(game) / "calibration-frame-inspection" / owner / "frames.yaml";
   const auto pair = YAML::LoadFile(manifest.string())["pairs"][0];
@@ -205,7 +249,9 @@ void Run(const char* application, bool automatic_mask) {
   Check(!read_saved()["rink"]["mask_frame"].IsDefined(), "Alignment created the timed rink mask");
   pass.pass = program::AmdCalibrationPass::kTimedMask;
   const auto check_timed_mask = [&](const std::array<GstClockTime, 2>& expected_pts) {
+    published_mask.clear();
     Check(program::RunAmdCalibrationGraph(pass));
+    Check(!published_mask.empty(), "Timed calibration returned no mask fingerprint");
     const auto frame = read_saved()["rink"]["mask_frame"];
     Check(
         frame["selection"].as<std::string>() ==
@@ -225,6 +271,52 @@ void Run(const char* application, bool automatic_mask) {
   pass.run_generation = "mask";
   pass.mask_time = "-1";
   pass.position = reader->duration() - GST_SECOND;
+  Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Timed mask accepted no alignment receipt");
+  pass.expected_hugin_generation = alignment_generation;
+  {
+    // Replace the published logical generation while the owner, cameras and valid map files remain identical.
+    // The next load adopts a content-based ID for a map set with no sidecar.
+    const auto original = read_saved();
+    const auto sidecar = game_storage::StatePath(game, "stitching_generation_id");
+    const auto previous = game_storage::StatePath(game, "original_generation_id");
+    fs::rename(sidecar, previous);
+    {
+      const auto maps = Take(stitching::lock_validated_stitching_artifacts(game.string(), 2048));
+      Check(maps.artifact_lock && maps.generation_id != alignment_generation, "Expected a different valid generation");
+    }
+    const auto replaced = program::RunAmdCalibrationGraph(pass);
+    Check(
+        !replaced.ok() && alignment_generation == pass.expected_hugin_generation &&
+            YAML::Dump(read_saved()) == YAML::Dump(original) &&
+            !fs::exists(game_storage::StatePath(game, "rink_mask_0.png")),
+        "Timed mask published or adopted replacement maps for the same calibration owner");
+    fs::rename(previous, sidecar);
+  }
+  {
+    const auto original = read_saved();
+    auto changed = YAML::Clone(original);
+    launch.frame_offsets[0] += 1;
+    changed["game"]["stitching"]["frame_offsets"]["left"] = launch.frame_offsets[0];
+    Check(stitching::publish_game_config(game, YAML::Dump(changed) + "\n"));
+    const auto stale = program::RunAmdCalibrationGraph(pass);
+    Check(
+        absl::IsFailedPrecondition(stale) && !read_saved()["rink"]["mask_frame"].IsDefined(),
+        "Rink mask accepted an open reader with different synchronization");
+    launch.frame_offsets = inputs.frame_offsets;
+
+    // The reader and offsets are unchanged. Its synchronization receipt belongs
+    // to the reserved inputs even when the edit precedes graph startup.
+    changed = YAML::Clone(original);
+    const auto chapter = inputs.chapters[0].front().filename().string();
+    auto starts = changed["game"]["stitching"]["input_start_times"];
+    starts[chapter] = starts[chapter].as<double>(0.) + 5.;
+    Check(stitching::publish_game_config(game, YAML::Dump(changed) + "\n"));
+    const auto edited = program::RunAmdCalibrationGraph(pass);
+    Check(
+        absl::IsAborted(edited) && YAML::Dump(read_saved()) == YAML::Dump(changed),
+        "Rink mask adopted a camera start receipt edited after its reservation");
+    Check(stitching::publish_game_config(game, YAML::Dump(original) + "\n"));
+  }
   Check(reader->Seek(pass.position));
   const auto* first = Take(reader->Peek());
   Check(first != nullptr, "No camera pair at the requested mask position");

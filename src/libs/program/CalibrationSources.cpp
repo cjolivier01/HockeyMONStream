@@ -135,6 +135,7 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
     }
     const auto merged = stitching::apply_game_config_diff(reserved_game, saved, latest);
     HM_RETURN_IF_ERROR(stitching::validate_player_frame_selection_sources(merged));
+    HM_ASSIGN_OR_RETURN(result.camera_fingerprint, stitching::CalibrationCameraFingerprint(merged));
     const auto serialized = YAML::Dump(merged);
     if (serialized != YAML::Dump(latest))
       HM_RETURN_IF_ERROR(stitching::publish_game_config(game, serialized + "\n"));

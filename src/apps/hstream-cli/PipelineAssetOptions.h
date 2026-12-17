@@ -6,7 +6,7 @@
 
 #include <yaml-cpp/yaml.h>
 
-#include "hstream/src/libs/common/pipeline_utils.h"
+#include "hstream/src/libs/common/ConfigPath.h"
 
 namespace hm::pipeline_internal {
 

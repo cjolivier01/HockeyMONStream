@@ -273,6 +273,8 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   stitching::RinkModelPrewarm rink_model_;
   bool calibration_completion_reported_{false};
   bool calibration_completion_ready_{false};
+  bool emit_calibration_mask_fingerprint_{false};
+  std::string published_mask_fingerprint_;
   std::atomic_bool calibration_cancelled_{false};
   size_t left_frame_offset_ns_{0}, right_frame_offset_ns_{0};
   bool show_{false};
@@ -288,6 +290,7 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   std::optional<uint64_t> calibration_playback_start_ns_;
   int max_output_width_{0};
   std::string expected_artifact_revision_;
+  std::string expected_hugin_generation_sha256_;
   bool require_decoded_frame_sequence_meta_{false};
   bool emit_frame_pair_meta_{false};
   std::optional<stitching::PlayerFrameReplaySelector> calibration_frame_selector_;

@@ -51,7 +51,6 @@ cc_library(
     srcs = ["OnnxSession.cpp"],
     hdrs = ["OnnxSession.h"],
     include_prefix = INCLUDE_PREFIX,
-    local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
     visibility = ["//visibility:public"],
     deps = [
         ":execution_provider",
@@ -83,6 +82,7 @@ cc_library(
     name = "execution_provider",
     srcs = ["ExecutionProvider.cpp"],
     hdrs = ["ExecutionProvider.h"],
+    local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [

@@ -285,8 +285,9 @@ stitching:
 CUDA uses visible device 0 (`CUDA_VISIBLE_DEVICES` controls visibility). If model
 loading or inference exhausts GPU memory, calibration releases the CUDA session
 and retries the same inputs once on CPU. Remaining frame pairs use that CPU
-session. SuperPoint uses the matching 2048-keypoint float32 CPU graph; startup verifies both
-CPU and CUDA assets when CUDA matching is selected. Provider-specific verified
+session. SuperPoint uses the matching 2048-keypoint float32 CPU graph. NVIDIA
+startup verifies both CPU and CUDA assets when CUDA matching is selected.
+ROCm startup provisions the CPU graph for either provider setting. Provider-specific verified
 paths use `HM_FEATURE_MATCHER_CPU_ONNX_MODEL` and
 `HM_FEATURE_MATCHER_CUDA_ONNX_MODEL`; the explicit
 `HM_FEATURE_MATCHER_ONNX_MODEL` override remains a shared override for both.

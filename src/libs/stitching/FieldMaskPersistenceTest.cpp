@@ -238,6 +238,47 @@ int main() {
     legacy["rink"].remove("mask_frame");
     std::ofstream(saved_state(root) / "config.yaml") << YAML::Dump(legacy) << '\n';
     ok &= expect(hm::stitching::is_field_mask_configured(root.string()), "Legacy automatic masks must remain reusable");
+    {
+      // A historical automatic mask can be selected without a frame record. Replace it after preflight
+      // and require both the streaming and direct Program loaders to reject the new pixels.
+      hm::stitching::FieldMaskSelection selected{"auto", {}};
+      ok &= expect(
+          hm::stitching::is_field_mask_configured_for_validated_generation(
+              root.string(), initial_output_generation, initial_hugin_generation_id, "current-owner", &selected) &&
+              !selected.fingerprint.empty() &&
+              hm::stitching::validate_selected_field_mask(
+                  root.string(),
+                  initial_output_generation,
+                  initial_hugin_generation_id,
+                  "current-owner",
+                  selected.fingerprint)
+                  .ok(),
+          "Program must pin and validate a legacy automatic mask");
+      const auto path = saved_state(root) / "rink_mask_0.png";
+      const auto backup = saved_state(root) / "saved-mask.png";
+      fs::rename(path, backup);
+      cv::imwrite(path.string(), second);
+      ok &= expect(
+          absl::IsAborted(
+              hm::stitching::load_authorized_field_mask_for_loaded_generation(
+                  root.string(),
+                  initial_output_generation,
+                  initial_hugin_generation_id,
+                  "current-owner",
+                  {},
+                  selected.fingerprint)
+                  .status()) &&
+              absl::IsAborted(
+                  hm::stitching::load_field_mask_for_loaded_generation(
+                      root.string(),
+                      initial_output_generation,
+                      initial_hugin_generation_id,
+                      "current-owner",
+                      selected.fingerprint)
+                      .status()),
+          "Both Program loaders must reject replacement pixels after startup");
+      fs::rename(backup, path);
+    }
     legacy["stitching"]["rink_mask_frame_time"] = "00:00:05";
     std::ofstream(saved_state(root) / "config.yaml") << YAML::Dump(legacy) << '\n';
     ok &=
@@ -1665,10 +1706,53 @@ int main() {
       auto output = stitched_output_generation_id(*generation, 0.0, 32, 24);
       const auto reader = []() -> absl::StatusOr<cv::Mat> { return cv::Mat(24, 32, CV_8UC3, cv::Scalar(32, 64, 96)); };
       ::setenv("HM_TEST_RINK_FORCE_PROFILE", "1", 1);
-      auto published = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame);
+      std::string receipt;
+      auto published =
+          create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, nullptr, &receipt);
       if (!published.ok())
         std::cerr << published << '\n';
       ok &= expect(published.ok(), "timed mask publication adopts the retained input");
+      {
+        const auto complete = [&] {
+          return validate_selected_field_mask(timed.string(), *output, *generation, {}, receipt);
+        };
+        const auto completion = complete();
+        if (!completion.ok())
+          std::cerr << completion << '\n';
+        ok &= expect(completion.ok(), "Completion must recognize the mask and provenance returned by publication");
+        const auto path = saved_state(timed) / "rink_mask_0.png";
+        const auto original = saved_state(timed) / "published-mask.png";
+        fs::rename(path, original);
+        cv::imwrite(path.string(), second);
+        ok &= expect(absl::IsAborted(complete()), "Completion must reject another PNG substituted after publication");
+        fs::rename(original, path);
+      }
+      {
+        const auto path = saved_state(timed) / "config.yaml";
+        const auto original = YAML::LoadFile(path.string());
+        auto edited = YAML::Clone(original);
+        edited["game"]["stitching"]["frame_offsets"]["left"] = 5.25;
+        auto frame = description.frame;
+        const auto fingerprint = CalibrationCameraFingerprint(original);
+        if (!fingerprint.ok())
+          return 1;
+        frame.expected_camera_fingerprint = *fingerprint;
+        const auto changed = create_field_mask(
+            timed.string(),
+            [&]() {
+              std::ofstream(path) << edited;
+              return reader();
+            },
+            *output,
+            {},
+            {},
+            {},
+            frame);
+        ok &= expect(
+            absl::IsAborted(changed) && YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(edited),
+            "A camera offset edit during inference must preserve the prior mask and its source record");
+        std::ofstream(path) << original;
+      }
       // The frame is converted once, whatever a stitched surface downloads to:
       // s.png holds, as 8-bit BGR, what cv::imread(IMREAD_COLOR) made of that
       // frame's PNG.

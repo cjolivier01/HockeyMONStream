@@ -1089,14 +1089,16 @@ std::string read_bytes(const fs::path& path) {
 
 // Exercise the actual native review protocol and commit callback. The Hugin
 // unit tests supply their own build_config callback, bypassing that boundary.
+enum class ReviewEdit { kNone, kMatcher, kCamera };
+
 class ReviewReplies : public std::stringbuf {
  public:
-  ReviewReplies(const fs::path& game, bool leveling, bool crop, bool supersede, bool cancel)
+  ReviewReplies(const fs::path& game, bool leveling, bool crop, ReviewEdit edit, bool cancel)
       : game_(game),
         pending_(read_bytes(saved_state(game) / "config.yaml")),
         leveling_(leveling),
         crop_(crop),
-        supersede_(supersede),
+        edit_(edit),
         cancel_(cancel),
         previous_(std::cout.rdbuf(this)) {}
   ~ReviewReplies() override {
@@ -1132,9 +1134,12 @@ class ReviewReplies : public std::stringbuf {
                         : (crop_ ? "use 0 0.1 0.9 0.2 0.8\n" : "use 0 0 1 0 1\n"));
     fs::rename(response.string() + ".tmp", response);
     ++replies;
-    if (!leveling_prompt && supersede_) {
+    if (!leveling_prompt && edit_ != ReviewEdit::kNone) {
       auto current = YAML::LoadFile(config_path.string());
-      current["hstream_ui"]["stitching_calibration"]["backend_generation"]["control_point_matcher"] = "akaze-hamming";
+      if (edit_ == ReviewEdit::kCamera)
+        current["game"]["stitching"]["frame_offsets"]["left"] = 7;
+      else
+        current["hstream_ui"]["stitching_calibration"]["backend_generation"]["control_point_matcher"] = "akaze-hamming";
       superseded_config = YAML::Dump(current) + "\n";
       write(config_path, superseded_config);
     }
@@ -1146,7 +1151,9 @@ class ReviewReplies : public std::stringbuf {
  private:
   fs::path game_;
   std::string pending_;
-  bool leveling_, crop_, supersede_, cancel_;
+  bool leveling_, crop_;
+  ReviewEdit edit_;
+  bool cancel_;
   std::streambuf* previous_;
 };
 
@@ -1157,7 +1164,7 @@ bool test_review_publication(
     bool leveling,
     bool crop,
     std::optional<int64_t> inherited_reference,
-    bool supersede = false,
+    ReviewEdit edit = ReviewEdit::kNone,
     bool cancel = false,
     bool reserved = true,
     const char* configured_renderer = nullptr) {
@@ -1297,15 +1304,17 @@ awk -v yaw="$yaw" -v crop="$crop" '
   ScopedEnvironment pano_env("HM_PANO_MODIFY", pano.c_str()), nona_env("HM_NONA", nona.c_str()),
       enblend_env("HM_ENBLEND", enblend.c_str()), trafo_env("HM_PANO_TRAFO", pano_trafo.c_str()),
       leveling_env("HSTREAM_RINK_LEVELING_FLOW", "1"), crop_env("HSTREAM_PROJECTION_CROP_FLOW", "1");
-  ReviewReplies replies(root, leveling, crop, supersede, cancel);
+  ReviewReplies replies(root, leveling, crop, edit, cancel);
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
   const auto cancelled = [&] { return replies.cancelled || std::chrono::steady_clock::now() >= deadline; };
   // The caller's renderer, as the stitcher passes the configurator's, or none: the game's then.
   std::ostringstream log;
   std::streambuf* const previous_log = std::clog.rdbuf(log.rdbuf());
-  const auto status = configured_renderer
-      ? reframe_stitching(root.string(), "review-owner", cancelled, 0)
-      : reframe_stitching(root.string(), "review-owner", cancelled, 0, CanvasRenderer::kHugin);
+  const auto renderer_override = configured_renderer ? std::nullopt : std::make_optional(CanvasRenderer::kHugin);
+  const std::string camera_fingerprint =
+      edit == ReviewEdit::kCamera ? value(CalibrationCameraFingerprint(desired)) : "";
+  const auto status =
+      reframe_stitching(root.string(), "review-owner", cancelled, 0, renderer_override, camera_fingerprint);
   std::clog.rdbuf(previous_log);
   const bool native_asked = log.str().find("Native stitch render") != std::string::npos;
   const std::string renderer = configured_renderer ? configured_renderer : "hugin";
@@ -1319,7 +1328,12 @@ awk -v yaw="$yaw" -v crop="$crop" '
             read_bytes(saved_state(root) / "mapping_0000.tif") == old_map,
         "a game whose renderer is neither native nor hugin fails by name before any tool runs");
   bool ok = expect(replies.replies == 2 && replies.untouched, "review choices stay private until publication");
+  const bool supersede = edit != ReviewEdit::kNone;
   if (supersede || cancel) {
+    if (edit == ReviewEdit::kCamera)
+      ok &= expect(
+          status.message().find("Camera sources changed") != std::string::npos,
+          "changed camera synchronization must stop reframe publication");
     ok &= expect(supersede ? absl::IsAborted(status) : absl::IsCancelled(status), "superseded/cancelled review fails");
     ok &= expect(
         read_bytes(saved_state(root) / "config.yaml") == (supersede ? replies.superseded_config : pending_config) &&
@@ -1424,16 +1438,24 @@ int main() {
             root / ("review-" + std::to_string(leveling) + std::to_string(crop)), leveling, crop, std::nullopt);
     ok &= test_review_publication(root / "review-inherited", false, true, 9'000'000'000);
     ok &= test_review_publication(root / "review-inherited-unchanged", false, false, 0);
-    ok &= test_review_publication(root / "review-unreserved", true, true, std::nullopt, false, false, false);
+    ok &= test_review_publication(root / "review-unreserved", true, true, std::nullopt, ReviewEdit::kNone, false, false);
     ok &= test_review_publication(
-        root / "review-unreserved-unchanged", false, false, -1'000'000'000, false, false, false);
-    ok &= test_review_publication(root / "review-superseded", true, true, std::nullopt, true);
-    ok &= test_review_publication(root / "review-cancelled", true, true, std::nullopt, false, true);
+        root / "review-unreserved-unchanged", false, false, -1'000'000'000, ReviewEdit::kNone, false, false);
+    ok &= test_review_publication(root / "review-superseded", true, true, std::nullopt, ReviewEdit::kMatcher);
+    ok &= test_review_publication(root / "review-cancelled", true, true, std::nullopt, ReviewEdit::kNone, true);
+    ok &= test_review_publication(root / "review-camera-edit", true, true, std::nullopt, ReviewEdit::kCamera);
     // A setting changed on a game whose view is already requested: the request stays valid and
     // the next render uses the new value.
     for (const char* renderer : {"hugin", "native", "enblend"})
       ok &= test_review_publication(
-          root / (std::string("review-renderer-") + renderer), true, true, std::nullopt, false, false, true, renderer);
+          root / (std::string("review-renderer-") + renderer),
+          true,
+          true,
+          std::nullopt,
+          ReviewEdit::kNone,
+          false,
+          true,
+          renderer);
     fs::remove_all(root);
     return ok ? 0 : 1;
   } catch (const std::exception& error) {

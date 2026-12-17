@@ -13,11 +13,19 @@
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 
 namespace hm::program {
+bool HasPendingProgramMask(const YAML::Node& saved) {
+  return get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending" &&
+      get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "rink-mask" &&
+      get_node_as(saved, "hstream_ui.stitching_calibration.artifacts_invalidated", false) &&
+      !stitching::HasStitchingReframeIntent(saved);
+}
+
 absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     ProgramLaunchConfig& launch,
     const std::optional<std::string>& expected_owner,
     bool force,
-    uint64_t playback_start_ns) {
+    uint64_t playback_start_ns,
+    const std::optional<std::string>& requested_reference) {
   using Cleanup = stitching::StitchingCalibrationCleanup;
   try {
     auto effective = YAML::Clone(launch.configuration.values);
@@ -44,9 +52,30 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
         return absl::InvalidArgumentError("An explicit calibration owner must be nonempty");
       HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(saved, *expected_owner));
     }
-    auto owner = get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+    const auto saved_owner = get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+    std::string owner = saved_owner;
     const auto state = get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string());
-    const bool resume = !owner.empty() && (state == "pending" || (state == "complete" && !force));
+    const bool retained_alignment = state == "complete" || HasPendingProgramMask(saved);
+    bool lost_inputs = false, lost_alignment = false, incompatible_canvas = false;
+    if (retained_alignment && !force) {
+      SavedProgramCalibrationInputs inputs;
+      HM_ASSIGN_OR_RETURN(inputs, InspectSavedProgramCalibrationInputs(launch.game, saved));
+      lost_inputs = !inputs.has_sources;
+      if (inputs.has_alignment && !lost_inputs) {
+        bool compatible;
+        HM_ASSIGN_OR_RETURN(compatible, SavedProgramCanvasMatchesLaunch(launch));
+        incompatible_canvas = !compatible;
+      }
+      lost_alignment = !inputs.has_alignment || lost_inputs || incompatible_canvas;
+    }
+    // Desktop Restart has already staged an input-stage generation. An unpinned
+    // --force-reconfigure starts its own, even when a previous run is pending.
+    const bool resume_pending = state == "pending" &&
+        (!force ||
+         (expected_owner &&
+          get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "input" &&
+          !stitching::HasStitchingReframeIntent(saved)));
+    const bool resume = !owner.empty() && !lost_alignment && (resume_pending || (state == "complete" && !force));
     if (!resume && expected_owner)
       return absl::AbortedError("A replacement calibration requires a new generation");
     if (!resume)
@@ -64,7 +93,9 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     // explicit game and launch settings, which must still agree with it.
     const auto reframe_reference = stitching::BoundStitchingReframeSourceReference(saved);
     const auto time_rank = launch.configuration.ranks.find("stitching.stitch_frame_time");
-    if (reframe_reference && (time_rank == launch.configuration.ranks.end() || time_rank->second < 2))
+    if (requested_reference)
+      effective["stitching"]["stitch_frame_time"] = *requested_reference;
+    else if (reframe_reference && (time_rank == launch.configuration.ranks.end() || time_rank->second < 2))
       effective["stitching"]["stitch_frame_time"] = *reframe_reference;
     stitching::StitchingCalibrationControls controls;
     HM_ASSIGN_OR_RETURN(controls, stitching::ReadStitchingCalibrationControls(effective));
@@ -125,17 +156,30 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
       stitching::PreserveLegacyInputLensSelection(before_effective, layers.at(2));
       stitching::StitchingCalibrationState before;
       HM_ASSIGN_OR_RETURN(before, stitching::ReadStitchingCalibrationState(saved, before_effective));
-      if (before.status == "complete" && !force) {
-        // Historical completion has no owner that can authenticate an existing solve for this new generation.
+      if (retained_alignment && !force) {
+        // A missing or incompatible alignment needs a new generation. Keep usable synchronized inputs.
         before.status.clear();
-        before.stale_from = "input";
+        before.stale_from = !saved_owner.empty() && !lost_inputs ? "features" : "input";
         before.artifacts_invalidated = false;
+        before_effective["hstream_ui"]["stitching_calibration"].remove("status");
+        stitching::ClearStitchingReframeIntent(before_effective);
+        stitching::ClearStitchingReframeIntent(worker);
       }
       stitching::StitchingCalibrationPlan plan;
       HM_ASSIGN_OR_RETURN(
           plan,
           stitching::PrepareStitchingCalibrationControlsLocked(
-              launch.game, before, controls, before_effective, effective, owner, force, false, false, false, worker));
+              launch.game,
+              before,
+              controls,
+              before_effective,
+              effective,
+              owner,
+              force,
+              lost_inputs,
+              incompatible_canvas,
+              incompatible_canvas,
+              worker));
       cleanup = plan.cleanup;
       // A forced solve may have released selected inputs and manual matches.
       HM_ASSIGN_OR_RETURN(choices, stitching::read_stitching_backend_choices(worker));
@@ -161,6 +205,55 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     return ProgramCalibrationGeneration{owner, resume && state == "complete", cleanup};
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Cannot reserve the calibration generation: ") + error.what());
+  }
+}
+
+absl::Status CompleteProgramAlignment(
+    const ProgramLaunchConfig& launch,
+    const std::string& owner,
+    const std::string& hugin_generation,
+    const std::string& camera_fingerprint,
+    bool omit_mask) {
+  try {
+    if (owner.empty() || hugin_generation.empty() || camera_fingerprint.empty())
+      return absl::InvalidArgumentError(
+          "Alignment completion requires the calibration owner, artifact generation and camera fingerprint");
+    auto artifacts = stitching::HuginProject::RecoverAndLock(launch.game);
+    if (!artifacts.ok())
+      return artifacts.status();
+    auto config_lock = stitching::GameConfigTransactionLock::Acquire(launch.game);
+    if (!config_lock.ok())
+      return config_lock.status();
+    std::string current_generation;
+    HM_ASSIGN_OR_RETURN(current_generation, stitching::HuginProject::GenerationId(launch.game, **artifacts));
+    if (current_generation != hugin_generation)
+      return absl::AbortedError("Stitching maps changed after calibration completed");
+    const auto path = game_storage::StatePath(launch.game, "config.yaml");
+    auto current = YAML::LoadFile(path.string());
+    HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(current, owner));
+    HM_RETURN_IF_ERROR(stitching::ValidateCalibrationCameraFingerprint(current, camera_fingerprint));
+    auto state = current["hstream_ui"]["stitching_calibration"];
+    const bool pending = state["status"].as<std::string>() == "pending";
+    if (pending) {
+      if (state["stale_from"].as<std::string>("") != "rink-mask" || !state["artifacts_invalidated"].as<bool>(false) ||
+          stitching::HasStitchingReframeIntent(current))
+        return absl::FailedPreconditionError("The pending calibration still requires a new alignment");
+      stitching::StitchingBackendChoices choices;
+      HM_ASSIGN_OR_RETURN(choices, stitching::read_stitching_backend_choices(launch.saved_game));
+      HM_RETURN_IF_ERROR(stitching::validate_stitching_backend_generation(current, owner, choices));
+      state["status"] = "complete";
+      state.remove("stale_from");
+    }
+    const bool mark_omitted = omit_mask && state["rink_mask_status"].as<std::string>("") != "complete" &&
+        state["rink_mask_status"].as<std::string>("") != "omitted";
+    if (!pending && !mark_omitted)
+      return absl::OkStatus();
+    if (mark_omitted)
+      state["rink_mask_status"] = "omitted";
+    HM_RETURN_IF_ERROR(stitching::validate_no_pending_live_stitched_output_authorization_file_locked(path));
+    return stitching::publish_game_config(launch.game, YAML::Dump(current) + "\n");
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(std::string("Cannot complete the calibration alignment: ") + error.what());
   }
 }
 } // namespace hm::program

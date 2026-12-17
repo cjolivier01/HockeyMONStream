@@ -14,6 +14,7 @@
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/ProgramCalibrationGeneration.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 
 namespace {
@@ -27,7 +28,7 @@ void Write(const fs::path& path, const YAML::Node& value) {
   output << value << '\n';
   Check(output.good(), "Cannot write fixture");
 }
-YAML::Node SelectedPlan(const fs::path& game_dir, YAML::Node& saved) {
+YAML::Node SelectedPlan(const fs::path& game_dir, YAML::Node& saved, int64_t anchor_ns) {
   namespace st = hm::stitching;
   st::PlayerFrameSelectionPlan plan;
   plan.settings.frame_count = 1;
@@ -51,7 +52,7 @@ YAML::Node SelectedPlan(const fs::path& game_dir, YAML::Node& saved) {
         "output_rotation_degrees"})
     plan.context[key] = "retained";
   st::PlayerFrameObservation frame;
-  frame.pair.timeline_pts_ns = 5 * st::kPlayerFrameSecond;
+  frame.pair.timeline_pts_ns = anchor_ns;
   plan.context["decode_anchor_ns"] = std::to_string(frame.pair.timeline_pts_ns);
   const auto context = st::player_frame_source_context(saved, frame.pair.timeline_pts_ns);
   Check(context.ok(), context.status().ToString());
@@ -133,6 +134,7 @@ int main(int argc, char** argv) {
     unsetenv("HM_GAME_DIR");
     YAML::Node user = YAML::Load("rink: {camera: {zoom_in_aggressiveness: 37}}");
     user["paths"]["game-root"] = game_root.string();
+    user["game"]["videos"] = YAML::Load("{left: [left.mp4], right: [right.mp4]}");
     Write(user_dir / "hstream.yaml", user);
     auto prepare = hm::program::LoadProgramLaunchConfig(
         "game",
@@ -257,6 +259,12 @@ int main(int argc, char** argv) {
         "An explicit runtime override silently changed a saved view's source reference");
     auto reviewed = prepare_options();
     Check(reviewed.ok(), reviewed.status().ToString());
+    const auto conflicting_reference =
+        hm::program::ReserveProgramCalibration(*reviewed, "view-owner", false, 0, "00:00:15");
+    Check(
+        absl::IsAborted(conflicting_reference.status()) &&
+            YAML::Dump(saved_view) == YAML::Dump(YAML::LoadFile(saved_path.string())),
+        "A conflicting --stitch-frame-time must stop a saved view before publishing its reservation");
     const auto view_generation = hm::program::ReserveProgramCalibration(*reviewed, "view-owner", false, 2000000000);
     Check(view_generation.ok(), view_generation.status().ToString());
     Check(
@@ -272,8 +280,46 @@ int main(int argc, char** argv) {
     const auto resumed = hm::program::ReserveProgramCalibration(*restart, reserved->owner, false, 0);
     Check(resumed.ok(), resumed.status().ToString());
     Check(resumed->owner == reserved->owner && !resumed->alignment_complete, "Retry changed the pending generation");
+    auto pending_mask = YAML::Clone(claimed);
+    pending_mask["hstream_ui"]["stitching_calibration"]["stale_from"] = "rink-mask";
+    pending_mask["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
+    Write(saved_path, pending_mask);
+    auto forced_launch = prepare_options();
+    Check(forced_launch.ok(), forced_launch.status().ToString());
+    const auto pinned_mask = hm::program::ReserveProgramCalibration(*forced_launch, reserved->owner, true, 0);
+    Check(
+        absl::IsAborted(pinned_mask.status()) &&
+            YAML::Dump(YAML::LoadFile(saved_path.string())) == YAML::Dump(pending_mask),
+        "A pinned force request claimed a mask-only generation");
+    const auto forced = hm::program::ReserveProgramCalibration(*forced_launch, {}, true, 0);
+    Check(forced.ok(), forced.status().ToString());
+    Check(
+        forced->owner != reserved->owner && forced->cleanup == hm::stitching::StitchingCalibrationCleanup::kAll &&
+            forced_launch->saved_game["hstream_ui"]["stitching_calibration"]["stale_from"].as<std::string>() == "input",
+        "Standalone force reused a pending alignment");
+    auto staged_force = prepare_options();
+    Check(staged_force.ok(), staged_force.status().ToString());
+    const auto pinned_force = hm::program::ReserveProgramCalibration(*staged_force, forced->owner, true, 0);
+    Check(
+        pinned_force.ok() && pinned_force->owner == forced->owner &&
+            pinned_force->cleanup == hm::stitching::StitchingCalibrationCleanup::kAll,
+        "The desktop could not resume its staged forced calibration");
     claimed["hstream_ui"]["stitching_calibration"]["status"] = "complete";
     claimed["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "pending";
+    claimed["game"]["videos"] = YAML::Load("{left: [left.mp4], right: [right.mp4]}");
+    claimed["game"]["stitching"]["frame_offsets"] = YAML::Load("{left: 1.25, right: 0}");
+    for (const auto& name : hm::stitching::required_stitch_artifact_names())
+      std::ofstream(saved_path.parent_path() / name) << "metadata-only fixture";
+    std::ofstream(saved_path.parent_path() / "seam_file.png") << "seam";
+    const auto provenance = saved_path.parent_path() / hm::stitching::kStitchCanvasProvenanceArtifact;
+    const auto write_canvas = [&](bool capped) {
+      std::ofstream(provenance)
+          << "version=2\nmax-output-width=" << (capped ? 1024 : 0)
+          << "\nmax-canvas-dimension=0\nsource-canvas-width=2048\nsource-canvas-height=1024\ncanvas-width="
+          << (capped ? 1024 : 2048) << "\ncanvas-height=" << (capped ? 512 : 1024)
+          << "\nmax-output-width-applied=" << capped << "\nmax-canvas-dimension-applied=0\n";
+    };
+    write_canvas(false);
     Write(saved_path, claimed);
     restart = hm::program::LoadProgramLaunchConfig(
         "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kPrepareCalibration);
@@ -284,6 +330,180 @@ int main(int argc, char** argv) {
         mask_resume->alignment_complete && mask_resume->owner == reserved->owner &&
             mask_resume->cleanup == hm::stitching::StitchingCalibrationCleanup::kNone,
         "Mask-only retry discarded the completed alignment");
+    // The same owner can still have an edited document when the mask opens its cameras.
+    const auto reserved_sources = YAML::Clone(restart->saved_game);
+    for (bool change_offset : {false, true}) {
+      auto edited = YAML::Clone(reserved_sources);
+      if (change_offset)
+        edited["game"]["stitching"]["frame_offsets"]["left"] = 3.25;
+      else
+        edited["game"]["videos"]["right"] = std::vector<std::string>{"other.mp4"};
+      Write(saved_path, edited);
+      const auto cameras = hm::program::LoadProgramLaunchConfig(
+          "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kStitching);
+      Check(cameras.ok(), cameras.status().ToString());
+      Check(
+          hm::program::ValidateSavedCalibrationSources(*cameras, cameras->saved_game).ok() &&
+              absl::IsFailedPrecondition(hm::program::ValidateSavedCalibrationSources(*cameras, reserved_sources)),
+          "A camera edit after reservation was accepted for a cached mask");
+    }
+    Write(saved_path, reserved_sources);
+    const auto play = [&](const std::vector<std::string>& options = {}) {
+      return hm::program::LoadProgramLaunchConfig(
+          "game", config_root / "app.yaml", options, {}, hm::program::LaunchStages::kProgramOrCalibration);
+    };
+    auto completed = YAML::Clone(claimed);
+    completed["rink"]["mask_frame"]["selection"] = "-00:00:01";
+    completed["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "omitted";
+    Write(saved_path, completed);
+    std::ofstream(saved_path.parent_path() / "rink_mask_0.png") << "previous mask";
+    const auto omitted = play();
+    Check(
+        omitted.ok() && omitted->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Play skipped a previously omitted ice mask");
+    completed["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "complete";
+    Write(saved_path, completed);
+    const auto ready = play();
+    Check(
+        ready.ok() && ready->stages == hm::program::LaunchStages::kProgram,
+        "Ordinary Play should defer content validation until the actual artifact load");
+    const auto equivalent_mask = play({"stitching.rink_mask_frame_time=-1"});
+    Check(
+        equivalent_mask.ok() && equivalent_mask->stages == hm::program::LaunchStages::kProgram,
+        "Equivalent mask times made Play restart calibration");
+    const auto changed_mask = play({"stitching.rink_mask_frame_time=auto"});
+    Check(
+        changed_mask.ok() && changed_mask->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Cached Play ignored a different requested mask frame");
+    auto generated = YAML::Clone(completed);
+    generated["stitching"]["rink_mask_frame_time"] = "-00:00:01";
+    generated["hstream_ui"]["generated_rink_mask_frame_time"]["generated"] = "-00:00:01";
+    Write(saved_path, generated);
+    user["stitching"]["rink_mask_frame_time"] = "auto";
+    Write(user_dir / "hstream.yaml", user);
+    const auto inherited_mask = play();
+    Check(
+        inherited_mask.ok() && inherited_mask->stages == hm::program::LaunchStages::kPrepareCalibration &&
+            inherited_mask->configuration.values["stitching"]["rink_mask_frame_time"].as<std::string>() == "auto",
+        "A worker's materialized mask selection hid the current Defaults");
+    user.remove("stitching");
+    Write(user_dir / "hstream.yaml", user);
+    Write(saved_path, completed);
+    const auto wide = play({"stitching.max_output_width=4096"});
+    Check(
+        wide.ok() && wide->stages == hm::program::LaunchStages::kProgram,
+        "A width that leaves the full canvas unchanged should use the saved alignment");
+    write_canvas(true);
+    const auto same_width = play({"pipeline.hmstitcher.properties.max-output-width=1024"});
+    Check(
+        same_width.ok() && same_width->stages == hm::program::LaunchStages::kProgram,
+        "The saved canvas was needlessly rebuilt at the same effective limit");
+    auto uncapped = play();
+    Check(
+        uncapped.ok() && uncapped->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Removing the applied width cap did not prepare a full-size canvas");
+    auto narrower = play({"pipeline.hmstitcher.properties.max-output-width=512"});
+    Check(
+        narrower.ok() && narrower->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "An oversized saved canvas was selected for ordinary Play");
+    const auto rebuild = [&](const YAML::Node& state) {
+      Write(saved_path, state);
+      auto launch = prepare_options({"stitching.max_output_width=512"});
+      Check(launch.ok(), launch.status().ToString());
+      const auto pinned = hm::program::ReserveProgramCalibration(*launch, reserved->owner, false, 0);
+      Check(
+          absl::IsAborted(pinned.status()) && YAML::Dump(YAML::LoadFile(saved_path.string())) == YAML::Dump(state),
+          "A pinned calibration was replaced with an incompatible canvas");
+      const auto resize = hm::program::ReserveProgramCalibration(*launch, {}, false, 0);
+      Check(resize.ok(), resize.status().ToString());
+      Check(
+          resize->owner != reserved->owner && !resize->alignment_complete &&
+              resize->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints,
+          "Resizing the canvas did not reserve a fresh solve with the synchronized inputs");
+    };
+    rebuild(completed);
+    auto mask_only = YAML::Clone(completed);
+    auto mask_state = mask_only["hstream_ui"]["stitching_calibration"];
+    mask_state["status"] = mask_state["rink_mask_status"] = "pending";
+    mask_state["stale_from"] = "rink-mask";
+    mask_state["artifacts_invalidated"] = true;
+    rebuild(mask_only);
+    Write(saved_path, completed);
+    fs::remove(provenance);
+    auto legacy_maps = play();
+    Check(
+        legacy_maps.ok() && legacy_maps->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Alignment without canvas provenance must regenerate before playback");
+    const auto migration = hm::program::ReserveProgramCalibration(*legacy_maps, {}, false, 0);
+    Check(
+        migration.ok() && !migration->alignment_complete && migration->owner != reserved->owner &&
+            migration->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints,
+        "Playback selected a provenance-less alignment for reuse");
+    Write(saved_path, completed);
+    write_canvas(false);
+    const auto map = saved_path.parent_path() / "mapping_0001_y.tif";
+    fs::remove(map);
+    auto missing_map = play();
+    Check(
+        missing_map.ok() && missing_map->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Missing alignment map did not restart preparation");
+    const auto unchanged = YAML::Dump(YAML::LoadFile(saved_path.string()));
+    Check(
+        absl::IsAborted(hm::program::ReserveProgramCalibration(*missing_map, reserved->owner, false, 0).status()) &&
+            unchanged == YAML::Dump(YAML::LoadFile(saved_path.string())),
+        "A worker pinned to a missing alignment was allowed to replace it");
+    const auto replacement_map = hm::program::ReserveProgramCalibration(*missing_map, {}, false, 0);
+    Check(
+        replacement_map.ok() && !replacement_map->alignment_complete && replacement_map->owner != reserved->owner &&
+            replacement_map->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints &&
+            missing_map->saved_game["hstream_ui"]["stitching_calibration"]["status"].as<std::string>() == "pending",
+        "A missing map did not reserve a fresh alignment generation");
+    auto edited_game = YAML::Clone(completed);
+    auto edited_state = edited_game["hstream_ui"]["stitching_calibration"];
+    edited_state["frame_count"] = 1;
+    edited_state.remove("backend_generation"); // Older completed solves did not reserve these choices.
+    edited_game["stitching"]["calibration_frame_count"] = 1;
+    edited_game["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, edited_game, 0);
+    const std::string manual(64, 'a');
+    edited_game["stitching"]["manual_control_points"] = manual;
+    Write(saved_path, edited_game);
+    auto edited_launch = play();
+    Check(edited_launch.ok(), edited_launch.status().ToString());
+    const auto retained = hm::program::ReserveProgramCalibration(*edited_launch, {}, false, 0);
+    Check(retained.ok(), retained.status().ToString());
+    Check(
+        retained->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints &&
+            edited_launch->saved_game["stitching"]["manual_control_points"].as<std::string>() == manual &&
+            YAML::Dump(edited_launch->saved_game["stitching"]["calibration_frame_selection"]) ==
+                YAML::Dump(edited_game["stitching"]["calibration_frame_selection"]),
+        "Replacing missing maps discarded edited matches or selected frames");
+    Write(saved_path, completed);
+    fs::create_symlink("unrelated-file", map);
+    Check(absl::IsFailedPrecondition(play().status()), "Dangling alignment symlink was treated as a missing map");
+    fs::remove(map);
+    std::ofstream(map) << "map";
+    auto no_offset = YAML::Clone(completed);
+    no_offset["game"]["stitching"]["frame_offsets"].remove("right");
+    Write(saved_path, no_offset);
+    auto missing_offset = play();
+    Check(
+        missing_offset.ok() && missing_offset->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Saved cameras without both offsets skipped synchronization");
+    const auto resync = hm::program::ReserveProgramCalibration(*missing_offset, {}, false, 0);
+    Check(
+        resync.ok() && !resync->alignment_complete && resync->owner != reserved->owner,
+        "Missing synchronization reused the completed solve");
+    no_offset["game"]["stitching"]["frame_offsets"]["right"] = "bad";
+    Write(saved_path, no_offset);
+    Check(absl::IsInvalidArgument(play().status()), "Corrupt camera offsets were treated as missing");
+    no_offset["stitching"]["frame_offsets"] = YAML::Load("{right: 0.25}");
+    no_offset["game"]["stitching"]["frame_offsets"].remove("right");
+    Write(saved_path, no_offset);
+    const auto inherited_offset = play();
+    Check(
+        inherited_offset.ok() && inherited_offset->stages == hm::program::LaunchStages::kProgram &&
+            inherited_offset->frame_offsets[1] == .25,
+        "Legacy synchronization fallback was lost");
     auto old_mask = YAML::Clone(claimed);
     old_mask["hstream_ui"]["stitching_calibration"]["backend_generation"].remove("stitch_frame_time");
     Write(saved_path, old_mask);
@@ -323,7 +543,7 @@ int main(int argc, char** argv) {
     selection_stamp.remove("backend_generation"); // A pending reservation from before immutable choices.
     selected["stitching"]["calibration_frame_count"] = 1;
     selected["stitching"]["stitch_frame_time"] = "00:00:05.000";
-    selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected);
+    selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected, 5 * hm::stitching::kPlayerFrameSecond);
     Write(saved_path, selected);
     auto original_selection = prepare_options({"stitching.stitch_frame_time=00:00:05"});
     Check(original_selection.ok(), original_selection.status().ToString());
@@ -334,7 +554,7 @@ int main(int argc, char** argv) {
         "Resuming rewrote the reference spelling bound by a selected-frame plan");
 
     selected["stitching"].remove("stitch_frame_time");
-    selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected);
+    selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected, 5 * hm::stitching::kPlayerFrameSecond);
     Check(hm::stitching::validate_player_frame_selection_sources(selected).ok(), "Invalid historical frame selection");
     const auto edited = RetainEditedMatches(game_dir, selected);
     Check(hm::stitching::ValidateCalibrationMatchInputs(edited, selected, game_dir, 1).ok(), "Invalid retained edit");
@@ -436,6 +656,16 @@ int main(int argc, char** argv) {
             run->configuration.ranks.at("playback.start_seconds") == 3 &&
             YAML::Dump(run->saved_game) == YAML::Dump(game),
         "The run must preserve ordered filenames, apply explicit options last and retain the saved calibration");
+    Check(
+        hm::program::ValidateSavedCalibrationSources(*result, result->saved_game).ok() &&
+            absl::IsFailedPrecondition(hm::program::ValidateSavedCalibrationSources(*run, run->saved_game)),
+        "The timed mask must use the ordered chapters of the completed alignment");
+    const auto shifted = hm::program::LoadProgramLaunchConfig(
+        "game", config_root / "app.yaml", {"game.stitching.frame_offsets.left=5.25"});
+    Check(
+        shifted.ok() &&
+            absl::IsFailedPrecondition(hm::program::ValidateSavedCalibrationSources(*shifted, shifted->saved_game)),
+        "Mask-only recovery must reject a launch that changes the saved physical camera offset");
     const auto run_blend = [&](const char* settings, const std::vector<std::string>& options) {
       Write(overlay_path, YAML::Load(settings));
       return hm::program::LoadProgramLaunchConfig("game", config_root / "app.yaml", options, overlay_path);

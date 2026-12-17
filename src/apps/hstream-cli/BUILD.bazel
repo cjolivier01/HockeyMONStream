@@ -13,7 +13,7 @@ HSTREAM_CLI_SRCS = glob(
         "*.cpp",
         "*.h",
     ],
-    exclude = ["*Test.cpp", "PlayerModelCache.cpp", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
+    exclude = ["*Test.cpp", "PlayerModelCache.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
 )
 
 HSTREAM_CLI_COPTS = [
@@ -223,11 +223,37 @@ HSTREAM_CLI_BACKEND_SRCS = select({
 
 filegroup(
     name = "runtime_sources",
-    srcs = HSTREAM_CLI_BACKEND_SRCS,
+    srcs = HSTREAM_CLI_BACKEND_SRCS + select({
+        "//:use_hip": ["AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "PipelineAssetOptions.h", "StitchingCalibrationMode.h"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
 )
 
+cc_library(
+    name = "amd_calibration_assets",
+    srcs = ["AmdCalibrationAssets.cpp"],
+    hdrs = ["AmdCalibrationAssets.h", "PipelineAssetOptions.h", "StitchingCalibrationMode.h"],
+    deps = [
+        "//src/libs/assets:asset_manager",
+        "//src/libs/common:config_path",
+        "//src/libs/common:status_macros",
+        "//src/libs/program:launch_config",
+        "//src/libs/stitching:calibration_models",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:stitching_reframe",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
 HSTREAM_AMD_CLI_DEPS = [
+    ":amd_calibration_assets",
+    "//src/libs/program:amd_stitched_playback", "//src/libs/program:calibration_graph_settings",
+    "//src/libs/program:amd_calibration_graph", "//src/libs/program:calibration_sources",
+    "//src/libs/program:calibration_generation",
+    "//src/libs/stitching:game_config",
+    "//src/libs/media:stereo_frame_plan",
     "//src/libs/program:recorded_seek_camera", "//src/libs/program:streaming_program", "//src/libs/program:telemetry_config",
     "//src/libs/program:amd_video_stages",
     "//src/apps/hstream-cli/benchmark:decode_benchmark",
@@ -425,19 +451,19 @@ cc_test(
 
 cc_test(
     name = "pipeline_asset_options_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PipelineAssetOptions.h",
         "PipelineAssetOptionsTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
-    deps = cuda_dependencies("pipeline_asset_options_test", [
+    args = ["$(location //configs:amd_streaming_archive.yaml)"],
+    data = ["//configs:amd_streaming_archive.yaml", "//configs:play_tracker_config.yaml"],
+    deps = [
+        ":amd_calibration_assets",
         "//src/libs/assets:asset_manager",
-    "//src/libs/common:tensorrt_gpu_identity",
-        "//src/libs/common:utils",
+        "//src/libs/common:config_path",
         "@yaml-cpp",
-    ], testonly = True),
+    ],
 )
 
 cc_test(
@@ -943,6 +969,20 @@ cc_test(
     name = "amd_progress_screen_test",
     srcs = ["AmdProgressScreenTest.cpp"],
     deps = [":amd_progress_screen", "@gstreamer"],
+)
+
+py_test(
+    name = "amd_one_pass_calibration_test",
+    srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdOnePassCalibrationTest.py",
+    imports = ["."],
+    args = ["$(location :hstream-cli)", "$(location //scripts:reference_run_user_config.yaml)"],
+    data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
 )
 
 py_test(

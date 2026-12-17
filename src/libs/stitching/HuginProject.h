@@ -190,6 +190,8 @@ class HuginProject {
     // in-process renderer's workers and writers, and for nona's two processes. It must be safe
     // to call concurrently.
     std::function<bool()> is_cancelled;
+    // Ordered camera inputs pinned by the capture graph, checked under the final config lock.
+    std::string expected_camera_fingerprint;
   };
 
   struct ReframeOptions {

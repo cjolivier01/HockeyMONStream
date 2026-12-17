@@ -163,6 +163,7 @@ cc_library(
   name = "game_config",
   srcs = ["GameConfig.cpp", "InputLens.cpp", "CameraSourceStart.cpp"],
   hdrs = ["GameConfig.h", "InputLens.h", "CameraSourceStart.h"],
+  implementation_deps = ["//src/libs/assets:asset_manager"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   deps = [
@@ -298,6 +299,7 @@ cc_library(
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   implementation_deps = [
+    "//src/libs/assets:asset_manager",
     "//src/libs/common:run_ahead",
     "//src/libs/common:runtime_console",
     "//src/libs/common:step_timing",
@@ -859,8 +861,7 @@ cc_test(
 
 cc_test(
   name = "calibration_models_test",
-  tags = ["nvidia-only"],
-  target_compatible_with = NVIDIA_ONLY,
+  local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
   srcs = ["CalibrationModelsTest.cpp"],
   deps = [":calibration_models"],
 )
@@ -901,6 +902,7 @@ cc_test(
   name = "native_model_smoke_test",
   srcs = ["NativeModelSmokeTest.cpp"],
   env_inherit = [
+    "HM_NATIVE_MODEL_DIR",
     "HM_DEDODE_LIGHTGLUE_ONNX_MODEL",
     "HM_FEATURE_MATCHER_ONNX_MODEL",
     "HM_LOFTR_ONNX_MODEL",

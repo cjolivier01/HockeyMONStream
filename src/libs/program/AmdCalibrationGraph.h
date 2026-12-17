@@ -11,8 +11,15 @@ struct AmdCalibrationGraphRequest {
   gpu::VaStereoVideo& reader;
   AmdCalibrationPass pass;
   std::string invalidation_id, run_generation, mask_time;
+  // From the cached alignment reservation or the transaction that synchronized fresh sources.
+  std::string camera_fingerprint;
   GstClockTime position, playback_start;
   std::function<bool()> cancelled;
+  // Empty when this pass solves a new alignment. A pass using retained maps must load this generation.
+  std::string expected_hugin_generation;
+  // Set only on success to the artifact generation confirmed by this pass.
+  std::string* validated_hugin_generation = nullptr;
+  std::string* validated_mask_fingerprint = nullptr;
 };
 
 // The caller reserves the saved backend generation and exports its invalidation

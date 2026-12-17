@@ -16,6 +16,8 @@ struct AmdPipelineOptions {
   std::set<std::string> sinks;
   std::optional<uint64_t> start, limit, clip_end;
   bool realtime;
+  bool calibration_only = false, calibration_with_mask = false, force_reconfigure = false;
+  std::optional<double> show_scale;
   bool benchmark_stitching = false;
   bool benchmark_detection = false;
   bool require_telemetry_replay = false;

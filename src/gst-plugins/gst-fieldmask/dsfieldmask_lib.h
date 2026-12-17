@@ -17,6 +17,7 @@ typedef struct {
   float raise_bbox_center_by_height_ratio{0.0F};
   float lower_bbox_bottom_by_height_ratio{0.0F};
   bool require_existing_mask{false};
+  std::string expected_mask_fingerprint;
 } DsFieldMaskInitParams;
 
 // Initialize library context
