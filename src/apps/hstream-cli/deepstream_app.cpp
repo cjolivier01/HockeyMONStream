@@ -2941,8 +2941,12 @@ void destroy_pipeline_for_recreate(AppCtx* appCtx) {
 
 gboolean stop_sources_for_seek(AppCtx* appCtx) {
   ShutdownWatchdog watchdog("Playback seek source teardown", watchdog_grace_us(kTeardownWatchdogGraceUs));
-  return gst_element_set_state(appCtx->pipeline.pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
-      gst_element_set_state(appCtx->pipeline.multi_src_bin.bin, GST_STATE_NULL) != GST_STATE_CHANGE_FAILURE;
+  auto& sources = appCtx->pipeline.multi_src_bin;
+  if (gst_element_set_state(appCtx->pipeline.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE ||
+      gst_element_set_state(sources.bin, GST_STATE_NULL) == GST_STATE_CHANGE_FAILURE)
+    return FALSE;
+  release_stopped_uri_playlist_decoders(&sources);
+  return TRUE;
 }
 
 gboolean pause_pipeline(AppCtx* appCtx) {

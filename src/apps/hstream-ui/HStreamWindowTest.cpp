@@ -22353,6 +22353,7 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
             "Source replacement must preserve disabled rendering and Qt's disabled seek controls"))
       return false;
     const int starts = window->completeLogText().count("pipeline started pid=");
+    const auto prior_exits = window->completeLogText().count("pipeline finished exit=0 status=normal");
     activate(restart);
     if (!wait_for(
             [&] {
@@ -22363,8 +22364,9 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
             180000))
       return false;
     if (!expect(
-            !render->isChecked() && !ready(program) && !ready(stitched) && !ready(source),
-            "A restarted pipeline must preserve Render off"))
+            window->completeLogText().count("pipeline finished exit=0 status=normal") > prior_exits &&
+                !render->isChecked() && !ready(program) && !ready(stitched) && !ready(source),
+            "Restart must retire the previous process cleanly and preserve Render off"))
       return false;
     tabs->setCurrentIndex(0);
     render->setChecked(true);
@@ -22372,6 +22374,7 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
       return false;
     return capture("program", "transitions-program-after-restart.png");
   }();
+  const auto prior_exits = window->completeLogText().count("pipeline finished exit=0 status=normal");
   const bool stop_requested = window->pipelineStateText() != "STOPPED";
   if (stop_requested) {
     timing_event("stop-click");
@@ -22380,10 +22383,9 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
   const bool stopped =
       wait_for([&] { return window->pipelineStateText() == "STOPPED"; }, "Native playback stops cleanly");
   timing_event(stopped && HStreamWindowTestAccess::pipelineRetired(window) ? "process-retired" : "stop-incomplete");
-  const bool ordinary_stop = !genuine_preview ||
-      expect(
+  const bool ordinary_stop = expect(
           stop_requested && HStreamWindowTestAccess::pipelineRetired(window) &&
-              window->completeLogText().contains("pipeline finished exit=0 status=normal"),
+              window->completeLogText().count("pipeline finished exit=0 status=normal") > prior_exits,
           "Ordinary Stop must retire the native process with a successful exit");
   write_e2e_text(QDir(artifact_dir).filePath("pipeline.log"), window->completeLogText());
   bool artifacts_saved = timing_saved;

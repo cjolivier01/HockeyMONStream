@@ -343,6 +343,9 @@ class PipelineApplication {
     GstElement* sink{nullptr};
   };
   std::map<std::string, UiPreviewChannel> ui_preview_channels_;
+  // A replacement reader can reuse the same Qt window. Keep its X client
+  // alive across GLX context teardown and streaming thread retirement.
+  std::map<std::string, std::shared_ptr<Display>> preview_displays_;
   hm::preview::RouteOwner preview_routes_;
   std::string web_preview_run_id_;
   std::string retained_web_preview_selection_;

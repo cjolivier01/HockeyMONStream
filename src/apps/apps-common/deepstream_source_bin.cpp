@@ -943,6 +943,27 @@ void cancel_uri_playlist_frame_barrier(NvDsSrcParentBin* parent) {
   release_uri_playlist_initial_seek_blockers(parent);
 }
 
+// An inspector or a queued bus message may retain the old source hierarchy
+// after NULL. Its positioning decoder and the chapter drain's pool references
+// must not keep both cameras' capture surfaces alive until the next seek.
+static void release_stopped_uri_playlist_decoder(NvDsSrcBin* source) {
+  g_mutex_lock(&source->uri_decode_pad_selection_mutex);
+  g_object_set_data(G_OBJECT(source->src_elem), "hstream-uri-playlist-video-decoder", nullptr);
+  g_mutex_unlock(&source->uri_decode_pad_selection_mutex);
+  if (auto* drain = static_cast<hm::UriPlaylistCapturePoolDrain*>(
+          g_object_get_data(G_OBJECT(source->bin), "hstream-uri-capture-pool-drain"))) {
+    drain->Release();
+  }
+}
+
+void release_stopped_uri_playlist_decoders(NvDsSrcParentBin* parent) {
+  for (guint i = 0; i < parent->num_bins; ++i) {
+    auto& source = parent->sub_bins[i];
+    if (source.bin && source.src_elem && source.uri_decode_pad_selection_mutex_initialized)
+      release_stopped_uri_playlist_decoder(&source);
+  }
+}
+
 void suspend_uri_playlist_main_context_callbacks(NvDsSrcParentBin* parent) {
   if (!parent) {
     return;
@@ -1185,13 +1206,7 @@ void stop_uri_playlist_sources_gracefully(NvDsSrcParentBin* parent) {
       // retired reader back to PAUSED and allocate another decoder pool.
       gst_element_set_locked_state(source->src_elem, TRUE);
       if (gst_element_set_state(source->src_elem, GST_STATE_NULL) != GST_STATE_CHANGE_FAILURE) {
-        g_mutex_lock(&source->uri_decode_pad_selection_mutex);
-        g_object_set_data(G_OBJECT(source->src_elem), "hstream-uri-playlist-video-decoder", nullptr);
-        g_mutex_unlock(&source->uri_decode_pad_selection_mutex);
-        if (auto* drain = static_cast<hm::UriPlaylistCapturePoolDrain*>(
-                g_object_get_data(G_OBJECT(source->bin), "hstream-uri-capture-pool-drain"))) {
-          drain->Release();
-        }
+        release_stopped_uri_playlist_decoder(source);
       }
     }
   }
