@@ -49,6 +49,54 @@ inline bool CheckSelectedCleanup(
   const auto state = game / "_hockeymon";
   fs::create_directories(state);
   const auto path = state / "config.yaml", seam = state / "seam_file.png", left = state / "left.png";
+  // Generic configuration accepts seconds and abbreviated clocks for the same stored input.
+  for (const bool selected : {false, true}) {
+    auto game_config = YAML::Load(
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: capture, control_points: 750,"
+        " frame_count: 1}}\n");
+    const char* saved_time = selected ? "-00:00:01.000" : "00:00:05.250";
+    game_config["stitching"]["stitch_frame_time"] = saved_time;
+    if (selected) {
+      game_config["stitching"]["calibration_frame_selection"] = Selected(game, true);
+    } else {
+      auto capture = game_config["hstream_ui"]["stitching_calibration"]["backend_generation"];
+      capture["invalidation_id"] = "capture";
+      capture["stitch_frame_time"] = saved_time;
+    }
+    const auto original = YAML::Dump(game_config) + "\n";
+    const auto reset = [&] {
+      std::ofstream(path) << original;
+      std::ofstream(seam) << "old seam";
+      std::ofstream(left) << "synchronized input";
+    };
+    const char* guard = "--clean-expected-invalidation-id=capture";
+    const auto overlay = game / "reference.yaml";
+    std::ofstream(overlay) << "stitching: {stitch_frame_time: '" << (selected ? "-0:01" : "0:05.250") << "'}\n";
+    for (const std::string& option :
+         {std::string("--options=stitching.stitch_frame_time=") + (selected ? "-1.000" : "5.25"),
+          "--settings-overlay=" + overlay.string()}) {
+      reset();
+      if (!run({"--clean", guard, option.c_str()}) || fs::exists(seam) || fs::exists(left) != selected)
+        return false;
+      const auto after = YAML::LoadFile(path.string());
+      if (after["stitching"]["stitch_frame_time"].as<std::string>() != saved_time)
+        return false;
+      if (selected) {
+        const auto plan = st::ParsePlayerFrameSelectionPlan(after["stitching"]["calibration_frame_selection"]);
+        if (!plan.ok() || plan->fingerprint !=
+                game_config["stitching"]["calibration_frame_selection"]["fingerprint"].as<std::string>())
+          return false;
+      }
+    }
+    reset();
+    const char* different = selected ? "--options=stitching.stitch_frame_time=-1.001"
+                                     : "--options=stitching.stitch_frame_time=5.251";
+    if (run({"--clean", guard, different}) || !fs::exists(seam) || !fs::exists(left))
+      return false;
+    std::ifstream after(path);
+    if (std::string(std::istreambuf_iterator<char>(after), {}) != original)
+      return false;
+  }
   YAML::Node saved = YAML::Load(
       "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: promoted, control_points: 750,"
       " frame_count: 1, match_snapshot: saved}}\n"

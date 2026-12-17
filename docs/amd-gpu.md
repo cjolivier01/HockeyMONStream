@@ -2228,7 +2228,8 @@ Both accept `--clean-expected-invalidation-id` and resolve the bundled applicati
 from the executable. An explicit `--stitch-frame-time=[-]HH:MM:SS[.mmm]` can
 restart an unguarded solve. A matching guard allows an edit to a completed
 capture and creates a new generation. A pending capture keeps its reserved
-reference. Full cleanup preserves a
+reference. In YAML and `--options`, `5.25` and `00:00:05.250` match the same
+reserved capture or promoted frame selection. Full cleanup preserves a
 promoted frame selection and its synchronized inputs. To replace the selection
 while changing the reference, explicitly set a different calibration frame count
 in the same command. Both launchers validate the replacement count, reference and

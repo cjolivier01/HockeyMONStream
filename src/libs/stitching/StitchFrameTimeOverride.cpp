@@ -58,10 +58,10 @@ absl::StatusOr<int64_t> private_stitch_frame_time(const YAML::Node& config) {
   if (!value.has_value())
     return 0;
   if (!value->IsScalar()) {
-    return absl::InvalidArgumentError("stitching.stitch_frame_time must be a scalar HH:MM:SS[.mmm] value");
+    return absl::InvalidArgumentError("stitching.stitch_frame_time must be a scalar time");
   }
   try {
-    return stitch_frame_time_to_nanoseconds(value->as<std::string>());
+    return ParseCalibrationFrameTime(value->as<std::string>());
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError("Invalid stitching.stitch_frame_time: " + std::string(error.what()));
   }
@@ -78,10 +78,15 @@ absl::StatusOr<std::optional<std::string>> checked_stitch_frame_reference(
       bound = BoundStitchingReframeSourceReference(game);
     if (!bound)
       return std::nullopt;
-    const auto time = stitch_frame_time_to_nanoseconds(*bound);
+    int64_t time;
+    HM_ASSIGN_OR_RETURN(time, ParseCalibrationFrameTime(*bound));
     const auto saved = get_node(game, "stitching.stitch_frame_time");
     for (const auto& candidate : {saved, requested}) {
-      if (candidate && stitch_frame_time_to_nanoseconds(candidate->as<std::string>()) != time)
+      if (!candidate)
+        continue;
+      int64_t candidate_ns;
+      HM_ASSIGN_OR_RETURN(candidate_ns, ParseCalibrationFrameTime(candidate->as<std::string>()));
+      if (candidate_ns != time)
         return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
     }
     // A selected frame plan also binds the spelling of an explicit game preference.
@@ -109,10 +114,14 @@ absl::StatusOr<std::optional<std::string>> checked_selected_frame_reference(
   if (!reference && (clock || !current))
     return absl::FailedPreconditionError("Player frame selection has no recorded reference for this override");
   const auto time = requested.as<std::string>();
-  const int64_t requested_ns = stitch_frame_time_to_nanoseconds(time);
+  int64_t requested_ns;
+  HM_ASSIGN_OR_RETURN(requested_ns, ParseCalibrationFrameTime(time));
+  std::optional<int64_t> current_ns;
+  if (current)
+    HM_ASSIGN_OR_RETURN(current_ns, ParseCalibrationFrameTime(*current));
   // Older plans can carry just a resolved forward anchor, or only the explicit game preference.
   if ((reference && (reference->as<int64_t>() != requested_ns || (!clock && requested_ns < 0))) ||
-      (current && stitch_frame_time_to_nanoseconds(*current) != requested_ns))
+      (current_ns && *current_ns != requested_ns))
     return absl::FailedPreconditionError(
         "The saved player-rich frames fix the reference time. Restore that time or explicitly change the frame "
         "count to replace the selection; the saved frames have been preserved.");
@@ -141,11 +150,9 @@ absl::Status ValidateStitchingCleanupReference(
   const auto reference = saved ? saved : get_node(lower, "stitching.stitch_frame_time");
   if (!reference)
     return absl::InvalidArgumentError("Missing inherited stitch-frame time for the pending calibration");
-  std::optional<int64_t> current, desired;
-  HM_ASSIGN_OR_RETURN(current, ParseRinkMaskFrameTime(reference->as<std::string>()));
-  HM_ASSIGN_OR_RETURN(desired, ParseRinkMaskFrameTime(requested->as<std::string>()));
-  if (!current || !desired)
-    return absl::InvalidArgumentError("Pending stitching calibration requires an explicit reference time");
+  int64_t current, desired;
+  HM_ASSIGN_OR_RETURN(current, ParseCalibrationFrameTime(reference->as<std::string>()));
+  HM_ASSIGN_OR_RETURN(desired, ParseCalibrationFrameTime(requested->as<std::string>()));
   if (current != desired)
     return absl::AbortedError("Calibration reference time changed for the current generation");
   return absl::OkStatus();
@@ -418,7 +425,9 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
   HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(game));
   HM_RETURN_IF_ERROR(validate_stitching_generation_owner(game, owner));
   const auto current = explicit_value ? std::optional(explicit_value->as<std::string>()) : bound;
-  const int64_t current_ns = current ? stitch_frame_time_to_nanoseconds(*current) : lower_ns;
+  int64_t current_ns = lower_ns;
+  if (current)
+    HM_ASSIGN_OR_RETURN(current_ns, ParseCalibrationFrameTime(*current));
   if (bound && !owner.empty() && current_ns != requested_ns) {
     if (get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) != "complete")
       return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
