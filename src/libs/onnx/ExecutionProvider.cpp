@@ -8,6 +8,15 @@
 
 namespace hm::onnx {
 
+ExecutionProvider InitialExecutionProvider(ExecutionProvider requested) {
+#ifdef HSTREAM_USE_HIP
+  // The ONNX Runtime shipped for ROCm has no AMD execution provider.
+  return ExecutionProvider::kCpu;
+#else
+  return requested;
+#endif
+}
+
 const char* ExecutionProviderName(ExecutionProvider provider) {
   return provider == ExecutionProvider::kCuda ? "cuda" : "cpu";
 }

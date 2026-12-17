@@ -1403,12 +1403,13 @@ GPU from the CPU there, with the CPU's graph where its caller names one, and
 prints `HSTREAM_ONNX_FALLBACK provider=cpu reason=no-amd-provider`. It does not
 probe or load CUDA from an AMD process. The rink model behind camera
 orientation and the ice mask, and the neural matchers, ask for the GPU by
-default. SuperPoint has a graph of its own for the GPU. With
-`stitching.control_point_execution_provider: cuda` and the stock model paths,
-that file must still be among the models, because its path is resolved before
-the session is made. `cpu` there asks for the CPU's graph alone. So does
-`HM_FEATURE_MATCHER_ONNX_MODEL` where neither provider's own variable is set:
-it then names one graph for both.
+default. With either `cuda` or `cpu` selected, ROCm calibration provisions
+and loads only the CPU SuperPoint graph. A saved generation retains its
+requested provider. `HM_FEATURE_MATCHER_CPU_ONNX_MODEL` selects an explicit
+CPU graph and takes precedence over `HM_FEATURE_MATCHER_ONNX_MODEL`.
+On the 8K reference camera pair, the 1K SuperPoint smoke test requested
+`cuda` with only the stock CPU matcher graph installed. It accepted 247
+matches and selected 32 control points.
 
 ### AMD stitching calibration graph
 

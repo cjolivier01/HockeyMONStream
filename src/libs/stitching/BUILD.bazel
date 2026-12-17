@@ -859,8 +859,7 @@ cc_test(
 
 cc_test(
   name = "calibration_models_test",
-  tags = ["nvidia-only"],
-  target_compatible_with = NVIDIA_ONLY,
+  local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
   srcs = ["CalibrationModelsTest.cpp"],
   deps = [":calibration_models"],
 )
@@ -901,6 +900,7 @@ cc_test(
   name = "native_model_smoke_test",
   srcs = ["NativeModelSmokeTest.cpp"],
   env_inherit = [
+    "HM_NATIVE_MODEL_DIR",
     "HM_DEDODE_LIGHTGLUE_ONNX_MODEL",
     "HM_FEATURE_MATCHER_ONNX_MODEL",
     "HM_LOFTR_ONNX_MODEL",

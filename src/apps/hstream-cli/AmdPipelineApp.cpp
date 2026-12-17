@@ -251,16 +251,12 @@ void PrepareCalibrationAssets(
     return;
   const auto matcher = Take(hm::stitching::resolve_control_point_matcher(launch.configuration.values));
   const auto provider = Take(hm::stitching::read_control_point_execution_provider(launch.configuration.values));
-  std::vector<hm::onnx::ExecutionProvider> providers{provider};
-  if (provider == hm::onnx::ExecutionProvider::kCuda)
-    providers.push_back(hm::onnx::ExecutionProvider::kCpu);
-  for (const auto selected : providers) {
-    const auto name = Take(hm::stitching::feature_matcher_asset_to_ensure(matcher, selected));
-    if (!name.empty()) {
-      const auto target = Take(hm::stitching::feature_matcher_model_target_path(matcher, selected));
-      const auto verified = Take(AssetManager::EnsureNamedAtPath(files, calibration_assets, name, target, {}, cancelled));
-      Status(hm::stitching::bind_feature_matcher_model_path(matcher, verified.target, selected));
-    }
+  const auto selected = hm::onnx::InitialExecutionProvider(provider);
+  const auto name = Take(hm::stitching::feature_matcher_asset_to_ensure(matcher, selected));
+  if (!name.empty()) {
+    const auto target = Take(hm::stitching::feature_matcher_model_target_path(matcher, selected));
+    const auto verified = Take(AssetManager::EnsureNamedAtPath(files, calibration_assets, name, target, {}, cancelled));
+    Status(hm::stitching::bind_feature_matcher_model_path(matcher, verified.target, selected));
   }
 }
 

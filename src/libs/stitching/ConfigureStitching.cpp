@@ -4197,13 +4197,13 @@ absl::Status create_control_points(
   std::unique_ptr<FeatureMatcher> matcher;
   ControlPointMatcher control_point_matcher;
   HM_ASSIGN_OR_RETURN(control_point_matcher, ParseControlPointMatcher(backend_choices.control_point_matcher));
+  const auto requested_provider = backend_choices.control_point_execution_provider;
+  const auto model_provider = hm::onnx::InitialExecutionProvider(requested_provider);
   fs::path model_path;
   if (!manual_matches)
-  HM_ASSIGN_OR_RETURN(
-        model_path,
-        feature_matcher_model_path(control_point_matcher, backend_choices.control_point_execution_provider));
+    HM_ASSIGN_OR_RETURN(model_path, feature_matcher_model_path(control_point_matcher, model_provider));
   hm::onnx::CpuFallbackOptions cpu_fallback;
-  if (!manual_matches && backend_choices.control_point_execution_provider == hm::onnx::ExecutionProvider::kCuda &&
+  if (!manual_matches && model_provider == hm::onnx::ExecutionProvider::kCuda &&
       control_point_matcher != ControlPointMatcher::kAkazeHamming) {
     fs::path cpu_model_path;
     HM_ASSIGN_OR_RETURN(
@@ -4240,7 +4240,7 @@ absl::Status create_control_points(
             control_point_matcher,
             akaze_calibration,
             backend_choices.control_point_resolution,
-            backend_choices.control_point_execution_provider,
+            requested_provider,
             {},
             cpu_fallback,
             backend_choices.control_point_filtering,
