@@ -137,7 +137,7 @@ absl::Status ValidateStitchingCleanupReference(
   std::optional<std::string> bound;
   HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(game, requested));
   if (!requested)
-    return absl::OkStatus();
+    return player_frame_selection_fingerprint(game).status();
   std::optional<std::string> selected;
   HM_ASSIGN_OR_RETURN(selected, checked_selected_frame_reference(game, bound, *requested));
   if (bound || selected ||

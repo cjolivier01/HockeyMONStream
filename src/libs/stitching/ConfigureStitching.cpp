@@ -2054,11 +2054,12 @@ absl::Status clean_stitching_artifacts_impl(
   }
   // A retained plan binds the camera offsets and exact paired inputs. Even an
   // explicit clean only invalidates the solve until that plan is replaced.
-  if (!preserve_synchronized_inputs && has_config) {
+  if (has_config && (standalone_clean || !preserve_synchronized_inputs)) {
     try {
       std::string selected_fingerprint;
       HM_ASSIGN_OR_RETURN(selected_fingerprint, player_frame_selection_fingerprint(config));
-      preserve_synchronized_inputs = !selected_fingerprint.empty();
+      if (!selected_fingerprint.empty())
+        preserve_synchronized_inputs = true;
     } catch (const YAML::Exception& exception) {
       return absl::InvalidArgumentError(
           "Cannot validate selected frames before cleanup: " + std::string(exception.what()));

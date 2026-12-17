@@ -52,15 +52,11 @@ inline bool CheckDeferredSelectionRecovery(
   auto plan = st::ParsePlayerFrameSelectionPlan(Selected(game)).value();
   plan.context["output_rotation_degrees"] = "0.000000";
   plan.fingerprint = st::PlayerFrameSelectionFingerprint(plan).value();
-  const auto image = game / "selected.png";
-  if (!cv::imwrite(image.string(), cv::Mat(4, 8, CV_8UC3, cv::Scalar::all(120))) ||
-      !st::PublishPlayerFrameInputs(game, plan, {{image, image}}).ok())
-    return false;
   auto saved = YAML::Load(
       "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: capture, control_points: 750,"
       " frame_count: 1}}");
   auto selection = st::PlayerFrameSelectionPlanYaml(plan);
-  // A legacy YAML round-trip reformatted this field, even though the retained bundle is intact.
+  // A legacy YAML round-trip reformatted this field.
   selection["context"]["output_rotation_degrees"] = "0.0";
   saved["stitching"]["calibration_frame_selection"] = selection;
   saved["rink"]["stitched_output_pending_generation"] = "abandoned";
@@ -70,15 +66,29 @@ inline bool CheckDeferredSelectionRecovery(
   std::ofstream(config) << original;
   std::ofstream(seam) << "seam";
   std::ofstream(input) << "selected input";
+  const auto contents = [](const fs::path& file) {
+    std::ifstream value(file);
+    return std::string(std::istreambuf_iterator<char>(value), {});
+  };
+  const auto refuses_without_changes = [&](const std::vector<const char*>& flags) {
+    return !run(flags) && contents(config) == original && contents(seam) == "seam" &&
+        contents(input) == "selected input";
+  };
+  // Without the retained bundle, the legacy formatting cannot be verified or repaired.
+  for (const auto* mode : {"--clean", "--clean-from-control-points"}) {
+    if (!refuses_without_changes({mode, "--clean-expected-invalidation-id=capture"}))
+      return false;
+  }
+  const auto image = game / "selected.png";
+  if (!cv::imwrite(image.string(), cv::Mat(4, 8, CV_8UC3, cv::Scalar::all(120))) ||
+      !st::PublishPlayerFrameInputs(game, plan, {{image, image}}).ok())
+    return false;
   for (const auto& flags : std::vector<std::vector<const char*>>{
            {"--clean", "--clean-expected-invalidation-id=stale"},
            {"--clean-from-control-points",
             "--clean-expected-invalidation-id=capture",
             "--options=stitching.stitch_frame_time=7"}}) {
-    if (run(flags) || !fs::exists(seam) || !fs::exists(input))
-      return false;
-    std::ifstream after(config);
-    if (std::string(std::istreambuf_iterator<char>(after), {}) != original)
+    if (!refuses_without_changes(flags))
       return false;
   }
   if (!run({"--clean", "--clean-expected-invalidation-id=capture", "--stitch-frame-time=00:00:05"}) ||
