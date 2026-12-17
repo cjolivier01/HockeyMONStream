@@ -178,6 +178,30 @@ void matrix(const fs::path& game) {
             absl::IsAborted(st::bind_stitching_capture_reference(saved, "new-owner", reference, 11'000'000'000)),
         "Missing-map recovery accepted a different capture after unchanged Play");
 
+    for (const auto* stage_name : {"input", "features"}) {
+      auto pending = YAML::Clone(before);
+      auto state = pending["hstream_ui"]["stitching_calibration"];
+      state["status"] = "pending";
+      state["stale_from"] = stage_name;
+      state["artifacts_invalidated"] = true;
+      auto retry = YAML::Clone(pending);
+      retry["stitching"].remove("stitch_frame_time");
+      const auto plan = take(stage(pending, retry));
+      require(
+          plan.required && plan.start_stage == stage_name && plan.cleanup == st::StitchingCalibrationCleanup::kNone,
+          "Retry must resume the pending stage with its retained inputs");
+      check(st::reserve_stitching_backend_generation_in_config(retry, "new-owner", choices));
+      require(
+          st::validate_stitching_capture_reference(retry, "new-owner", reference, 5'000'000'000).ok() &&
+              absl::IsAborted(st::bind_stitching_capture_reference(retry, "new-owner", reference, 11'000'000'000)),
+          "Unchanged Play lost the pending capture's original Playback start");
+
+      auto new_sources = YAML::Clone(pending);
+      require(prepare(game, pending, new_sources, true).start_stage == "input", "New sources must restart capture");
+      check(st::reserve_stitching_backend_generation_in_config(new_sources, "new-owner", choices));
+      check(st::bind_stitching_capture_reference(new_sources, "new-owner", reference, 11'000'000'000));
+    }
+
     auto inconsistent = YAML::Clone(before);
     inconsistent["hstream_ui"]["stitching_calibration"]["backend_generation"]["control_point_matcher"] = "loftr";
     auto untouched = YAML::Clone(inconsistent);
