@@ -321,7 +321,8 @@ absl::Status ValidatePendingStitchingCleanup(
     const YAML::Node& game,
     const YAML::Node& effective,
     const std::map<std::string, int>& ranks,
-    bool edit_reference) try {
+    bool edit_reference,
+    bool guarded) try {
   const auto owner = get_node_value(game, "hstream_ui.stitching_calibration.invalidation_id", std::string());
   if (owner.empty() || get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) != "pending")
     return absl::OkStatus();
@@ -339,15 +340,25 @@ absl::Status ValidatePendingStitchingCleanup(
     if (applied(game) != applied(effective))
       return absl::AbortedError("Stitching cleanup state changed before cleanup");
   }
-  size_t points, count;
-  HM_ASSIGN_OR_RETURN(points, persisted_stitching_control_points(game, /*clean_only=*/true));
+  // A launch that names this generation resumes it, and the worker then wants its whole stamp.
+  // A plain cleanup only must not contradict what the stamp records: the desktop's first stamps
+  // name no frame count, and a count replacement can leave one without a control-point limit.
+  const auto recorded = [&](const char* stamp, const char* canonical) {
+    return get_node(game, stamp).has_value() || get_node(game, canonical).has_value();
+  };
+  if (guarded || recorded("hstream_ui.stitching_calibration.control_points", "stitching.control_point_limit")) {
+    size_t points;
+    HM_ASSIGN_OR_RETURN(points, persisted_stitching_control_points(game, /*clean_only=*/true));
+    HM_RETURN_IF_ERROR(enforce_stitching_control_points_environment(points, /*publish=*/false));
+    int launch_points;
+    HM_ASSIGN_OR_RETURN(launch_points, read_control_point_limit(effective));
+    if (points != static_cast<size_t>(launch_points))
+      return absl::AbortedError("Stitching control-point limit changed before cleanup");
+  }
+  if (!guarded && !recorded("hstream_ui.stitching_calibration.frame_count", "stitching.calibration_frame_count"))
+    return absl::OkStatus();
+  size_t count;
   HM_ASSIGN_OR_RETURN(count, persisted_stitching_calibration_frame_count(game));
-  HM_RETURN_IF_ERROR(enforce_stitching_control_points_environment(points, /*publish=*/false));
-
-  int launch_points;
-  HM_ASSIGN_OR_RETURN(launch_points, read_control_point_limit(effective));
-  if (points != static_cast<size_t>(launch_points))
-    return absl::AbortedError("Stitching control-point limit changed before cleanup");
   std::optional<size_t> requested;
   HM_ASSIGN_OR_RETURN(requested, config::ExplicitCalibrationFrameCount(effective, ranks));
   size_t launch_count = count;

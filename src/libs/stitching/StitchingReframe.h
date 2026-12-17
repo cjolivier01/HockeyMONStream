@@ -7,7 +7,6 @@
 #include <string>
 
 #include "absl/status/statusor.h"
-#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "yaml-cpp/yaml.h"
 
@@ -46,8 +45,7 @@ void ClearStitchingReframeIntent(YAML::Node& config);
 // Returns the published private config, or nothing when no edit was pending.
 absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
     const std::filesystem::path& game_directory,
-    const YAML::Node& expected_state,
-    const StitchingCleanupCheck& check_cleanup = {});
+    const YAML::Node& expected_state);
 
 // All Locked operations require artifact -> config locks held by the caller.
 // Inputs are effective configurations. Missing values inherit the shared

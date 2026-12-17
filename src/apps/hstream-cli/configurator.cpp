@@ -7977,7 +7977,7 @@ absl::Status Configurator::validate_clean_generation(const std::string& expected
   HM_RETURN_IF_ERROR(
       stitching::ValidateStitchingCleanupReference(persisted_private_config_, lower_layer_config_, requested));
   return stitching::ValidatePendingStitchingCleanup(
-      persisted_private_config_, config_, explicit_value_ranks_, edit_reference);
+      persisted_private_config_, config_, explicit_value_ranks_, edit_reference, !expected_owner.empty());
 }
 
 absl::Status Configurator::validate_clean_playback_start(bool explicit_start, uint64_t start_ns) const {
@@ -8922,9 +8922,8 @@ absl::Status Configurator::complete_configuration(
         "calibration", "invalidate", effective_clean_from_control_points ? "control-points" : "all");
     absl::Status clean_status = effective_clean_from_control_points
         ? stitching::clean_stitching_artifacts_from_control_points(
-              game_dir.string(), effective_invalidation_id, nullptr, {}, clean_requested)
-        : stitching::clean_stitching_artifacts(
-              game_dir.string(), effective_invalidation_id, nullptr, {}, clean_requested);
+              game_dir.string(), effective_invalidation_id, nullptr, clean_requested)
+        : stitching::clean_stitching_artifacts(game_dir.string(), effective_invalidation_id, nullptr, clean_requested);
     invalidate_timer.Stop();
     if (!clean_status.ok()) {
       if (clean_requested || auto_clean_pending_invalidation || (force && !effective_invalidation_id.empty())) {

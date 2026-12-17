@@ -295,6 +295,20 @@ hstream_ui:
     fs::remove_all(root);
     return 1;
   }
+  // The cases both launchers have to decide alike, each on a game of its own.
+  const auto shared = [&](const char* game_id, bool (*check)(const fs::path&, const hm::cli_test::Launcher&)) {
+    return check(root / "games" / game_id, [&, game_id](const std::vector<const char*>& flags) {
+      return run_clean(game_id, flags, nullptr);
+    });
+  };
+  if (!shared("clean-not-a-map", hm::cli_test::CheckConfigurationMustBeMap) ||
+      !shared("clean-pending-sampling", hm::cli_test::CheckPendingSampling) ||
+      !shared("clean-unrecorded-sampling", hm::cli_test::CheckUnrecordedSampling) ||
+      !shared("clean-fresh-sampling", hm::cli_test::CheckFreshSampling)) {
+    std::cerr << "FAIL: the NVIDIA cleaner decided a shared cleanup case differently\n";
+    fs::remove_all(root);
+    return 1;
+  }
   const bool selection_replaced = hm::cli_test::CheckSelectedCleanup(
       root / "games/clean-selected",
       [&](const std::vector<const char*>& flags) { return run_clean("clean-selected", flags, nullptr); });

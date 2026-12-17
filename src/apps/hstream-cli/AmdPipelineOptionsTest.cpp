@@ -57,6 +57,34 @@ int main() {
             !parse({"--benchmark-detection", "--force-reconfigure"}).ok() &&
             !parse({"--stitching-calibration-only", "--enable-sinks=ENCODE_FILE"}).ok(),
         "Invalid calibration mode was accepted");
+    {
+      // A cleanup opens no sink and takes every application stage; Play takes one of each.
+      using hm::program::AmdCleanMode;
+      const auto bare = [](const std::vector<std::string>& flags) {
+        std::vector<std::string> args{"hstream-cli", "-g", "game"};
+        args.insert(args.end(), flags.begin(), flags.end());
+        return hm::program::ParseAmdPipelineOptions(std::move(args));
+      };
+      auto clean = bare({"--clean"});
+      Check(clean.ok() && clean->clean == AmdCleanMode::kAll && clean->sinks.empty(), "A cleanup needs no sink");
+      clean = bare({"--clean-from-control-points", "--clean-expected-invalidation-id=solve"});
+      Check(
+          clean.ok() && clean->clean == AmdCleanMode::kControlPoints && clean->expected_invalidation == "solve",
+          "Control-point cleanup lost its scope or its guard");
+      clean = bare({"--clean", "--clean-from-control-points"});
+      Check(clean.ok() && clean->clean == AmdCleanMode::kAll, "Full cleanup wins when both scopes are named");
+      clean = bare({"--clean", "-c", "first.yaml", "-c", "second.yaml"});
+      Check(
+          clean.ok() && clean->applications == std::vector<std::string>{"first.yaml", "second.yaml"},
+          "A cleanup takes every application stage");
+      Check(!parse({"-c", "first.yaml", "-c", "second.yaml"}).ok(), "Play took a second application YAML");
+      Check(!bare({}).ok(), "Play started without a sink");
+      Check(parse({}).ok() && parse({})->clean == AmdCleanMode::kNone, "Play selected a cleanup");
+      Check(
+          !bare({"--clean", "--benchmark-stitching"}).ok() &&
+              !bare({"--clean-from-control-points", "--benchmark-detection"}).ok(),
+          "A benchmark cleaned stitching artifacts");
+    }
     result = parse({"--clip-end-time=01:02.5"});
     Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
     result = parse({"--settings-overlay", "ordered,inputs=2.yaml"});

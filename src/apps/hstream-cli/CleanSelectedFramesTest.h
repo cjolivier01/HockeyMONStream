@@ -1,10 +1,13 @@
 #pragma once
 
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
@@ -272,5 +275,276 @@ inline bool CheckSelectedCleanup(
     return false;
   const auto updated = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
   return updated["status"].as<std::string>() == "pending" && updated["invalidation_id"].as<std::string>() != "promoted";
+}
+
+using Launcher = std::function<bool(const std::vector<const char*>&)>;
+
+inline bool Failed(const std::string& what) {
+  std::cerr << "FAIL: " << what << '\n';
+  return false;
+}
+
+// One private game's files and the cleaner under test. Both CLI tests keep their games under
+// <root>/games and HOME at <root>/home, which is where the user's defaults file is found.
+struct CleanGame {
+  fs::path state, config, seam, left, defaults;
+  std::function<bool(const std::vector<std::string>&)> run;
+
+  CleanGame(const fs::path& game, const Launcher& launcher)
+      : state(game / "_hockeymon"),
+        config(state / "config.yaml"),
+        seam(state / "seam_file.png"),
+        left(state / "left.png"),
+        defaults(game.parent_path().parent_path() / "home/.config/hstream-ui/defaults.yaml"),
+        run([launcher](const std::vector<std::string>& flags) {
+          std::vector<const char*> raw;
+          for (const auto& flag : flags)
+            raw.push_back(flag.c_str());
+          return launcher(raw);
+        }) {
+    fs::create_directories(state);
+    fs::create_directories(defaults.parent_path());
+    fs::remove(defaults);
+    for (const char* name : {"HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT"})
+      unsetenv(name);
+  }
+  void Artifacts() const {
+    std::ofstream(seam) << "generated seam";
+    std::ofstream(left) << "synchronized input";
+  }
+  void Write(const YAML::Node& saved) const {
+    std::ofstream(config) << saved << '\n';
+    Artifacts();
+  }
+  void WriteText(const std::string& document) const {
+    std::ofstream(config) << document;
+    Artifacts();
+  }
+  YAML::Node Load() const {
+    return YAML::LoadFile(config.string());
+  }
+  std::string Text() const {
+    std::ifstream in(config);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  }
+  // What a refusal leaves: both artifacts and the saved document.
+  bool Kept(const YAML::Node& saved) const {
+    return fs::exists(seam) && fs::exists(left) && YAML::Dump(Load()) == YAML::Dump(saved);
+  }
+};
+
+inline YAML::Node PendingSolve() {
+  return YAML::Load(
+      "game: {stitching: {frame_offsets: {left: 3, right: 0}}}\n"
+      "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input,"
+      " control_points: 750, frame_count: 3}}\n"
+      "stitching: {camera_fov: broken-for-playback}\n");
+}
+
+// A saved configuration that is not a map is refused before anything is removed or rewritten.
+inline bool CheckConfigurationMustBeMap(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  for (const std::string mode : {"--clean", "--clean-from-control-points"}) {
+    for (const std::string document : {"settings\n", "[broken]\n", "- {a: 1}\n- b\n", "settings: [\n"}) {
+      files.WriteText(document);
+      if (files.run({mode}) || !fs::exists(files.seam) || !fs::exists(files.left) || files.Text() != document)
+        return Failed(mode + " cleaned or rewrote a configuration that is not a map: " + document);
+    }
+  }
+  return true;
+}
+
+// A plain cleanup compares the launch only with what a pending stamp records. The desktop's first
+// stamps named no frame count, and a count replacement can leave one without a control-point limit.
+// A guard names the generation, and the worker that resumes it needs the whole stamp.
+inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const std::string guard = "--clean-expected-invalidation-id=solve";
+  auto no_count = PendingSolve();
+  no_count["hstream_ui"]["stitching_calibration"].remove("frame_count");
+  auto no_limit = PendingSolve();
+  no_limit["hstream_ui"]["stitching_calibration"].remove("control_points");
+  // The user's default differs from the baseline's in the value the stamp leaves out.
+  struct Case {
+    const char* name;
+    YAML::Node stamp;
+    const char* user_default;
+  };
+  for (const auto& [name, stamp, user_default] :
+       {Case{"frame count", no_count, "stitching: {calibration_frame_count: 8}\n"},
+        Case{"control-point limit", no_limit, "stitching: {control_point_limit: 640}\n"}}) {
+    std::ofstream(files.defaults) << user_default;
+    for (const std::string mode : {"--clean", "--clean-from-control-points"}) {
+      files.Write(stamp);
+      if (!files.run({mode}) || fs::exists(files.seam) ||
+          fs::exists(files.left) != (mode == "--clean-from-control-points")) {
+        fs::remove(files.defaults);
+        return Failed(mode + " was refused for a pending stamp that records no " + name);
+      }
+    }
+    fs::remove(files.defaults);
+  }
+  files.Write(no_limit);
+  if (files.run({"--clean", guard}) || !files.Kept(no_limit))
+    return Failed("a guarded cleanup admitted a pending generation without its control-point limit");
+  return true;
+}
+
+// Launch sampling against a pending solve: options, their aliases and the worker environment.
+inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const std::string guard = "--clean-expected-invalidation-id=solve";
+  const std::string changed_time = "--stitch-frame-time=-00:00:01.500";
+  const auto sampling = PendingSolve();
+  for (const auto& [name, conflicting] :
+       {std::pair{"HM_MAX_CONTROL_POINTS", "751"}, std::pair{"HM_STITCH_CALIBRATION_FRAME_COUNT", "1"}}) {
+    setenv(name, conflicting, 1);
+    files.Write(sampling);
+    bool kept = true;
+    for (const auto& flags : std::vector<std::vector<std::string>>{
+             {"--clean", guard}, {"--clean-from-control-points"}, {"--clean", guard, changed_time}})
+      kept = kept && !files.run(flags) && files.Kept(sampling);
+    unsetenv(name);
+    if (!kept)
+      return Failed(std::string(name) + " conflicted with the pending solve but its state or artifacts changed");
+  }
+  setenv("HM_MAX_CONTROL_POINTS", "750", 1);
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "3", 1);
+  files.Write(sampling);
+  const bool matching =
+      files.run({"--clean-from-control-points", guard}) && !fs::exists(files.seam) && fs::exists(files.left);
+  unsetenv("HM_MAX_CONTROL_POINTS");
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  if (!matching)
+    return Failed("a matching pending calibration environment blocked the cleanup");
+  for (const std::string option :
+       {"--options=hstream_ui.stitching_calibration.control_points=751",
+        "--options=stitching.calibration_frame_count=4"}) {
+    files.Write(sampling);
+    if (files.run({"--clean", guard, option}) || !files.Kept(sampling))
+      return Failed("a launch sampling override displaced the pending solve: " + option);
+  }
+  const std::string dashed = "pipeline.hmstitcher.calibration-frame-count=";
+  const std::string underscored = "pipeline.hmstitcher.calibration_frame_count=";
+  const std::string canonical = "stitching.calibration_frame_count=";
+  for (const auto& option :
+       {dashed + "4", underscored + "bad", canonical + "3," + dashed + "4", dashed + "bad," + underscored + "3"}) {
+    files.Write(sampling);
+    if (files.run({"--clean", guard, "--options=" + option}) || !files.Kept(sampling))
+      return Failed("the worker's frame count would reject this pending solve: " + option);
+  }
+  for (const auto& option :
+       {dashed + "3",
+        underscored + "3",
+        canonical + "4," + underscored + "3",
+        underscored + "bad," + dashed + "3",
+        canonical + "4,hstream_ui.stitching_calibration.frame_count=3",
+        std::string("stitching.control_point_limit=999")}) {
+    files.Write(sampling);
+    if (!files.run({"--clean-from-control-points", guard, "--options=" + option}) || fs::exists(files.seam) ||
+        !fs::exists(files.left))
+      return Failed("cleanup rejected an effective worker setting that matches the pending solve: " + option);
+  }
+  auto canonical_game = YAML::Clone(sampling);
+  canonical_game["stitching"]["calibration_frame_count"] = 3;
+  canonical_game["hstream_ui"]["stitching_calibration"].remove("frame_count");
+  std::ofstream(files.defaults) << "hstream_ui: {stitching_calibration: {frame_count: 4}}\n"
+                                << "pipeline: {hmstitcher: {calibration-frame-count: 5}}\n";
+  files.Write(canonical_game);
+  const bool lower_layers = files.run({"--clean", guard}) && !fs::exists(files.seam);
+  fs::remove(files.defaults);
+  if (!lower_layers)
+    return Failed("lower-layer aliases displaced the worker's canonical saved frame count");
+  auto legacy_sampling = YAML::Clone(canonical_game);
+  legacy_sampling["stitching"]["control_point_limit"] = 400;
+  legacy_sampling["hstream_ui"]["stitching_calibration"].remove("control_points");
+  for (const std::string scope : {"--clean", "--clean-from-control-points"}) {
+    files.Write(legacy_sampling);
+    const auto before = YAML::Dump(files.Load());
+    if (files.run({scope, guard, "--options=stitching.control_point_limit=401"}) || !fs::exists(files.seam) ||
+        YAML::Dump(files.Load()) != before)
+      return Failed("cleanup displaced a legacy capture's canonical control-point limit");
+    setenv("HM_MAX_CONTROL_POINTS", "401", 1);
+    const bool refused = !files.run({scope, guard}) && fs::exists(files.seam) && YAML::Dump(files.Load()) == before;
+    unsetenv("HM_MAX_CONTROL_POINTS");
+    if (!refused)
+      return Failed("the worker environment displaced a legacy capture's control-point limit");
+    if (!files.run({scope, guard}) || fs::exists(files.seam))
+      return Failed("cleanup rejected a matching legacy control-point limit");
+  }
+  legacy_sampling["hstream_ui"]["stitching_calibration"]["control_points"] = "invalid";
+  files.Write(legacy_sampling);
+  if (files.run({"--clean", guard}) || !fs::exists(files.seam))
+    return Failed("a canonical limit hid an invalid saved control-point stamp");
+  auto unrepresentable = YAML::Clone(sampling);
+  unrepresentable["hstream_ui"]["stitching_calibration"]["control_points"] = "2147483648";
+  files.Write(unrepresentable);
+  if (files.run({"--clean", guard}) || !files.Kept(unrepresentable))
+    return Failed("cleanup accepted a control-point limit beyond the worker's integer range");
+  return true;
+}
+
+// A reference edit that starts a generation stamps the launch's sampling: explicit options first,
+// then the worker environment, then inherited defaults. A setting the worker would refuse changes nothing.
+inline bool CheckFreshSampling(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const auto empty = YAML::Load("{}");
+  auto finished = PendingSolve();
+  finished["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+  finished["stitching"]["calibration_frame_count"] = 3;
+  const std::string new_time = "--stitch-frame-time=00:00:02";
+  for (const auto& original : {empty, finished}) {
+    for (const std::string option :
+         {"pipeline.hmstitcher.calibration_frame_count=bad",
+          "hstream_ui.stitching_calibration.control_points=invalid"}) {
+      files.Write(original);
+      if (files.run({"--clean", new_time, "--options=" + option}) || !files.Kept(original))
+        return Failed("an invalid sampling setting changed a fresh calibration: " + option);
+    }
+    const std::vector<std::string> flags{
+        "--clean",
+        new_time,
+        "--options=pipeline.hmstitcher.calibration-frame-count=7,"
+        "stitching.calibration_frame_count=5,hstream_ui.stitching_calibration.control_points=600"};
+    for (const auto& [key, value] :
+         {std::pair{"HM_MAX_CONTROL_POINTS", "601"}, std::pair{"HM_STITCH_CALIBRATION_FRAME_COUNT", "5"}}) {
+      files.Write(original);
+      setenv(key, value, 1);
+      const bool refused = !files.run(flags) && files.Kept(original);
+      unsetenv(key);
+      if (!refused)
+        return Failed(std::string("conflicting worker sampling changed a fresh calibration: ") + key);
+    }
+    files.Write(original);
+    if (!files.run(flags) || fs::exists(files.seam))
+      return Failed("a fresh calibration could not use explicit launch sampling");
+    const auto stamp = files.Load()["hstream_ui"]["stitching_calibration"];
+    if (stamp["frame_count"].as<int>() != 7 || stamp["control_points"].as<int>() != 600)
+      return Failed("a fresh calibration discarded the launch sampling settings");
+    std::ofstream(files.seam) << "regenerated";
+    if (!files.run(flags) || fs::exists(files.seam))
+      return Failed("the same launch rejected the new generation's saved sampling");
+  }
+  files.Write(empty);
+  setenv("HM_MAX_CONTROL_POINTS", "630", 1);
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "6", 1);
+  const bool from_environment = files.run({"--clean", new_time}) && !fs::exists(files.seam);
+  unsetenv("HM_MAX_CONTROL_POINTS");
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  if (!from_environment)
+    return Failed("a fresh calibration could not use environment sampling");
+  const auto environment_stamp = files.Load()["hstream_ui"]["stitching_calibration"];
+  if (environment_stamp["frame_count"].as<int>() != 6 || environment_stamp["control_points"].as<int>() != 630)
+    return Failed("a fresh calibration lost its environment sampling settings");
+  std::ofstream(files.defaults) << "stitching: {calibration_frame_count: 8, control_point_limit: 640}\n";
+  files.Write(empty);
+  const bool inherited = files.run({"--clean", new_time}) && !fs::exists(files.seam);
+  fs::remove(files.defaults);
+  if (!inherited)
+    return Failed("a fresh calibration could not inherit capture defaults");
+  const auto inherited_stamp = files.Load()["hstream_ui"]["stitching_calibration"];
+  if (inherited_stamp["frame_count"].as<int>() != 8 || inherited_stamp["control_points"].as<int>() != 640)
+    return Failed("a fresh calibration lost its inherited capture defaults");
+  return true;
 }
 } // namespace hm::cli_test

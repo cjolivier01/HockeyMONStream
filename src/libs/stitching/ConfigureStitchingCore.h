@@ -572,14 +572,13 @@ absl::StatusOr<bool> is_stitching_invalidation_cleanup_applied(
     const std::string& expected_invalidation_id);
 
 // Both cleanups report how many artifact files they removed, where asked, also
-// when they fail after removing some. Cancellation is checked with the transaction
-// locks held, immediately before any deletion. Standalone cleanup commits any recoverable legacy plan and
-// abandoned live-output state with the artifact edits. A started cleanup finishes publishing its config.
+// when they fail after removing some. A saved configuration that is not a map is
+// refused before anything is removed. Standalone cleanup commits any recoverable
+// legacy plan and abandoned live-output state with the artifact edits.
 absl::Status clean_stitching_artifacts(
     const std::string& game_dir,
     const std::string& expected_invalidation_id = {},
     size_t* removed_files = nullptr,
-    const StitchingCleanupCheck& check_cleanup = {},
     bool standalone_clean = false);
 
 // Invalidates control-point generation and every artifact that depends on it,
@@ -588,8 +587,18 @@ absl::Status clean_stitching_artifacts_from_control_points(
     const std::string& game_dir,
     const std::string& expected_invalidation_id = {},
     size_t* removed_files = nullptr,
-    const StitchingCleanupCheck& check_cleanup = {},
     bool standalone_clean = false);
+
+// What both cleanups end with, for a caller that holds the artifact and configuration locks and
+// has validated `config`, the document it read under them: removes the artifact set (the
+// synchronized inputs too unless they are preserved), strips that scope's cache keys from
+// `config` and, where asked, publishes it.
+absl::Status clean_stitching_artifacts_locked(
+    const std::filesystem::path& game_dir,
+    YAML::Node& config,
+    bool publish_config,
+    bool preserve_synchronized_inputs,
+    size_t* removed_files = nullptr);
 
 absl::Status configure_orientation(
     const std::string& game_dir,

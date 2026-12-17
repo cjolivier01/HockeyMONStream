@@ -641,82 +641,87 @@ void CleanStitching(
     // The desktop may own this recording on the cleaner's behalf. That claim
     // remains the authority through every edit and the final deletion.
     const auto operation_token = hm::game_operation::Authorization(launch.game);
-    const auto check_cleanup = [&](const GameConfigTransactionLock& transaction) {
-      const auto status = transaction.RequireActiveOperation(operation_token);
-      if (absl::IsCancelled(status))
-        Stop(SIGTERM);
-      if (!status.ok())
-        return status;
-      if (interrupted.load(std::memory_order_relaxed))
-        return absl::CancelledError("Stitching cleanup cancelled");
-      return absl::OkStatus();
-    };
     if (interrupted.load(std::memory_order_relaxed))
       throw Failure(absl::CancelledError("Stitching cleanup cancelled"));
     auto saved = YAML::Clone(launch.saved_game);
     std::string owner = args.expected_invalidation.value_or("");
     const bool active = flag("pipeline.hmstitcher.enable");
-    {
-      // Admission can wait behind another game owner. Compare the eligible stage's
-      // snapshot and persist any explicit reference change under the same config lock.
-      const auto artifacts = Take(HuginProject::RecoverAndLock(launch.game));
-      const auto lock = Take(GameConfigTransactionLock::Acquire(launch.game));
-      const auto path = hm::game_storage::StatePath(launch.game, "config.yaml");
-      const auto latest =
-          std::filesystem::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
-      if (YAML::Dump(latest) != YAML::Dump(saved))
-        throw Failure(absl::AbortedError("Game settings changed before stitching cleanup"));
-      Status(recover_player_frame_selection(launch.game, saved).status());
-      Status(ValidatePendingStitchingCleanup(
-          saved, config, launch.configuration.ranks, args.saved_stitch_time.has_value()));
-      // A reserved capture overrides inherited defaults. Only settings supplied
-      // for this launch can disagree with it. The dedicated edit is reconciled below.
-      const auto requested = args.saved_stitch_time
-          ? std::nullopt
-          : hm::get_node(launch.configuration.layers.back(), "stitching.stitch_frame_time");
-      const auto& layers = launch.configuration.layers;
-      const auto lower = requested || args.saved_stitch_time
-          ? hm::config::MergeNodes(YAML::Clone(layers.at(0)), YAML::Clone(layers.at(1)), false)
-          : YAML::Node();
-      Status(ValidateStitchingCleanupReference(saved, lower, requested));
-      // A completed capture edit checks the live output owner. Recover an abandoned
-      // legacy generation in this snapshot so a later refusal leaves the file intact.
-      Status(reconcile_stitching_cleanup_output_locked(launch.game, saved));
-      StitchFrameTimeEdit edit;
-      if (args.saved_stitch_time) {
-        edit = Take(ReconcileStitchFrameTimeOverride(
-            saved,
-            lower,
-            config,
-            hm::stitch_frame_time_to_nanoseconds(*args.saved_stitch_time),
-            owner,
-            &launch.configuration.ranks));
-        if (edit.changed)
-          owner = saved["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
-      }
-      if (args.start || hm::get_node(layers.back(), "playback.start_seconds")) {
-        const auto start =
-            args.start ? *args.start : Take(hm::program::ResolveProgramPlaybackStart(launch.configuration));
-        Status(ValidateStitchingCleanupPlaybackStart(saved, start));
-      }
-      owner = Take(ResolveStitchingCleanupOwner(saved, owner, active));
-      if (edit.publish)
-        Status(ValidatePendingStitchingCleanup(saved, saved));
-      Status(check_cleanup(*lock));
-      if (edit.publish)
-        Status(publish_game_config(launch.game, YAML::Dump(saved) + "\n"));
+    // One hold of the artifact and configuration locks covers the checks, an explicit
+    // reference edit, the cancellation of a pending view edit and the deletion. Admission
+    // can wait behind another game owner, so the eligible stage's snapshot is compared
+    // with the file first.
+    const auto artifacts = Take(HuginProject::RecoverAndLock(launch.game));
+    const auto lock = Take(GameConfigTransactionLock::Acquire(launch.game));
+    const auto path = hm::game_storage::StatePath(launch.game, "config.yaml");
+    const bool has_config = std::filesystem::exists(path);
+    const auto latest = has_config ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
+    if (YAML::Dump(latest) != YAML::Dump(saved))
+      throw Failure(absl::AbortedError("Game settings changed before stitching cleanup"));
+    Status(recover_player_frame_selection(launch.game, saved).status());
+    Status(ValidatePendingStitchingCleanup(
+        saved,
+        config,
+        launch.configuration.ranks,
+        args.saved_stitch_time.has_value(),
+        /*guarded=*/args.expected_invalidation.has_value()));
+    // A reserved capture overrides inherited defaults. Only settings supplied
+    // for this launch can disagree with it. The dedicated edit is reconciled below.
+    const auto requested = args.saved_stitch_time
+        ? std::nullopt
+        : hm::get_node(launch.configuration.layers.back(), "stitching.stitch_frame_time");
+    const auto& layers = launch.configuration.layers;
+    const auto lower = requested || args.saved_stitch_time
+        ? hm::config::MergeNodes(YAML::Clone(layers.at(0)), YAML::Clone(layers.at(1)), false)
+        : YAML::Node();
+    Status(ValidateStitchingCleanupReference(saved, lower, requested));
+    // A completed capture edit checks the live output owner. An abandoned legacy
+    // generation is retired in this document, which a refusal below never publishes.
+    Status(reconcile_stitching_cleanup_output_locked(launch.game, saved));
+    StitchFrameTimeEdit edit;
+    if (args.saved_stitch_time) {
+      edit = Take(ReconcileStitchFrameTimeOverride(
+          saved,
+          lower,
+          config,
+          hm::stitch_frame_time_to_nanoseconds(*args.saved_stitch_time),
+          owner,
+          &launch.configuration.ranks));
+      if (edit.changed)
+        owner = saved["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
     }
+    if (args.start || hm::get_node(layers.back(), "playback.start_seconds")) {
+      const auto start =
+          args.start ? *args.start : Take(hm::program::ResolveProgramPlaybackStart(launch.configuration));
+      Status(ValidateStitchingCleanupPlaybackStart(saved, start));
+    }
+    owner = Take(ResolveStitchingCleanupOwner(saved, owner, active));
+    if (edit.publish)
+      Status(ValidatePendingStitchingCleanup(saved, saved));
     const bool from_points = args.clean == hm::program::AmdCleanMode::kControlPoints ||
         !Take(player_frame_selection_fingerprint(saved)).empty() ||
         (active && !owner.empty() &&
          hm::get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "features");
-    if (HasStitchingReframeIntent(saved))
-      Take(CancelStitchingReframeIntent(launch.game, saved["hstream_ui"]["stitching_calibration"], check_cleanup));
+    // An explicit clean supersedes a pending view edit: what CancelStitchingReframeIntent
+    // publishes for the other cleaners, written into this document.
+    const bool view_edit = HasStitchingReframeIntent(saved);
+    if (view_edit) {
+      ClearStitchingReframeIntent(saved);
+      saved["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = false;
+    }
+    // The stop check comes once, before the first write. A stop that arrives earlier
+    // leaves the game as it was, and a cleanup that has started writing finishes.
+    const auto active_operation = lock->RequireActiveOperation(operation_token);
+    if (absl::IsCancelled(active_operation))
+      Stop(SIGTERM);
+    Status(active_operation);
+    if (interrupted.load(std::memory_order_relaxed))
+      throw Failure(absl::CancelledError("Stitching cleanup cancelled"));
+    // The edit is durable before an artifact goes, so a failed publication removes nothing.
+    if (edit.publish || view_edit)
+      Status(publish_game_config(launch.game, YAML::Dump(saved) + "\n"));
     hm::ScopedStepTimer timer("calibration", "invalidate", from_points ? "control-points" : "all");
-    Status(
-        from_points
-            ? clean_stitching_artifacts_from_control_points(launch.game.string(), owner, nullptr, check_cleanup, true)
-            : clean_stitching_artifacts(launch.game.string(), owner, nullptr, check_cleanup, true));
+    Status(clean_stitching_artifacts_locked(
+        launch.game, saved, has_config || edit.publish || view_edit, /*preserve_synchronized_inputs=*/from_points));
     return;
   }
   throw Failure(absl::FailedPreconditionError("No active hmstitcher configuration is eligible for cleaning"));

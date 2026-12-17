@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -370,8 +369,6 @@ class GameConfigTransactionLock final {
 
   std::unique_ptr<State> state_;
 };
-
-using StitchingCleanupCheck = std::function<absl::Status(const GameConfigTransactionLock&)>;
 
 // Durably replaces config.yaml. The caller must hold GameConfigLock while
 // constructing contents from the previous config and until this returns.

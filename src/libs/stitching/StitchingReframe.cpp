@@ -741,8 +741,7 @@ void ClearStitchingReframeIntent(YAML::Node& config) {
 
 absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
     const fs::path& directory,
-    const YAML::Node& expected_state,
-    const StitchingCleanupCheck& check_cleanup) {
+    const YAML::Node& expected_state) {
   // The same artifact -> config order as publication and cleanup.
   auto artifacts = HuginProject::RecoverAndLock(directory);
   if (!artifacts.ok())
@@ -762,8 +761,6 @@ absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
     // The edit's plan marked cleanup as done, because a reframe deletes
     // nothing. The cleanup that follows has to be allowed to run.
     latest["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = false;
-    if (check_cleanup)
-      HM_RETURN_IF_ERROR(check_cleanup(**transaction));
     HM_RETURN_IF_ERROR(publish_game_config(directory, YAML::Dump(latest) + "\n"));
     return latest;
   } catch (const YAML::Exception& error) {

@@ -1397,30 +1397,21 @@ bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
   if (!live.ok() || live->pending_generation.empty())
     return false;
   const std::string authorized_config = read_file_bytes(config_path);
+  // The desktop and the web adapter clean with the default; the two command-line cleaners ask for more.
   for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
-    size_t removed = 0;
-    const auto status = clean(game.string(), "clean-owner", &removed, {}, /*recover_selection=*/true);
-    if (!absl::IsAborted(status) || removed || read_file_bytes(config_path) != authorized_config ||
-        read_file_bytes(seam) != original_seam) {
-      std::cerr << "Cleanup changed a live output or its authorization: " << status << '\n';
-      return false;
+    for (const bool standalone : {false, true}) {
+      size_t removed = 1;
+      const auto status = clean(game.string(), "clean-owner", &removed, standalone);
+      if (!absl::IsAborted(status) || removed || read_file_bytes(config_path) != authorized_config ||
+          read_file_bytes(seam) != original_seam) {
+        std::cerr << "Cleanup changed a live output or its authorization: " << status << '\n';
+        return false;
+      }
     }
   }
   if (!rollback_live_stitched_output_rotation(game.string(), live->pending_generation, live->authorization_id).ok())
     return false;
   const auto before_cancel = read_file_bytes(config_path);
-  for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
-    size_t removed = 1;
-    const auto status = clean(
-        game.string(),
-        "clean-owner",
-        &removed,
-        [](const auto&) { return absl::CancelledError("Stop requested"); },
-        /*recover_selection=*/true);
-    if (!absl::IsCancelled(status) || removed || read_file_bytes(config_path) != before_cancel ||
-        read_file_bytes(seam) != original_seam)
-      return false;
-  }
   // The caller reads a pending view. A rotation can still authorize the retained Hugin output.
   auto config = YAML::Load(before_cancel);
   auto pending_view = config["hstream_ui"]["stitching_calibration"];
@@ -1449,6 +1440,36 @@ bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
   legacy["rink"]["stitched_output_pending_generation"] = live->pending_generation;
   return write_text_file(config_path, YAML::Dump(legacy)) &&
       clean_stitching_artifacts(game.string(), "clean-owner").ok() && !fs::exists(seam);
+}
+
+// yaml-cpp turns a sequence into a map at the first key written to it, and a scalar cannot hold one.
+// Neither may cost the artifacts, whichever caller cleans.
+bool expect_clean_requires_a_map(const fs::path& tmpdir) {
+  using namespace hm::stitching;
+  const fs::path game = tmpdir / "clean-not-a-map";
+  if (!write_valid_stitching_artifacts(game))
+    return false;
+  const fs::path config_path = saved_state(game) / "config.yaml";
+  const fs::path seam = saved_state(game) / "seam_file.png";
+  const std::string original_seam = read_file_bytes(seam);
+  for (const std::string document : {"[broken]\n", "- {a: 1}\n- b\n", "settings\n"}) {
+    if (!write_text_file(config_path, document))
+      return false;
+    for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
+      for (const bool standalone : {false, true}) {
+        size_t removed = 1;
+        const auto status = clean(game.string(), "", &removed, standalone);
+        if (!absl::IsInvalidArgument(status) || removed || read_file_bytes(config_path) != document ||
+            read_file_bytes(seam) != original_seam) {
+          std::cerr << "Cleanup accepted a configuration that is not a map: " << status << '\n';
+          return false;
+        }
+      }
+    }
+  }
+  // A file with no document in it is a game without settings.
+  return write_text_file(config_path, "# No game overrides\n") && clean_stitching_artifacts(game.string()).ok() &&
+      !fs::exists(seam);
 }
 
 bool expect_clean_waits_for_transaction_locks(const fs::path& tmpdir) {
@@ -4919,7 +4940,8 @@ int main() {
     finish(tmpdir, 11);
   }
 
-  if (!expect_clean_waits_for_transaction_locks(tmpdir) || !expect_clean_preserves_live_output(tmpdir)) {
+  if (!expect_clean_waits_for_transaction_locks(tmpdir) || !expect_clean_preserves_live_output(tmpdir) ||
+      !expect_clean_requires_a_map(tmpdir)) {
     finish(tmpdir, 9);
   }
 

@@ -1993,12 +1993,75 @@ absl::StatusOr<bool> is_stitching_invalidation_cleanup_applied(
       hm::game_storage::StateDirectory(game_dir_path) / "config.yaml", expected_invalidation_id);
 }
 
+absl::Status clean_stitching_artifacts_locked(
+    const fs::path& game_dir_path,
+    YAML::Node& config,
+    bool publish_config,
+    bool preserve_synchronized_inputs,
+    size_t* removed_count) {
+  const std::string game_dir = game_dir_path.string();
+  const fs::path cfg_file_path = hm::game_storage::StateDirectory(game_dir_path) / "config.yaml";
+  // Counted in the caller's variable where there is one: it then holds what
+  // was removed when a later deletion or the config publication fails.
+  size_t counted_here = 0;
+  size_t& removed_files = removed_count ? *removed_count : counted_here;
+  auto clean_pattern = [&](const std::string& pattern) {
+    return clean_files_matching(hm::game_storage::StateDirectory(game_dir_path), pattern, removed_files);
+  };
+  HM_RETURN_IF_ERROR(clean_pattern("hm_project.pto"));
+  HM_RETURN_IF_ERROR(clean_pattern("autooptimiser_out.pto"));
+  HM_RETURN_IF_ERROR(clean_pattern("*.pto"));
+  HM_RETURN_IF_ERROR(clean_pattern("mapping_*.tif"));
+  HM_RETURN_IF_ERROR(clean_pattern("mapping_*.tiff"));
+  HM_RETURN_IF_ERROR(clean_pattern("stitching_canvas_provenance"));
+  HM_RETURN_IF_ERROR(clean_pattern(kStitchGenerationArtifact));
+  HM_RETURN_IF_ERROR(clean_pattern("panorama.tif"));
+  HM_RETURN_IF_ERROR(clean_pattern(kPanoramaCropMaskArtifact));
+  HM_RETURN_IF_ERROR(clean_pattern("seam_file.png"));
+  HM_RETURN_IF_ERROR(clean_pattern("matches.png"));
+  HM_RETURN_IF_ERROR(clean_pattern("keypoints.png"));
+  HM_RETURN_IF_ERROR(clean_pattern("s.png"));
+  HM_RETURN_IF_ERROR(clean_pattern("rink_mask_*.png"));
+  if (!preserve_synchronized_inputs) {
+    HM_RETURN_IF_ERROR(clean_pattern("left.png"));
+    HM_RETURN_IF_ERROR(clean_pattern("right.png"));
+  }
+
+  if (publish_config) {
+    try {
+      if (preserve_synchronized_inputs) {
+        remove_control_point_dependent_cache_keys(config);
+      } else {
+        remove_cleanable_stitching_cache_keys(config);
+      }
+      std::ostringstream out;
+      if (!is_empty_yaml_document(config)) {
+        out << config << "\n";
+      }
+      HM_RETURN_IF_ERROR(publish_game_config(game_dir_path, out.str()));
+    } catch (const YAML::Exception& ex) {
+      return absl::InternalError(
+          TO_STRING("Failed to clean private config \"" << cfg_file_path.string() << "\": " << ex.what()));
+    } catch (...) {
+      return absl::InternalError(
+          TO_STRING("Unknown error while cleaning private config \"" << cfg_file_path.string() << '"'));
+    }
+  }
+
+  if (removed_files) {
+    std::cout << "Removed " << removed_files
+              << (preserve_synchronized_inputs ? " control-point-dependent stitch artifact file(s) from \""
+                                               : " stitch artifact file(s) from \"")
+              << game_dir << "\"\n";
+  }
+  return hm::game_storage::RefreshManifest(game_dir, "clean-stitching");
+}
+
 absl::Status clean_stitching_artifacts_impl(
     const std::string& game_dir,
     bool preserve_synchronized_inputs,
     const std::string& expected_invalidation_id,
     size_t* removed_count,
-    const StitchingCleanupCheck& check_cleanup,
     bool standalone_clean) {
   if (removed_count)
     *removed_count = 0;
@@ -2030,6 +2093,10 @@ absl::Status clean_stitching_artifacts_impl(
   if (has_config) {
     try {
       config = YAML::LoadFile(cfg_file_path.string());
+      // An empty file cleans like a game without settings. Anything else has to be a map before a
+      // key is read or removed: yaml-cpp would turn a sequence into one and publish that.
+      if (config.IsDefined() && !config.IsNull() && !config.IsMap())
+        return absl::InvalidArgumentError("Game config must be a map");
       if (standalone_clean) {
         HM_RETURN_IF_ERROR(recover_player_frame_selection(game_dir_path, config).status());
         HM_RETURN_IF_ERROR(reconcile_stitching_cleanup_output_locked(game_dir_path, config));
@@ -2073,92 +2140,26 @@ absl::Status clean_stitching_artifacts_impl(
       return absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion");
   }
 
-  // Counted in the caller's variable where there is one: it then holds what
-  // was removed when a later deletion or the config publication fails.
-  size_t counted_here = 0;
-  size_t& removed_files = removed_count ? *removed_count : counted_here;
-  auto clean_pattern = [&](const std::string& pattern) {
-    return clean_files_matching(hm::game_storage::StateDirectory(game_dir_path), pattern, removed_files);
-  };
-  if (check_cleanup)
-    HM_RETURN_IF_ERROR(check_cleanup(**config_transaction));
-  HM_RETURN_IF_ERROR(clean_pattern("hm_project.pto"));
-  HM_RETURN_IF_ERROR(clean_pattern("autooptimiser_out.pto"));
-  HM_RETURN_IF_ERROR(clean_pattern("*.pto"));
-  HM_RETURN_IF_ERROR(clean_pattern("mapping_*.tif"));
-  HM_RETURN_IF_ERROR(clean_pattern("mapping_*.tiff"));
-  HM_RETURN_IF_ERROR(clean_pattern("stitching_canvas_provenance"));
-  HM_RETURN_IF_ERROR(clean_pattern(kStitchGenerationArtifact));
-  HM_RETURN_IF_ERROR(clean_pattern("panorama.tif"));
-  HM_RETURN_IF_ERROR(clean_pattern(kPanoramaCropMaskArtifact));
-  HM_RETURN_IF_ERROR(clean_pattern("seam_file.png"));
-  HM_RETURN_IF_ERROR(clean_pattern("matches.png"));
-  HM_RETURN_IF_ERROR(clean_pattern("keypoints.png"));
-  HM_RETURN_IF_ERROR(clean_pattern("s.png"));
-  HM_RETURN_IF_ERROR(clean_pattern("rink_mask_*.png"));
-  if (!preserve_synchronized_inputs) {
-    HM_RETURN_IF_ERROR(clean_pattern("left.png"));
-    HM_RETURN_IF_ERROR(clean_pattern("right.png"));
-  }
-
-  if (has_config) {
-    try {
-      if (preserve_synchronized_inputs) {
-        remove_control_point_dependent_cache_keys(config);
-      } else {
-        remove_cleanable_stitching_cache_keys(config);
-      }
-      std::ostringstream out;
-      if (!is_empty_yaml_document(config)) {
-        out << config << "\n";
-      }
-      HM_RETURN_IF_ERROR(publish_game_config(game_dir_path, out.str()));
-    } catch (const YAML::Exception& ex) {
-      return absl::InternalError(
-          TO_STRING("Failed to clean private config \"" << cfg_file_path.string() << "\": " << ex.what()));
-    } catch (...) {
-      return absl::InternalError(
-          TO_STRING("Unknown error while cleaning private config \"" << cfg_file_path.string() << '"'));
-    }
-  }
-
-  if (removed_files) {
-    std::cout << "Removed " << removed_files
-              << (preserve_synchronized_inputs ? " control-point-dependent stitch artifact file(s) from \""
-                                               : " stitch artifact file(s) from \"")
-              << game_dir << "\"\n";
-  }
-  return hm::game_storage::RefreshManifest(game_dir, "clean-stitching");
+  return clean_stitching_artifacts_locked(
+      game_dir_path, config, has_config, preserve_synchronized_inputs, removed_count);
 }
 
 absl::Status clean_stitching_artifacts(
     const std::string& game_dir,
     const std::string& expected_invalidation_id,
     size_t* removed_files,
-    const StitchingCleanupCheck& check_cleanup,
     bool standalone_clean) {
   return clean_stitching_artifacts_impl(
-      game_dir,
-      /*preserve_synchronized_inputs=*/false,
-      expected_invalidation_id,
-      removed_files,
-      check_cleanup,
-      standalone_clean);
+      game_dir, /*preserve_synchronized_inputs=*/false, expected_invalidation_id, removed_files, standalone_clean);
 }
 
 absl::Status clean_stitching_artifacts_from_control_points(
     const std::string& game_dir,
     const std::string& expected_invalidation_id,
     size_t* removed_files,
-    const StitchingCleanupCheck& check_cleanup,
     bool standalone_clean) {
   return clean_stitching_artifacts_impl(
-      game_dir,
-      /*preserve_synchronized_inputs=*/true,
-      expected_invalidation_id,
-      removed_files,
-      check_cleanup,
-      standalone_clean);
+      game_dir, /*preserve_synchronized_inputs=*/true, expected_invalidation_id, removed_files, standalone_clean);
 }
 
 enum class SeamValidationMode {
