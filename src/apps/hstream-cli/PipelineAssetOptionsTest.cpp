@@ -24,8 +24,26 @@ bool expect(bool condition, const char* message) {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
   bool ok = true;
+  if (!expect(argc == 2, "expected the bundled streaming application YAML"))
+    return 1;
+  const auto calibration_assets = hm::assets::AssetManager::Discover(
+      {fs::absolute(argv[1])}, hm::pipeline_internal::defer_inference_asset_discovery);
+  std::set<std::string> matcher_assets;
+  bool has_rink = false;
+  if (calibration_assets.ok()) {
+    for (const auto& asset : *calibration_assets) {
+      if (asset.on_demand)
+        matcher_assets.insert(asset.name);
+      else if (asset.name == "ice-rink-mask2former-swin-s")
+        has_rink = true;
+    }
+  }
+  ok &= expect(
+      has_rink && matcher_assets.count("efficient-loftr-outdoor") && matcher_assets.count("superpoint-lightglue") &&
+          matcher_assets.count("superpoint-lightglue-cuda"),
+      "bundled streaming calibration must discover the rink model and each named matcher");
   const fs::path root =
       fs::weakly_canonical(fs::temp_directory_path()) / ("hstream-pipeline-assets-test-" + std::to_string(::getpid()));
   fs::create_directories(root / "configs");

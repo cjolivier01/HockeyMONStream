@@ -290,7 +290,7 @@ cc_binary(
     name = "hstream-cli-streaming",
     srcs = [
         "AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
-        "RuntimePropertyAllowlist.h", "TelemetryConfiguration.h",
+        "PipelineAssetOptions.h", "RuntimePropertyAllowlist.h", "StitchingCalibrationMode.h", "TelemetryConfiguration.h",
     ],
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_STREAMING_PROGRAM"],
     data = [
@@ -430,19 +430,18 @@ cc_test(
 
 cc_test(
     name = "pipeline_asset_options_test",
-    tags = ["nvidia-only"],
-    target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PipelineAssetOptions.h",
         "PipelineAssetOptionsTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
-    deps = cuda_dependencies("pipeline_asset_options_test", [
+    args = ["$(location //configs:amd_streaming_archive.yaml)"],
+    data = ["//configs:amd_streaming_archive.yaml", "//configs:play_tracker_config.yaml"],
+    deps = [
         "//src/libs/assets:asset_manager",
-    "//src/libs/common:tensorrt_gpu_identity",
-        "//src/libs/common:utils",
+        "//src/libs/common:config_path",
         "@yaml-cpp",
-    ], testonly = True),
+    ],
 )
 
 cc_test(

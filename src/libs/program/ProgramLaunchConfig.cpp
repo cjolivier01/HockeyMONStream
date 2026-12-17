@@ -164,9 +164,6 @@ absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInpu
     return true;
   };
   for (const auto& name : stitching::required_stitch_artifact_names()) {
-    // Playback accepts older generations that predate canvas provenance.
-    if (name == stitching::kStitchCanvasProvenanceArtifact)
-      continue;
     bool exists;
     HM_ASSIGN_OR_RETURN(exists, present(name));
     result.has_alignment &= exists;

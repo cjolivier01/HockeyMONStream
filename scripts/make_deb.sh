@@ -635,7 +635,7 @@ rm -rf "${STAGING}${INSTALL_PREFIX}/configs/systemd"
 # reference immutable package-owned copies for redistributable models. The
 # Non-redistributable rink and SuperPoint graphs remain per-user downloads;
 # DeDoDe must be locally supplied because HStream has no redistribution grant.
-for native_config in ds_hockey_app_config.yaml ds_hockey_configure_stitching.yaml; do
+for native_config in ds_hockey_app_config.yaml ds_hockey_configure_stitching.yaml amd_streaming_archive.yaml; do
   for packaged_native_model in \
       efficient-loftr-outdoor-opt-a2cbdcfef0ddb5cd.onnx; do
     sed -i \

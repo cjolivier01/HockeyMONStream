@@ -279,8 +279,7 @@ int main(int argc, char** argv) {
     claimed["game"]["videos"] = YAML::Load("{left: [left.mp4], right: [right.mp4]}");
     claimed["game"]["stitching"]["frame_offsets"] = YAML::Load("{left: 1.25, right: 0}");
     for (const auto& name : hm::stitching::required_stitch_artifact_names())
-      if (name != hm::stitching::kStitchCanvasProvenanceArtifact)
-        std::ofstream(saved_path.parent_path() / name) << "metadata-only fixture";
+      std::ofstream(saved_path.parent_path() / name) << "metadata-only fixture";
     std::ofstream(saved_path.parent_path() / "seam_file.png") << "seam";
     Write(saved_path, claimed);
     restart = hm::program::LoadProgramLaunchConfig(
@@ -310,6 +309,19 @@ int main(int argc, char** argv) {
     Check(
         ready.ok() && ready->stages == hm::program::LaunchStages::kProgram,
         "Ordinary Play should defer content validation until the actual artifact load");
+    const auto provenance = saved_path.parent_path() / hm::stitching::kStitchCanvasProvenanceArtifact;
+    fs::remove(provenance);
+    auto legacy_maps = play();
+    Check(
+        legacy_maps.ok() && legacy_maps->stages == hm::program::LaunchStages::kPrepareCalibration,
+        "Alignment without canvas provenance must regenerate before playback");
+    const auto migration = hm::program::ReserveProgramCalibration(*legacy_maps, {}, false);
+    Check(
+        migration.ok() && !migration->alignment_complete && migration->owner != reserved->owner &&
+            migration->cleanup == hm::stitching::StitchingCalibrationCleanup::kControlPoints,
+        "Playback selected a provenance-less alignment for reuse");
+    Write(saved_path, completed);
+    std::ofstream(provenance) << "metadata-only fixture";
     const auto map = saved_path.parent_path() / "mapping_0001_y.tif";
     fs::remove(map);
     auto missing_map = play();
