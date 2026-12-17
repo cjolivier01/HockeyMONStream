@@ -154,8 +154,8 @@ constexpr const char* kLegacyDefaultOutputName = "out.mkv";
 using stitching::checked_stitch_frame_reference;
 using stitching::enforce_stitching_calibration_frame_count_environment;
 using stitching::enforce_stitching_control_points_environment;
-using stitching::persisted_stitching_control_points;
 using stitching::persisted_stitching_calibration_frame_count;
+using stitching::persisted_stitching_control_points;
 using stitching::private_stitch_frame_time;
 using stitching::saved_or_environment_stitching_calibration_frame_count;
 bool is_enabled(YAML::Node n);
@@ -8208,7 +8208,8 @@ absl::Status Configurator::reconcile_selected_frame_count_override(
     return absl::AbortedError("Selected-frame configuration changed before changing the frame count");
   std::string invalidation_id;
   HM_ASSIGN_OR_RETURN(
-      invalidation_id, stitching::ReplaceSelectedFrameCount(latest, requested_count, expected_invalidation_id, clean_only_));
+      invalidation_id,
+      stitching::ReplaceSelectedFrameCount(latest, requested_count, expected_invalidation_id, clean_only_));
   HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(latest) + "\n"));
   private_config_ = YAML::Clone(latest);
   persisted_private_config_ = YAML::Clone(latest);

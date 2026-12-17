@@ -56,7 +56,8 @@ struct LiveStitchedOutputAuthorization {
 absl::StatusOr<bool> reconcile_inactive_live_stitched_output_authorization(const std::string& game_dir);
 // Apply the same recovery to an unpublished document under the Hugin and config transaction locks.
 absl::StatusOr<bool> reconcile_inactive_live_stitched_output_locked(
-    const std::filesystem::path& root, YAML::Node& config);
+    const std::filesystem::path& root,
+    YAML::Node& config);
 
 // Standalone cleanup can retire abandoned output in its private document. A live owner refuses cleanup.
 absl::Status reconcile_stitching_cleanup_output_locked(const std::filesystem::path& root, YAML::Node& config);

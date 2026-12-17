@@ -117,9 +117,10 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       Check(std::string(std::istreambuf_iterator<char>(after), {}) == document, "Rejected cleanup rewrote config.yaml");
     }
   }
-  Check(hm::cli_test::CheckSelectedCleanup(game, [&](const std::vector<const char*>& flags) {
-          return run({flags.begin(), flags.end()});
-        }), "Selection replacement must validate the launch sampling before publishing or deleting artifacts");
+  Check(
+      hm::cli_test::CheckSelectedCleanup(
+          game, [&](const std::vector<const char*>& flags) { return run({flags.begin(), flags.end()}); }),
+      "Selection replacement must validate the launch sampling before publishing or deleting artifacts");
   const auto empty = YAML::Load("{}");
   auto finished = YAML::Clone(saved);
   finished["hstream_ui"]["stitching_calibration"]["status"] = "complete";
@@ -271,33 +272,41 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   setenv("HM_MAX_CONTROL_POINTS", "750", 1);
   setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "3", 1);
   write(sampling);
-  Check(run({"--clean-from-control-points", guard}) && !fs::exists(seam) && fs::exists(left),
-        "A matching pending calibration environment blocked clean");
+  Check(
+      run({"--clean-from-control-points", guard}) && !fs::exists(seam) && fs::exists(left),
+      "A matching pending calibration environment blocked clean");
   unsetenv("HM_MAX_CONTROL_POINTS");
   unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
-  for (const char* option : {"--options=hstream_ui.stitching_calibration.control_points=751",
-                             "--options=stitching.calibration_frame_count=4"}) {
+  for (const char* option :
+       {"--options=hstream_ui.stitching_calibration.control_points=751",
+        "--options=stitching.calibration_frame_count=4"}) {
     write(sampling);
-    Check(!run({"--clean", guard, option}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(sampling),
-          "A launch sampling override displaced the pending solve");
+    Check(
+        !run({"--clean", guard, option}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(sampling),
+        "A launch sampling override displaced the pending solve");
   }
   const std::string dashed = "pipeline.hmstitcher.calibration-frame-count=";
   const std::string underscored = "pipeline.hmstitcher.calibration_frame_count=";
   const std::string canonical = "stitching.calibration_frame_count=";
-  for (const auto& option : {dashed + "4", underscored + "bad", canonical + "3," + dashed + "4",
-                             dashed + "bad," + underscored + "3"}) {
+  for (const auto& option :
+       {dashed + "4", underscored + "bad", canonical + "3," + dashed + "4", dashed + "bad," + underscored + "3"}) {
     write(sampling);
-    Check(!run({"--clean", guard, "--options=" + option}) && fs::exists(seam) && fs::exists(left) &&
-              YAML::Dump(load()) == YAML::Dump(sampling),
-          "The worker's frame count would reject this pending solve: " + option);
+    Check(
+        !run({"--clean", guard, "--options=" + option}) && fs::exists(seam) && fs::exists(left) &&
+            YAML::Dump(load()) == YAML::Dump(sampling),
+        "The worker's frame count would reject this pending solve: " + option);
   }
-  for (const auto& option : {dashed + "3", underscored + "3", canonical + "4," + underscored + "3",
-                             underscored + "bad," + dashed + "3",
-                             canonical + "4,hstream_ui.stitching_calibration.frame_count=3",
-                             std::string("stitching.control_point_limit=999")}) {
+  for (const auto& option :
+       {dashed + "3",
+        underscored + "3",
+        canonical + "4," + underscored + "3",
+        underscored + "bad," + dashed + "3",
+        canonical + "4,hstream_ui.stitching_calibration.frame_count=3",
+        std::string("stitching.control_point_limit=999")}) {
     write(sampling);
-    Check(run({"--clean-from-control-points", guard, "--options=" + option}) && !fs::exists(seam) && fs::exists(left),
-          "Cleanup rejected an effective worker setting that matches the pending solve: " + option);
+    Check(
+        run({"--clean-from-control-points", guard, "--options=" + option}) && !fs::exists(seam) && fs::exists(left),
+        "Cleanup rejected an effective worker setting that matches the pending solve: " + option);
   }
   auto canonical_game = YAML::Clone(sampling);
   canonical_game["stitching"]["calibration_frame_count"] = 3;
@@ -305,8 +314,9 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   std::ofstream(defaults) << "hstream_ui: {stitching_calibration: {frame_count: 4}}\n"
                           << "pipeline: {hmstitcher: {calibration-frame-count: 5}}\n";
   write(canonical_game);
-  Check(run({"--clean", guard}) && !fs::exists(seam),
-        "Lower-layer aliases displaced the worker's canonical saved frame count");
+  Check(
+      run({"--clean", guard}) && !fs::exists(seam),
+      "Lower-layer aliases displaced the worker's canonical saved frame count");
   fs::remove(defaults);
   auto legacy_sampling = YAML::Clone(canonical_game);
   legacy_sampling["stitching"]["control_point_limit"] = 400;
@@ -314,12 +324,14 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   for (const char* scope : {"--clean", "--clean-from-control-points"}) {
     write(legacy_sampling);
     const auto before = YAML::Dump(load());
-    Check(!run({scope, guard, "--options=stitching.control_point_limit=401"}) && fs::exists(seam) &&
-              YAML::Dump(load()) == before,
-          "Cleanup displaced a legacy capture's canonical control-point limit");
+    Check(
+        !run({scope, guard, "--options=stitching.control_point_limit=401"}) && fs::exists(seam) &&
+            YAML::Dump(load()) == before,
+        "Cleanup displaced a legacy capture's canonical control-point limit");
     setenv("HM_MAX_CONTROL_POINTS", "401", 1);
-    Check(!run({scope, guard}) && fs::exists(seam) && YAML::Dump(load()) == before,
-          "Cleanup allowed the worker environment to displace a legacy capture's control-point limit");
+    Check(
+        !run({scope, guard}) && fs::exists(seam) && YAML::Dump(load()) == before,
+        "Cleanup allowed the worker environment to displace a legacy capture's control-point limit");
     unsetenv("HM_MAX_CONTROL_POINTS");
     Check(run({scope, guard}) && !fs::exists(seam), "Cleanup rejected a matching legacy control-point limit");
   }
@@ -329,13 +341,15 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   auto unrepresentable = YAML::Clone(sampling);
   unrepresentable["hstream_ui"]["stitching_calibration"]["control_points"] = "2147483648";
   write(unrepresentable);
-  Check(!run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(unrepresentable),
-        "Cleanup accepted a control-point limit beyond the worker's integer range");
+  Check(
+      !run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(unrepresentable),
+      "Cleanup accepted a control-point limit beyond the worker's integer range");
   auto malformed = YAML::Clone(sampling);
   malformed["hstream_ui"]["stitching_calibration"].remove("control_points");
   write(malformed);
-  Check(!run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(malformed),
-        "Cleanup admitted a pending generation without its saved control-point limit");
+  Check(
+      !run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(malformed),
+      "Cleanup admitted a pending generation without its saved control-point limit");
   const std::string stamp_option = "--options=hstream_ui.stitching_calibration.";
   for (const char* contradiction : {"status=complete", "invalidation_id=other", "artifacts_invalidated=true"}) {
     write(saved);
@@ -345,8 +359,9 @@ void Test(const fs::path& executable, const fs::path& baseline) {
         std::string("An explicit cleanup override contradicted the pending game: ") + contradiction);
   }
   write(saved);
-  Check(run({"--clean", guard, stamp_option + "artifacts_invalidated=0"}) && !fs::exists(seam),
-        "An equivalent explicit cleanup mark blocked the pending generation");
+  Check(
+      run({"--clean", guard, stamp_option + "artifacts_invalidated=0"}) && !fs::exists(seam),
+      "An equivalent explicit cleanup mark blocked the pending generation");
   auto precleaned = YAML::Clone(saved);
   precleaned["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
   write(precleaned);
@@ -467,7 +482,8 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       "An inherited default displaced the compact game's reserved reference");
   write(reserved);
   Check(
-      run({"--clean",
+      run(
+          {"--clean",
            guard,
            "--settings-overlay=" + overlay.string(),
            "--options=stitching.stitch_frame_time=00:00:07.000"}) &&

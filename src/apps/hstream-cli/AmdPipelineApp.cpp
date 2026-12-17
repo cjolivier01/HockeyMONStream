@@ -671,7 +671,8 @@ void CleanStitching(
           saved, config, launch.configuration.ranks, args.saved_stitch_time.has_value()));
       // A reserved capture overrides inherited defaults. Only settings supplied
       // for this launch can disagree with it. The dedicated edit is reconciled below.
-      const auto requested = args.saved_stitch_time ? std::nullopt
+      const auto requested = args.saved_stitch_time
+          ? std::nullopt
           : hm::get_node(launch.configuration.layers.back(), "stitching.stitch_frame_time");
       const auto& layers = launch.configuration.layers;
       const auto lower = requested || args.saved_stitch_time
@@ -684,7 +685,11 @@ void CleanStitching(
       StitchFrameTimeEdit edit;
       if (args.saved_stitch_time) {
         edit = Take(ReconcileStitchFrameTimeOverride(
-            saved, lower, config, hm::stitch_frame_time_to_nanoseconds(*args.saved_stitch_time), owner,
+            saved,
+            lower,
+            config,
+            hm::stitch_frame_time_to_nanoseconds(*args.saved_stitch_time),
+            owner,
             &launch.configuration.ranks));
         if (edit.changed)
           owner = saved["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();

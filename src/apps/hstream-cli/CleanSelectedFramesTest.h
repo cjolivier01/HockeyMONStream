@@ -171,14 +171,15 @@ inline bool CheckSelectedCleanup(
         return false;
       if (selected) {
         const auto plan = st::ParsePlayerFrameSelectionPlan(after["stitching"]["calibration_frame_selection"]);
-        if (!plan.ok() || plan->fingerprint !=
+        if (!plan.ok() ||
+            plan->fingerprint !=
                 game_config["stitching"]["calibration_frame_selection"]["fingerprint"].as<std::string>())
           return false;
       }
     }
     reset();
-    const char* different = selected ? "--options=stitching.stitch_frame_time=-1.001"
-                                     : "--options=stitching.stitch_frame_time=5.251";
+    const char* different =
+        selected ? "--options=stitching.stitch_frame_time=-1.001" : "--options=stitching.stitch_frame_time=5.251";
     if (run({"--clean", guard, different}) || !fs::exists(seam) || !fs::exists(left))
       return false;
     std::ifstream after(path);
@@ -270,7 +271,6 @@ inline bool CheckSelectedCleanup(
   if (!run({"--clean", "--clean-expected-invalidation-id=promoted", new_time}))
     return false;
   const auto updated = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
-  return updated["status"].as<std::string>() == "pending" &&
-      updated["invalidation_id"].as<std::string>() != "promoted";
+  return updated["status"].as<std::string>() == "pending" && updated["invalidation_id"].as<std::string>() != "promoted";
 }
 } // namespace hm::cli_test

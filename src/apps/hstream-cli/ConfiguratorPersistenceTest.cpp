@@ -4058,7 +4058,8 @@ game:
         state["status"] = status;
         std::ofstream(path) << *selected << '\n';
         const auto before = YAML::Dump(YAML::LoadFile(path.string()));
-        hm::Configurator resumed("reserved-selected-frames", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+        hm::Configurator resumed(
+            "reserved-selected-frames", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
         const bool loaded =
             resumed.configure().ok() && resumed.apply_config_item("stitching.calibration_frame_count", "2").ok();
         const auto changed = resumed.reconcile_stitch_frame_time_override("00:00:09", "current-owner");

@@ -212,7 +212,8 @@ int main(int argc, char** argv) {
   for (const char* scope : {"--clean", "--clean-from-control-points"}) {
     std::ofstream(config) << legacy_sampling;
     std::ofstream(seam) << "regenerated";
-    if (run_clean("fresh-clean-sampling", {scope, legacy_guard, "--options=stitching.control_point_limit=401"}, nullptr) ||
+    if (run_clean(
+            "fresh-clean-sampling", {scope, legacy_guard, "--options=stitching.control_point_limit=401"}, nullptr) ||
         !fs::exists(seam) || config_bytes() != legacy_sampling ||
         !run_clean("fresh-clean-sampling", {scope, legacy_guard}, nullptr) || fs::exists(seam)) {
       std::cerr << "FAIL: guarded cleanup must match the legacy capture's canonical control-point limit\n";
@@ -295,9 +296,8 @@ hstream_ui:
     return 1;
   }
   const bool selection_replaced = hm::cli_test::CheckSelectedCleanup(
-      root / "games/clean-selected", [&](const std::vector<const char*>& flags) {
-        return run_clean("clean-selected", flags, nullptr);
-      });
+      root / "games/clean-selected",
+      [&](const std::vector<const char*>& flags) { return run_clean("clean-selected", flags, nullptr); });
   const fs::path reference_game = root / "games" / "unreserved-reference" / "_hockeymon";
   fs::create_directories(reference_game);
   const fs::path reference_config = reference_game / "config.yaml", reference_seam = reference_game / "seam_file.png";
@@ -425,9 +425,9 @@ hstream_ui:
   const bool no_asset_download = !fs::exists(root / "home" / ".hstream" / "models");
   fs::remove_all(root);
   if (!full_clean_ok || !default_config_from_executable || !partial_clean_ok || !synchronization_preserved ||
-      !selection_replaced || !reference_preserved || !combined_clean_ok || !mismatched_runtime_token_rejected || !incomplete_context_skipped ||
-      !incomplete_subconfig_skipped || !configure_only_clean_ok || !one_pass_clean_ok || !malformed_camera_ignored ||
-      !missing_tracker_ignored || !no_asset_download) {
+      !selection_replaced || !reference_preserved || !combined_clean_ok || !mismatched_runtime_token_rejected ||
+      !incomplete_context_skipped || !incomplete_subconfig_skipped || !configure_only_clean_ok || !one_pass_clean_ok ||
+      !malformed_camera_ignored || !missing_tracker_ignored || !no_asset_download) {
     std::cerr << "FAIL: clean-only modes must respect dependency boundaries without downloading pretrained models\n";
     return 1;
   }

@@ -178,7 +178,9 @@ absl::Status ValidateStitchingCleanupPlaybackStart(const YAML::Node& game, uint6
 }
 
 absl::StatusOr<std::string> ResolveStitchingCleanupOwner(
-    const YAML::Node& game, std::string expected_owner, bool active_stitcher) try {
+    const YAML::Node& game,
+    std::string expected_owner,
+    bool active_stitcher) try {
   if (expected_owner.empty() && active_stitcher &&
       get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "pending")
     expected_owner = get_node_value(game, "hstream_ui.stitching_calibration.invalidation_id", std::string());
@@ -281,7 +283,8 @@ absl::Status enforce_stitching_control_points_environment(size_t control_points,
                                    << " conflicts with pending stitching calibration control_points="
                                    << control_points));
     }
-  } else if (publish && !g_setenv("HM_MAX_CONTROL_POINTS", std::to_string(control_points).c_str(), /*overwrite=*/TRUE)) {
+  } else if (
+      publish && !g_setenv("HM_MAX_CONTROL_POINTS", std::to_string(control_points).c_str(), /*overwrite=*/TRUE)) {
     return absl::InternalError("Unable to publish saved stitching control points to calibration workers");
   }
   if (publish)
@@ -301,10 +304,12 @@ absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_
           "HM_STITCH_CALIBRATION_FRAME_COUNT="
           << runtime_frame_count << " conflicts with pending stitching calibration frame_count=" << frame_count));
     }
-  } else if (publish && !g_setenv(
-                 "HM_STITCH_CALIBRATION_FRAME_COUNT",
-                 std::to_string(frame_count).c_str(),
-                 /*overwrite=*/TRUE)) {
+  } else if (
+      publish &&
+      !g_setenv(
+          "HM_STITCH_CALIBRATION_FRAME_COUNT",
+          std::to_string(frame_count).c_str(),
+          /*overwrite=*/TRUE)) {
     return absl::InternalError("Unable to publish saved stitching calibration frame count to calibration workers");
   }
   if (publish)
