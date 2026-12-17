@@ -424,6 +424,18 @@ inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launch
     return Failed("an active stitcher's cleanup admitted a frame count that its pending generation does not have");
   if (!restamped)
     return Failed("an active stitcher's reference edit did not start a generation with the launch's frame count");
+  // The resumed generation also decides what a plain --clean does: nothing when its cleanup is
+  // already recorded, and the control-point scope when it is stale from the features on.
+  auto applied = PendingSolve();
+  applied["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
+  files.Write(applied);
+  if (files.run({"-c", application, "--clean"}) || !files.Kept(applied))
+    return Failed("an active stitcher's cleanup repeated a cleanup its pending generation records as applied");
+  auto features = PendingSolve();
+  features["hstream_ui"]["stitching_calibration"]["stale_from"] = "features";
+  files.Write(features);
+  if (!files.run({"-c", application, "--clean"}) || fs::exists(files.seam) || !fs::exists(files.left))
+    return Failed("an active stitcher's cleanup of a generation stale from the features removed the wrong scope");
   return true;
 }
 

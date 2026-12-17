@@ -125,14 +125,16 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   // A force release is the desktop's Review ownership action: the claim goes and a record of
   // the release stays, which the configuration lock refuses. A plain release leaves no record,
   // so only the check under the locks sees it. Neither is a stop request: the cleaner reports
-  // a failure, not a cancellation.
-  enum class StopMethod { kSignal, kRequestStop, kRepresentedRequestStop, kForceRelease, kRelease };
+  // a failure, not a cancellation. So it does when the game's settings were saved again while
+  // it waited with the ones it had loaded.
+  enum class StopMethod { kSignal, kRequestStop, kRepresentedRequestStop, kForceRelease, kRelease, kSettingsSaved };
   for (auto method :
        {StopMethod::kSignal,
         StopMethod::kRequestStop,
         StopMethod::kRepresentedRequestStop,
         StopMethod::kForceRelease,
-        StopMethod::kRelease}) {
+        StopMethod::kRelease,
+        StopMethod::kSettingsSaved}) {
     write(saved);
     std::string represented_token;
     if (method == StopMethod::kRepresentedRequestStop) {
@@ -165,8 +167,12 @@ void Test(const fs::path& executable, const fs::path& baseline) {
         waiting && fs::exists(seam) && fs::exists(left) && YAML::Dump(load()) == YAML::Dump(saved),
         "Cleanup changed files before the stop request");
     fs::path tombstone;
+    YAML::Node expected = YAML::Clone(saved);
     if (method == StopMethod::kSignal) {
       Check(kill(child, SIGTERM) == 0, "Cannot signal the cleaner");
+    } else if (method == StopMethod::kSettingsSaved) {
+      expected["rink"]["name"] = "saved while the cleaner waited";
+      write(expected);
     } else {
       auto admission = Take(hm::game_operation::Lock::Acquire(game));
       auto owner = Take(admission->Read());
@@ -185,10 +191,11 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     }
     close(lock);
     const auto code = exit_code(child);
-    const bool claim_lost = method == StopMethod::kForceRelease || method == StopMethod::kRelease;
+    const bool refused =
+        method == StopMethod::kForceRelease || method == StopMethod::kRelease || method == StopMethod::kSettingsSaved;
     Check(
-        code == (claim_lost ? 1 : 128 + SIGTERM) && fs::exists(seam) && fs::exists(left) &&
-            YAML::Dump(load()) == YAML::Dump(saved),
+        code == (refused ? 1 : 128 + SIGTERM) && fs::exists(seam) && fs::exists(left) &&
+            YAML::Dump(load()) == YAML::Dump(expected),
         "Cleanup stopped while waiting for the artifact lock changed the game or reported the wrong outcome");
     if (!tombstone.empty())
       fs::remove(tombstone);
