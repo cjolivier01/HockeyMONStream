@@ -361,7 +361,8 @@ absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(co
 absl::StatusOr<std::string> ReplaceSelectedFrameCount(
     YAML::Node& game,
     size_t requested_count,
-    const std::string& expected_invalidation_id) {
+    const std::string& expected_invalidation_id,
+    bool standalone_cleanup) {
   const char* environment_count = std::getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
   if (environment_count && *environment_count) {
     size_t count;
@@ -379,7 +380,7 @@ absl::StatusOr<std::string> ReplaceSelectedFrameCount(
   }
   std::string invalidation_id = expected_invalidation_id;
   if (invalidation_id.empty() ||
-      get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "complete") {
+      (standalone_cleanup && get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "complete")) {
     HM_ASSIGN_OR_RETURN(invalidation_id, new_invalidation_id());
   }
   remove_yaml_key_path(game, {"stitching", "calibration_frame_selection"});
@@ -417,7 +418,7 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     HM_ASSIGN_OR_RETURN(count, config::ExplicitCalibrationFrameCount(effective, *cleanup_ranks));
     if (count && *count != (*selection)["selected"].size()) {
       HM_RETURN_IF_ERROR(player_frame_selection_fingerprint(game).status());
-      HM_ASSIGN_OR_RETURN(owner, ReplaceSelectedFrameCount(game, *count, owner));
+      HM_ASSIGN_OR_RETURN(owner, ReplaceSelectedFrameCount(game, *count, owner, /*standalone_cleanup=*/true));
       replaced_selection = true;
     }
   }
@@ -429,7 +430,7 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
   int64_t current_ns = lower_ns;
   if (current)
     HM_ASSIGN_OR_RETURN(current_ns, ParseCalibrationFrameTime(*current));
-  if (!owner.empty() && current_ns != requested_ns) {
+  if ((bound || cleanup_ranks) && !owner.empty() && current_ns != requested_ns) {
     if (get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "complete") {
       bool active;
       HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(game));

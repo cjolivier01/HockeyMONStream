@@ -8194,7 +8194,7 @@ absl::Status Configurator::reconcile_selected_frame_count_override(
     return absl::AbortedError("Selected-frame configuration changed before changing the frame count");
   std::string invalidation_id;
   HM_ASSIGN_OR_RETURN(
-      invalidation_id, stitching::ReplaceSelectedFrameCount(latest, requested_count, expected_invalidation_id));
+      invalidation_id, stitching::ReplaceSelectedFrameCount(latest, requested_count, expected_invalidation_id, clean_only_));
   HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(latest) + "\n"));
   private_config_ = YAML::Clone(latest);
   persisted_private_config_ = YAML::Clone(latest);

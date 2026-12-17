@@ -42,7 +42,8 @@ absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(co
 absl::StatusOr<std::string> ReplaceSelectedFrameCount(
     YAML::Node& game,
     size_t requested_count,
-    const std::string& expected_owner);
+    const std::string& expected_owner,
+    bool standalone_cleanup);
 
 struct StitchFrameTimeEdit {
   bool changed = false;

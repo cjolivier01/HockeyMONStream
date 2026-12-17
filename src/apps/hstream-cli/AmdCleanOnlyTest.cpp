@@ -526,9 +526,11 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       "An interrupted reference edit deleted artifacts or changed the private generation");
   Check(
       run({"--clean-from-control-points", guard, changed_time}) && !fs::exists(seam) && fs::exists(left) &&
-          load()["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() == "solve" &&
+          load()["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != "solve" &&
           load()["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500",
-      "Explicit reference change failed to reopen a matching unreserved generation");
+      "Editing a completed unreserved reference must start a new calibration generation");
+  std::ofstream(seam) << "new seam";
+  Check(!run({"--clean", guard}) && fs::exists(seam), "The previous generation must leave the new seam in place");
   Check(
       run({"--clean", "--stitch-frame-time=00:00:00.000"}) && !load()["stitching"]["stitch_frame_time"],
       "A reference equal to the baseline was left in game preferences");
