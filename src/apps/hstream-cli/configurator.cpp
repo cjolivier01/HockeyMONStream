@@ -503,6 +503,24 @@ double get_rotation_or_default(const YAML::Node& node, const std::string& key, d
   return value.value_or(default_value);
 }
 
+// The effective stamp becomes the saved one. For a cleanup, a frame count this launch named in the
+// stamp's own spelling stays on top of it: its rank still says the launch set it, and the cleaner's
+// later comparison reads the launch's count by rank.
+void adopt_saved_calibration_stamp(
+    YAML::Node& effective,
+    const YAML::Node& saved,
+    const std::map<std::string, int>* launch_ranks) {
+  const std::string path = "hstream_ui.stitching_calibration.frame_count";
+  std::optional<YAML::Node> launch_count;
+  if (launch_ranks)
+    if (const auto rank = launch_ranks->find(path); rank != launch_ranks->end() && rank->second == 3)
+      if (const auto value = get_node(effective, path))
+        launch_count = YAML::Clone(*value);
+  effective["hstream_ui"]["stitching_calibration"] = YAML::Clone(saved);
+  if (launch_count)
+    effective["hstream_ui"]["stitching_calibration"]["frame_count"] = *launch_count;
+}
+
 absl::StatusOr<bool> get_yaml_bool_value(const YAML::Node& node, const std::string& key, bool default_value) {
   const auto value = get_node(node, key);
   if (!value.has_value())
@@ -8174,7 +8192,7 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
   config_["stitching"]["stitch_frame_time"] = requested;
   const auto calibration = get_node(latest, "hstream_ui.stitching_calibration");
   if (calibration.has_value()) {
-    config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(*calibration);
+    adopt_saved_calibration_stamp(config_, *calibration, clean_only ? &explicit_value_ranks_ : nullptr);
     if (clean_only && (*calibration)["frame_count"])
       config_["stitching"]["calibration_frame_count"] = YAML::Clone((*calibration)["frame_count"]);
   } else {
@@ -8584,7 +8602,10 @@ absl::Status Configurator::complete_configuration(
         latest,
         stitching::CancelStitchingReframeIntent(game_dir, private_config_["hstream_ui"]["stitching_calibration"]));
     if (latest) {
-      config_["hstream_ui"]["stitching_calibration"] = YAML::Clone((*latest)["hstream_ui"]["stitching_calibration"]);
+      adopt_saved_calibration_stamp(
+          config_,
+          (*latest)["hstream_ui"]["stitching_calibration"],
+          clean_requested ? &explicit_value_ranks_ : nullptr);
       private_config_ = YAML::Clone(*latest);
       persisted_private_config_ = YAML::Clone(*latest);
     }
