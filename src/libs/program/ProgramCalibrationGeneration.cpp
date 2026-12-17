@@ -24,7 +24,8 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     ProgramLaunchConfig& launch,
     const std::optional<std::string>& expected_owner,
     bool force,
-    uint64_t playback_start_ns) {
+    uint64_t playback_start_ns,
+    const std::optional<std::string>& requested_reference) {
   using Cleanup = stitching::StitchingCalibrationCleanup;
   try {
     auto effective = YAML::Clone(launch.configuration.values);
@@ -92,7 +93,9 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     // explicit game and launch settings, which must still agree with it.
     const auto reframe_reference = stitching::BoundStitchingReframeSourceReference(saved);
     const auto time_rank = launch.configuration.ranks.find("stitching.stitch_frame_time");
-    if (reframe_reference && (time_rank == launch.configuration.ranks.end() || time_rank->second < 2))
+    if (requested_reference)
+      effective["stitching"]["stitch_frame_time"] = *requested_reference;
+    else if (reframe_reference && (time_rank == launch.configuration.ranks.end() || time_rank->second < 2))
       effective["stitching"]["stitch_frame_time"] = *reframe_reference;
     stitching::StitchingCalibrationControls controls;
     HM_ASSIGN_OR_RETURN(controls, stitching::ReadStitchingCalibrationControls(effective));

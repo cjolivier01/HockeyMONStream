@@ -259,6 +259,12 @@ int main(int argc, char** argv) {
         "An explicit runtime override silently changed a saved view's source reference");
     auto reviewed = prepare_options();
     Check(reviewed.ok(), reviewed.status().ToString());
+    const auto conflicting_reference =
+        hm::program::ReserveProgramCalibration(*reviewed, "view-owner", false, 0, "00:00:15");
+    Check(
+        absl::IsAborted(conflicting_reference.status()) &&
+            YAML::Dump(saved_view) == YAML::Dump(YAML::LoadFile(saved_path.string())),
+        "A conflicting --stitch-frame-time must stop a saved view before publishing its reservation");
     const auto view_generation = hm::program::ReserveProgramCalibration(*reviewed, "view-owner", false, 2000000000);
     Check(view_generation.ok(), view_generation.status().ToString());
     Check(

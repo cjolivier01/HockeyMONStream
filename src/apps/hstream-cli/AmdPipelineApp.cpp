@@ -266,13 +266,12 @@ hm::program::ProgramCalibrationRequest Calibrate(
     Require(!owner || *owner == value, "Conflicting calibration owners in the launch");
     owner = value;
   }
-  if (args.saved_stitch_time)
-    launch.configuration.values["stitching"]["stitch_frame_time"] = *args.saved_stitch_time;
   EnforceCalibrationCount(
       "HM_MAX_CONTROL_POINTS", Take(hm::stitching::read_control_point_limit(launch.configuration.values)));
   EnforceCalibrationCount(
       "HM_STITCH_CALIBRATION_FRAME_COUNT", Take(hm::program::ResolveCalibrationFrameCount(launch.configuration)));
-  auto reserved = Take(hm::program::ReserveProgramCalibration(launch, owner, args.force_reconfigure, start));
+  auto reserved = Take(
+      hm::program::ReserveProgramCalibration(launch, owner, args.force_reconfigure, start, args.saved_stitch_time));
   Require(
       ::setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", reserved.owner.c_str(), 1) == 0,
       "Cannot export the reserved calibration owner");

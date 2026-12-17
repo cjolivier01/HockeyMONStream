@@ -18,7 +18,8 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     ProgramLaunchConfig& launch,
     const std::optional<std::string>& expected_owner,
     bool force,
-    uint64_t playback_start_ns);
+    uint64_t playback_start_ns,
+    const std::optional<std::string>& requested_reference = std::nullopt);
 // A cache hit can finish alignment without republishing maps or game YAML. Adopt
 // only the maps the graph confirmed, while their generation and owner still match.
 absl::Status CompleteProgramAlignment(
