@@ -432,12 +432,17 @@ inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher)
   unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
   if (!matching)
     return Failed("a matching pending calibration environment blocked the cleanup");
+  // With and without a guard: under one, the NVIDIA configurator has a later comparison of its
+  // own, so only the plain cleanup shows whether the shared one ran.
   for (const std::string option :
        {"--options=hstream_ui.stitching_calibration.control_points=751",
         "--options=stitching.calibration_frame_count=4"}) {
-    files.Write(sampling);
-    if (files.run({"--clean", guard, option}) || !files.Kept(sampling))
-      return Failed("a launch sampling override displaced the pending solve: " + option);
+    for (const auto& flags : std::vector<std::vector<std::string>>{
+             {"--clean", guard, option}, {"--clean", option}, {"--clean-from-control-points", option}}) {
+      files.Write(sampling);
+      if (files.run(flags) || !files.Kept(sampling))
+        return Failed("a launch sampling override displaced the pending solve: " + flags.front() + " " + option);
+    }
   }
   const std::string dashed = "pipeline.hmstitcher.calibration-frame-count=";
   const std::string underscored = "pipeline.hmstitcher.calibration_frame_count=";
