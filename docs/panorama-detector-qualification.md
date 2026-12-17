@@ -180,6 +180,60 @@ set of reference engines.
 | Shipped FP32 | `b6b39d82dfb3c957c7ecd891346f03a8bd5e5d102281b411debb00f31077a16e` | `3bdab23ce60952435578b39f76804efd9c2dd404588c0ec70746a4a39193b177` |
 | Explicit FP32, TF32 disabled | `ee3c3b87a2d4798c06b0d25cd8f07fc4f074b751da4add3c1f02085fdc3cc127` | `04c889c325abf9a7e43b9d23c43eed1d71d894c9bfe18050a2236ca0291a79ff` |
 
+### Goalie detections during game play
+
+The second corpus uses chapter three of the same recording. Before running any
+detector, we selected both cameras at 60 through 510 seconds from chapter start,
+every 30 seconds. All 32 frames were scored. The right camera shows the net. At
+90 seconds the full-frame box encloses a yellow-jersey goalie in pads by the
+post. At 330 seconds it encloses a dark-jersey goalie at the same net. The
+150-second full-frame box includes overlapping skaters and is harder to
+interpret. These are unannotated frames. The counts measure agreement with
+the RTX 5090 on class, box geometry and confidence. Ground-truth precision
+and recall remain unmeasured.
+
+The shipped FP32 settings above produced the following counts on **each** AMD
+GPU. Both the all-class and goalie-only comparisons passed on the Radeon 780M
+and RX 9060 XT. Every unmatched box was class 0 with confidence between 0.250
+and 0.253. All nine full-frame and all eight tiled goalie pairs met both the
+0.95 IoU and 0.02 absolute confidence limits. Across both GPUs and modes,
+the lowest goalie IoU was 0.99496 and the largest confidence difference was
+0.00386. The modes share eight goalie frames and the 150-second frame
+accounts for the ninth full-frame box.
+
+| Mode | RTX 5090 person / goalie / official | All classes within tolerance / matched | Missing / extra | Goalie boxes within tolerance / matched |
+| --- | ---: | ---: | ---: | ---: |
+| Full frame | 1,234 / 9 / 22 | 1,263 / 1,264 | 1 / 2 | 9 / 9 |
+| Two tiles | 1,252 / 8 / 23 | 1,281 / 1,282 | 1 / 2 | 8 / 8 |
+
+The reference engine SHA-256 was `1d59d21dcd2cd83439602e2d078a904bf8bdb2b525345dc5fb4382af7119fdba`
+full frame and `dc22bef6e348134ce0a22817d593052a196b63410cdb8d574d684476c30daf44` tiled.
+The chapter hashes are in [the recording manifest](../scripts/reference_run_inputs.sha256).
+Set `game` to that recording and `frames` to an empty directory. FFmpeg 8.0.1
+produced the [pinned RGB PNGs](../scripts/reference_detector_chapter_three_frames.sha256).
+
+```bash
+set -eu
+repo=$PWD
+manifest="$repo/scripts/reference_detector_chapter_three_frames.sha256"
+for side in left right; do
+  case "$side" in left) chapter=GX030107.MP4 ;; right) chapter=GX030106.MP4 ;; esac
+  (cd "$game" && awk -v file="$chapter" '$2 == file' "$repo/scripts/reference_run_inputs.sha256" | sha256sum -c -)
+  for mark in $(seq 60 30 510); do
+    name=$(printf 'camera-%s-%03ds.png' "$side" "$mark")
+    ffmpeg -nostdin -loglevel error -threads 3 -ss "$mark" -i "$game/$chapter" \
+      -map 0:v:0 -frames:v 1 -vf scale=3840:2160:flags=bilinear \
+      -pix_fmt rgb24 -threads 2 "$frames/$name"
+  done
+done
+(cd "$frames" && sha256sum -c "$manifest")
+```
+
+Run the `roles-shipped` fixtures above on this directory. For each mode pass
+`--frame-manifest "$manifest"` to the comparator along with `--native-fp32-defaults`.
+Repeat with `--class-id 1` to apply the same gate to goalie boxes across all
+32 frames.
+
 ## Low-memory hockey-roles profile
 
 With the stock configuration, NVIDIA's automatic profile selects
@@ -217,6 +271,13 @@ matched pairs missed the geometry tolerance: against stock AMD full frame,
 four missed both. The three out-of-band unmatched full-frame boxes were
 people at 64, 68 and 108 seconds. The tiled comparisons had no out-of-band
 unmatched boxes in the first build.
+
+Applying the same gate between the two RTX 5090 builds isolates variation in
+the reference itself. Full frame, 1,432 of 1,438 matched boxes met the joint
+tolerance. One box was missing, one was extra and one fell outside the
+threshold band, so the full-frame comparison failed. With tiles, all 1,436
+matched boxes met tolerance and neither build emitted an unmatched box. The
+RX 9060 XT and 780M still missed the tiled gate against both reference builds.
 
 | RTX 5090 engine | Full-frame SHA-256 | Two-tile SHA-256 |
 | --- | --- | --- |
