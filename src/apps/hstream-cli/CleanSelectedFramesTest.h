@@ -178,7 +178,10 @@ inline bool CheckSelectedCleanup(
   for (const char* time : {"00:00:02", "00:00:05"}) {
     const std::string option = std::string("--stitch-frame-time=") + time;
     reset();
-    if (!run(flags(option.c_str(), limit)) || fs::exists(seam) || fs::exists(left))
+    auto replacement = flags(option.c_str(), limit);
+    if (option == "--stitch-frame-time=00:00:05")
+      replacement.push_back("--clean-expected-invalidation-id=promoted");
+    if (!run(replacement) || fs::exists(seam) || fs::exists(left))
       return false;
     const auto after = YAML::LoadFile(path.string());
     const auto calibration = after["hstream_ui"]["stitching_calibration"];
@@ -189,6 +192,13 @@ inline bool CheckSelectedCleanup(
         after["stitching"]["stitch_frame_time"].as<std::string>() != time)
       return false;
   }
-  return true;
+  // A completed calibration from before backend receipts also gets a new generation on a reference edit.
+  saved["stitching"].remove("calibration_frame_selection");
+  std::ofstream(path) << saved;
+  if (!run({"--clean", "--clean-expected-invalidation-id=promoted", new_time}))
+    return false;
+  const auto updated = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
+  return updated["status"].as<std::string>() == "pending" &&
+      updated["invalidation_id"].as<std::string>() != "promoted";
 }
 } // namespace hm::cli_test

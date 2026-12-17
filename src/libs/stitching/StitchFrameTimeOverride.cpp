@@ -378,7 +378,8 @@ absl::StatusOr<std::string> ReplaceSelectedFrameCount(
       return absl::AbortedError("Changing the reserved frame count requires a new calibration generation");
   }
   std::string invalidation_id = expected_invalidation_id;
-  if (invalidation_id.empty()) {
+  if (invalidation_id.empty() ||
+      get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "complete") {
     HM_ASSIGN_OR_RETURN(invalidation_id, new_invalidation_id());
   }
   remove_yaml_key_path(game, {"stitching", "calibration_frame_selection"});
@@ -428,14 +429,17 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
   int64_t current_ns = lower_ns;
   if (current)
     HM_ASSIGN_OR_RETURN(current_ns, ParseCalibrationFrameTime(*current));
-  if (bound && !owner.empty() && current_ns != requested_ns) {
-    if (get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) != "complete")
+  if (!owner.empty() && current_ns != requested_ns) {
+    if (get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "complete") {
+      bool active;
+      HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(game));
+      if (active)
+        return absl::AbortedError("Live stitched-output authorization prevents Hugin artifact replacement");
+      // Older completed games may have no backend capture receipt. Their next solve still needs a new ID.
+      owner.clear();
+    } else if (bound) {
       return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
-    bool active;
-    HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(game));
-    if (active)
-      return absl::AbortedError("Live stitched-output authorization prevents Hugin artifact replacement");
-    owner.clear();
+    }
   }
   std::optional<std::string> selected;
   HM_ASSIGN_OR_RETURN(selected, checked_selected_frame_reference(game, bound, YAML::Node(requested)));
