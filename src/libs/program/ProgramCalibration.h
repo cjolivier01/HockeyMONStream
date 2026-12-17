@@ -16,6 +16,8 @@ struct ProgramCalibrationRequest {
   // Kept only across the transition from calibration to its own playback.
   struct Restart {
     std::string camera_fingerprint, hugin_generation;
+    // Program consumes the selected mask. Stitched playback can omit it.
+    std::string mask_fingerprint;
   };
   std::optional<Restart> restart = std::nullopt;
 };

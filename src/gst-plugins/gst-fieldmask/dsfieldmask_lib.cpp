@@ -316,9 +316,15 @@ absl::Status DsFieldMaskProcessSavedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* 
     if (path.filename() != "rink_mask_0.png" || path.parent_path().filename() != "_hockeymon")
       return absl::InvalidArgumentError("Saved rink pruning requires the game-private rink_mask_0.png");
     cv::Mat mask;
-    HM_ASSIGN_OR_RETURN(mask, hm::stitching::load_authorized_field_mask_for_loaded_generation(
-        path.parent_path().parent_path().string(), id->generation(), id->hugin_generation(),
-        ctx->calibration_invalidation_id, id->authorization_id()));
+    HM_ASSIGN_OR_RETURN(
+        mask,
+        hm::stitching::load_authorized_field_mask_for_loaded_generation(
+            path.parent_path().parent_path().string(),
+            id->generation(),
+            id->hugin_generation(),
+            ctx->calibration_invalidation_id,
+            id->authorization_id(),
+            ctx->initParams.expected_mask_fingerprint));
     if (mask.empty() || mask.type() != CV_8UC1 || cv::countNonZero(mask) == 0)
       return absl::FailedPreconditionError("Saved rink mask must contain ice pixels");
     if (frame->source_frame_width != static_cast<guint>(mask.cols) ||

@@ -354,6 +354,13 @@ bool is_field_mask_configured_for_loaded_generation(
     const std::string& loaded_hugin_generation,
     const std::string& expected_invalidation_id = {});
 
+// On successful selection, fingerprints the saved mask-frame provenance and the exact PNG bytes
+// validated under the same locks. frame_time is the normalized choice this calibration requested.
+struct FieldMaskSelection {
+  std::string frame_time;
+  std::string fingerprint;
+};
+
 // is_field_mask_configured for a caller that has just had
 // validate_stitched_output_generation resolve the Hugin generation from the
 // artifacts: the mask is checked against that generation, and the artifacts
@@ -364,14 +371,16 @@ bool is_field_mask_configured_for_validated_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,
     const std::string& validated_hugin_generation,
-    const std::string& expected_invalidation_id = {});
+    const std::string& expected_invalidation_id = {},
+    FieldMaskSelection* selected = nullptr);
 
 bool is_field_mask_configured_for_stitching_config(
     const std::string& game_dir,
     size_t max_output_width,
     double post_stitch_rotate_degrees,
     const std::string& expected_invalidation_id = {},
-    const std::optional<ValidatedStitchingArtifacts>& previously_validated = std::nullopt);
+    const std::optional<ValidatedStitchingArtifacts>& previously_validated = std::nullopt,
+    FieldMaskSelection* selected = nullptr);
 
 // Publication preflight used before retrying expensive field-mask inference.
 // Nonblocking by default; an immutable analysis scan waits for metadata readers
@@ -418,7 +427,16 @@ absl::StatusOr<cv::Mat> load_field_mask_for_loaded_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,
     const std::string& loaded_hugin_generation,
-    const std::string& expected_invalidation_id = {});
+    const std::string& expected_invalidation_id = {},
+    const std::string& expected_mask_fingerprint = {});
+
+// Checks the previously decoded mask before Program can announce its outputs.
+absl::Status validate_selected_field_mask(
+    const std::string& game_dir,
+    const std::string& expected_output_generation,
+    const std::string& loaded_hugin_generation,
+    const std::string& expected_invalidation_id,
+    const std::string& expected_fingerprint);
 
 // Validates the frame's publication authorization while the same artifact
 // and config locks protect the mask read. Empty authorization denotes ordinary playback.
@@ -427,7 +445,8 @@ absl::StatusOr<cv::Mat> load_authorized_field_mask_for_loaded_generation(
     const std::string& expected_output_generation,
     const std::string& loaded_hugin_generation,
     const std::string& expected_invalidation_id,
-    const std::string& expected_output_authorization_id);
+    const std::string& expected_output_authorization_id,
+    const std::string& expected_mask_fingerprint = {});
 
 absl::Status review_saved_field_mask(
     const std::string& game_dir,

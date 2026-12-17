@@ -299,6 +299,7 @@ cc_library(
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   implementation_deps = [
+    "//src/libs/assets:asset_manager",
     "//src/libs/common:run_ahead",
     "//src/libs/common:runtime_console",
     "//src/libs/common:step_timing",

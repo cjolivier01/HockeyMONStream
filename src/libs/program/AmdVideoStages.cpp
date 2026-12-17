@@ -203,10 +203,19 @@ absl::StatusOr<std::unique_ptr<AmdStitcher>> AmdStitcher::Create(
         Take(stitching::current_stitched_output_generation_id(config.game_directory)) == generation,
         absl::FailedPreconditionError("AMD Program requires current unrotated saved geometry"));
     cv::Mat mask;
-    if (load_rink_mask)
+    if (load_rink_mask) {
+      const auto& restart = config.calibration.restart;
+      Require(
+          !restart || !restart->mask_fingerprint.empty(),
+          absl::FailedPreconditionError("Program restart requires the rink mask selected by calibration"));
       mask = Take(
           stitching::load_field_mask_for_loaded_generation(
-              config.game_directory, generation, loaded_generation, config.calibration.invalidation_id.value_or("")));
+              config.game_directory,
+              generation,
+              loaded_generation,
+              config.calibration.invalidation_id.value_or(""),
+              restart ? restart->mask_fingerprint : ""));
+    }
     DeviceScope device(config.device);
     auto impl = std::make_unique<Impl>(config.device, maximum_frames);
     impl->flips = config.flips;

@@ -19,6 +19,7 @@ struct AmdCalibrationGraphRequest {
   std::string expected_hugin_generation;
   // Set only on success to the artifact generation confirmed by this pass.
   std::string* validated_hugin_generation = nullptr;
+  std::string* validated_mask_fingerprint = nullptr;
 };
 
 // The caller reserves the saved backend generation and exports its invalidation

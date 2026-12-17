@@ -38,47 +38,84 @@ def check_restart(log):
     return int(summary[2])
 
 
+def set_saved_scalar(text, path, value):
+    # The camera receipt includes YAML scalar spellings. Preserve every byte outside this edit.
+    node = yaml.compose(text)
+    for name in path[:-1]:
+        node = next(child for key, child in node.value if key.value == name)
+    for key, child in node.value:
+        if key.value == path[-1]:
+            return text[:child.start_mark.index] + value + text[child.end_mark.index:]
+    assert not node.flow_style and node.value
+    first = node.value[0][0].start_mark
+    entry = f"{path[-1]}: {value}\n" + " " * first.column
+    return text[:first.index] + entry + text[first.index:]
+
+
 def check_db_restart_edit(cli, game, start, env):
-    # The Program restart opens its detector YAML after it has reloaded the saved
-    # cameras for Program. A Linux write lease stops that open until the edit
-    # has landed, without relying on stdout timing or modifying the worker.
+    # The detector open occurs after calibration selects its inputs. Hold that open
+    # while replacing one input, then check what the real Program reader accepts.
     configs = Path(env.get("HM_CONFIG_ROOT") or "configs")
+    config = game / "_hockeymon/config.yaml"
+    mask = game / "_hockeymon/rink_mask_0.png"
+    original_config, original_png = config.read_text(), mask.read_bytes()
+    reviewed_key = ("rink", "mask_frame", "manually_reviewed")
+    reviewed = set_saved_scalar(original_config, reviewed_key, "true")
     with tempfile.NamedTemporaryFile(suffix=".yaml", dir="/tmp") as detector, ThreadPoolExecutor(1) as pool:
         detector.write((configs / "config_infer_yolov8_hockey.yaml").read_bytes())
         detector.flush()
-        config = game / "_hockeymon/config.yaml"
-        original = config.read_bytes()
-        reviewed = yaml.safe_load(original)
-        reviewed["rink"]["mask_frame"]["manually_reviewed"] = True
-        config.write_text(yaml.safe_dump(reviewed, sort_keys=False))
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGIO})
         try:
-            fcntl.fcntl(detector, fcntl.F_SETLEASE, fcntl.F_WRLCK)
-            try:
-                rejected = pool.submit(
-                    run, cli, game, start, dict(env, HSTREAM_CALIBRATION_PENDING="1", HSTREAM_RINK_MASK_PAINT_FLOW="1"),
-                    "--stitch-frame-time=00:00:00",
-                    "--options=telemetry.enabled=1,"
-                    f"pipeline.ds-playtracker.private-properties.telemetry-db-dir={game.parent / 'edited-telemetry'},"
-                    f"pipeline.ds-playtracker.private-properties.telemetry-game-id={game.name},"
-                    f"pipeline.primary-gie.config-file={detector.name}", succeeds=False)
-                assert signal.sigtimedwait({signal.SIGIO}, 120), "Restart did not open its detector config"
-                edited = yaml.safe_load(config.read_bytes())
-                edited["game"]["stitching"]["frame_offsets"]["left"] += 1
-                # A saved-only mask review would inspect this replacement and fail on its changed time.
-                # The restart must leave it alone and report the camera edit at the map load.
-                edited["rink"]["mask_frame"].update(manually_reviewed=False, selection="auto")
-                replacement = config.with_suffix(".edit")
-                replacement.write_text(yaml.safe_dump(edited, sort_keys=False))
-                replacement.replace(config)
-            finally:
-                fcntl.fcntl(detector, fcntl.F_SETLEASE, fcntl.F_UNLCK)
-            log = rejected.result()
+            for edit in ("camera", "selection", "png", "unchanged"):
+                config.write_text(reviewed)
+                if edit == "unchanged":
+                    mask.write_bytes(original_png)
+                telemetry_dir = game.parent / ("restart-telemetry-" + edit)
+                fcntl.fcntl(detector, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+                try:
+                    playback = pool.submit(
+                        run, cli, game, start,
+                        dict(env, HSTREAM_CALIBRATION_PENDING="1", HSTREAM_RINK_MASK_PAINT_FLOW="1"),
+                        "--stitch-frame-time=00:00:00", "--options=telemetry.enabled=1,"
+                        f"pipeline.ds-playtracker.private-properties.telemetry-db-dir={telemetry_dir},"
+                        f"pipeline.ds-playtracker.private-properties.telemetry-game-id={game.name},"
+                        f"pipeline.primary-gie.config-file={detector.name}", succeeds=edit == "unchanged")
+                    assert signal.sigtimedwait({signal.SIGIO}, 120), "Restart did not open its detector config"
+                    if edit in ("camera", "selection"):
+                        text = config.read_text()
+                        if edit == "camera":
+                            # Opening review again would inspect the unreviewed replacement before the camera check.
+                            offset = yaml.safe_load(text)["game"]["stitching"]["frame_offsets"]["left"]
+                            text = set_saved_scalar(text, ("game", "stitching", "frame_offsets", "left"), str(offset + 1))
+                            text = set_saved_scalar(text, reviewed_key, "false")
+                        else:
+                            # The replacement agrees with its own saved setting and the same Hugin maps.
+                            text = set_saved_scalar(text, ("stitching", "rink_mask_frame_time"), "auto")
+                        text = set_saved_scalar(text, ("rink", "mask_frame", "selection"), "auto")
+                        replacement = config.with_suffix(".edit")
+                        replacement.write_text(text)
+                        replacement.replace(config)
+                    elif edit == "png":
+                        replacement = mask.with_name("edited-mask.png")
+                        subprocess.run(["ffmpeg", "-v", "error", "-i", str(mask), "-vf", "negate",
+                                        "-pix_fmt", "gray", "-frames:v", "1", str(replacement)], check=True)
+                        assert replacement.read_bytes() != original_png
+                        replacement.replace(mask)
+                finally:
+                    fcntl.fcntl(detector, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+                log = playback.result()
+                if edit == "unchanged":
+                    assert check_restart(log) > 0 and "HSTREAM_TELEMETRY manifest=" in log, log[-4000:]
+                else:
+                    reason = ("Camera sources changed during calibration" if edit == "camera" else
+                              "Rink mask changed before playback could restart")
+                    assert reason in log and "stage=playback-restart status=failed" in log, log[-4000:]
+                    assert "HSTREAM_AMD_FRAME " not in log and "HSTREAM_TELEMETRY manifest=" not in log, log[-4000:]
+                    assert not list(telemetry_dir.glob("*.db")), f"{edit} restart created a telemetry database"
         finally:
-            config.write_bytes(original)
+            config.write_text(original_config)
+            mask.write_bytes(original_png)
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
-    assert "Camera sources changed during calibration" in log and "stage=playback-restart status=failed" in log, log[-4000:]
-    assert "HSTREAM_AMD_FRAME " not in log and "HSTREAM_TELEMETRY manifest=" not in log, log[-4000:]
 
 
 def main():

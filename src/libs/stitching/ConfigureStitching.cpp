@@ -1,3 +1,4 @@
+#include "hstream/src/libs/assets/AssetManager.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/RunAhead.h"
@@ -5378,7 +5379,7 @@ absl::StatusOr<std::string> current_stitched_output_generation_id(const std::str
 namespace {
 
 using FieldMaskConsumer =
-    std::function<absl::Status(const std::string& mask_path, const std::optional<CanvasSize>& expected_size)>;
+    std::function<absl::Status(const std::string&, const std::optional<CanvasSize>&, const YAML::Node&)>;
 
 struct FieldMaskPng {
   CanvasSize canvas_size;
@@ -5663,7 +5664,8 @@ absl::Status visit_current_field_mask_impl(
     return absl::FailedPreconditionError("Field mask is empty or unreadable: " + mask_path.string());
   }
 
-  const absl::Status consumed = consumer(mask_path.string(), expected_canvas_size);
+  const absl::Status consumed =
+      consumer(mask_path.string(), expected_canvas_size, static_cast<const YAML::Node&>(*config)["rink"]);
   if (!consumed.ok())
     return consumed;
   if (migrate_legacy_generation && generation_content_validated) {
@@ -5677,28 +5679,54 @@ absl::Status visit_current_field_mask_impl(
   return absl::OkStatus();
 }
 
+struct FieldMaskLoadOptions {
+  std::optional<size_t> max_output_width;
+  std::optional<double> rotation;
+  std::optional<ValidatedStitchingArtifacts> previously_validated;
+  std::optional<std::string> loaded_hugin_generation, output_authorization;
+  bool* legacy_label_kept = nullptr;
+  FieldMaskSelection* selected = nullptr;
+  std::string expected_fingerprint;
+  bool verify_only = false;
+};
+
 absl::StatusOr<cv::Mat> load_field_mask_impl(
     const std::string& game_dir,
     const std::string& expected_output_generation,
     const std::string& expected_invalidation_id,
-    const std::optional<size_t>& max_output_width,
-    const std::optional<double>& post_stitch_rotate_degrees = std::nullopt,
-    const std::optional<ValidatedStitchingArtifacts>& previously_validated = std::nullopt,
-    const std::optional<std::string>& loaded_hugin_generation = std::nullopt,
-    const std::optional<std::string>& output_authorization = std::nullopt,
-    bool* legacy_label_kept = nullptr) {
+    const FieldMaskLoadOptions& options = {}) {
   cv::Mat mask;
+  std::string fingerprint;
   const absl::Status visit_status = visit_current_field_mask_impl(
       game_dir,
       expected_output_generation,
       expected_invalidation_id,
-      max_output_width,
-      post_stitch_rotate_degrees,
-      previously_validated,
-      loaded_hugin_generation,
-      [&](const std::string& mask_path, const std::optional<CanvasSize>& expected_canvas_size) {
+      options.max_output_width,
+      options.rotation,
+      options.previously_validated,
+      options.loaded_hugin_generation,
+      [&](const std::string& mask_path, const std::optional<CanvasSize>& expected_canvas_size, const YAML::Node& rink) {
         FieldMaskPng encoded_mask;
         HM_ASSIGN_OR_RETURN(encoded_mask, read_field_mask_png(mask_path, expected_canvas_size));
+        if (options.selected || !options.expected_fingerprint.empty()) {
+          const YAML::Node frame = rink["mask_frame"];
+          // Legacy auto masks may have no frame record. The visitor has validated its structure and time.
+          const auto time = frame && frame["selection"] ? frame["selection"].as<std::string>() : "auto";
+          if (options.selected && time != options.selected->frame_time)
+            return absl::AbortedError("Rink mask selection changed during calibration");
+          YAML::Emitter provenance;
+          provenance << YAML::Flow << (frame ? frame : YAML::Node(YAML::NodeType::Null));
+          if (!provenance.good())
+            return absl::InvalidArgumentError("Cannot encode the selected rink mask frame");
+          std::string png_hash;
+          HM_ASSIGN_OR_RETURN(png_hash, assets::AssetManager::Sha256Bytes(encoded_mask.encoded));
+          HM_ASSIGN_OR_RETURN(fingerprint, assets::AssetManager::Sha256Bytes(png_hash + "\n" + provenance.c_str()));
+          if (!options.expected_fingerprint.empty() && fingerprint != options.expected_fingerprint)
+            return absl::AbortedError("Rink mask changed before playback could restart");
+          // Matching bytes were decoded when calibration selected them.
+          if (options.verify_only)
+            return absl::OkStatus();
+        }
         if (const char* delay = std::getenv("HM_TEST_FIELD_MASK_PRE_DECODE_DELAY_MS")) {
           const long delay_ms = std::strtol(delay, nullptr, 10);
           if (delay_ms > 0)
@@ -5733,10 +5761,12 @@ absl::StatusOr<cv::Mat> load_field_mask_impl(
       false,
       true,
       nullptr,
-      output_authorization,
-      legacy_label_kept);
+      options.output_authorization,
+      options.legacy_label_kept);
   if (!visit_status.ok())
     return visit_status;
+  if (options.selected)
+    options.selected->fingerprint = std::move(fingerprint);
   return mask;
 }
 
@@ -5757,7 +5787,9 @@ absl::Status visit_current_field_mask(
       std::nullopt,
       std::nullopt,
       std::nullopt,
-      [&](const std::string& mask_path, const std::optional<CanvasSize>&) { return consumer(mask_path); });
+      [&](const std::string& mask_path, const std::optional<CanvasSize>&, const YAML::Node&) {
+        return consumer(mask_path);
+      });
 }
 
 absl::Status try_visit_current_field_mask(
@@ -5773,7 +5805,7 @@ absl::Status try_visit_current_field_mask(
       std::nullopt,
       std::nullopt,
       std::nullopt,
-      [&](const std::string& path, const std::optional<CanvasSize>&) { return consumer(path); },
+      [&](const std::string& path, const std::optional<CanvasSize>&, const YAML::Node&) { return consumer(path); },
       true);
 }
 
@@ -5781,23 +5813,39 @@ absl::StatusOr<cv::Mat> load_field_mask(
     const std::string& game_dir,
     const std::string& expected_output_generation,
     const std::string& expected_invalidation_id) {
-  return load_field_mask_impl(
-      game_dir, expected_output_generation, expected_invalidation_id, std::nullopt, std::nullopt);
+  return load_field_mask_impl(game_dir, expected_output_generation, expected_invalidation_id);
 }
 
 absl::StatusOr<cv::Mat> load_field_mask_for_loaded_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,
     const std::string& loaded_hugin_generation,
-    const std::string& expected_invalidation_id) {
+    const std::string& expected_invalidation_id,
+    const std::string& expected_mask_fingerprint) {
   return load_field_mask_impl(
       game_dir,
       expected_output_generation,
       expected_invalidation_id,
-      std::nullopt,
-      std::nullopt,
-      std::nullopt,
-      loaded_hugin_generation);
+      {.loaded_hugin_generation = loaded_hugin_generation, .expected_fingerprint = expected_mask_fingerprint});
+}
+
+absl::Status validate_selected_field_mask(
+    const std::string& game_dir,
+    const std::string& expected_output_generation,
+    const std::string& loaded_hugin_generation,
+    const std::string& expected_invalidation_id,
+    const std::string& expected_fingerprint) {
+  if (expected_fingerprint.empty())
+    return absl::InvalidArgumentError("Playback requires the selected rink mask fingerprint");
+  return load_field_mask_impl(
+             game_dir,
+             expected_output_generation,
+             expected_invalidation_id,
+             {.loaded_hugin_generation = loaded_hugin_generation,
+              .output_authorization = "",
+              .expected_fingerprint = expected_fingerprint,
+              .verify_only = true})
+      .status();
 }
 
 absl::StatusOr<cv::Mat> load_authorized_field_mask_for_loaded_generation(
@@ -5805,10 +5853,15 @@ absl::StatusOr<cv::Mat> load_authorized_field_mask_for_loaded_generation(
     const std::string& expected_output_generation,
     const std::string& loaded_hugin_generation,
     const std::string& expected_invalidation_id,
-    const std::string& expected_output_authorization_id) {
+    const std::string& expected_output_authorization_id,
+    const std::string& expected_mask_fingerprint) {
   return load_field_mask_impl(
-      game_dir, expected_output_generation, expected_invalidation_id, std::nullopt, std::nullopt, std::nullopt,
-      loaded_hugin_generation, expected_output_authorization_id);
+      game_dir,
+      expected_output_generation,
+      expected_invalidation_id,
+      {.loaded_hugin_generation = loaded_hugin_generation,
+       .output_authorization = expected_output_authorization_id,
+       .expected_fingerprint = expected_mask_fingerprint});
 }
 
 bool is_field_mask_configured(
@@ -5832,22 +5885,25 @@ bool is_field_mask_configured_for_validated_generation(
     const std::string& game_dir,
     const std::string& expected_output_generation,
     const std::string& validated_hugin_generation,
-    const std::string& expected_invalidation_id) {
+    const std::string& expected_invalidation_id,
+    FieldMaskSelection* selected) {
   bool legacy_label_kept = false;
   const auto mask = load_field_mask_impl(
       game_dir,
       expected_output_generation,
       expected_invalidation_id,
-      std::nullopt,
-      std::nullopt,
-      std::nullopt,
-      validated_hugin_generation,
-      std::nullopt,
-      &legacy_label_kept);
+      {.loaded_hugin_generation = validated_hugin_generation,
+       .legacy_label_kept = &legacy_label_kept,
+       .selected = selected});
   // A legacy label is rewritten only by a check that validates the artifacts
   // under its own lock. That check runs for such a mask, as it always did here.
   if (mask.ok() && legacy_label_kept)
-    return is_field_mask_configured(game_dir, expected_output_generation, expected_invalidation_id);
+    return load_field_mask_impl(
+               game_dir,
+               expected_output_generation,
+               expected_invalidation_id,
+               {.expected_fingerprint = selected ? selected->fingerprint : ""})
+        .ok();
   return mask.ok();
 }
 
@@ -5856,9 +5912,16 @@ bool is_field_mask_configured_for_stitching_config(
     size_t max_output_width,
     double post_stitch_rotate_degrees,
     const std::string& expected_invalidation_id,
-    const std::optional<ValidatedStitchingArtifacts>& previously_validated) {
+    const std::optional<ValidatedStitchingArtifacts>& previously_validated,
+    FieldMaskSelection* selected) {
   const auto mask = load_field_mask_impl(
-      game_dir, {}, expected_invalidation_id, max_output_width, post_stitch_rotate_degrees, previously_validated);
+      game_dir,
+      {},
+      expected_invalidation_id,
+      {.max_output_width = max_output_width,
+       .rotation = post_stitch_rotate_degrees,
+       .previously_validated = previously_validated,
+       .selected = selected});
   if (!mask.ok())
     std::cout << "Rink mask cannot be reused: " << mask.status() << std::endl;
   return mask.ok();
@@ -7068,7 +7131,7 @@ absl::Status review_saved_field_mask(
       {},
       {},
       {},
-      [](const std::string&, const std::optional<CanvasSize>&) { return absl::OkStatus(); },
+      [](const std::string&, const std::optional<CanvasSize>&, const YAML::Node&) { return absl::OkStatus(); },
       /*nonblocking=*/false,
       /*require_review=*/false,
       &snapshot));

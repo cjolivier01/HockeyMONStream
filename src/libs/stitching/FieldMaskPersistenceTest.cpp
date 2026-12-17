@@ -238,6 +238,47 @@ int main() {
     legacy["rink"].remove("mask_frame");
     std::ofstream(saved_state(root) / "config.yaml") << YAML::Dump(legacy) << '\n';
     ok &= expect(hm::stitching::is_field_mask_configured(root.string()), "Legacy automatic masks must remain reusable");
+    {
+      // A historical automatic mask can be selected without a frame record. Replace it after preflight
+      // and require both the streaming and direct Program loaders to reject the new pixels.
+      hm::stitching::FieldMaskSelection selected{"auto", {}};
+      ok &= expect(
+          hm::stitching::is_field_mask_configured_for_validated_generation(
+              root.string(), initial_output_generation, initial_hugin_generation_id, "current-owner", &selected) &&
+              !selected.fingerprint.empty() &&
+              hm::stitching::validate_selected_field_mask(
+                  root.string(),
+                  initial_output_generation,
+                  initial_hugin_generation_id,
+                  "current-owner",
+                  selected.fingerprint)
+                  .ok(),
+          "Program must pin and validate a legacy automatic mask");
+      const auto path = saved_state(root) / "rink_mask_0.png";
+      const auto backup = saved_state(root) / "saved-mask.png";
+      fs::rename(path, backup);
+      cv::imwrite(path.string(), second);
+      ok &= expect(
+          absl::IsAborted(
+              hm::stitching::load_authorized_field_mask_for_loaded_generation(
+                  root.string(),
+                  initial_output_generation,
+                  initial_hugin_generation_id,
+                  "current-owner",
+                  {},
+                  selected.fingerprint)
+                  .status()) &&
+              absl::IsAborted(
+                  hm::stitching::load_field_mask_for_loaded_generation(
+                      root.string(),
+                      initial_output_generation,
+                      initial_hugin_generation_id,
+                      "current-owner",
+                      selected.fingerprint)
+                      .status()),
+          "Both Program loaders must reject replacement pixels after startup");
+      fs::rename(backup, path);
+    }
     legacy["stitching"]["rink_mask_frame_time"] = "00:00:05";
     std::ofstream(saved_state(root) / "config.yaml") << YAML::Dump(legacy) << '\n';
     ok &=

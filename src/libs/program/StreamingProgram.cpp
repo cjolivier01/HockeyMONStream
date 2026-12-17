@@ -332,7 +332,8 @@ ProgramElements AddProgramElements(
           Take(CreateSavedFieldMask(
               launch.game,
               bounds["raise_bbox_center_by_height_ratio"].as<float>(),
-              bounds["lower_bbox_bottom_by_height_ratio"].as<float>())),
+              bounds["lower_bbox_bottom_by_height_ratio"].as<float>(),
+              r.calibration.restart ? r.calibration.restart->mask_fingerprint : "")),
           "hmfieldmask");
   auto* tracker = launch.telemetry_replay && launch.telemetry_replay->mode() == recording::ReplayMode::kTracks
       ? Add(graph,
@@ -583,6 +584,9 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
               [](const StreamingOutput& output) { return output.kind != VaProgramSinkKind::kDiscard; }),
       "A recording Program run with an archive needs its archives verified");
   if (r.calibration.restart) {
+    Require(
+        r.stitching_only || !r.calibration.restart->mask_fingerprint.empty(),
+        "Program restart requires the rink mask selected by calibration");
     Check(ValidateProgramCalibrationSelection(launch.saved_game, r.calibration));
     Check(ValidateSavedCalibrationSources(launch, launch.saved_game));
     Require(
@@ -604,6 +608,17 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     observed.generation = Take(stitching::stitched_output_generation_id(
         artifacts.generation_id, rotation, artifacts.canvas_size.width, artifacts.canvas_size.height));
     canvas = {int(artifacts.canvas_size.width), int(artifacts.canvas_size.height)};
+  }
+  if (r.calibration.restart && !r.stitching_only) {
+    // Telemetry can announce its database during caps negotiation. Refuse a replaced mask before the graph
+    // starts, and check the same fingerprint on the pixels the field-mask element adopts at its first frame.
+    Check(
+        stitching::validate_selected_field_mask(
+            launch.game.string(),
+            observed.generation,
+            r.calibration.restart->hugin_generation,
+            *r.calibration.invalidation_id,
+            r.calibration.restart->mask_fingerprint));
   }
   Object graph(gst_pipeline_new(r.stitching_only ? "stitched-playback" : "streaming-program"), gst_object_unref);
   Require(bool(graph), "Could not create the playback graph");

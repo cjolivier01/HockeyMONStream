@@ -1446,7 +1446,9 @@ A separate mask pass loads the Hugin generation selected by its alignment. If th
 maps change under the same owner, the pass stops before publishing the mask.
 When calibration restarts playback, it carries the synchronized camera fingerprint
 and Hugin generation into the new reader and map load. An edit to the saved
-chapters or offsets during restart stops playback before the first frame.
+chapters or offsets during restart stops playback before the first frame. Program also
+checks the selected mask frame and PNG when it loads the mask for playback.
+Replacing either one under the same camera and map generation stops the restart.
 
 `--stitching-calibration-only` instead opens continuous Stitched playback and
 skips detection. Add `--stitching-calibration-with-ice-mask` to generate the ice

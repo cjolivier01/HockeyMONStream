@@ -315,9 +315,14 @@ hm::program::ProgramCalibrationRequest Calibrate(
     const double angle = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
     const auto mask_status =
         hm::get_node_value(launch.saved_game, "hstream_ui.stitching_calibration.rink_mask_status", std::string());
+    hm::stitching::FieldMaskSelection selected{
+        Take(hm::stitching::read_rink_mask_frame_time(launch.configuration.values)), {}};
     if (mask_status != "omitted" && mask_status != "pending" &&
-        hm::stitching::is_field_mask_configured_for_stitching_config(launch.game.string(), width, angle, reserved.owner))
+        hm::stitching::is_field_mask_configured_for_stitching_config(
+            launch.game.string(), width, angle, reserved.owner, std::nullopt, &selected)) {
+      completed.mask_fingerprint = std::move(selected.fingerprint);
       return playback;
+    }
   }
   check();
   Status(hm::program::PrepareAmdCalibrationAssets(
@@ -386,7 +391,8 @@ hm::program::ProgramCalibrationRequest Calibrate(
              start,
              cancelled,
              completed.hugin_generation,
-             &completed.hugin_generation}));
+             &completed.hugin_generation,
+             &completed.mask_fingerprint}));
     if (pass == AmdCalibrationPass::kAlignment)
       Status(
           hm::program::CompleteProgramAlignment(
