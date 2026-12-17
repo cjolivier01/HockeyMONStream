@@ -375,7 +375,7 @@ std::string Calibrate(
   if (!reuse_maps) {
     auto fresh = Take(
         hm::program::PrepareCalibrationSources(
-            launch.game, launch.configuration, reserved.owner, args.force_reconfigure, cancelled));
+            launch.game, launch.configuration, launch.saved_game, reserved.owner, args.force_reconfigure, cancelled));
     launch.chapters = std::move(fresh.chapters);
     launch.frame_offsets = fresh.frame_offsets;
     launch.flips = fresh.flips;
