@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -332,6 +333,7 @@ class GameConfigLock final {
       bool advisory_read = false);
 
  private:
+  friend class GameConfigTransactionLock;
   struct Admission;
   GameConfigLock(int descriptor, std::unique_ptr<Admission> admission);
 
@@ -350,6 +352,9 @@ class GameConfigTransactionLock final {
 
   static absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> Acquire(const std::filesystem::path& game_dir);
 
+  // Verify the exact operation and its durable stop request using the admission lock already held.
+  absl::Status RequireActiveOperation(const std::string& token) const;
+
   // Returns Unavailable instead of waiting when either publication lock is
   // active. Interrupted rink transactions are recovered before success.
   static absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> TryAcquire(const std::filesystem::path& game_dir);
@@ -365,6 +370,8 @@ class GameConfigTransactionLock final {
 
   std::unique_ptr<State> state_;
 };
+
+using StitchingCleanupCheck = std::function<absl::Status(const GameConfigTransactionLock&)>;
 
 // Durably replaces config.yaml. The caller must hold GameConfigLock while
 // constructing contents from the previous config and until this returns.

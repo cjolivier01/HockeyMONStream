@@ -2407,6 +2407,17 @@ GameConfigTransactionLock::GameConfigTransactionLock(std::unique_ptr<State> stat
 
 GameConfigTransactionLock::~GameConfigTransactionLock() = default;
 
+absl::Status GameConfigTransactionLock::RequireActiveOperation(const std::string& token) const {
+  const auto owner = state_->config->admission_->lock->Read();
+  if (!owner.ok())
+    return owner.status();
+  if (!*owner || (**owner).token != token)
+    return absl::AbortedError("Game operation changed before stitching cleanup");
+  if ((**owner).cancel_requested)
+    return absl::CancelledError("Game operation cancelled before stitching cleanup");
+  return absl::OkStatus();
+}
+
 absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> GameConfigTransactionLock::Acquire(
     const fs::path& game_dir) {
   auto config = GameConfigLock::Acquire(game_dir);

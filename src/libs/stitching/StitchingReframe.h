@@ -3,11 +3,11 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <optional>
 #include <string>
 
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "yaml-cpp/yaml.h"
 
@@ -47,7 +47,7 @@ void ClearStitchingReframeIntent(YAML::Node& config);
 absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
     const std::filesystem::path& game_directory,
     const YAML::Node& expected_state,
-    const std::function<bool()>& is_cancelled = {});
+    const StitchingCleanupCheck& check_cleanup = {});
 
 // All Locked operations require artifact -> config locks held by the caller.
 // Inputs are effective configurations. Missing values inherit the shared

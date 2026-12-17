@@ -122,8 +122,18 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       run({"--clean"}) && !fs::exists(seam),
       "Default clean did not find the bundled application from an unrelated working directory and baseline-only root");
-  {
+  enum class StopMethod { kSignal, kRequestStop, kRepresentedRequestStop };
+  for (auto method : {StopMethod::kSignal, StopMethod::kRequestStop, StopMethod::kRepresentedRequestStop}) {
     write(saved);
+    std::string represented_token;
+    if (method == StopMethod::kRepresentedRequestStop) {
+      represented_token = Take(hm::game_operation::NewToken());
+      auto owner = hm::game_operation::LocalOwner("pipeline", "desktop", represented_token);
+      auto admission = Take(hm::game_operation::Mutation(game));
+      Check(admission->Claim(owner).ok(), "Cannot claim the recording for the desktop");
+      setenv("HSTREAM_GAME_OPERATION_GAME", game.c_str(), 1);
+      setenv("HSTREAM_GAME_OPERATION_TOKEN", represented_token.c_str(), 1);
+    }
     const auto lock_path = state / ".hstream-stitch.lock";
     const int lock = open(lock_path.c_str(), O_RDWR | O_CLOEXEC);
     Check(lock >= 0 && flock(lock, LOCK_EX) == 0, "Cannot hold the artifact lock");
@@ -142,13 +152,34 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       if (!waiting)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    const bool signalled = kill(child, SIGTERM) == 0;
+    Check(
+        waiting && fs::exists(seam) && fs::exists(left) && YAML::Dump(load()) == YAML::Dump(saved),
+        "Cleanup changed files before the stop request");
+    if (method == StopMethod::kSignal) {
+      Check(kill(child, SIGTERM) == 0, "Cannot signal the cleaner");
+    } else {
+      auto admission = Take(hm::game_operation::Lock::Acquire(game));
+      auto owner = Take(admission->Read());
+      Check(owner && !owner->cancel_requested, "Expected an active game operation");
+      Check(admission->RequestCancel(owner->token, owner->revision).ok(), "Cannot record the desktop stop request");
+    }
     close(lock);
     const auto code = exit_code(child);
     Check(
-        waiting && signalled && code == 128 + SIGTERM && fs::exists(seam) && fs::exists(left) &&
-            YAML::Dump(load()) == YAML::Dump(saved),
+        code == 128 + SIGTERM && fs::exists(seam) && fs::exists(left) && YAML::Dump(load()) == YAML::Dump(saved),
         "Cleanup interrupted while waiting for the artifact lock changed the game or failed to report cancellation");
+    auto admission = Take(hm::game_operation::Lock::Acquire(game));
+    auto owner = Take(admission->Read());
+    if (method == StopMethod::kRepresentedRequestStop) {
+      Check(
+          owner && owner->token == represented_token && owner->cancel_requested,
+          "Cleaner released or changed the desktop's cancelled claim");
+      Check(admission->Release(represented_token, owner->revision, true).ok(), "Cannot release the desktop claim");
+      unsetenv("HSTREAM_GAME_OPERATION_GAME");
+      unsetenv("HSTREAM_GAME_OPERATION_TOKEN");
+    } else {
+      Check(!owner, "Cancelled standalone cleaner retained its own claim");
+    }
   }
   for (bool guarded : {false, true}) {
     for (bool partial : {false, true}) {

@@ -662,8 +662,20 @@ void CleanStitching(
     if (!flag("pipeline.application.complete-configuration") || !hm::StitcherOwnsCleanup(config))
       continue;
     ClaimPipelineGame(launch.game, owned_game, owned_token);
-    const auto cancelled = [] { return interrupted.load(std::memory_order_relaxed) != 0; };
-    if (cancelled())
+    // The desktop may own this recording on the cleaner's behalf. That claim
+    // remains the authority through every edit and the final deletion.
+    const auto operation_token = hm::game_operation::Authorization(launch.game);
+    const auto check_cleanup = [&](const GameConfigTransactionLock& transaction) {
+      const auto status = transaction.RequireActiveOperation(operation_token);
+      if (absl::IsCancelled(status))
+        Stop(SIGTERM);
+      if (!status.ok())
+        return status;
+      if (interrupted.load(std::memory_order_relaxed))
+        return absl::CancelledError("Stitching cleanup cancelled");
+      return absl::OkStatus();
+    };
+    if (interrupted.load(std::memory_order_relaxed))
       throw Failure(absl::CancelledError("Stitching cleanup cancelled"));
     auto saved = YAML::Clone(launch.saved_game);
     std::string owner = args.expected_invalidation.value_or("");
@@ -708,8 +720,7 @@ void CleanStitching(
           hm::get_node_as(saved, "hstream_ui.stitching_calibration.artifacts_invalidated", false))
         throw Failure(
             absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion"));
-      if (cancelled())
-        throw Failure(absl::CancelledError("Stitching cleanup cancelled"));
+      Status(check_cleanup(*lock));
       if (recovered_output || reference_edited)
         Status(publish_game_config(launch.game, YAML::Dump(saved) + "\n"));
     }
@@ -718,11 +729,11 @@ void CleanStitching(
         (active && !owner.empty() &&
          hm::get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "features");
     if (HasStitchingReframeIntent(saved))
-      Take(CancelStitchingReframeIntent(launch.game, saved["hstream_ui"]["stitching_calibration"], cancelled));
+      Take(CancelStitchingReframeIntent(launch.game, saved["hstream_ui"]["stitching_calibration"], check_cleanup));
     hm::ScopedStepTimer timer("calibration", "invalidate", from_points ? "control-points" : "all");
     Status(
-        from_points ? clean_stitching_artifacts_from_control_points(launch.game.string(), owner, nullptr, cancelled)
-                    : clean_stitching_artifacts(launch.game.string(), owner, nullptr, cancelled));
+        from_points ? clean_stitching_artifacts_from_control_points(launch.game.string(), owner, nullptr, check_cleanup)
+                    : clean_stitching_artifacts(launch.game.string(), owner, nullptr, check_cleanup));
     return;
   }
   throw Failure(absl::FailedPreconditionError("No active hmstitcher configuration is eligible for cleaning"));

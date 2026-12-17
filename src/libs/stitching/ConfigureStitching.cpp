@@ -1998,7 +1998,7 @@ absl::Status clean_stitching_artifacts_impl(
     bool preserve_synchronized_inputs,
     const std::string& expected_invalidation_id,
     size_t* removed_count,
-    const std::function<bool()>& is_cancelled) {
+    const StitchingCleanupCheck& check_cleanup) {
   if (removed_count)
     *removed_count = 0;
   if (game_dir.empty()) {
@@ -2074,8 +2074,8 @@ absl::Status clean_stitching_artifacts_impl(
   auto clean_pattern = [&](const std::string& pattern) {
     return clean_files_matching(hm::game_storage::StateDirectory(game_dir_path), pattern, removed_files);
   };
-  if (is_cancelled && is_cancelled())
-    return absl::CancelledError("Stitching cleanup cancelled before artifact deletion");
+  if (check_cleanup)
+    HM_RETURN_IF_ERROR(check_cleanup(**config_transaction));
   HM_RETURN_IF_ERROR(clean_pattern("hm_project.pto"));
   HM_RETURN_IF_ERROR(clean_pattern("autooptimiser_out.pto"));
   HM_RETURN_IF_ERROR(clean_pattern("*.pto"));
@@ -2130,18 +2130,18 @@ absl::Status clean_stitching_artifacts(
     const std::string& game_dir,
     const std::string& expected_invalidation_id,
     size_t* removed_files,
-    const std::function<bool()>& is_cancelled) {
+    const StitchingCleanupCheck& check_cleanup) {
   return clean_stitching_artifacts_impl(
-      game_dir, /*preserve_synchronized_inputs=*/false, expected_invalidation_id, removed_files, is_cancelled);
+      game_dir, /*preserve_synchronized_inputs=*/false, expected_invalidation_id, removed_files, check_cleanup);
 }
 
 absl::Status clean_stitching_artifacts_from_control_points(
     const std::string& game_dir,
     const std::string& expected_invalidation_id,
     size_t* removed_files,
-    const std::function<bool()>& is_cancelled) {
+    const StitchingCleanupCheck& check_cleanup) {
   return clean_stitching_artifacts_impl(
-      game_dir, /*preserve_synchronized_inputs=*/true, expected_invalidation_id, removed_files, is_cancelled);
+      game_dir, /*preserve_synchronized_inputs=*/true, expected_invalidation_id, removed_files, check_cleanup);
 }
 
 enum class SeamValidationMode {

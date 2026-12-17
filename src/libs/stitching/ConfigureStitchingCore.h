@@ -578,7 +578,7 @@ absl::Status clean_stitching_artifacts(
     const std::string& game_dir,
     const std::string& expected_invalidation_id = {},
     size_t* removed_files = nullptr,
-    const std::function<bool()>& is_cancelled = {});
+    const StitchingCleanupCheck& check_cleanup = {});
 
 // Invalidates control-point generation and every artifact that depends on it,
 // while preserving camera orientation and synchronization results.
@@ -586,7 +586,7 @@ absl::Status clean_stitching_artifacts_from_control_points(
     const std::string& game_dir,
     const std::string& expected_invalidation_id = {},
     size_t* removed_files = nullptr,
-    const std::function<bool()>& is_cancelled = {});
+    const StitchingCleanupCheck& check_cleanup = {});
 
 absl::Status configure_orientation(
     const std::string& game_dir,
