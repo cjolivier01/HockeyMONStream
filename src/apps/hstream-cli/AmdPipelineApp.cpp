@@ -694,16 +694,9 @@ void CleanStitching(
             args.start ? *args.start : Take(hm::program::ResolveProgramPlaybackStart(launch.configuration));
         Status(ValidateStitchingCleanupPlaybackStart(saved, start));
       }
-      if (owner.empty() && active &&
-          hm::get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending")
-        owner = hm::get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
-      Status(validate_pending_stitching_invalidation(saved, owner));
+      owner = Take(ResolveStitchingCleanupOwner(saved, owner, active));
       if (edit.publish)
         Status(ValidatePendingStitchingCleanup(saved, saved));
-      if (!owner.empty() && !HasStitchingReframeIntent(saved) &&
-          hm::get_node_as(saved, "hstream_ui.stitching_calibration.artifacts_invalidated", false))
-        throw Failure(
-            absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion"));
       Status(check_cleanup(*lock));
       if (edit.publish)
         Status(publish_game_config(launch.game, YAML::Dump(saved) + "\n"));

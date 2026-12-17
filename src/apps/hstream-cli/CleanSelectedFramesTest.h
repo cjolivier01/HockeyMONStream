@@ -191,10 +191,17 @@ inline bool CheckSelectedCleanup(
       "stitching: {stitch_frame_time: '00:00:05', manual_control_points: saved}\n");
   saved["stitching"]["calibration_frame_selection"] = Selected(game);
   const auto original = YAML::Dump(saved) + "\n# Keep the complete selection on refusal\n";
-  const auto reset = [&] {
-    std::ofstream(path) << original;
+  const auto reset = [&](const std::string& document) {
+    std::ofstream(path) << document;
     std::ofstream(seam) << "generated seam";
     std::ofstream(left) << "synchronized input";
+  };
+  const auto refuses = [&](const std::string& document, const std::vector<const char*>& args) {
+    reset(document);
+    if (run(args) || !fs::exists(seam) || !fs::exists(left))
+      return false;
+    std::ifstream after(path);
+    return std::string(std::istreambuf_iterator<char>(after), {}) == document;
   };
   const auto flags = [](const char* time, const char* points) {
     return std::vector<const char*>{"--clean", time, "--options=pipeline.hmstitcher.calibration-frame-count=2", points};
@@ -207,32 +214,58 @@ inline bool CheckSelectedCleanup(
        {flags(new_time, "--options=hstream_ui.stitching_calibration.control_points=bad"),
         flags("--stitch-frame-time=invalid", limit),
         stale}) {
-    reset();
-    if (run(invalid) || !fs::exists(seam) || !fs::exists(left))
-      return false;
-    std::ifstream after(path);
-    if (std::string(std::istreambuf_iterator<char>(after), {}) != original)
+    if (!refuses(original, invalid))
       return false;
   }
-  for (const char* time : {"00:00:02", "00:00:05"}) {
-    const std::string option = std::string("--stitch-frame-time=") + time;
-    reset();
-    auto replacement = flags(option.c_str(), limit);
-    if (option == "--stitch-frame-time=00:00:05")
-      replacement.push_back("--clean-expected-invalidation-id=promoted");
-    if (!run(replacement) || fs::exists(seam) || fs::exists(left))
-      return false;
-    const auto after = YAML::LoadFile(path.string());
-    const auto calibration = after["hstream_ui"]["stitching_calibration"];
-    if (after["stitching"]["calibration_frame_selection"] || after["stitching"]["manual_control_points"] ||
-        calibration["match_snapshot"] || calibration["frame_count"].as<int>() != 2 ||
-        calibration["control_points"].as<int>() != 600 ||
-        calibration["invalidation_id"].as<std::string>() == "promoted" ||
-        after["stitching"]["stitch_frame_time"].as<std::string>() != time)
+  auto reserved = YAML::Clone(saved);
+  auto stamp = reserved["hstream_ui"]["stitching_calibration"];
+  stamp["backend_generation"]["invalidation_id"] = "promoted";
+  stamp["backend_generation"]["stitch_frame_time"] = "00:00:05";
+  const char* guard = "--clean-expected-invalidation-id=promoted";
+  // A matching guard protects a running capture's selected inputs.
+  stamp["status"] = "pending";
+  const auto pending = YAML::Dump(reserved) + "\n";
+  auto guarded_replacement = flags(new_time, "--options=hstream_ui.stitching_calibration.control_points=750");
+  guarded_replacement.push_back(guard);
+  if (!refuses(pending, guarded_replacement))
+    return false;
+  // Promoting a finished experiment retains its capture receipt. A deliberate
+  // replacement can supersede that completed owner with or without a time change.
+  stamp["status"] = "complete";
+  const auto completed = YAML::Dump(reserved) + "\n";
+  for (const bool has_receipt : {false, true}) {
+    for (const char* time : {"00:00:02", "00:00:05"}) {
+      const std::string option = std::string("--stitch-frame-time=") + time;
+      reset(has_receipt ? completed : original);
+      auto replacement = flags(option.c_str(), limit);
+      if (has_receipt || option == "--stitch-frame-time=00:00:05")
+        replacement.push_back(guard);
+      if (!run(replacement) || fs::exists(seam) || fs::exists(left))
+        return false;
+      const auto after = YAML::LoadFile(path.string());
+      const auto calibration = after["hstream_ui"]["stitching_calibration"];
+      const auto owner = calibration["invalidation_id"].as<std::string>();
+      if (after["stitching"]["calibration_frame_selection"] || after["stitching"]["manual_control_points"] ||
+          calibration["match_snapshot"] || calibration["backend_generation"] ||
+          calibration["frame_count"].as<int>() != 2 || calibration["control_points"].as<int>() != 600 ||
+          calibration["status"].as<std::string>() != "pending" || owner.empty() || owner == "promoted" ||
+          after["stitching"]["stitch_frame_time"].as<std::string>() != time)
+        return false;
+    }
+  }
+  saved["stitching"].remove("calibration_frame_selection");
+  // Removing an explicit reference equal to the baseline still needs an admitted cleanup.
+  auto redundant = YAML::Clone(saved);
+  redundant["stitching"]["stitch_frame_time"] = "00:00:00";
+  auto calibration = redundant["hstream_ui"]["stitching_calibration"];
+  calibration["artifacts_invalidated"] = true;
+  for (const char* status : {"complete", "pending"}) {
+    calibration["status"] = status;
+    const auto document = YAML::Dump(redundant) + "\n# Preserve the game when cleanup is refused\n";
+    if (!refuses(document, {"--clean", guard, "--stitch-frame-time=00:00:00"}))
       return false;
   }
   // A completed calibration from before backend receipts also gets a new generation on a reference edit.
-  saved["stitching"].remove("calibration_frame_selection");
   std::ofstream(path) << saved;
   if (!run({"--clean", "--clean-expected-invalidation-id=promoted", new_time}))
     return false;

@@ -4051,21 +4051,23 @@ game:
       if (!expect(selected.ok(), "Reserved player selection must bind its source pair"))
         return 1;
       auto state = (*selected)["hstream_ui"]["stitching_calibration"];
-      state["status"] = "pending";
       state["invalidation_id"] = "current-owner";
       state["backend_generation"]["invalidation_id"] = "current-owner";
       state["backend_generation"]["stitch_frame_time"] = "00:00:08";
-      std::ofstream(path) << *selected << '\n';
-      const auto before = YAML::Dump(YAML::LoadFile(path.string()));
-      hm::Configurator resumed("reserved-selected-frames", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
-      const bool loaded =
-          resumed.configure().ok() && resumed.apply_config_item("stitching.calibration_frame_count", "2").ok();
-      const auto changed = resumed.reconcile_stitch_frame_time_override("00:00:09", "current-owner");
-      if (!absl::IsAborted(changed.status()))
-        std::cerr << "Guarded selected-frame override returned " << changed.status() << '\n';
-      ok &= expect(
-          loaded && absl::IsAborted(changed.status()) && YAML::Dump(YAML::LoadFile(path.string())) == before,
-          "A guarded count change must not release a reserved frame plan before checking its reference");
+      for (const char* status : {"pending", "complete"}) {
+        state["status"] = status;
+        std::ofstream(path) << *selected << '\n';
+        const auto before = YAML::Dump(YAML::LoadFile(path.string()));
+        hm::Configurator resumed("reserved-selected-frames", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+        const bool loaded =
+            resumed.configure().ok() && resumed.apply_config_item("stitching.calibration_frame_count", "2").ok();
+        const auto changed = resumed.reconcile_stitch_frame_time_override("00:00:09", "current-owner");
+        if (!absl::IsAborted(changed.status()))
+          std::cerr << "Guarded selected-frame override returned " << changed.status() << '\n';
+        ok &= expect(
+            loaded && absl::IsAborted(changed.status()) && YAML::Dump(YAML::LoadFile(path.string())) == before,
+            "Ordinary configuration must retain a guarded capture's reserved frame plan");
+      }
     }
     const fs::path no_count_dir = games / "selected-frame-missing-count";
     fs::create_directories(no_count_dir);

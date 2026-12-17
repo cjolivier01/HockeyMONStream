@@ -177,6 +177,20 @@ absl::Status ValidateStitchingCleanupPlaybackStart(const YAML::Node& game, uint6
   return absl::InvalidArgumentError(std::string("Invalid reserved stitching capture: ") + error.what());
 }
 
+absl::StatusOr<std::string> ResolveStitchingCleanupOwner(
+    const YAML::Node& game, std::string expected_owner, bool active_stitcher) try {
+  if (expected_owner.empty() && active_stitcher &&
+      get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "pending")
+    expected_owner = get_node_value(game, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+  HM_RETURN_IF_ERROR(validate_pending_stitching_invalidation(game, expected_owner));
+  if (!expected_owner.empty() && !HasStitchingReframeIntent(game) &&
+      get_node_as(game, "hstream_ui.stitching_calibration.artifacts_invalidated", false))
+    return absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion");
+  return expected_owner;
+} catch (const YAML::Exception& error) {
+  return absl::InvalidArgumentError(std::string("Invalid stitching cleanup state: ") + error.what());
+}
+
 absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::Node& config) {
   const auto ui_value = get_node(config, "hstream_ui.stitching_calibration.frame_count");
   const auto canonical_value = get_node(config, "stitching.calibration_frame_count");
@@ -371,16 +385,18 @@ absl::StatusOr<std::string> ReplaceSelectedFrameCount(
       return absl::InvalidArgumentError(
           "Explicit calibration frame count conflicts with HM_STITCH_CALIBRATION_FRAME_COUNT");
   }
+  bool replace_completed = false;
   if (!expected_invalidation_id.empty()) {
     HM_RETURN_IF_ERROR(validate_stitching_generation_owner(game, expected_invalidation_id));
+    replace_completed = standalone_cleanup &&
+        get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "complete";
     std::optional<std::string> bound;
     HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(game));
-    if (bound)
+    if (bound && !replace_completed)
       return absl::AbortedError("Changing the reserved frame count requires a new calibration generation");
   }
   std::string invalidation_id = expected_invalidation_id;
-  if (invalidation_id.empty() ||
-      (standalone_cleanup && get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "complete")) {
+  if (invalidation_id.empty() || replace_completed) {
     HM_ASSIGN_OR_RETURN(invalidation_id, new_invalidation_id());
   }
   remove_yaml_key_path(game, {"stitching", "calibration_frame_selection"});

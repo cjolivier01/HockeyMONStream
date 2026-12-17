@@ -8131,8 +8131,17 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
     config_["stitching"]["stitch_frame_time"] = *edit.fixed_reference;
     return false;
   }
-  if (edit.publish)
+  if (edit.publish) {
+    if (clean_only) {
+      const auto owner = edit.changed
+          ? get_node_value(latest, "hstream_ui.stitching_calibration.invalidation_id", std::string())
+          : expected_invalidation_id;
+      bool active;
+      HM_ASSIGN_OR_RETURN(active, get_yaml_bool_value(config_, "pipeline.hmstitcher.enable", false));
+      HM_RETURN_IF_ERROR(stitching::ResolveStitchingCleanupOwner(latest, owner, active).status());
+    }
     HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(latest) + "\n"));
+  }
 
   if (check_selection && !get_node(latest, selection_path)) {
     remove_yaml_key_path(config_, {"stitching", "calibration_frame_selection"});
