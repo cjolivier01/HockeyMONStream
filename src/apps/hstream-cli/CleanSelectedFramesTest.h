@@ -391,6 +391,17 @@ inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launch
   files.Write(no_limit);
   if (files.run({"--clean", guard}) || !files.Kept(no_limit))
     return Failed("a guarded cleanup admitted a pending generation without its control-point limit");
+  // Under a guard a stamp without a frame count has the baseline's. The comparison comes before
+  // a reference edit, which stamps the launch's count: afterwards the two would agree.
+  std::ofstream(files.defaults) << "stitching: {calibration_frame_count: 8}\n";
+  files.Write(no_count);
+  bool refused = true;
+  for (const auto& flags :
+       std::vector<std::vector<std::string>>{{"--clean", guard}, {"--clean", guard, "--stitch-frame-time=00:00:02"}})
+    refused = refused && !files.run(flags) && files.Kept(no_count);
+  fs::remove(files.defaults);
+  if (!refused)
+    return Failed("a guarded cleanup admitted a frame count that its pending generation does not have");
   return true;
 }
 
