@@ -29,18 +29,16 @@
 #include <string_view>
 #include <thread>
 
+#include "AmdCalibrationAssets.h"
 #include "AmdPipelineOptions.h"
 #include "AmdPlaybackRecord.h"
 #include "AmdProgressScreen.h"
-#include "PipelineAssetOptions.h"
 #include "PlaybackProgress.h"
 #include "RuntimePropertyAllowlist.h"
-#include "StitchingCalibrationMode.h"
 #include "TelemetryConfiguration.h"
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/gst-plugins/gst-amd-program/AmdProgramGraph.h"
 #include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
-#include "hstream/src/libs/assets/AssetManager.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
@@ -80,7 +78,6 @@
 #include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
-#include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
@@ -237,30 +234,6 @@ std::unique_ptr<hm::gpu::VaStereoVideo> OpenProgramCameras(
           cancelled));
 }
 
-void PrepareCalibrationAssets(
-    const hm::program::ProgramLaunchConfig& launch,
-    bool solve,
-    const std::function<bool()>& cancelled) {
-  using hm::assets::AssetManager;
-  const std::vector<std::filesystem::path> files{launch.application_file};
-  const auto calibration_assets = [](YAML::Node config) {
-    hm::pipeline_internal::configure_stitching_calibration_pipeline(hm::pipeline_internal::pipeline_asset_root(config));
-    hm::pipeline_internal::defer_inference_asset_discovery(config);
-  };
-  Status(AssetManager::EnsureRequired(files, calibration_assets, {}, cancelled));
-  if (!solve)
-    return;
-  const auto matcher = Take(hm::stitching::resolve_control_point_matcher(launch.configuration.values));
-  const auto provider = Take(hm::stitching::read_control_point_execution_provider(launch.configuration.values));
-  const auto selected = hm::onnx::InitialExecutionProvider(provider);
-  const auto name = Take(hm::stitching::feature_matcher_asset_to_ensure(matcher, selected));
-  if (!name.empty()) {
-    const auto target = Take(hm::stitching::feature_matcher_model_target_path(matcher, selected));
-    const auto verified = Take(AssetManager::EnsureNamedAtPath(files, calibration_assets, name, target, {}, cancelled));
-    Status(hm::stitching::bind_feature_matcher_model_path(matcher, verified.target, selected));
-  }
-}
-
 void EnforceCalibrationCount(const char* name, unsigned count) {
   if (const char* current = std::getenv(name); current && *current) {
     unsigned requested{};
@@ -308,9 +281,10 @@ hm::program::ProgramCalibrationRequest Calibrate(
   // the rink mask. Use the camera paths and offsets that made those maps.
   const bool pending_mask = reserved.cleanup == Cleanup::kNone && hm::program::HasPendingProgramMask(launch.saved_game);
   const bool reuse_maps = reserved.alignment_complete || pending_mask;
+  const bool reuse_cameras = Take(hm::program::ReuseAmdCalibrationCameras(launch.saved_game, reuse_maps));
   hm::program::ProgramCalibrationRequest playback{args.saved_stitch_time, reserved.owner};
   auto& completed = playback.restart.emplace();
-  if (reuse_maps) {
+  if (reuse_cameras) {
     completed.camera_fingerprint = Take(hm::stitching::CalibrationCameraFingerprint(launch.saved_game));
     auto saved = Take(
         hm::program::LoadProgramLaunchConfig(
@@ -352,8 +326,8 @@ hm::program::ProgramCalibrationRequest Calibrate(
       return playback;
   }
   check();
-  if (!reuse_maps || make_mask)
-    PrepareCalibrationAssets(launch, !reuse_maps, cancelled);
+  Status(hm::program::PrepareAmdCalibrationAssets(
+      launch.application_file, launch.configuration.values, launch.saved_game, reuse_cameras, make_mask, cancelled));
   check();
   if (reserved.cleanup != Cleanup::kNone) {
     const auto cleanup = reserved.cleanup;
@@ -378,7 +352,7 @@ hm::program::ProgramCalibrationRequest Calibrate(
     // reference that this generation reserved, including --stitch-frame-time.
     launch.configuration.values["stitching"]["stitch_frame_time"] = reference;
   }
-  if (!reuse_maps) {
+  if (!reuse_cameras) {
     auto fresh = Take(
         hm::program::PrepareCalibrationSources(
             launch.game, launch.configuration, launch.saved_game, reserved.owner, args.force_reconfigure, cancelled));

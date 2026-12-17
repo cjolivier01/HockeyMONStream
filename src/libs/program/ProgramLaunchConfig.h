@@ -19,6 +19,9 @@ struct SavedProgramCalibrationInputs {
   bool has_mask;
 };
 
+// Complete saved playlists and synchronization offsets for reopening calibrated cameras.
+absl::StatusOr<bool> HasSavedProgramCalibrationSources(const YAML::Node& saved);
+
 // Advisory file metadata for stage selection. The calibration reservation repeats this check
 // under the publication locks, and the playback loader verifies the actual generation.
 absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInputs(

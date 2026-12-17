@@ -129,9 +129,7 @@ absl::Status LoadProgramAnalytics(
   return absl::OkStatus();
 }
 } // namespace
-absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInputs(
-    const std::filesystem::path& game,
-    const YAML::Node& saved) {
+absl::StatusOr<bool> HasSavedProgramCalibrationSources(const YAML::Node& saved) {
   if (!saved.IsMap())
     return absl::InvalidArgumentError("Saved game configuration must be a map");
   for (const char* path :
@@ -147,11 +145,11 @@ absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInpu
     if (node && !node->IsNull() && !node->IsMap())
       return absl::InvalidArgumentError(std::string(path) + " must be a map");
   }
-  SavedProgramCalibrationInputs result{true, true, false};
+  bool has_sources = true;
   for (const std::string role : {"left", "right"}) {
     const auto videos = get_node(saved, "game.videos." + role);
     if (!videos || videos->IsNull() || (videos->IsSequence() && !videos->size())) {
-      result.has_sources = false;
+      has_sources = false;
     } else {
       if (!videos->IsSequence())
         return absl::InvalidArgumentError("Camera chapters must be a sequence: " + role);
@@ -161,13 +159,21 @@ absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInpu
     }
     const auto offset = CameraOffset(saved, role);
     if (!offset || offset->IsNull()) {
-      result.has_sources = false;
+      has_sources = false;
     } else {
       const auto frames = offset->as<double>(-1.);
       if (!std::isfinite(frames) || frames < 0.)
         return absl::InvalidArgumentError("Camera synchronization must be a finite nonnegative frame offset: " + role);
     }
   }
+  return has_sources;
+}
+
+absl::StatusOr<SavedProgramCalibrationInputs> InspectSavedProgramCalibrationInputs(
+    const std::filesystem::path& game,
+    const YAML::Node& saved) {
+  SavedProgramCalibrationInputs result{false, true, false};
+  HM_ASSIGN_OR_RETURN(result.has_sources, HasSavedProgramCalibrationSources(saved));
   const auto directory = game_storage::StateDirectory(game);
   const auto present = [&](const std::string& name) -> absl::StatusOr<bool> {
     const auto path = directory / name;

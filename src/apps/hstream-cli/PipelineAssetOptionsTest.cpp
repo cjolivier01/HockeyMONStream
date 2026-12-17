@@ -1,3 +1,4 @@
+#include "AmdCalibrationAssets.h"
 #include "PipelineAssetOptions.h"
 
 #include <filesystem>
@@ -137,6 +138,51 @@ int main(int argc, char** argv) {
   ok &= expect(
       !inference["pipeline"].IsDefined(),
       "asset discovery options must not create synthetic pipeline children inside inference configs");
+
+  // A geometry-only save keeps the original matcher in its config. It can run
+  // on a machine that has the PTO and cameras but neither ONNX model.
+  const auto offline_app = root / "configs" / "offline.yaml";
+  // This regular file blocks creation of the model directory before any download.
+  std::ofstream(root / "pretrained" / "offline") << "unavailable";
+  auto app_config = YAML::LoadFile((root / "configs" / "app.yaml").string());
+  auto rink_asset = app_config["pretrained-assets"][0];
+  rink_asset["name"] = "ice-rink-mask2former-swin-s";
+  rink_asset["on-demand"] = false;
+  rink_asset["path"] = "../pretrained/offline/rink.onnx";
+  std::ofstream(offline_app) << app_config;
+  const auto missing_matcher = root / "missing-dedode.onnx";
+  ::setenv("HM_DEDODE_LIGHTGLUE_ONNX_MODEL", missing_matcher.c_str(), 1);
+  const auto reframe = YAML::Load(R"(
+game:
+  videos: {left: [left.mp4], right: [right.mp4]}
+  stitching: {frame_offsets: {left: 0, right: 2}}
+stitching: {control_point_matcher: dedode-lightglue, control_point_execution_provider: cpu}
+hstream_ui: {stitching_calibration: {status: pending, reframe: {version: 1}}}
+)");
+  const auto prepare = [&](const YAML::Node& saved, bool make_mask) -> absl::Status {
+    const auto cameras = hm::program::ReuseAmdCalibrationCameras(saved, false);
+    if (!cameras.ok())
+      return cameras.status();
+    return hm::program::PrepareAmdCalibrationAssets(offline_app, saved, saved, *cameras, make_mask, {});
+  };
+  ok &= expect(prepare(reframe, false).ok(), "A saved view with an omitted mask required calibration assets");
+  ok &= expect(!prepare(reframe, true).ok(), "A saved view ignored assets needed for a requested mask");
+  auto unresolved = YAML::Clone(reframe);
+  unresolved["game"]["stitching"].remove("frame_offsets");
+  ok &= expect(!prepare(unresolved, false).ok(), "An unresolved legacy view skipped orientation asset preparation");
+  rink_asset["path"] = "../pretrained/model.bin";
+  std::ofstream(offline_app) << app_config;
+  ok &= expect(
+      prepare(reframe, true).ok() && prepare(unresolved, false).ok(),
+      "A saved view attempted to open the unavailable matcher after preparing its required assets");
+  auto solve = YAML::Clone(reframe);
+  solve["hstream_ui"]["stitching_calibration"].remove("reframe");
+  const auto fresh = prepare(solve, true);
+  ok &= expect(
+      !fresh.ok() && fresh.message().find(missing_matcher.string()) != std::string::npos,
+      "A fresh solve skipped verification of its selected matcher");
+  solve["stitching"]["manual_control_points"] = std::string(64, 'a');
+  ok &= expect(prepare(solve, true).ok(), "A solve using immutable edited matches looked up the automatic matcher");
 
   fs::remove_all(root);
   return ok ? 0 : 1;
