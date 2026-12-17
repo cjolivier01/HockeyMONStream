@@ -590,7 +590,10 @@ cc_test(
         "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml",
         "//configs:play_tracker_config.yaml", "//configs:config_infer_yolov8m_hockey_roles.yaml",
     ],
-    deps = [":blend_settings", ":calibration_generation", ":launch_config", "//src/libs/stitching:player_frame_selection"],
+    deps = [
+        ":blend_settings", ":calibration_generation", ":launch_config",
+        "//src/libs/stitching:calibration_matches", "//src/libs/stitching:player_frame_selection", "@opencv_linux//:opencv",
+    ],
 )
 
 cc_library(

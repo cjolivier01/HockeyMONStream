@@ -523,7 +523,13 @@ absl::StatusOr<std::string> CalibrationMatchSourceContext(const YAML::Node& conf
     const auto stitching = optional_child(config, "stitching");
     const auto game_config = optional_child(config, "game");
     const auto videos = optional_child(game_config, "videos");
-    context["anchor_ns"] = hm::stitch_frame_time_to_nanoseconds(saved_stitch_frame_time(config).value_or("00:00:00"));
+    const auto selection = optional_child(stitching, "calibration_frame_selection");
+    const auto explicit_time = optional_child(stitching, "stitch_frame_time");
+    // A promoted plan binds the physical pairs separately. Its version-1 match
+    // bundle recorded zero when the game inherited its reference at scan time.
+    const bool inherited_selection = selection && !selection.IsNull() && (!explicit_time || explicit_time.IsNull());
+    const auto reference = inherited_selection ? "00:00:00" : saved_stitch_frame_time(config).value_or("00:00:00");
+    context["anchor_ns"] = hm::stitch_frame_time_to_nanoseconds(reference);
     const auto native_offsets = optional_child(optional_child(game_config, "stitching"), "frame_offsets");
     const auto offsets = native_offsets && !native_offsets.IsNull()
         ? native_offsets

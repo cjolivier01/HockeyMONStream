@@ -9,8 +9,11 @@
 #include <stdexcept>
 #include <string_view>
 
+#include <opencv2/imgcodecs.hpp>
+
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/ProgramCalibrationGeneration.h"
+#include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 
 namespace {
@@ -64,6 +67,40 @@ YAML::Node SelectedPlan(const fs::path& game_dir, YAML::Node& saved) {
   Check(fingerprint.ok(), fingerprint.status().ToString());
   plan.fingerprint = *fingerprint;
   return st::PlayerFrameSelectionPlanYaml(plan);
+}
+hm::stitching::CalibrationMatchSet RetainEditedMatches(const fs::path& game, YAML::Node& saved) {
+  namespace st = hm::stitching;
+  const auto plan = st::ParsePlayerFrameSelectionPlan(saved["stitching"]["calibration_frame_selection"]);
+  Check(plan.ok(), plan.status().ToString());
+  st::CalibrationMatchSet set;
+  set.selection_fingerprint = plan->fingerprint;
+  const auto context = st::CalibrationMatchSourceContext(saved, game);
+  Check(context.ok(), context.status().ToString());
+  set.source_context = *context;
+  const auto matcher = st::resolve_control_point_matcher(saved);
+  Check(matcher.ok(), matcher.status().ToString());
+  set.matcher = *matcher;
+  auto& frame = set.frames.emplace_back();
+  for (size_t side = 0; side < 2; ++side) {
+    frame.images[side] = game / (side ? "right.png" : "left.png");
+    frame.sizes[side] = {8, 8};
+    Check(cv::imwrite(frame.images[side].string(), cv::Mat::zeros(frame.sizes[side], CV_8UC3)), "Cannot write still");
+    const auto& source = plan->selected.front().pair.cameras[side];
+    frame.source_paths[side] = source.path;
+    frame.source_seconds[side] = double(source.source_pts_ns) / st::kPlayerFrameSecond;
+  }
+  frame.matches = {{{1, 2}, {3, 4}, 0.9f}};
+  const auto automatic = st::PublishCalibrationMatches(game, set);
+  Check(automatic.ok(), automatic.status().ToString());
+  set.manual = true;
+  set.automatic_fingerprint = *automatic;
+  frame.matches.front().left.x = 2;
+  const auto edited = st::PublishCalibrationMatches(game, set);
+  Check(edited.ok(), edited.status().ToString());
+  saved["stitching"]["manual_control_points"] = *edited;
+  auto retained = st::LoadCalibrationMatches(game, *edited);
+  Check(retained.ok(), retained.status().ToString());
+  return *retained;
 }
 struct Fixture {
   fs::path root;
@@ -275,6 +312,8 @@ int main(int argc, char** argv) {
     selected["stitching"].remove("stitch_frame_time");
     selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected);
     Check(hm::stitching::validate_player_frame_selection_sources(selected).ok(), "Invalid historical frame selection");
+    const auto edited = RetainEditedMatches(game_dir, selected);
+    Check(hm::stitching::ValidateCalibrationMatchInputs(edited, selected, game_dir, 1).ok(), "Invalid retained edit");
     Write(saved_path, selected);
     user["stitching"]["stitch_frame_time"] = "00:00:05";
     Write(user_dir / "hstream.yaml", user);
@@ -288,6 +327,15 @@ int main(int argc, char** argv) {
             !after_reserve["stitching"]["stitch_frame_time"] &&
             hm::stitching::validate_player_frame_selection_sources(after_reserve).ok(),
         "Reserving the inherited reference invalidated the pending frame selection");
+    Check(
+        after_reserve["stitching"]["manual_control_points"].as<std::string>() == edited.fingerprint &&
+            hm::stitching::ValidateCalibrationMatchInputs(edited, after_reserve, game_dir, 1).ok(),
+        "Reserving the inherited reference invalidated edits to the promoted frames");
+    auto changed_offsets = YAML::Clone(after_reserve);
+    changed_offsets["game"]["stitching"]["frame_offsets"]["right"] = 1;
+    Check(
+        absl::IsFailedPrecondition(hm::stitching::ValidateCalibrationMatchInputs(edited, changed_offsets, game_dir, 1)),
+        "A different synchronized pair retained the same manual matches");
     user.remove("stitching");
     Write(user_dir / "hstream.yaml", user);
 
