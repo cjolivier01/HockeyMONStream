@@ -178,12 +178,10 @@ reporting and rejects GPU stages before launch. Use Bazel's default sandbox on
 that host; local execution aliases VA headers to `/usr/include` and breaks GCC's
 `include_next` resolution.
 
-The shared reframe Auto-playlist regression passes with ROCm on `ripper`,
-including deferred discovery and legacy recovery. When it was run, full
-CLI/orientation builds hit a CUDA/HIP header conflict in
-`src/libs/common/Surface.cpp`. That source builds for ROCm now, and the
-reframe run has not been tried again: this check does not qualify an AMD
-reframe run.
+The shared reframe Auto-playlist test passes with ROCm on `ripper`, including
+deferred discovery and legacy recovery. A saved Qt leveling edit also ran
+through the shipped CLI on both AMD GPUs.
+[Saved alignment hardware checks](#amd-stitching-calibration-graph)
 
 ## Implemented paths
 
@@ -1125,7 +1123,7 @@ separates the two runners item by item.
 | --- | --- | --- |
 | Decode and encode | VA H.264/HEVC stereo readers and HEVC/MP4 output in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
 | Allocation and pairing | Bounded VA DMA-BUF pools, HIP imports and exact stereo clock | Broader codec/device qualification |
-| Stitching | Fresh or saved alignment, timed ice mask and HIP `hm-cupano` playback | Live rotation and saved-view reframe qualification |
+| Stitching | Fresh or saved alignment, a saved leveling edit, timed ice mask and HIP `hm-cupano` playback | Live rotation and other saved-view edits |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
 | Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
 | Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
@@ -1456,6 +1454,15 @@ test still needs the on-demand diagnostic frame capture to verify the displayed
 frame after a jump. Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched
 archive in the desktop prevents that launch. Stitched archive output in this mode,
 standalone clean commands, live Program rotation, and scoreboard polygon selection remain open.
+
+A Qt Save on a private, completed 14-chapter recording requested a −1.25°
+pitch adjustment. The shipped CLI applied the saved edit on the Radeon 780M
+and RX 9060 XT. Both runs kept all 159 control points, the input project and
+both camera stills, generated new maps, completed the requested generation
+and played 15 Stitched frames. The two hosts produced different canvases
+from the same input and edit. With Hugin 2025.0.1 the 780M produced 1907×608,
+and with Hugin 2023.0.0 the RX 9060 XT produced 1923×602. The cause of the
+dimension difference and other saved-view edits remain open.
 
 ## Shared Program configuration
 
