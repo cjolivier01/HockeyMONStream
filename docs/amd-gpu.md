@@ -1492,9 +1492,10 @@ The four before it stitched their 60 pairs, closed the MP4 and then stopped at
 the fixture's seek with `Playlist chapter changed after discovery` for one of
 the copy's chapters: the VA playlist's chapter identity check, in code this
 change does not touch. `one_pass_stitcher_hip_test` passes before and after.
-`saved_stitcher_graph_test` fails there with `border[0] == 255` (120) at
-`SavedStitcherGraphTest.cpp:219`, at master (`e443e2b70`), before the change
-and with it alike.
+At `e443e2b70` the saved-graph test still expected a red arena edge. The
+shared Play overlay draws it in RGBA (120, 126, 136, 255). Checking the
+three color channels at the original pixel on the odd-width panorama passed
+on the RX 9060 XT and the Radeon 780M.
 
 The lock's records, in seconds, over four loads of each copy at load averages
 of 3.3 to 5.8. Each copy's first load on that host, which read the files from

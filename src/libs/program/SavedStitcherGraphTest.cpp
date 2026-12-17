@@ -210,15 +210,15 @@ struct Output {
       g_assert_cmpint(std::abs(green - ExpectedGreen(native[camera], self.rec709)), <=, 4);
     }
     if (self.render_camera && people) {
-      // The policy draws the saved ice arena in red. Read its left border on
+      // The Play layer draws the saved ice arena in gray. Read its left border on
       // the odd-width panorama to exercise the actual HIP stride and fence.
       std::array<uint8_t, 4> border{};
       const auto* edge =
           static_cast<const uint8_t*>(image.dataPtr) + 80 * image.pitch + 4 * int(camera->arena_box().left);
       g_assert_cmpint(hipMemcpy(border.data(), edge, border.size(), hipMemcpyDeviceToHost), ==, hipSuccess);
-      g_assert_cmpuint(border[0], ==, 255);
-      g_assert_cmpuint(border[1], ==, 64);
-      g_assert_cmpuint(border[2], ==, 64);
+      g_assert_cmpuint(border[0], ==, 120);
+      g_assert_cmpuint(border[1], ==, 126);
+      g_assert_cmpuint(border[2], ==, 136);
     }
     gst_buffer_unmap(buffer, &descriptor);
     self.camera_pts.push_back(GST_BUFFER_PTS(buffer));
