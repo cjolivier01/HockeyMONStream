@@ -84,6 +84,19 @@ int main() {
           !bare({"--clean", "--benchmark-stitching"}).ok() &&
               !bare({"--clean-from-control-points", "--benchmark-detection"}).ok(),
           "A benchmark cleaned stitching artifacts");
+      // GLib takes a value on a flag: these name the same cleanups.
+      clean = bare({"--clean=1"});
+      Check(clean.ok() && clean->clean == AmdCleanMode::kAll, "--clean=1 is not a full cleanup");
+      clean = bare({"--clean-from-control-points=1"});
+      Check(clean.ok() && clean->clean == AmdCleanMode::kControlPoints, "--clean-from-control-points=1 lost its scope");
+      // What a launch without a game or a sink is told is unchanged, and a cleanup needs only the game.
+      for (const auto& incomplete :
+           {bare({}), hm::program::ParseAmdPipelineOptions({"hstream-cli", "--enable-sinks=FAKE"})})
+        Check(
+            !incomplete.ok() && incomplete.status().message() == "Program requires --game-id and --enable-sinks",
+            "A launch without a game or a sink got another message");
+      const auto no_game = hm::program::ParseAmdPipelineOptions({"hstream-cli", "--clean"});
+      Check(!no_game.ok() && no_game.status().message() == "--game-id is required", "A cleanup without a game");
     }
     result = parse({"--clip-end-time=01:02.5"});
     Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
@@ -230,6 +243,11 @@ int main() {
              {"--progress-ui", "--progress-ui-graph", "--progress-ui-no-graph"}})
       Check(!parse(extra).ok(), "A malformed progress screen launch was accepted");
     Check(!hm::program::ParseAmdPipelineOptions({"hstream-cli", "--enable-sinks=FAKE"}).ok(), "Missing game accepted");
+    // Last, because GLib's own help would end this test: without it --help is an option nobody
+    // knows, and nothing is printed.
+    Check(
+        !hm::program::ParseAmdPipelineOptions({"hstream-cli", "-g", "game", "--clean", "--help"}, /*help=*/false).ok(),
+        "A parse without help took --help");
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

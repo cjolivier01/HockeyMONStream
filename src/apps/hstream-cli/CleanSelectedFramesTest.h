@@ -345,6 +345,15 @@ inline YAML::Node PendingSolve() {
       "stitching: {camera_fov: broken-for-playback}\n");
 }
 
+// An application whose stitcher is active. Its stage resumes the pending generation it finds, which
+// gives a cleanup that generation as its owner without a guard.
+inline std::string ActiveStitcher(const fs::path& game) {
+  const auto application = game.parent_path().parent_path() / "active-stitcher.yaml";
+  std::ofstream(application) << "application: {stage: 0, complete-configuration: 1}\n"
+                             << "hmstitcher: {enable: 1, one-pass-mode: 1}\n";
+  return application.string();
+}
+
 // A saved configuration that is not a map is refused before anything is removed or rewritten.
 // A file with no document in it is a game without settings, and cleans.
 inline bool CheckConfigurationMustBeMap(const fs::path& game, const Launcher& launcher) {
@@ -410,12 +419,9 @@ inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launch
   fs::remove(files.defaults);
   if (!refused)
     return Failed("a guarded cleanup admitted a frame count that its pending generation does not have");
-  // An application whose stitcher is active resumes the pending generation it finds, which gives
-  // the cleanup that generation as its owner without a guard. A reference edit starts a
-  // generation of its own instead, stamped with the launch's count.
-  const std::string application = (game.parent_path().parent_path() / "active-stitcher.yaml").string();
-  std::ofstream(application) << "application: {stage: 0, complete-configuration: 1}\n"
-                             << "hmstitcher: {enable: 1, one-pass-mode: 1}\n";
+  // An active stitcher's stage owns the pending generation as a guard does. A reference edit
+  // starts a generation of its own instead, stamped with the launch's count.
+  const std::string application = ActiveStitcher(game);
   files.Write(no_limit);
   if (files.run({"-c", application, "--clean"}) || !files.Kept(no_limit))
     return Failed("an active stitcher's cleanup admitted a pending generation without its control-point limit");
@@ -541,6 +547,39 @@ inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher)
   fs::remove(files.defaults);
   if (!lower_layers)
     return Failed("lower-layer aliases displaced the worker's canonical saved frame count");
+  // A launch can name its count in the stamp's own spelling. Where a reference option or a
+  // pending view edit makes the NVIDIA configurator take the saved stamp for its own, that count
+  // has to stay: the cleaner compares it once more after the redundant reference is dropped or
+  // the view edit cancelled.
+  const std::string same_time = "--stitch-frame-time=00:00:00";
+  const std::string application = ActiveStitcher(game);
+  auto redundant = YAML::Clone(canonical_game);
+  redundant["stitching"]["stitch_frame_time"] = "00:00:00";
+  auto viewed = YAML::Clone(canonical_game);
+  viewed["hstream_ui"]["stitching_calibration"]["stale_from"] = "canvas";
+  viewed["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
+  viewed["hstream_ui"]["stitching_calibration"]["reframe"]["desired_owner"] = "solve";
+  for (const auto& owner : std::vector<std::vector<std::string>>{{guard}, {"-c", application}}) {
+    const auto with = [&](std::vector<std::string> flags) {
+      flags.insert(flags.begin(), owner.begin(), owner.end());
+      return flags;
+    };
+    const std::string count = "--options=hstream_ui.stitching_calibration.frame_count=";
+    const std::string who = owner.size() == 1 ? "a guarded cleanup" : "an active stitcher's cleanup";
+    files.Write(redundant);
+    if (files.run(with({"--clean", same_time, count + "4"})) || !files.Kept(redundant))
+      return Failed(who + " took a stamp-spelled count that its pending solve does not have");
+    if (!files.run(with({"--clean", same_time, count + "3"})) || fs::exists(files.seam) ||
+        files.Load()["stitching"]["stitch_frame_time"])
+      return Failed(who + " lost the launch's stamp-spelled count with the redundant reference");
+    files.Write(canonical_game);
+    if (!files.run(with({"--clean", same_time, count + "3"})) || fs::exists(files.seam))
+      return Failed(who + " lost the launch's stamp-spelled count at a reference that changes nothing");
+    files.Write(viewed);
+    if (!files.run(with({"--clean", count + "3"})) || fs::exists(files.seam) ||
+        files.Load()["hstream_ui"]["stitching_calibration"]["reframe"])
+      return Failed(who + " lost the launch's stamp-spelled count with the view edit it cancelled");
+  }
   auto legacy_sampling = YAML::Clone(canonical_game);
   legacy_sampling["stitching"]["control_point_limit"] = 400;
   legacy_sampling["hstream_ui"]["stitching_calibration"].remove("control_points");
@@ -683,7 +722,9 @@ inline bool CheckFreshSampling(const fs::path& game, const Launcher& launcher) {
   return true;
 }
 
-// A game without private settings has none after its cleanup either.
+// A game without private settings has none after its cleanup either. A reference edit gives it
+// some: the ones the same edit saves for a game whose settings file holds no document, which are
+// the new solve's stamp and what the cleanup itself publishes.
 inline bool CheckNoSettingsCreated(const fs::path& game, const Launcher& launcher) {
   const CleanGame files(game, launcher);
   for (const std::string mode : {"--clean", "--clean-from-control-points"}) {
@@ -691,6 +732,44 @@ inline bool CheckNoSettingsCreated(const fs::path& game, const Launcher& launche
     files.Artifacts();
     if (!files.run({mode}) || fs::exists(files.seam) || fs::exists(files.config))
       return Failed(mode + " failed on a game without private settings or created them");
+  }
+  std::string saved[2];
+  for (const bool empty_file : {true, false}) {
+    fs::remove(files.config);
+    if (empty_file)
+      files.WriteText("# No game overrides\n");
+    else
+      files.Artifacts();
+    if (!files.run({"--clean", "--stitch-frame-time=00:00:02"}) || fs::exists(files.seam) || !fs::exists(files.config))
+      return Failed("a reference edit failed on a game without private settings or saved none");
+    auto document = files.Load();
+    auto stamp = document["hstream_ui"]["stitching_calibration"];
+    if (stamp["status"].as<std::string>() != "pending" || stamp["invalidation_id"].as<std::string>().empty())
+      return Failed("a reference edit on a game without private settings started no solve");
+    stamp.remove("invalidation_id");
+    saved[empty_file] = YAML::Dump(document);
+  }
+  if (saved[0] != saved[1])
+    return Failed(
+        "a reference edit saved other settings for a game without a settings file:\n" + saved[0] + "\n" + saved[1]);
+  return true;
+}
+
+// GLib takes a value on a flag, so --clean=1 names a cleanup as --clean does, with its scope and
+// its guard.
+inline bool CheckFlagValues(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const auto saved = PendingSolve();
+  files.Write(saved);
+  if (!files.run({"--clean=1"}) || fs::exists(files.seam) || fs::exists(files.left))
+    return Failed("--clean=1 did not clean");
+  files.Write(saved);
+  if (!files.run({"--clean-from-control-points=1"}) || fs::exists(files.seam) || !fs::exists(files.left))
+    return Failed("--clean-from-control-points=1 did not clean from the control points on");
+  for (const std::string mode : {"--clean=1", "--clean-from-control-points=1"}) {
+    files.Write(saved);
+    if (files.run({mode, "--clean-expected-invalidation-id=stale"}) || !files.Kept(saved))
+      return Failed(mode + " ignored a stale guard");
   }
   return true;
 }

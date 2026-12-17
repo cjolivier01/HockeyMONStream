@@ -3412,6 +3412,168 @@ game:
   }
 
   {
+    // reconcile_stitch_frame_time_override serves the standalone cleaner too. What it does for a
+    // cleanup alone must stay out of an ordinary launch that calls it for the same game.
+    const auto dir = games / "ordinary-reference" / "_hockeymon";
+    fs::create_directories(dir);
+    const auto path = dir / "config.yaml";
+    struct Outcome {
+      bool ready;
+      absl::StatusOr<bool> edit;
+      YAML::Node saved, effective;
+    };
+    using Options = std::vector<std::pair<std::string, std::string>>;
+    const auto reconcile = [&](const std::string& game,
+                               bool clean_only,
+                               const std::string& time,
+                               const std::string& owner,
+                               const Options& options) {
+      std::ofstream(path) << game;
+      hm::Configurator launch(
+          "ordinary-reference", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, clean_only);
+      bool ready = launch.configure().ok();
+      for (const auto& [key, value] : options)
+        ready = ready && launch.apply_config_item(key, value).ok();
+      auto edit = launch.reconcile_stitch_frame_time_override(time, owner, clean_only);
+      return Outcome{ready, std::move(edit), YAML::LoadFile(path.string()), YAML::Clone(launch.config())};
+    };
+    const auto unchanged = [](const Outcome& outcome, const std::string& game) {
+      return YAML::Dump(outcome.saved) == YAML::Dump(YAML::Load(game));
+    };
+    const auto stamp = [](const std::string& fields) {
+      return "hstream_ui: {stitching_calibration: {invalidation_id: solve, " + fields + "}}\n";
+    };
+    const Options active{{"pipeline.hmstitcher.enable", "1"}};
+    // This test's user settings name 00:00:08, so that is the reference a game inherits.
+    const std::string inherited = "00:00:08", other = "00:00:05", pending = "status: pending, stale_from: input, ";
+
+    // An active stage with a pending solve that records no limit: the cleaner owns that solve and
+    // refuses it, and a launch goes on to the checks it always made.
+    const auto no_limit = stamp(pending + "frame_count: 3");
+    auto ordinary = reconcile(no_limit, false, inherited, {}, active);
+    auto cleanup = reconcile(no_limit, true, inherited, {}, active);
+    ok &= expect(
+        ordinary.ready && ordinary.edit.ok() && !*ordinary.edit && cleanup.ready && !cleanup.edit.ok() &&
+            unchanged(cleanup, no_limit),
+        "Only a cleanup compares the pending solve its stage resumes when the reference starts none");
+
+    // A completed calibration without a capture receipt, edited under its guard: a launch keeps
+    // the ID it was given and a cleanup issues the next solve's.
+    const auto completed = stamp("status: complete, control_points: 750, frame_count: 3");
+    ordinary = reconcile(completed, false, other, "solve", {});
+    cleanup = reconcile(completed, true, other, "solve", {});
+    const auto owner_of = [](const Outcome& outcome) {
+      return outcome.saved["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
+    };
+    ok &= expect(
+        ordinary.ready && ordinary.edit.ok() && *ordinary.edit && owner_of(ordinary) == "solve" && cleanup.ready &&
+            cleanup.edit.ok() && *cleanup.edit && !owner_of(cleanup).empty() && owner_of(cleanup) != "solve",
+        "Only a cleanup replaces the ID of a completed calibration that it edits under its guard");
+
+    // A live output authorization stops a cleanup here. A launch meets it where it always did.
+    const auto live_owner = hm::stitching::current_live_stitched_output_owner_process();
+    ok &= expect(live_owner.ok(), "The test process must have a live-output identity");
+    if (live_owner.ok()) {
+      const auto live = stamp(pending + "control_points: 750, frame_count: 3") +
+          "rink: {stitched_output_generation: g1, stitched_output_pending_generation: g2,"
+          " stitched_output_pending_authorization_id: a1, stitched_output_pending_owner_process: '" +
+          *live_owner + "'}\n";
+      ordinary = reconcile(live, false, inherited, {}, {});
+      cleanup = reconcile(live, true, inherited, {}, {});
+      ok &= expect(
+          ordinary.ready && ordinary.edit.ok() && !*ordinary.edit && unchanged(ordinary, live) && cleanup.ready &&
+              absl::IsAborted(cleanup.edit.status()) && unchanged(cleanup, live),
+          "Only a cleanup is stopped here by a live stitched-output authorization");
+    }
+
+    // The desktop already cleaned this pending solve, and the game keeps a redundant reference.
+    // A launch drops the reference and resumes the solve; a cleanup has nothing left to do.
+    const auto applied = stamp(pending + "control_points: 750, frame_count: 3, artifacts_invalidated: true") +
+        "stitching: {stitch_frame_time: '" + inherited + "'}\n";
+    ordinary = reconcile(applied, false, inherited, {}, active);
+    cleanup = reconcile(applied, true, inherited, {}, active);
+    ok &= expect(
+        ordinary.ready && ordinary.edit.ok() && !*ordinary.edit && !ordinary.saved["stitching"]["stitch_frame_time"] &&
+            cleanup.ready && absl::IsAborted(cleanup.edit.status()) && unchanged(cleanup, applied),
+        "Only a cleanup refuses a redundant reference on a solve whose cleanup is already recorded");
+
+    // A launch keeps the counts it names, canonical and in the stamp's spelling, as they were
+    // read: its later comparison refuses the conflict. A cleanup takes the saved stamp's count
+    // for the canonical key and keeps the stamp-spelled one the launch named.
+    const auto counted = stamp(pending + "control_points: 750, frame_count: 3");
+    ordinary = reconcile(counted, false, other, {}, {{"stitching.calibration_frame_count", "8"}});
+    ok &= expect(
+        ordinary.ready && ordinary.edit.ok() && *ordinary.edit &&
+            ordinary.effective["stitching"]["calibration_frame_count"].as<int>() == 8,
+        "A launch's canonical frame count was replaced by the saved stamp's");
+    const Options spelled{{"hstream_ui.stitching_calibration.frame_count", "3"}};
+    ordinary = reconcile(counted, false, inherited, {}, {{"hstream_ui.stitching_calibration.frame_count", "8"}});
+    cleanup = reconcile(stamp(pending + "control_points: 750"), true, inherited, "solve", spelled);
+    const auto effective_count = [](const Outcome& outcome) {
+      const auto count = outcome.effective["hstream_ui"]["stitching_calibration"]["frame_count"];
+      return count ? count.as<int>() : 0;
+    };
+    ok &= expect(
+        ordinary.ready && ordinary.edit.ok() && effective_count(ordinary) == 3 && cleanup.ready && cleanup.edit.ok() &&
+            effective_count(cleanup) == 3,
+        "The saved stamp replaces a launch's stamp-spelled count for a launch, and not for a cleanup");
+  }
+
+  {
+    // A cleanup and a forced launch both cancel a pending view edit and take the saved stamp for
+    // their own. The cleanup keeps a count it named in the stamp's spelling, which its last
+    // comparison reads by rank. The forced launch drops it with the rest of its stamp, as before,
+    // and stages its capture with the game's count.
+    const auto dir = games / "view-count" / "_hockeymon";
+    fs::create_directories(dir);
+    const auto path = dir / "config.yaml", seam = dir / "seam_file.png";
+    const std::string viewed =
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: view, stale_from: canvas,"
+        " control_points: 750, artifacts_invalidated: true, reframe: {desired_owner: view}}}\n"
+        "stitching: {calibration_frame_count: 3}\n";
+    struct Launched {
+      bool ready;
+      absl::Status status;
+      YAML::Node stamp;
+    };
+    // A configuration that completes publishes the solve's sampling to the worker's environment.
+    const char* const published[] = {"HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT"};
+    std::optional<std::string> previous[2];
+    for (size_t i = 0; i < 2; ++i)
+      if (const char* value = std::getenv(published[i]))
+        previous[i] = value;
+    const auto launch_with = [&](bool clean, const std::string& count) {
+      for (const char* name : published)
+        g_unsetenv(name);
+      std::ofstream(path) << viewed;
+      std::ofstream(seam) << "seam";
+      hm::Configurator launch("view-count", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, clean);
+      const bool ready = launch.configure().ok() &&
+          launch.underlay_config("pipeline", canonical_clean_pipeline_path.string()) &&
+          launch.apply_config_item("hstream_ui.stitching_calibration.frame_count", count).ok();
+      auto status =
+          launch.complete_configuration(/*force=*/!clean, clean, false, clean ? "view" : "", false, -1.0, root);
+      return Launched{ready, std::move(status), YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"]};
+    };
+    const auto cleaned = launch_with(true, "3");
+    ok &= expect(
+        cleaned.ready && absl::IsCancelled(cleaned.status) && !fs::exists(seam) && !cleaned.stamp["reframe"] &&
+            cleaned.stamp["invalidation_id"].as<std::string>() == "view",
+        "A cleanup that cancels a view edit must keep the stamp-spelled count it named and clean");
+    const auto forced = launch_with(false, "8");
+    for (size_t i = 0; i < 2; ++i) {
+      if (previous[i])
+        g_setenv(published[i], previous[i]->c_str(), TRUE);
+      else
+        g_unsetenv(published[i]);
+    }
+    ok &= expect(
+        forced.ready && !forced.stamp["reframe"] && forced.stamp["invalidation_id"].as<std::string>() != "view" &&
+            forced.stamp["frame_count"] && forced.stamp["frame_count"].as<int>() == 3,
+        "A forced launch that cancels a view edit must take the saved stamp whole and stage the game's count");
+  }
+
+  {
     const auto dir = games / "playback-start-claim" / "_hockeymon";
     fs::create_directories(dir);
     const auto path = dir / "config.yaml";
@@ -4038,6 +4200,22 @@ game:
               overridden.config()["stitching"]["stitch_frame_time"].as<std::string>() == "00:00:08",
           "Reference-time changes must fail without changing the saved player frames; unchanged overrides must "
           "preserve the plan's stored anchor even when inherited settings make it redundant");
+    }
+    // A cleanup is about to keep or replace the selected plan it loaded, so settings another
+    // writer saved since then stop it here. A launch goes on to the checks it always made.
+    for (const bool clean_only : {false, true}) {
+      ok &= expect(reset_promoted(), "selected concurrent-change fixture must publish");
+      hm::Configurator launch(
+          "selected-frame-input-overrides", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, clean_only);
+      const auto loaded = launch.configure();
+      auto rewritten = YAML::Clone(promoted);
+      rewritten["hstream_ui"]["keep"] = true;
+      const bool published = hm::stitching::publish_game_config(input_override_dir, YAML::Dump(rewritten) + "\n").ok();
+      const auto reconciled = launch.reconcile_stitch_frame_time_override("00:00:08", {}, clean_only);
+      ok &= expect(
+          loaded.ok() && published &&
+              (clean_only ? absl::IsAborted(reconciled.status()) : reconciled.ok() && !*reconciled),
+          "Only a cleanup is stopped here by settings saved after it loaded a selected plan");
     }
     const char* previous_environment_count = g_getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
     const std::optional<std::string> saved_environment_count =

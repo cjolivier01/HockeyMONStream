@@ -110,13 +110,29 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       Check(document || !fs::exists(path), "Cleanup created config.yaml for a game without private settings");
     }
   }
-  // A launch that names no cleanup selects its runtime before it parses, as it always did. The
-  // runtime this test names does not exist, so neither --help nor an unknown option gets further.
+  // A launch that is no valid cleanup selects its runtime before it reports anything, as it always
+  // did. The runtime this test names does not exist, so neither --help nor an unknown option gets
+  // further. With no runtime named both reach GLib's parser: usage for one, a refusal for the other.
   for (const char* flag : {"--help", "--no-such-option"})
     Check(
         exit_code(start({flag})) == 78,
         std::string("A launch without a cleanup parsed its options before selecting a runtime: ") + flag);
+  // A valid launch that names no cleanup is none: it selects its runtime and removes nothing.
+  write(saved);
+  Check(
+      exit_code(start({"--enable-sinks=FAKE"})) == 78 && fs::exists(seam) && fs::exists(left),
+      "A launch that names no cleanup skipped the runtime selection or cleaned");
+  unsetenv("HSTREAM_AMD_VA_RUNTIME");
+  unsetenv("HSTREAM_AMD_MIGRAPHX_RUNTIME");
+  const int help = exit_code(start({"--help"})), unknown = exit_code(start({"--no-such-option"}));
+  setenv("HSTREAM_AMD_VA_RUNTIME", "/no-such-va-runtime", 1);
+  setenv("HSTREAM_AMD_MIGRAPHX_RUNTIME", "/no-such-migraphx-runtime", 1);
+  Check(help == 0, "--help did not print the usage and succeed: " + std::to_string(help));
+  Check(unknown == 1, "An unknown option was not refused by the parser: " + std::to_string(unknown));
   const auto launcher = [&](const std::vector<const char*>& flags) { return run({flags.begin(), flags.end()}); };
+  Check(
+      hm::cli_test::CheckFlagValues(game, launcher),
+      "A flag spelled with a value must name the same cleanup, without a runtime");
   Check(
       hm::cli_test::CheckSelectedCleanup(game, launcher),
       "Selection replacement must validate the launch sampling before publishing or deleting artifacts");
