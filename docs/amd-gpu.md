@@ -39,8 +39,12 @@ primary detector reproduced NVIDIA's inputs on all 32 pinned frames.
 The shipped FP32 hockey-roles detector passed on both AMD GPUs against
 the RTX 5090 using the configured TensorRT batch size and native math settings.
 In full-frame mode 1,436 of 1,437 matched boxes met both tolerances. Tiled
-inference had 1,433 of 1,435. The corpus produced person and official detections.
-Goalie coverage remains open. The automatic low-memory NVIDIA profile selects roles FP16,
+inference had 1,433 of 1,435. That corpus produced person and official
+detections. On a second 32-frame corpus, both Radeons matched all nine
+full-frame goalie boxes and all eight tiled goalie boxes from the RTX 5090.
+[Goalie qualification](panorama-detector-qualification.md#goalie-detections-during-game-play)
+
+The automatic low-memory NVIDIA profile selects roles FP16,
 while AMD keeps FP32. Both AMD devices missed its 99% gate in both modes.
 Against two RTX 5090 engines built with the low-memory settings, stock AMD FP32
 reached 97.42–97.70% full frame and 98.05% tiled.
