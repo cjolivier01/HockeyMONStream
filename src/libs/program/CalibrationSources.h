@@ -19,6 +19,8 @@ struct CalibrationSources {
   std::array<std::vector<std::filesystem::path>, 2> chapters;
   std::array<double, 2> frame_offsets;
   std::array<media::FrameFlip, 2> flips;
+  // The private camera configuration committed with these synchronized sources.
+  std::string camera_fingerprint;
 };
 
 // Called after the caller has claimed the game and reserved its generation.

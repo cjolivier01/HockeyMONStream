@@ -11,6 +11,8 @@ struct AmdCalibrationGraphRequest {
   gpu::VaStereoVideo& reader;
   AmdCalibrationPass pass;
   std::string invalidation_id, run_generation, mask_time;
+  // From the cached alignment reservation or the transaction that synchronized fresh sources.
+  std::string camera_fingerprint;
   GstClockTime position, playback_start;
   std::function<bool()> cancelled;
   // Set only on success to the artifact generation confirmed by this pass.

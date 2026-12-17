@@ -83,6 +83,7 @@
 #include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
 namespace {
 // The explicitly selected graph also runs when capture needs its telemetry writer.
@@ -307,7 +308,9 @@ std::string Calibrate(
   // the rink mask. Use the camera paths and offsets that made those maps.
   const bool pending_mask = reserved.cleanup == Cleanup::kNone && hm::program::HasPendingProgramMask(launch.saved_game);
   const bool reuse_maps = reserved.alignment_complete || pending_mask;
+  std::string camera_fingerprint;
   if (reuse_maps) {
+    camera_fingerprint = Take(hm::stitching::RinkMaskCameraFingerprint(launch.saved_game));
     auto saved = Take(
         hm::program::LoadProgramLaunchConfig(
             args.game,
@@ -315,7 +318,7 @@ std::string Calibrate(
             args.options,
             args.settings_overlay,
             hm::program::LaunchStages::kStitching));
-    Status(hm::program::ValidateSavedMaskSources(saved, launch.saved_game));
+    Status(hm::stitching::ValidateRinkMaskCameraFingerprint(saved.saved_game, camera_fingerprint));
     Status(hm::program::ValidateSavedMaskSources(saved, saved.saved_game));
     launch.chapters = std::move(saved.chapters);
     launch.frame_offsets = saved.frame_offsets;
@@ -380,6 +383,7 @@ std::string Calibrate(
     launch.chapters = std::move(fresh.chapters);
     launch.frame_offsets = fresh.frame_offsets;
     launch.flips = fresh.flips;
+    camera_fingerprint = std::move(fresh.camera_fingerprint);
   }
   const auto node = RenderNode(launch.amd.gpu_id);
   Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
@@ -402,7 +406,17 @@ std::string Calibrate(
     std::string generation;
     Status(
         hm::program::RunAmdCalibrationGraph(
-            {launch, *reader, pass, reserved.owner, token, mask_time, position, start, cancelled, &generation}));
+            {launch,
+             *reader,
+             pass,
+             reserved.owner,
+             token,
+             mask_time,
+             camera_fingerprint,
+             position,
+             start,
+             cancelled,
+             &generation}));
     if (pass == AmdCalibrationPass::kAlignment)
       Status(hm::program::CompleteProgramAlignment(launch, reserved.owner, generation, !make_mask));
   };

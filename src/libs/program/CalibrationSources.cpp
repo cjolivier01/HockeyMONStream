@@ -10,6 +10,7 @@
 #include "hstream/src/libs/stitching/CalibrationPlaylists.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
 namespace hm::program {
 namespace fs = std::filesystem;
@@ -135,6 +136,7 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
     }
     const auto merged = stitching::apply_game_config_diff(reserved_game, saved, latest);
     HM_RETURN_IF_ERROR(stitching::validate_player_frame_selection_sources(merged));
+    HM_ASSIGN_OR_RETURN(result.camera_fingerprint, stitching::RinkMaskCameraFingerprint(merged));
     const auto serialized = YAML::Dump(merged);
     if (serialized != YAML::Dump(latest))
       HM_RETURN_IF_ERROR(stitching::publish_game_config(game, serialized + "\n"));

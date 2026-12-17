@@ -17,6 +17,7 @@ namespace fs = std::filesystem;
 
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
 namespace {
 void Check(bool condition, const std::string& detail) {
@@ -177,6 +178,10 @@ void CheckSources(const fs::path& game) {
           prepared->flips[0] == hm::media::FrameFlip{true, false} && !prepared->flips[1].enabled(),
       "Synchronized lag and per-camera flips");
   auto saved = YAML::LoadFile(state.string());
+  const auto fingerprint = hm::stitching::RinkMaskCameraFingerprint(saved);
+  Check(
+      fingerprint.ok() && prepared->camera_fingerprint == *fingerprint,
+      "Fresh sources must carry the fingerprint of the synchronized camera state they published");
   Check(
       saved["game"]["videos"]["left"].size() == 2 && saved["game"]["videos"]["right"].size() == 1 &&
           saved["game"]["stitching"]["frame_offsets"]["left"].as<double>() == 0 &&

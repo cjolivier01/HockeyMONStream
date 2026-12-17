@@ -12,6 +12,7 @@
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -132,7 +133,16 @@ void Run(const char* application, bool automatic_mask) {
   const auto alignment =
       automatic_mask ? program::AmdCalibrationPass::kAlignmentWithAutoMask : program::AmdCalibrationPass::kAlignment;
   program::AmdCalibrationGraphRequest pass{
-      launch, *reader, alignment, owner, "alignment", mask_time, position, playback_start, {}};
+      launch,
+      *reader,
+      alignment,
+      owner,
+      "alignment",
+      mask_time,
+      Take(stitching::RinkMaskCameraFingerprint(config)),
+      position,
+      playback_start,
+      {}};
   launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 250;
   Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Unreserved point budget accepted");
   launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 500;
@@ -242,6 +252,18 @@ void Run(const char* application, bool automatic_mask) {
         absl::IsFailedPrecondition(stale) && !read_saved()["rink"]["mask_frame"].IsDefined(),
         "Rink mask accepted an open reader with different synchronization");
     launch.frame_offsets = inputs.frame_offsets;
+
+    // The reader and offsets are unchanged. Its synchronization receipt belongs
+    // to the reserved inputs even when the edit precedes graph startup.
+    changed = YAML::Clone(original);
+    const auto chapter = inputs.chapters[0].front().filename().string();
+    auto starts = changed["game"]["stitching"]["input_start_times"];
+    starts[chapter] = starts[chapter].as<double>(0.) + 5.;
+    Check(stitching::publish_game_config(game, YAML::Dump(changed) + "\n"));
+    const auto edited = program::RunAmdCalibrationGraph(pass);
+    Check(
+        absl::IsAborted(edited) && YAML::Dump(read_saved()) == YAML::Dump(changed),
+        "Rink mask adopted a camera start receipt edited after its reservation");
     Check(stitching::publish_game_config(game, YAML::Dump(original) + "\n"));
   }
   Check(reader->Seek(pass.position));
