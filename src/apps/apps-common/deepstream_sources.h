@@ -363,6 +363,10 @@ gboolean link_uri_source_audio_src(NvDsSrcBin* bin, GstElement* sinkelem);
  */
 gboolean create_multi_source_bin(guint num_sub_bins, NvDsSourceConfig* configs, NvDsSrcParentBin* bin);
 
+// After the source hierarchy reaches NULL, drop its extra decoder and
+// capture pool references before bringing up another generation.
+void release_stopped_uri_playlist_decoders(NvDsSrcParentBin* parent);
+
 /** Release playlist storage after callbacks are suspended and the graph reaches NULL. */
 void release_uri_playlist_generation_state(NvDsSrcParentBin* bin);
 

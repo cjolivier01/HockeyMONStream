@@ -412,12 +412,20 @@ cc_test(
 
 
 cc_test(
+    name = "preview_queue_task_test",
+    srcs = ["PreviewQueueTask.cpp", "PreviewQueueTask.h", "PreviewQueueTaskTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    deps = ["@gstreamer"],
+)
+
+cc_test(
     name = "pipeline_graceful_stop_test",
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = [
         "PipelineGracefulStopTest.cpp",
         "deepstream_app.cpp",
+        "PreviewQueueTask.cpp",
         "configurator.cpp",
     ] + glob(["*.h"]),
     copts = HSTREAM_CLI_COPTS,
