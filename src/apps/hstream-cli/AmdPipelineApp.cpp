@@ -683,6 +683,11 @@ void CleanStitching(
           std::filesystem::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
       if (YAML::Dump(latest) != YAML::Dump(saved))
         throw Failure(absl::AbortedError("Game settings changed before stitching cleanup"));
+      // A reserved capture overrides inherited defaults. Only settings supplied
+      // for this launch can disagree with it. The dedicated edit is reconciled below.
+      const auto requested = args.saved_stitch_time ? std::nullopt
+          : hm::get_node(launch.configuration.layers.back(), "stitching.stitch_frame_time");
+      Status(checked_stitch_frame_reference(saved, requested).status());
       bool publish = args.saved_stitch_time && OverrideCleanReference(launch, *args.saved_stitch_time, saved, owner);
       if (owner.empty() && active &&
           hm::get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending")

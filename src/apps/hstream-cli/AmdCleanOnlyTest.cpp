@@ -133,6 +133,41 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       !run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(precleaned),
       "Repeated guarded cleanup deleted an artifact produced after invalidation");
 
+  auto reserved = YAML::Clone(saved);
+  auto reservation = reserved["hstream_ui"]["stitching_calibration"];
+  reservation["control_points"] = 750;
+  reservation["frame_count"] = 4;
+  auto claim = reservation["backend_generation"];
+  claim["invalidation_id"] = "solve";
+  claim["stitch_frame_time"] = "00:00:07";
+  const auto overlay = configs / "runtime-settings.yaml";
+  std::ofstream(overlay) << "stitching: {stitch_frame_time: '00:00:08'}\n";
+  for (const std::string& option :
+       {std::string("--options=stitching.stitch_frame_time=00:00:08"), "--settings-overlay=" + overlay.string()}) {
+    write(reserved);
+    Check(
+        !run({"--clean", guard, option}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(reserved),
+        "A launch setting conflicted with the reserved reference but cleanup deleted its artifacts");
+  }
+  auto inconsistent = YAML::Clone(reserved);
+  inconsistent["stitching"]["stitch_frame_time"] = "00:00:08";
+  write(inconsistent);
+  Check(
+      !run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(inconsistent),
+      "Cleanup admitted a private preference that disagreed with its reserved reference");
+  write(reserved);
+  Check(
+      run({"--clean", guard}) && !fs::exists(seam) && !load()["stitching"]["stitch_frame_time"],
+      "An inherited default displaced the compact game's reserved reference");
+  write(reserved);
+  Check(
+      run({"--clean",
+           guard,
+           "--settings-overlay=" + overlay.string(),
+           "--options=stitching.stitch_frame_time=00:00:07.000"}) &&
+          !fs::exists(seam) && !load()["stitching"]["stitch_frame_time"],
+      "Cleanup rejected an equivalent reference supplied above the settings overlay");
+
   const std::string changed_time = "--stitch-frame-time=-00:00:01.500";
   auto abandoned = YAML::Clone(precleaned);
   abandoned["rink"]["stitched_output_pending_generation"] = "old-interrupted-output";
