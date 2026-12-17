@@ -623,7 +623,7 @@ bool OverrideCleanReference(
   bool replaced = false;
   if (const auto selection = hm::get_node(game, "stitching.calibration_frame_selection");
       selection && !Take(player_frame_selection_fingerprint(game)).empty()) {
-    const auto count = Take(ExplicitSelectedFrameCount(launch.configuration.values, launch.configuration.ranks));
+    const auto count = Take(hm::config::ExplicitCalibrationFrameCount(launch.configuration.values, launch.configuration.ranks));
     if (count && *count != (*selection)["selected"].size()) {
       owner = Take(ReplaceSelectedFrameCount(game, *count, owner));
       replaced = true;

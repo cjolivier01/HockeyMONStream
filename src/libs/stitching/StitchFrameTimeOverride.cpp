@@ -10,6 +10,7 @@
 #include <limits>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/utils.h"
@@ -265,26 +266,27 @@ absl::Status ValidatePendingStitchingCleanup(
   HM_ASSIGN_OR_RETURN(count, persisted_stitching_calibration_frame_count(game));
   HM_RETURN_IF_ERROR(enforce_stitching_control_points_environment(points, /*publish=*/false));
 
-  size_t launch_points;
-  HM_ASSIGN_OR_RETURN(launch_points, persisted_stitching_control_points(effective));
-  if (points != launch_points)
+  int launch_points;
+  HM_ASSIGN_OR_RETURN(launch_points, read_control_point_limit(effective));
+  if (points != static_cast<size_t>(launch_points))
     return absl::AbortedError("Stitching control-point limit changed before cleanup");
-  // Only an explicit count change accompanying a dedicated reference edit can
-  // release a promoted plan. Workers then take the requested count for its successor.
-  const auto selection = get_node(game, "stitching.calibration_frame_selection");
-  std::optional<size_t> replacement;
-  if (edit_reference && selection && !selection->IsNull()) {
-    HM_ASSIGN_OR_RETURN(replacement, ExplicitSelectedFrameCount(effective, ranks));
-    if (replacement && *replacement == (*selection)["selected"].size())
-      replacement.reset();
-  }
-  if (!replacement) {
-    size_t launch_count;
+  std::optional<size_t> requested;
+  HM_ASSIGN_OR_RETURN(requested, config::ExplicitCalibrationFrameCount(effective, ranks));
+  size_t launch_count = count;
+  if (requested) {
+    launch_count = *requested;
+  } else if (get_node(effective, "stitching.calibration_frame_count")) {
+    HM_ASSIGN_OR_RETURN(launch_count, config::EffectiveCalibrationFrameCount(effective, ranks));
+  } else {
+    // A newly edited private document may have only the saved UI count, without any baseline layer.
     HM_ASSIGN_OR_RETURN(launch_count, persisted_stitching_calibration_frame_count(effective));
-    if (count != launch_count)
-      return absl::AbortedError("Stitching calibration frame count changed before cleanup");
   }
-  return enforce_stitching_calibration_frame_count_environment(replacement.value_or(count), /*publish=*/false);
+  const auto selection = get_node(game, "stitching.calibration_frame_selection");
+  const bool replaces_selection =
+      edit_reference && requested && selection && !selection->IsNull() && *requested != (*selection)["selected"].size();
+  if (count != launch_count && !replaces_selection)
+    return absl::AbortedError("Stitching calibration frame count changed before cleanup");
+  return enforce_stitching_calibration_frame_count_environment(launch_count, /*publish=*/false);
 } catch (const YAML::Exception& error) {
   return absl::InvalidArgumentError(std::string("Invalid pending stitching calibration: ") + error.what());
 }
@@ -295,32 +297,6 @@ absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(co
     return persisted_stitching_calibration_frame_count(config);
   }
   return configured_stitching_calibration_frame_count_from_environment();
-}
-
-absl::StatusOr<std::optional<size_t>> ExplicitSelectedFrameCount(
-    const YAML::Node& effective,
-    const std::map<std::string, int>& ranks) {
-  std::optional<YAML::Node> requested_value;
-  // Only CLI-explicit entries participate (rank 3). At that same layer,
-  // the native property wins over the canonical mapping; prefer its dashed spelling.
-  for (const char* path :
-       {"stitching.calibration_frame_count",
-        "hstream_ui.stitching_calibration.frame_count",
-        "pipeline.hmstitcher.calibration_frame_count",
-        "pipeline.hmstitcher.calibration-frame-count"}) {
-    const auto rank = ranks.find(path);
-    if (rank == ranks.end() || rank->second < 3)
-      continue;
-    const auto value = get_node(effective, path);
-    if (!value)
-      return absl::InvalidArgumentError("Missing explicit calibration frame count");
-    requested_value = YAML::Clone(*value);
-  }
-  if (!requested_value)
-    return std::nullopt;
-  size_t requested_count;
-  HM_ASSIGN_OR_RETURN(requested_count, parse_frame_count(*requested_value, "stitching.calibration_frame_count"));
-  return requested_count;
 }
 
 absl::StatusOr<std::string> ReplaceSelectedFrameCount(

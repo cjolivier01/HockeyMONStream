@@ -152,7 +152,7 @@ cc_library(
   visibility = ["//visibility:public"],
   deps = [
     ":game_config", ":player_frame_selection", ":rink_mask_frame_time", ":stitching_reframe",
-    "//src/libs/common:baseline_config", "//src/libs/common:config_path", "@gstreamer",
+    "//src/libs/common:baseline_config", "//src/libs/common:config_layers", "//src/libs/common:config_path", "@gstreamer",
     "//src/libs/common:status_macros", "//src/libs/common:utils_base",
     "@com_google_absl//absl/status:statusor", "@yaml-cpp",
   ],

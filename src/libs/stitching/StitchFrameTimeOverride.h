@@ -32,9 +32,6 @@ absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::N
 absl::StatusOr<size_t> configured_stitching_calibration_frame_count_from_environment();
 absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(const YAML::Node& config);
 
-absl::StatusOr<std::optional<size_t>> ExplicitSelectedFrameCount(
-    const YAML::Node& effective,
-    const std::map<std::string, int>& ranks);
 // Release the validated plan and its dependent match inputs in the caller's private snapshot.
 absl::StatusOr<std::string> ReplaceSelectedFrameCount(
     YAML::Node& game,

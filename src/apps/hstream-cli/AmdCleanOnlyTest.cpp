@@ -191,6 +191,40 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     Check(!run({"--clean", guard, option}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(sampling),
           "A launch sampling override displaced the pending solve");
   }
+  const std::string dashed = "pipeline.hmstitcher.calibration-frame-count=";
+  const std::string underscored = "pipeline.hmstitcher.calibration_frame_count=";
+  const std::string canonical = "stitching.calibration_frame_count=";
+  for (const auto& option : {dashed + "4", underscored + "bad", canonical + "3," + dashed + "4",
+                             dashed + "bad," + underscored + "3"}) {
+    write(sampling);
+    Check(!run({"--clean", guard, "--options=" + option}) && fs::exists(seam) && fs::exists(left) &&
+              YAML::Dump(load()) == YAML::Dump(sampling),
+          "The worker's frame count would reject this pending solve: " + option);
+  }
+  for (const auto& option : {dashed + "3", underscored + "3", canonical + "4," + underscored + "3",
+                             underscored + "bad," + dashed + "3",
+                             canonical + "4,hstream_ui.stitching_calibration.frame_count=3",
+                             std::string("stitching.control_point_limit=999")}) {
+    write(sampling);
+    Check(run({"--clean-from-control-points", guard, "--options=" + option}) && !fs::exists(seam) && fs::exists(left),
+          "Cleanup rejected an effective worker setting that matches the pending solve: " + option);
+  }
+  auto canonical_game = YAML::Clone(sampling);
+  canonical_game["stitching"]["calibration_frame_count"] = 3;
+  canonical_game["hstream_ui"]["stitching_calibration"].remove("frame_count");
+  const fs::path defaults = root / "home/.config/hstream-ui/defaults.yaml";
+  fs::create_directories(defaults.parent_path());
+  std::ofstream(defaults) << "hstream_ui: {stitching_calibration: {frame_count: 4}}\n"
+                          << "pipeline: {hmstitcher: {calibration-frame-count: 5}}\n";
+  write(canonical_game);
+  Check(run({"--clean", guard}) && !fs::exists(seam),
+        "Lower-layer aliases displaced the worker's canonical saved frame count");
+  fs::remove(defaults);
+  auto unrepresentable = YAML::Clone(sampling);
+  unrepresentable["hstream_ui"]["stitching_calibration"]["control_points"] = "2147483648";
+  write(unrepresentable);
+  Check(!run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(unrepresentable),
+        "Cleanup accepted a control-point limit beyond the worker's integer range");
   auto malformed = YAML::Clone(sampling);
   malformed["hstream_ui"]["stitching_calibration"].remove("control_points");
   write(malformed);

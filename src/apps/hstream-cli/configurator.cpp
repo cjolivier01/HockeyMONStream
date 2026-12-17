@@ -8109,7 +8109,7 @@ absl::Status Configurator::reconcile_selected_frame_count_override(
   if (!selection || selection->IsNull() || game_id_.empty())
     return absl::OkStatus();
   std::optional<size_t> requested;
-  HM_ASSIGN_OR_RETURN(requested, stitching::ExplicitSelectedFrameCount(config_, explicit_value_ranks_));
+  HM_ASSIGN_OR_RETURN(requested, hm::config::ExplicitCalibrationFrameCount(config_, explicit_value_ranks_));
   if (!requested)
     return absl::OkStatus();
   const size_t requested_count = *requested;

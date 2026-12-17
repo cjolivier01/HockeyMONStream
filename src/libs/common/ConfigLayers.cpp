@@ -37,6 +37,20 @@ YAML::Node MergeRaw(const YAML::Node& base, const YAML::Node& overlay, bool warn
   return result;
 }
 
+absl::StatusOr<size_t> ReadFrameCount(const YAML::Node& values, const char* path) {
+  const auto selected = get_node(values, path);
+  if (!selected || !selected->IsScalar())
+    return absl::InvalidArgumentError(std::string("Missing scalar ") + path);
+  try {
+    const auto count = selected->as<size_t>();
+    if (count < 1 || count > 64)
+      return absl::InvalidArgumentError(std::string(path) + " must be in the range 1..64");
+    return count;
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError(std::string(path) + ": " + error.what());
+  }
+}
+
 } // namespace
 YAML::Node MergeNodes(const YAML::Node& base, const YAML::Node& overlay, bool warn_if_key_not_in_dest) {
   // Existing runtime callers retain handles into base while applying options.
@@ -62,6 +76,27 @@ void RecordLeafRanks(const YAML::Node& input, const std::string& prefix, int ran
     const std::string path = prefix.empty() ? key : prefix + "." + key;
     RecordLeafRanks(entry.second, path, rank, ranks);
   }
+}
+
+absl::StatusOr<std::optional<size_t>> ExplicitCalibrationFrameCount(const YAML::Node& values, const LeafRanks& ranks) {
+  for (const char* path : {"pipeline.hmstitcher.calibration-frame-count",
+                           "pipeline.hmstitcher.calibration_frame_count",
+                           "hstream_ui.stitching_calibration.frame_count",
+                           "stitching.calibration_frame_count"}) {
+    const auto rank = ranks.find(path);
+    if (rank != ranks.end() && rank->second == 3)
+      return ReadFrameCount(values, path);
+  }
+  return std::nullopt;
+}
+
+absl::StatusOr<size_t> EffectiveCalibrationFrameCount(const YAML::Node& values, const LeafRanks& ranks) {
+  const auto requested = ExplicitCalibrationFrameCount(values, ranks);
+  if (!requested.ok())
+    return requested.status();
+  if (*requested)
+    return **requested;
+  return ReadFrameCount(values, "stitching.calibration_frame_count");
 }
 
 void RestoreGameCalibrationFrameCount(YAML::Node& effective, const YAML::Node& game, LeafRanks& ranks, int game_rank) {

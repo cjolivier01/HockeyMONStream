@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,11 @@ using LeafRanks = std::map<std::string, int>;
 // Clone documents at an ownership boundary before calling this primitive.
 YAML::Node MergeNodes(const YAML::Node& base, const YAML::Node& overlay, bool warn_if_key_not_in_dest);
 void RecordLeafRanks(const YAML::Node& overlay, const std::string& prefix, int rank, LeafRanks& ranks);
+
+// The launch can use either native spelling, UI bookkeeping or the canonical count, in that order.
+// Without a launch setting, the worker takes the canonical count from the merged persistent layers.
+absl::StatusOr<std::optional<size_t>> ExplicitCalibrationFrameCount(const YAML::Node& values, const LeafRanks& ranks);
+absl::StatusOr<size_t> EffectiveCalibrationFrameCount(const YAML::Node& values, const LeafRanks& ranks);
 
 // Older UI saves omitted the canonical count when it was four, while retaining
 // game-local calibration bookkeeping. Keep that saved count above new defaults.
