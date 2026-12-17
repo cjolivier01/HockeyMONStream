@@ -1437,12 +1437,15 @@ the playback restart. A private 14-chapter game on the Radeon 780M produced 15
 Program frames and 130 tracked-player observations with a 2,048-pixel canvas
 limit. The same `amd_one_pass_calibration_test` passed on the RX 9060 XT. It
 disables the scoreboard overlay because the fresh game has no reviewed polygon.
+Ordinary Play also regenerated a timed mask after its requested time moved from
+one to two seconds before the end, while retaining the same alignment generation.
 
 `--stitching-calibration-only` instead opens continuous Stitched playback and
 skips detection. Add `--stitching-calibration-with-ice-mask` to generate the ice
 mask for that run. In the real Qt test a saved alignment with a pending rink mask
 reopened in the embedded Stitched surface, retained its maps, and stopped normally
-after 78 frames. The game recorded the optional mask as omitted. The AMD render
+after 121 frames. The game recorded the optional mask as omitted. A separate
+CLI run reopened the same kind of preview with its mask model unavailable. The AMD render
 test covers source selection and display scaling. The saved-calibration Qt seek
 test still needs the on-demand diagnostic frame capture to verify the displayed
 frame after a jump. Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched

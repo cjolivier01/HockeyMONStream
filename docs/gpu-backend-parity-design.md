@@ -12,7 +12,7 @@ foreign-key checks with **Render video** on and off.
 [Telemetry-only hardware checks](amd-gpu.md#desktop-telemetry-only-qualification)
 
 The shipped ROCm CLI and desktop select the shared graph when recording
-telemetry. Other saved-calibration runs use the existing AMD Program pipeline.
+telemetry, including runs with every video archive disabled. Other saved-calibration runs use the existing AMD Program pipeline.
 On the shared graph, two VA camera streams reach the same
 `hmstitcher` implementation used on NVIDIA, compiled for HIP. The saved-game fixture follows
 alternating detected and skipped frames through rink filtering, tracking,
@@ -22,8 +22,10 @@ runs the shared graph for a saved stereo recording and writes its Program
 archives. Switching the remaining installed CLI and desktop runs to this graph remains open.
 The shipped ROCm desktop's Play now also starts in a Wayland session, with
 GStreamer 1.28 and with a login environment made for an NVIDIA desktop.
-Stitching calibration on AMD comes next, ahead of the cutover:
-[what is there and what is planned](#stitching-calibration-on-amd).
+On both AMD GPUs, ordinary Play can now start from camera chapters, calibrate
+the panorama and ice mask, and continue into Program. Stitched preview can
+reopen a saved alignment with the mask omitted.
+[Calibration results and open work](#stitching-calibration-on-amd).
 [Shipped AMD capabilities](amd-gpu.md) · [Element contracts and suites](gpu-backend-element-contracts.md)
 
 NVIDIA keeps its current launcher. AMD keeps its own launcher and connects it
