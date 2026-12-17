@@ -7678,12 +7678,16 @@ absl::Status reframe_stitching(
       final_choices.projection_framing = framing;
       HM_RETURN_IF_ERROR(
           reserve_stitching_backend_generation_in_config(current, expected_invalidation_id, final_choices));
-      // A view edit keeps the original solve, including an inherited reference
-      // recorded only in its generation claim. Historical solves may have none.
+      // A view edit keeps the original solve's capture clock. Playback start
+      // selects the first pair at zero and the wrap point for a negative reference.
       if (intent.source_bound_reference)
         calibration["backend_generation"]["stitch_frame_time"] = *intent.source_bound_reference;
       else
         calibration["backend_generation"].remove("stitch_frame_time");
+      if (intent.source_playback_start_ns)
+        calibration["backend_generation"]["playback_start_ns"] = *intent.source_playback_start_ns;
+      else
+        calibration["backend_generation"].remove("playback_start_ns");
       return YAML::Dump(current) + "\n";
     } catch (const YAML::Exception& error) {
       return absl::InvalidArgumentError("Cannot commit edited view settings: " + std::string(error.what()));

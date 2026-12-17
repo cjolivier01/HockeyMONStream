@@ -34,7 +34,9 @@ reference wraps a multi-pair sample. A retry must use those same values.
 A promoted frame selection keeps its original scan reference and the physical
 timestamps of its chosen frames. Changing Defaults cannot move that scan.
 If Play discovers missing alignment maps, the existing owner must still use
-its recorded capture. An unguarded forced solve gets a new owner and can start
+its recorded capture. Reframing keeps the original solve's reference and any
+Playback start it recorded, even when ordinary playback starts elsewhere.
+An unguarded forced solve gets a new owner and can start
 elsewhere. An explicit CLI reference edit guarded by a completed capture's ID
 also starts a new generation. A guarded pending capture keeps its original
 reference. A first NVIDIA solve that inherits a nonzero reference records it

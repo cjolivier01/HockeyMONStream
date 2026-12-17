@@ -15,6 +15,7 @@ namespace hm::stitching {
 struct StitchingReframeIntent {
   std::string source_generation;
   std::optional<std::string> source_bound_reference;
+  std::optional<uint64_t> source_playback_start_ns;
   std::string desired_owner;
   std::array<std::string, 2> source_image_sha256;
   HuginProject::CanvasProvenance source_provenance;

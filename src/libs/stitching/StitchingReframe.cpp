@@ -674,6 +674,9 @@ absl::StatusOr<StitchingReframeIntent> validate_intent(const fs::path& directory
         requested, ParseRinkMaskFrameTime(record["source_solver"]["stitch_frame_time"].as<std::string>()));
     if (!bound || bound != requested)
       return absl::FailedPreconditionError("Reframe reference differs from the completed solve's recorded reference");
+    const auto start = node_at(record, {"source_backend_generation", "playback_start_ns"});
+    if (start)
+      result.source_playback_start_ns = start.as<uint64_t>();
   }
   std::string generation;
   HM_ASSIGN_OR_RETURN(generation, stitch_artifact_generation_id_locked(directory));

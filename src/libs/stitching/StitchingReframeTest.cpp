@@ -17,6 +17,7 @@
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
+#include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/StitchingCalibrationControls.h"
 
 namespace fs = std::filesystem;
@@ -1155,11 +1156,12 @@ bool test_review_publication(
     const fs::path& root,
     bool leveling,
     bool crop,
-    bool inherited,
+    std::optional<int64_t> inherited_reference,
     bool supersede = false,
     bool cancel = false,
     bool reserved = true,
     const char* configured_renderer = nullptr) {
+  const bool inherited = inherited_reference.has_value();
   auto before = fixture(root);
   auto framing = value(read_stitch_projection_framing(before));
   framing.rotation_degrees = {0, 0, 0};
@@ -1174,9 +1176,13 @@ bool test_review_publication(
   before["unrelated"]["keep"] = "retained";
   before["hstream_ui"]["stitching_calibration"].remove("backend_generation");
   require(reserve_stitching_backend_generation_in_config(before, "completed-solve", choices(before)));
-  if (inherited) {
-    before["stitching"]["stitch_frame_time"] = "00:00:09";
-    before["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = "00:00:09";
+  constexpr uint64_t source_start = 5'000'000'000, later_start = 11'000'000'000;
+  if (inherited_reference) {
+    before["stitching"]["stitch_frame_time"] = FormatRinkMaskFrameTime(inherited_reference);
+    auto state = before["hstream_ui"]["stitching_calibration"];
+    state["status"] = "pending";
+    require(bind_stitching_capture_reference(before, "completed-solve", *inherited_reference, source_start));
+    state["status"] = "complete";
   }
   before["hstream_ui"]["stitching_calibration"]["review_pending"] = true;
   provenance(root);
@@ -1324,10 +1330,31 @@ awk -v yaw="$yaw" -v crop="$crop" '
     return false;
   }
   const auto committed = YAML::LoadFile((saved_state(root) / "config.yaml").string());
-  if (inherited)
+  const auto claim = committed["hstream_ui"]["stitching_calibration"]["backend_generation"];
+  if (inherited_reference) {
     ok &= expect(
-        !committed["stitching"]["stitch_frame_time"] && bound_stitch_frame_time(committed) == "00:00:09",
+        !committed["stitching"]["stitch_frame_time"] &&
+            bound_stitch_frame_time(committed) == FormatRinkMaskFrameTime(inherited_reference),
         "The completed view keeps its source solve's bound reference when the game inherits that setting");
+    ok &= expect(
+        validate_stitching_capture_reference(committed, "review-owner", *inherited_reference, later_start).ok(),
+        "Ordinary playback of the completed view can start elsewhere");
+    if (*inherited_reference <= 0) {
+      auto reopened = YAML::Clone(committed);
+      auto state = reopened["hstream_ui"]["stitching_calibration"];
+      state["status"] = "pending";
+      state["stale_from"] = "input";
+      ok &= expect(
+          validate_stitching_capture_reference(reopened, "review-owner", *inherited_reference, source_start).ok() &&
+              absl::IsAborted(
+                  bind_stitching_capture_reference(reopened, "review-owner", *inherited_reference, later_start)),
+          "Recovering missing maps after a view edit must keep the original capture's Playback start");
+    } else {
+      ok &= expect(!claim["playback_start_ns"], "A forward reference needs no capture Playback start");
+    }
+  } else {
+    ok &= expect(!claim["playback_start_ns"], "Reframing a historical source cannot invent a capture Playback start");
+  }
   // An unchanged review renders nothing. Otherwise nona renders, after the native renderer was
   // asked only where the game names it.
   const bool rendered = leveling || crop;
@@ -1391,18 +1418,19 @@ int main() {
     for (bool leveling : {false, true})
       for (bool crop : {false, true})
         ok &= test_review_publication(
-            root / ("review-" + std::to_string(leveling) + std::to_string(crop)), leveling, crop, false);
-    ok &= test_review_publication(root / "review-inherited", false, true, true);
-    ok &= test_review_publication(root / "review-inherited-unchanged", false, false, true);
-    ok &= test_review_publication(root / "review-unreserved", true, true, false, false, false, false);
-    ok &= test_review_publication(root / "review-unreserved-unchanged", false, false, true, false, false, false);
-    ok &= test_review_publication(root / "review-superseded", true, true, false, true);
-    ok &= test_review_publication(root / "review-cancelled", true, true, false, false, true);
+            root / ("review-" + std::to_string(leveling) + std::to_string(crop)), leveling, crop, std::nullopt);
+    ok &= test_review_publication(root / "review-inherited", false, true, 9'000'000'000);
+    ok &= test_review_publication(root / "review-inherited-unchanged", false, false, 0);
+    ok &= test_review_publication(root / "review-unreserved", true, true, std::nullopt, false, false, false);
+    ok &= test_review_publication(
+        root / "review-unreserved-unchanged", false, false, -1'000'000'000, false, false, false);
+    ok &= test_review_publication(root / "review-superseded", true, true, std::nullopt, true);
+    ok &= test_review_publication(root / "review-cancelled", true, true, std::nullopt, false, true);
     // A setting changed on a game whose view is already requested: the request stays valid and
     // the next render uses the new value.
     for (const char* renderer : {"hugin", "native", "enblend"})
       ok &= test_review_publication(
-          root / (std::string("review-renderer-") + renderer), true, true, false, false, false, true, renderer);
+          root / (std::string("review-renderer-") + renderer), true, true, std::nullopt, false, false, true, renderer);
     fs::remove_all(root);
     return ok ? 0 : 1;
   } catch (const std::exception& error) {
