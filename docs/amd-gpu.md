@@ -2234,6 +2234,10 @@ be played.
 The desktop invalidates a calibration through the shared cleanup functions and
 passes its owner to the CLI. A subsequent AMD Play can rebuild it. The standalone AMD CLI also
 accepts `--clean` and `--clean-from-control-points` without a sink or GPU runtime.
+It parses the command line once before it selects a runtime, printing nothing, and
+skips the selection for a valid cleanup, however the flag is spelled (`--clean=1`
+is `--clean`). Every other command line, `--help` and an invalid one included,
+selects the runtime first and is parsed again under diagnostics.
 Both accept `--clean-expected-invalidation-id` and resolve the bundled application
 from the executable. An explicit `--stitch-frame-time=[-]HH:MM:SS[.mmm]` can
 restart an unguarded solve. A matching guard allows an edit to a completed
@@ -2267,9 +2271,10 @@ arrived by then leaves the seam and the configuration as they were; past that
 point the cleanup finishes. If the cleaner's
 claim is released, or force-released from Review ownership, while it waits for the
 artifact lock, it exits 1 and leaves both as they were. If the desktop owns
-the game, it retains its claim. A `config.yaml` that holds anything but a YAML map
+the game, it retains its claim. A `config.yaml` whose document is not a YAML map
 is refused before anything is removed, by both cleaners and by the shared cleanup
-the desktop and the web adapter call.
+the desktop and the web adapter call. A file with no document, or with a null one
+(`~`, `null`, `---`), is a game without settings and cleans.
 `amd_clean_only_test` exercises both scopes, interrupted and live output
 authorizations, retained frames, reference edits and stale guards. The sampling
 cases, the documents that are not maps and the stamps without a value are in

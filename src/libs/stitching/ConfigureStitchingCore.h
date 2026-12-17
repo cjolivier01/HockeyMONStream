@@ -591,8 +591,8 @@ absl::Status clean_stitching_artifacts_from_control_points(
 
 // What both cleanups end with, for a caller that holds the artifact and configuration locks and
 // has validated `config`, the document it read under them: removes the artifact set (the
-// synchronized inputs too unless they are preserved), strips that scope's cache keys from
-// `config` and, where asked, publishes it.
+// synchronized inputs too unless they are preserved) and, where asked, strips that scope's cache
+// keys from `config` and publishes it. A caller that does not ask gets `config` back as it was.
 absl::Status clean_stitching_artifacts_locked(
     const std::filesystem::path& game_dir,
     YAML::Node& config,
