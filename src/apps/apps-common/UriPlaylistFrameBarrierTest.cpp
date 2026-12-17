@@ -116,6 +116,26 @@ class BarrierFixture {
   NvDsSrcParentBin parent_{};
 };
 
+bool stopped_sources_drop_decoder_owners_before_bin_destruction() {
+  int retired = 0;
+  BarrierFixture fixture;
+  for (unsigned i = 0; i < 2; ++i) {
+    auto* source = fixture.source(i);
+    g_mutex_init(&source->uri_decode_pad_selection_mutex);
+    source->uri_decode_pad_selection_mutex_initialized = TRUE;
+    g_object_set_data_full(
+        G_OBJECT(source->src_elem),
+        "hstream-uri-playlist-video-decoder",
+        &retired,
+        [](gpointer count) { ++*static_cast<int*>(count); });
+  }
+  release_stopped_uri_playlist_decoders(fixture.parent());
+  release_stopped_uri_playlist_decoders(fixture.parent());
+  for (unsigned i = 0; i < 2; ++i)
+    g_mutex_clear(&fixture.source(i)->uri_decode_pad_selection_mutex);
+  return retired == 2;
+}
+
 bool delayed_peer_outlives_old_timeout() {
   BarrierFixture fixture;
   std::atomic<int> first_result{-1};
@@ -566,7 +586,8 @@ int main(int argc, char** argv) {
   // delayed_peer_outlives_old_timeout runs against the production stall budget,
   // so make sure the surrounding environment cannot shorten it.
   g_unsetenv(kStallBudgetVariable);
-  if (!delayed_peer_outlives_old_timeout() || !wedged_peer_is_reported_instead_of_hanging() ||
+  if (!stopped_sources_drop_decoder_owners_before_bin_destruction() ||
+      !delayed_peer_outlives_old_timeout() || !wedged_peer_is_reported_instead_of_hanging() ||
       !signal_noise_does_not_mask_a_wedged_peer() || !peer_progress_defers_stall_detection() ||
       !native_pause_excludes_stall_time() || !process_pause_excludes_sigstop_time() ||
       !resumed_stall_still_reports_failure() || !suspension_reasons_do_not_release_each_other() ||

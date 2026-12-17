@@ -1,4 +1,5 @@
 #include "deepstream_app.h"
+#include "PreviewQueueTask.h"
 #include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/apps/apps-common/PlayerAnalyticsRouting.h"
 #include "hstream/src/apps/apps-common/ProgramTrackColors.h"
@@ -308,6 +309,7 @@ static gboolean pipeline_requires_eos_finalization(const AppCtx* appCtx) {
 // an exact-frame peer immediately in the posting thread, but leave the message
 // on the bus so the normal callback still reports and classifies the failure.
 static GstBusSyncReply bus_sync_callback(GstBus* /*bus*/, GstMessage* message, gpointer data) {
+  hm::preview::ConfigureDesktopTask(message);
   auto* app_ctx = static_cast<AppCtx*>(data);
   if (app_ctx && GST_MESSAGE_TYPE(message) == GST_MESSAGE_ELEMENT) {
     const GstStructure* structure = gst_message_get_structure(message);
@@ -2941,8 +2943,12 @@ void destroy_pipeline_for_recreate(AppCtx* appCtx) {
 
 gboolean stop_sources_for_seek(AppCtx* appCtx) {
   ShutdownWatchdog watchdog("Playback seek source teardown", watchdog_grace_us(kTeardownWatchdogGraceUs));
-  return gst_element_set_state(appCtx->pipeline.pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
-      gst_element_set_state(appCtx->pipeline.multi_src_bin.bin, GST_STATE_NULL) != GST_STATE_CHANGE_FAILURE;
+  auto& sources = appCtx->pipeline.multi_src_bin;
+  if (gst_element_set_state(appCtx->pipeline.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_FAILURE ||
+      gst_element_set_state(sources.bin, GST_STATE_NULL) == GST_STATE_CHANGE_FAILURE)
+    return FALSE;
+  release_stopped_uri_playlist_decoders(&sources);
+  return TRUE;
 }
 
 gboolean pause_pipeline(AppCtx* appCtx) {

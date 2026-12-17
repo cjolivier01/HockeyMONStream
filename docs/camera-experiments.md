@@ -376,10 +376,13 @@ Offsets are relative to the recording's first PTS. The output aligns baseline
 and trial rectangles to the same sample and reports guide diagnostics. Existing
 output files are refused. For matched GPU screenshots and a moving A/B playback
 check, the dialog test accepts `--rink-comparison RECORDING.db GAME_DIRECTORY
-ARTIFACT_DIR OFFSET DURATION PLAYBACK_START`; the final value is the original
-source-time launch origin in seconds. Use a long enough clip for two moving
+ARTIFACT_DIR OFFSET DURATION PLAYBACK_START [anticipate|goals|zoom|combined]`.
+PLAYBACK_START is the original source-time launch origin in seconds. The
+optional mode selects anticipation (default), goal framing, adaptive zoom
+or all three together. Use a separate artifact directory for each mode.
+Use a long enough clip for two moving
 passes of more than 60 frames each with looping disabled. The Blackhawks
-check uses 120 seconds. The test uses anticipation alone and compares three
+check uses 120 seconds. The test compares three
 quarter points. After seeking back to the beginning it captures samples
 one, eight and nine from both views. Keep images outside the repository.
 

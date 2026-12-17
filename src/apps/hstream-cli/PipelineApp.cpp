@@ -1,5 +1,6 @@
 #include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "OutputRinkMap.h"
+#include "PreviewQueueTask.h"
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
@@ -2758,6 +2759,7 @@ absl::Status PipelineApplication::configure_source_preview_sinks(
                               guint gpu_id) -> bool {
       if (!queue || !ingress_isolation || !isolation || !converter || !caps_filter || !sink)
         return false;
+      hm::preview::MarkDesktopQueue(queue);
       hm::gpu_preview::set_overlay_reference_geometry(sink, reference.program_width, reference.program_height);
       const auto paced = hm::gst::PacedPlayback::Find(app_contexts.front()->pipeline.pipeline);
       const guint pool_frames = paced ? paced->settings().preview_frames : 1;

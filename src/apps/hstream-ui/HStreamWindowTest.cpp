@@ -1073,7 +1073,11 @@ for line in sys.stdin:
     window->calibration_failure_session_ = hm::stitching::failure::Session(binding);
   }
 
-  static bool drainCalibrationProcess(HStreamWindow* window, const QByteArray& first, const QByteArray& second) {
+  static bool drainCalibrationProcess(
+      HStreamWindow* window,
+      const QByteArray& first,
+      const QByteArray& second,
+      const QByteArray& failure = "Cuda failure: status=2\n") {
     auto* process = window->pipeline_process_;
     if (!process || process->state() != QProcess::NotRunning)
       return false;
@@ -1101,11 +1105,11 @@ for line in sys.stdin:
         "os.write(1, first[17:])\n"
         "sys.stdin.buffer.readline()\n"
         "os.write(1, bytes.fromhex(sys.argv[2]))\n"
-        "os.write(2, b'Cuda failure: status=2\\n')\n"
+        "os.write(2, bytes.fromhex(sys.argv[3]))\n"
         "os.write(2, b'Opening ordered-merged-neutral MODE\\nWarning: ordered-merged-warning\\n')\n"
         "os.write(1, b'Native operation successfully ordered-merged-success\\n')\n"
         "os.write(2, b'ERROR: ordered-merged-fragment')\n";
-    process->start("python3", {"-u", "-c", child, first.toHex(), second.toHex()});
+    process->start("python3", {"-u", "-c", child, first.toHex(), second.toHex(), failure.toHex()});
     if (!process->waitForStarted(5000))
       return false;
     while (!window->calibration_failure_session_.has_context()) {
@@ -3794,7 +3798,39 @@ bool test_calibration_failure_process_order(HStreamWindow* window) {
       "Merged output must retain final fragments and text severity; unknown stream origins stay neutral");
   HStreamWindowTestAccess::clearCalibrationDiagnostics(window);
   HStreamWindowTestAccess::clearLog(window);
-  return ordered && presentation;
+  if (!ordered || !presentation)
+    return false;
+
+  // Replay only the diagnostics, retaining the difference between a late
+  // decoder failure on seek and an interrupted calibration. The watchdog
+  // text comes from the two-second wedged-peer barrier test.
+  const QByteArray decoder =
+      "Cuda failure: status=2\nERROR from nvv4l2decoder2: Failed to allocate required memory.\n";
+  const QByteArray stalled =
+      "Timed out waiting for the matching camera frame, so the lossless pair can be completed: "
+      "the 2s no-progress watchdog expired after neither camera advanced for 2s. "
+      "Set HM_URI_PLAYLIST_BARRIER_STALL_SECONDS to raise this budget, or to 0 to disable the watchdog.\n";
+  const QByteArray completed =
+      "HSTREAM_CALIBRATION stage=calibration status=complete\n"
+      "HSTREAM_CALIBRATION stage=playback-restart status=complete\n";
+  const QByteArray solving = "HSTREAM_CALIBRATION stage=calibration status=started\n";
+  const auto replay = [&](const QByteArray& milestones, const QByteArray& error, const char* category) {
+    HStreamWindowTestAccess::bindCalibrationDiagnostics(window, binding);
+    if (!HStreamWindowTestAccess::drainCalibrationProcess(window, first, milestones, error))
+      return false;
+    const auto result = HStreamWindowTestAccess::calibrationDiagnosis(window);
+    return result.category == category &&
+        result.applicability == (milestones == solving ? "calibration" : "none") &&
+        (milestones != solving || result.action.find("Play") != std::string::npos);
+  };
+  const auto cleanup = qScopeGuard([&] {
+    HStreamWindowTestAccess::clearCalibrationDiagnostics(window);
+    HStreamWindowTestAccess::clearLog(window);
+  });
+  return expect(
+      replay(completed, decoder, "cuda-oom") && replay(solving, decoder, "cuda-oom") &&
+          replay(solving, stalled, "watchdog") && replay(completed, {}, "terminal"),
+      "Qt must isolate the decoder failure, watchdog and fresh launch across process drains");
 }
 
 bool test_calibration_failure_native_substeps(HStreamWindow* window) {
@@ -22385,6 +22421,7 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
             "Source replacement must preserve disabled rendering and Qt's disabled seek controls"))
       return false;
     const int starts = window->completeLogText().count("pipeline started pid=");
+    const auto prior_exits = window->completeLogText().count("pipeline finished exit=0 status=normal");
     activate(restart);
     if (!wait_for(
             [&] {
@@ -22395,8 +22432,9 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
             180000))
       return false;
     if (!expect(
-            !render->isChecked() && !ready(program) && !ready(stitched) && !ready(source),
-            "A restarted pipeline must preserve Render off"))
+            window->completeLogText().count("pipeline finished exit=0 status=normal") > prior_exits &&
+                !render->isChecked() && !ready(program) && !ready(stitched) && !ready(source),
+            "Restart must retire the previous process cleanly and preserve Render off"))
       return false;
     tabs->setCurrentIndex(0);
     render->setChecked(true);
@@ -22404,6 +22442,7 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
       return false;
     return capture("program", "transitions-program-after-restart.png");
   }();
+  const auto prior_exits = window->completeLogText().count("pipeline finished exit=0 status=normal");
   const bool stop_requested = window->pipelineStateText() != "STOPPED";
   if (stop_requested) {
     timing_event("stop-click");
@@ -22412,10 +22451,9 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
   const bool stopped =
       wait_for([&] { return window->pipelineStateText() == "STOPPED"; }, "Native playback stops cleanly");
   timing_event(stopped && HStreamWindowTestAccess::pipelineRetired(window) ? "process-retired" : "stop-incomplete");
-  const bool ordinary_stop = !genuine_preview ||
-      expect(
+  const bool ordinary_stop = expect(
           stop_requested && HStreamWindowTestAccess::pipelineRetired(window) &&
-              window->completeLogText().contains("pipeline finished exit=0 status=normal"),
+              window->completeLogText().count("pipeline finished exit=0 status=normal") > prior_exits,
           "Ordinary Stop must retire the native process with a successful exit");
   write_e2e_text(QDir(artifact_dir).filePath("pipeline.log"), window->completeLogText());
   bool artifacts_saved = timing_saved;
