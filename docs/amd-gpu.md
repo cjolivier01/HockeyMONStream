@@ -1493,8 +1493,15 @@ RTX 4090 retained all 159 control points and produced the same 2,043×811
 canvas with Hugin 2023.0.0. Both PTOs, all six map TIFFs, the seam PNG and
 the rendered panorama TIFF matched byte for byte. With a one-second limit,
 each Radeon played 60 Stitched frames. The NVIDIA video sink rendered 63
-and dropped zero. This run qualifies the saved projection change. Exact
-timed-clip frame counts and other saved-view edits still need qualification.
+and dropped zero.
+
+Qt then switched off Auto FOV and saved a fixed 150° horizontal field of
+view on the cylindrical recording. All three hosts retained the 159 control
+points and produced the same 2,047×1,114 panorama. The two project files, six
+maps, seam, panorama and both input stills matched byte for byte and kept
+their hashes through a second Stitched playback. Each Radeon played 60 frames
+in one second. The NVIDIA sink rendered 62 and dropped zero. Other saved-view
+edits and exact timed-clip archive lengths still need qualification.
 
 ## Shared Program configuration
 
