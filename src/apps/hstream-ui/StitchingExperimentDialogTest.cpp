@@ -4711,15 +4711,21 @@ void exercise(
     auto* stop = widget<QPushButton>(dialog, "stopStitchExperimentPreviewButton");
     auto* loop = widget<QCheckBox>(dialog, "stitchExperimentLoop");
     widget<QTimeEdit>(dialog, "stitchExperimentPreviewStart")->setTime(QTime(0, 0, 5));
-    const auto token = [&]() -> std::string {
+    const auto token = [&](int row) -> std::string {
       const auto current = LoadStitchingExperimentStore(*store);
-      if (current.ok()) {
-        for (const auto& candidate : current->experiments) {
-          if (candidate.process_session_id > 0)
-            return candidate.process_token;
-        }
+      if (!current.ok())
+        return {};
+      std::string owner;
+      const int points = table->item(row, 1)->text().toInt();
+      for (const auto& candidate : current->experiments) {
+        if (candidate.process_session_id == 0 && candidate.process_token.empty())
+          continue;
+        if (!owner.empty() || candidate.workspace.settings.control_points != points ||
+            candidate.process_session_id <= 0 || candidate.process_token.empty())
+          return {};
+        owner = candidate.process_token;
       }
-      return {};
+      return owner;
     };
     for (int pass = 0; pass < 2; ++pass) {
       const int row = initial_rows + pass;
@@ -4735,18 +4741,18 @@ void exercise(
               [&] { return stop->isEnabled() && log->toPlainText().mid(offset).contains("message=first GPU frame presented"); },
               120000),
           "No GPU preview presentation");
-      const auto first = token();
+      const auto first = token(row);
       require(!first.empty(), "Preview lacks a process owner");
       if (pass == 0) {
         table->selectRow(row + 1);
         require(
-            table->currentRow() == row + 1 && !play->isEnabled() && token() == first,
+            table->currentRow() == row + 1 && !play->isEnabled() && token(row) == first,
             "Selection replaced a running preview");
       } else {
         require(
             wait_until(
                 [&] {
-                  const auto next = token();
+                  const auto next = token(row);
                   return stop->isEnabled() && !next.empty() && next != first;
                 },
                 120000),
