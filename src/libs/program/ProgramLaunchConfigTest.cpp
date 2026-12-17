@@ -24,14 +24,22 @@ void Write(const fs::path& path, const YAML::Node& value) {
   output << value << '\n';
   Check(output.good(), "Cannot write fixture");
 }
-YAML::Node SelectedPlan() {
+YAML::Node SelectedPlan(const fs::path& game_dir, YAML::Node& saved) {
   namespace st = hm::stitching;
   st::PlayerFrameSelectionPlan plan;
   plan.settings.frame_count = 1;
-  plan.sources = {{"/selected/left.mp4", 1, 0}, {"/selected/right.mp4", 1, 0}};
+  for (const char* side : {"left", "right"}) {
+    const auto path = game_dir / (std::string(side) + ".mp4");
+    if (!fs::exists(path))
+      std::ofstream(path) << "camera";
+    const auto source = st::BindPlayerFrameSource(path);
+    Check(source.ok(), source.status().ToString());
+    plan.sources.push_back(*source);
+    saved["game"]["videos"][side] = std::vector<std::string>{path.string()};
+    saved["game"]["stitching"]["frame_offsets"][side] = 0;
+  }
   for (const char* key :
-       {"source_context",
-        "baseline_generation",
+       {"baseline_generation",
         "output_generation",
         "detector_identity",
         "rink_mask_sha256",
@@ -41,6 +49,10 @@ YAML::Node SelectedPlan() {
     plan.context[key] = "retained";
   st::PlayerFrameObservation frame;
   frame.pair.timeline_pts_ns = 5 * st::kPlayerFrameSecond;
+  plan.context["decode_anchor_ns"] = std::to_string(frame.pair.timeline_pts_ns);
+  const auto context = st::player_frame_source_context(saved, frame.pair.timeline_pts_ns);
+  Check(context.ok(), context.status().ToString());
+  plan.context["source_context"] = *context;
   for (int i = 0; i < 2; ++i)
     frame.pair.cameras[i] = {plan.sources[i].path, frame.pair.timeline_pts_ns};
   frame.coverage = {0};
@@ -225,7 +237,7 @@ int main(int argc, char** argv) {
     selection_stamp.remove("backend_generation"); // A pending reservation from before immutable choices.
     selected["stitching"]["calibration_frame_count"] = 1;
     selected["stitching"]["stitch_frame_time"] = "00:00:05.000";
-    selected["stitching"]["calibration_frame_selection"] = SelectedPlan();
+    selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected);
     Write(saved_path, selected);
     auto original_selection = prepare_options({"stitching.stitch_frame_time=00:00:05"});
     Check(original_selection.ok(), original_selection.status().ToString());
@@ -234,6 +246,25 @@ int main(int argc, char** argv) {
     Check(
         YAML::LoadFile(saved_path.string())["stitching"]["stitch_frame_time"].as<std::string>() == "00:00:05.000",
         "Resuming rewrote the reference spelling bound by a selected-frame plan");
+
+    selected["stitching"].remove("stitch_frame_time");
+    selected["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, selected);
+    Check(hm::stitching::validate_player_frame_selection_sources(selected).ok(), "Invalid historical frame selection");
+    Write(saved_path, selected);
+    user["stitching"]["stitch_frame_time"] = "00:00:05";
+    Write(user_dir / "hstream.yaml", user);
+    auto inherited_selection = prepare_options();
+    Check(inherited_selection.ok(), inherited_selection.status().ToString());
+    const auto kept_inherited = hm::program::ReserveProgramCalibration(*inherited_selection, reserved->owner, false);
+    Check(kept_inherited.ok(), kept_inherited.status().ToString());
+    const auto after_reserve = YAML::LoadFile(saved_path.string());
+    Check(
+        hm::stitching::bound_stitch_frame_time(after_reserve) == "00:00:05" &&
+            !after_reserve["stitching"]["stitch_frame_time"] &&
+            hm::stitching::validate_player_frame_selection_sources(after_reserve).ok(),
+        "Reserving the inherited reference invalidated the pending frame selection");
+    user.remove("stitching");
+    Write(user_dir / "hstream.yaml", user);
 
     for (const bool in_game : {true, false}) {
       YAML::Node older(YAML::NodeType::Map);

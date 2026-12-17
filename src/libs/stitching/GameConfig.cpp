@@ -127,7 +127,10 @@ absl::StatusOr<std::string> player_frame_source_context(const YAML::Node& config
     }
     if (!camera.input_start_times.empty())
       context["input_start_times"] = WriteCameraSourceStarts(camera.input_start_times);
-    context["stitch_frame_time"] = saved_stitch_frame_time(config).value_or("00:00:00");
+    // Version 1 records the private preference at scan time. The decode anchor
+    // already identifies the sampled frame when the reference was inherited.
+    context["stitch_frame_time"] =
+        stitching && stitching["stitch_frame_time"] ? stitching["stitch_frame_time"].as<std::string>() : "00:00:00";
     const YAML::Node game = config["game"];
     const YAML::Node videos = game && game.IsMap() ? game["videos"] : YAML::Node();
     const YAML::Node game_stitching = game && game.IsMap() ? game["stitching"] : YAML::Node();
