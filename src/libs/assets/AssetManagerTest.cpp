@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -374,6 +375,49 @@ int main(int, char**) {
   ok &= expect(
       transformed.ok() && transformed->size() == 1 && transformed->front().name == "calibration model",
       "runtime config transforms must retain direct assets while pruning disabled Program child assets");
+  {
+    // A concurrent installer owns this missing model. If the tested call
+    // ignores Stop, let it see a completed installation and fail the assertion.
+    const fs::path target = root / "pretrained" / "waiting.bin";
+    const auto config = root / "configs" / "waiting.yaml";
+    std::ofstream(config) << "pretrained-assets:\n  - name: waiting\n    url: https://example.invalid/model.bin\n"
+                          << "    sha256: " << *hash << "\n    path: ../pretrained/waiting.bin\n";
+    const auto wait_for_asset = [&](bool named) {
+      const int lock = ::open((target.string() + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+      if (lock < 0)
+        return false;
+      if (::flock(lock, LOCK_EX | LOCK_NB) != 0) {
+        ::close(lock);
+        return false;
+      }
+      std::promise<void> finished;
+      auto result_ready = finished.get_future();
+      std::thread installer([&] {
+        if (result_ready.wait_for(std::chrono::seconds(5)) == std::future_status::ready)
+          return;
+        std::ofstream(target) << "native asset\n";
+        ::flock(lock, LOCK_UN);
+      });
+      int polls = 0;
+      const auto stop = [&] { return ++polls > 1; };
+      const auto status = named
+          ? hm::assets::AssetManager::EnsureNamedAtPath({config}, "waiting", target, {}, stop).status()
+          : hm::assets::AssetManager::EnsureRequired({config}, {}, {}, stop);
+      finished.set_value();
+      installer.join();
+      ::close(lock);
+      fs::remove(target);
+      return absl::IsCancelled(status);
+    };
+    ok &= expect(wait_for_asset(false), "required calibration asset lock waiting must honor Stop");
+    ok &= expect(wait_for_asset(true), "on-demand matcher asset lock waiting must honor Stop");
+    ok &= expect(
+        absl::IsCancelled(
+            hm::assets::AssetManager::EnsureNamedAtPath(
+                {root / "configs" / "on-demand.yaml"}, "selected cached model", packaged_model, {}, [] { return true; })
+                .status()),
+        "packaged matcher verification must honor Stop");
+  }
   auto ensured = hm::assets::AssetManager::Ensure({root / "configs" / "parent.yaml"});
   ok &= expect(ensured.ok(), "valid cached asset must work offline");
   fs::remove(root / "pretrained" / "model.bin.lock");

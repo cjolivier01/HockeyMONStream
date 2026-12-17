@@ -237,13 +237,17 @@ std::unique_ptr<hm::gpu::VaStereoVideo> OpenProgramCameras(
           cancelled));
 }
 
-void PrepareCalibrationAssets(const hm::program::ProgramLaunchConfig& launch, bool solve) {
+void PrepareCalibrationAssets(
+    const hm::program::ProgramLaunchConfig& launch,
+    bool solve,
+    const std::function<bool()>& cancelled) {
   using hm::assets::AssetManager;
   const std::vector<std::filesystem::path> files{launch.application_file};
-  Status(AssetManager::EnsureRequired(files, [](YAML::Node config) {
+  const auto calibration_assets = [](YAML::Node config) {
     hm::pipeline_internal::configure_stitching_calibration_pipeline(hm::pipeline_internal::pipeline_asset_root(config));
     hm::pipeline_internal::defer_inference_asset_discovery(config);
-  }));
+  };
+  Status(AssetManager::EnsureRequired(files, calibration_assets, {}, cancelled));
   if (!solve)
     return;
   const auto matcher = Take(hm::stitching::resolve_control_point_matcher(launch.configuration.values));
@@ -255,7 +259,7 @@ void PrepareCalibrationAssets(const hm::program::ProgramLaunchConfig& launch, bo
     const auto name = Take(hm::stitching::feature_matcher_asset_to_ensure(matcher, selected));
     if (!name.empty()) {
       const auto target = Take(hm::stitching::feature_matcher_model_target_path(matcher, selected));
-      const auto verified = Take(AssetManager::EnsureNamedAtPath(files, name, target));
+      const auto verified = Take(AssetManager::EnsureNamedAtPath(files, name, target, {}, cancelled));
       Status(hm::stitching::bind_feature_matcher_model_path(matcher, verified.target, selected));
     }
   }
@@ -351,7 +355,8 @@ std::string Calibrate(
       return reserved.owner;
   }
   check();
-  PrepareCalibrationAssets(launch, !reuse_maps);
+  if (!reuse_maps || make_mask)
+    PrepareCalibrationAssets(launch, !reuse_maps, cancelled);
   check();
   if (reserved.cleanup != Cleanup::kNone) {
     const auto cleanup = reserved.cleanup;

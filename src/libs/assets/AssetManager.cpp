@@ -911,27 +911,14 @@ absl::Status AssetManager::Ensure(
 }
 
 absl::Status AssetManager::EnsureRequired(const std::vector<fs::path>& configs, const Limits& limits) {
-  auto assets = Discover(configs, limits);
-  if (!assets.ok())
-    return assets.status();
-  static const CURLcode initialized = curl_global_init(CURL_GLOBAL_DEFAULT);
-  if (initialized != CURLE_OK)
-    return absl::InternalError("Unable to initialize HTTPS asset manager");
-  size_t total = 0;
-  for (const AssetSpec& spec : *assets) {
-    if (spec.on_demand)
-      continue;
-    auto status = ensure_one(spec, limits, &total);
-    if (!status.ok())
-      return status;
-  }
-  return absl::OkStatus();
+  return EnsureRequired(configs, ConfigTransform{}, limits);
 }
 
 absl::Status AssetManager::EnsureRequired(
     const std::vector<fs::path>& configs,
     const ConfigTransform& transform,
-    const Limits& limits) {
+    const Limits& limits,
+    const std::function<bool()>& cancelled) {
   auto assets = Discover(configs, transform, limits);
   if (!assets.ok())
     return assets.status();
@@ -942,7 +929,7 @@ absl::Status AssetManager::EnsureRequired(
   for (const AssetSpec& spec : *assets) {
     if (spec.on_demand)
       continue;
-    auto status = ensure_one(spec, limits, &total);
+    auto status = ensure_one(spec, limits, &total, cancelled);
     if (!status.ok())
       return status;
   }
@@ -998,11 +985,14 @@ fs::path normalized_asset_path(const fs::path& path) {
   return result;
 }
 
-absl::Status verify_alternate_target(const AssetSpec& declaration, const fs::path& target) {
+absl::Status verify_alternate_target(
+    const AssetSpec& declaration,
+    const fs::path& target,
+    const std::function<bool()>& cancelled) {
   std::error_code error;
   if (!fs::is_regular_file(target, error) || error)
     return absl::NotFoundError("Required pretrained asset is unavailable: " + target.string());
-  auto hash = AssetManager::Sha256(target);
+  auto hash = AssetManager::Sha256(target, cancelled);
   if (!hash.ok())
     return hash.status();
   if (*hash != declaration.sha256) {
@@ -1051,7 +1041,8 @@ absl::StatusOr<AssetSpec> AssetManager::EnsureNamedAtPath(
     const std::vector<fs::path>& configs,
     const std::string& name,
     const fs::path& target,
-    const Limits& limits) {
+    const Limits& limits,
+    const std::function<bool()>& cancelled) {
   if (name.empty())
     return absl::InvalidArgumentError("Requested pretrained asset name may not be empty");
   if (target.empty())
@@ -1072,11 +1063,11 @@ absl::StatusOr<AssetSpec> AssetManager::EnsureNamedAtPath(
     if (initialized != CURLE_OK)
       return absl::InternalError("Unable to initialize HTTPS asset manager");
     size_t total = 0;
-    auto status = ensure_one(verified, limits, &total);
+    auto status = ensure_one(verified, limits, &total, cancelled);
     if (!status.ok())
       return status;
   } else {
-    auto status = verify_alternate_target(verified, runtime_target);
+    auto status = verify_alternate_target(verified, runtime_target, cancelled);
     if (!status.ok())
       return status;
   }

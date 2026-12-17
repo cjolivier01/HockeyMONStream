@@ -84,7 +84,16 @@ def main():
         assert "saved camera synchronization" in stale and (state / "stitching_generation_id").read_bytes() == generation
         after_refusal = yaml.safe_load(config.read_text())
         assert after_refusal["game"]["stitching"]["frame_offsets"] == saved["game"]["stitching"]["frame_offsets"]
-        preview = run(cli, game, start, dict(env, GST_GL_PLATFORM="glx"), "--stitching-calibration-only",
+        # A cached alignment can play while the mask model store is unavailable.
+        configs = Path(env.get("HM_CONFIG_ROOT") or "configs")
+        application = yaml.safe_load((configs / "ds_hockey_app_config.yaml").read_text())
+        model = next(asset for asset in application["pretrained-assets"] if asset["name"] == "ice-rink-mask2former-swin-s")
+        model["path"] = "../pretrained/rink.onnx"
+        (root / "pretrained").write_text("unavailable")
+        app = root / "configs/offline.yaml"
+        app.parent.mkdir()
+        app.write_text(yaml.safe_dump(application, sort_keys=False))
+        preview = run(cli, game, start, dict(env, GST_GL_PLATFORM="glx"), "-c", str(app), "--stitching-calibration-only",
                       "--enable-sinks=RENDER", "--show-scaled=0", "--clean-expected-invalidation-id=" + owner)
         assert check_restart(preview) == 0, "Calibration-only playback ran analytics"
         assert "HSTREAM_AMD_STITCHED_PREVIEW" not in preview

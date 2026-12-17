@@ -76,7 +76,8 @@ class AssetManager {
   static absl::Status EnsureRequired(
       const std::vector<std::filesystem::path>& configs,
       const ConfigTransform& transform,
-      const Limits& limits = {});
+      const Limits& limits = {},
+      const std::function<bool()>& cancelled = {});
   // Ensures explicitly selected assets, including assets marked on-demand,
   // and returns the exact declarations whose targets were verified. Conflicting
   // declarations with the same requested name are rejected.
@@ -92,7 +93,8 @@ class AssetManager {
       const std::vector<std::filesystem::path>& configs,
       const std::string& name,
       const std::filesystem::path& target,
-      const Limits& limits = {});
+      const Limits& limits = {},
+      const std::function<bool()>& cancelled = {});
   // Ensures a trusted, caller-selected absolute cache target. URL and digest
   // remain mandatory; limits, symlink checks and atomic publication still apply.
   // Cancellation also interrupts lock waiting and the HTTPS transfer.
