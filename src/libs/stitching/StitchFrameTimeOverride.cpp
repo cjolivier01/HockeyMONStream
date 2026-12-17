@@ -344,8 +344,7 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     const YAML::Node& lower,
     const YAML::Node& effective,
     int64_t requested_ns,
-    const std::string& expected_owner,
-    const std::filesystem::path& private_config_file) try {
+    const std::string& expected_owner) try {
   const std::string requested = FormatRinkMaskFrameTime(requested_ns);
   int64_t lower_ns;
   HM_ASSIGN_OR_RETURN(lower_ns, private_stitch_frame_time(lower));
@@ -359,7 +358,10 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
   if (bound && !owner.empty() && current_ns != requested_ns) {
     if (get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) != "complete")
       return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
-    HM_RETURN_IF_ERROR(validate_no_pending_live_stitched_output_authorization_file_locked(private_config_file));
+    bool active;
+    HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(game));
+    if (active)
+      return absl::AbortedError("Live stitched-output authorization prevents Hugin artifact replacement");
     owner.clear();
   }
   std::optional<std::string> selected;

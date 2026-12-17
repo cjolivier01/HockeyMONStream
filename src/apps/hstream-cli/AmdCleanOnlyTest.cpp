@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <thread>
 
@@ -354,6 +355,36 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       next["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != "solve" &&
           next["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500",
       "Editing a completed capture reused its source generation");
+
+  auto interrupted_output = YAML::Clone(completed);
+  interrupted_output["rink"]["stitched_output_pending_generation"] = "interrupted";
+  const auto verify_refusal = [&](const YAML::Node& fixture, const std::string& guard_flag) {
+    write(fixture);
+    std::ofstream(path, std::ios::app) << "# Preserve the private document on rejection\n";
+    const auto bytes = [&] {
+      std::ifstream in(path);
+      return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto before = bytes();
+    return !run({"--clean", guard_flag, changed_time}) && fs::exists(seam) && fs::exists(left) && bytes() == before;
+  };
+  Check(
+      verify_refusal(interrupted_output, "--clean-expected-invalidation-id=stale"),
+      "Stale reference edit published legacy output recovery");
+  auto live_output = YAML::Clone(interrupted_output);
+  live_output["rink"]["stitched_output_pending_authorization_id"] = "live";
+  live_output["rink"]["stitched_output_pending_owner_process"] = Take(st::current_live_stitched_output_owner_process());
+  Check(verify_refusal(live_output, guard), "Completed capture edit superseded a live output authorization");
+  write(interrupted_output);
+  Check(
+      run({"--clean", guard, changed_time}) && !fs::exists(seam),
+      "Guarded completed capture edit could not recover an interrupted legacy output");
+  const auto recovered = load();
+  Check(
+      !recovered["rink"]["stitched_output_pending_generation"] &&
+          recovered["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != "solve" &&
+          recovered["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500",
+      "Legacy output recovery lost the reference edit or its successor");
 
   auto edited = YAML::Clone(saved);
   auto calibration = edited["hstream_ui"]["stitching_calibration"];

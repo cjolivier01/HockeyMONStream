@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -51,6 +50,5 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     const YAML::Node& lower,
     const YAML::Node& effective,
     int64_t requested_ns,
-    const std::string& expected_owner,
-    const std::filesystem::path& private_config_file);
+    const std::string& expected_owner);
 } // namespace hm::stitching

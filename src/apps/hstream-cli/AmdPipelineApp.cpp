@@ -629,13 +629,7 @@ bool OverrideCleanReference(
       replaced = true;
     }
   }
-  const auto edit = Take(ReconcileStitchFrameTimeOverride(
-      game,
-      lower,
-      launch.configuration.values,
-      reference,
-      owner,
-      hm::game_storage::StatePath(launch.game, "config.yaml")));
+  const auto edit = Take(ReconcileStitchFrameTimeOverride(game, lower, launch.configuration.values, reference, owner));
   if (edit.changed)
     owner = game["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
   return replaced || edit.publish;
@@ -693,26 +687,30 @@ void CleanStitching(
       const auto bound = Take(checked_stitch_frame_reference(saved, requested));
       if (requested)
         Status(checked_selected_frame_reference(saved, bound, *requested).status());
-      bool publish = args.saved_stitch_time && OverrideCleanReference(launch, *args.saved_stitch_time, saved, owner);
+      // A completed capture edit checks the live output owner. Recover an abandoned
+      // legacy generation in this snapshot so a later refusal leaves the file intact.
+      bool recovered_output = false;
+      if (hm::get_node(saved, "rink.stitched_output_pending_generation") ||
+          hm::get_node(saved, "rink.stitched_output_pending_authorization_id")) {
+        recovered_output = Take(reconcile_inactive_live_stitched_output_locked(launch.game, saved));
+        if (Take(live_stitched_output_authorization_is_active(saved)))
+          throw Failure(absl::AbortedError("Live stitched-output authorization prevents cleanup"));
+      }
+      const bool reference_edited =
+          args.saved_stitch_time && OverrideCleanReference(launch, *args.saved_stitch_time, saved, owner);
       if (owner.empty() && active &&
           hm::get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending")
         owner = hm::get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
       Status(validate_pending_stitching_invalidation(saved, owner));
-      if (publish)
+      if (reference_edited)
         Status(ValidatePendingStitchingCleanup(saved, saved));
       if (!owner.empty() && !HasStitchingReframeIntent(saved) &&
           hm::get_node_as(saved, "hstream_ui.stitching_calibration.artifacts_invalidated", false))
         throw Failure(
             absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion"));
-      if (hm::get_node(saved, "rink.stitched_output_pending_generation") ||
-          hm::get_node(saved, "rink.stitched_output_pending_authorization_id")) {
-        publish |= Take(reconcile_inactive_live_stitched_output_locked(launch.game, saved));
-        if (Take(live_stitched_output_authorization_is_active(saved)))
-          throw Failure(absl::AbortedError("Live stitched-output authorization prevents cleanup"));
-      }
       if (cancelled())
         throw Failure(absl::CancelledError("Stitching cleanup cancelled"));
-      if (publish)
+      if (recovered_output || reference_edited)
         Status(publish_game_config(launch.game, YAML::Dump(saved) + "\n"));
     }
     const bool from_points = args.clean == hm::program::AmdCleanMode::kControlPoints ||

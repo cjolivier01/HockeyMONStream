@@ -8075,7 +8075,7 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
   HM_ASSIGN_OR_RETURN(
       edit,
       stitching::ReconcileStitchFrameTimeOverride(
-          latest, lower_layer_config_, config_, requested_time_ns, reconciled_invalidation_id, private_config_file));
+          latest, lower_layer_config_, config_, requested_time_ns, reconciled_invalidation_id));
   if (edit.fixed_reference) {
     config_["stitching"]["stitch_frame_time"] = *edit.fixed_reference;
     return false;
