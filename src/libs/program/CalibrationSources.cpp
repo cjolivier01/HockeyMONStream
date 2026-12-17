@@ -78,7 +78,11 @@ absl::StatusOr<CalibrationSources> PrepareCalibrationSources(
       for (const auto& chapter : names[side]) {
         if (chapter.empty())
           return absl::InvalidArgumentError("Camera chapter must be a nonempty local path");
-        result.chapters[side].push_back(game / chapter);
+        const fs::path path = game / chapter;
+        std::error_code error;
+        if (!fs::is_regular_file(path, error))
+          return absl::FailedPreconditionError("Camera chapter must resolve to a regular file: " + path.string());
+        result.chapters[side].push_back(path);
       }
       const char* key = side ? "right" : "left";
       result.frame_offsets[side] = offsets[key].as<double>();

@@ -212,6 +212,16 @@ void CheckSources(const fs::path& game) {
   config["game"]["videos"]["right"] = std::vector<std::string>{"left-1.mkv", "left-2.mkv"};
   config["game"]["stitching"]["frame_offsets"]["left"] = 2.5;
   launch.ranks = {{"game.stitching.frame_offsets.left", 3}, {"game.stitching.frame_offsets.right", 3}};
+  std::ofstream(state) << saved << '\n';
+  for (const char* bad_chapter : {"missing.mkv", "_hockeymon"}) {
+    auto invalid = launch;
+    invalid.values.reset(YAML::Clone(config));
+    invalid.values["game"]["videos"]["right"] = std::vector<std::string>{"left-1.mkv", bad_chapter};
+    const auto rejected = prepare(invalid, "first", {});
+    Check(
+        absl::IsFailedPrecondition(rejected.status()) && YAML::Dump(YAML::LoadFile(state.string())) == YAML::Dump(saved),
+        "A missing or non-file chapter replaced the saved playlist");
+  }
   for (bool existing : {false, true}) {
     auto before = existing ? YAML::Clone(saved) : YAML::Clone(initial);
     if (existing)
