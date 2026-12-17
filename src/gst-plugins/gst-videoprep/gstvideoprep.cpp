@@ -1001,15 +1001,25 @@ static gboolean gst_videoprep_sink_event(GstPad* sinkpad, GstObject* bscope, Gst
     }
   }
 
-  ret = videoprep->parent_sink_event_fn(sinkpad, bscope, event);
-  if (ret == FALSE) {
-    GstState cur_state = GST_STATE_NULL;
-    gst_element_get_state(GST_ELEMENT(bscope), &cur_state, NULL, 0);
-    if (!(event != NULL || cur_state == GST_STATE_NULL || cur_state == GST_STATE_PAUSED)) {
-      g_printerr("sink_event error: %s\n", "sink_event error");
-    }
+  // A bounded worker can finish its output before the input queue drains.
+  // A second EOS is already delivered. Late serialized metadata (e.g. tags
+  // from a camera's last GOP) can race the worker's EOS during forwarding.
+  // Report it consumed when that output stream has already ended.
+  const auto output_ended = [srcpad = GST_BASE_TRANSFORM_SRC_PAD(videoprep)] {
+    GST_OBJECT_LOCK(srcpad);
+    const bool ended = GST_PAD_IS_EOS(srcpad);
+    GST_OBJECT_UNLOCK(srcpad);
+    return ended;
+  };
+  const auto type = GST_EVENT_TYPE(event);
+  if (type == GST_EVENT_EOS && output_ended()) {
+    gst_event_unref(event);
+    return TRUE;
   }
-  return ret;
+  const bool trailing_event = GST_EVENT_IS_SERIALIZED(event) && type != GST_EVENT_EOS &&
+      type != GST_EVENT_FLUSH_STOP && type != GST_EVENT_STREAM_START;
+  ret = videoprep->parent_sink_event_fn(sinkpad, bscope, event);
+  return ret || (trailing_event && output_ended());
 }
 
 /* initialize the videoprep's class */
