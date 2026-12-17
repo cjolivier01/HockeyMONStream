@@ -57,30 +57,36 @@ hstream_ui:
     frame_count: 3
 )");
   bool ok = expect(
-      absl::IsFailedPrecondition(validate_stitching_playback_start(game, "owner", -1000000000, 123)),
+      absl::IsFailedPrecondition(validate_stitching_capture_reference(game, "owner", -1000000000, 123)),
       "A multi-frame circular solve requires its wrap position");
   ok &= expect(
-      bind_stitching_playback_start(game, "owner", -1000000000, 123).ok() &&
-          validate_stitching_playback_start(game, "owner", -1000000000, 123).ok() &&
-          absl::IsAborted(validate_stitching_playback_start(game, "owner", -1000000000, 124)),
+      bind_stitching_capture_reference(game, "owner", -1000000000, 123).ok() &&
+          validate_stitching_capture_reference(game, "owner", -1000000000, 123).ok() &&
+          absl::IsAborted(validate_stitching_capture_reference(game, "owner", -1000000000, 124)),
       "Changing Playback start moved the claimed circular frame sequence");
+  auto forward = YAML::Clone(game);
+  forward["hstream_ui"]["stitching_calibration"]["backend_generation"].remove("stitch_frame_time");
+  forward["hstream_ui"]["stitching_calibration"]["backend_generation"].remove("playback_start_ns");
   ok &= expect(
-      validate_stitching_playback_start(game, "owner", 1000000000, 124).ok(),
-      "A forward reference does not use Playback start");
+      bind_stitching_capture_reference(forward, "owner", 1000000000, 123).ok() &&
+          validate_stitching_capture_reference(forward, "owner", 1000000000, 124).ok() &&
+          absl::IsAborted(validate_stitching_capture_reference(forward, "owner", 0, 123)),
+      "A forward solve binds the reference and leaves Playback start free");
   auto state = game["hstream_ui"]["stitching_calibration"];
   state["frame_count"] = 1;
   ok &= expect(
-      validate_stitching_playback_start(game, "owner", -1000000000, 124).ok(),
+      validate_stitching_capture_reference(game, "owner", -1000000000, 124).ok(),
       "A single end-relative frame has no wrap");
   state["stale_from"] = "rink-mask";
   state["artifacts_invalidated"] = true;
   ok &= expect(
-      validate_stitching_playback_start(game, "owner", 0, 124).ok(),
+      validate_stitching_capture_reference(game, "owner", 0, 124).ok(),
       "A mask-only retry must keep its own seek position");
   state.remove("stale_from");
   game["stitching"]["calibration_frame_selection"] = YAML::Load("{selected: []}");
   ok &= expect(
-      validate_stitching_playback_start(game, "owner", 0, 124).ok(), "Promoted frames own their physical timestamps");
+      validate_stitching_capture_reference(game, "owner", 0, 124).ok(),
+      "Promoted frames own their physical timestamps");
   return ok;
 }
 

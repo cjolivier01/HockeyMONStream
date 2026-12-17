@@ -403,15 +403,15 @@ std::optional<std::string> bound_stitch_frame_time(const YAML::Node& saved);
 // The explicitly saved selection takes precedence over the owner's inherited reference.
 std::optional<std::string> saved_stitch_frame_time(const YAML::Node& saved);
 
-// A zero reference takes its first pair from Playback start. A negative multi-pair
-// solve wraps there. Freeze that start when reserving a solve and check it before capture.
+// Freeze the reference on a pending solve and check it before capture. A zero
+// reference takes its first pair from Playback start; a negative multi-pair solve wraps there.
 // Both operations use the full backend claim already reserved for this owner.
-absl::Status bind_stitching_playback_start(
+absl::Status bind_stitching_capture_reference(
     YAML::Node& game,
     const std::string& owner,
     int64_t reference_ns,
     uint64_t playback_start_ns);
-absl::Status validate_stitching_playback_start(
+absl::Status validate_stitching_capture_reference(
     const YAML::Node& game,
     const std::string& owner,
     int64_t reference_ns,

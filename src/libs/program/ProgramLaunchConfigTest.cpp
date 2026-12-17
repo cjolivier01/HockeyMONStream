@@ -151,6 +151,21 @@ int main(int argc, char** argv) {
                 hm::program::ReserveProgramCalibration(*retry, reserved->owner, false, 1000000000).status()) &&
             YAML::Dump(claimed) == YAML::Dump(YAML::LoadFile(saved_path.string())),
         "A different Playback start changed the first pair of the same zero-reference solve");
+    auto native = YAML::Clone(claimed);
+    auto native_claim = native["hstream_ui"]["stitching_calibration"]["backend_generation"];
+    native_claim.remove("stitch_frame_time");
+    native_claim.remove("playback_start_ns");
+    const auto native_binding =
+        hm::stitching::bind_stitching_capture_reference(native, reserved->owner, 0, 270000000000);
+    Check(native_binding.ok(), native_binding.ToString());
+    Write(saved_path, native);
+    auto other_reference = prepare_options({"stitching.stitch_frame_time=00:01:00"});
+    Check(other_reference.ok(), other_reference.status().ToString());
+    Check(
+        absl::IsAborted(
+            hm::program::ReserveProgramCalibration(*other_reference, reserved->owner, false, 270000000000).status()) &&
+            YAML::Dump(native) == YAML::Dump(YAML::LoadFile(saved_path.string())),
+        "An AMD retry changed a native solve from Playback start to a different reference");
     auto pending = YAML::Clone(claimed);
     auto pending_stamp = pending["hstream_ui"]["stitching_calibration"];
     pending_stamp.remove("frame_count");

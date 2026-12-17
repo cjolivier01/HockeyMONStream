@@ -199,7 +199,8 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
         return status;
     }
     const auto reference_ns = stitch_frame_time_to_nanoseconds(reference);
-    status = stitching::validate_stitching_playback_start(**saved, r.invalidation_id, reference_ns, r.playback_start);
+    status =
+        stitching::validate_stitching_capture_reference(**saved, r.invalidation_id, reference_ns, r.playback_start);
     if (!status.ok())
       return status;
     const auto& left = r.reader.video_info(0);

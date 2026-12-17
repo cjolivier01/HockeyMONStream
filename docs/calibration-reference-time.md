@@ -22,9 +22,9 @@ Chapter boundaries and camera starts are resolved independently. Seeking selects
 time; a position inside the final frame interval uses that last frame.
 Positive references retain their existing forward sampling behavior.
 
-For a pending solve, the backend generation records Playback start when a zero
-reference selects the first pair or a negative reference wraps a multi-pair
-sample. A retry must use that same start. A promoted frame selection already
+A pending solve records its chosen reference in the backend generation. It also
+records Playback start when a zero reference selects the first pair or a negative
+reference wraps a multi-pair sample. A retry must use those same values. A promoted frame selection already
 has physical timestamps. Playback and mask preparation after alignment keep
 their own seek positions.
 

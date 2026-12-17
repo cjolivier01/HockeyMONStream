@@ -95,7 +95,7 @@ void Run(const char* application, bool automatic_mask) {
           config, owner, Take(stitching::read_stitching_backend_choices(config))));
   config["stitching"].remove("stitch_frame_time");
   state["backend_generation"]["stitch_frame_time"] = reference;
-  Check(stitching::bind_stitching_playback_start(config, owner, automatic_mask ? 0 : position, playback_start));
+  Check(stitching::bind_stitching_capture_reference(config, owner, automatic_mask ? 0 : position, playback_start));
   const auto path = game_storage::StatePath(game, "config.yaml");
   {
     std::ofstream stream(path);

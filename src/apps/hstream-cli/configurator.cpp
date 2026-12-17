@@ -8100,7 +8100,7 @@ absl::Status Configurator::save_private_config_with_backend_claim(
       int64_t reference_ns;
       HM_ASSIGN_OR_RETURN(reference_ns, private_stitch_frame_time(config_));
       HM_RETURN_IF_ERROR(
-          stitching::bind_stitching_playback_start(merged, expected_invalidation_id, reference_ns, *playback_start_ns));
+          stitching::bind_stitching_capture_reference(merged, expected_invalidation_id, reference_ns, *playback_start_ns));
     }
   }
   std::string contents;

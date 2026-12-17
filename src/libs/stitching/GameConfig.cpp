@@ -53,60 +53,71 @@ std::optional<std::string> saved_stitch_frame_time(const YAML::Node& saved) {
 }
 
 namespace {
-absl::StatusOr<bool> playback_start_needs_binding(
+absl::Status check_capture_reference(
     const YAML::Node& game,
     const std::string& owner,
     int64_t reference_ns,
-    uint64_t playback_start_ns) {
+    uint64_t playback_start_ns,
+    YAML::Node* bind) {
   try {
     const auto state = get_node(game, "hstream_ui.stitching_calibration");
-    if (!state || get_node_value(*state, "status", std::string()) != "pending" || reference_ns > 0 ||
+    if (!state || get_node_value(*state, "status", std::string()) != "pending" ||
         has_node(game, "stitching.calibration_frame_selection", true) || has_node(*state, "reframe", true))
-      return false;
+      return absl::OkStatus();
     if (get_node_value(*state, "stale_from", std::string()) == "rink-mask" &&
         get_node_as(*state, "artifacts_invalidated", false))
-      return false;
+      return absl::OkStatus();
+    HM_RETURN_IF_ERROR(validate_pending_stitching_invalidation(game, owner));
+    if (owner.empty() || get_node_value(*state, "backend_generation.invalidation_id", std::string()) != owner)
+      return absl::AbortedError("Cannot bind a capture reference without the reserved calibration owner");
+
+    const auto reference = bound_stitch_frame_time(game);
+    if (reference) {
+      std::optional<int64_t> saved_ns;
+      HM_ASSIGN_OR_RETURN(saved_ns, ParseRinkMaskFrameTime(*reference));
+      if (saved_ns != reference_ns)
+        return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
+    }
+    bool uses_start = reference_ns == 0;
     if (reference_ns < 0) {
       auto count = get_node(*state, "frame_count");
       if (!count)
         count = get_node(game, "stitching.calibration_frame_count");
-      if (count && count->as<unsigned>() == 1)
-        return false;
+      uses_start = !count || count->as<unsigned>() != 1;
     }
-    HM_RETURN_IF_ERROR(validate_pending_stitching_invalidation(game, owner));
-    if (owner.empty() || get_node_value(*state, "backend_generation.invalidation_id", std::string()) != owner)
-      return absl::AbortedError("Cannot bind Playback start without the reserved calibration owner");
-    const auto saved = get_node(*state, "backend_generation.playback_start_ns");
-    if (saved && saved->as<uint64_t>() != playback_start_ns)
+    const auto start = get_node(*state, "backend_generation.playback_start_ns");
+    if (uses_start && start && start->as<uint64_t>() != playback_start_ns)
       return absl::AbortedError("Playback start differs from the reserved calibration inputs");
-    return !saved;
+    if (!reference || (uses_start && !start)) {
+      if (!bind)
+        return absl::FailedPreconditionError("Calibration frames require a reserved reference and its Playback start");
+      auto claim = (*bind)["hstream_ui"]["stitching_calibration"]["backend_generation"];
+      if (!reference)
+        claim["stitch_frame_time"] = FormatRinkMaskFrameTime(reference_ns);
+      if (uses_start && !start)
+        claim["playback_start_ns"] = playback_start_ns;
+    }
+    return absl::OkStatus();
   } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError(std::string("Invalid calibration Playback start: ") + error.what());
+    return absl::InvalidArgumentError(std::string("Invalid calibration capture reference: ") + error.what());
   }
 }
 } // namespace
 
-absl::Status bind_stitching_playback_start(
+absl::Status bind_stitching_capture_reference(
     YAML::Node& game,
     const std::string& owner,
     int64_t reference_ns,
     uint64_t playback_start_ns) {
-  bool missing;
-  HM_ASSIGN_OR_RETURN(missing, playback_start_needs_binding(game, owner, reference_ns, playback_start_ns));
-  if (missing)
-    game["hstream_ui"]["stitching_calibration"]["backend_generation"]["playback_start_ns"] = playback_start_ns;
-  return absl::OkStatus();
+  return check_capture_reference(game, owner, reference_ns, playback_start_ns, &game);
 }
 
-absl::Status validate_stitching_playback_start(
+absl::Status validate_stitching_capture_reference(
     const YAML::Node& game,
     const std::string& owner,
     int64_t reference_ns,
     uint64_t playback_start_ns) {
-  bool missing;
-  HM_ASSIGN_OR_RETURN(missing, playback_start_needs_binding(game, owner, reference_ns, playback_start_ns));
-  return missing ? absl::FailedPreconditionError("Playback start must be reserved before capturing calibration frames")
-                 : absl::OkStatus();
+  return check_capture_reference(game, owner, reference_ns, playback_start_ns, nullptr);
 }
 
 absl::StatusOr<std::string> manual_control_point_fingerprint(const YAML::Node& config) {
