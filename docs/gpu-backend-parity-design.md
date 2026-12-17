@@ -6,6 +6,11 @@
 
 Updated December 16, 2026.
 
+Desktop Play published telemetry with all video archives off on the Radeon
+780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
+foreign-key checks with **Render video** on and off.
+[Telemetry-only hardware checks](amd-gpu.md#desktop-telemetry-only-qualification)
+
 The shipped ROCm CLI and desktop select the shared graph when recording
 telemetry. Other saved-calibration runs use the existing AMD Program pipeline.
 On the shared graph, two VA camera streams reach the same

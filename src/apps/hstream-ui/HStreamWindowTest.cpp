@@ -20970,6 +20970,11 @@ bool run_saved_leveling_e2e(HStreamWindow* window, const QString& game_id) {
   return expect(passed, "Genuine saved leveling must regenerate, stop, and reopen with the reviewed angles");
 }
 
+int e2e_playback_timeout_ms() {
+  const int configured = qEnvironmentVariableIntValue("HSTREAM_UI_E2E_TIMEOUT_MS");
+  return configured > 0 ? configured : 120000;
+}
+
 #ifdef HSTREAM_USE_HIP
 // The ordinary AMD runner answers these controls in its Program preview.
 bool exercise_amd_program_preview_controls(
@@ -21055,6 +21060,26 @@ bool verify_amd_telemetry_play(
 bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) {
   const bool archives = qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_ARCHIVES");
   const bool capture = qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_TELEMETRY");
+  const bool render_preview = !qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_NO_PREVIEW");
+  if (!expect(render_preview || capture, "AMD playback without a preview must exercise telemetry capture"))
+    return false;
+  // On GStreamer 1.24 an unrestricted ALSA null device can hang while probing DSD rates.
+  // Database-only qualification needs a PCM monitor so it can drain even on an unattended host.
+  std::optional<QTemporaryDir> audio_dir;
+  if (capture && !archives && !qEnvironmentVariableIsSet("ALSA_CONFIG_PATH")) {
+    const auto path = audio_dir.emplace().filePath("asound.conf");
+    if (!audio_dir->isValid() ||
+        !write_e2e_text(path,
+                        "pcm.hstream_test_null { type null }\n"
+                        "pcm.!default { type linear slave { pcm hstream_test_null format S16_LE } }\n"
+                        "ctl.!default { type null }\n") ||
+        !qputenv("ALSA_CONFIG_PATH", QFile::encodeName(path)))
+      return false;
+  }
+  const absl::Cleanup restore_audio = [&] {
+    if (audio_dir)
+      qunsetenv("ALSA_CONFIG_PATH");
+  };
   auto* game = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
   auto* start = require_child<QPushButton>(window, "startPipelineButton");
@@ -21093,16 +21118,23 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
     window->findChild<QCheckBox*>("outputToggle_archive-file")->setChecked(true);
     window->findChild<QCheckBox*>("outputToggle_archive-program-4k")->setChecked(true);
   }
-  render->setChecked(true);
+  render->setChecked(render_preview);
   tabs->setCurrentIndex(0);
   // Through play(): loading the game started short operations of the window's own, and a Play clicked during
   // one opens the ownership dialog, which nothing here answers.
   if (!play(window, start))
     return false;
-  const auto ready = [&] { return surface->property("previewRendererState").toString() == "ready"; };
+  const auto started = [&] {
+    if (render_preview)
+      return surface->property("previewRendererState").toString() == "ready";
+    return window->completeLogText().contains("HSTREAM_AMD_FRAME ");
+  };
   if (!expect(
-          QTest::qWaitFor([&] { return ready() || window->pipelineStateText() == "STOPPED"; }, 120000) && ready(),
-          "AMD Program must present a native GPU frame through the desktop"))
+          QTest::qWaitFor(
+              [&] { return started() || window->pipelineStateText() == "STOPPED"; }, e2e_playback_timeout_ms()) &&
+              started(),
+          render_preview ? "AMD Program must present a native GPU frame through the desktop"
+                         : "AMD Program must process frames with Render video unchecked"))
     return false;
   auto* pipeline = window->findChild<QProcess*>();
   if (!pipeline)
@@ -21136,7 +21168,7 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
     return false;
   }
   if (!expect(
-          target->geometry() == target->parentWidget()->rect() &&
+          (!render_preview || target->geometry() == target->parentWidget()->rect()) &&
               (capture || QRegularExpression("HSTREAM_AMD_FRAME .* tracks=[1-9]").match(window->logText()).hasMatch()),
           "AMD desktop playback must fill its native target and retain detected tracks"))
     return false;
@@ -22637,8 +22669,7 @@ bool run_real_pipeline_e2e(HStreamWindow* window, const QString& game_id) {
     window->grab().save(QDir(artifact_dir).filePath("ui-failed.png"));
     write_e2e_text(QDir(artifact_dir).filePath("pipeline.log"), window->completeLogText());
   };
-  const int timeout_ms = qEnvironmentVariableIntValue("HSTREAM_UI_E2E_TIMEOUT_MS");
-  const int deadline_ms = timeout_ms > 0 ? timeout_ms : 120000;
+  const int deadline_ms = e2e_playback_timeout_ms();
   const quint64 previous_generation = HStreamWindowTestAccess::pipelineRunGeneration(window);
   const QString requested_game = game_id_edit->text().trimmed();
   QElapsedTimer timer;
