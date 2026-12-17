@@ -38,6 +38,7 @@ HSTREAM_CLI_RUNTIME_DATA = [
 ]
 
 HSTREAM_CLI_DEPS = [
+    "//src/libs/stitching:stitch_frame_time_override",
     "//src/apps/hstream-cli/benchmark:decode_benchmark",
     "//src/apps/apps-common:native_preview_resolution",
     "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
@@ -217,6 +218,7 @@ cc_test(
 # sources include files with NVIDIA's proprietary tag, which a ROCm build names nowhere.
 HSTREAM_CLI_BACKEND_SRCS = select({
     "//:use_hip": ["AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
+        "PipelineRuntimePaths.cpp", "PipelineRuntimePaths.h",
         "RuntimePropertyAllowlist.h", "StitcherOnePassConfig.h", "TelemetryConfiguration.h"],
     "//conditions:default": HSTREAM_CLI_SRCS,
 })
@@ -249,6 +251,8 @@ cc_library(
 
 HSTREAM_AMD_CLI_DEPS = [
     ":amd_calibration_assets",
+    "//src/libs/stitching:live_stitching_generation",
+    "//src/libs/stitching:stitch_frame_time_override",
     "//src/libs/program:amd_stitched_playback", "//src/libs/program:calibration_graph_settings",
     "//src/libs/program:amd_calibration_graph", "//src/libs/program:calibration_sources",
     "//src/libs/program:calibration_generation",
@@ -311,6 +315,7 @@ cc_binary(
     name = "hstream-cli-streaming",
     srcs = [
         "AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
+        "PipelineRuntimePaths.cpp", "PipelineRuntimePaths.h",
         "RuntimePropertyAllowlist.h", "StitcherOnePassConfig.h", "TelemetryConfiguration.h",
     ],
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_STREAMING_PROGRAM"],
@@ -455,7 +460,8 @@ cc_test(
     args = ["$(location :hstream-cli)", "$(location //configs:baseline.yaml)"],
     data = [":hstream-cli", "//configs:baseline.yaml"],
     deps = [
-        "//src/libs/common:game_operation_owner", "//src/libs/stitching:player_frame_selection", "@com_google_absl//absl/cleanup",
+        "//src/libs/common:game_operation_owner", "//src/libs/stitching:game_config",
+        "//src/libs/stitching:player_frame_selection", "@com_google_absl//absl/cleanup",
     ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,

@@ -1,0 +1,45 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+
+#include "absl/status/statusor.h"
+#include "yaml-cpp/yaml.h"
+
+namespace hm::stitching {
+absl::StatusOr<int64_t> private_stitch_frame_time(const YAML::Node& config);
+absl::StatusOr<std::optional<std::string>> checked_stitch_frame_reference(
+    const YAML::Node& game,
+    const std::optional<YAML::Node>& requested = std::nullopt);
+absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::Node& config);
+absl::StatusOr<size_t> configured_stitching_calibration_frame_count_from_environment();
+absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(const YAML::Node& config);
+
+absl::StatusOr<std::optional<size_t>> ExplicitSelectedFrameCount(
+    const YAML::Node& effective,
+    const std::map<std::string, int>& ranks);
+// Release the validated plan and its dependent match inputs in the caller's private snapshot.
+absl::StatusOr<std::string> ReplaceSelectedFrameCount(
+    YAML::Node& game,
+    size_t requested_count,
+    const std::string& expected_owner);
+
+struct StitchFrameTimeEdit {
+  bool changed = false;
+  bool publish = false;
+  std::optional<std::string> fixed_reference;
+};
+
+// Edit a private snapshot under the config transaction. A matching bound reference or selected
+// plan keeps its original spelling. Publish the snapshot only after all admission checks succeed.
+absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
+    YAML::Node& game,
+    const YAML::Node& lower,
+    const YAML::Node& effective,
+    int64_t requested_ns,
+    const std::string& expected_owner,
+    const std::filesystem::path& private_config_file);
+} // namespace hm::stitching

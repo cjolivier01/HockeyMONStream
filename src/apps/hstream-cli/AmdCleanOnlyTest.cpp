@@ -9,6 +9,7 @@
 
 #include "absl/cleanup/cleanup.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 
 namespace {
@@ -26,7 +27,7 @@ T Take(absl::StatusOr<T> result) {
   return std::move(*result);
 }
 
-YAML::Node Selected(const fs::path& game) {
+YAML::Node Selected(const fs::path& game, bool wrapped = false) {
   st::PlayerFrameSelectionPlan plan;
   plan.settings.frame_count = 1;
   for (const auto* key :
@@ -39,6 +40,11 @@ YAML::Node Selected(const fs::path& game) {
         "fieldmask_settings",
         "output_rotation_degrees"})
     plan.context[key] = "fixture";
+  plan.context["decode_anchor_ns"] = "5000000000";
+  if (wrapped) {
+    plan.context["scan_clock"] = "wrapped-elapsed-v1";
+    plan.context["scan_reference_ns"] = "-1000000000";
+  }
   st::PlayerFrameObservation pair;
   for (size_t i = 0; i < 2; ++i) {
     auto chapter = game / (i ? "right.mp4" : "left.mp4");
@@ -60,8 +66,9 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   fs::create_directories(configs);
   fs::create_directories(root / "home");
   fs::copy_file(baseline, configs / "baseline.yaml");
-  const auto application = configs / "ds_hockey_app_config.yaml";
-  std::ofstream(application) << "application: {complete-configuration: true}\nhmstitcher: {enable: true, one-pass-mode: 1}\n";
+  const auto application = configs / "eligible-custom.yaml";
+  std::ofstream(application)
+      << "application: {complete-configuration: true}\nhmstitcher: {enable: true, one-pass-mode: 1}\n";
   setenv("HOME", (root / "home").c_str(), 1);
   setenv("HM_GAME_DIR", (root / "games").c_str(), 1);
   setenv("HM_CONFIG_ROOT", configs.c_str(), 1);
@@ -79,6 +86,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     const pid_t child = fork();
     Check(child >= 0, "Cannot fork clean worker");
     if (child == 0) {
+      fs::current_path(root / "home");
       execv(argv[0], argv.data());
       _exit(127);
     }
@@ -100,7 +108,9 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       "stitching: {camera_fov: broken-for-playback}\n");
   const std::string guard = "--clean-expected-invalidation-id=solve";
   std::ofstream(seam) << "stale seam on a game without config.yaml";
-  Check(run({"--clean"}) && !fs::exists(seam), "Clean required an existing calibration");
+  Check(
+      run({"--clean"}) && !fs::exists(seam),
+      "Default clean did not find the bundled application from an unrelated working directory and baseline-only root");
   for (bool guarded : {false, true}) {
     for (bool partial : {false, true}) {
       write(saved);
@@ -122,6 +132,66 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       !run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(precleaned),
       "Repeated guarded cleanup deleted an artifact produced after invalidation");
+
+  const std::string changed_time = "--stitch-frame-time=-00:00:01.500";
+  auto abandoned = YAML::Clone(precleaned);
+  abandoned["rink"]["stitched_output_pending_generation"] = "old-interrupted-output";
+  abandoned["stitching"]["stitch_frame_time"] = "00:00:02";
+  auto previous = abandoned["hstream_ui"]["stitching_calibration"];
+  previous["backend_generation"]["invalidation_id"] = "solve";
+  previous["backend_generation"]["stitch_frame_time"] = "00:00:02";
+  previous["stale_from"] = "features";
+  previous["control_points"] = 734;
+  previous["frame_count"] = 3;
+  write(abandoned);
+  Check(
+      !run({"--clean", guard, changed_time}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(abandoned),
+      "A guarded command moved a reserved calibration reference");
+  Check(
+      run({"--clean", changed_time}) && !fs::exists(seam) && !fs::exists(left),
+      "Deliberate reference change failed to restart after the interrupted solve");
+  const auto restarted = load();
+  const auto stamp = restarted["hstream_ui"]["stitching_calibration"];
+  Check(
+      restarted["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500" &&
+          !restarted["rink"]["stitched_output_pending_generation"] &&
+          !stamp["invalidation_id"].as<std::string>().empty() &&
+          stamp["invalidation_id"].as<std::string>() != "solve" && stamp["status"].as<std::string>() == "pending" &&
+          stamp["rink_mask_status"].as<std::string>() == "pending" &&
+          stamp["stale_from"].as<std::string>() == "input" && stamp["frame_count"].as<int>() == 3 &&
+          stamp["control_points"].as<int>() == 734,
+      "Restart lost its signed reference, sampling controls or new owner");
+  std::ofstream(seam) << "new generation";
+  Check(
+      !run({"--clean", guard, changed_time}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(restarted),
+      "Obsolete owner reentered the restarted calibration");
+
+  auto active = YAML::Clone(saved);
+  active["rink"]["stitched_output_pending_generation"] = "active-output";
+  active["rink"]["stitched_output_pending_authorization_id"] = "live";
+  active["rink"]["stitched_output_pending_owner_process"] = Take(st::current_live_stitched_output_owner_process());
+  write(active);
+  Check(
+      !run({"--clean", changed_time}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(active),
+      "A new reference superseded a live output authorization");
+
+  auto legacy = YAML::Clone(saved);
+  legacy["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+  write(legacy);
+  setenv("HSTREAM_GAME_CONFIG_TEST_INTERRUPT_BEFORE_RENAME", "1", 1);
+  const bool interrupted = run({"--clean-from-control-points", guard, changed_time});
+  unsetenv("HSTREAM_GAME_CONFIG_TEST_INTERRUPT_BEFORE_RENAME");
+  Check(
+      !interrupted && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(legacy),
+      "An interrupted reference edit deleted artifacts or changed the private generation");
+  Check(
+      run({"--clean-from-control-points", guard, changed_time}) && !fs::exists(seam) && fs::exists(left) &&
+          load()["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() == "solve" &&
+          load()["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500",
+      "Explicit reference change failed to reopen a matching unreserved generation");
+  Check(
+      run({"--clean", "--stitch-frame-time=00:00:00.000"}) && !load()["stitching"]["stitch_frame_time"],
+      "A reference equal to the baseline was left in game preferences");
 
   auto edited = YAML::Clone(saved);
   auto calibration = edited["hstream_ui"]["stitching_calibration"];
@@ -146,6 +216,44 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       run({"--clean", "--clean-from-control-points", guard}) && !fs::exists(seam) && fs::exists(left) &&
           load()["stitching"]["calibration_frame_selection"],
       "Full clean discarded selected frame inputs");
+
+  for (const bool wrapped : {false, true}) {
+    auto retained = YAML::Clone(saved);
+    retained["stitching"]["calibration_frame_selection"] = Selected(game, wrapped);
+    write(retained);
+    const std::string original = wrapped ? "-00:00:01.000" : "00:00:05.000";
+    Check(
+        !run({"--clean", "--stitch-frame-time=00:00:00", guard}) && fs::exists(seam) &&
+            YAML::Dump(load()) == YAML::Dump(retained),
+        "Today's inherited baseline replaced the frozen scan reference");
+    Check(run({"--clean", "--stitch-frame-time=" + original, guard}), "Equivalent scan reference rejected");
+    const auto after = load();
+    Check(!fs::exists(seam) && fs::exists(left), "Equivalent scan reference cleaned its synchronized inputs");
+    Check(!after["stitching"]["stitch_frame_time"], "Equivalent scan reference created a private preference");
+    Check(
+        Take(st::player_frame_selection_fingerprint(after)) == Take(st::player_frame_selection_fingerprint(retained)),
+        "Equivalent scan reference changed the contents of the retained plan");
+  }
+  auto counted = YAML::Clone(saved);
+  counted["stitching"]["manual_control_points"] = "saved-edits";
+  counted["hstream_ui"]["stitching_calibration"]["match_snapshot"] = "saved-match";
+  write(counted);
+  const std::string count = "--options=pipeline.hmstitcher.calibration-frame-count=2";
+  Check(
+      !run({"--clean", changed_time, count, "--clean-expected-invalidation-id=stale"}) && fs::exists(seam) &&
+          YAML::Dump(load()) == YAML::Dump(counted),
+      "A stale count and reference edit released retained frames or matches");
+  Check(
+      run({"--clean", guard, changed_time, count}) && !fs::exists(left) && !fs::exists(seam),
+      "Explicit count and reference changes did not release selected frames");
+  const auto replaced = load();
+  Check(
+      !replaced["stitching"]["calibration_frame_selection"] && !replaced["stitching"]["manual_control_points"] &&
+          !replaced["hstream_ui"]["stitching_calibration"]["match_snapshot"] &&
+          replaced["stitching"]["calibration_frame_count"].as<int>() == 2 &&
+          replaced["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500" &&
+          replaced["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() == "solve",
+      "Count replacement split the retained edits, reference and invalidation owner");
 
   const auto incomplete = configs / "incomplete.yaml";
   std::ofstream(incomplete) << "application: {complete-configuration: 0}\nsource0: {config-file: missing.yaml}\n";

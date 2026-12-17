@@ -2212,10 +2212,15 @@ be played.
 The desktop invalidates a calibration through the shared cleanup functions and
 passes its owner to the CLI. A subsequent AMD Play can rebuild it. The standalone AMD CLI also
 accepts `--clean` and `--clean-from-control-points` without a sink or GPU runtime.
-Both use the shared artifact cleanup and accept `--clean-expected-invalidation-id`.
-Full cleanup preserves synchronized inputs when the game owns a selected frame
-plan. The AMD `amd_clean_only_test` checks both cleanup scopes, retained
-frames, a pending view edit, stale guards and a game claimed by another run.
+Both accept `--clean-expected-invalidation-id` and resolve the bundled application
+from the executable. An explicit `--stitch-frame-time=[-]HH:MM:SS[.mmm]` can
+restart an unguarded solve or update a matching revision whose reference is still
+unreserved. A guarded, reserved reference must match. Full cleanup preserves a
+promoted frame selection and its synchronized inputs. To replace the selection
+while changing the reference, explicitly set a different calibration frame count
+in the same command. The shared transaction preserves the stored representation
+of equivalent references. `amd_clean_only_test` exercises both scopes, interrupted
+and live output authorizations, retained frames, reference edits and stale guards.
 Camera discovery and synchronization emit the shared startup timing records on
 both backends.
 

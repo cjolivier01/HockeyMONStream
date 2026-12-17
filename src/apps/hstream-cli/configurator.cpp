@@ -14,6 +14,7 @@
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
+#include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
@@ -150,47 +151,13 @@ constexpr const char* kEnableFlagField = "enable";
 
 constexpr const char* kDefaultOutputVideoName = "program_8k_output.mkv";
 constexpr const char* kLegacyDefaultOutputName = "out.mkv";
-constexpr size_t kDefaultStitchingCalibrationFrameCount = 4;
+using stitching::checked_stitch_frame_reference;
+using stitching::configured_stitching_calibration_frame_count_from_environment;
+using stitching::persisted_stitching_calibration_frame_count;
+using stitching::private_stitch_frame_time;
+using stitching::saved_or_environment_stitching_calibration_frame_count;
 bool is_enabled(YAML::Node n);
 std::optional<std::string> local_video_path_from_uri(const std::string& uri);
-
-absl::StatusOr<int64_t> private_stitch_frame_time(const YAML::Node& config) {
-  const auto value = get_node(config, "stitching.stitch_frame_time");
-  if (!value.has_value())
-    return 0;
-  if (!value->IsScalar()) {
-    return absl::InvalidArgumentError("stitching.stitch_frame_time must be a scalar HH:MM:SS[.mmm] value");
-  }
-  try {
-    return stitch_frame_time_to_nanoseconds(value->as<std::string>());
-  } catch (const std::exception& error) {
-    return absl::InvalidArgumentError("Invalid stitching.stitch_frame_time: " + std::string(error.what()));
-  }
-}
-
-// A compact game can inherit its preference and still bind the time used by
-// this particular solve. Only a claim belonging to the current owner supplies it.
-absl::StatusOr<std::optional<std::string>> checked_stitch_frame_reference(
-    const YAML::Node& game,
-    const std::optional<YAML::Node>& requested = std::nullopt) {
-  try {
-    auto bound = stitching::bound_stitch_frame_time(game);
-    if (!bound)
-      bound = stitching::BoundStitchingReframeSourceReference(game);
-    if (!bound)
-      return std::nullopt;
-    const auto time = stitch_frame_time_to_nanoseconds(*bound);
-    const auto saved = get_node(game, "stitching.stitch_frame_time");
-    for (const auto& candidate : {saved, requested}) {
-      if (candidate && stitch_frame_time_to_nanoseconds(candidate->as<std::string>()) != time)
-        return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
-    }
-    // A selected frame plan also binds the spelling of an explicit game preference.
-    return saved ? saved->as<std::string>() : *bound;
-  } catch (const std::exception& error) {
-    return absl::InvalidArgumentError("Invalid reserved stitch-frame time: " + std::string(error.what()));
-  }
-}
 
 absl::Status apply_hmstitcher_calibration_sample_span(YAML::Node& pipeline, const YAML::Node& config) {
   if (!get_node(pipeline, "hmstitcher")->IsDefined()) {
@@ -229,73 +196,6 @@ absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& conf
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Invalid stitching calibration control_points: " + std::string(error.what()));
   }
-}
-
-absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::Node& config) {
-  auto parse_frame_count = [](const YAML::Node& value, const char* path) -> absl::StatusOr<size_t> {
-    if (!value.IsScalar()) {
-      return absl::InvalidArgumentError(std::string(path) + " must be a positive scalar value");
-    }
-    try {
-      const uint64_t frame_count = value.as<uint64_t>();
-      if (frame_count == 0 || frame_count > 64) {
-        return absl::InvalidArgumentError(std::string(path) + " must be in the range 1..64");
-      }
-      return static_cast<size_t>(frame_count);
-    } catch (const YAML::Exception& error) {
-      return absl::InvalidArgumentError("Invalid " + std::string(path) + ": " + std::string(error.what()));
-    }
-  };
-  const auto ui_value = get_node(config, "hstream_ui.stitching_calibration.frame_count");
-  const auto canonical_value = get_node(config, "stitching.calibration_frame_count");
-  if (!ui_value.has_value() && !canonical_value.has_value()) {
-    return kDefaultStitchingCalibrationFrameCount;
-  }
-  std::optional<size_t> ui_frame_count;
-  if (ui_value.has_value()) {
-    HM_ASSIGN_OR_RETURN(ui_frame_count, parse_frame_count(*ui_value, "hstream_ui.stitching_calibration.frame_count"));
-  }
-  std::optional<size_t> canonical_frame_count;
-  if (canonical_value.has_value()) {
-    HM_ASSIGN_OR_RETURN(
-        canonical_frame_count, parse_frame_count(*canonical_value, "stitching.calibration_frame_count"));
-  }
-  if (ui_frame_count.has_value() && canonical_frame_count.has_value() && *ui_frame_count != *canonical_frame_count) {
-    return absl::InvalidArgumentError(
-        "hstream_ui.stitching_calibration.frame_count conflicts with stitching.calibration_frame_count");
-  }
-  return ui_frame_count.has_value() ? *ui_frame_count : *canonical_frame_count;
-}
-
-absl::StatusOr<size_t> configured_stitching_calibration_frame_count_from_environment() {
-  const char* configured = g_getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
-  if (!configured || !*configured) {
-    return kDefaultStitchingCalibrationFrameCount;
-  }
-  if (!std::all_of(configured, configured + std::strlen(configured), [](unsigned char character) {
-        return std::isdigit(character);
-      })) {
-    return absl::InvalidArgumentError("HM_STITCH_CALIBRATION_FRAME_COUNT must be a positive integer");
-  }
-  size_t consumed = 0;
-  unsigned long long parsed = 0;
-  try {
-    parsed = std::stoull(configured, &consumed);
-  } catch (const std::exception&) {
-    return absl::InvalidArgumentError("HM_STITCH_CALIBRATION_FRAME_COUNT must be a positive integer");
-  }
-  if (consumed != std::strlen(configured) || parsed == 0 || parsed > 64) {
-    return absl::InvalidArgumentError("HM_STITCH_CALIBRATION_FRAME_COUNT must be in the range 1..64");
-  }
-  return static_cast<size_t>(parsed);
-}
-
-absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(const YAML::Node& config) {
-  if (get_node(config, "hstream_ui.stitching_calibration.frame_count").has_value() ||
-      get_node(config, "stitching.calibration_frame_count").has_value()) {
-    return persisted_stitching_calibration_frame_count(config);
-  }
-  return configured_stitching_calibration_frame_count_from_environment();
 }
 
 absl::Status enforce_stitching_control_points_environment(size_t control_points) {
@@ -8235,118 +8135,17 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
     return absl::InvalidArgumentError("Failed to load private stitch-frame state: " + std::string(error.what()));
   }
 
-  int64_t lower_layer_time_ns = 0;
-  HM_ASSIGN_OR_RETURN(lower_layer_time_ns, private_stitch_frame_time(lower_layer_config_));
-  std::optional<std::string> bound;
-  HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(latest));
-  const bool private_value_present = get_node(latest, "stitching.stitch_frame_time").has_value();
-  int64_t current_time_ns = lower_layer_time_ns;
-  if (bound) {
-    current_time_ns = stitch_frame_time_to_nanoseconds(*bound);
-    if (!reconciled_invalidation_id.empty()) {
-      HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, reconciled_invalidation_id));
-      if (current_time_ns != requested_time_ns) {
-        if (get_node_value(latest, "hstream_ui.stitching_calibration.status", std::string()) != "complete")
-          return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
-        // The explicit CLI edit names the completed capture it may supersede.
-        // A new ID fences old writers and the old backend's capture clock.
-        HM_RETURN_IF_ERROR(
-            stitching::validate_no_pending_live_stitched_output_authorization_file_locked(private_config_file));
-        reconciled_invalidation_id.clear();
-      }
-    }
-    if (current_time_ns == requested_time_ns) {
-      config_["stitching"]["stitch_frame_time"] = *bound;
-      return false;
-    }
-  }
-  if (private_value_present)
-    HM_ASSIGN_OR_RETURN(current_time_ns, private_stitch_frame_time(latest));
-  const bool changed = current_time_ns != requested_time_ns;
-  std::string selected_fingerprint;
-  HM_ASSIGN_OR_RETURN(selected_fingerprint, stitching::player_frame_selection_fingerprint(latest));
-  if (!selected_fingerprint.empty()) {
-    if (changed)
-      return absl::FailedPreconditionError(
-          "The saved player-rich frames fix the reference time. Restore that time or explicitly change the frame "
-          "count to replace the selection; the saved frames have been preserved.");
-    // Keep the stored form used by the plan's source context, even when the
-    // inherited value currently makes the game-private override redundant.
+  stitching::StitchFrameTimeEdit edit;
+  HM_ASSIGN_OR_RETURN(
+      edit,
+      stitching::ReconcileStitchFrameTimeOverride(
+          latest, lower_layer_config_, config_, requested_time_ns, reconciled_invalidation_id, private_config_file));
+  if (edit.fixed_reference) {
+    config_["stitching"]["stitch_frame_time"] = *edit.fixed_reference;
     return false;
   }
-  const bool should_persist = requested_time_ns != lower_layer_time_ns;
-  const bool persistence_changed = private_value_present != should_persist;
-  if (changed || persistence_changed) {
-    std::string invalidation_id = reconciled_invalidation_id;
-    if (!invalidation_id.empty()) {
-      const YAML::Node current_calibration = latest["hstream_ui"]["stitching_calibration"];
-      const std::string current_status = current_calibration["status"] && current_calibration["status"].IsScalar()
-          ? current_calibration["status"].as<std::string>()
-          : std::string();
-      const std::string current_owner =
-          current_calibration["invalidation_id"] && current_calibration["invalidation_id"].IsScalar()
-          ? current_calibration["invalidation_id"].as<std::string>()
-          : std::string();
-      if ((current_status != "pending" && current_status != "complete") || current_owner != invalidation_id) {
-        return absl::AbortedError("Stitch-frame override invalidation owner was superseded before reconciliation");
-      }
-    } else if (changed) {
-      gchar* generated_invalidation_id = g_uuid_string_random();
-      if (!generated_invalidation_id)
-        return absl::InternalError("Unable to create a stitch-frame invalidation ID");
-      invalidation_id = generated_invalidation_id;
-      g_free(generated_invalidation_id);
-    }
-
-    if (should_persist)
-      latest["stitching"]["stitch_frame_time"] = requested;
-    else
-      remove_yaml_key_path(latest, {"stitching", "stitch_frame_time"});
-
-    if (changed) {
-      int configured_default = 0;
-      HM_ASSIGN_OR_RETURN(configured_default, hm::stitching::read_control_point_limit(config_));
-      size_t control_points = static_cast<size_t>(configured_default);
-      if (get_node(latest, "hstream_ui.stitching_calibration.control_points").has_value()) {
-        HM_ASSIGN_OR_RETURN(control_points, persisted_stitching_control_points(latest));
-      } else if (const char* configured = g_getenv("HM_MAX_CONTROL_POINTS"); configured && *configured) {
-        if (!std::all_of(configured, configured + std::strlen(configured), [](unsigned char character) {
-              return std::isdigit(character);
-            })) {
-          return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive integer");
-        }
-        size_t consumed = 0;
-        unsigned long long parsed = 0;
-        try {
-          parsed = std::stoull(configured, &consumed);
-        } catch (const std::exception&) {
-          return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive integer");
-        }
-        if (consumed != std::strlen(configured) || parsed == 0 || parsed > std::numeric_limits<size_t>::max()) {
-          return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive platform-sized integer");
-        }
-        control_points = static_cast<size_t>(parsed);
-      }
-      auto frame_count_or = saved_or_environment_stitching_calibration_frame_count(latest);
-      if (!frame_count_or.ok())
-        return frame_count_or.status();
-      const size_t frame_count = *frame_count_or;
-
-      YAML::Node calibration = latest["hstream_ui"]["stitching_calibration"];
-      calibration["control_points"] = control_points;
-      calibration["frame_count"] = frame_count;
-      calibration["status"] = "pending";
-      calibration["rink_mask_status"] = "pending";
-      calibration["stale_from"] = "input";
-      calibration["artifacts_invalidated"] = false;
-      calibration["invalidation_id"] = invalidation_id;
-      stitching::ClearStitchingReframeIntent(latest);
-    }
-
-    const absl::Status publish = stitching::publish_game_config(game_dir, YAML::Dump(latest) + "\n");
-    if (!publish.ok())
-      return publish;
-  }
+  if (edit.publish)
+    HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(latest) + "\n"));
 
   private_config_ = YAML::Clone(latest);
   persisted_private_config_ = YAML::Clone(latest);
@@ -8362,7 +8161,7 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
   } else {
     remove_yaml_key_path(config_, {"hstream_ui", "stitching_calibration"});
   }
-  return changed;
+  return edit.changed;
 }
 
 absl::Status Configurator::reconcile_selected_frame_count_override(
@@ -8373,27 +8172,11 @@ absl::Status Configurator::reconcile_selected_frame_count_override(
   const auto selection = get_node(private_config_, "stitching.calibration_frame_selection");
   if (!selection || selection->IsNull() || game_id_.empty())
     return absl::OkStatus();
-  std::optional<YAML::Node> requested_value;
-  // Only CLI-explicit entries participate (rank 3). At that same layer,
-  // the native property wins over the canonical mapping; prefer its dashed spelling.
-  for (const char* path :
-       {"stitching.calibration_frame_count",
-        "hstream_ui.stitching_calibration.frame_count",
-        "pipeline.hmstitcher.calibration_frame_count",
-        "pipeline.hmstitcher.calibration-frame-count"}) {
-    if (explicit_value_rank(path) < 3)
-      continue;
-    const auto value = get_node(config_, path);
-    if (!value)
-      return absl::InvalidArgumentError("Missing explicit calibration frame count");
-    requested_value = YAML::Clone(*value);
-  }
-  if (!requested_value)
+  std::optional<size_t> requested;
+  HM_ASSIGN_OR_RETURN(requested, stitching::ExplicitSelectedFrameCount(config_, explicit_value_ranks_));
+  if (!requested)
     return absl::OkStatus();
-  YAML::Node count_config;
-  count_config["stitching"]["calibration_frame_count"] = *requested_value;
-  size_t requested_count;
-  HM_ASSIGN_OR_RETURN(requested_count, persisted_stitching_calibration_frame_count(count_config));
+  const size_t requested_count = *requested;
   std::string previous_selection;
   HM_ASSIGN_OR_RETURN(previous_selection, stitching::player_frame_selection_fingerprint(private_config_));
   // The validated plan owns its count even when optional saved bookkeeping is
@@ -8405,14 +8188,6 @@ absl::Status Configurator::reconcile_selected_frame_count_override(
   remove_yaml_key_path(config_, {"pipeline", "hmstitcher", "calibration_frame_count"});
   if (requested_count == previous_count)
     return absl::OkStatus();
-  const char* environment_count = g_getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
-  if (environment_count && *environment_count) {
-    size_t count;
-    HM_ASSIGN_OR_RETURN(count, configured_stitching_calibration_frame_count_from_environment());
-    if (count != requested_count)
-      return absl::InvalidArgumentError(
-          "Explicit calibration frame count conflicts with HM_STITCH_CALIBRATION_FRAME_COUNT");
-  }
   const fs::path game_dir = resolved_game_dir();
   auto transaction = stitching::GameConfigTransactionLock::Acquire(game_dir);
   if (!transaction.ok())
@@ -8428,35 +8203,9 @@ absl::Status Configurator::reconcile_selected_frame_count_override(
   HM_ASSIGN_OR_RETURN(current_selection, stitching::player_frame_selection_fingerprint(latest));
   if (current_selection != previous_selection)
     return absl::AbortedError("Selected-frame configuration changed before changing the frame count");
-  if (!expected_invalidation_id.empty()) {
-    HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, expected_invalidation_id));
-    std::optional<std::string> bound;
-    HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(latest));
-    if (bound)
-      return absl::AbortedError("Changing the reserved frame count requires a new calibration generation");
-  }
-  std::string invalidation_id = expected_invalidation_id;
-  if (invalidation_id.empty()) {
-    gchar* generated = g_uuid_string_random();
-    if (!generated)
-      return absl::InternalError("Unable to create a frame-count invalidation ID");
-    invalidation_id = generated;
-    g_free(generated);
-  }
-  remove_yaml_key_path(latest, {"stitching", "calibration_frame_selection"});
-  remove_yaml_key_path(latest, {"stitching", "calibration_frame_inputs_fingerprint"});
-  remove_yaml_key_path(latest, {"stitching", "manual_control_points"});
-  remove_yaml_key_path(latest, {"hstream_ui", "stitching_calibration", "match_snapshot"});
-  latest["stitching"]["calibration_frame_count"] = requested_count;
-  YAML::Node calibration = latest["hstream_ui"]["stitching_calibration"];
-  calibration["frame_count"] = requested_count;
-  calibration["status"] = "pending";
-  calibration["rink_mask_status"] = "pending";
-  calibration["stale_from"] = "input";
-  calibration["artifacts_invalidated"] = false;
-  calibration["invalidation_id"] = invalidation_id;
-  calibration.remove("backend_generation");
-  stitching::ClearStitchingReframeIntent(latest);
+  std::string invalidation_id;
+  HM_ASSIGN_OR_RETURN(
+      invalidation_id, stitching::ReplaceSelectedFrameCount(latest, requested_count, expected_invalidation_id));
   HM_RETURN_IF_ERROR(stitching::publish_game_config(game_dir, YAML::Dump(latest) + "\n"));
   private_config_ = YAML::Clone(latest);
   persisted_private_config_ = YAML::Clone(latest);
@@ -8464,7 +8213,7 @@ absl::Status Configurator::reconcile_selected_frame_count_override(
   remove_yaml_key_path(config_, {"stitching", "calibration_frame_inputs_fingerprint"});
   remove_yaml_key_path(config_, {"stitching", "manual_control_points"});
   config_["stitching"]["calibration_frame_count"] = requested_count;
-  config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(calibration);
+  config_["hstream_ui"]["stitching_calibration"] = YAML::Clone(latest["hstream_ui"]["stitching_calibration"]);
   if (changed_invalidation_id)
     *changed_invalidation_id = invalidation_id;
   return absl::OkStatus();

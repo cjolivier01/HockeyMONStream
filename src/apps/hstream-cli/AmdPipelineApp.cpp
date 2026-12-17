@@ -33,6 +33,7 @@
 #include "AmdPipelineOptions.h"
 #include "AmdPlaybackRecord.h"
 #include "AmdProgressScreen.h"
+#include "PipelineRuntimePaths.h"
 #include "PlaybackProgress.h"
 #include "RuntimePropertyAllowlist.h"
 #include "StitcherOnePassConfig.h"
@@ -82,7 +83,9 @@
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 
 namespace {
@@ -608,6 +611,32 @@ void ClaimPipelineGame(const std::filesystem::path& game, std::filesystem::path&
   }
 }
 
+bool OverrideCleanReference(
+    const hm::program::ProgramLaunchConfig& launch,
+    const std::string& time,
+    YAML::Node& game,
+    std::string& owner) {
+  using namespace hm::stitching;
+  const auto reference = hm::stitch_frame_time_to_nanoseconds(time);
+  const auto& layers = launch.configuration.layers;
+  const auto lower = hm::config::MergeNodes(YAML::Clone(layers.at(0)), YAML::Clone(layers.at(1)), false);
+  bool replaced = false;
+  if (const auto selection = hm::get_node(game, "stitching.calibration_frame_selection");
+      selection && !Take(player_frame_selection_fingerprint(game)).empty()) {
+    const auto count = Take(ExplicitSelectedFrameCount(launch.configuration.values, launch.configuration.ranks));
+    if (count && *count != (*selection)["selected"].size()) {
+      owner = Take(ReplaceSelectedFrameCount(game, *count, owner));
+      replaced = true;
+    }
+  }
+  const auto edit = Take(
+      ReconcileStitchFrameTimeOverride(
+          game, lower, launch.configuration.values, reference, owner, hm::game_storage::StatePath(launch.game, "config.yaml")));
+  if (edit.changed)
+    owner = game["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
+  return replaced || edit.publish;
+}
+
 void CleanStitching(
     const hm::program::AmdPipelineOptions& args,
     std::filesystem::path& owned_game,
@@ -618,8 +647,10 @@ void CleanStitching(
       !args.expected_invalidation || !runtime_owner || !*runtime_owner || *args.expected_invalidation == runtime_owner,
       "--clean-expected-invalidation-id conflicts with HSTREAM_CALIBRATION_INVALIDATION_ID");
   auto applications = args.applications;
-  if (applications.empty())
-    applications.push_back((Take(hm::baseline_config::resolve_root()) / "ds_hockey_app_config.yaml").string());
+  if (applications.empty()) {
+    const auto runtime = hm::pipeline_internal::select_runtime_paths("/proc/self/exe", std::filesystem::current_path());
+    applications.push_back((runtime.root / "configs/ds_hockey_app_config.yaml").string());
+  }
   for (const std::filesystem::path application : applications) {
     if (application.extension() != ".yaml" && application.extension() != ".yml")
       continue;
@@ -635,21 +666,37 @@ void CleanStitching(
     ClaimPipelineGame(launch.game, owned_game, owned_token);
     if (interrupted.load(std::memory_order_relaxed))
       throw Failure(absl::CancelledError("Stitching cleanup cancelled"));
-    const auto& saved = launch.saved_game;
-    // Admission can wait behind another game owner. The checked stage and
-    // selected cleanup scope must still describe the configuration it released.
-    const auto latest = Take(load_game_config_file(hm::game_storage::StatePath(launch.game, "config.yaml")));
-    if (YAML::Dump(latest.value_or(YAML::Node(YAML::NodeType::Map))) != YAML::Dump(saved))
-      throw Failure(absl::AbortedError("Game settings changed before stitching cleanup"));
-    const bool pending =
-        hm::get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending";
+    auto saved = YAML::Clone(launch.saved_game);
     std::string owner = args.expected_invalidation.value_or("");
     const bool active = flag("pipeline.hmstitcher.enable");
-    if (owner.empty() && pending && active)
-      owner = hm::get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
-    Status(validate_pending_stitching_invalidation(saved, owner));
-    if (args.saved_stitch_time)
-      Status(hm::program::ValidateProgramCalibrationSelection(saved, {args.saved_stitch_time, {}}));
+    {
+      // Admission can wait behind another game owner. Compare the eligible stage's
+      // snapshot and persist any explicit reference change under the same config lock.
+      const auto artifacts = Take(HuginProject::RecoverAndLock(launch.game));
+      const auto lock = Take(GameConfigTransactionLock::Acquire(launch.game));
+      const auto path = hm::game_storage::StatePath(launch.game, "config.yaml");
+      const auto latest =
+          std::filesystem::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
+      if (YAML::Dump(latest) != YAML::Dump(saved))
+        throw Failure(absl::AbortedError("Game settings changed before stitching cleanup"));
+      bool publish = args.saved_stitch_time && OverrideCleanReference(launch, *args.saved_stitch_time, saved, owner);
+      if (owner.empty() && active &&
+          hm::get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending")
+        owner = hm::get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+      Status(validate_pending_stitching_invalidation(saved, owner));
+      if (!owner.empty() && !HasStitchingReframeIntent(saved) &&
+          hm::get_node_as(saved, "hstream_ui.stitching_calibration.artifacts_invalidated", false))
+        throw Failure(
+            absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion"));
+      if (hm::get_node(saved, "rink.stitched_output_pending_generation") ||
+          hm::get_node(saved, "rink.stitched_output_pending_authorization_id")) {
+        publish |= Take(reconcile_inactive_live_stitched_output_locked(launch.game, saved));
+        if (Take(live_stitched_output_authorization_is_active(saved)))
+          throw Failure(absl::AbortedError("Live stitched-output authorization prevents cleanup"));
+      }
+      if (publish)
+        Status(publish_game_config(launch.game, YAML::Dump(saved) + "\n"));
+    }
     const bool from_points = args.clean == hm::program::AmdCleanMode::kControlPoints ||
         !Take(player_frame_selection_fingerprint(saved)).empty() ||
         (active && !owner.empty() &&
