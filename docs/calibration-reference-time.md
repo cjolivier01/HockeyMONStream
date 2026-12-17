@@ -22,6 +22,12 @@ Chapter boundaries and camera starts are resolved independently. Seeking selects
 time; a position inside the final frame interval uses that last frame.
 Positive references retain their existing forward sampling behavior.
 
+On an RTX 4090, the one-pass and two-stage CLIs each processed a fresh copy
+of the same 14-chapter recording with a −1 s reference, Playback start at
+10 s and two requested pairs. Both decoded the first pair in chapter seven
+and the wrapped pair in chapter four. The camera filenames and all four
+decoded timestamps matched across the two launches, and both completed.
+
 A pending solve records its chosen reference in the backend generation. It also
 records Playback start when a zero reference selects the first pair or a negative
 reference wraps a multi-pair sample. A retry must use those same values.
