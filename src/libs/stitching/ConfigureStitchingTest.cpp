@@ -1398,7 +1398,7 @@ bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
   const std::string authorized_config = read_file_bytes(config_path);
   for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
     size_t removed = 0;
-    const auto status = clean(game.string(), "clean-owner", &removed, {});
+    const auto status = clean(game.string(), "clean-owner", &removed, {}, /*recover_selection=*/true);
     if (!absl::IsAborted(status) || removed || read_file_bytes(config_path) != authorized_config ||
         read_file_bytes(seam) != original_seam) {
       std::cerr << "Cleanup changed a live output or its authorization: " << status << '\n';
@@ -1411,7 +1411,11 @@ bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
   for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
     size_t removed = 1;
     const auto status = clean(
-        game.string(), "clean-owner", &removed, [](const auto&) { return absl::CancelledError("Stop requested"); });
+        game.string(),
+        "clean-owner",
+        &removed,
+        [](const auto&) { return absl::CancelledError("Stop requested"); },
+        /*recover_selection=*/true);
     if (!absl::IsCancelled(status) || removed || read_file_bytes(config_path) != before_cancel ||
         read_file_bytes(seam) != original_seam)
       return false;
