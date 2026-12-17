@@ -108,6 +108,18 @@ class DetectorAcceptanceTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     read_report(path, {0: "a" * 64}, ref)
 
+    def test_goalie_scope_keeps_empty_frames_and_rejects_an_absent_class(self):
+        goalie = Detection("1", 0, 0, 10, 10, .8)
+        player = Detection("0", 20, 0, 30, 10, .75)
+        reference = {0: [goalie, player], 1: [player]}
+        candidate = {0: [goalie], 1: [goalie]}
+        scoped = compare(reference, candidate, .25, class_id=1)
+        self.assertEqual((scoped["reference_boxes"], scoped["matched"], scoped["extra"]), (1, 1, 1))
+        self.assertEqual(scoped["empty_frame_mismatches"], 1)
+        self.assertFalse(scoped["passed"])
+        self.assertTrue(compare(reference, reference, .25, class_id=1)["passed"])
+        self.assertFalse(compare(reference, reference, .25, class_id=2)["passed"])
+
     def test_pooled_tolerance_and_unmatched_limits(self):
         boxes = [Detection("0", i * 20, 0, i * 20 + 10, 10, .75) for i in range(100)]
         def passed(candidate):

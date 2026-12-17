@@ -93,13 +93,19 @@ def read_report(path, frames, expected):
     return rows
 
 
-def compare(reference, candidate, threshold):
+def compare(reference, candidate, threshold, class_id=None):
     if not math.isfinite(threshold) or not 0 <= threshold <= 1 or reference.keys() != candidate.keys():
         raise ValueError("Need a valid detector threshold and the same frames")
     summary = dict(frames=len(reference), reference_boxes=0, matched=0, within_tolerance=0,
                    missing=0, extra=0, outside_threshold_band=0, empty_frame_mismatches=0)
+    if class_id is not None:
+        summary["class_id"] = class_id
+        label = str(class_id)
     for index, ref in reference.items():
         cand = candidate[index]
+        if class_id is not None:
+            ref = [box for box in ref if box.label == label]
+            cand = [box for box in cand if box.label == label]
         matched, missing, extra = match_frame(ref, cand, 0.5)
         summary["reference_boxes"] += len(ref)
         summary["matched"] += len(matched)
@@ -122,6 +128,10 @@ def main():
     parser.add_argument("nvidia_report", type=Path, help="tiled_inference_fixture TSV in sorted PNG order")
     parser.add_argument("amd_report", type=Path, help="panorama_infer_fixture TSV in sorted PNG order")
     parser.add_argument("inference_yaml", type=Path)
+    parser.add_argument("--frame-manifest", type=Path,
+                        default=Path(__file__).with_name("reference_detector_frames.sha256"),
+                        help="pinned SHA-256 manifest for the 32 sorted PNG inputs")
+    parser.add_argument("--class-id", type=int, help="score only this detector class after validating both reports")
     parser.add_argument("--mode", type=int, choices=(0, 1), required=True,
                         help="expected qualification mode (0 = full frame, 1 = two tiles at 0.2 overlap and 0.5 merge IoU)")
     native_profile = parser.add_mutually_exclusive_group()
@@ -131,8 +141,7 @@ def main():
                                 help="require the FP16 NVIDIA low-memory profile; inference_yaml selects AMD precision")
     args = parser.parse_args()
     config = yaml.safe_load(args.inference_yaml.read_text())
-    manifest = Path(__file__).with_name("reference_detector_frames.sha256")
-    entries = [line.split("  ") for line in manifest.read_text().splitlines()]
+    entries = [line.split("  ") for line in args.frame_manifest.read_text().splitlines()]
     names = [name for digest, name in entries]
     if len(names) != 32 or names != sorted(set(names)) or any(not re.fullmatch(r"[a-f0-9]{64}", digest)
                                                               for digest, _ in entries):
@@ -144,7 +153,7 @@ def main():
         raise ValueError(f"{args.nvidia_report}: empty NVIDIA reference on the pinned hockey corpus; "
                          "verify that DeepStream submitted the frame pixels to inference")
     candidate = read_report(args.amd_report, frames, expected_run(config, args.mode, "migraphx"))
-    summary = compare(reference, candidate, native.confidence)
+    summary = compare(reference, candidate, native.confidence, args.class_id)
     print(json.dumps(summary, indent=2))
     return 0 if summary["passed"] else 1
 
