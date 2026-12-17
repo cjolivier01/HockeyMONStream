@@ -1435,8 +1435,8 @@ Right, synchronizes the playlists, reserves the calibration, generates the maps 
 ice mask, then starts Program in the same process. The first output frame confirms
 the playback restart. A private 14-chapter game on the Radeon 780M produced 15
 Program frames and 130 tracked-player observations with a 2,048-pixel canvas
-limit. That test disabled the scoreboard overlay because the fresh game had no
-reviewed scoreboard polygon.
+limit. The same `amd_one_pass_calibration_test` passed on the RX 9060 XT. It
+disables the scoreboard overlay because the fresh game has no reviewed polygon.
 
 `--stitching-calibration-only` instead opens continuous Stitched playback and
 skips detection. Add `--stitching-calibration-with-ice-mask` to generate the ice
@@ -1482,8 +1482,8 @@ this stage converts YUV matrices/ranges but is not a tone mapper.
 
 The owner pins and validates saved control maps and the exact-generation rink
 mask before GPU preparation. It currently requires the current unrotated saved
-geometry; calibration, post-stitch rotation and reconstruction on changed
-source caps remain application work. The shared `RinkMaskInputStore` validates
+geometry. The AMD CLI runs calibration before this playback path. Live Program
+rotation and reconstruction on changed source caps remain open. The shared `RinkMaskInputStore` validates
 and copies exact retained selected-time panoramas without a GPU dependency.
 NVIDIA's selected-time capture and live mask regeneration use it, but this does
 not add AMD live post-stitch rotation: AMD still rejects that unsupported request.
@@ -1496,9 +1496,9 @@ output pools and decoder/sink lifecycles.
 through `stitching::LoadControlMasks`: the lock and the loader of the shared
 `hmstitcher` element (`docs/dynamic-one-pass-stitching.md`). It loads a
 generation in either form `docs/game-storage.md` lists, the uncompressed files
-with RGBA remaps and the compact files of an in-process render. No AMD process
-renders in process, so this stage always loads from the files; a render's
-images would be handed to it as they are to the NVIDIA element.
+with RGBA remaps and the compact files of an in-process render. For saved games
+the stage opens the existing files. A fresh calibration uses the shared stitcher
+and validates the resulting maps before playback.
 
 Checked on `ripper` (RX 9060 XT, `gfx1200`, ROCm 6.4.1, Ubuntu 24.04) on
 2026-12-13 with the default ROCm CLI and two private copies of
