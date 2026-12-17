@@ -1,6 +1,7 @@
 #include "src/apps/hstream-ui/WebCameraExperiment.h"
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/RuntimeConsole.h"
 #include "src/apps/hstream-ui/ArchiveCatalog.h"
 #include "src/apps/hstream-ui/CameraControlSpecs.h"
 #include "src/apps/hstream-ui/CameraExperimentPreviewWorker.h"
@@ -16,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <deque>
 #include <exception>
 #include <future>
@@ -272,8 +274,10 @@ void PublishEvent(const Request& request, QJsonObject value) {
   value.insert("run", QString::fromStdString(request.run_id));
   value.insert("stage", 0);
   value.insert("generation", 1);
-  std::cout << "HSTREAM_CAMERA_EXPERIMENT " << QJsonDocument(value).toJson(QJsonDocument::Compact).constData()
-            << std::endl;
+  // GPU diagnostics share the supervisor log, including partial stderr lines.
+  const QByteArray line = "HSTREAM_CAMERA_EXPERIMENT " + QJsonDocument(value).toJson(QJsonDocument::Compact);
+  hm::WriteRuntimeRecord(line.constData());
+  require(!std::ferror(stdout), "Could not publish camera experiment event");
 }
 
 class Commands {
