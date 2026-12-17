@@ -1127,7 +1127,7 @@ separates the two runners item by item.
 | --- | --- | --- |
 | Decode and encode | VA H.264/HEVC stereo readers and HEVC/MP4 output in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
 | Allocation and pairing | Bounded VA DMA-BUF pools, HIP imports and exact stereo clock | Broader codec/device qualification |
-| Stitching | Fresh or saved alignment, a saved leveling edit, timed ice mask and HIP `hm-cupano` playback | Live rotation and other saved-view edits |
+| Stitching | Fresh or saved alignment, saved leveling and projection edits, timed ice mask and HIP `hm-cupano` playback | Live rotation and other saved-view edits |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
 | Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
 | Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
@@ -1484,8 +1484,17 @@ the 2048-pixel limit, the tool selected 17597×5227 on the first host and
 binary and libraries on the 780M reproduced the 1923×602 result. The RTX 4090
 also applied the saved edit and restarted playback with Hugin 2023.0.0.
 Both PTO files, all six mapping TIFFs and the seam PNG matched byte for byte
-across all three GPUs with the matched tool. Other saved-view edits still
-need hardware checks.
+across all three GPUs with the matched tool.
+
+On the same completed game, Qt saved a change from General Panini to
+Cylindrical. Auto FOV changed the stored horizontal field of view from 195°
+to 180° and retained the −1.25° pitch and full crop. The two Radeons and
+RTX 4090 retained all 159 control points and produced the same 2,043×811
+canvas with Hugin 2023.0.0. Both PTOs, all six map TIFFs, the seam PNG and
+the rendered panorama TIFF matched byte for byte. With a one-second limit,
+each Radeon played 60 Stitched frames. The NVIDIA video sink rendered 63
+and dropped zero. This run qualifies the saved projection change. Exact
+timed-clip frame counts and other saved-view edits still need qualification.
 
 ## Shared Program configuration
 
