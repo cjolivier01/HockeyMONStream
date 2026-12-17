@@ -24,7 +24,9 @@ The shipped ROCm desktop's Play now also starts in a Wayland session, with
 GStreamer 1.28 and with a login environment made for an NVIDIA desktop.
 On both AMD GPUs, ordinary Play can now start from camera chapters, calibrate
 the panorama and ice mask, and continue into Program. Stitched preview can
-reopen a saved alignment with the mask omitted.
+reopen a saved alignment with the mask omitted. The AMD CLI also
+accepts standalone `--clean` and `--clean-from-control-points` without a
+video sink or GPU device.
 [Calibration results and open work](#stitching-calibration-on-amd).
 [Shipped AMD capabilities](amd-gpu.md) · [Element contracts and suites](gpu-backend-element-contracts.md)
 
