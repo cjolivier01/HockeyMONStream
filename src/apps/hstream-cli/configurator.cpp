@@ -8091,8 +8091,13 @@ absl::Status Configurator::save_private_config_with_backend_claim(
   if (replaced_owner) {
     HM_RETURN_IF_ERROR(
         stitching::validate_no_pending_live_stitched_output_authorization_file_locked(private_config_file));
-    // Generated empty maps can change emitter style when reloaded from disk.
-    const auto snapshot = [](const YAML::Node& node) { return YAML::Dump(YAML::Load(YAML::Dump(node))); };
+    // Game publication preserves existing inline maps while the resolver
+    // constructs block maps. Compare both documents in the same style.
+    const auto snapshot = [](const YAML::Node& node) {
+      auto flow = YAML::Clone(node);
+      flow.SetStyle(YAML::EmitterStyle::Flow);
+      return YAML::Dump(flow);
+    };
     if (get_node_value(latest, "hstream_ui.stitching_calibration.invalidation_id", std::string()) != *replaced_owner ||
         snapshot(latest) != snapshot(persisted_private_config_))
       return absl::AbortedError("Game settings changed before reserving the calibration");
