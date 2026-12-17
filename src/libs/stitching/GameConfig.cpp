@@ -52,6 +52,63 @@ std::optional<std::string> saved_stitch_frame_time(const YAML::Node& saved) {
   return bound_stitch_frame_time(saved);
 }
 
+namespace {
+absl::StatusOr<bool> playback_start_needs_binding(
+    const YAML::Node& game,
+    const std::string& owner,
+    int64_t reference_ns,
+    uint64_t playback_start_ns) {
+  try {
+    const auto state = get_node(game, "hstream_ui.stitching_calibration");
+    if (!state || get_node_value(*state, "status", std::string()) != "pending" || reference_ns > 0 ||
+        has_node(game, "stitching.calibration_frame_selection", true) || has_node(*state, "reframe", true))
+      return false;
+    if (get_node_value(*state, "stale_from", std::string()) == "rink-mask" &&
+        get_node_as(*state, "artifacts_invalidated", false))
+      return false;
+    if (reference_ns < 0) {
+      auto count = get_node(*state, "frame_count");
+      if (!count)
+        count = get_node(game, "stitching.calibration_frame_count");
+      if (count && count->as<unsigned>() == 1)
+        return false;
+    }
+    HM_RETURN_IF_ERROR(validate_pending_stitching_invalidation(game, owner));
+    if (owner.empty() || get_node_value(*state, "backend_generation.invalidation_id", std::string()) != owner)
+      return absl::AbortedError("Cannot bind Playback start without the reserved calibration owner");
+    const auto saved = get_node(*state, "backend_generation.playback_start_ns");
+    if (saved && saved->as<uint64_t>() != playback_start_ns)
+      return absl::AbortedError("Playback start differs from the reserved calibration inputs");
+    return !saved;
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError(std::string("Invalid calibration Playback start: ") + error.what());
+  }
+}
+} // namespace
+
+absl::Status bind_stitching_playback_start(
+    YAML::Node& game,
+    const std::string& owner,
+    int64_t reference_ns,
+    uint64_t playback_start_ns) {
+  bool missing;
+  HM_ASSIGN_OR_RETURN(missing, playback_start_needs_binding(game, owner, reference_ns, playback_start_ns));
+  if (missing)
+    game["hstream_ui"]["stitching_calibration"]["backend_generation"]["playback_start_ns"] = playback_start_ns;
+  return absl::OkStatus();
+}
+
+absl::Status validate_stitching_playback_start(
+    const YAML::Node& game,
+    const std::string& owner,
+    int64_t reference_ns,
+    uint64_t playback_start_ns) {
+  bool missing;
+  HM_ASSIGN_OR_RETURN(missing, playback_start_needs_binding(game, owner, reference_ns, playback_start_ns));
+  return missing ? absl::FailedPreconditionError("Playback start must be reserved before capturing calibration frames")
+                 : absl::OkStatus();
+}
+
 absl::StatusOr<std::string> manual_control_point_fingerprint(const YAML::Node& config) {
   try {
     const auto stitching = config && config.IsMap() ? config["stitching"] : YAML::Node();
@@ -3200,6 +3257,7 @@ absl::Status reserve_stitching_backend_generation_in_config(
         claim["invalidation_id"].IsScalar() && claim["invalidation_id"].as<std::string>() == expected_invalidation_id;
     if (!claim_has_current_generation) {
       claim.remove("stitch_frame_time");
+      claim.remove("playback_start_ns");
       claim["invalidation_id"] = expected_invalidation_id;
       claim["control_point_matcher"] = expected_choices.control_point_matcher;
       claim["control_point_selection"] = ControlPointSelectionName(expected_choices.control_point_selection);

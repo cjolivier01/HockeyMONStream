@@ -16,7 +16,8 @@ namespace hm::program {
 absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     ProgramLaunchConfig& launch,
     const std::optional<std::string>& expected_owner,
-    bool force) {
+    bool force,
+    uint64_t playback_start_ns) {
   using Cleanup = stitching::StitchingCalibrationCleanup;
   try {
     auto effective = YAML::Clone(launch.configuration.values);
@@ -136,6 +137,7 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     HM_RETURN_IF_ERROR(stitching::reserve_stitching_backend_generation_in_config(worker, owner, *choices));
     if (bind_reference)
       worker["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = controls.frame_time;
+    HM_RETURN_IF_ERROR(stitching::bind_stitching_playback_start(worker, owner, *desired_time, playback_start_ns));
     if (YAML::Dump(worker) != YAML::Dump(saved))
       HM_RETURN_IF_ERROR(stitching::publish_game_config(launch.game, YAML::Dump(worker) + "\n"));
     launch.saved_game = worker;

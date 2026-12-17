@@ -95,6 +95,7 @@ void Run(const char* application, bool automatic_mask) {
           config, owner, Take(stitching::read_stitching_backend_choices(config))));
   config["stitching"].remove("stitch_frame_time");
   state["backend_generation"]["stitch_frame_time"] = reference;
+  Check(stitching::bind_stitching_playback_start(config, owner, automatic_mask ? 0 : position, playback_start));
   const auto path = game_storage::StatePath(game, "config.yaml");
   {
     std::ofstream stream(path);
@@ -134,8 +135,12 @@ void Run(const char* application, bool automatic_mask) {
   pass.position = position;
   if (automatic_mask) {
     pass.playback_start = playback_start + GST_SECOND;
-    Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Alignment ignored playback start");
+    pass.position = pass.playback_start;
+    Check(
+        absl::IsAborted(program::RunAmdCalibrationGraph(pass)),
+        "Changing both Playback start and seek moved the solve");
     pass.playback_start = playback_start;
+    pass.position = position;
   } else {
     launch.configuration.values["stitching"]["stitch_frame_time"] = "00:00:00";
     Check(absl::IsFailedPrecondition(program::RunAmdCalibrationGraph(pass)), "Unreserved reference accepted");

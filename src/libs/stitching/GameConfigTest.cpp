@@ -46,6 +46,44 @@ int update_key(const fs::path& root, const std::string& key) {
   return hm::stitching::publish_game_config(root, YAML::Dump(config) + "\n").ok() ? 0 : 2;
 }
 
+bool test_reserved_playback_start() {
+  using namespace hm::stitching;
+  auto game = YAML::Load(R"(
+hstream_ui:
+  stitching_calibration:
+    status: pending
+    invalidation_id: owner
+    backend_generation: {invalidation_id: owner}
+    frame_count: 3
+)");
+  bool ok = expect(
+      absl::IsFailedPrecondition(validate_stitching_playback_start(game, "owner", -1000000000, 123)),
+      "A multi-frame circular solve requires its wrap position");
+  ok &= expect(
+      bind_stitching_playback_start(game, "owner", -1000000000, 123).ok() &&
+          validate_stitching_playback_start(game, "owner", -1000000000, 123).ok() &&
+          absl::IsAborted(validate_stitching_playback_start(game, "owner", -1000000000, 124)),
+      "Changing Playback start moved the claimed circular frame sequence");
+  ok &= expect(
+      validate_stitching_playback_start(game, "owner", 1000000000, 124).ok(),
+      "A forward reference does not use Playback start");
+  auto state = game["hstream_ui"]["stitching_calibration"];
+  state["frame_count"] = 1;
+  ok &= expect(
+      validate_stitching_playback_start(game, "owner", -1000000000, 124).ok(),
+      "A single end-relative frame has no wrap");
+  state["stale_from"] = "rink-mask";
+  state["artifacts_invalidated"] = true;
+  ok &= expect(
+      validate_stitching_playback_start(game, "owner", 0, 124).ok(),
+      "A mask-only retry must keep its own seek position");
+  state.remove("stale_from");
+  game["stitching"]["calibration_frame_selection"] = YAML::Load("{selected: []}");
+  ok &= expect(
+      validate_stitching_playback_start(game, "owner", 0, 124).ok(), "Promoted frames own their physical timestamps");
+  return ok;
+}
+
 bool test_player_frame_selection_state(const fs::path& root) {
   using namespace hm::stitching;
   fs::create_directories(root);
@@ -235,6 +273,7 @@ int main() {
   fs::create_directories(root);
   std::ofstream(saved_state(root) / "config.yaml") << "unrelated:\n  keep: true\n";
   ok &= test_player_frame_selection_state(root / "player-selection");
+  ok &= test_reserved_playback_start();
 
   using hm::stitching::ControlPointSelection;
   const auto historic_selection = hm::stitching::read_saved_control_point_selection(YAML::Load("{}"));

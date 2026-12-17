@@ -15,5 +15,6 @@ struct ProgramCalibrationGeneration {
 absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
     ProgramLaunchConfig& launch,
     const std::optional<std::string>& expected_owner,
-    bool force);
+    bool force,
+    uint64_t playback_start_ns);
 } // namespace hm::program

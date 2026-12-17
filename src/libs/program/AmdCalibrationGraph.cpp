@@ -198,18 +198,17 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
       if (!status.ok())
         return status;
     }
+    const auto reference_ns = stitch_frame_time_to_nanoseconds(reference);
+    status = stitching::validate_stitching_playback_start(**saved, r.invalidation_id, reference_ns, r.playback_start);
+    if (!status.ok())
+      return status;
     const auto& left = r.reader.video_info(0);
     const auto& right = r.reader.video_info(1);
     const auto rates = media::ResolveStereoFrameRates(left.fps_n, left.fps_d, right.fps_n, right.fps_d);
     if (!rates.ok())
       return rates.status();
     const auto planned = PlanCalibrationPositions(
-        stitch_frame_time_to_nanoseconds(reference),
-        r.playback_start,
-        "auto",
-        r.reader.duration(),
-        rates->fps_n,
-        rates->fps_d);
+        reference_ns, r.playback_start, "auto", r.reader.duration(), rates->fps_n, rates->fps_d);
     if (!planned.ok())
       return planned.status();
     if (r.position != planned->alignment_ns)
