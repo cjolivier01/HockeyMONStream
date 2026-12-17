@@ -56,11 +56,13 @@ def main():
         config = state / "config.yaml"
         rejected = run(cli, game, start, env, "--options=pipeline.hmstitcher.post-stitch-rotate-degrees=17", succeeds=False)
         assert "rotat" in rejected.lower() and not config.exists(), rejected[-4000:]
-        log = run(cli, game, start, env)
+        log = run(cli, game, start, env, "--options=stitching.stitch_frame_time=00:00:30",
+                  "--stitch-frame-time=00:00:00")
         assert check_restart(log) > 0, "Fresh Program produced no tracked players"
         saved = yaml.safe_load(config.read_text())
         calibration = saved["hstream_ui"]["stitching_calibration"]
         assert calibration["status"] == calibration["rink_mask_status"] == "complete", calibration
+        assert calibration["backend_generation"]["stitch_frame_time"] == "00:00:00"
         assert len(saved["rink"]["mask_frame"]["sources"]) == 2
         generation = (state / "stitching_generation_id").read_bytes()
         owner = calibration["invalidation_id"]

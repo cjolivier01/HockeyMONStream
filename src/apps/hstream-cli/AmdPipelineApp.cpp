@@ -364,6 +364,7 @@ std::string Calibrate(
     plan.start_stage = launch.saved_game["hstream_ui"]["stitching_calibration"]["stale_from"].as<std::string>();
     plan.cleanup = cleanup;
     Status(hm::stitching::CompleteStitchingCalibrationCleanup(launch.game, plan, launch.saved_game));
+    const auto reference = launch.configuration.values["stitching"]["stitch_frame_time"].as<std::string>();
     launch = Take(
         hm::program::LoadProgramLaunchConfig(
             args.game,
@@ -371,6 +372,9 @@ std::string Calibrate(
             args.options,
             args.settings_overlay,
             hm::program::LaunchStages::kPrepareCalibration));
+    // Reload the camera inputs removed by cleanup, keeping the normalized
+    // reference that this generation reserved, including --stitch-frame-time.
+    launch.configuration.values["stitching"]["stitch_frame_time"] = reference;
   }
   if (!reuse_maps) {
     auto fresh = Take(
