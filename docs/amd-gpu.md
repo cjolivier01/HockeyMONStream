@@ -2234,11 +2234,13 @@ be played.
 The desktop invalidates a calibration through the shared cleanup functions and
 passes its owner to the CLI. A subsequent AMD Play can rebuild it. The standalone AMD CLI also
 accepts `--clean` and `--clean-from-control-points` without a sink or GPU runtime.
-It parses the command line once before it selects a runtime, printing nothing, and
-skips the selection for a valid cleanup, however the flag is spelled (`--clean=1`
-is `--clean`). Every other command line selects the runtime first. One that the
-first parse turned down, `--help` and an invalid cleanup included, is then parsed
-again under diagnostics, which prints its usage or its error.
+`--benchmark-backend` and `--benchmark-decode` are answered as before, without
+this parser. For any other command line the launcher parses once before it
+selects a runtime, printing nothing, and skips the selection for a valid cleanup,
+however the flag is spelled (`--clean=1` is `--clean`). Everything else selects
+the runtime first. A command line that the first parse turned down, `--help` and
+an invalid cleanup included, is then parsed again under diagnostics, which prints
+its usage or its error.
 Both accept `--clean-expected-invalidation-id` and resolve the bundled application
 from the executable. An explicit `--stitch-frame-time=[-]HH:MM:SS[.mmm]` can
 restart an unguarded solve. A matching guard allows an edit to a completed

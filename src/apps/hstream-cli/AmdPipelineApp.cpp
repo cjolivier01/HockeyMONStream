@@ -2100,10 +2100,10 @@ int main(int argc, char** argv) {
     }
   }
   const bool decode_benchmark = argc >= 2 && std::string(argv[1]) == "--benchmark-decode";
-  // A cleanup needs no runtime. This first parse prints nothing and only tells whether the
-  // command line is a valid cleanup, however its flags are spelled; that alone skips the runtime
-  // selection. A command line it turns down, --help included, is parsed again under diagnostics,
-  // where master parsed it.
+  // A cleanup needs no runtime. This first parse prints nothing. It tells whether the command line
+  // is a valid cleanup, however its flags are spelled, and only that skips the runtime selection;
+  // a valid launch keeps its result. A command line it turns down, --help included, is parsed
+  // again under diagnostics, where master parsed it.
   auto options = decode_benchmark ? absl::StatusOr<hm::program::AmdPipelineOptions>(absl::UnknownError(""))
                                   : hm::program::ParseAmdPipelineOptions({argv, argv + argc}, /*help=*/false);
   const bool clean_only = options.ok() && options->clean != hm::program::AmdCleanMode::kNone;
