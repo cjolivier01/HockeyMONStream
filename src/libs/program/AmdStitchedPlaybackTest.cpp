@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "SavedStitcherTestGame.h"
@@ -22,6 +23,7 @@ using media::test::Check;
 namespace fs = std::filesystem;
 std::mutex records_mutex;
 std::string records;
+std::optional<fs::path> project_to_replace;
 template <class T>
 T Take(absl::StatusOr<T> result) {
   Check(result.ok(), result.status().ToString());
@@ -78,7 +80,7 @@ void Run(const fs::path& app) {
                  const std::string& active,
                  std::optional<double> scale,
                  const std::string& input = {},
-                 const std::string& expected_error = {}) {
+                 const std::optional<std::string>& expected_error = {}) {
     int commands[2];
     Check(pipe(commands) == 0 && dup2(commands[0], STDIN_FILENO) >= 0, "Cannot set up playback commands");
     close(commands[0]);
@@ -118,11 +120,12 @@ void Run(const fs::path& app) {
         [] {}};
     auto played = program::RunAmdStitchedPlayback(request);
     close(commands[1]);
-    if (!expected_error.empty()) {
+    if (expected_error) {
       Check(
-          !played.ok() && played.status().message().find(expected_error) != std::string_view::npos && frames == 0,
+          !played.ok() && played.status().message().find(*expected_error) != std::string_view::npos && frames == 0,
           "Restart accepted different inputs or failed elsewhere: " + played.status().ToString());
-      return std::string{};
+      std::lock_guard lock(records_mutex);
+      return records;
     }
     const auto result = Take(std::move(played));
     Check(
@@ -157,8 +160,28 @@ void Run(const fs::path& app) {
   run(false, {}, {}, {}, {}, "Camera sources changed during calibration");
   publish(launch.saved_game);
   run(false, {}, {}, {});
+  // The stitcher is configured after the runner releases its preflight lock. Replace
+  // the project there, retaining valid maps, the owner, and the cameras.
+  {
+    std::lock_guard lock(records_mutex);
+    project_to_replace = game / "_hockeymon/hm_project.pto";
+  }
+  const auto rejected = run(false, {}, {}, {}, {}, "");
+  {
+    auto lock = Take(stitching::HuginProject::RecoverAndLock(game));
+    Check(
+        Take(stitching::HuginProject::GenerationId(game, *lock)) != calibration.restart->hugin_generation,
+        "The replacement must have its own Hugin generation");
+  }
+  Check(
+      rejected.find("hmstitcher batch out:") == std::string::npos &&
+          rejected.find("HSTREAM_AMD_FRAME ") == std::string::npos,
+      "A panorama from replacement maps reached the stitcher output before the restart stopped");
   calibration.restart.reset();
   const auto discard = run(false, {}, {}, {});
+  Check(
+      discard.find("hmstitcher batch out:") != std::string::npos,
+      "Ordinary playback must deliver the now-current maps");
   Check(discard.find("HSTREAM_AMD_STITCHED_PREVIEW") == std::string::npos, "FAKE opened a render window");
   const auto disabled = run(true, {}, {}, 0.0);
   Check(disabled.find("HSTREAM_AMD_STITCHED_PREVIEW") == std::string::npos, "--show-scaled=0 opened a render window");
@@ -204,6 +227,7 @@ void Run(const fs::path& app) {
 int main(int argc, char** argv) {
   try {
     Check(argc == 2, "Expected application YAML");
+    setenv("HMSTITCHER_LOG_BATCHES", "1", 1);
     setenv("GST_GL_WINDOW", "surfaceless", 1);
     setenv("GST_GL_API", "gles2", 1);
     setenv("GST_GL_PLATFORM", "egl", 1);
@@ -212,6 +236,12 @@ int main(int argc, char** argv) {
       std::lock_guard lock(records_mutex);
       records += message;
       std::cerr << message;
+      if (project_to_replace && g_str_has_prefix(message, "HSTREAM_HIGH_BIT_DEPTH ")) {
+        const auto timestamp = fs::last_write_time(*project_to_replace);
+        std::ofstream(*project_to_replace, std::ios::app) << "# replacement alignment\n";
+        fs::last_write_time(*project_to_replace, timestamp);
+        project_to_replace.reset();
+      }
     });
     Run(fs::absolute(argv[1]));
     return 0;

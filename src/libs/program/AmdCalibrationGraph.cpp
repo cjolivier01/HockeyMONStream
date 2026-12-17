@@ -92,13 +92,8 @@ absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequ
              << ";compact-workspace=" << r.launch.amd.compact_stitch_workspace
              << ";use-cuda-pano-n=" << r.launch.use_cuda_pano_n;
   properties << ";calibration-camera-fingerprint=" << r.camera_fingerprint;
-  if (!r.expected_hugin_generation.empty()) {
-    // Logical Hugin IDs can contain newlines and '='. Only their digest belongs in the private property list.
-    auto* digest = g_compute_checksum_for_string(
-        G_CHECKSUM_SHA256, r.expected_hugin_generation.data(), r.expected_hugin_generation.size());
-    properties << ";expected-hugin-generation-sha256=" << digest;
-    g_free(digest);
-  }
+  if (!r.expected_hugin_generation.empty())
+    properties << ExpectedHuginGenerationProperty(r.expected_hugin_generation);
   if (timed) {
     const auto limits = stitching::ReadRinkMaskInputLimits(config);
     if (!limits.ok())

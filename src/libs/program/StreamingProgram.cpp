@@ -218,6 +218,8 @@ void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest
                     << ";max-output-width=" << r.calibration.max_output_width
                     << ";use-cuda-pano-n=" << launch.use_cuda_pano_n
                     << ";compact-workspace=" << amd.compact_stitch_workspace;
+  if (r.calibration.restart)
+    stitch_properties << ExpectedHuginGenerationProperty(r.calibration.restart->hugin_generation);
   if (r.stitching_only)
     stitch_properties << ";post-stitch-rotate-degrees=" << std::setprecision(17) << rotation;
   const auto stage = launch.configuration.values["pipeline"];

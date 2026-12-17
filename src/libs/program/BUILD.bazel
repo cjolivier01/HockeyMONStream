@@ -492,7 +492,7 @@ cc_library(
     srcs = ["CalibrationGraphSettings.cpp"],
     hdrs = ["CalibrationGraphSettings.h"],
     include_prefix = "hstream/src/libs/program",
-    deps = ["//src/libs/common:config_layers", "//src/libs/common:config_path", "//src/libs/stitching:stitching_algorithms"],
+    deps = ["//src/libs/common:config_layers", "//src/libs/common:config_path", "//src/libs/stitching:stitching_algorithms", "@glib"],
 )
 
 cc_test(
