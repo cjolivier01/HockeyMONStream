@@ -457,7 +457,7 @@ int main(int argc, char** argv) {
     edited_state["frame_count"] = 1;
     edited_state.remove("backend_generation"); // Older completed solves did not reserve these choices.
     edited["stitching"]["calibration_frame_count"] = 1;
-    edited["stitching"]["calibration_frame_selection"] = SelectedPlan();
+    edited["stitching"]["calibration_frame_selection"] = SelectedPlan(game_dir, edited);
     const std::string manual(64, 'a');
     edited["stitching"]["manual_control_points"] = manual;
     Write(saved_path, edited);
