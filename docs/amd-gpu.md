@@ -2247,7 +2247,8 @@ control-point limit before releasing the saved selection and manual matches. The
 shared transaction preserves the stored representation of equivalent references. A reference edit that starts a solve records the launch's
 effective frame count and control-point limit before deleting artifacts. When the
 game has no saved sampling values, worker environment settings can supply them.
-A pending solve binds the values its stamp records. If a launch or worker setting
+A pending solve binds the values that its stamp, or the game's canonical key for
+the value, records. If a launch or worker setting
 contradicts one, cleanup leaves the game configuration and stitching artifacts in
 place. A cleanup that owns the pending solve compares both values. It owns it under
 a guard, and when the application stage enables the stitcher (`hmstitcher: enable`),

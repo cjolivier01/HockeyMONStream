@@ -35,8 +35,9 @@ absl::Status enforce_stitching_control_points_environment(size_t control_points,
 absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count, bool publish = true);
 // Check the launch against the persisted pending generation before offline cleanup can edit or delete anything.
 // A cleanup owns that generation when a guard names it or an active stitcher's stage resumes it: the
-// control-point limit then has to be recorded, and a frame count the stamp leaves out is the baseline's.
-// Without an owner only the values the stamp records are compared.
+// control-point limit then has to be recorded, and a frame count that is not is the baseline's. A value
+// is recorded by the stamp or by the game's canonical key. Without an owner a value that neither
+// records is not compared.
 absl::Status ValidatePendingStitchingCleanup(
     const YAML::Node& game,
     const YAML::Node& effective,

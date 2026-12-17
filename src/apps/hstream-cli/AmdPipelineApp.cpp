@@ -707,13 +707,11 @@ void CleanStitching(
         !Take(player_frame_selection_fingerprint(saved)).empty() ||
         (active && !owner.empty() &&
          hm::get_node_value(saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "features");
-    // An explicit clean supersedes a pending view edit: what CancelStitchingReframeIntent
-    // publishes for the other cleaners, written into this document.
+    // An explicit clean supersedes a pending view edit. The other cleaners cancel it in a
+    // transaction of its own; this one, in the document it publishes below.
     const bool view_edit = HasStitchingReframeIntent(saved);
-    if (view_edit) {
-      ClearStitchingReframeIntent(saved);
-      saved["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = false;
-    }
+    if (view_edit)
+      CancelStitchingReframeIntentLocked(saved);
     // The stop check comes once, before the first write. A stop that arrives earlier
     // leaves the game as it was, and a cleanup that has started writing finishes.
     const auto active_operation = lock->RequireActiveOperation(operation_token);

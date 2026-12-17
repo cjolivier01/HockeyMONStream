@@ -340,10 +340,10 @@ absl::Status ValidatePendingStitchingCleanup(
     if (applied(game) != applied(effective))
       return absl::AbortedError("Stitching cleanup state changed before cleanup");
   }
-  // A launch that owns this generation resumes it: the worker then wants the stamp's limit, and
-  // takes a frame count the stamp leaves out as the baseline's. A cleanup without an owner only
-  // must not contradict what the stamp records: the desktop's first stamps name no frame count,
-  // and a count replacement can leave one without a control-point limit.
+  // A launch that owns this generation resumes it: the worker then wants its limit recorded, and
+  // takes a frame count that is not as the baseline's. A cleanup without an owner only must not
+  // contradict what the stamp or the game's canonical key records: the desktop's first stamps
+  // name no frame count, and a count replacement can leave one without a control-point limit.
   const auto recorded = [&](const char* stamp, const char* canonical) {
     return get_node(game, stamp).has_value() || get_node(game, canonical).has_value();
   };
