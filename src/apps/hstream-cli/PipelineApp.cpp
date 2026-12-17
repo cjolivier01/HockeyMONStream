@@ -1733,6 +1733,10 @@ absl::Status PipelineApplication::configureInstances(
         }
       }
 
+      // A dedicated reference edit can start a new generation with its own capture clock.
+      if (clean_only_requested)
+        HM_RETURN_IF_ERROR(app_ctx->configurator().validate_clean_playback_start(explicit_start_time_, start_time_ns_));
+
       // Now auto-configure stuff as needed, i.e. dependent pipelines or stitching (if needed)
       absl::Status configuration_status = app_ctx->complete_configuration(
           force_reconfigure_ && !follow_forced_owner && !rink_mask_alignment_prepared_,

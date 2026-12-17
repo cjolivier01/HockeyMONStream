@@ -7961,6 +7961,12 @@ absl::Status Configurator::validate_clean_generation(bool edit_reference) const 
       persisted_private_config_, config_, explicit_value_ranks_, edit_reference);
 }
 
+absl::Status Configurator::validate_clean_playback_start(bool explicit_start, uint64_t start_ns) const {
+  if (!explicit_start && explicit_value_rank("playback.start_seconds") < 3)
+    return absl::OkStatus();
+  return stitching::ValidateStitchingCleanupPlaybackStart(persisted_private_config_, start_ns);
+}
+
 absl::Status Configurator::persist_stitch_frame_time_override(const std::string& normalized_stitch_frame_time) {
   const std::string requested = normalized_stitch_frame_time.empty() ? "00:00:00" : normalized_stitch_frame_time;
   int64_t requested_time_ns = 0;

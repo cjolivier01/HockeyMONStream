@@ -364,6 +364,57 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   claim["invalidation_id"] = "solve";
   claim["stitch_frame_time"] = "00:00:07";
   const auto overlay = configs / "runtime-settings.yaml";
+  auto clock = YAML::Clone(reserved);
+  auto clock_claim = clock["hstream_ui"]["stitching_calibration"]["backend_generation"];
+  clock_claim["stitch_frame_time"] = "00:00:00";
+  clock_claim["playback_start_ns"] = 8000000000ULL;
+  std::ofstream(overlay) << "playback: {start_seconds: 15}\n";
+  const std::string start_overlay = "--settings-overlay=" + overlay.string();
+  const std::string wrong_start = "--start-time=15";
+  const std::string start_option = "--options=playback.start_seconds=15";
+  for (const auto& reference : {"00:00:00", "-00:00:01"}) {
+    clock_claim["stitch_frame_time"] = reference;
+    write(clock);
+    const auto before = YAML::Dump(clock) + "\n# Preserve the capture and its artifacts\n";
+    std::ofstream(path) << before;
+    for (const auto& flags : std::vector<std::vector<std::string>>{
+             {"--clean", guard, wrong_start},
+             {"--clean", guard, start_option},
+             {"--clean", start_overlay},
+             {"--clean-from-control-points", wrong_start}}) {
+      Check(!run(flags) && fs::exists(seam) && fs::exists(left), "A conflicting playback start deleted capture inputs");
+      std::ifstream input(path);
+      Check(
+          std::string(std::istreambuf_iterator<char>(input), {}) == before,
+          "Refused playback start changed the capture");
+    }
+    Check(
+        run({"--clean", guard, start_option, "--start-time=00:00:08.000"}) && !fs::exists(seam),
+        "Dedicated playback start did not take precedence over its options setting");
+  }
+  write(clock);
+  Check(
+      run({"--clean", guard, "--options=playback.start_seconds=8.0"}) && !fs::exists(seam),
+      "Equivalent playback start did not resume the reserved capture");
+  write(clock);
+  std::ofstream(defaults) << "playback: {start_seconds: 15}\n";
+  Check(run({"--clean", guard}) && !fs::exists(seam), "Inherited playback start displaced the capture clock");
+  fs::remove(defaults);
+  write(clock);
+  Check(
+      run({"--clean", "--stitch-frame-time=00:00:09", wrong_start}) && !fs::exists(seam),
+      "A successor capture could not select a new playback start");
+  clock["hstream_ui"]["stitching_calibration"]["frame_count"] = 1;
+  write(clock);
+  Check(run({"--clean", guard, wrong_start}) && !fs::exists(seam), "A single end-relative frame used playback start");
+  clock["hstream_ui"]["stitching_calibration"]["frame_count"] = 4;
+  clock_claim["stitch_frame_time"] = "00:00:07";
+  write(clock);
+  Check(run({"--clean", guard, start_option}) && !fs::exists(seam), "Forward reference used playback start");
+  clock_claim["stitch_frame_time"] = "00:00:00";
+  clock_claim.remove("playback_start_ns");
+  write(clock);
+  Check(run({"--clean", guard, wrong_start}) && !fs::exists(seam), "Cleanup required a legacy capture to bind a start");
   // A pending solve may have no backend reservation yet. Its original reference still controls cleanup.
   std::ofstream(defaults) << "stitching: {stitch_frame_time: '00:00:06'}\n";
   for (bool private_time : {false, true}) {

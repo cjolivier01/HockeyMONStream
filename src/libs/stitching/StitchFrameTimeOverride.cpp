@@ -153,6 +153,23 @@ absl::Status ValidateStitchingCleanupReference(
   return absl::InvalidArgumentError(std::string("Invalid pending stitch-frame time: ") + error.what());
 }
 
+absl::Status ValidateStitchingCleanupPlaybackStart(const YAML::Node& game, uint64_t playback_start_ns) try {
+  // A legacy generation may have no captured playback start. Cleaning does not bind a new one.
+  if (!get_node(game, "hstream_ui.stitching_calibration.backend_generation.playback_start_ns"))
+    return absl::OkStatus();
+  const auto bound = bound_stitch_frame_time(game);
+  if (!bound)
+    return absl::OkStatus();
+  std::optional<int64_t> reference;
+  HM_ASSIGN_OR_RETURN(reference, ParseRinkMaskFrameTime(*bound));
+  if (!reference)
+    return absl::InvalidArgumentError("Reserved stitching capture requires an explicit reference time");
+  const auto owner = get_node_value(game, "hstream_ui.stitching_calibration.invalidation_id", std::string());
+  return validate_stitching_capture_reference(game, owner, *reference, playback_start_ns);
+} catch (const YAML::Exception& error) {
+  return absl::InvalidArgumentError(std::string("Invalid reserved stitching capture: ") + error.what());
+}
+
 absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::Node& config) {
   const auto ui_value = get_node(config, "hstream_ui.stitching_calibration.frame_count");
   const auto canonical_value = get_node(config, "stitching.calibration_frame_count");

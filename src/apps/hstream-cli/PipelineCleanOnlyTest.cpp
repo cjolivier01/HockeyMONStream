@@ -220,6 +220,50 @@ int main(int argc, char** argv) {
     }
   }
 
+  auto clock = YAML::Load(R"(
+hstream_ui:
+  stitching_calibration:
+    status: pending
+    invalidation_id: clock
+    frame_count: 4
+    control_points: 750
+    backend_generation: {invalidation_id: clock, playback_start_ns: 8000000000}
+)");
+  auto clock_claim = clock["hstream_ui"]["stitching_calibration"]["backend_generation"];
+  for (const auto* reference : {"00:00:00", "-00:00:01"}) {
+    clock_claim["stitch_frame_time"] = reference;
+    const auto before = YAML::Dump(clock) + "\n# Preserve the reserved capture\n";
+    std::ofstream(config) << before;
+    std::ofstream(seam) << "old seam";
+    for (const auto& flags : std::vector<std::vector<const char*>>{
+             {"--clean", "--clean-expected-invalidation-id=clock", "--start-time=15"},
+             {"--clean", "--options=playback.start_seconds=15"},
+             {"--clean-from-control-points", "--options=runtime.amd.playback_start_seconds=15"}}) {
+      if (run_clean("fresh-clean-sampling", flags, nullptr) || !fs::exists(seam) || config_bytes() != before) {
+        std::cerr << "FAIL: cleanup changed a capture with a conflicting playback start\n";
+        fs::remove_all(root);
+        return 1;
+      }
+    }
+    if (!run_clean(
+            "fresh-clean-sampling",
+            {"--clean", "--start-time=00:00:08", "--options=playback.start_seconds=15"},
+            nullptr) ||
+        fs::exists(seam)) {
+      std::cerr << "FAIL: cleanup refused the capture's matching explicit start\n";
+      fs::remove_all(root);
+      return 1;
+    }
+  }
+  clock_claim["stitch_frame_time"] = "00:00:07";
+  std::ofstream(config) << clock << '\n';
+  std::ofstream(seam) << "old seam";
+  if (!run_clean("fresh-clean-sampling", {"--clean", "--start-time=15"}, nullptr) || fs::exists(seam)) {
+    std::cerr << "FAIL: a forward reference acquired a playback start constraint\n";
+    fs::remove_all(root);
+    return 1;
+  }
+
   const fs::path partial_game = root / "games" / "partial-clean-only-test";
   fs::create_directories(partial_game / "_hockeymon");
   std::ofstream(partial_game / "_hockeymon/left.png") << "synchronized left input\n";

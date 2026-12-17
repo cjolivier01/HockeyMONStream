@@ -23,6 +23,8 @@ absl::Status ValidateStitchingCleanupReference(
     const YAML::Node& game,
     const YAML::Node& lower,
     const std::optional<YAML::Node>& requested);
+// A cleanup retry must keep the playback start that selected its reserved input frames.
+absl::Status ValidateStitchingCleanupPlaybackStart(const YAML::Node& game, uint64_t playback_start_ns);
 absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config, bool clean_only = false);
 absl::Status enforce_stitching_control_points_environment(size_t control_points, bool publish = true);
 absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count, bool publish = true);

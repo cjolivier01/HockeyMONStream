@@ -712,6 +712,11 @@ void CleanStitching(
       }
       const bool reference_edited =
           args.saved_stitch_time && OverrideCleanReference(launch, lower, *args.saved_stitch_time, saved, owner);
+      if (args.start || hm::get_node(layers.back(), "playback.start_seconds")) {
+        const auto start =
+            args.start ? *args.start : Take(hm::program::ResolveProgramPlaybackStart(launch.configuration));
+        Status(ValidateStitchingCleanupPlaybackStart(saved, start));
+      }
       if (owner.empty() && active &&
           hm::get_node_value(saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending")
         owner = hm::get_node_value(saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());

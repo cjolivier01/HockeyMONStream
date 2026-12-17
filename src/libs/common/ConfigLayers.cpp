@@ -92,6 +92,7 @@ bool IsStitchingCleanupOption(const std::string& path) {
   return path == "hstream_ui.stitching_calibration.status" ||
       path == "hstream_ui.stitching_calibration.invalidation_id" ||
       path == "hstream_ui.stitching_calibration.artifacts_invalidated" ||
+      path == "runtime.amd.playback_start_seconds" || path == "hstream_ui.playback_start_time" ||
       std::find(kFrameCountPaths.begin(), kFrameCountPaths.end(), path) != kFrameCountPaths.end() ||
       std::find(kControlPointPaths.begin(), kControlPointPaths.end(), path) != kControlPointPaths.end();
 }

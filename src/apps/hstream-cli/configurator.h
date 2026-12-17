@@ -126,6 +126,7 @@ class Configurator {
       const std::string& expected_invalidation_id = {},
       bool remove_canvas_artifacts = false);
   absl::Status validate_clean_generation(bool edit_reference) const;
+  absl::Status validate_clean_playback_start(bool explicit_start, uint64_t start_ns) const;
   absl::Status persist_stitch_frame_time_override(const std::string& normalized_stitch_frame_time);
   absl::Status persist_effective_stitching_backend_choices(
       const std::string& expected_invalidation_id = {},
