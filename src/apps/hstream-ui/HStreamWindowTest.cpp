@@ -21060,6 +21060,9 @@ bool verify_amd_telemetry_play(
 bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) {
   const bool archives = qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_ARCHIVES");
   const bool capture = qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_TELEMETRY");
+  const bool render_preview = !qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_NO_PREVIEW");
+  if (!expect(render_preview || capture, "AMD playback without a preview must exercise telemetry capture"))
+    return false;
   auto* game = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
   auto* start = require_child<QPushButton>(window, "startPipelineButton");
@@ -21098,17 +21101,23 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
     window->findChild<QCheckBox*>("outputToggle_archive-file")->setChecked(true);
     window->findChild<QCheckBox*>("outputToggle_archive-program-4k")->setChecked(true);
   }
-  render->setChecked(true);
+  render->setChecked(render_preview);
   tabs->setCurrentIndex(0);
   // Through play(): loading the game started short operations of the window's own, and a Play clicked during
   // one opens the ownership dialog, which nothing here answers.
   if (!play(window, start))
     return false;
-  const auto ready = [&] { return surface->property("previewRendererState").toString() == "ready"; };
+  const auto started = [&] {
+    if (render_preview)
+      return surface->property("previewRendererState").toString() == "ready";
+    return window->completeLogText().contains("HSTREAM_AMD_FRAME ");
+  };
   if (!expect(
-          QTest::qWaitFor([&] { return ready() || window->pipelineStateText() == "STOPPED"; }, e2e_playback_timeout_ms()) &&
-              ready(),
-          "AMD Program must present a native GPU frame through the desktop"))
+          QTest::qWaitFor(
+              [&] { return started() || window->pipelineStateText() == "STOPPED"; }, e2e_playback_timeout_ms()) &&
+              started(),
+          render_preview ? "AMD Program must present a native GPU frame through the desktop"
+                         : "AMD Program must process frames with Render video unchecked"))
     return false;
   auto* pipeline = window->findChild<QProcess*>();
   if (!pipeline)
@@ -21142,7 +21151,7 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
     return false;
   }
   if (!expect(
-          target->geometry() == target->parentWidget()->rect() &&
+          (!render_preview || target->geometry() == target->parentWidget()->rect()) &&
               (capture || QRegularExpression("HSTREAM_AMD_FRAME .* tracks=[1-9]").match(window->logText()).hasMatch()),
           "AMD desktop playback must fill its native target and retain detected tracks"))
     return false;

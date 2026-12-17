@@ -2831,7 +2831,10 @@ To exercise telemetry-only desktop Play on a private calibrated game, set
 `HSTREAM_UI_E2E_GAME_ID` when running `hstream_ui_test`. Leave
 `HSTREAM_UI_E2E_AMD_ARCHIVES` unset. The first frame can take longer than
 the test's default two minutes while MIGraphX compiles an uncached detector.
-For a cold-cache run, set `HSTREAM_UI_E2E_TIMEOUT_MS=360000`.
+For a cold-cache run, set `HSTREAM_UI_E2E_TIMEOUT_MS=360000`. To check the
+same database publication with **Render video** unchecked, also set
+`HSTREAM_UI_E2E_AMD_NO_PREVIEW=1`. This case waits for processed frames.
+The preview case requires a native frame on a compatible X11 display.
 
 Three things differ from the NVIDIA application. It lets a typed
 `pipeline.ds-playtracker.properties.plugin-private-config` replace the private
