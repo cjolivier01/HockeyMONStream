@@ -2249,11 +2249,16 @@ effective frame count and control-point limit before deleting artifacts. When th
 game has no saved sampling values, worker environment settings can supply them.
 A pending solve binds the values its stamp records. If a launch or worker setting
 contradicts one, cleanup leaves the game configuration and stitching artifacts in
-place. A guarded cleanup needs the stamp to hold both values; a plain one does not
-compare a value the stamp leaves out. The cleaner takes the artifact and
+place. Under a guard the comparison covers both values. A control-point limit that
+neither the stamp nor the game's `stitching.control_point_limit` holds is refused. A
+frame count that neither the stamp nor the game's `stitching.calibration_frame_count`
+holds is read as the baseline's. A plain cleanup does not compare a value that
+neither holds. The cleaner takes the artifact and
 configuration locks once and holds them to its last write. A signal or a desktop
 **Request stop** that arrives before the first write leaves the seam and the
-configuration as they were; after that the cleanup finishes. If the desktop owns
+configuration as they were; after that the cleanup finishes. If the cleaner's
+claim is released, or force-released from Review ownership, while it waits for the
+artifact lock, it exits 1 and leaves both as they were. If the desktop owns
 the game, it retains its claim. A `config.yaml` that holds anything but a YAML map
 is refused before anything is removed, by both cleaners and by the shared cleanup
 the desktop and the web adapter call.
