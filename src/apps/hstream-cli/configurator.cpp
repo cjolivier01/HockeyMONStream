@@ -8088,15 +8088,14 @@ absl::Status Configurator::save_private_config_with_backend_claim(
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Failed to merge private config: " + std::string(error.what()));
   }
-  HM_RETURN_IF_ERROR(
-      stitching::validate_stitching_generation_owner(
-          latest, replaced_owner.empty() ? expected_invalidation_id : replaced_owner));
   if (!replaced_owner.empty()) {
     HM_RETURN_IF_ERROR(
         stitching::validate_no_pending_live_stitched_output_authorization_file_locked(private_config_file));
-    if (YAML::Dump(latest) != YAML::Dump(persisted_private_config_))
+    if (get_node_value(latest, "hstream_ui.stitching_calibration.invalidation_id", std::string()) != replaced_owner ||
+        YAML::Dump(latest) != YAML::Dump(persisted_private_config_))
       return absl::AbortedError("Game settings changed before restarting the calibration");
   } else if (!expected_invalidation_id.empty()) {
+    HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, expected_invalidation_id));
     HM_RETURN_IF_ERROR(
         checked_stitch_frame_reference(latest, get_node(config_, "stitching.stitch_frame_time")).status());
   }
@@ -8945,12 +8944,18 @@ absl::Status Configurator::complete_configuration(
   std::string replaced_owner;
   if (force && !clean_requested && has_active_hmstitcher && clean_expected_invalidation_id.empty() &&
       !previous_owner.empty()) {
+    int control_points;
+    size_t frame_count;
+    HM_ASSIGN_OR_RETURN(control_points, stitching::read_control_point_limit(config_));
+    HM_ASSIGN_OR_RETURN(frame_count, saved_or_environment_stitching_calibration_frame_count(config_));
     gchar* generated = g_uuid_string_random();
     if (!generated)
       return absl::InternalError("Unable to create a forced calibration owner");
     auto calibration = private_config_["hstream_ui"]["stitching_calibration"];
     calibration["invalidation_id"] = std::string(generated);
     g_free(generated);
+    calibration["control_points"] = control_points;
+    calibration["frame_count"] = frame_count;
     calibration["status"] = "pending";
     calibration["rink_mask_status"] = "pending";
     calibration["stale_from"] = "input";

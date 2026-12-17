@@ -7118,14 +7118,24 @@ game:
             !separate.stitching_calibration_required() &&
             hm::stitching::bound_stitch_frame_time(YAML::LoadFile(path.string())) == "00:00:07",
         "The dedicated configuration stage must seek its reference without requesting a playback restart");
-    ok &= expect(hm::stitching::publish_game_config(game, YAML::Dump(pending_mask) + "\n").ok(), "Restore mask retry");
+    auto failed = YAML::Clone(complete);
+    auto failed_state = failed["hstream_ui"]["stitching_calibration"];
+    failed_state["status"] = "failed";
+    failed_state.remove("control_points");
+    failed_state.remove("frame_count");
+    failed["stitching"]["control_point_limit"] = 1500;
+    failed["stitching"]["calibration_frame_count"] = 4;
+    ok &=
+        expect(hm::stitching::publish_game_config(game, YAML::Dump(failed) + "\n").ok(), "Stage a failed legacy solve");
     hm::Configurator forced("reopened-capture", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
     ok &= expect(forced.configure().ok(), "Load forced capture");
     const auto forced_status = play(forced, 30, true);
     const auto replacement = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
     const auto fresh_start = hm::get_node(replacement, "backend_generation.playback_start_ns");
     ok &= expect(
-        !absl::IsAborted(forced_status) && fresh_start && fresh_start->as<uint64_t>() == 30 * GST_SECOND &&
+        !absl::IsAborted(forced_status) &&
+            forced.active_stitching_invalidation_id() == replacement["invalidation_id"].as<std::string>() &&
+            fresh_start && fresh_start->as<uint64_t>() == 30 * GST_SECOND &&
             replacement["invalidation_id"].as<std::string>() != state["invalidation_id"].as<std::string>(),
         "A standalone force at a new start must own a new capture");
   }
