@@ -24,9 +24,10 @@ Positive references retain their existing forward sampling behavior.
 
 A pending solve records its chosen reference in the backend generation. It also
 records Playback start when a zero reference selects the first pair or a negative
-reference wraps a multi-pair sample. A retry must use those same values. A promoted frame selection already
-has physical timestamps. Playback and mask preparation after alignment keep
-their own seek positions.
+reference wraps a multi-pair sample. A retry must use those same values.
+A promoted frame selection keeps the original scan reference and the physical
+timestamps of its chosen frames. Changing Defaults cannot move that scan.
+Playback and mask preparation after alignment keep their own seek positions.
 
 Prefer player-rich frames is available for either reference sign. An end-relative
 scan runs to EOF, then resumes at the Playback start frozen when the candidate

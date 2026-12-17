@@ -61,8 +61,7 @@ absl::Status check_capture_reference(
     YAML::Node* bind) {
   try {
     const auto state = get_node(game, "hstream_ui.stitching_calibration");
-    if (!state || get_node_value(*state, "status", std::string()) != "pending" ||
-        has_node(game, "stitching.calibration_frame_selection", true) || has_node(*state, "reframe", true))
+    if (!state || get_node_value(*state, "status", std::string()) != "pending" || has_node(*state, "reframe", true))
       return absl::OkStatus();
     if (get_node_value(*state, "stale_from", std::string()) == "rink-mask" &&
         get_node_as(*state, "artifacts_invalidated", false))
@@ -77,6 +76,22 @@ absl::Status check_capture_reference(
       HM_ASSIGN_OR_RETURN(saved_ns, ParseRinkMaskFrameTime(*reference));
       if (saved_ns != reference_ns)
         return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
+    }
+    if (const auto selection = get_node(game, "stitching.calibration_frame_selection");
+        selection && !selection->IsNull()) {
+      // A wrapped scan stores the signed request separately from its resolved
+      // decode anchor. Older forward-only scans used their decode anchor as
+      // the reference. Neither takes its reference from the retry's Playback start.
+      const auto clock = get_node(*selection, "context.scan_clock");
+      if (clock && clock->as<std::string>() != "wrapped-elapsed-v1")
+        return absl::FailedPreconditionError("Unknown player frame scan clock");
+      const auto selected = get_node(*selection, clock ? "context.scan_reference_ns" : "context.decode_anchor_ns");
+      if (!selected)
+        return absl::FailedPreconditionError("Player frame selection is missing its scan reference");
+      const int64_t selected_ns = selected->as<int64_t>();
+      if (selected_ns != reference_ns || (!clock && selected_ns < 0))
+        return absl::AbortedError("Stitch-frame time differs from the promoted player frame selection");
+      return absl::OkStatus();
     }
     bool uses_start = reference_ns == 0;
     if (reference_ns < 0) {

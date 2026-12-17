@@ -92,7 +92,10 @@ absl::StatusOr<ProgramCalibrationGeneration> ReserveProgramCalibration(
         if (!ValidateProgramCalibrationSelection(saved, {controls.frame_time, {}}).ok())
           return absl::AbortedError("Calibration reference time changed for the current generation");
       } else {
-        if (desired_time != lower_time)
+        // A pending promoted plan records the scan reference even if the old
+        // game has no private preference. Check it below before publishing.
+        const bool selected = state == "pending" && !choices->calibration_frame_selection_fingerprint.empty();
+        if (!selected && desired_time != lower_time)
           return absl::AbortedError("Calibration reference time changed for the current generation");
         // Historical alignment can finish its mask without attesting a reference that its solve never recorded.
         bind_reference = state != "complete";

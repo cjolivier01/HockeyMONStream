@@ -83,10 +83,24 @@ hstream_ui:
       validate_stitching_capture_reference(game, "owner", 0, 124).ok(),
       "A mask-only retry must keep its own seek position");
   state.remove("stale_from");
-  game["stitching"]["calibration_frame_selection"] = YAML::Load("{selected: []}");
+  state["backend_generation"].remove("stitch_frame_time");
+  auto scan = game["stitching"]["calibration_frame_selection"]["context"];
+  scan["decode_anchor_ns"] = 5000000000LL;
   ok &= expect(
-      validate_stitching_capture_reference(game, "owner", 0, 124).ok(),
-      "Promoted frames own their physical timestamps");
+      validate_stitching_capture_reference(game, "owner", 5000000000LL, 124).ok() &&
+          absl::IsAborted(validate_stitching_capture_reference(game, "owner", 0, 124)),
+      "A forward selection owns the scan's decode anchor");
+  scan["scan_clock"] = "wrapped-elapsed-v1";
+  scan["scan_reference_ns"] = -1000000000LL;
+  scan["scan_playback_start_ns"] = 123;
+  ok &= expect(
+      validate_stitching_capture_reference(game, "owner", -1000000000LL, 124).ok() &&
+          absl::IsAborted(validate_stitching_capture_reference(game, "owner", 5000000000LL, 124)),
+      "A wrapped selection owns its signed reference independently of Playback start");
+  scan.remove("scan_reference_ns");
+  ok &= expect(
+      absl::IsFailedPrecondition(validate_stitching_capture_reference(game, "owner", 5000000000LL, 124)),
+      "A wrapped scan's resolved anchor cannot supply a missing signed reference");
   return ok;
 }
 

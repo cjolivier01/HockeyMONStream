@@ -315,9 +315,15 @@ int main(int argc, char** argv) {
     const auto edited = RetainEditedMatches(game_dir, selected);
     Check(hm::stitching::ValidateCalibrationMatchInputs(edited, selected, game_dir, 1).ok(), "Invalid retained edit");
     Write(saved_path, selected);
-    user["stitching"]["stitch_frame_time"] = "00:00:05";
+    user["stitching"]["stitch_frame_time"] = "00:00:10";
     Write(user_dir / "hstream.yaml", user);
-    auto inherited_selection = prepare_options();
+    auto changed_scan = prepare_options();
+    Check(changed_scan.ok(), changed_scan.status().ToString());
+    Check(
+        absl::IsAborted(hm::program::ReserveProgramCalibration(*changed_scan, reserved->owner, false, 0).status()) &&
+            YAML::Dump(YAML::LoadFile(saved_path.string())) == YAML::Dump(selected),
+        "Changing Defaults moved an inherited pending scan to a new reference");
+    auto inherited_selection = prepare_options({"stitching.stitch_frame_time=00:00:05.000"});
     Check(inherited_selection.ok(), inherited_selection.status().ToString());
     const auto kept_inherited = hm::program::ReserveProgramCalibration(*inherited_selection, reserved->owner, false, 0);
     Check(kept_inherited.ok(), kept_inherited.status().ToString());
@@ -336,6 +342,13 @@ int main(int argc, char** argv) {
     Check(
         absl::IsFailedPrecondition(hm::stitching::ValidateCalibrationMatchInputs(edited, changed_offsets, game_dir, 1)),
         "A different synchronized pair retained the same manual matches");
+    Write(saved_path, selected);
+    user["stitching"]["stitch_frame_time"] = "00:00:05.000";
+    Write(user_dir / "hstream.yaml", user);
+    auto same_scan = prepare_options();
+    Check(same_scan.ok(), same_scan.status().ToString());
+    const auto resumed_scan = hm::program::ReserveProgramCalibration(*same_scan, reserved->owner, false, 0);
+    Check(resumed_scan.ok(), resumed_scan.status().ToString());
     user.remove("stitching");
     Write(user_dir / "hstream.yaml", user);
 
