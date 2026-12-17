@@ -918,9 +918,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (!launch.inference_file.empty())
       hm::program::UseLaunchTexts(referenced_files, {{launch.inference_file, launch.inference_text}});
   }
-  Status(hm::stitching::review_saved_field_mask(launch.game.string(), args.expected_invalidation.value_or(""), [] {
-    return interrupted.load(std::memory_order_relaxed) != 0;
-  }));
+  // Calibration already reviewed its own mask, or verified that the saved one met the review request.
+  // Opening review again could adopt a different mask while the Program reader is being prepared.
+  if (!calibration.restart)
+    Status(hm::stitching::review_saved_field_mask(launch.game.string(), calibration.invalidation_id.value_or(""), [] {
+      return interrupted.load(std::memory_order_relaxed) != 0;
+    }));
   if (interrupted.load(std::memory_order_relaxed) != 0)
     throw Failure(absl::CancelledError("Ice mask review cancelled"));
   std::optional<hm::BitratePerPixel> source_bitrate;
