@@ -8,7 +8,7 @@ import tempfile
 
 import yaml
 
-from AmdProgramLifecycleTest import clean_environment
+from AmdProgramLifecycleTest import clean_environment, telemetry_run
 
 
 def run(cli, game, start, env, *extra, succeeds=True, width=2048):
@@ -56,9 +56,18 @@ def main():
         config = state / "config.yaml"
         rejected = run(cli, game, start, env, "--options=pipeline.hmstitcher.post-stitch-rotate-degrees=17", succeeds=False)
         assert "rotat" in rejected.lower() and not config.exists(), rejected[-4000:]
+        database_dir = root / "telemetry" / game.name
         log = run(cli, game, start, env, "--options=stitching.stitch_frame_time=00:00:30",
-                  "--stitch-frame-time=00:00:00")
-        assert check_restart(log) > 0, "Fresh Program produced no tracked players"
+                  "--stitch-frame-time=00:00:00", "--options=telemetry.enabled=1,"
+                  "pipeline.ds-playtracker.private-properties.telemetry-db-dir=" + str(database_dir))
+        tracks = check_restart(log)
+        manifests = re.findall(r"^HSTREAM_TELEMETRY manifest=(.+)$", log, re.M)
+        assert len(manifests) == 1 and Path(manifests[0]).parent == database_dir, manifests
+        recorded, times, observations, _, _ = telemetry_run(manifests[0])
+        frames = len(re.findall(r"^HSTREAM_AMD_FRAME ", log, re.M))
+        assert recorded == (game.name, 1, "end-of-stream", frames) and len(times) == frames > 0, recorded
+        assert observations == tracks > 0, (observations, tracks)
+        assert not any(p.suffix.lower() == ".mp4" and not p.is_symlink() for p in root.rglob("*")), "Unexpected archive"
         saved = yaml.safe_load(config.read_text())
         calibration = saved["hstream_ui"]["stitching_calibration"]
         assert calibration["status"] == calibration["rink_mask_status"] == "complete", calibration
