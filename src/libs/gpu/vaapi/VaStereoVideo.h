@@ -47,6 +47,9 @@ class VaStereoVideo {
   GstClockTime duration() const;
   // Synchronized timestamp of the last decodable pair after both native trims.
   GstClockTime last_pair_time() const;
+  bool uses_sources(
+      const std::array<std::vector<std::filesystem::path>, 2>& chapters,
+      const std::array<double, 2>& frame_offsets) const;
   const media::Mp4VideoTrack& video_info(size_t camera) const;
 
  private:

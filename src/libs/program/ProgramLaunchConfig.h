@@ -50,7 +50,7 @@ struct ProgramLaunchConfig {
 absl::StatusOr<bool> SavedProgramCanvasMatchesLaunch(const ProgramLaunchConfig& launch);
 
 // A separately generated mask is bound to the camera pair that made the alignment.
-absl::Status ValidateSavedMaskSources(const ProgramLaunchConfig& launch);
+absl::Status ValidateSavedMaskSources(const ProgramLaunchConfig& launch, const YAML::Node& saved_game);
 
 // Resolve saved Program playback configuration before GPU/model preparation.
 // Game root follows the existing baseline/user/environment contract. Native

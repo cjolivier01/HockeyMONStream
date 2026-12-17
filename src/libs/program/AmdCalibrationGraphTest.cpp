@@ -86,9 +86,15 @@ void Run(const char* application, bool automatic_mask) {
   state["control_points"] = 500;
   launch.configuration.values["hstream_ui"]["stitching_calibration"]["control_points"] = 500;
   state["frame_count"] = 1;
-  for (const auto& chapters : launch.chapters) {
-    for (const auto& chapter : chapters)
-      fs::create_symlink(fs::canonical(chapter), game / chapter.filename());
+  for (size_t side = 0; side < launch.chapters.size(); ++side) {
+    std::vector<std::string> names;
+    for (auto& chapter : launch.chapters[side]) {
+      const auto local = game / chapter.filename();
+      fs::create_symlink(fs::canonical(chapter), local);
+      chapter = local;
+      names.push_back(local.filename().string());
+    }
+    config["game"]["videos"][side ? "right" : "left"] = names;
   }
   Check(
       stitching::reserve_stitching_backend_generation_in_config(
@@ -225,6 +231,19 @@ void Run(const char* application, bool automatic_mask) {
   pass.run_generation = "mask";
   pass.mask_time = "-1";
   pass.position = reader->duration() - GST_SECOND;
+  {
+    const auto original = read_saved();
+    auto changed = YAML::Clone(original);
+    launch.frame_offsets[0] += 1;
+    changed["game"]["stitching"]["frame_offsets"]["left"] = launch.frame_offsets[0];
+    Check(stitching::publish_game_config(game, YAML::Dump(changed) + "\n"));
+    const auto stale = program::RunAmdCalibrationGraph(pass);
+    Check(
+        absl::IsFailedPrecondition(stale) && !read_saved()["rink"]["mask_frame"].IsDefined(),
+        "Rink mask accepted an open reader with different synchronization");
+    launch.frame_offsets = inputs.frame_offsets;
+    Check(stitching::publish_game_config(game, YAML::Dump(original) + "\n"));
+  }
   Check(reader->Seek(pass.position));
   const auto* first = Take(reader->Peek());
   Check(first != nullptr, "No camera pair at the requested mask position");

@@ -24,7 +24,13 @@ struct RinkMaskFrameProvenance {
   // The transaction adopts only this small reference. Payloads never enter
   // rink rollback snapshots; their original source paths remain historical.
   std::string input_id;
+  // Live publication guard. This is not part of the retained input's identity.
+  std::string expected_camera_fingerprint;
 };
+
+// Binds the ordered camera chapters, synchronization and orientation used for mask capture.
+absl::StatusOr<std::string> RinkMaskCameraFingerprint(const YAML::Node& config);
+absl::Status ValidateRinkMaskCameraFingerprint(const YAML::Node& config, const std::string& expected);
 
 struct RinkMaskInputLimits {
   uint64_t max_raw_bytes;

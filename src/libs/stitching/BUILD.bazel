@@ -1419,7 +1419,7 @@ cc_library(
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   linkopts = ["-lcrypto", "-ltiff", "-lz", "-pthread"],
-  implementation_deps = ["//src/libs/common:step_timing"],
+  implementation_deps = ["//src/libs/common:config_path", "//src/libs/common:step_timing"],
   deps = [
     "//src/libs/common:game_storage",
     ":calibration_frame_exif",

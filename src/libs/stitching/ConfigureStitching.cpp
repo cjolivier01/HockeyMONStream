@@ -6311,6 +6311,7 @@ absl::Status save_rink_profile_locked(
         return configured_generation.status();
       current_output_generation = *configured_generation;
     }
+    HM_RETURN_IF_ERROR(ValidateRinkMaskCameraFingerprint(config, frame.expected_camera_fingerprint));
     std::string current_mask_time;
     HM_ASSIGN_OR_RETURN(current_mask_time, read_rink_mask_frame_time(config));
     if (current_mask_time != frame.selection)

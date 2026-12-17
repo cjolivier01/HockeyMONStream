@@ -1902,6 +1902,8 @@ bool StitcherPriv::SetProperty(const Property& prop) {
       mask_input_limits_->max_file_bytes = bytes;
   } else if (prop.key == "rink-mask-frame-time") {
     mask_frame_.selection = prop.value;
+  } else if (prop.key == "rink-mask-camera-fingerprint") {
+    mask_frame_.expected_camera_fingerprint = prop.value;
   } else if (prop.key == "rink-mask-frame-position-ns") {
     mask_frame_.recording_time_ns = std::stoull(prop.value);
   } else if (prop.key == "calibration-run-generation") {
@@ -2765,6 +2767,8 @@ absl::Status StitcherPriv::GenerateOutput(
           if (!saved.ok())
             return report_calibration_failure(saved.status());
           YAML::Node saved_config = saved->value_or(YAML::Node(YAML::NodeType::Map));
+          HM_RETURN_IF_ERROR(
+              stitching::ValidateRinkMaskCameraFingerprint(saved_config, frame.expected_camera_fingerprint));
           std::string requested_time;
           HM_ASSIGN_OR_RETURN(requested_time, stitching::read_rink_mask_frame_time(saved_config));
           if (mask_preparation_ && frame.selection != requested_time)
@@ -2896,6 +2900,7 @@ absl::Status StitcherPriv::GenerateOutput(
                     absl::FailedPreconditionError(
                         "Retained rink-mask input precision changed; a selected-frame preparation pass is required"));
               frame = retained->description.frame;
+              frame.expected_camera_fingerprint = mask_frame_.expected_camera_fingerprint;
             }
           }
           const bool reuse_input = retained.has_value() && !mask_preparation_;

@@ -10,6 +10,7 @@ namespace hm::gpu {
 struct VaStereoVideo::Impl {
   std::array<std::unique_ptr<VaVideoPlaylist>, 2> readers;
   std::array<double, 2> offsets;
+  std::array<std::vector<std::filesystem::path>, 2> chapters;
   std::array<uint64_t, 2> begin{}, next{}, end{};
   media::StereoFrameRates rates{};
   std::optional<VaStereoFrame> prefetched;
@@ -65,6 +66,7 @@ absl::StatusOr<std::unique_ptr<VaStereoVideo>> VaStereoVideo::Create(
     const std::function<bool()>& is_cancelled) {
   auto impl = std::make_unique<Impl>();
   impl->offsets = config.frame_offsets;
+  impl->chapters = config.chapters;
   for (size_t camera = 0; camera < 2; ++camera) {
     auto reader = VaVideoPlaylist::Create(config.readers[camera], config.chapters[camera], is_cancelled);
     if (!reader.ok())
@@ -243,6 +245,11 @@ GstClockTime VaStereoVideo::duration() const {
 }
 GstClockTime VaStereoVideo::last_pair_time() const {
   return impl_->last_pair_time;
+}
+bool VaStereoVideo::uses_sources(
+    const std::array<std::vector<std::filesystem::path>, 2>& chapters,
+    const std::array<double, 2>& frame_offsets) const {
+  return chapters == impl_->chapters && frame_offsets == impl_->offsets;
 }
 const media::Mp4VideoTrack& VaStereoVideo::video_info(size_t camera) const {
   return impl_->readers.at(camera)->video_info();

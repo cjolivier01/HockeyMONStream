@@ -1669,6 +1669,32 @@ int main() {
       if (!published.ok())
         std::cerr << published << '\n';
       ok &= expect(published.ok(), "timed mask publication adopts the retained input");
+      {
+        const auto path = saved_state(timed) / "config.yaml";
+        const auto original = YAML::LoadFile(path.string());
+        auto edited = YAML::Clone(original);
+        edited["game"]["stitching"]["frame_offsets"]["left"] = 5.25;
+        auto frame = description.frame;
+        const auto fingerprint = RinkMaskCameraFingerprint(original);
+        if (!fingerprint.ok())
+          return 1;
+        frame.expected_camera_fingerprint = *fingerprint;
+        const auto changed = create_field_mask(
+            timed.string(),
+            [&]() {
+              std::ofstream(path) << edited;
+              return reader();
+            },
+            *output,
+            {},
+            {},
+            {},
+            frame);
+        ok &= expect(
+            absl::IsAborted(changed) && YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(edited),
+            "A camera offset edit during inference must preserve the prior mask and its source record");
+        std::ofstream(path) << original;
+      }
       // The frame is converted once, whatever a stitched surface downloads to:
       // s.png holds, as 8-bit BGR, what cv::imread(IMREAD_COLOR) made of that
       // frame's PNG.

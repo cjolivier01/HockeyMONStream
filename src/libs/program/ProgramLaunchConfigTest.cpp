@@ -324,6 +324,24 @@ int main(int argc, char** argv) {
         mask_resume->alignment_complete && mask_resume->owner == reserved->owner &&
             mask_resume->cleanup == hm::stitching::StitchingCalibrationCleanup::kNone,
         "Mask-only retry discarded the completed alignment");
+    // The same owner can still have an edited document when the mask opens its cameras.
+    const auto reserved_sources = YAML::Clone(restart->saved_game);
+    for (bool change_offset : {false, true}) {
+      auto edited = YAML::Clone(reserved_sources);
+      if (change_offset)
+        edited["game"]["stitching"]["frame_offsets"]["left"] = 3.25;
+      else
+        edited["game"]["videos"]["right"] = std::vector<std::string>{"other.mp4"};
+      Write(saved_path, edited);
+      const auto cameras = hm::program::LoadProgramLaunchConfig(
+          "game", config_root / "app.yaml", {}, {}, hm::program::LaunchStages::kStitching);
+      Check(cameras.ok(), cameras.status().ToString());
+      Check(
+          hm::program::ValidateSavedMaskSources(*cameras, cameras->saved_game).ok() &&
+              absl::IsFailedPrecondition(hm::program::ValidateSavedMaskSources(*cameras, reserved_sources)),
+          "A camera edit after reservation was accepted for a cached mask");
+    }
+    Write(saved_path, reserved_sources);
     const auto play = [&](const std::vector<std::string>& options = {}) {
       return hm::program::LoadProgramLaunchConfig(
           "game", config_root / "app.yaml", options, {}, hm::program::LaunchStages::kProgramOrCalibration);
@@ -633,13 +651,14 @@ int main(int argc, char** argv) {
             YAML::Dump(run->saved_game) == YAML::Dump(game),
         "The run must preserve ordered filenames, apply explicit options last and retain the saved calibration");
     Check(
-        hm::program::ValidateSavedMaskSources(*result).ok() &&
-            absl::IsFailedPrecondition(hm::program::ValidateSavedMaskSources(*run)),
+        hm::program::ValidateSavedMaskSources(*result, result->saved_game).ok() &&
+            absl::IsFailedPrecondition(hm::program::ValidateSavedMaskSources(*run, run->saved_game)),
         "The timed mask must use the ordered chapters of the completed alignment");
     const auto shifted = hm::program::LoadProgramLaunchConfig(
         "game", config_root / "app.yaml", {"game.stitching.frame_offsets.left=5.25"});
     Check(
-        shifted.ok() && absl::IsFailedPrecondition(hm::program::ValidateSavedMaskSources(*shifted)),
+        shifted.ok() &&
+            absl::IsFailedPrecondition(hm::program::ValidateSavedMaskSources(*shifted, shifted->saved_game)),
         "Mask-only recovery must reject a launch that changes the saved physical camera offset");
     const auto run_blend = [&](const char* settings, const std::vector<std::string>& options) {
       Write(overlay_path, YAML::Load(settings));
