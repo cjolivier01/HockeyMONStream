@@ -531,7 +531,8 @@ absl::Status create_field_mask(
     const std::function<bool()>& is_cancelled = {},
     const std::string& expected_output_authorization_id = {},
     const RinkMaskFrameProvenance& frame = {},
-    RinkModelPrewarm* prewarmed_model = nullptr);
+    RinkModelPrewarm* prewarmed_model = nullptr,
+    std::string* published_mask_fingerprint = nullptr);
 
 absl::Status save_rink_profile(
     const std::string& game_dir,

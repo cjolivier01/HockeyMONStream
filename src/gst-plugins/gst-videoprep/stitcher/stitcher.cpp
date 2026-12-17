@@ -281,6 +281,8 @@ void StitcherPriv::Shutdown() {
   calibration_invalidation_id_.clear();
   calibration_run_generation_.clear();
   mask_preparation_ = false;
+  emit_calibration_mask_fingerprint_ = false;
+  published_mask_fingerprint_.clear();
   mask_frame_ = {};
   mask_input_limits_.reset();
   field_mask_authority_monitor_.reset();
@@ -1751,6 +1753,9 @@ bool StitcherPriv::SetProperty(const Property& prop) {
   if (prop.key == "emit-frame-pair-meta") {
     if (caps_initialized_ || !parse_strict_bool(prop.value, emit_frame_pair_meta_))
       return false;
+  } else if (prop.key == "emit-calibration-mask-fingerprint") {
+    if (caps_initialized_ || !parse_strict_bool(prop.value, emit_calibration_mask_fingerprint_))
+      return false;
   } else if (prop.key == "expected-hugin-generation-sha256") {
     if (caps_initialized_ || prop.value.size() != 64 ||
         prop.value.find_first_not_of("0123456789abcdef") != std::string::npos)
@@ -2755,6 +2760,7 @@ absl::Status StitcherPriv::GenerateOutput(
     if (one_pass_mode_ && attempt_field_mask) {
       if (field_mask_attempted_)
         calibration_completion_ready_ = false;
+      published_mask_fingerprint_.clear();
       field_mask_attempted_ = true;
       field_mask_attempted_generation_ = output_generation;
       field_mask_attempted_authorization_id_ = output_authorization_id;
@@ -2983,7 +2989,8 @@ absl::Status StitcherPriv::GenerateOutput(
               [this] { return calibration_cancelled_.load(std::memory_order_acquire); },
               output_authorization_id,
               frame,
-              &rink_model_);
+              &rink_model_,
+              emit_calibration_mask_fingerprint_ ? &published_mask_fingerprint_ : nullptr);
           std::cout << "Rink-mask inference/publication: elapsed-ms="
                     << std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - inference_started)
@@ -3035,22 +3042,22 @@ absl::Status StitcherPriv::GenerateOutput(
         calibration_completion_reported_ = true;
         g_print("hmstitcher: suppressing calibration completion for lifecycle test\n");
       } else if (owner_element_) {
-        const bool delivered = gst_element_post_message(
-            owner_element_,
-            gst_message_new_element(
-                GST_OBJECT(owner_element_),
-                gst_structure_new(
-                    "hstream-stitching-calibration-complete",
-                    "output-generation",
-                    G_TYPE_STRING,
-                    output_generation.c_str(),
-                    "hugin-generation",
-                    G_TYPE_STRING,
-                    hugin_generation.c_str(),
-                    "calibration-scope",
-                    G_TYPE_STRING,
-                    completion_scope.c_str(),
-                    nullptr)));
+        auto* record = gst_structure_new(
+            "hstream-stitching-calibration-complete",
+            "output-generation",
+            G_TYPE_STRING,
+            output_generation.c_str(),
+            "hugin-generation",
+            G_TYPE_STRING,
+            hugin_generation.c_str(),
+            "calibration-scope",
+            G_TYPE_STRING,
+            completion_scope.c_str(),
+            nullptr);
+        if (emit_calibration_mask_fingerprint_)
+          gst_structure_set(record, "mask-fingerprint", G_TYPE_STRING, published_mask_fingerprint_.c_str(), nullptr);
+        const bool delivered =
+            gst_element_post_message(owner_element_, gst_message_new_element(GST_OBJECT(owner_element_), record));
         if (delivered) {
           calibration_completion_reported_ = true;
           if (process_calibration_completion_latch.try_begin_delivery(completion_scope)) {

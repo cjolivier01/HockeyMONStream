@@ -91,7 +91,8 @@ absl::Status create_field_mask(
     const std::function<bool()>& is_cancelled,
     const std::string& expected_output_authorization_id,
     const RinkMaskFrameProvenance& frame,
-    RinkModelPrewarm* prewarmed_model) {
+    RinkModelPrewarm* prewarmed_model,
+    std::string* published_mask_fingerprint) {
   return create_field_mask(
       game_dir,
       Reader(surface),
@@ -100,7 +101,8 @@ absl::Status create_field_mask(
       is_cancelled,
       expected_output_authorization_id,
       frame,
-      prewarmed_model);
+      prewarmed_model,
+      published_mask_fingerprint);
 }
 
 absl::Status configure_stitching(

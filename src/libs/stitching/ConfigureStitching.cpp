@@ -5679,6 +5679,18 @@ absl::Status visit_current_field_mask_impl(
   return absl::OkStatus();
 }
 
+absl::StatusOr<std::string> field_mask_fingerprint(const std::string& png_hash, const YAML::Node& frame) {
+  // A parsed frame can retain block style. The in-memory frame and the same
+  // provenance read after publication must have the same encoding.
+  auto normalized = frame ? YAML::Clone(frame) : YAML::Node(YAML::NodeType::Null);
+  normalized.SetStyle(YAML::EmitterStyle::Flow);
+  YAML::Emitter provenance;
+  provenance << normalized;
+  if (!provenance.good())
+    return absl::InvalidArgumentError("Cannot encode the selected rink mask frame");
+  return assets::AssetManager::Sha256Bytes(png_hash + "\n" + provenance.c_str());
+}
+
 struct FieldMaskLoadOptions {
   std::optional<size_t> max_output_width;
   std::optional<double> rotation;
@@ -5714,16 +5726,12 @@ absl::StatusOr<cv::Mat> load_field_mask_impl(
           const auto time = frame && frame["selection"] ? frame["selection"].as<std::string>() : "auto";
           if (options.selected && time != options.selected->frame_time)
             return absl::AbortedError("Rink mask selection changed during calibration");
-          YAML::Emitter provenance;
-          provenance << YAML::Flow << (frame ? frame : YAML::Node(YAML::NodeType::Null));
-          if (!provenance.good())
-            return absl::InvalidArgumentError("Cannot encode the selected rink mask frame");
           std::string png_hash;
           HM_ASSIGN_OR_RETURN(png_hash, assets::AssetManager::Sha256Bytes(encoded_mask.encoded));
-          HM_ASSIGN_OR_RETURN(fingerprint, assets::AssetManager::Sha256Bytes(png_hash + "\n" + provenance.c_str()));
+          HM_ASSIGN_OR_RETURN(fingerprint, field_mask_fingerprint(png_hash, frame));
           if (!options.expected_fingerprint.empty() && fingerprint != options.expected_fingerprint)
             return absl::AbortedError("Rink mask changed before playback could restart");
-          // Matching bytes were decoded when calibration selected them.
+          // Calibration already encoded or decoded these exact bytes.
           if (options.verify_only)
             return absl::OkStatus();
         }
@@ -6150,7 +6158,7 @@ RinkProfile make_forced_test_rink_profile(const cv::Mat& stitched_image) {
 // Stages one PNG of a rink transaction. The image is encoded in memory and its
 // bytes go through one descriptor, so a short write, a failed sync or a file of
 // another size fails here, and nothing decodes the staged file to find out.
-absl::Status stage_rink_png(const fs::path& path, const cv::Mat& image) {
+absl::Status stage_rink_png(const fs::path& path, const cv::Mat& image, std::string* png_hash = nullptr) {
   hm::ScopedStepTimer timer("calibration", "mask-encode", path.filename().string());
   std::vector<uchar> encoded;
   // cv::imwrite reported an encoder's failure as false; cv::imencode throws it.
@@ -6180,6 +6188,10 @@ absl::Status stage_rink_png(const fs::path& path, const cv::Mat& image) {
     status = absl::InternalError("Staged size differs from the encoded image: " + path.string());
   if (::close(descriptor) != 0 && status.ok())
     status = absl::InternalError("Unable to close " + path.string() + ": " + std::strerror(errno));
+  if (status.ok() && png_hash) {
+    HM_ASSIGN_OR_RETURN(
+        *png_hash, assets::AssetManager::Sha256Bytes({reinterpret_cast<const char*>(encoded.data()), encoded.size()}));
+  }
   return status;
 }
 
@@ -6197,7 +6209,8 @@ absl::Status save_rink_profile_locked(
     const RinkMaskFrameProvenance& frame = {},
     const std::function<bool()>& is_cancelled = {},
     bool manually_reviewed = false,
-    const cv::Mat& brush_edits = {}) {
+    const cv::Mat& brush_edits = {},
+    std::string* published_mask_fingerprint = nullptr) {
   if (is_cancelled && is_cancelled())
     return absl::CancelledError("Rink-mask calibration cancelled before publication");
   if (game_dir.empty() || profile.masks.empty()) {
@@ -6307,8 +6320,12 @@ absl::Status save_rink_profile_locked(
   HM_RETURN_IF_ERROR(write_owned_directory_marker(staging, kOwnedDirectoryMarkerName, kOwnedDirectoryMarkerContents));
   cleanup.owned = true;
 
+  std::string png_hash, fingerprint;
   for (size_t index = 0; index < profile.masks.size(); ++index)
-    HM_RETURN_IF_ERROR(stage_rink_png(staging / ("rink_mask_" + std::to_string(index) + ".png"), profile.masks[index]));
+    HM_RETURN_IF_ERROR(stage_rink_png(
+        staging / ("rink_mask_" + std::to_string(index) + ".png"),
+        profile.masks[index],
+        published_mask_fingerprint && index == 0 ? &png_hash : nullptr));
   if (stitched_image != nullptr)
     HM_RETURN_IF_ERROR(stage_rink_png(staging / "s.png", *stitched_image));
   if (!brush_edits.empty())
@@ -6426,6 +6443,8 @@ absl::Status save_rink_profile_locked(
           return absl::AbortedError("Retained rink-mask input camera positions do not match publication");
       provenance["input_id"] = frame.input_id;
     }
+    if (published_mask_fingerprint)
+      HM_ASSIGN_OR_RETURN(fingerprint, field_mask_fingerprint(png_hash, provenance));
     config["rink"]["mask_frame"] = provenance;
     config["rink"]["ice_contours_mask_count"] = profile.masks.size();
     config["rink"]["ice_contours_mask_centroid"] = std::vector<double>{profile.centroid.x, profile.centroid.y};
@@ -6583,7 +6602,10 @@ absl::Status save_rink_profile_locked(
   const absl::Status prune = PruneRinkMaskInputs(root, frame.input_id);
   if (!prune.ok())
     std::cerr << "Retained rink-mask input cleanup deferred: " << prune << '\n';
-  return hm::game_storage::RefreshManifest(root, "rink-profile");
+  HM_RETURN_IF_ERROR(hm::game_storage::RefreshManifest(root, "rink-profile"));
+  if (published_mask_fingerprint)
+    *published_mask_fingerprint = std::move(fingerprint);
+  return absl::OkStatus();
 }
 
 absl::Status save_rink_profile(
@@ -7447,7 +7469,8 @@ absl::Status create_field_mask(
     const std::function<bool()>& is_cancelled,
     const std::string& expected_output_authorization_id,
     const RinkMaskFrameProvenance& frame,
-    RinkModelPrewarm* prewarmed_model) {
+    RinkModelPrewarm* prewarmed_model,
+    std::string* published_mask_fingerprint) {
   if (is_cancelled && is_cancelled())
     return absl::CancelledError("Rink-mask calibration cancelled before inference");
   const fs::path root(game_dir);
@@ -7557,7 +7580,8 @@ absl::Status create_field_mask(
       frame,
       is_cancelled,
       review,
-      brush_edits);
+      brush_edits,
+      published_mask_fingerprint);
 }
 
 absl::Status configure_orientation(

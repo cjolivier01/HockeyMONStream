@@ -1706,10 +1706,27 @@ int main() {
       auto output = stitched_output_generation_id(*generation, 0.0, 32, 24);
       const auto reader = []() -> absl::StatusOr<cv::Mat> { return cv::Mat(24, 32, CV_8UC3, cv::Scalar(32, 64, 96)); };
       ::setenv("HM_TEST_RINK_FORCE_PROFILE", "1", 1);
-      auto published = create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame);
+      std::string receipt;
+      auto published =
+          create_field_mask(timed.string(), reader, *output, {}, {}, {}, description.frame, nullptr, &receipt);
       if (!published.ok())
         std::cerr << published << '\n';
       ok &= expect(published.ok(), "timed mask publication adopts the retained input");
+      {
+        const auto complete = [&] {
+          return validate_selected_field_mask(timed.string(), *output, *generation, {}, receipt);
+        };
+        const auto completion = complete();
+        if (!completion.ok())
+          std::cerr << completion << '\n';
+        ok &= expect(completion.ok(), "Completion must recognize the mask and provenance returned by publication");
+        const auto path = saved_state(timed) / "rink_mask_0.png";
+        const auto original = saved_state(timed) / "published-mask.png";
+        fs::rename(path, original);
+        cv::imwrite(path.string(), second);
+        ok &= expect(absl::IsAborted(complete()), "Completion must reject another PNG substituted after publication");
+        fs::rename(original, path);
+      }
       {
         const auto path = saved_state(timed) / "config.yaml";
         const auto original = YAML::LoadFile(path.string());

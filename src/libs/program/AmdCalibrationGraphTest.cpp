@@ -220,10 +220,12 @@ void Run(const char* application, bool automatic_mask) {
   const std::array<GstClockTime, 2> reference_pts{expected->cameras[0].source_pts, expected->cameras[1].source_pts};
   const std::array<GQuark, 2> reference_uris{expected->cameras[0].source_uri, expected->cameras[1].source_uri};
   g_setenv("HSTREAM_STITCH_CALIBRATION_INSPECTION", "1", TRUE);
-  std::string alignment_generation;
+  std::string alignment_generation, published_mask;
+  pass.validated_mask_fingerprint = &published_mask;
   pass.validated_hugin_generation = &alignment_generation;
   Check(program::RunAmdCalibrationGraph(pass));
   Check(!alignment_generation.empty(), "Alignment returned no Hugin generation");
+  Check((!published_mask.empty()) == automatic_mask, "Only a mask-producing pass must return its mask fingerprint");
   g_unsetenv("HSTREAM_STITCH_CALIBRATION_INSPECTION");
   const auto manifest = game_storage::StateDirectory(game) / "calibration-frame-inspection" / owner / "frames.yaml";
   const auto pair = YAML::LoadFile(manifest.string())["pairs"][0];
@@ -247,7 +249,9 @@ void Run(const char* application, bool automatic_mask) {
   Check(!read_saved()["rink"]["mask_frame"].IsDefined(), "Alignment created the timed rink mask");
   pass.pass = program::AmdCalibrationPass::kTimedMask;
   const auto check_timed_mask = [&](const std::array<GstClockTime, 2>& expected_pts) {
+    published_mask.clear();
     Check(program::RunAmdCalibrationGraph(pass));
+    Check(!published_mask.empty(), "Timed calibration returned no mask fingerprint");
     const auto frame = read_saved()["rink"]["mask_frame"];
     Check(
         frame["selection"].as<std::string>() ==

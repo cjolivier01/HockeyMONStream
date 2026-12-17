@@ -273,6 +273,8 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   stitching::RinkModelPrewarm rink_model_;
   bool calibration_completion_reported_{false};
   bool calibration_completion_ready_{false};
+  bool emit_calibration_mask_fingerprint_{false};
+  std::string published_mask_fingerprint_;
   std::atomic_bool calibration_cancelled_{false};
   size_t left_frame_offset_ns_{0}, right_frame_offset_ns_{0};
   bool show_{false};

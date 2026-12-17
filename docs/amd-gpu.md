@@ -1450,6 +1450,8 @@ checks the maps it loads during caps negotiation, before emitting a panorama to
 either the Program or the stitched archive branch. An edit to the saved
 chapters or offsets during restart stops playback before the first frame. Program also
 checks the selected mask frame and PNG when it loads the mask for playback.
+A pass that makes a new mask fingerprints the PNG bytes it writes and the frame
+metadata it publishes. The graph checks that fingerprint when it receives completion.
 Replacing either one under the same camera and map generation stops the restart.
 
 `--stitching-calibration-only` instead opens continuous Stitched playback and
