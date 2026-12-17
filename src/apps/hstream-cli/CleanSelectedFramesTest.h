@@ -547,10 +547,10 @@ inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher)
   fs::remove(files.defaults);
   if (!lower_layers)
     return Failed("lower-layer aliases displaced the worker's canonical saved frame count");
-  // A launch can name its count in the stamp's own spelling. Where a reference option or a
-  // pending view edit makes the NVIDIA configurator take the saved stamp for its own, that count
-  // has to stay: the cleaner compares it once more after the redundant reference is dropped or
-  // the view edit cancelled.
+  // A launch can name its count in the stamp's own spelling. A reference option or a pending
+  // view edit makes the NVIDIA configurator take the saved stamp for its own, and that count goes
+  // with the old one. The cleanup compared it before it wrote; it must not look for it again
+  // after the redundant reference is dropped or the view edit cancelled.
   const std::string same_time = "--stitch-frame-time=00:00:00";
   const std::string application = ActiveStitcher(game);
   auto redundant = YAML::Clone(canonical_game);
@@ -571,14 +571,15 @@ inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher)
       return Failed(who + " took a stamp-spelled count that its pending solve does not have");
     if (!files.run(with({"--clean", same_time, count + "3"})) || fs::exists(files.seam) ||
         files.Load()["stitching"]["stitch_frame_time"])
-      return Failed(who + " lost the launch's stamp-spelled count with the redundant reference");
+      return Failed(
+          who + " looked for the launch's stamp-spelled count again after it dropped the redundant reference");
     files.Write(canonical_game);
     if (!files.run(with({"--clean", same_time, count + "3"})) || fs::exists(files.seam))
-      return Failed(who + " lost the launch's stamp-spelled count at a reference that changes nothing");
+      return Failed(who + " looked for the launch's stamp-spelled count again at a reference that changes nothing");
     files.Write(viewed);
     if (!files.run(with({"--clean", count + "3"})) || fs::exists(files.seam) ||
         files.Load()["hstream_ui"]["stitching_calibration"]["reframe"])
-      return Failed(who + " lost the launch's stamp-spelled count with the view edit it cancelled");
+      return Failed(who + " looked for the launch's stamp-spelled count again after it cancelled a view edit");
   }
   auto legacy_sampling = YAML::Clone(canonical_game);
   legacy_sampling["stitching"]["control_point_limit"] = 400;
@@ -612,6 +613,40 @@ inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher)
     return Failed("a user default displaced a canonical saved limit in a cleanup without an owner");
   if (!defaults_owned)
     return Failed("a guarded cleanup did not compare a user default with the canonical saved limit");
+  // A Default of 400 in the stamp's spelling is the worker's limit even when the launch names
+  // another canonical one, so that launch agrees with this solve. An owner's cleanup has to give
+  // that answer once: after it has cancelled a view edit or dropped a redundant reference, or
+  // taken the saved stamp at a reference that changes nothing, it must not read the launch again
+  // and find the canonical 401.
+  std::ofstream(files.defaults) << "hstream_ui: {stitching_calibration: {control_points: 400}}\n";
+  const std::string other_limit = "--options=stitching.control_point_limit=401";
+  auto viewed_legacy = YAML::Clone(legacy_sampling);
+  viewed_legacy["hstream_ui"]["stitching_calibration"]["stale_from"] = "canvas";
+  viewed_legacy["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
+  viewed_legacy["hstream_ui"]["stitching_calibration"]["reframe"]["desired_owner"] = "solve";
+  auto redundant_legacy = YAML::Clone(legacy_sampling);
+  redundant_legacy["stitching"]["stitch_frame_time"] = "00:00:00";
+  std::string compared_twice;
+  for (const auto& owner : std::vector<std::vector<std::string>>{{guard}, {"-c", application}}) {
+    const auto with = [&](std::vector<std::string> flags) {
+      flags.insert(flags.begin(), owner.begin(), owner.end());
+      return flags;
+    };
+    const std::string who = owner.size() == 1 ? "a guarded cleanup" : "an active stitcher's cleanup";
+    files.Write(viewed_legacy);
+    if (!files.run(with({"--clean", other_limit})) || fs::exists(files.seam) ||
+        files.Load()["hstream_ui"]["stitching_calibration"]["reframe"])
+      compared_twice = who + " read the launch's limit again after it cancelled a view edit";
+    files.Write(redundant_legacy);
+    if (!files.run(with({"--clean", same_time, other_limit})) || fs::exists(files.seam))
+      compared_twice = who + " read the launch's limit again after it dropped a redundant reference";
+    files.Write(legacy_sampling);
+    if (!files.run(with({"--clean", same_time, other_limit})) || fs::exists(files.seam))
+      compared_twice = who + " read the launch's limit again at a reference that changes nothing";
+  }
+  fs::remove(files.defaults);
+  if (!compared_twice.empty())
+    return Failed(compared_twice);
   // Without an owner too, the game's canonical keys bind a stamp that leaves the value out.
   for (const std::string scope : {"--clean", "--clean-from-control-points"}) {
     for (const std::string option :
@@ -719,6 +754,32 @@ inline bool CheckFreshSampling(const fs::path& game, const Launcher& launcher) {
   files.Write(finished);
   if (!files.run({"--clean", guard, new_time}) || owner().empty() || owner() == "solve")
     return Failed("a completed calibration edited under its guard kept its ID");
+  // A cleanup that owns the solve it starts compares that solve once more, just before it
+  // deletes. These games save no count, so the new stamp takes the worker environment's, and
+  // that is the count the last comparison has to see.
+  auto uncounted = YAML::Clone(finished);
+  uncounted["hstream_ui"]["stitching_calibration"].remove("frame_count");
+  uncounted["stitching"].remove("calibration_frame_count");
+  const std::string application = ActiveStitcher(game);
+  struct Owned {
+    YAML::Node saved;
+    std::vector<std::string> flags;
+  };
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "6", 1);
+  std::string lost;
+  for (const auto& [saved, flags] : std::vector<Owned>{
+           {uncounted, {"--clean", guard, new_time}},
+           {uncounted, {"--clean-from-control-points", guard, new_time}},
+           {uncounted, {"-c", application, "--clean", new_time}},
+           {empty, {"-c", application, "--clean", new_time}}}) {
+    files.Write(saved);
+    if (!files.run(flags) || fs::exists(files.seam) ||
+        files.Load()["hstream_ui"]["stitching_calibration"]["frame_count"].as<int>() != 6)
+      lost = flags.front() == "-c" ? "an active stitcher's cleanup" : "a guarded cleanup";
+  }
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  if (!lost.empty())
+    return Failed(lost + " that starts a solve did not see the environment's frame count in its last comparison");
   return true;
 }
 

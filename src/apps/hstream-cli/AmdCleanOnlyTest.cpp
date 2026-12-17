@@ -54,7 +54,8 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   unsetenv("HM_MAX_CONTROL_POINTS");
   unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
 
-  const auto start = [&](const std::vector<std::string>& flags) {
+  // With `capture`, the worker's two streams go to <capture>.out and <capture>.err.
+  const auto start = [&](const std::vector<std::string>& flags, const fs::path& capture = {}) {
     std::vector<std::string> args{executable.string(), "-g", "ice"};
     args.insert(args.end(), flags.begin(), flags.end());
     std::vector<char*> argv;
@@ -65,10 +66,20 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     Check(child >= 0, "Cannot fork clean worker");
     if (child == 0) {
       fs::current_path(root / "home");
+      if (!capture.empty()) {
+        const int out = ::open((capture.string() + ".out").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        const int err = ::open((capture.string() + ".err").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (out < 0 || err < 0 || ::dup2(out, STDOUT_FILENO) < 0 || ::dup2(err, STDERR_FILENO) < 0)
+          _exit(126);
+      }
       execv(argv[0], argv.data());
       _exit(127);
     }
     return child;
+  };
+  const auto stream = [](const fs::path& capture, const char* suffix) {
+    std::ifstream in(capture.string() + suffix);
+    return std::string(std::istreambuf_iterator<char>(in), {});
   };
   const auto exit_code = [](pid_t child) {
     int code;
@@ -110,25 +121,50 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       Check(document || !fs::exists(path), "Cleanup created config.yaml for a game without private settings");
     }
   }
-  // A launch that is no valid cleanup selects its runtime before it reports anything, as it always
-  // did. The runtime this test names does not exist, so neither --help nor an unknown option gets
-  // further. With no runtime named both reach GLib's parser: usage for one, a refusal for the other.
-  for (const char* flag : {"--help", "--no-such-option"})
+  // A command line that is no valid cleanup selects its runtime before it reports anything, as it
+  // always did, whether or not it names a cleanup. The runtime this test names does not exist, so
+  // neither --help nor an unknown option gets further: the one thing printed is that failure, and
+  // nothing is removed.
+  for (const std::vector<std::string>& flags : std::vector<std::vector<std::string>>{
+           {"--help"}, {"--no-such-option"}, {"--clean", "--help"}, {"--clean", "--no-such-option"}}) {
+    const std::string line = flags.size() == 1 ? flags[0] : flags[0] + " " + flags[1];
+    const fs::path capture = root / "before-runtime";
+    write(saved);
     Check(
-        exit_code(start({flag})) == 78,
-        std::string("A launch without a cleanup parsed its options before selecting a runtime: ") + flag);
+        exit_code(start(flags, capture)) == 78 && fs::exists(seam) && fs::exists(left),
+        "A command line that is no valid cleanup parsed its options before selecting a runtime: " + line);
+    Check(
+        stream(capture, ".out").empty() && stream(capture, ".err").rfind("hstream-cli runtime setup failed", 0) == 0,
+        "A command line that is no valid cleanup reported something before the runtime selection: " + line);
+  }
   // A valid launch that names no cleanup is none: it selects its runtime and removes nothing.
   write(saved);
   Check(
       exit_code(start({"--enable-sinks=FAKE"})) == 78 && fs::exists(seam) && fs::exists(left),
       "A launch that names no cleanup skipped the runtime selection or cleaned");
+  // With no runtime named the same two reach GLib's parser, once each: the usage for one and one
+  // refusal for the other.
   unsetenv("HSTREAM_AMD_VA_RUNTIME");
   unsetenv("HSTREAM_AMD_MIGRAPHX_RUNTIME");
-  const int help = exit_code(start({"--help"})), unknown = exit_code(start({"--no-such-option"}));
+  const fs::path help_capture = root / "help", unknown_capture = root / "unknown";
+  const int help = exit_code(start({"--help"}, help_capture));
+  const int unknown = exit_code(start({"--no-such-option"}, unknown_capture));
   setenv("HSTREAM_AMD_VA_RUNTIME", "/no-such-va-runtime", 1);
   setenv("HSTREAM_AMD_MIGRAPHX_RUNTIME", "/no-such-migraphx-runtime", 1);
-  Check(help == 0, "--help did not print the usage and succeed: " + std::to_string(help));
-  Check(unknown == 1, "An unknown option was not refused by the parser: " + std::to_string(unknown));
+  const auto times = [](const std::string& text, const std::string& what) {
+    size_t count = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1))
+      ++count;
+    return count;
+  };
+  Check(
+      help == 0 && stream(help_capture, ".out").rfind("Usage:", 0) == 0 &&
+          times(stream(help_capture, ".err"), "Unknown option") == 0,
+      "--help did not print the usage alone and succeed: " + std::to_string(help));
+  Check(
+      unknown == 1 && stream(unknown_capture, ".out").empty() &&
+          times(stream(unknown_capture, ".err"), "Unknown option --no-such-option") == 1,
+      "An unknown option was not refused by the parser, once: " + std::to_string(unknown));
   const auto launcher = [&](const std::vector<const char*>& flags) { return run({flags.begin(), flags.end()}); };
   Check(
       hm::cli_test::CheckFlagValues(game, launcher),

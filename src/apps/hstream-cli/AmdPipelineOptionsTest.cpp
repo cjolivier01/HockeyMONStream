@@ -1,5 +1,8 @@
 #include "AmdPipelineOptions.h"
 
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <iostream>
 #include <stdexcept>
 
@@ -243,11 +246,19 @@ int main() {
              {"--progress-ui", "--progress-ui-graph", "--progress-ui-no-graph"}})
       Check(!parse(extra).ok(), "A malformed progress screen launch was accepted");
     Check(!hm::program::ParseAmdPipelineOptions({"hstream-cli", "--enable-sinks=FAKE"}).ok(), "Missing game accepted");
-    // Last, because GLib's own help would end this test: without it --help is an option nobody
-    // knows, and nothing is printed.
+    // GLib's own help prints the usage and ends the process with 0. Without it --help is an option
+    // nobody knows. The parse runs in a child, so that an exit from inside it is seen as one.
+    const pid_t child = fork();
+    Check(child >= 0, "Cannot fork the parse without help");
+    if (child == 0) {
+      const auto silent =
+          hm::program::ParseAmdPipelineOptions({"hstream-cli", "-g", "game", "--clean", "--help"}, /*help=*/false);
+      _exit(silent.ok() ? 1 : 17);
+    }
+    int status = 0;
     Check(
-        !hm::program::ParseAmdPipelineOptions({"hstream-cli", "-g", "game", "--clean", "--help"}, /*help=*/false).ok(),
-        "A parse without help took --help");
+        waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 17,
+        "A parse without help took --help or ended the process");
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
