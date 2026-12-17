@@ -168,6 +168,28 @@ absl::StatusOr<int64_t> private_stitch_frame_time(const YAML::Node& config) {
   }
 }
 
+// A compact game can inherit its preference and still bind the time used by
+// this particular solve. Only a claim belonging to the current owner supplies it.
+absl::StatusOr<std::optional<std::string>> checked_stitch_frame_reference(
+    const YAML::Node& game,
+    const std::optional<YAML::Node>& requested = std::nullopt) {
+  try {
+    const auto bound = stitching::bound_stitch_frame_time(game);
+    if (!bound)
+      return std::nullopt;
+    const auto time = stitch_frame_time_to_nanoseconds(*bound);
+    const auto saved = get_node(game, "stitching.stitch_frame_time");
+    for (const auto& candidate : {saved, requested}) {
+      if (candidate && stitch_frame_time_to_nanoseconds(candidate->as<std::string>()) != time)
+        return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
+    }
+    // A selected frame plan also binds the spelling of an explicit game preference.
+    return saved ? saved->as<std::string>() : *bound;
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError("Invalid reserved stitch-frame time: " + std::string(error.what()));
+  }
+}
+
 absl::Status apply_hmstitcher_calibration_sample_span(YAML::Node& pipeline, const YAML::Node& config) {
   if (!get_node(pipeline, "hmstitcher")->IsDefined()) {
     return absl::OkStatus();
@@ -8073,6 +8095,10 @@ absl::Status Configurator::save_private_config_with_backend_claim_impl(
     return absl::InvalidArgumentError("Failed to merge private config: " + std::string(error.what()));
   }
   HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, expected_invalidation_id));
+  if (!expected_invalidation_id.empty()) {
+    HM_RETURN_IF_ERROR(
+        checked_stitch_frame_reference(latest, get_node(config_, "stitching.stitch_frame_time")).status());
+  }
   YAML::Node merged = stitching::apply_game_config_diff(persisted_private_config_, private_config, latest);
   if (backend_choices != nullptr) {
     HM_RETURN_IF_ERROR(
@@ -8102,6 +8128,12 @@ absl::Status Configurator::persist_stitch_frame_time_override(const std::string&
     requested_time_ns = stitch_frame_time_to_nanoseconds(requested);
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError("Invalid stitch-frame override: " + std::string(error.what()));
+  }
+  std::optional<std::string> bound;
+  HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(private_config_, YAML::Node(requested)));
+  if (bound) {
+    config_["stitching"]["stitch_frame_time"] = *bound;
+    return absl::OkStatus();
   }
   HM_ASSIGN_OR_RETURN(lower_layer_time_ns, private_stitch_frame_time(lower_layer_config_));
   int64_t previous_time_ns = 0;
@@ -8201,8 +8233,21 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
 
   int64_t lower_layer_time_ns = 0;
   HM_ASSIGN_OR_RETURN(lower_layer_time_ns, private_stitch_frame_time(lower_layer_config_));
+  std::optional<std::string> bound;
+  HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(latest));
   const bool private_value_present = get_node(latest, "stitching.stitch_frame_time").has_value();
   int64_t current_time_ns = lower_layer_time_ns;
+  if (bound) {
+    current_time_ns = stitch_frame_time_to_nanoseconds(*bound);
+    if (!reconciled_invalidation_id.empty()) {
+      HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, reconciled_invalidation_id));
+      HM_RETURN_IF_ERROR(checked_stitch_frame_reference(latest, YAML::Node(requested)).status());
+    }
+    if (current_time_ns == requested_time_ns) {
+      config_["stitching"]["stitch_frame_time"] = *bound;
+      return false;
+    }
+  }
   if (private_value_present)
     HM_ASSIGN_OR_RETURN(current_time_ns, private_stitch_frame_time(latest));
   const bool changed = current_time_ns != requested_time_ns;
@@ -8371,8 +8416,13 @@ absl::Status Configurator::reconcile_selected_frame_count_override(
   HM_ASSIGN_OR_RETURN(current_selection, stitching::player_frame_selection_fingerprint(latest));
   if (current_selection != previous_selection)
     return absl::AbortedError("Selected-frame configuration changed before changing the frame count");
-  if (!expected_invalidation_id.empty())
+  if (!expected_invalidation_id.empty()) {
     HM_RETURN_IF_ERROR(stitching::validate_stitching_generation_owner(latest, expected_invalidation_id));
+    std::optional<std::string> bound;
+    HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(latest));
+    if (bound)
+      return absl::AbortedError("Changing the reserved frame count requires a new calibration generation");
+  }
   std::string invalidation_id = expected_invalidation_id;
   if (invalidation_id.empty()) {
     gchar* generated = g_uuid_string_random();
@@ -8454,6 +8504,10 @@ absl::StatusOr<YAML::Node> Configurator::load_config() {
       HM_ASSIGN_OR_RETURN(selection, stitching::read_saved_control_point_selection(private_config_));
       config["stitching"]["control_point_selection"] = stitching::ControlPointSelectionName(selection);
     }
+    std::optional<std::string> bound;
+    HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(private_config_));
+    if (bound)
+      config["stitching"]["stitch_frame_time"] = *bound;
     hm::config::RestoreGameCalibrationFrameCount(config, private_config_, explicit_value_ranks_, 2);
   } else {
     private_config_ = YAML::Node(YAML::NodeType::Map);
@@ -8733,6 +8787,11 @@ absl::Status Configurator::complete_configuration(
   if (clean_requested && !has_stitching_cleanup_owner) {
     return absl::FailedPreconditionError("No active hmstitcher configuration is eligible for cleaning");
   }
+  if (has_active_hmstitcher || (clean_requested && has_stitching_cleanup_owner)) {
+    HM_RETURN_IF_ERROR(
+        checked_stitch_frame_reference(persisted_private_config_, get_node(config_, "stitching.stitch_frame_time"))
+            .status());
+  }
   if (!clean_requested && has_active_hmstitcher)
     HM_RETURN_IF_ERROR(reconcile_selected_frame_count_override(clean_expected_invalidation_id));
   if (has_stitching_cleanup_owner && (clean_requested || force) && stitching::HasStitchingReframeIntent(config_)) {
@@ -8770,6 +8829,11 @@ absl::Status Configurator::complete_configuration(
       const std::string previous = YAML::Dump(latest);
       const bool had_intent = stitching::HasStitchingReframeIntent(latest);
       YAML::Node before = merge_nodes(YAML::Clone(lower_layer_config_), YAML::Clone(latest), false);
+      std::optional<std::string> bound;
+      HM_ASSIGN_OR_RETURN(
+          bound, checked_stitch_frame_reference(latest, get_node(config_, "stitching.stitch_frame_time")));
+      if (bound)
+        before["stitching"]["stitch_frame_time"] = *bound;
       stitching::ControlPointSelection saved_selection;
       HM_ASSIGN_OR_RETURN(saved_selection, stitching::read_saved_control_point_selection(latest));
       before["stitching"]["control_point_selection"] = stitching::ControlPointSelectionName(saved_selection);
@@ -8927,6 +8991,8 @@ absl::Status Configurator::complete_configuration(
         stitching::validate_stitching_generation_owner_file_locked(private_config_file, effective_invalidation_id));
     try {
       const YAML::Node current = YAML::LoadFile(private_config_file.string());
+      HM_RETURN_IF_ERROR(
+          checked_stitch_frame_reference(current, get_node(config_, "stitching.stitch_frame_time")).status());
       if (!clean_requested && has_active_hmstitcher) {
         bool expected_run_autooptimizer = true;
         HM_ASSIGN_OR_RETURN(

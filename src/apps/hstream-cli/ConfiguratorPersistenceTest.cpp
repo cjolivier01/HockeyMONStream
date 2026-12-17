@@ -3351,6 +3351,49 @@ game:
           (**final_config)["hstream_ui"]["keep"].as<bool>(),
       "Configurator first save must retain keys created after its absent baseline");
 
+  {
+    const auto dir = games / "bound-reference" / "_hockeymon";
+    fs::create_directories(dir);
+    const auto path = dir / "config.yaml";
+    const std::string owner = "reserved-by-amd";
+    for (const std::string time : {"00:00:09", "-00:00:01.500"}) {
+      YAML::Node compact;
+      auto claim = compact["hstream_ui"]["stitching_calibration"];
+      claim["status"] = "pending";
+      claim["invalidation_id"] = owner;
+      claim["backend_generation"]["invalidation_id"] = owner;
+      claim["backend_generation"]["stitch_frame_time"] = time;
+      std::ofstream(path) << compact << '\n';
+      hm::Configurator resumed("bound-reference", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const auto loaded = resumed.configure();
+      const auto reference = hm::get_node_value(resumed.config(), "stitching.stitch_frame_time", std::string());
+      const auto matches = resumed.reconcile_stitch_frame_time_override(time, owner);
+      const auto conflict = resumed.reconcile_stitch_frame_time_override("00:00:08", owner);
+      ok &= expect(
+          loaded.ok() && reference == time && matches.ok() && !*matches && absl::IsAborted(conflict.status()) &&
+              YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(compact),
+          "NVIDIA must seek the reserved AMD reference across different Defaults and reject a guarded override");
+
+      std::ofstream(dir / "seam_file.png") << "unmodified";
+      const bool configured = resumed.underlay_config("pipeline", canonical_clean_pipeline_path.string()) &&
+          resumed.apply_config_item("stitching.stitch_frame_time", "00:00:08").ok();
+      const auto clean = resumed.complete_configuration(false, true, false, owner, false, -1.0, root);
+      ok &= expect(
+          configured && absl::IsAborted(clean) &&
+              clean.message().find("reserved calibration reference") != std::string::npos &&
+              fs::exists(dir / "seam_file.png") && YAML::Dump(YAML::LoadFile(path.string())) == YAML::Dump(compact),
+          "A conflicting settings overlay must fail before NVIDIA invalidates the reserved game");
+
+      // The ordinary unguarded CLI can deliberately request a new solve.
+      const auto replaced = resumed.reconcile_stitch_frame_time_override("00:00:08");
+      const auto latest = YAML::LoadFile(path.string());
+      ok &= expect(
+          replaced.ok() && *replaced && !hm::stitching::bound_stitch_frame_time(latest) &&
+              latest["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != owner,
+          "Changing the reference without an owner must start a new solve even when it equals local Defaults");
+    }
+  }
+
   const fs::path stitch_override_dir = games / "stitch-override";
   fs::create_directories(stitch_override_dir);
   fs::create_directories(stitch_override_dir / "_hockeymon");
@@ -3957,6 +4000,30 @@ game:
     const std::optional<std::string> saved_environment_count =
         previous_environment_count ? std::optional<std::string>(previous_environment_count) : std::nullopt;
     g_unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+    {
+      const auto dir = games / "reserved-selected-frames";
+      fs::create_directories(dir / "_hockeymon");
+      const auto path = dir / "_hockeymon/config.yaml";
+      auto selected = player_selection_fixture(dir);
+      if (!expect(selected.ok(), "Reserved player selection must bind its source pair"))
+        return 1;
+      auto state = (*selected)["hstream_ui"]["stitching_calibration"];
+      state["status"] = "pending";
+      state["invalidation_id"] = "current-owner";
+      state["backend_generation"]["invalidation_id"] = "current-owner";
+      state["backend_generation"]["stitch_frame_time"] = "00:00:08";
+      std::ofstream(path) << *selected << '\n';
+      const auto before = YAML::Dump(YAML::LoadFile(path.string()));
+      hm::Configurator resumed("reserved-selected-frames", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const bool loaded =
+          resumed.configure().ok() && resumed.apply_config_item("stitching.calibration_frame_count", "2").ok();
+      const auto changed = resumed.reconcile_stitch_frame_time_override("00:00:09", "current-owner");
+      if (!absl::IsAborted(changed.status()))
+        std::cerr << "Guarded selected-frame override returned " << changed.status() << '\n';
+      ok &= expect(
+          loaded && absl::IsAborted(changed.status()) && YAML::Dump(YAML::LoadFile(path.string())) == before,
+          "A guarded count change must not release a reserved frame plan before checking its reference");
+    }
     const fs::path no_count_dir = games / "selected-frame-missing-count";
     fs::create_directories(no_count_dir);
     fs::create_directories(no_count_dir / "_hockeymon");
