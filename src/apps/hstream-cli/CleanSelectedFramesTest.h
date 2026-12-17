@@ -41,8 +41,12 @@ inline bool CheckGuardedReframeCleanup(
     if (!run({mode, "--clean-expected-invalidation-id=solve"}) || fs::exists(seam) ||
         fs::exists(left) != (std::string(mode) == "--clean-from-control-points"))
       return false;
+    // The view edit's plan marked the cleanup as applied, because a reframe deletes nothing.
+    // A cleanup that cancels the edit clears the mark with it.
     const auto calibration = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
-    if (calibration["reframe"] || calibration["invalidation_id"].as<std::string>() != "solve")
+    const auto applied = calibration["artifacts_invalidated"];
+    if (calibration["reframe"] || calibration["invalidation_id"].as<std::string>() != "solve" || !applied ||
+        applied.as<bool>())
       return false;
   }
   return true;
