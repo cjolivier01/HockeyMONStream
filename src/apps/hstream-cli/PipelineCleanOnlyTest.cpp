@@ -339,6 +339,15 @@ hstream_ui:
     for (const auto& [application, stage] : {std::pair{stage0, "0"}, std::pair{below0, "-1"}})
       std::ofstream(application) << "application: {stage: " << stage << ", complete-configuration: 1}\n"
                                  << "hmstitcher: {enable: 1, one-pass-mode: 1}\n";
+    // What a launch left in the game's file. A file that is gone or cannot be read is a fault of
+    // the case that reads it, never a crash of this test.
+    const auto saved_document = [&]() -> YAML::Node {
+      try {
+        return YAML::LoadFile(saved_path.string());
+      } catch (const YAML::Exception&) {
+        return YAML::Node();
+      }
+    };
     // The saved stamp after a launch that got as far as cleaning its pending generation; a launch
     // that was refused before that has none.
     const auto stamp_after = [&](const char* saved,
@@ -351,10 +360,9 @@ hstream_ui:
           run_clean("ordinary-launch", flags, nullptr, &application, /*append_calibration_config=*/false);
       if (played || fs::exists(generated))
         return std::nullopt;
-      const YAML::Node document = YAML::LoadFile(saved_path.string());
+      const YAML::Node document = saved_document();
       const YAML::Node ui = document.IsMap() ? document["hstream_ui"] : YAML::Node();
       const YAML::Node stamp = ui.IsMap() ? ui["stitching_calibration"] : YAML::Node();
-      // A launch that left no stamp is a fault of its case, never a crash of this test.
       return stamp.IsMap() ? stamp : YAML::Node(YAML::NodeType::Map);
     };
     // Below stage 0 a launch drops an option that names the stamp's limit. Kept, as a cleanup
@@ -417,6 +425,13 @@ hstream_ui:
     const auto inherited = stamp_after(selected_text.c_str(), stage0, {"--stitch-frame-time=00:00:00"});
     if (inherited || last_exit_code != 10)
       ordinary_launch_fault = "a launch on its inherited reference did not reach the capture binding";
+    // A launch compares its guard on a reserved capture or where its reference edit publishes. On
+    // this game it meets the selection's rule before either: the same 9 with a guard that names no
+    // saved generation, and not the 10 of a superseded guard.
+    const auto unguarded = stamp_after(
+        selected_text.c_str(), stage0, {"--stitch-frame-time=00:00:05", "--clean-expected-invalidation-id=other"});
+    if (unguarded || last_exit_code != 9 || saved_text() != selected_text)
+      ordinary_launch_fault = "a launch compared its guard before its frame selection's rule";
     // A launch retires an abandoned pending output in the saved game when it loads it. A cleanup
     // puts that off to the document it publishes. This launch is refused right after it loaded,
     // by a guard that names no saved generation, so the file shows what loading did.
@@ -426,9 +441,9 @@ hstream_ui:
         "rink: {stitched_output_generation: g1, stitched_output_pending_generation: abandoned}\n",
         stage0,
         {"--clean-expected-invalidation-id=stale"});
-    const YAML::Node after_load = YAML::LoadFile(saved_path.string());
+    const YAML::Node after_load = saved_document();
     const YAML::Node rink = after_load.IsMap() ? after_load["rink"] : YAML::Node();
-    if (loaded || (rink.IsMap() && rink["stitched_output_pending_generation"]))
+    if (loaded || !after_load.IsMap() || (rink.IsMap() && rink["stitched_output_pending_generation"]))
       ordinary_launch_fault = "a launch did not retire an abandoned pending output when it loaded the game";
   }
   if (!ordinary_launch_fault.empty()) {

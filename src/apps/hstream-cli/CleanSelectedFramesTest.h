@@ -19,6 +19,11 @@ namespace hm::cli_test {
 namespace fs = std::filesystem;
 namespace st = hm::stitching;
 
+inline bool Failed(const std::string& what) {
+  std::cerr << "FAIL: " << what << '\n';
+  return false;
+}
+
 inline bool CheckGuardedReframeCleanup(
     const fs::path& game,
     const std::function<bool(const std::vector<const char*>&)>& run) {
@@ -34,20 +39,21 @@ inline bool CheckGuardedReframeCleanup(
     std::ofstream(seam) << "generated seam";
     std::ofstream(left) << "synchronized input";
     if (run({mode, "--clean-expected-invalidation-id=stale"}) || !fs::exists(seam) || !fs::exists(left))
-      return false;
+      return Failed(
+          std::string(mode) + " under a stale guard was admitted or removed a file, with a view edit pending");
     std::ifstream after(path);
     if (std::string(std::istreambuf_iterator<char>(after), {}) != saved)
-      return false;
+      return Failed(std::string(mode) + " under a stale guard changed the configuration it refused");
     if (!run({mode, "--clean-expected-invalidation-id=solve"}) || fs::exists(seam) ||
         fs::exists(left) != (std::string(mode) == "--clean-from-control-points"))
-      return false;
+      return Failed(std::string(mode) + " under its guard did not clean its scope of a game with a pending view edit");
     // The view edit's plan marked the cleanup as applied, because a reframe deletes nothing.
     // A cleanup that cancels the edit clears the mark with it.
     const auto calibration = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
     const auto applied = calibration["artifacts_invalidated"];
     if (calibration["reframe"] || calibration["invalidation_id"].as<std::string>() != "solve" || !applied ||
         applied.as<bool>())
-      return false;
+      return Failed(std::string(mode) + " did not cancel the view edit, keep its ID and clear the applied mark");
   }
   return true;
 }
@@ -113,27 +119,35 @@ inline bool CheckDeferredSelectionRecovery(
   // Without the retained bundle, the legacy formatting cannot be verified or repaired.
   for (const auto* mode : {"--clean", "--clean-from-control-points"}) {
     if (!refuses_without_changes({mode, "--clean-expected-invalidation-id=capture"}))
-      return false;
+      return Failed(
+          std::string(mode) +
+          " was not refused without changes on a legacy-formatted frame selection that has"
+          " no retained bundle");
   }
   const auto image = game / "selected.png";
   if (!cv::imwrite(image.string(), cv::Mat(4, 8, CV_8UC3, cv::Scalar::all(120))) ||
       !st::PublishPlayerFrameInputs(game, plan, {{image, image}}).ok())
-    return false;
+    return Failed("the frame selection fixture could not publish its retained inputs");
   for (const auto& flags : std::vector<std::vector<const char*>>{
            {"--clean", "--clean-expected-invalidation-id=stale"},
            {"--clean-from-control-points",
             "--clean-expected-invalidation-id=capture",
             "--options=stitching.stitch_frame_time=7"}}) {
     if (!refuses_without_changes(flags))
-      return false;
+      return Failed(
+          std::string(flags.front()) +
+          " under a stale guard or at another reference was not refused without changes"
+          " on a legacy-formatted frame selection");
   }
   if (!run({"--clean", "--clean-expected-invalidation-id=capture", "--stitch-frame-time=00:00:05"}) ||
       fs::exists(seam) || !fs::exists(input))
-    return false;
+    return Failed("--clean at a legacy-formatted frame selection's own reference did not clean and keep its input");
   const auto result = YAML::LoadFile(config.string());
   const auto repaired = st::ParsePlayerFrameSelectionPlan(result["stitching"]["calibration_frame_selection"]);
-  return repaired.ok() && repaired->fingerprint == plan.fingerprint &&
-      !result["rink"]["stitched_output_pending_generation"];
+  if (!repaired.ok() || repaired->fingerprint != plan.fingerprint ||
+      result["rink"]["stitched_output_pending_generation"])
+    return Failed("--clean did not publish the repaired frame selection and retire the abandoned output");
+  return true;
 }
 
 inline bool CheckSelectedCleanup(
@@ -171,27 +185,28 @@ inline bool CheckSelectedCleanup(
          {std::string("--options=stitching.stitch_frame_time=") + (selected ? "-1.000" : "5.25"),
           "--settings-overlay=" + overlay.string()}) {
       reset();
+      const std::string what = std::string("--clean with ") + option + (selected ? " on a frame selection" : "");
       if (!run({"--clean", guard, option.c_str()}) || fs::exists(seam) || fs::exists(left) != selected)
-        return false;
+        return Failed(what + " did not clean its scope");
       const auto after = YAML::LoadFile(path.string());
       if (after["stitching"]["stitch_frame_time"].as<std::string>() != saved_time)
-        return false;
+        return Failed(what + " did not keep the saved reference as it was spelled");
       if (selected) {
         const auto plan = st::ParsePlayerFrameSelectionPlan(after["stitching"]["calibration_frame_selection"]);
         if (!plan.ok() ||
             plan->fingerprint !=
                 game_config["stitching"]["calibration_frame_selection"]["fingerprint"].as<std::string>())
-          return false;
+          return Failed(what + " did not keep the selected plan");
       }
     }
     reset();
     const char* different =
         selected ? "--options=stitching.stitch_frame_time=-1.001" : "--options=stitching.stitch_frame_time=5.251";
     if (run({"--clean", guard, different}) || !fs::exists(seam) || !fs::exists(left))
-      return false;
+      return Failed(std::string("--clean with ") + different + " was admitted or removed a file at another reference");
     std::ifstream after(path);
     if (std::string(std::istreambuf_iterator<char>(after), {}) != original)
-      return false;
+      return Failed(std::string("--clean with ") + different + " changed the configuration it refused");
   }
   YAML::Node saved = YAML::Load(
       "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: promoted, control_points: 750,"
@@ -223,7 +238,9 @@ inline bool CheckSelectedCleanup(
         flags("--stitch-frame-time=invalid", limit),
         stale}) {
     if (!refuses(original, invalid))
-      return false;
+      return Failed(
+          "a replacement of the selected frames with a limit or a time that does not parse, or under a stale guard,"
+          " was not refused without changes");
   }
   auto reserved = YAML::Clone(saved);
   auto stamp = reserved["hstream_ui"]["stitching_calibration"];
@@ -236,7 +253,7 @@ inline bool CheckSelectedCleanup(
   auto guarded_replacement = flags(new_time, "--options=hstream_ui.stitching_calibration.control_points=750");
   guarded_replacement.push_back(guard);
   if (!refuses(pending, guarded_replacement))
-    return false;
+    return Failed("a guarded replacement of a pending capture's selected frames was not refused without changes");
   // Promoting a finished experiment retains its capture receipt. A deliberate
   // replacement can supersede that completed owner with or without a time change.
   stamp["status"] = "complete";
@@ -248,8 +265,10 @@ inline bool CheckSelectedCleanup(
       auto replacement = flags(option.c_str(), limit);
       if (has_receipt || option == "--stitch-frame-time=00:00:05")
         replacement.push_back(guard);
+      const std::string what = std::string("a replacement of a completed frame selection ") +
+          (has_receipt ? "with" : "without") + " a capture receipt, with " + option + ",";
       if (!run(replacement) || fs::exists(seam) || fs::exists(left))
-        return false;
+        return Failed(what + " did not clean");
       const auto after = YAML::LoadFile(path.string());
       const auto calibration = after["hstream_ui"]["stitching_calibration"];
       const auto owner = calibration["invalidation_id"].as<std::string>();
@@ -258,7 +277,7 @@ inline bool CheckSelectedCleanup(
           calibration["frame_count"].as<int>() != 2 || calibration["control_points"].as<int>() != 600 ||
           calibration["status"].as<std::string>() != "pending" || owner.empty() || owner == "promoted" ||
           after["stitching"]["stitch_frame_time"].as<std::string>() != time)
-        return false;
+        return Failed(what + " did not release the selection and stamp a new solve with the launch's sampling");
     }
   }
   saved["stitching"].remove("calibration_frame_selection");
@@ -271,22 +290,21 @@ inline bool CheckSelectedCleanup(
     calibration["status"] = status;
     const auto document = YAML::Dump(redundant) + "\n# Preserve the game when cleanup is refused\n";
     if (!refuses(document, {"--clean", guard, "--stitch-frame-time=00:00:00"}))
-      return false;
+      return Failed(
+          std::string("--clean that only drops a redundant reference, on a ") + status +
+          " calibration whose cleanup is already recorded, was not refused without changes");
   }
   // A completed calibration from before backend receipts also gets a new generation on a reference edit.
   std::ofstream(path) << saved;
   if (!run({"--clean", "--clean-expected-invalidation-id=promoted", new_time}))
-    return false;
+    return Failed("a guarded reference edit of a completed calibration without a capture receipt was refused");
   const auto updated = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
-  return updated["status"].as<std::string>() == "pending" && updated["invalidation_id"].as<std::string>() != "promoted";
+  if (updated["status"].as<std::string>() != "pending" || updated["invalidation_id"].as<std::string>() == "promoted")
+    return Failed("a reference edit of a completed calibration without a capture receipt started no new generation");
+  return true;
 }
 
 using Launcher = std::function<bool(const std::vector<const char*>&)>;
-
-inline bool Failed(const std::string& what) {
-  std::cerr << "FAIL: " << what << '\n';
-  return false;
-}
 
 // One private game's files and the cleaner under test. Both CLI tests keep their games under
 // <root>/games and HOME at <root>/home, which is where the user's defaults file is found.

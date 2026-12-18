@@ -3522,6 +3522,26 @@ game:
           "A launch that changes the reference must not be stopped here by a live stitched-output authorization");
     }
 
+    // A launch compares its guard on a reserved capture, or where its edit publishes. With nothing
+    // to publish, a guard that names another generation does not stop it here; the cleaner's edit
+    // compares its guard either way.
+    const auto resumable = stamp(pending + "control_points: 750, frame_count: 3");
+    ordinary = reconcile(resumable, false, inherited, "another-generation", {});
+    cleanup = reconcile(resumable, true, inherited, "another-generation", {});
+    ok &= expect(
+        ordinary.ready && ordinary.edit.ok() && !*ordinary.edit && unchanged(ordinary, resumable) && cleanup.ready &&
+            absl::IsAborted(cleanup.edit.status()) && unchanged(cleanup, resumable),
+        "Only a cleanup compares its guard here when the reference has nothing to publish");
+    ordinary = reconcile(resumable, false, other, "another-generation", {});
+    if (std::string(ordinary.edit.status().message()).find("superseded before reconciliation") == std::string::npos)
+      std::cerr << "launch that publishes under another generation's guard: " << ordinary.edit.status() << '\n';
+    ok &= expect(
+        ordinary.ready && absl::IsAborted(ordinary.edit.status()) &&
+            std::string(ordinary.edit.status().message()).find("superseded before reconciliation") !=
+                std::string::npos &&
+            unchanged(ordinary, resumable),
+        "A launch whose guard names another generation must be stopped where its reference edit publishes");
+
     // The desktop already cleaned this pending solve, and the game keeps a redundant reference.
     // A launch drops the reference and resumes the solve; a cleanup has nothing left to do.
     const auto applied = stamp(pending + "control_points: 750, frame_count: 3, artifacts_invalidated: true") +
@@ -3705,6 +3725,25 @@ game:
       ok &= expect(
           ready && (*refusal ? noticed : absl::IsCancelled(status) && !fs::exists(seam)),
           "A cleanup must notice a pending solve that changed after it read the game, and only that");
+    }
+    // The cleaner's own comparison of its launch with a pending solve only compares. What it does not
+    // contradict it leaves out of the worker environment; a launch publishes it there.
+    {
+      for (const char* name : published)
+        g_unsetenv(name);
+      std::ofstream(path) << pending_solve("control_points: 750, frame_count: 3");
+      hm::Configurator cleaner("view-count", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, true);
+      const bool ready =
+          cleaner.configure().ok() && cleaner.underlay_config("pipeline", canonical_clean_pipeline_path.string());
+      const auto compared = cleaner.validate_clean_generation("view", /*edit_reference=*/false);
+      const char* limit = std::getenv(published[0]);
+      const char* count = std::getenv(published[1]);
+      if (!compared.ok() || limit || count)
+        std::cerr << "cleaner's comparison: " << compared << ", environment afterwards " << (limit ? limit : "unset")
+                  << '/' << (count ? count : "unset") << '\n';
+      ok &= expect(
+          ready && compared.ok() && !limit && !count,
+          "The cleaner's comparison with a pending solve must leave the worker environment as it found it");
     }
     for (size_t i = 0; i < 2; ++i) {
       if (previous[i])
@@ -4418,14 +4457,14 @@ game:
           bool file_unchanged;
         };
         const auto rule_path = rule_dir / "_hockeymon/config.yaml";
-        const auto answer = [&](bool clean_only, const char* time) {
+        const auto answer = [&](bool clean_only, const char* time, const std::string& owner) {
           const bool published = hm::stitching::publish_game_config(rule_dir, YAML::Dump(rule_saved) + "\n").ok();
           const auto before = YAML::Dump(YAML::LoadFile(rule_path.string()));
           hm::Configurator launch(
               "selected-reference-rule", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, clean_only);
           const bool loaded = published && launch.configure().ok();
-          auto edit = clean_only ? launch.reconcile_clean_stitch_frame_time(time, {})
-                                 : launch.reconcile_stitch_frame_time_override(time);
+          auto edit = clean_only ? launch.reconcile_clean_stitch_frame_time(time, owner)
+                                 : launch.reconcile_stitch_frame_time_override(time, owner);
           return Answer{
               loaded,
               std::move(edit),
@@ -4447,12 +4486,15 @@ game:
         YAML::Node user_zero = YAML::Load(user_bytes);
         user_zero["stitching"]["stitch_frame_time"] = "00:00:00";
         std::ofstream(user_config_path) << YAML::Dump(user_zero) << '\n';
-        const auto launch_plan = answer(false, "00:00:08"), launch_inherited = answer(false, "00:00:00");
-        const auto cleanup_plan = answer(true, "00:00:08"), cleanup_inherited = answer(true, "00:00:00");
+        const auto launch_plan = answer(false, "00:00:08", {}), launch_inherited = answer(false, "00:00:00", {});
+        const auto cleanup_plan = answer(true, "00:00:08", {}), cleanup_inherited = answer(true, "00:00:00", {});
+        // The same two launches under a guard that names another generation.
+        const char* const stale = "another-generation";
+        const auto stale_plan = answer(false, "00:00:08", stale), stale_inherited = answer(false, "00:00:00", stale);
         std::ofstream(user_config_path) << user_bytes;
         // A saved reference, in a spelling of its own.
         rule_saved["stitching"]["stitch_frame_time"] = "00:00:07.000";
-        const auto launch_saved = answer(false, "00:00:07"), cleanup_saved = answer(true, "00:00:07");
+        const auto launch_saved = answer(false, "00:00:07", {}), cleanup_saved = answer(true, "00:00:07", {});
         for (const auto* given : {&launch_plan, &launch_inherited, &launch_saved})
           if (!given->edit.ok() && !absl::IsFailedPrecondition(given->edit.status()))
             std::cerr << "selected reference, launch: " << given->edit.status() << '\n';
@@ -4464,6 +4506,15 @@ game:
         ok &= expect(
             kept(cleanup_plan) && refused(cleanup_inherited) && refused(cleanup_saved),
             "A cleanup must hold its reference to the promoted frame selection's own");
+        // A launch compares its guard on a reserved capture or where its edit publishes, and this
+        // game has neither: the selection's rule answers both launches as it does without a guard.
+        for (const auto* given : {&stale_plan, &stale_inherited})
+          if (!given->edit.ok() && !absl::IsFailedPrecondition(given->edit.status()))
+            std::cerr << "selected reference, launch under another generation's guard: " << given->edit.status()
+                      << '\n';
+        ok &= expect(
+            refused(stale_plan) && kept(stale_inherited),
+            "A launch on a promoted frame selection must meet the selection's rule before it compares its guard");
       }
     }
     // A cleanup is about to keep or replace the selected plan it loaded, so settings another
