@@ -37,7 +37,7 @@ absl::StatusOr<size_t> recorded_stitching_control_points(const YAML::Node& confi
 // A launch compares a pending solve's sampling with the worker environment and publishes it there.
 absl::Status enforce_stitching_control_points_environment(size_t control_points);
 absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count);
-// A cleanup starts no worker: it compares and publishes nothing.
+// The same comparison without the publication, for ValidatePendingStitchingCleanup.
 absl::Status check_stitching_control_points_environment(size_t control_points);
 absl::Status check_stitching_calibration_frame_count_environment(size_t frame_count);
 // Check the launch against the persisted pending generation before offline cleanup can edit or delete anything.
@@ -55,33 +55,22 @@ absl::StatusOr<size_t> persisted_stitching_calibration_frame_count(const YAML::N
 absl::StatusOr<size_t> configured_stitching_calibration_frame_count_from_environment();
 absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(const YAML::Node& config);
 
-// Release the validated plan and its dependent match inputs in the caller's private snapshot.
-absl::StatusOr<std::string> ReplaceSelectedFrameCount(
-    YAML::Node& game,
-    size_t requested_count,
-    const std::string& expected_owner,
-    bool standalone_cleanup);
-
 struct StitchFrameTimeEdit {
   bool changed = false;
   bool publish = false;
   std::optional<std::string> fixed_reference;
-  // A launch whose game has a promoted frame selection, and whose reference is the saved or
-  // inherited one: nothing is edited, and the launch keeps the reference in the form it loaded.
-  bool selection_holds_reference = false;
 };
 
-// Edit a private snapshot under the config transaction. A matching bound reference or selected
-// plan keeps its original spelling. Standalone cleanup replaces a changed promoted count in this
-// same snapshot, using the original launch sampling settings. Publish only after all checks succeed.
-// A cleanup (cleanup_ranks) holds its reference to a promoted selection's own. A launch only may
-// not move the reference off the saved or inherited one while a selection is promoted; it compares
-// the plan's own reference where it binds its capture.
-absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
+// A standalone cleanup's --stitch-frame-time, for both cleaners: edit a private snapshot under the
+// config transaction. A matching bound reference or selected plan keeps its original spelling, and a
+// promoted selection holds the reference to the one its plan recorded. A changed promoted count is
+// replaced in this same snapshot, using the launch's sampling settings. Publish only after all
+// checks succeed. An ordinary NVIDIA launch does not come here: its edit is the configurator's own.
+absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchingCleanupReference(
     YAML::Node& game,
     const YAML::Node& lower,
     const YAML::Node& effective,
     int64_t requested_ns,
     const std::string& expected_owner,
-    const std::map<std::string, int>* cleanup_ranks);
+    const std::map<std::string, int>& ranks);
 } // namespace hm::stitching

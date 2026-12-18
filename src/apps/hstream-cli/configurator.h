@@ -138,8 +138,11 @@ class Configurator {
       const std::optional<std::string>& replaced_owner = std::nullopt);
   absl::StatusOr<bool> reconcile_stitch_frame_time_override(
       const std::string& normalized_stitch_frame_time,
-      const std::string& expected_invalidation_id = {},
-      bool clean_only = false);
+      const std::string& expected_invalidation_id = {});
+  // The standalone cleaner's reference edit. It has rules of its own, so it is a function of its own.
+  absl::StatusOr<bool> reconcile_clean_stitch_frame_time(
+      const std::string& normalized_stitch_frame_time,
+      const std::string& expected_invalidation_id);
 
   static std::filesystem::path get_game_dir(const std::string& game_id);
   static std::filesystem::path get_private_config_file_name(const std::string& game_id);

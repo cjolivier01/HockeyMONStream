@@ -679,13 +679,13 @@ void CleanStitching(
     Status(reconcile_stitching_cleanup_output_locked(launch.game, saved));
     StitchFrameTimeEdit edit;
     if (args.saved_stitch_time) {
-      edit = Take(ReconcileStitchFrameTimeOverride(
+      edit = Take(ReconcileStitchingCleanupReference(
           saved,
           lower,
           config,
           hm::stitch_frame_time_to_nanoseconds(*args.saved_stitch_time),
           owner,
-          &launch.configuration.ranks));
+          launch.configuration.ranks));
       if (edit.changed)
         owner = saved["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
     }

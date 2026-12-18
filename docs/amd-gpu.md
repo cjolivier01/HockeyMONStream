@@ -2248,9 +2248,10 @@ capture and creates a new generation, including on older recordings without
 a backend capture record. Under a guard, a pending capture keeps its reserved reference. In YAML and `--options`, `5.25` and `00:00:05.250` match the same
 reserved capture or promoted frame selection. A cleanup holds its
 `--stitch-frame-time` to the reference that a promoted selection's plan recorded.
-An ordinary NVIDIA launch keeps its own rule: it may not move the reference off
-the saved or inherited one while a selection is promoted, and compares the plan's
-reference where it binds its capture. Full cleanup preserves a
+An ordinary NVIDIA launch does not go through the cleaners' edit. Its own stays in
+the configurator, with the rules it had: while a selection is promoted it may not
+move the reference off the saved one, or else a reserved capture's, or else the
+inherited one, and it compares the plan's reference where it binds its capture. Full cleanup preserves a
 promoted frame selection and its synchronized inputs. To replace the selection
 while changing the reference, explicitly set a different calibration frame count
 in the same command. Both launchers validate the replacement count, reference and

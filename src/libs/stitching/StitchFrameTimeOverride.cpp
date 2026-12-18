@@ -96,10 +96,6 @@ absl::StatusOr<std::optional<std::string>> checked_stitch_frame_reference(
   }
 }
 
-constexpr char kSelectedFramesFixReference[] =
-    "The saved player-rich frames fix the reference time. Restore that time or explicitly change the frame "
-    "count to replace the selection; the saved frames have been preserved.";
-
 absl::StatusOr<std::optional<std::string>> checked_selected_frame_reference(
     const YAML::Node& game,
     const std::optional<std::string>& bound,
@@ -126,7 +122,9 @@ absl::StatusOr<std::optional<std::string>> checked_selected_frame_reference(
   // Older plans can carry just a resolved forward anchor, or only the explicit game preference.
   if ((reference && (reference->as<int64_t>() != requested_ns || (!clock && requested_ns < 0))) ||
       (current_ns && *current_ns != requested_ns))
-    return absl::FailedPreconditionError(kSelectedFramesFixReference);
+    return absl::FailedPreconditionError(
+        "The saved player-rich frames fix the reference time. Restore that time or explicitly change the frame "
+        "count to replace the selection; the saved frames have been preserved.");
   return current.value_or(time);
 } catch (const std::exception& error) {
   return absl::InvalidArgumentError(std::string("Invalid player frame selection reference: ") + error.what());
@@ -412,11 +410,12 @@ absl::StatusOr<size_t> saved_or_environment_stitching_calibration_frame_count(co
   return configured_stitching_calibration_frame_count_from_environment();
 }
 
+namespace {
+// Release the validated plan and its dependent match inputs in the cleanup's private snapshot.
 absl::StatusOr<std::string> ReplaceSelectedFrameCount(
     YAML::Node& game,
     size_t requested_count,
-    const std::string& expected_invalidation_id,
-    bool standalone_cleanup) {
+    const std::string& expected_invalidation_id) {
   const char* environment_count = std::getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
   if (environment_count && *environment_count) {
     size_t count;
@@ -428,8 +427,7 @@ absl::StatusOr<std::string> ReplaceSelectedFrameCount(
   bool replace_completed = false;
   if (!expected_invalidation_id.empty()) {
     HM_RETURN_IF_ERROR(validate_stitching_generation_owner(game, expected_invalidation_id));
-    replace_completed = standalone_cleanup &&
-        get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "complete";
+    replace_completed = get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "complete";
     std::optional<std::string> bound;
     HM_ASSIGN_OR_RETURN(bound, checked_stitch_frame_reference(game));
     if (bound && !replace_completed)
@@ -455,26 +453,27 @@ absl::StatusOr<std::string> ReplaceSelectedFrameCount(
   ClearStitchingReframeIntent(game);
   return invalidation_id;
 }
+} // namespace
 
-absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
+absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchingCleanupReference(
     YAML::Node& game,
     const YAML::Node& lower,
     const YAML::Node& effective,
     int64_t requested_ns,
     const std::string& expected_owner,
-    const config::LeafRanks* cleanup_ranks) try {
+    const config::LeafRanks& ranks) try {
   const std::string requested = FormatRinkMaskFrameTime(requested_ns);
   int64_t lower_ns;
   HM_ASSIGN_OR_RETURN(lower_ns, private_stitch_frame_time(lower));
   std::string owner = expected_owner;
   bool replaced_selection = false;
   const auto selection = get_node(game, "stitching.calibration_frame_selection");
-  if (cleanup_ranks && selection && !selection->IsNull()) {
+  if (selection && !selection->IsNull()) {
     std::optional<size_t> count;
-    HM_ASSIGN_OR_RETURN(count, config::ExplicitCalibrationFrameCount(effective, *cleanup_ranks));
+    HM_ASSIGN_OR_RETURN(count, config::ExplicitCalibrationFrameCount(effective, ranks));
     if (count && *count != (*selection)["selected"].size()) {
       HM_RETURN_IF_ERROR(player_frame_selection_fingerprint(game).status());
-      HM_ASSIGN_OR_RETURN(owner, ReplaceSelectedFrameCount(game, *count, owner, /*standalone_cleanup=*/true));
+      HM_ASSIGN_OR_RETURN(owner, ReplaceSelectedFrameCount(game, *count, owner));
       replaced_selection = true;
     }
   }
@@ -486,7 +485,7 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
   int64_t current_ns = lower_ns;
   if (current)
     HM_ASSIGN_OR_RETURN(current_ns, ParseCalibrationFrameTime(*current));
-  if ((bound || cleanup_ranks) && !owner.empty() && current_ns != requested_ns) {
+  if (!owner.empty() && current_ns != requested_ns) {
     if (get_node_value(game, "hstream_ui.stitching_calibration.status", std::string()) == "complete") {
       bool active;
       HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(game));
@@ -498,32 +497,18 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
       return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
     }
   }
-  // A cleanup holds its reference to a promoted selection's own, ahead of a reserved capture's.
-  if (cleanup_ranks) {
-    std::optional<std::string> selected;
-    HM_ASSIGN_OR_RETURN(selected, checked_selected_frame_reference(game, bound, YAML::Node(requested)));
-    if (selected)
-      return StitchFrameTimeEdit{false, false, selected};
-  }
+  // A promoted selection holds the cleanup's reference to its own, the one its plan recorded.
+  std::optional<std::string> selected;
+  HM_ASSIGN_OR_RETURN(selected, checked_selected_frame_reference(game, bound, YAML::Node(requested)));
+  if (selected)
+    return StitchFrameTimeEdit{false, false, selected};
   if (bound && current_ns == requested_ns)
     return StitchFrameTimeEdit{false, false, current};
   const bool changed = replaced_selection || current_ns != requested_ns;
-  // A launch keeps the rule it had: a promoted selection stops the reference from moving off the
-  // saved or inherited one, and leaves the configuration as the launch loaded it. The launch
-  // compares the plan's own reference where it binds its capture.
-  if (!cleanup_ranks) {
-    std::string selection;
-    HM_ASSIGN_OR_RETURN(selection, player_frame_selection_fingerprint(game));
-    if (!selection.empty()) {
-      if (changed)
-        return absl::FailedPreconditionError(kSelectedFramesFixReference);
-      return StitchFrameTimeEdit{false, false, std::nullopt, true};
-    }
-  }
   const bool persist = requested_ns != lower_ns;
   if (!changed && persist == explicit_value.has_value())
     return StitchFrameTimeEdit{};
-  if (cleanup_ranks && get_node(game, "rink.stitched_output_pending_authorization_id")) {
+  if (get_node(game, "rink.stitched_output_pending_authorization_id")) {
     bool active;
     HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(game));
     if (active)
@@ -540,7 +525,7 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     HM_ASSIGN_OR_RETURN(configured_limit, read_control_point_limit(effective));
     size_t points = static_cast<size_t>(configured_limit);
     const auto saved_points = get_node(game, "hstream_ui.stitching_calibration.control_points");
-    const bool launch_points = cleanup_ranks && config::HasExplicitControlPointLimit(*cleanup_ranks);
+    const bool launch_points = config::HasExplicitControlPointLimit(ranks);
     if (saved_points && !launch_points) {
       points = saved_points->as<size_t>();
       if (!points)
@@ -552,8 +537,7 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
         return absl::InvalidArgumentError("HM_MAX_CONTROL_POINTS must be a positive platform-sized integer");
     }
     std::optional<size_t> requested_count;
-    if (cleanup_ranks)
-      HM_ASSIGN_OR_RETURN(requested_count, config::ExplicitCalibrationFrameCount(effective, *cleanup_ranks));
+    HM_ASSIGN_OR_RETURN(requested_count, config::ExplicitCalibrationFrameCount(effective, ranks));
     size_t count;
     const auto saved_count = get_node(game, "stitching.calibration_frame_count");
     const char* environment_count = std::getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
@@ -563,9 +547,9 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
       if (saved_count)
         game["stitching"]["calibration_frame_count"] = count;
     } else if (
-        cleanup_ranks && !(environment_count && *environment_count) && !saved_count &&
+        !(environment_count && *environment_count) && !saved_count &&
         !get_node(game, "hstream_ui.stitching_calibration.frame_count")) {
-      HM_ASSIGN_OR_RETURN(count, config::EffectiveCalibrationFrameCount(effective, *cleanup_ranks));
+      HM_ASSIGN_OR_RETURN(count, config::EffectiveCalibrationFrameCount(effective, ranks));
     } else {
       HM_ASSIGN_OR_RETURN(count, saved_or_environment_stitching_calibration_frame_count(game));
     }
@@ -577,8 +561,7 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     stamp["stale_from"] = "input";
     stamp["artifacts_invalidated"] = false;
     stamp["invalidation_id"] = owner;
-    if (cleanup_ranks)
-      HM_RETURN_IF_ERROR(ValidatePendingStitchingCleanup(game, game, {}, /*edit_reference=*/false, /*owned=*/true));
+    HM_RETURN_IF_ERROR(ValidatePendingStitchingCleanup(game, game, {}, /*edit_reference=*/false, /*owned=*/true));
     ClearStitchingReframeIntent(game);
   }
   return StitchFrameTimeEdit{changed, true, std::nullopt};

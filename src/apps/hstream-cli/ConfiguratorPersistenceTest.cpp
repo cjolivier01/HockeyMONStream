@@ -3415,8 +3415,8 @@ game:
   }
 
   {
-    // reconcile_stitch_frame_time_override serves the standalone cleaner too. What it does for a
-    // cleanup alone must stay out of an ordinary launch that calls it for the same game.
+    // A launch's reference edit and the standalone cleaner's are two functions. What the cleaner's
+    // does for a cleanup must stay out of an ordinary launch of the same game.
     const auto dir = games / "ordinary-reference" / "_hockeymon";
     fs::create_directories(dir);
     const auto path = dir / "config.yaml";
@@ -3437,7 +3437,8 @@ game:
       bool ready = launch.configure().ok();
       for (const auto& [key, value] : options)
         ready = ready && launch.apply_config_item(key, value).ok();
-      auto edit = launch.reconcile_stitch_frame_time_override(time, owner, clean_only);
+      auto edit = clean_only ? launch.reconcile_clean_stitch_frame_time(time, owner)
+                             : launch.reconcile_stitch_frame_time_override(time, owner);
       return Outcome{ready, std::move(edit), YAML::LoadFile(path.string()), YAML::Clone(launch.config())};
     };
     const auto unchanged = [](const Outcome& outcome, const std::string& game) {
@@ -4423,7 +4424,8 @@ game:
           hm::Configurator launch(
               "selected-reference-rule", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, clean_only);
           const bool loaded = published && launch.configure().ok();
-          auto edit = launch.reconcile_stitch_frame_time_override(time, {}, clean_only);
+          auto edit = clean_only ? launch.reconcile_clean_stitch_frame_time(time, {})
+                                 : launch.reconcile_stitch_frame_time_override(time);
           return Answer{
               loaded,
               std::move(edit),
@@ -4474,7 +4476,8 @@ game:
       auto rewritten = YAML::Clone(promoted);
       rewritten["hstream_ui"]["keep"] = true;
       const bool published = hm::stitching::publish_game_config(input_override_dir, YAML::Dump(rewritten) + "\n").ok();
-      const auto reconciled = launch.reconcile_stitch_frame_time_override("00:00:08", {}, clean_only);
+      const auto reconciled = clean_only ? launch.reconcile_clean_stitch_frame_time("00:00:08", {})
+                                         : launch.reconcile_stitch_frame_time_override("00:00:08");
       ok &= expect(
           loaded.ok() && published &&
               (clean_only ? absl::IsAborted(reconciled.status()) : reconciled.ok() && !*reconciled),

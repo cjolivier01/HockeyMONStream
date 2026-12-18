@@ -1448,7 +1448,9 @@ absl::Status PipelineApplication::initializeInstances(CleanupStack& cleanup_stac
       app_ctx->config.multi_source_config[0].uri = g_strdup_printf("%s", input_uris_[i]);
       g_free(input_uris_[i]);
     }
-    HM_RETURN_IF_ERROR(app_ctx->load_config(clean_stitching_artifacts_ || clean_stitching_from_control_points_));
+    HM_RETURN_IF_ERROR(
+        clean_stitching_artifacts_ || clean_stitching_from_control_points_ ? app_ctx->load_clean_config()
+                                                                           : app_ctx->load_config());
     long stage = 0;
     if (g_str_has_suffix(app_ctx->app_config_file().c_str(), ".yml") ||
         g_str_has_suffix(app_ctx->app_config_file().c_str(), ".yaml")) {
@@ -1719,8 +1721,10 @@ absl::Status PipelineApplication::configureInstances(
         bool stitch_frame_time_changed = false;
         HM_ASSIGN_OR_RETURN(
             stitch_frame_time_changed,
-            app_ctx->configurator().reconcile_stitch_frame_time_override(
-                stitch_frame_time_override_config_value_, expected_owner, clean_only_requested));
+            clean_only_requested ? app_ctx->configurator().reconcile_clean_stitch_frame_time(
+                                       stitch_frame_time_override_config_value_, expected_owner)
+                                 : app_ctx->configurator().reconcile_stitch_frame_time_override(
+                                       stitch_frame_time_override_config_value_, expected_owner));
         if (stitch_frame_time_changed) {
           if (!expected_owner.empty()) {
             // Reconciliation checked this guard under the game lock. A deliberate

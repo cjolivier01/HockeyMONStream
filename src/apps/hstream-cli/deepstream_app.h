@@ -302,16 +302,20 @@ class HmApp : public _AppCtx {
     return app_config_file_;
   }
 
-  // The first load says whether this context is a cleanup's. A reload keeps that.
-  absl::Status load_config(bool clean_only) {
-    clean_only_ = clean_only;
-    return load_config();
-  }
   absl::Status load_config() {
     const auto config_root = hm::baseline_config::resolve_root();
     if (!config_root.ok())
       return config_root.status();
-    configurator_ = std::make_unique<hm::Configurator>(game_id_, config_root->string(), override_gpu_id_, clean_only_);
+    configurator_ = std::make_unique<hm::Configurator>(game_id_, config_root->string(), override_gpu_id_);
+    return configurator_->configure();
+  }
+  // A standalone cleanup's load. Only a launch reloads, so load_config() above stays a launch's.
+  absl::Status load_clean_config() {
+    const auto config_root = hm::baseline_config::resolve_root();
+    if (!config_root.ok())
+      return config_root.status();
+    configurator_ =
+        std::make_unique<hm::Configurator>(game_id_, config_root->string(), override_gpu_id_, /*clean_only=*/true);
     return configurator_->configure();
   }
 
@@ -352,7 +356,6 @@ class HmApp : public _AppCtx {
   std::string game_id_;
   std::string app_config_file_;
   int override_gpu_id_;
-  bool clean_only_ = false;
 };
 
 /**
