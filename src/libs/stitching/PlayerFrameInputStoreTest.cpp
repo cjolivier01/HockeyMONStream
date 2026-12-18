@@ -172,6 +172,13 @@ bool run(const fs::path& root) {
   YAML::Node game_config;
   game_config["stitching"]["calibration_frame_selection"] = rewritten;
   write_bytes(saved_state(source) / "config.yaml", YAML::Dump(game_config));
+  const std::string rewritten_bytes = read_bytes(saved_state(source) / "config.yaml");
+  auto advisory = load_game_config_file(saved_state(source) / "config.yaml", /*advisory_read=*/true);
+  ok &= expect(
+      advisory.ok() && advisory->has_value() &&
+          !ParsePlayerFrameSelectionPlan((**advisory)["stitching"]["calibration_frame_selection"]).ok() &&
+          read_bytes(saved_state(source) / "config.yaml") == rewritten_bytes,
+      "an advisory read neither repairs nor rewrites an old externally rewritten plan");
   auto reopened = load_game_config_file(saved_state(source) / "config.yaml");
   ok &= expect(
       reopened.ok() && reopened->has_value() &&

@@ -57,11 +57,12 @@ int main(int argc, char** argv) {
         ::setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", runtime_invalidation_id, 1);
       else
         ::unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
-      std::vector<char*> child_argv = {
-          const_cast<char*>(executable.c_str()),
-          const_cast<char*>("-g"),
-          const_cast<char*>(game_id),
-      };
+      // A null game id leaves -g out.
+      std::vector<char*> child_argv = {const_cast<char*>(executable.c_str())};
+      if (game_id != nullptr) {
+        child_argv.push_back(const_cast<char*>("-g"));
+        child_argv.push_back(const_cast<char*>(game_id));
+      }
       if (leading_config != nullptr) {
         child_argv.push_back(const_cast<char*>("-c"));
         child_argv.push_back(const_cast<char*>(leading_config->c_str()));
@@ -247,7 +248,8 @@ hstream_ui:
     for (const auto& flags : std::vector<std::vector<const char*>>{
              {"--clean", "--clean-expected-invalidation-id=clock", "--start-time=15"},
              {"--clean", "--options=playback.start_seconds=15"},
-             {"--clean-from-control-points", "--options=runtime.amd.playback_start_seconds=15"}}) {
+             {"--clean-from-control-points", "--options=runtime.amd.playback_start_seconds=15"},
+             {"--clean", "--options=hstream_ui.playback_start_time=00:00:15"}}) {
       if (run_clean("fresh-clean-sampling", flags, nullptr) || !fs::exists(seam) || config_bytes() != before) {
         std::cerr << "FAIL: cleanup changed a capture with a conflicting playback start\n";
         fs::remove_all(root);
@@ -316,6 +318,13 @@ hstream_ui:
       !shared("clean-unrecorded-sampling", hm::cli_test::CheckUnrecordedSampling) ||
       !shared("clean-fresh-sampling", hm::cli_test::CheckFreshSampling) ||
       !shared("clean-no-settings", hm::cli_test::CheckNoSettingsCreated) ||
+      !shared("clean-baseline-count", hm::cli_test::CheckBaselineFrameCount) ||
+      !shared("clean-inherited-reference", hm::cli_test::CheckInheritedReference) ||
+      !shared("clean-empty-variables", hm::cli_test::CheckEmptyWorkerVariables) ||
+      !shared("clean-stamp-options", hm::cli_test::CheckStampOptions) ||
+      !shared("clean-reserved-start", hm::cli_test::CheckReservedPlaybackStart) ||
+      !shared("clean-stage-owner", hm::cli_test::CheckStageOwnsCleanup) ||
+      !shared("clean-stamp-kept", hm::cli_test::CheckStampKept) ||
       !shared("clean-flag-values", hm::cli_test::CheckFlagValues)) {
     std::cerr << "FAIL: the NVIDIA cleaner decided a shared cleanup case differently\n";
     fs::remove_all(root);
@@ -324,13 +333,23 @@ hstream_ui:
   const bool selection_replaced = hm::cli_test::CheckSelectedCleanup(
       root / "games/clean-selected",
       [&](const std::vector<const char*>& flags) { return run_clean("clean-selected", flags, nullptr); });
+  // A cleanup that names no game is refused, and its reference edit has no game to write into:
+  // the games' root gets no state of its own.
+  if (run_clean(nullptr, {"--clean", "--stitch-frame-time=00:00:02"}, nullptr) || last_exit_code != 3 ||
+      fs::exists(root / "games/_hockeymon")) {
+    std::cerr << "FAIL: a reference edit without a game was not refused as a cleanup without one is\n";
+    fs::remove_all(root);
+    return 1;
+  }
   // The application tells a cleanup from a launch in four places: how it loads the game, which
   // options a stage below 0 keeps, how it reconciles --stitch-frame-time, and whether it checks a
   // playback start against a reserved capture. An ordinary launch gets none of the cleanup's
   // handling there, nor in the configurator and the shared reference check behind them. The first
   // three launches here end where one without its calibration model ends, after they have
   // configured and have cleaned their pending generation. The others are refused before that.
-  std::string ordinary_launch_fault;
+  // Every launch that answered otherwise is named, in the order of the launches.
+  std::vector<std::string> ordinary_launch_faults;
+  const auto fault = [&](const char* what) { ordinary_launch_faults.push_back(what); };
   {
     const fs::path state = root / "games" / "ordinary-launch" / "_hockeymon";
     fs::create_directories(state);
@@ -373,7 +392,7 @@ hstream_ui:
             below0,
             {"--clean-expected-invalidation-id=solve",
              "--options=hstream_ui.stitching_calibration.control_points=751"}))
-      ordinary_launch_fault = "a launch below stage 0 kept an option that only a cleanup keeps there";
+      fault("a launch below stage 0 kept an option that only a cleanup keeps there");
     // A launch that changes the reference of a completed calibration under its guard keeps that
     // ID. A cleanup issues the next solve's.
     const auto edited = stamp_after(
@@ -382,7 +401,7 @@ hstream_ui:
         stage0,
         {"--stitch-frame-time=00:00:02", "--clean-expected-invalidation-id=solve"});
     if (!edited || (*edited)["invalidation_id"].as<std::string>("") != "solve")
-      ordinary_launch_fault = "a launch reconciled --stitch-frame-time as a cleanup does";
+      fault("a launch reconciled --stitch-frame-time as a cleanup does");
     // A forced launch replaces a reserved capture with its own, whatever playback start the old
     // one reserved. A cleanup that names another start is refused.
     const auto forced = stamp_after(
@@ -393,7 +412,7 @@ hstream_ui:
         {"--force-reconfigure", "--start-time=15"});
     const YAML::Node claim = forced ? (*forced)["backend_generation"] : YAML::Node();
     if (!forced || !claim.IsMap() || claim["playback_start_ns"].as<uint64_t>(0) != 15000000000ULL)
-      ordinary_launch_fault = "a forced launch was held to the playback start of the capture it replaces";
+      fault("a forced launch was held to the playback start of the capture it replaces");
     // A launch whose pending solve records no limit is told that, as an invalid argument, before
     // the check of its reference, which would abort it. Only a cleanup takes the limit from the
     // canonical key. The launcher exits with the status code: 3 and 10 for those two.
@@ -404,7 +423,7 @@ hstream_ui:
         stage0,
         {"--options=stitching.stitch_frame_time=00:00:05"});
     if (unlimited || last_exit_code != 3)
-      ordinary_launch_fault = "a launch whose pending solve records no limit was not told that first";
+      fault("a launch whose pending solve records no limit was not told that first");
     // A promoted frame selection, planned at 5 s on a game that inherits 00:00:00. A launch may not
     // move its reference off the inherited one, whatever the plan's is: the plan's 5 s is a failed
     // precondition (9) that leaves the game alone, and the inherited reference goes on to where
@@ -414,24 +433,28 @@ hstream_ui:
         "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input,"
         " artifacts_invalidated: false, control_points: 750, frame_count: 1}}");
     selected_game["stitching"]["calibration_frame_selection"] = hm::cli_test::Selected(state.parent_path());
-    const std::string selected_text = YAML::Dump(selected_game) + "\n";
+    // The comment shows a file that was written again, even with the same settings.
+    const std::string selected_text = YAML::Dump(selected_game) + "\n# as the desktop saved it\n";
     const auto saved_text = [&] {
       std::ifstream input(saved_path);
       return std::string(std::istreambuf_iterator<char>(input), {});
     };
     const auto moved = stamp_after(selected_text.c_str(), stage0, {"--stitch-frame-time=00:00:05"});
-    if (moved || last_exit_code != 9 || saved_text() != selected_text)
-      ordinary_launch_fault = "a launch moved its reference to a promoted frame selection's, as only a cleanup does";
+    if (moved || last_exit_code != 9)
+      fault("a launch moved its reference to a promoted frame selection's, as only a cleanup does");
+    // Loading the game found nothing to repair or retire, so the launch has not written the file.
+    if (saved_text() != selected_text)
+      fault("a launch that was refused wrote a saved game it had nothing to change in");
     const auto inherited = stamp_after(selected_text.c_str(), stage0, {"--stitch-frame-time=00:00:00"});
     if (inherited || last_exit_code != 10)
-      ordinary_launch_fault = "a launch on its inherited reference did not reach the capture binding";
+      fault("a launch on its inherited reference did not reach the capture binding");
     // A launch compares its guard on a reserved capture or where its reference edit publishes. On
     // this game it meets the selection's rule before either: the same 9 with a guard that names no
     // saved generation, and not the 10 of a superseded guard.
     const auto unguarded = stamp_after(
         selected_text.c_str(), stage0, {"--stitch-frame-time=00:00:05", "--clean-expected-invalidation-id=other"});
     if (unguarded || last_exit_code != 9 || saved_text() != selected_text)
-      ordinary_launch_fault = "a launch compared its guard before its frame selection's rule";
+      fault("a launch compared its guard before its frame selection's rule");
     // A launch retires an abandoned pending output in the saved game when it loads it. A cleanup
     // puts that off to the document it publishes. This launch is refused right after it loaded,
     // by a guard that names no saved generation, so the file shows what loading did.
@@ -444,10 +467,11 @@ hstream_ui:
     const YAML::Node after_load = saved_document();
     const YAML::Node rink = after_load.IsMap() ? after_load["rink"] : YAML::Node();
     if (loaded || !after_load.IsMap() || (rink.IsMap() && rink["stitched_output_pending_generation"]))
-      ordinary_launch_fault = "a launch did not retire an abandoned pending output when it loaded the game";
+      fault("a launch did not retire an abandoned pending output when it loaded the game");
   }
-  if (!ordinary_launch_fault.empty()) {
-    std::cerr << "FAIL: " << ordinary_launch_fault << '\n';
+  if (!ordinary_launch_faults.empty()) {
+    for (const auto& what : ordinary_launch_faults)
+      std::cerr << "FAIL: " << what << '\n';
     fs::remove_all(root);
     return 1;
   }

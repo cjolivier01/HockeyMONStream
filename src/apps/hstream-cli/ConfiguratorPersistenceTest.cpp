@@ -4462,8 +4462,9 @@ game:
       // A promoted selection whose plan is anchored at 8 s, on a game that saves or inherits another
       // reference. A cleanup holds its reference to the plan's own. A launch keeps the rule it had:
       // its reference may not move off the saved or inherited one, whatever the plan's is, and one
-      // that does not move leaves the launch's configuration as it loaded it. The launch compares
-      // the plan's reference later, where it binds its capture.
+      // that does not move leaves the launch's configuration as it loaded it. (A reserved capture's
+      // reference would come between the saved and the inherited one; this game reserves none.)
+      // The launch compares the plan's reference later, where it binds its capture.
       const fs::path rule_dir = games / "selected-reference-rule";
       fs::create_directories(rule_dir / "_hockeymon");
       const auto rule_fixture = player_selection_fixture(rule_dir, 1, 0.0, true, false);
@@ -4524,8 +4525,8 @@ game:
         ok &= expect(
             refused(launch_plan) && kept(launch_inherited) && launch_inherited.effective == "00:00:00" &&
                 kept(launch_saved) && launch_saved.effective == "00:00:07.000",
-            "A launch must hold its reference to the saved or inherited one while a frame selection is promoted, "
-            "and keep the form it loaded");
+            "A launch without a reserved capture must hold its reference to the saved or inherited one while a "
+            "frame selection is promoted, and keep the form it loaded");
         ok &= expect(
             kept(cleanup_plan) && refused(cleanup_inherited) && refused(cleanup_saved),
             "A cleanup must hold its reference to the promoted frame selection's own");
@@ -4556,6 +4557,30 @@ game:
           loaded.ok() && published &&
               (clean_only ? absl::IsAborted(reconciled.status()) : reconciled.ok() && !*reconciled),
           "Only a cleanup is stopped here by settings saved after it loaded a selected plan");
+    }
+    // The same when the other writer released the plan the cleanup loaded, or promoted one after
+    // the cleanup loaded the game without any: either side's plan makes the cleanup compare.
+    for (const bool promoted_first : {true, false}) {
+      auto released = YAML::Clone(promoted);
+      released["stitching"].remove("calibration_frame_selection");
+      const auto& as_loaded = promoted_first ? promoted : released;
+      const auto& saved_since = promoted_first ? released : promoted;
+      const bool written = hm::stitching::publish_game_config(input_override_dir, YAML::Dump(as_loaded) + "\n").ok();
+      hm::Configurator cleaner(
+          "selected-frame-input-overrides",
+          baseline_root.string(),
+          hm::Configurator::kUseConfigFileGpu,
+          /*clean_only=*/true);
+      const auto loaded = cleaner.configure();
+      const bool published =
+          hm::stitching::publish_game_config(input_override_dir, YAML::Dump(saved_since) + "\n").ok();
+      const auto reconciled = cleaner.reconcile_clean_stitch_frame_time("00:00:08", {});
+      if (!absl::IsAborted(reconciled.status()))
+        std::cerr << "selection " << (promoted_first ? "released" : "promoted")
+                  << " after the cleanup loaded: " << reconciled.status() << '\n';
+      ok &= expect(
+          written && loaded.ok() && published && absl::IsAborted(reconciled.status()),
+          "A cleanup must be stopped by a frame selection that was released or promoted after it loaded the game");
     }
     const char* previous_environment_count = g_getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
     const std::optional<std::string> saved_environment_count =

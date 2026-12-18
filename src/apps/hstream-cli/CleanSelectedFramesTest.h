@@ -58,6 +58,8 @@ inline bool CheckGuardedReframeCleanup(
   return true;
 }
 
+// A promoted plan of one frame. `wrapped` gives it the newer scan clock and its reference, one
+// second before the end; an older plan is anchored at 5 s.
 inline YAML::Node Selected(const fs::path& game, bool wrapped = false) {
   st::PlayerFrameSelectionPlan plan;
   plan.settings.frame_count = 1;
@@ -84,6 +86,22 @@ inline YAML::Node Selected(const fs::path& game, bool wrapped = false) {
     pair.pair.cameras[i] = {chapter.string(), 0};
   }
   plan.selected.push_back(pair);
+  plan.fingerprint = st::PlayerFrameSelectionFingerprint(plan).value();
+  return st::PlayerFrameSelectionPlanYaml(plan);
+}
+
+// Selected() with entries of its context replaced, or taken out where the value is null.
+inline YAML::Node SelectedWith(
+    const fs::path& game,
+    bool wrapped,
+    const std::vector<std::pair<const char*, const char*>>& context) {
+  auto plan = st::ParsePlayerFrameSelectionPlan(Selected(game, wrapped)).value();
+  for (const auto& [key, value] : context) {
+    if (value)
+      plan.context[key] = value;
+    else
+      plan.context.erase(key);
+  }
   plan.fingerprint = st::PlayerFrameSelectionFingerprint(plan).value();
   return st::PlayerFrameSelectionPlanYaml(plan);
 }
@@ -229,6 +247,9 @@ inline bool CheckSelectedCleanup(
       " frame_count: 1, match_snapshot: saved}}\n"
       "stitching: {stitch_frame_time: '00:00:05', manual_control_points: saved}\n");
   saved["stitching"]["calibration_frame_selection"] = Selected(game);
+  // The reference to the selection's retained inputs, as a promotion saves it beside the plan.
+  const auto selected_fingerprint = saved["stitching"]["calibration_frame_selection"]["fingerprint"].as<std::string>();
+  saved["stitching"]["calibration_frame_inputs_fingerprint"] = selected_fingerprint;
   const auto original = YAML::Dump(saved) + "\n# Keep the complete selection on refusal\n";
   const auto reset = [&](const std::string& document) {
     std::ofstream(path) << document;
@@ -258,6 +279,62 @@ inline bool CheckSelectedCleanup(
           "a replacement of the selected frames with a limit or a time that does not parse, or under a stale guard,"
           " was not refused without changes");
   }
+  // The selection's own count replaces nothing. At another reference the plan still fixes the
+  // reference. At the plan's own the cleanup keeps the plan, its inputs and the saved edits.
+  const char* own_count = "--options=stitching.calibration_frame_count=1";
+  if (!refuses(original, {"--clean", new_time, own_count}))
+    return Failed("--clean at another reference with the frame selection's own count was not refused without changes");
+  reset(original);
+  if (!run({"--clean", "--stitch-frame-time=00:00:05", own_count}) || fs::exists(seam) || !fs::exists(left))
+    return Failed("--clean at a frame selection's own reference and count did not clean and keep its input");
+  {
+    const auto after = YAML::LoadFile(path.string());
+    const auto plan = st::ParsePlayerFrameSelectionPlan(after["stitching"]["calibration_frame_selection"]);
+    if (!plan.ok() || plan->fingerprint != selected_fingerprint ||
+        after["stitching"]["calibration_frame_inputs_fingerprint"].as<std::string>("") != selected_fingerprint ||
+        after["stitching"]["manual_control_points"].as<std::string>("") != "saved" ||
+        after["hstream_ui"]["stitching_calibration"]["frame_count"].as<int>(0) != 1)
+      return Failed("--clean at a frame selection's own reference and count did not keep the selected plan");
+  }
+  // An older plan records no reference of its own. The game's saved reference stands for it, in
+  // the spelling the game saved, and without one no reference can be shown to be the plan's.
+  {
+    auto legacy = YAML::Load(
+        "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: promoted, control_points: 750,"
+        " frame_count: 1}}\n");
+    legacy["stitching"]["calibration_frame_selection"] = SelectedWith(game, false, {{"decode_anchor_ns", nullptr}});
+    const auto unreferenced = YAML::Dump(legacy) + "\n";
+    legacy["stitching"]["stitch_frame_time"] = "00:00:05.000";
+    const auto referenced = YAML::Dump(legacy) + "\n";
+    if (!refuses(unreferenced, {"--clean", "--stitch-frame-time=00:00:05"}))
+      return Failed("--clean named a reference for a frame selection that records none and has no saved one");
+    if (!refuses(referenced, {"--clean", "--stitch-frame-time=00:00:02"}))
+      return Failed("--clean at another reference than the saved one of an older frame selection was admitted");
+    reset(referenced);
+    if (!run({"--clean", "--stitch-frame-time=00:00:05"}) || fs::exists(seam) || !fs::exists(left))
+      return Failed("--clean at the saved reference of an older frame selection did not clean and keep its input");
+    const auto after = YAML::LoadFile(path.string());
+    if (!after["stitching"]["calibration_frame_selection"] ||
+        after["stitching"]["stitch_frame_time"].as<std::string>("") != "00:00:05.000")
+      return Failed("--clean at the saved reference of an older frame selection lost the plan or the saved spelling");
+    // An anchor at the start of the recording is a reference like any other.
+    legacy["stitching"].remove("stitch_frame_time");
+    legacy["stitching"]["calibration_frame_selection"] = SelectedWith(game, false, {{"decode_anchor_ns", "0"}});
+    reset(YAML::Dump(legacy) + "\n");
+    if (!run({"--clean", "--stitch-frame-time=00:00:00"}) || fs::exists(seam) || !fs::exists(left) ||
+        !YAML::LoadFile(path.string())["stitching"]["calibration_frame_selection"])
+      return Failed("--clean at the reference of a frame selection anchored at the start did not clean and keep it");
+    // A plan on the newer clock has to record its reference, and a clock this build does not
+    // know fixes no reference it could compare.
+    legacy["stitching"]["stitch_frame_time"] = "-00:00:01";
+    for (const auto& [what, context] :
+         {std::pair{"records no reference on the newer clock", std::pair{"scan_reference_ns", (const char*)nullptr}},
+          std::pair{"names a clock this build does not know", std::pair{"scan_clock", "another-clock"}}}) {
+      legacy["stitching"]["calibration_frame_selection"] = SelectedWith(game, true, {context});
+      if (!refuses(YAML::Dump(legacy) + "\n", {"--clean", "--stitch-frame-time=-00:00:01"}))
+        return Failed(std::string("--clean was admitted at the reference of a frame selection that ") + what);
+    }
+  }
   auto reserved = YAML::Clone(saved);
   auto stamp = reserved["hstream_ui"]["stitching_calibration"];
   stamp["backend_generation"]["invalidation_id"] = "promoted";
@@ -270,6 +347,20 @@ inline bool CheckSelectedCleanup(
   guarded_replacement.push_back(guard);
   if (!refuses(pending, guarded_replacement))
     return Failed("a guarded replacement of a pending capture's selected frames was not refused without changes");
+  // Without the guard the same replacement starts a generation of its own, which the reserved
+  // capture does not hold back.
+  reset(pending);
+  guarded_replacement.pop_back();
+  if (!run(guarded_replacement) || fs::exists(seam) || fs::exists(left))
+    return Failed("a replacement of a pending capture's selected frames without a guard did not clean");
+  {
+    const auto after = YAML::LoadFile(path.string());
+    const auto calibration = after["hstream_ui"]["stitching_calibration"];
+    if (after["stitching"]["calibration_frame_selection"] || calibration["backend_generation"] ||
+        calibration["invalidation_id"].as<std::string>("promoted") == "promoted" ||
+        calibration["frame_count"].as<int>(0) != 2)
+      return Failed("a replacement of a pending capture's selected frames without a guard kept the capture or its ID");
+  }
   // Promoting a finished experiment retains its capture receipt. A deliberate
   // replacement can supersede that completed owner with or without a time change.
   stamp["status"] = "complete";
@@ -289,14 +380,34 @@ inline bool CheckSelectedCleanup(
       const auto calibration = after["hstream_ui"]["stitching_calibration"];
       const auto owner = calibration["invalidation_id"].as<std::string>();
       if (after["stitching"]["calibration_frame_selection"] || after["stitching"]["manual_control_points"] ||
-          calibration["match_snapshot"] || calibration["backend_generation"] ||
-          calibration["frame_count"].as<int>() != 2 || calibration["control_points"].as<int>() != 600 ||
-          calibration["status"].as<std::string>() != "pending" || owner.empty() || owner == "promoted" ||
-          after["stitching"]["stitch_frame_time"].as<std::string>() != time)
+          after["stitching"]["calibration_frame_inputs_fingerprint"] || calibration["match_snapshot"] ||
+          calibration["backend_generation"] || calibration["frame_count"].as<int>() != 2 ||
+          calibration["control_points"].as<int>() != 600 || calibration["status"].as<std::string>() != "pending" ||
+          owner.empty() || owner == "promoted" || after["stitching"]["stitch_frame_time"].as<std::string>() != time)
         return Failed(what + " did not release the selection and stamp a new solve with the launch's sampling");
     }
   }
+  // A game can hold a promoted plan and no stamp at all. The replacement gives it one.
+  {
+    YAML::Node bare;
+    bare["stitching"]["calibration_frame_selection"] = Selected(game);
+    reset(YAML::Dump(bare) + "\n");
+    if (!run(flags(new_time, limit)) || fs::exists(seam) || fs::exists(left))
+      return Failed("a replacement of the selected frames of a game without a stamp did not clean");
+    const auto calibration = YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"];
+    if (calibration["status"].as<std::string>("") != "pending" ||
+        calibration["invalidation_id"].as<std::string>("").empty() || calibration["frame_count"].as<int>(0) != 2)
+      return Failed("a replacement of the selected frames of a game without a stamp started no solve");
+  }
+  // An empty worker variable is no setting: the replacement goes on as without it.
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "", 1);
+  reset(original);
+  const bool empty_variable = run(flags(new_time, limit)) && !fs::exists(seam);
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  if (!empty_variable)
+    return Failed("an empty HM_STITCH_CALIBRATION_FRAME_COUNT stopped a replacement of the selected frames");
   saved["stitching"].remove("calibration_frame_selection");
+  saved["stitching"].remove("calibration_frame_inputs_fingerprint");
   // Removing an explicit reference equal to the baseline still needs an admitted cleanup.
   auto redundant = YAML::Clone(saved);
   redundant["stitching"]["stitch_frame_time"] = "00:00:00";
@@ -323,9 +434,10 @@ inline bool CheckSelectedCleanup(
 using Launcher = std::function<bool(const std::vector<const char*>&)>;
 
 // One private game's files and the cleaner under test. Both CLI tests keep their games under
-// <root>/games and HOME at <root>/home, which is where the user's defaults file is found.
+// <root>/games, HOME at <root>/home, which is where the user's defaults file is found, and the
+// baseline they give the cleaner in <root>/config-root.
 struct CleanGame {
-  fs::path state, config, seam, left, defaults;
+  fs::path state, config, seam, left, defaults, baseline;
   std::function<bool(const std::vector<std::string>&)> run;
 
   CleanGame(const fs::path& game, const Launcher& launcher)
@@ -334,6 +446,7 @@ struct CleanGame {
         seam(state / "seam_file.png"),
         left(state / "left.png"),
         defaults(game.parent_path().parent_path() / "home/.config/hstream-ui/defaults.yaml"),
+        baseline(game.parent_path().parent_path() / "config-root/baseline.yaml"),
         run([launcher](const std::vector<std::string>& flags) {
           std::vector<const char*> raw;
           for (const auto& flag : flags)
@@ -386,6 +499,40 @@ inline std::string ActiveStitcher(const fs::path& game) {
   std::ofstream(application) << "application: {stage: 0, complete-configuration: 1}\n"
                              << "hmstitcher: {enable: 1, one-pass-mode: 1}\n";
   return application.string();
+}
+
+// A cleanup that edits no reference and cancels no view edit leaves the stamp as it found it,
+// key for key: both cleaners save the same document.
+inline bool CheckStampKept(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const auto saved = PendingSolve();
+  const auto stamp = YAML::Dump(saved["hstream_ui"]);
+  for (const auto& flags : std::vector<std::vector<std::string>>{
+           {"--clean"}, {"--clean-from-control-points"}, {"--clean", "--clean-expected-invalidation-id=solve"}}) {
+    files.Write(saved);
+    if (!files.run(flags) || fs::exists(files.seam))
+      return Failed(flags.front() + " of a pending solve failed");
+    if (YAML::Dump(files.Load()["hstream_ui"]) != stamp)
+      return Failed(
+          flags.front() + " changed the stamp of a pending solve it was not asked to edit:\n" +
+          YAML::Dump(files.Load()["hstream_ui"]));
+  }
+  return true;
+}
+
+// A complete stage owns the cleanup when its stitcher is on in any of its three ways: enabled,
+// configure-only or one-pass. Each of the last two is enough with the stitcher's enable at 0.
+inline bool CheckStageOwnsCleanup(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const auto application = game.parent_path().parent_path() / "stage-owner.yaml";
+  for (const std::string mode : {"configure-only", "one-pass-mode"}) {
+    std::ofstream(application) << "application: {stage: 0, complete-configuration: 1}\n"
+                               << "hmstitcher: {enable: 0, " << mode << ": 1}\n";
+    files.Write(PendingSolve());
+    if (!files.run({"-c", application.string(), "--clean"}) || fs::exists(files.seam))
+      return Failed("a complete stage whose stitcher is " + mode + " did not own the cleanup");
+  }
+  return true;
 }
 
 // A saved configuration that is not a map is refused before anything is removed or rewritten.
@@ -490,6 +637,19 @@ inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launch
     return Failed("an active stitcher's cleanup dropped a redundant reference before comparing the solve it resumes");
   if (!viewed_refused)
     return Failed("an active stitcher's cleanup cancelled a view edit before comparing the solve it resumes");
+  // A reserved capture's own reference is no edit either, and the solve is compared whole there too.
+  auto reserved = YAML::Clone(no_count);
+  auto capture = reserved["hstream_ui"]["stitching_calibration"]["backend_generation"];
+  capture["invalidation_id"] = "solve";
+  capture["stitch_frame_time"] = "00:00:05";
+  std::ofstream(files.defaults) << "stitching: {calibration_frame_count: 8}\n";
+  files.Write(reserved);
+  const bool reserved_refused =
+      !files.run({"-c", application, "--clean", "--stitch-frame-time=00:00:05"}) && files.Kept(reserved);
+  fs::remove(files.defaults);
+  if (!reserved_refused)
+    return Failed(
+        "an active stitcher's cleanup at a reserved capture's reference did not compare the solve it resumes");
   // Without an owner the same option goes on, whatever the stamp leaves out.
   auto redundant_limit = YAML::Clone(no_limit);
   redundant_limit["stitching"]["stitch_frame_time"] = "00:00:00";
@@ -503,11 +663,30 @@ inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launch
   files.Write(applied);
   if (files.run({"-c", application, "--clean"}) || !files.Kept(applied))
     return Failed("an active stitcher's cleanup repeated a cleanup its pending generation records as applied");
+  // Without an owner the recorded cleanup is no obstacle: a plain --clean under the bundled
+  // application cleans again. And the stage's own claim to the solve does not replace a guard
+  // that names another generation.
+  files.Write(applied);
+  if (!files.run({"--clean"}) || fs::exists(files.seam))
+    return Failed("a cleanup without an owner was stopped by a cleanup its pending generation records as applied");
+  files.Write(PendingSolve());
+  if (files.run({"-c", application, "--clean", "--clean-expected-invalidation-id=stale"}) ||
+      !files.Kept(PendingSolve()))
+    return Failed("an active stitcher's cleanup ignored a guard that names another generation");
   auto features = PendingSolve();
   features["hstream_ui"]["stitching_calibration"]["stale_from"] = "features";
   files.Write(features);
   if (!files.run({"-c", application, "--clean"}) || fs::exists(files.seam) || !fs::exists(files.left))
     return Failed("an active stitcher's cleanup of a generation stale from the features removed the wrong scope");
+  // Only a stage that resumes the solve takes its scope from it: under the bundled application a
+  // guarded --clean of the same generation removes everything. So does the active stitcher's own
+  // --clean of a generation that is stale from the input.
+  files.Write(features);
+  if (!files.run({"--clean", guard}) || fs::exists(files.seam) || fs::exists(files.left))
+    return Failed("a guarded --clean of a generation stale from the features kept the synchronized inputs");
+  files.Write(PendingSolve());
+  if (!files.run({"-c", application, "--clean"}) || fs::exists(files.seam) || fs::exists(files.left))
+    return Failed("an active stitcher's --clean of a generation stale from the input kept the synchronized inputs");
   return true;
 }
 
@@ -710,6 +889,35 @@ inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher)
     if (files.run(flags) || !files.Kept(selected_solve))
       return Failed("a launch frame count displaced a promoted selection without a reference edit");
   }
+  // The same game saves no reference, and the plan's is not the one it inherits. A cleanup that
+  // names neither a count nor a reference is held to neither: it cleans and keeps the plan.
+  for (const auto& flags : std::vector<std::vector<std::string>>{{"--clean", guard}, {"--clean"}}) {
+    files.Write(selected_solve);
+    if (!files.run(flags) || fs::exists(files.seam) || !fs::exists(files.left) ||
+        !files.Load()["stitching"]["calibration_frame_selection"])
+      return Failed("--clean of a promoted selection that saves no reference did not clean and keep the plan");
+  }
+  return true;
+}
+
+// A reserved capture holds a launch to its playback start only when the launch names one.
+inline bool CheckReservedPlaybackStart(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const std::string guard = "--clean-expected-invalidation-id=solve";
+  auto reserved = PendingSolve();
+  auto capture = reserved["hstream_ui"]["stitching_calibration"]["backend_generation"];
+  capture["invalidation_id"] = "solve";
+  capture["stitch_frame_time"] = "00:00:00";
+  capture["playback_start_ns"] = 8000000000ULL;
+  files.Write(reserved);
+  if (!files.run({"--clean", guard}) || fs::exists(files.seam))
+    return Failed("a cleanup that names no playback start was held to a reserved capture's");
+  files.Write(reserved);
+  if (files.run({"--clean", guard, "--start-time=15"}) || !files.Kept(reserved))
+    return Failed("a cleanup that names another playback start than a reserved capture's was admitted");
+  files.Write(reserved);
+  if (!files.run({"--clean", guard, "--start-time=00:00:08"}) || fs::exists(files.seam))
+    return Failed("a cleanup that names a reserved capture's own playback start was refused");
   return true;
 }
 
@@ -750,6 +958,11 @@ inline bool CheckFreshSampling(const fs::path& game, const Launcher& launcher) {
     const auto stamp = files.Load()["hstream_ui"]["stitching_calibration"];
     if (stamp["frame_count"].as<int>() != 7 || stamp["control_points"].as<int>() != 600)
       return Failed("a fresh calibration discarded the launch sampling settings");
+    // A game that saves a count of its own keeps it equal to the stamp's. One that saves none
+    // gets none.
+    const auto own_count = files.Load()["stitching"]["calibration_frame_count"];
+    if (original["stitching"] ? own_count.as<int>(0) != 7 : bool(own_count))
+      return Failed("a fresh calibration's saved frame count did not follow the game's own");
     std::ofstream(files.seam) << "regenerated";
     if (!files.run(flags) || fs::exists(files.seam))
       return Failed("the same launch rejected the new generation's saved sampling");
@@ -779,15 +992,30 @@ inline bool CheckFreshSampling(const fs::path& game, const Launcher& launcher) {
   const auto owner = [&] {
     return files.Load()["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>();
   };
+  // Either way the new stamp keeps the sampling the old one recorded, when the launch names none.
+  const auto sampling_kept = [&] {
+    const auto stamp = files.Load()["hstream_ui"]["stitching_calibration"];
+    return stamp["frame_count"].as<int>(0) == 3 && stamp["control_points"].as<int>(0) == 750;
+  };
   files.Write(PendingSolve());
   if (!files.run({"--clean", guard, new_time}) || owner() != "solve")
     return Failed("a pending solve edited under its guard did not keep its ID");
+  if (!sampling_kept())
+    return Failed("a pending solve edited under its guard did not keep its recorded sampling");
   files.Write(PendingSolve());
   if (!files.run({"--clean", new_time}) || owner().empty() || owner() == "solve")
     return Failed("a pending solve edited without its guard kept its ID");
+  if (!sampling_kept())
+    return Failed("a pending solve edited without its guard did not keep its recorded sampling");
   files.Write(finished);
   if (!files.run({"--clean", guard, new_time}) || owner().empty() || owner() == "solve")
     return Failed("a completed calibration edited under its guard kept its ID");
+  // --stitch-frame-time is the edit. A reference the same launch names in --options is not held
+  // to the pending solve's, which the edit replaces, and does not displace the edit's own.
+  files.Write(PendingSolve());
+  if (!files.run({"--clean", new_time, "--options=stitching.stitch_frame_time=00:00:07"}) || fs::exists(files.seam) ||
+      files.Load()["stitching"]["stitch_frame_time"].as<std::string>("") != "00:00:02")
+    return Failed("a reference option beside --stitch-frame-time stopped the edit or displaced its reference");
   // A cleanup that owns the solve it starts records that solve's sampling in the new stamp and
   // then deletes. These games save no count, so the stamp has to take the worker environment's.
   auto uncounted = YAML::Clone(finished);
@@ -850,6 +1078,133 @@ inline bool CheckNoSettingsCreated(const fs::path& game, const Launcher& launche
   if (saved[0] != saved[1])
     return Failed(
         "a reference edit saved other settings for a game without a settings file:\n" + saved[0] + "\n" + saved[1]);
+  return true;
+}
+
+// A launch option that names the pending stamp's own status, ID or cleanup mark differently is
+// refused. The mark as the stamp has it, however it is spelled, is no contradiction.
+inline bool CheckStampOptions(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const std::string guard = "--clean-expected-invalidation-id=solve";
+  const std::string option = "--options=hstream_ui.stitching_calibration.";
+  const auto saved = PendingSolve();
+  for (const std::string contradiction : {"status=complete", "invalidation_id=other", "artifacts_invalidated=true"}) {
+    files.Write(saved);
+    if (files.run({"--clean", guard, option + contradiction}) || !files.Kept(saved))
+      return Failed("a launch option contradicted the pending stamp and the cleanup went on: " + contradiction);
+  }
+  for (const std::string same : {"artifacts_invalidated=0", "artifacts_invalidated=false"}) {
+    files.Write(saved);
+    if (!files.run({"--clean", guard, option + same}) || fs::exists(files.seam))
+      return Failed("a launch option that repeats the pending stamp's cleanup mark stopped the cleanup: " + same);
+  }
+  // The same for a mark that is set, in either spelling, in a cleanup without an owner.
+  auto applied = PendingSolve();
+  applied["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
+  for (const std::string same : {"artifacts_invalidated=1", "artifacts_invalidated=true"}) {
+    files.Write(applied);
+    if (!files.run({"--clean", option + same}) || fs::exists(files.seam))
+      return Failed("a launch option that repeats a set cleanup mark stopped the cleanup: " + same);
+  }
+  // A pending stamp that names no solve has none to resume, so launch sampling is not held to it.
+  auto unnamed = PendingSolve();
+  unnamed["hstream_ui"]["stitching_calibration"].remove("invalidation_id");
+  files.Write(unnamed);
+  if (!files.run({"--clean", option + "control_points=751"}) || fs::exists(files.seam))
+    return Failed("launch sampling was held to a pending stamp that names no solve");
+  return true;
+}
+
+// A worker variable that is set and empty is no setting: a guarded cleanup goes on, and the
+// stamp of a solve that a reference edit starts takes the inherited sampling.
+inline bool CheckEmptyWorkerVariables(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  setenv("HM_MAX_CONTROL_POINTS", "", 1);
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "", 1);
+  files.Write(PendingSolve());
+  const bool plain = files.run({"--clean", "--clean-expected-invalidation-id=solve"}) && !fs::exists(files.seam);
+  std::ofstream(files.defaults) << "stitching: {calibration_frame_count: 8, control_point_limit: 640}\n";
+  files.Write(YAML::Load("{}"));
+  const bool edited = files.run({"--clean", "--stitch-frame-time=00:00:02"}) && !fs::exists(files.seam);
+  const YAML::Node stamp = edited ? files.Load()["hstream_ui"]["stitching_calibration"] : YAML::Node();
+  fs::remove(files.defaults);
+  unsetenv("HM_MAX_CONTROL_POINTS");
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  if (!plain)
+    return Failed("an empty worker variable stopped a guarded cleanup");
+  if (!edited || stamp["frame_count"].as<int>(0) != 8 || stamp["control_points"].as<int>(0) != 640)
+    return Failed("an empty worker variable displaced the inherited sampling of a new solve");
+  return true;
+}
+
+// The reference a game inherits can be the user's, from the Defaults. An edit to that reference
+// saves none, and an edit away from it saves one, even when that one is the baseline's.
+inline bool CheckInheritedReference(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  auto finished = PendingSolve();
+  finished["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+  auto saved_reference = YAML::Clone(finished);
+  saved_reference["stitching"]["stitch_frame_time"] = "00:00:03";
+  std::ofstream(files.defaults) << "stitching: {stitch_frame_time: '00:00:07'}\n";
+  files.Write(saved_reference);
+  const bool to_inherited = files.run({"--clean", "--stitch-frame-time=00:00:07"}) && !fs::exists(files.seam) &&
+      !files.Load()["stitching"]["stitch_frame_time"];
+  files.Write(finished);
+  const bool from_inherited = files.run({"--clean", "--stitch-frame-time=00:00:00"}) && !fs::exists(files.seam) &&
+      files.Load()["stitching"]["stitch_frame_time"].as<std::string>("") == "00:00:00";
+  fs::remove(files.defaults);
+  if (!to_inherited)
+    return Failed("an edit to the reference the user's Defaults give did not clean or saved a reference");
+  if (!from_inherited)
+    return Failed("an edit away from the reference the user's Defaults give did not clean and save its own");
+  // A reference the launch names in --options is no edit. It is held to the one a pending solve
+  // will resume. A finished calibration resumes nothing, nor does a pending stamp that names no
+  // solve, so there the option is not compared.
+  const std::string other = "--options=stitching.stitch_frame_time=00:00:09";
+  files.Write(PendingSolve());
+  if (files.run({"--clean", other}) || !files.Kept(PendingSolve()))
+    return Failed("a reference option that differs from the one a pending solve resumes was admitted");
+  files.Write(finished);
+  if (!files.run({"--clean", other}) || fs::exists(files.seam))
+    return Failed("a reference option stopped the cleanup of a finished calibration");
+  auto unnamed = PendingSolve();
+  unnamed["hstream_ui"]["stitching_calibration"].remove("invalidation_id");
+  files.Write(unnamed);
+  if (!files.run({"--clean", other}) || fs::exists(files.seam))
+    return Failed("a reference option stopped the cleanup of a pending stamp that names no solve");
+  return true;
+}
+
+// A pending stamp that names no frame count has the baseline's, and that is the count in the
+// baseline file, not one the cleaner carries. With six frames there a guarded cleanup resumes a
+// capture of six: it goes on by itself, and a launch that brings four names another count.
+inline bool CheckBaselineFrameCount(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const std::string guard = "--clean-expected-invalidation-id=solve";
+  std::string bundled;
+  {
+    std::ifstream input(files.baseline);
+    bundled.assign(std::istreambuf_iterator<char>(input), {});
+  }
+  const std::string four = "\n  calibration_frame_count: 4\n";
+  const auto at = bundled.find(four);
+  if (at == std::string::npos || bundled.find(four, at + 1) != std::string::npos)
+    return Failed("the test's baseline does not name four calibration frames, once");
+  std::string six = bundled;
+  six.replace(at, four.size(), "\n  calibration_frame_count: 6\n");
+  auto no_count = PendingSolve();
+  no_count["hstream_ui"]["stitching_calibration"].remove("frame_count");
+  std::ofstream(files.baseline) << six;
+  files.Write(no_count);
+  const bool resumed = files.run({"--clean", guard}) && !fs::exists(files.seam);
+  files.Write(no_count);
+  const bool refused =
+      !files.run({"--clean", guard, "--options=stitching.calibration_frame_count=4"}) && files.Kept(no_count);
+  std::ofstream(files.baseline) << bundled;
+  if (!resumed)
+    return Failed("a guarded cleanup of a stamp without a frame count did not take the baseline file's count");
+  if (!refused)
+    return Failed("a guarded cleanup admitted four frames for a stamp that has the baseline file's six");
   return true;
 }
 

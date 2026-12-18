@@ -36,7 +36,8 @@ T Take(absl::StatusOr<T> result) {
 void Test(const fs::path& executable, const fs::path& baseline) {
   std::string pattern = (fs::temp_directory_path() / "amd-clean-XXXXXX").string();
   Check(::mkdtemp(pattern.data()), "Cannot create private game root");
-  const fs::path root(pattern), game = root / "games" / "ice", state = game / "_hockeymon", configs = root / "configs";
+  const fs::path root(pattern), game = root / "games" / "ice", state = game / "_hockeymon";
+  const fs::path configs = root / "config-root";
   auto cleanup = absl::MakeCleanup([&] { fs::remove_all(root); });
   fs::create_directories(state);
   fs::create_directories(configs);
@@ -184,15 +185,41 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       hm::cli_test::CheckNoSettingsCreated(game, launcher),
       "A cleanup must not create settings for a game that has none");
+  Check(
+      hm::cli_test::CheckBaselineFrameCount(game, launcher),
+      "The frame count a stamp leaves out must be the one in the baseline file");
+  Check(
+      hm::cli_test::CheckInheritedReference(game, launcher),
+      "A reference edit must be measured against the reference the game inherits");
+  Check(hm::cli_test::CheckEmptyWorkerVariables(game, launcher), "An empty worker variable must be no setting");
+  Check(
+      hm::cli_test::CheckStampOptions(game, launcher),
+      "A launch option must not contradict the pending stamp's own keys");
+  Check(
+      hm::cli_test::CheckReservedPlaybackStart(game, launcher),
+      "A reserved capture's playback start must bind only a launch that names one");
+  Check(
+      hm::cli_test::CheckStageOwnsCleanup(game, launcher),
+      "A complete stage with its stitcher on must own the cleanup");
+  Check(hm::cli_test::CheckStampKept(game, launcher), "A cleanup must leave a stamp it does not edit as it was");
   const fs::path defaults = root / "home/.config/hstream-ui/defaults.yaml";
   fs::create_directories(defaults.parent_path());
 
   // A force release is the desktop's Review ownership action: the claim goes and a record of
   // the release stays, which the configuration lock refuses. A plain release leaves no record,
   // so only the check under the locks sees it. Neither is a stop request: the cleaner reports
-  // a failure, not a cancellation. So it does when the game's settings were saved again while
-  // it waited with the ones it had loaded.
-  enum class StopMethod { kSignal, kRequestStop, kRepresentedRequestStop, kForceRelease, kRelease, kSettingsSaved };
+  // a failure, not a cancellation. So it does when another operation has claimed the game after
+  // such a release, and when the game's settings were saved again while it waited with the ones
+  // it had loaded.
+  enum class StopMethod {
+    kSignal,
+    kRequestStop,
+    kRepresentedRequestStop,
+    kForceRelease,
+    kRelease,
+    kTakenOver,
+    kSettingsSaved
+  };
   // Each with a reference edit, whose publication is the cleaner's first write, and without one,
   // where the first write is the deletion.
   struct Stop {
@@ -206,6 +233,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
         StopMethod::kRepresentedRequestStop,
         StopMethod::kForceRelease,
         StopMethod::kRelease,
+        StopMethod::kTakenOver,
         StopMethod::kSettingsSaved})
     for (const bool edit : {true, false})
       stops.push_back({method, edit});
@@ -245,6 +273,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
         waiting && fs::exists(seam) && fs::exists(left) && YAML::Dump(load()) == YAML::Dump(saved),
         "Cleanup changed files before the stop request");
     fs::path tombstone;
+    std::string taken_over;
     YAML::Node expected = YAML::Clone(saved);
     if (method == StopMethod::kSignal) {
       Check(kill(child, SIGTERM) == 0, "Cannot signal the cleaner");
@@ -261,16 +290,21 @@ void Test(const fs::path& executable, const fs::path& baseline) {
             "Cannot force-release the cleaner's claim");
         tombstone = state / ("game-operation-revoked-" + owner->token + ".yaml");
         Check(fs::exists(tombstone), "A force release left no record");
-      } else if (method == StopMethod::kRelease) {
+      } else if (method == StopMethod::kRelease || method == StopMethod::kTakenOver) {
         Check(admission->Release(owner->token, owner->revision, true).ok(), "Cannot release the cleaner's claim");
+        if (method == StopMethod::kTakenOver) {
+          taken_over = Take(hm::game_operation::NewToken());
+          auto other = hm::game_operation::LocalOwner("pipeline", "another-run", taken_over);
+          Check(admission->Claim(other).ok(), "Cannot claim the game for another operation");
+        }
       } else {
         Check(admission->RequestCancel(owner->token, owner->revision).ok(), "Cannot record the desktop stop request");
       }
     }
     close(lock);
     const auto code = exit_code(child);
-    const bool refused =
-        method == StopMethod::kForceRelease || method == StopMethod::kRelease || method == StopMethod::kSettingsSaved;
+    const bool refused = method == StopMethod::kForceRelease || method == StopMethod::kRelease ||
+        method == StopMethod::kTakenOver || method == StopMethod::kSettingsSaved;
     Check(
         code == (refused ? 1 : 128 + SIGTERM) && fs::exists(seam) && fs::exists(left) &&
             YAML::Dump(load()) == YAML::Dump(expected),
@@ -286,6 +320,9 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       Check(admission->Release(represented_token, owner->revision, true).ok(), "Cannot release the desktop claim");
       unsetenv("HSTREAM_GAME_OPERATION_GAME");
       unsetenv("HSTREAM_GAME_OPERATION_TOKEN");
+    } else if (method == StopMethod::kTakenOver) {
+      Check(owner && owner->token == taken_over, "Cleaner released or changed another operation's claim");
+      Check(admission->Release(taken_over, owner->revision, true).ok(), "Cannot release the other operation's claim");
     } else {
       Check(!owner, "Stopped standalone cleaner retained or replaced a claim");
     }
@@ -305,6 +342,17 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       run({"--clean", "--clean-from-control-points"}) && !fs::exists(left),
       "Full clean must win when both cleanup modes are named");
+  // The cleanup reports its time with its scope, as the NVIDIA cleaner does.
+  for (const auto& [mode, scope] :
+       {std::pair{"--clean", " detail=all\n"}, std::pair{"--clean-from-control-points", " detail=control-points\n"}}) {
+    const fs::path capture = root / "scope";
+    write(saved);
+    Check(exit_code(start({mode}, capture)) == 0, std::string("Cleanup failed while its report was read: ") + mode);
+    const std::string printed = stream(capture, ".out");
+    Check(
+        times(printed, "HSTREAM_TIMING scope=calibration step=invalidate ms=") == 1 && times(printed, scope) == 1,
+        std::string("Cleanup did not report its time with its scope: ") + mode);
+  }
   const std::string changed_time = "--stitch-frame-time=-00:00:01.500";
   Check(
       hm::cli_test::CheckPendingSampling(game, launcher),
@@ -641,6 +689,24 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       run({"--clean", "-c", incomplete.string(), "-c", application.string()}) && !fs::exists(seam),
       "An incomplete stage hid the eligible cleanup stage");
+  // Only a YAML file is an application: one with another extension is passed by unread, and the
+  // short extension names an application as the long one does.
+  const auto other = configs / "inference.txt", short_name = configs / "eligible.yml";
+  std::ofstream(other) << "[property]\nnot: [an application\n";
+  fs::copy_file(application, short_name);
+  write(saved);
+  Check(
+      run({"--clean", "-c", other.string(), "-c", application.string()}) && !fs::exists(seam),
+      "A -c file that is no YAML application stopped the cleanup");
+  write(saved);
+  Check(run({"--clean", "-c", short_name.string()}) && !fs::exists(seam), "A .yml application did not own cleanup");
+  // A complete stage whose stitcher is off owns no cleanup.
+  const auto unowned = configs / "stitcher-off.yaml";
+  std::ofstream(unowned) << "application: {complete-configuration: 1}\nhmstitcher: {enable: 0}\n";
+  write(saved);
+  Check(
+      !run({"--clean", "-c", unowned.string()}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(saved),
+      "A stage whose stitcher is off owned cleanup");
 
   write(saved);
   const auto token = Take(hm::game_operation::NewToken());

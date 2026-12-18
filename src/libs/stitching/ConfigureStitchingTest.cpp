@@ -1460,6 +1460,18 @@ bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
   if (!live.ok() || live->pending_generation.empty())
     return false;
   const std::string authorized_config = read_file_bytes(config_path);
+  // A live authorization is none to retire: the reconciliation a launch runs when it loads the
+  // game reports no change, and writes nothing. The comment would not survive a write.
+  const std::string commented = authorized_config + "# as saved\n";
+  if (!write_text_file(config_path, commented))
+    return false;
+  const auto reconciled = reconcile_inactive_live_stitched_output_authorization(game.string());
+  if (!reconciled.ok() || *reconciled || read_file_bytes(config_path) != commented) {
+    std::cerr << "Reconciling a live output changed it or wrote the game's settings: " << reconciled.status() << '\n';
+    return false;
+  }
+  if (!write_text_file(config_path, authorized_config))
+    return false;
   // The desktop and the web adapter clean with the default; the two command-line cleaners ask for more.
   for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
     for (const bool standalone : {false, true}) {
@@ -1501,8 +1513,23 @@ bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
   // Older saves only recorded a generation, without granting a live writer authority.
   auto legacy = YAML::LoadFile(config_path.string());
   legacy["rink"]["stitched_output_pending_generation"] = live->pending_generation;
-  return write_text_file(config_path, YAML::Dump(legacy)) &&
-      clean_stitching_artifacts(game.string(), "clean-owner").ok() && !fs::exists(seam);
+  if (!write_text_file(config_path, YAML::Dump(legacy)) ||
+      !clean_stitching_artifacts(game.string(), "clean-owner").ok() || fs::exists(seam))
+    return false;
+  // An authorization whose owner process is gone holds no caller's cleanup back either.
+  auto abandoned = YAML::Clone(legacy);
+  abandoned["rink"]["stitched_output_pending_authorization_id"] = "abandoned";
+  abandoned["rink"]["stitched_output_pending_owner_process"] = "999999999:1";
+  for (const bool standalone : {false, true}) {
+    if (!write_text_file(seam, "seam") || !write_text_file(config_path, YAML::Dump(abandoned)))
+      return false;
+    const auto status = clean_stitching_artifacts(game.string(), "clean-owner", nullptr, standalone);
+    if (!status.ok() || fs::exists(seam)) {
+      std::cerr << "Cleanup was held back by an authorization whose owner is gone: " << status << '\n';
+      return false;
+    }
+  }
+  return true;
 }
 
 // yaml-cpp turns a sequence into a map at the first key written to it, and a scalar cannot hold one.
@@ -1553,6 +1580,56 @@ bool expect_clean_creates_no_config(const fs::path& tmpdir) {
         return false;
       }
     }
+  }
+  return true;
+}
+
+// The two scopes by the files they remove: every stitch artifact, or everything but the
+// synchronized inputs. A file of the game's state that is no stitch artifact stays.
+bool expect_clean_removes_its_scope(const fs::path& tmpdir) {
+  using namespace hm::stitching;
+  const fs::path game = tmpdir / "clean-scope";
+  const std::vector<std::string> artifacts{
+      "hm_project.pto",
+      "autooptimiser_out.pto",
+      "candidate.pto",
+      "mapping_0000.tif",
+      "mapping_0001.tiff",
+      "stitching_canvas_provenance",
+      kStitchGenerationArtifact,
+      "panorama.tif",
+      kPanoramaCropMaskArtifact,
+      "seam_file.png",
+      "matches.png",
+      "keypoints.png",
+      "s.png",
+      "rink_mask_0.png"};
+  const std::vector<std::string> inputs{"left.png", "right.png"};
+  const std::vector<std::string> others{"rink-map.yaml", "left.jpg"};
+  bool from_control_points = false;
+  for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
+    for (const auto* names : {&artifacts, &inputs, &others}) {
+      for (const auto& name : *names) {
+        if (!write_text_file(saved_state(game) / name, "file"))
+          return false;
+      }
+    }
+    size_t removed = 0;
+    const auto status = clean(game.string(), "", &removed, false);
+    std::string wrong;
+    for (const auto& name : artifacts)
+      wrong += fs::exists(saved_state(game) / name) ? " kept " + name : "";
+    for (const auto& name : inputs)
+      wrong += fs::exists(saved_state(game) / name) != from_control_points ? " wrong for " + name : "";
+    for (const auto& name : others)
+      wrong += fs::exists(saved_state(game) / name) ? "" : " removed " + name;
+    if (!status.ok() || removed != artifacts.size() + (from_control_points ? 0 : inputs.size()) || !wrong.empty()) {
+      std::cerr << "Cleanup " << (from_control_points ? "from the control points" : "of everything")
+                << " did not remove its scope and count it:" << wrong << ", " << removed << " removed, " << status
+                << '\n';
+      return false;
+    }
+    from_control_points = true;
   }
   return true;
 }
@@ -5026,7 +5103,8 @@ int main() {
   }
 
   if (!expect_clean_waits_for_transaction_locks(tmpdir) || !expect_clean_preserves_live_output(tmpdir) ||
-      !expect_clean_requires_a_map(tmpdir) || !expect_clean_creates_no_config(tmpdir)) {
+      !expect_clean_requires_a_map(tmpdir) || !expect_clean_creates_no_config(tmpdir) ||
+      !expect_clean_removes_its_scope(tmpdir)) {
     finish(tmpdir, 9);
   }
 
