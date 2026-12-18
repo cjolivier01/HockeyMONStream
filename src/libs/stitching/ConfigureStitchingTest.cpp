@@ -9,6 +9,7 @@
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/LoadSnapshotScratch.h"
 #include "hstream/src/libs/stitching/PanoramaRender.h"
+#include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
@@ -1237,7 +1238,66 @@ bool expect_clean_preserves_selected_inputs(const fs::path& tmpdir) {
               << '\n';
     return false;
   }
-  return true;
+
+  // A legacy YAML round-trip reformatted one field of a saved plan, which a retained bundle can
+  // prove. Only a command-line cleaner reads such a plan against its bundle: it repairs the plan
+  // in the document it publishes, and without the bundle it refuses, whatever its scope. The
+  // cleanup that the desktop, the web adapter and Play call treats the plan as before: a full
+  // cleanup refuses it, and one from the control points does not read it.
+  plan.context["output_rotation_degrees"] = "0.000000";
+  const auto legacy_fingerprint = PlayerFrameSelectionFingerprint(plan);
+  if (!legacy_fingerprint.ok())
+    return false;
+  plan.fingerprint = *legacy_fingerprint;
+  auto selection = PlayerFrameSelectionPlanYaml(plan);
+  selection["context"]["output_rotation_degrees"] = "0.0";
+  config["stitching"]["calibration_frame_selection"] = selection;
+  config["stitching"]["calibration_frame_inputs_fingerprint"] = plan.fingerprint;
+  const std::string legacy = YAML::Dump(config);
+  const fs::path config_path = saved_state(dir) / "config.yaml", seam = saved_state(dir) / "seam_file.png";
+  struct Legacy {
+    bool from_control_points;
+    bool standalone;
+    bool cleans;
+    const char* degrees;
+  };
+  const auto legacy_cleanups = [&](const char* bundle, std::initializer_list<Legacy> expected) {
+    for (const auto& [from_control_points, standalone, cleans, degrees] : expected) {
+      if (!write_text_file(config_path, legacy) || !write_text_file(seam, "stale"))
+        return false;
+      const auto status = from_control_points
+          ? clean_stitching_artifacts_from_control_points(dir.string(), "", nullptr, standalone)
+          : clean_stitching_artifacts(dir.string(), "", nullptr, standalone);
+      const auto after = YAML::LoadFile(config_path.string());
+      const auto saved_degrees =
+          after["stitching"]["calibration_frame_selection"]["context"]["output_rotation_degrees"].as<std::string>("");
+      if (status.ok() != cleans || fs::exists(seam) == cleans || saved_degrees != degrees ||
+          (!cleans && read_file_bytes(config_path) != legacy)) {
+        std::cerr << "A legacy frame selection " << bundle << ": " << (standalone ? "a command-line" : "a caller's")
+                  << (from_control_points ? " cleanup from the control points" : " full cleanup") << " gave " << status
+                  << " and saved " << saved_degrees << '\n';
+        return false;
+      }
+    }
+    return true;
+  };
+  if (!legacy_cleanups(
+          "without its bundle",
+          {{false, false, false, "0.0"},
+           {true, false, true, "0.0"},
+           {false, true, false, "0.0"},
+           {true, true, false, "0.0"}}))
+    return false;
+  const fs::path image = dir / "selected.png";
+  if (!cv::imwrite(image.string(), cv::Mat(4, 8, CV_8UC3, cv::Scalar::all(120))) ||
+      !PublishPlayerFrameInputs(dir, plan, {{image, image}}).ok())
+    return false;
+  return legacy_cleanups(
+      "with its bundle",
+      {{false, false, false, "0.0"},
+       {true, false, true, "0.0"},
+       {false, true, true, "0.000000"},
+       {true, true, true, "0.000000"}});
 }
 
 bool expect_clean_preserves_unrelated_config(const fs::path& tmpdir) {

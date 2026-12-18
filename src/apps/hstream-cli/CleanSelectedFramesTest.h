@@ -754,9 +754,8 @@ inline bool CheckFreshSampling(const fs::path& game, const Launcher& launcher) {
   files.Write(finished);
   if (!files.run({"--clean", guard, new_time}) || owner().empty() || owner() == "solve")
     return Failed("a completed calibration edited under its guard kept its ID");
-  // A cleanup that owns the solve it starts compares that solve once more, just before it
-  // deletes. These games save no count, so the new stamp takes the worker environment's, and
-  // that is the count the last comparison has to see.
+  // A cleanup that owns the solve it starts records that solve's sampling in the new stamp and
+  // then deletes. These games save no count, so the stamp has to take the worker environment's.
   auto uncounted = YAML::Clone(finished);
   uncounted["hstream_ui"]["stitching_calibration"].remove("frame_count");
   uncounted["stitching"].remove("calibration_frame_count");
@@ -779,7 +778,7 @@ inline bool CheckFreshSampling(const fs::path& game, const Launcher& launcher) {
   }
   unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
   if (!lost.empty())
-    return Failed(lost + " that starts a solve did not see the environment's frame count in its last comparison");
+    return Failed(lost + " that starts a solve did not stamp the environment's frame count and clean");
   return true;
 }
 

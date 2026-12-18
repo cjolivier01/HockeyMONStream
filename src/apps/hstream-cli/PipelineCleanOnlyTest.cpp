@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -30,6 +31,8 @@ int main(int argc, char** argv) {
   const fs::path executable = fs::absolute(argv[1]);
   // Where the next run's standard output goes, when a case reads it.
   fs::path output_capture;
+  // The last run's exit code, for a case that tells one refusal from another.
+  int last_exit_code = -1;
   auto run_clean = [&](const char* game_id,
                        const std::vector<const char*>& clean_flags,
                        const char* runtime_invalidation_id,
@@ -74,7 +77,9 @@ int main(int argc, char** argv) {
       _exit(127);
     }
     int status = 0;
-    return child > 0 && ::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    const bool exited = child > 0 && ::waitpid(child, &status, 0) == child && WIFEXITED(status);
+    last_exit_code = exited ? WEXITSTATUS(status) : -1;
+    return exited && last_exit_code == 0;
   };
 
   const fs::path full_game = root / "games" / "clean-only-test";
@@ -319,6 +324,83 @@ hstream_ui:
   const bool selection_replaced = hm::cli_test::CheckSelectedCleanup(
       root / "games/clean-selected",
       [&](const std::vector<const char*>& flags) { return run_clean("clean-selected", flags, nullptr); });
+  // The application tells a cleanup from a launch in three places: which options a stage below 0
+  // keeps, how it reconciles --stitch-frame-time, and whether it checks a playback start against a
+  // reserved capture. An ordinary launch gets none of the cleanup's handling there, nor where the
+  // configurator reads the limit of the solve it resumes. The first three launches here end where
+  // one without its calibration model ends, after they have configured and have cleaned their
+  // pending generation. The fourth is refused before that.
+  std::string ordinary_launch_fault;
+  {
+    const fs::path state = root / "games" / "ordinary-launch" / "_hockeymon";
+    fs::create_directories(state);
+    const fs::path saved_path = state / "config.yaml", generated = state / "seam_file.png";
+    const fs::path stage0 = root / "launch-stage0.yaml", below0 = root / "launch-below0.yaml";
+    for (const auto& [application, stage] : {std::pair{stage0, "0"}, std::pair{below0, "-1"}})
+      std::ofstream(application) << "application: {stage: " << stage << ", complete-configuration: 1}\n"
+                                 << "hmstitcher: {enable: 1, one-pass-mode: 1}\n";
+    // The saved stamp after a launch that got as far as cleaning its pending generation; a launch
+    // that was refused before that has none.
+    const auto stamp_after = [&](const char* saved,
+                                 const fs::path& application,
+                                 std::vector<const char*> flags) -> std::optional<YAML::Node> {
+      std::ofstream(saved_path) << saved;
+      std::ofstream(generated) << "generated seam\n";
+      flags.insert(flags.begin(), {"--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"});
+      const bool played =
+          run_clean("ordinary-launch", flags, nullptr, &application, /*append_calibration_config=*/false);
+      if (played || fs::exists(generated))
+        return std::nullopt;
+      const YAML::Node document = YAML::LoadFile(saved_path.string());
+      return document["hstream_ui"]["stitching_calibration"];
+    };
+    // Below stage 0 a launch drops an option that names the stamp's limit. Kept, as a cleanup
+    // keeps it, the option would contradict the pending solve and stop the launch.
+    if (!stamp_after(
+            "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input,"
+            " control_points: 750, frame_count: 3}}\n",
+            below0,
+            {"--clean-expected-invalidation-id=solve",
+             "--options=hstream_ui.stitching_calibration.control_points=751"}))
+      ordinary_launch_fault = "a launch below stage 0 kept an option that only a cleanup keeps there";
+    // A launch that changes the reference of a completed calibration under its guard keeps that
+    // ID. A cleanup issues the next solve's.
+    const auto edited = stamp_after(
+        "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: solve, control_points: 750,"
+        " frame_count: 3}}\n",
+        stage0,
+        {"--stitch-frame-time=00:00:02", "--clean-expected-invalidation-id=solve"});
+    if (!edited || (*edited)["invalidation_id"].as<std::string>("") != "solve")
+      ordinary_launch_fault = "a launch reconciled --stitch-frame-time as a cleanup does";
+    // A forced launch replaces a reserved capture with its own, whatever playback start the old
+    // one reserved. A cleanup that names another start is refused.
+    const auto forced = stamp_after(
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: clock, frame_count: 4,"
+        " control_points: 750, backend_generation: {invalidation_id: clock, playback_start_ns: 8000000000,"
+        " stitch_frame_time: '00:00:00'}}}\n",
+        stage0,
+        {"--force-reconfigure", "--start-time=15"});
+    const YAML::Node claim = forced ? (*forced)["backend_generation"] : YAML::Node();
+    if (!forced || !claim.IsMap() || claim["playback_start_ns"].as<uint64_t>(0) != 15000000000ULL)
+      ordinary_launch_fault = "a forced launch was held to the playback start of the capture it replaces";
+    // A launch whose pending solve records no limit is told that, as an invalid argument, before
+    // the check of its reference, which would abort it. Only a cleanup takes the limit from the
+    // canonical key. The launcher exits with the status code: 3 and 10 for those two.
+    const auto unlimited = stamp_after(
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve,"
+        " artifacts_invalidated: false}}\n"
+        "stitching: {stitch_frame_time: '00:00:00'}\n",
+        stage0,
+        {"--options=stitching.stitch_frame_time=00:00:05"});
+    if (unlimited || last_exit_code != 3)
+      ordinary_launch_fault = "a launch whose pending solve records no limit was not told that first";
+  }
+  if (!ordinary_launch_fault.empty()) {
+    std::cerr << "FAIL: " << ordinary_launch_fault << '\n';
+    fs::remove_all(root);
+    return 1;
+  }
+
   const fs::path reference_game = root / "games" / "unreserved-reference" / "_hockeymon";
   fs::create_directories(reference_game);
   const fs::path reference_config = reference_game / "config.yaml", reference_seam = reference_game / "seam_file.png";

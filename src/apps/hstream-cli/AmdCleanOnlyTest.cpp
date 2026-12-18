@@ -121,10 +121,16 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       Check(document || !fs::exists(path), "Cleanup created config.yaml for a game without private settings");
     }
   }
+  const auto times = [](const std::string& text, const std::string& what) {
+    size_t count = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1))
+      ++count;
+    return count;
+  };
   // A command line that is no valid cleanup selects its runtime before it reports anything, as it
   // always did, whether or not it names a cleanup. The runtime this test names does not exist, so
-  // neither --help nor an unknown option gets further: the one thing printed is that failure, and
-  // nothing is removed.
+  // neither --help nor an unknown option gets further: the one thing printed is that failure, in
+  // one line, and nothing is removed.
   for (const std::vector<std::string>& flags : std::vector<std::vector<std::string>>{
            {"--help"}, {"--no-such-option"}, {"--clean", "--help"}, {"--clean", "--no-such-option"}}) {
     const std::string line = flags.size() == 1 ? flags[0] : flags[0] + " " + flags[1];
@@ -133,9 +139,12 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     Check(
         exit_code(start(flags, capture)) == 78 && fs::exists(seam) && fs::exists(left),
         "A command line that is no valid cleanup parsed its options before selecting a runtime: " + line);
+    const std::string printed = stream(capture, ".err");
     Check(
-        stream(capture, ".out").empty() && stream(capture, ".err").rfind("hstream-cli runtime setup failed", 0) == 0,
-        "A command line that is no valid cleanup reported something before the runtime selection: " + line);
+        stream(capture, ".out").empty() && printed.rfind("hstream-cli runtime setup failed", 0) == 0 &&
+            times(printed, "\n") == 1 && printed.back() == '\n',
+        "A command line that is no valid cleanup reported something besides the runtime failure: " + line + ": " +
+            printed);
   }
   // A valid launch that names no cleanup is none: it selects its runtime and removes nothing.
   write(saved);
@@ -151,12 +160,6 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   const int unknown = exit_code(start({"--no-such-option"}, unknown_capture));
   setenv("HSTREAM_AMD_VA_RUNTIME", "/no-such-va-runtime", 1);
   setenv("HSTREAM_AMD_MIGRAPHX_RUNTIME", "/no-such-migraphx-runtime", 1);
-  const auto times = [](const std::string& text, const std::string& what) {
-    size_t count = 0;
-    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1))
-      ++count;
-    return count;
-  };
   Check(
       help == 0 && stream(help_capture, ".out").rfind("Usage:", 0) == 0 &&
           times(stream(help_capture, ".err"), "Unknown option") == 0,

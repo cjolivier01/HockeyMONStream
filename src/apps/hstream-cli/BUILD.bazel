@@ -394,7 +394,11 @@ cc_test(
     copts = HSTREAM_CLI_COPTS,
     data = ["//configs:ds_hockey_app_config.yaml"],
     linkopts = HSTREAM_CLI_LINKOPTS,
-    deps = cuda_dependencies("configurator_persistence_test", HSTREAM_CLI_DEPS + ["//src/libs/stitching:source_identity"], testonly = True),
+    deps = cuda_dependencies(
+        "configurator_persistence_test",
+        HSTREAM_CLI_DEPS + ["//src/libs/stitching:player_frame_input_store", "//src/libs/stitching:source_identity"],
+        testonly = True,
+    ),
 )
 
 cc_test(

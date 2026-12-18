@@ -13,8 +13,10 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 
 #include <gst/gst.h>
+#include <opencv2/imgcodecs.hpp>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -29,6 +31,7 @@
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/SourceIdentity.h"
 
@@ -3476,6 +3479,26 @@ game:
             cleanup.edit.ok() && *cleanup.edit && !owner_of(cleanup).empty() && owner_of(cleanup) != "solve",
         "Only a cleanup replaces the ID of a completed calibration that it edits under its guard");
 
+    // A reference edit that starts a solve stamps it. A cleanup compares that stamp with the worker
+    // environment before it publishes; a launch publishes, and meets the environment where it
+    // always did.
+    {
+      const char* const name = "HM_MAX_CONTROL_POINTS";
+      const char* value = std::getenv(name);
+      const std::optional<std::string> previous = value ? std::optional<std::string>(value) : std::nullopt;
+      g_setenv(name, "640", TRUE);
+      ordinary = reconcile(completed, false, other, {}, {});
+      cleanup = reconcile(completed, true, other, {}, {});
+      if (previous)
+        g_setenv(name, previous->c_str(), TRUE);
+      else
+        g_unsetenv(name);
+      ok &= expect(
+          ordinary.ready && ordinary.edit.ok() && *ordinary.edit && cleanup.ready &&
+              absl::IsInvalidArgument(cleanup.edit.status()) && unchanged(cleanup, completed),
+          "Only a cleanup compares the stamp of the solve it starts with the worker environment before it publishes");
+    }
+
     // A live output authorization stops a cleanup here. A launch meets it where it always did.
     const auto live_owner = hm::stitching::current_live_stitched_output_owner_process();
     ok &= expect(live_owner.ok(), "The test process must have a live-output identity");
@@ -3490,6 +3513,12 @@ game:
           ordinary.ready && ordinary.edit.ok() && !*ordinary.edit && unchanged(ordinary, live) && cleanup.ready &&
               absl::IsAborted(cleanup.edit.status()) && unchanged(cleanup, live),
           "Only a cleanup is stopped here by a live stitched-output authorization");
+      // Nor is a launch stopped here when it changes the reference: it starts its solve, as before.
+      ordinary = reconcile(live, false, other, {}, {});
+      ok &= expect(
+          ordinary.ready && ordinary.edit.ok() && *ordinary.edit &&
+              ordinary.saved["stitching"]["stitch_frame_time"].as<std::string>("") == other,
+          "A launch that changes the reference must not be stopped here by a live stitched-output authorization");
     }
 
     // The desktop already cleaned this pending solve, and the game keeps a redundant reference.
@@ -3506,9 +3535,11 @@ game:
 
   {
     // A cleanup and a forced launch both cancel a pending view edit and take the saved stamp for
-    // their own, so a count either named in the stamp's spelling goes with the old stamp. The
-    // cleanup compared that count before it wrote, and its last comparison reads the game it
-    // loaded: it goes on and cleans. The forced launch stages its capture with the game's count.
+    // their own, so a count or a limit either named in the stamp's spelling goes with the old
+    // stamp. The cleanup compared them before it wrote, and where master revalidates a pending
+    // solve it reads the saved game and not its launch: it cleans, although its launch also names
+    // a canonical limit the solve does not have. The forced launch stages its capture with the
+    // game's count.
     const auto dir = games / "view-count" / "_hockeymon";
     fs::create_directories(dir);
     const auto path = dir / "config.yaml", seam = dir / "seam_file.png";
@@ -3527,25 +3558,37 @@ game:
     for (size_t i = 0; i < 2; ++i)
       if (const char* value = std::getenv(published[i]))
         previous[i] = value;
-    const auto launch_with = [&](bool clean, const std::string& count) {
+    using Options = std::vector<std::pair<std::string, std::string>>;
+    const auto launch_with = [&](bool clean, const std::string& game, const Options& options) {
       for (const char* name : published)
         g_unsetenv(name);
-      std::ofstream(path) << viewed;
+      std::ofstream(path) << game;
       std::ofstream(seam) << "seam";
       hm::Configurator launch("view-count", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, clean);
-      const bool ready = launch.configure().ok() &&
-          launch.underlay_config("pipeline", canonical_clean_pipeline_path.string()) &&
-          launch.apply_config_item("hstream_ui.stitching_calibration.frame_count", count).ok();
+      bool ready =
+          launch.configure().ok() && launch.underlay_config("pipeline", canonical_clean_pipeline_path.string());
+      for (const auto& [key, value] : options)
+        ready = ready && launch.apply_config_item(key, value).ok();
       auto status =
           launch.complete_configuration(/*force=*/!clean, clean, false, clean ? "view" : "", false, -1.0, root);
       return Launched{ready, std::move(status), YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"]};
     };
-    const auto cleaned = launch_with(true, "3");
+    // The limit is in the game's canonical key here, and the launch names it in the stamp's spelling.
+    const std::string viewed_legacy =
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: view, stale_from: canvas,"
+        " artifacts_invalidated: true, reframe: {desired_owner: view}}}\n"
+        "stitching: {calibration_frame_count: 3, control_point_limit: 400}\n";
+    const auto cleaned = launch_with(
+        true,
+        viewed_legacy,
+        {{"hstream_ui.stitching_calibration.frame_count", "3"},
+         {"hstream_ui.stitching_calibration.control_points", "400"},
+         {"stitching.control_point_limit", "401"}});
     ok &= expect(
         cleaned.ready && absl::IsCancelled(cleaned.status) && !fs::exists(seam) && !cleaned.stamp["reframe"] &&
             cleaned.stamp["invalidation_id"].as<std::string>() == "view",
         "A cleanup that cancels a view edit must not compare its launch again, and clean");
-    const auto forced = launch_with(false, "8");
+    const auto forced = launch_with(false, viewed, {{"hstream_ui.stitching_calibration.frame_count", "8"}});
     for (size_t i = 0; i < 2; ++i) {
       if (previous[i])
         g_setenv(published[i], previous[i]->c_str(), TRUE);
@@ -3560,45 +3603,132 @@ game:
     // A launch that resumes a pending solve is compared with it where master compares it, from its
     // effective configuration: a limit it names in the stamp's spelling, or a canonical count,
     // that the saved solve does not have stops it there. Only a cleanup, which was compared
-    // before it wrote, reads the saved game at that point.
+    // before it wrote, reads the saved game at that point. And only a cleanup takes a limit the
+    // game keeps in its canonical key for a stamp's own: a launch still wants it in the stamp.
     struct Named {
       const char* solve;
+      const char* game;
       const char* key;
       const char* value;
       const char* refusal;
     };
-    for (const auto& [solve, key, value, refusal] :
+    const auto pending_solve = [](const std::string& solve) {
+      return "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: view, stale_from: input, " +
+          solve + "}}\n";
+    };
+    for (const auto& [solve, game, key, value, refusal] :
          {Named{
               "control_points: 750, frame_count: 3",
+              "",
               "hstream_ui.stitching_calibration.control_points",
               "751",
               "control-point limit changed before pipeline launch"},
           Named{
               "control_points: 750",
+              "",
               "stitching.calibration_frame_count",
               "5",
-              "frame count changed before pipeline launch"}}) {
+              "frame count changed before pipeline launch"},
+          Named{
+              "frame_count: 3",
+              "stitching: {control_point_limit: 640}\n",
+              "hstream_ui.stitching_calibration.control_points",
+              "640",
+              "must persist a positive control_points value"}}) {
       for (const char* name : published)
         g_unsetenv(name);
-      std::ofstream(path) << "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: view,"
-                             " stale_from: input, "
-                          << solve << "}}\n";
+      std::ofstream(path) << pending_solve(solve) << game;
       hm::Configurator launch("view-count", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
       const bool ready = launch.configure().ok() &&
           launch.underlay_config("pipeline", canonical_clean_pipeline_path.string()) &&
           launch.apply_config_item(key, value).ok();
       const auto status = launch.complete_configuration(false, false, false, "view", false, -1.0, root);
-      if (!absl::IsAborted(status) || std::string(status.message()).find(refusal) == std::string::npos)
+      if (status.ok() || std::string(status.message()).find(refusal) == std::string::npos)
         std::cerr << "launch that names " << key << ": " << status << '\n';
       ok &= expect(
-          ready && absl::IsAborted(status) && std::string(status.message()).find(refusal) != std::string::npos,
+          ready && !status.ok() && std::string(status.message()).find(refusal) != std::string::npos,
           "A launch must be compared with the pending solve it resumes from its effective configuration");
+    }
+    // On a cleanup's side the same block still notices a solve that another writer changed after
+    // the cleaner read the game, and leaves the artifacts. Unchanged, the cleanup goes on.
+    for (const auto& [changed, refusal] :
+         {std::pair{"control_points: 751, frame_count: 3", "control-point limit changed before pipeline launch"},
+          std::pair{"control_points: 750, frame_count: 5", "frame count changed before pipeline launch"},
+          std::pair{"control_points: 750, frame_count: 3", ""}}) {
+      for (const char* name : published)
+        g_unsetenv(name);
+      std::ofstream(path) << pending_solve("control_points: 750, frame_count: 3");
+      std::ofstream(seam) << "seam";
+      hm::Configurator cleaner("view-count", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, true);
+      const bool ready =
+          cleaner.configure().ok() && cleaner.underlay_config("pipeline", canonical_clean_pipeline_path.string());
+      std::ofstream(path) << pending_solve(changed);
+      const auto status = cleaner.complete_configuration(false, true, false, "view", false, -1.0, root);
+      const bool noticed = absl::IsAborted(status) &&
+          std::string(status.message()).find(refusal) != std::string::npos && fs::exists(seam);
+      ok &= expect(
+          ready && (*refusal ? noticed : absl::IsCancelled(status) && !fs::exists(seam)),
+          "A cleanup must notice a pending solve that changed after it read the game, and only that");
     }
     for (size_t i = 0; i < 2; ++i) {
       if (previous[i])
         g_setenv(published[i], previous[i]->c_str(), TRUE);
       else
         g_unsetenv(published[i]);
+    }
+  }
+
+  {
+    // What a launch does to the saved game when it loads it, and a cleanup puts off: the repair of
+    // a legacy-formatted frame selection and the retirement of an abandoned pending output. A
+    // cleanup makes both in the document it publishes, so that one it refuses leaves the file as
+    // it found it.
+    namespace st = hm::stitching;
+    const fs::path game = games / "legacy-selection", state = game / "_hockeymon";
+    fs::create_directories(state);
+    const auto fixture = player_selection_fixture(game);
+    auto plan = fixture.ok() ? st::ParsePlayerFrameSelectionPlan((*fixture)["stitching"]["calibration_frame_selection"])
+                             : absl::StatusOr<st::PlayerFrameSelectionPlan>(fixture.status());
+    ok &= expect(plan.ok(), "legacy selection fixture must validate");
+    if (plan.ok()) {
+      plan->context["output_rotation_degrees"] = "0.000000";
+      const auto fingerprint = st::PlayerFrameSelectionFingerprint(*plan);
+      plan->fingerprint = fingerprint.ok() ? *fingerprint : std::string();
+      YAML::Node saved = YAML::Clone(*fixture);
+      saved["hstream_ui"]["stitching_calibration"] =
+          YAML::Load("{status: pending, invalidation_id: capture, control_points: 750, frame_count: 1}");
+      auto selection = st::PlayerFrameSelectionPlanYaml(*plan);
+      // A legacy YAML round-trip reformatted this field.
+      selection["context"]["output_rotation_degrees"] = "0.0";
+      saved["stitching"]["calibration_frame_selection"] = selection;
+      saved["rink"]["stitched_output_pending_generation"] = "abandoned";
+      const std::string text = YAML::Dump(saved) + "\n";
+      const auto image = game / "selected.png";
+      const bool bundle = fingerprint.ok() &&
+          cv::imwrite(image.string(), cv::Mat(4, 8, CV_8UC3, cv::Scalar::all(120))) &&
+          st::PublishPlayerFrameInputs(game, *plan, {{image, image}}).ok();
+      const auto loaded_as = [&](bool clean_only) {
+        std::ofstream(state / "config.yaml") << text;
+        hm::Configurator launch(
+            "legacy-selection", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, clean_only);
+        const auto loaded = launch.configure();
+        if (!loaded.ok())
+          std::cerr << "legacy selection load: " << loaded << '\n';
+        const auto after = YAML::LoadFile((state / "config.yaml").string());
+        const auto degrees = after["stitching"]["calibration_frame_selection"]["context"]["output_rotation_degrees"];
+        return std::tuple(
+            loaded.ok(),
+            degrees ? degrees.as<std::string>() : std::string(),
+            static_cast<bool>(after["rink"]["stitched_output_pending_generation"]));
+      };
+      const auto [launch_loaded, launch_degrees, launch_pending] = loaded_as(false);
+      const auto [cleanup_loaded, cleanup_degrees, cleanup_pending] = loaded_as(true);
+      ok &= expect(
+          bundle && launch_loaded && launch_degrees == "0.000000" && !launch_pending,
+          "A launch must repair a legacy frame selection and retire an abandoned pending output when it loads");
+      ok &= expect(
+          cleanup_loaded && cleanup_degrees == "0.0" && cleanup_pending,
+          "A cleanup must leave the saved game as it found it when it loads");
     }
   }
 

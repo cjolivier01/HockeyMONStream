@@ -1058,6 +1058,7 @@ CONFIGURE_STITCHING_TEST_DEPS = [
   ":control_mask_images",
   ":load_snapshot_scratch",
   ":panorama_render",
+  ":player_frame_input_store",
   ":player_frame_selection",
   ":stitching",
   ":stitching_reframe",
