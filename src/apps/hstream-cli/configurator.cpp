@@ -8787,9 +8787,9 @@ absl::Status Configurator::complete_configuration(
     if (loaded_status == "pending") {
       // A cleanup compared its launch with this solve before it wrote anything
       // (validate_clean_generation, reconcile_stitch_frame_time_override). What is left to see
-      // here is whether the game changed since this process read it, so a cleanup takes the
-      // solve's sampling from the saved document it loaded and not from its launch. A launch
-      // reads its effective configuration, as before.
+      // here is whether the game changed since this process last read it, so a cleanup takes
+      // the solve's sampling from the saved document it last read and not from its launch. A
+      // launch reads its effective configuration, as before.
       const YAML::Node& loaded = clean_requested ? persisted_private_config_ : config_;
       size_t control_points = 0;
       HM_ASSIGN_OR_RETURN(control_points, persisted_stitching_control_points(loaded, clean_requested));
