@@ -96,6 +96,10 @@ absl::StatusOr<std::optional<std::string>> checked_stitch_frame_reference(
   }
 }
 
+constexpr char kSelectedFramesFixReference[] =
+    "The saved player-rich frames fix the reference time. Restore that time or explicitly change the frame "
+    "count to replace the selection; the saved frames have been preserved.";
+
 absl::StatusOr<std::optional<std::string>> checked_selected_frame_reference(
     const YAML::Node& game,
     const std::optional<std::string>& bound,
@@ -122,9 +126,7 @@ absl::StatusOr<std::optional<std::string>> checked_selected_frame_reference(
   // Older plans can carry just a resolved forward anchor, or only the explicit game preference.
   if ((reference && (reference->as<int64_t>() != requested_ns || (!clock && requested_ns < 0))) ||
       (current_ns && *current_ns != requested_ns))
-    return absl::FailedPreconditionError(
-        "The saved player-rich frames fix the reference time. Restore that time or explicitly change the frame "
-        "count to replace the selection; the saved frames have been preserved.");
+    return absl::FailedPreconditionError(kSelectedFramesFixReference);
   return current.value_or(time);
 } catch (const std::exception& error) {
   return absl::InvalidArgumentError(std::string("Invalid player frame selection reference: ") + error.what());
@@ -238,11 +240,8 @@ absl::StatusOr<size_t> configured_stitching_calibration_frame_count_from_environ
   return static_cast<size_t>(parsed);
 }
 
-absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config, bool clean_only) {
+absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& config) {
   const auto value = get_node(config, "hstream_ui.stitching_calibration.control_points");
-  // Older pending captures kept the budget only in the canonical game setting.
-  if (clean_only && !value && get_node(config, "stitching.control_point_limit"))
-    return read_control_point_limit(config);
   if (!value.has_value() || !value->IsScalar()) {
     return absl::InvalidArgumentError("Stitching calibration must persist a positive control_points value");
   }
@@ -258,7 +257,15 @@ absl::StatusOr<size_t> persisted_stitching_control_points(const YAML::Node& conf
   }
 }
 
-absl::Status enforce_stitching_control_points_environment(size_t control_points, bool publish) {
+absl::StatusOr<size_t> recorded_stitching_control_points(const YAML::Node& config) {
+  // Older pending captures kept the budget only in the canonical game setting.
+  if (!get_node(config, "hstream_ui.stitching_calibration.control_points") &&
+      get_node(config, "stitching.control_point_limit"))
+    return read_control_point_limit(config);
+  return persisted_stitching_control_points(config);
+}
+
+absl::Status check_stitching_control_points_environment(size_t control_points) {
   const char* configured = g_getenv("HM_MAX_CONTROL_POINTS");
   if (configured && *configured) {
     if (!std::all_of(configured, configured + std::strlen(configured), [](unsigned char character) {
@@ -283,16 +290,22 @@ absl::Status enforce_stitching_control_points_environment(size_t control_points,
                                    << " conflicts with pending stitching calibration control_points="
                                    << control_points));
     }
-  } else if (
-      publish && !g_setenv("HM_MAX_CONTROL_POINTS", std::to_string(control_points).c_str(), /*overwrite=*/TRUE)) {
-    return absl::InternalError("Unable to publish saved stitching control points to calibration workers");
   }
-  if (publish)
-    std::cout << "Using persisted stitching calibration control-point limit " << control_points << std::endl;
   return absl::OkStatus();
 }
 
-absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count, bool publish) {
+absl::Status enforce_stitching_control_points_environment(size_t control_points) {
+  HM_RETURN_IF_ERROR(check_stitching_control_points_environment(control_points));
+  const char* configured = g_getenv("HM_MAX_CONTROL_POINTS");
+  if (!(configured && *configured) &&
+      !g_setenv("HM_MAX_CONTROL_POINTS", std::to_string(control_points).c_str(), /*overwrite=*/TRUE)) {
+    return absl::InternalError("Unable to publish saved stitching control points to calibration workers");
+  }
+  std::cout << "Using persisted stitching calibration control-point limit " << control_points << std::endl;
+  return absl::OkStatus();
+}
+
+absl::Status check_stitching_calibration_frame_count_environment(size_t frame_count) {
   const char* configured = g_getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
   if (configured && *configured) {
     auto runtime_frame_count_or = configured_stitching_calibration_frame_count_from_environment();
@@ -304,16 +317,21 @@ absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_
           "HM_STITCH_CALIBRATION_FRAME_COUNT="
           << runtime_frame_count << " conflicts with pending stitching calibration frame_count=" << frame_count));
     }
-  } else if (
-      publish &&
+  }
+  return absl::OkStatus();
+}
+
+absl::Status enforce_stitching_calibration_frame_count_environment(size_t frame_count) {
+  HM_RETURN_IF_ERROR(check_stitching_calibration_frame_count_environment(frame_count));
+  const char* configured = g_getenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  if (!(configured && *configured) &&
       !g_setenv(
           "HM_STITCH_CALIBRATION_FRAME_COUNT",
           std::to_string(frame_count).c_str(),
           /*overwrite=*/TRUE)) {
     return absl::InternalError("Unable to publish saved stitching calibration frame count to calibration workers");
   }
-  if (publish)
-    std::cout << "Using persisted stitching calibration frame count " << frame_count << std::endl;
+  std::cout << "Using persisted stitching calibration frame count " << frame_count << std::endl;
   return absl::OkStatus();
 }
 
@@ -349,8 +367,8 @@ absl::Status ValidatePendingStitchingCleanup(
   };
   if (owned || recorded("hstream_ui.stitching_calibration.control_points", "stitching.control_point_limit")) {
     size_t points;
-    HM_ASSIGN_OR_RETURN(points, persisted_stitching_control_points(game, /*clean_only=*/true));
-    HM_RETURN_IF_ERROR(enforce_stitching_control_points_environment(points, /*publish=*/false));
+    HM_ASSIGN_OR_RETURN(points, recorded_stitching_control_points(game));
+    HM_RETURN_IF_ERROR(check_stitching_control_points_environment(points));
     // Without an owner the launch contests the limit only by naming one. read_control_point_limit
     // prefers the stamp's spelling from any layer, so a user default would otherwise outrank a limit
     // the game keeps in its canonical key.
@@ -381,7 +399,7 @@ absl::Status ValidatePendingStitchingCleanup(
       edit_reference && requested && selection && !selection->IsNull() && *requested != (*selection)["selected"].size();
   if (count != launch_count && !replaces_selection)
     return absl::AbortedError("Stitching calibration frame count changed before cleanup");
-  return enforce_stitching_calibration_frame_count_environment(launch_count, /*publish=*/false);
+  return check_stitching_calibration_frame_count_environment(launch_count);
 } catch (const YAML::Exception& error) {
   return absl::InvalidArgumentError(std::string("Invalid pending stitching calibration: ") + error.what());
 }
@@ -480,13 +498,28 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
       return absl::AbortedError("Stitch-frame time differs from the reserved calibration reference");
     }
   }
-  std::optional<std::string> selected;
-  HM_ASSIGN_OR_RETURN(selected, checked_selected_frame_reference(game, bound, YAML::Node(requested)));
-  if (selected)
-    return StitchFrameTimeEdit{false, false, selected};
+  // A cleanup holds its reference to a promoted selection's own, ahead of a reserved capture's.
+  if (cleanup_ranks) {
+    std::optional<std::string> selected;
+    HM_ASSIGN_OR_RETURN(selected, checked_selected_frame_reference(game, bound, YAML::Node(requested)));
+    if (selected)
+      return StitchFrameTimeEdit{false, false, selected};
+  }
   if (bound && current_ns == requested_ns)
     return StitchFrameTimeEdit{false, false, current};
   const bool changed = replaced_selection || current_ns != requested_ns;
+  // A launch keeps the rule it had: a promoted selection stops the reference from moving off the
+  // saved or inherited one, and leaves the configuration as the launch loaded it. The launch
+  // compares the plan's own reference where it binds its capture.
+  if (!cleanup_ranks) {
+    std::string selection;
+    HM_ASSIGN_OR_RETURN(selection, player_frame_selection_fingerprint(game));
+    if (!selection.empty()) {
+      if (changed)
+        return absl::FailedPreconditionError(kSelectedFramesFixReference);
+      return StitchFrameTimeEdit{false, false, std::nullopt, true};
+    }
+  }
   const bool persist = requested_ns != lower_ns;
   if (!changed && persist == explicit_value.has_value())
     return StitchFrameTimeEdit{};
@@ -545,7 +578,7 @@ absl::StatusOr<StitchFrameTimeEdit> ReconcileStitchFrameTimeOverride(
     stamp["artifacts_invalidated"] = false;
     stamp["invalidation_id"] = owner;
     if (cleanup_ranks)
-      HM_RETURN_IF_ERROR(ValidatePendingStitchingCleanup(game, game));
+      HM_RETURN_IF_ERROR(ValidatePendingStitchingCleanup(game, game, {}, /*edit_reference=*/false, /*owned=*/true));
     ClearStitchingReframeIntent(game);
   }
   return StitchFrameTimeEdit{changed, true, std::nullopt};

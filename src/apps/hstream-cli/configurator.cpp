@@ -8147,6 +8147,10 @@ absl::StatusOr<bool> Configurator::reconcile_stitch_frame_time_override(
     config_["stitching"]["stitch_frame_time"] = *edit.fixed_reference;
     return false;
   }
+  // Keep the stored form used by the plan's source context, even when the inherited value
+  // currently makes the game-private override redundant.
+  if (edit.selection_holds_reference)
+    return false;
   if (edit.publish) {
     if (clean_only) {
       const auto owner = edit.changed
@@ -8787,12 +8791,15 @@ absl::Status Configurator::complete_configuration(
     if (loaded_status == "pending") {
       // A cleanup compared its launch with this solve before it wrote anything
       // (validate_clean_generation, reconcile_stitch_frame_time_override). What is left to see
-      // here is whether the game changed since this process last read it, so a cleanup takes
-      // the solve's sampling from the saved document it last read and not from its launch. A
+      // here is whether the game changed since this process last read or published it, so a
+      // cleanup takes the solve's sampling from that saved document and not from its launch. A
       // launch reads its effective configuration, as before.
       const YAML::Node& loaded = clean_requested ? persisted_private_config_ : config_;
       size_t control_points = 0;
-      HM_ASSIGN_OR_RETURN(control_points, persisted_stitching_control_points(loaded, clean_requested));
+      HM_ASSIGN_OR_RETURN(
+          control_points,
+          clean_requested ? stitching::recorded_stitching_control_points(loaded)
+                          : persisted_stitching_control_points(loaded));
       loaded_control_points = control_points;
       HM_ASSIGN_OR_RETURN(loaded_frame_count, persisted_stitching_calibration_frame_count(loaded));
     }
@@ -8888,7 +8895,10 @@ absl::Status Configurator::complete_configuration(
         stitching_artifacts_precleaned = true;
       } else if (current_status == "pending") {
         size_t current_control_points = 0;
-        HM_ASSIGN_OR_RETURN(current_control_points, persisted_stitching_control_points(current, clean_requested));
+        HM_ASSIGN_OR_RETURN(
+            current_control_points,
+            clean_requested ? stitching::recorded_stitching_control_points(current)
+                            : persisted_stitching_control_points(current));
         if (!loaded_control_points.has_value() || current_control_points != *loaded_control_points) {
           return absl::AbortedError("Stitching control-point limit changed before pipeline launch");
         }
