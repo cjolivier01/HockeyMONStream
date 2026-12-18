@@ -208,6 +208,22 @@ inline bool CheckSelectedCleanup(
     if (std::string(std::istreambuf_iterator<char>(after), {}) != original)
       return Failed(std::string("--clean with ") + different + " changed the configuration it refused");
   }
+  // A compact game: it saves no reference, and its capture is reserved at another reference than
+  // the one it inherits. A guarded cleanup that names the capture's reference with
+  // --stitch-frame-time has nothing to edit: it cleans, and the game still saves no reference.
+  {
+    std::ofstream(path)
+        << "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: capture, control_points: 750,"
+           " frame_count: 1, backend_generation: {invalidation_id: capture, stitch_frame_time: '00:00:05.250'}}}\n";
+    std::ofstream(seam) << "old seam";
+    std::ofstream(left) << "synchronized input";
+    if (!run({"--clean", "--clean-expected-invalidation-id=capture", "--stitch-frame-time=00:00:05.250"}) ||
+        fs::exists(seam) || fs::exists(left))
+      return Failed("--clean at a reserved capture's own reference did not clean");
+    const auto after = YAML::LoadFile(path.string());
+    if (after["stitching"] && after["stitching"]["stitch_frame_time"])
+      return Failed("--clean at a reserved capture's own reference saved a reference the game did not have");
+  }
   YAML::Node saved = YAML::Load(
       "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: promoted, control_points: 750,"
       " frame_count: 1, match_snapshot: saved}}\n"
@@ -810,6 +826,10 @@ inline bool CheckNoSettingsCreated(const fs::path& game, const Launcher& launche
     files.Artifacts();
     if (!files.run({mode}) || fs::exists(files.seam) || fs::exists(files.config))
       return Failed(mode + " failed on a game without private settings or created them");
+    // Naming the reference the game inherits is no edit, and publishes nothing either.
+    files.Artifacts();
+    if (!files.run({mode, "--stitch-frame-time=00:00:00"}) || fs::exists(files.seam) || fs::exists(files.config))
+      return Failed(mode + " at the inherited reference failed on a game without private settings or created them");
   }
   std::string saved[2];
   for (const bool empty_file : {true, false}) {

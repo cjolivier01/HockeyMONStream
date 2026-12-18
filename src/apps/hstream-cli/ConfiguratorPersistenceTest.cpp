@@ -3542,6 +3542,29 @@ game:
             unchanged(ordinary, resumable),
         "A launch whose guard names another generation must be stopped where its reference edit publishes");
 
+    // A reserved capture whose game saves the same reference in a short spelling. The shared check
+    // takes that spelling and hands it to a launch as it is saved; the launch reads it with the
+    // shared parser as well and keeps it. Master's parser throws on it.
+    {
+      const auto spelled = stamp(
+                               pending +
+                               "control_points: 750, frame_count: 3, backend_generation: {invalidation_id:"
+                               " solve, stitch_frame_time: '00:00:05.250'}") +
+          "stitching: {stitch_frame_time: '5.25'}\n";
+      std::optional<Outcome> kept;
+      try {
+        kept = reconcile(spelled, false, "00:00:05.250", "solve", {});
+      } catch (const std::exception& error) {
+        std::cerr << "launch on a reserved capture with a short saved spelling threw: " << error.what() << '\n';
+      }
+      if (kept && !kept->edit.ok())
+        std::cerr << "launch on a reserved capture with a short saved spelling: " << kept->edit.status() << '\n';
+      ok &= expect(
+          kept && kept->ready && kept->edit.ok() && !*kept->edit && unchanged(*kept, spelled) &&
+              hm::get_node_value(kept->effective, "stitching.stitch_frame_time", std::string()) == "5.25",
+          "A launch must read a reserved reference in the spelling its game saves, as the shared check does");
+    }
+
     // The desktop already cleaned this pending solve, and the game keeps a redundant reference.
     // A launch drops the reference and resumes the solve; a cleanup has nothing left to do.
     const auto applied = stamp(pending + "control_points: 750, frame_count: 3, artifacts_invalidated: true") +
