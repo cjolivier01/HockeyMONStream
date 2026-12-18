@@ -1265,9 +1265,12 @@ bool expect_clean_preserves_selected_inputs(const fs::path& tmpdir) {
     for (const auto& [from_control_points, standalone, cleans, degrees] : expected) {
       if (!write_text_file(config_path, legacy) || !write_text_file(seam, "stale"))
         return false;
-      const auto status = from_control_points
-          ? clean_stitching_artifacts_from_control_points(dir.string(), "", nullptr, standalone)
-          : clean_stitching_artifacts(dir.string(), "", nullptr, standalone);
+      // The other programs pass no fourth argument, so neither do their rows.
+      const auto status = standalone
+          ? (from_control_points ? clean_stitching_artifacts_from_control_points(dir.string(), "", nullptr, true)
+                                 : clean_stitching_artifacts(dir.string(), "", nullptr, true))
+          : (from_control_points ? clean_stitching_artifacts_from_control_points(dir.string())
+                                 : clean_stitching_artifacts(dir.string()));
       const auto after = YAML::LoadFile(config_path.string());
       const auto saved_degrees =
           after["stitching"]["calibration_frame_selection"]["context"]["output_rotation_degrees"].as<std::string>("");

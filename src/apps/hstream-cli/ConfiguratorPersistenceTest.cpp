@@ -3551,6 +3551,8 @@ game:
       bool ready;
       absl::Status status;
       YAML::Node stamp;
+      // What the worker environment holds afterwards.
+      std::string limit, count;
     };
     // A configuration that completes publishes the solve's sampling to the worker's environment.
     const char* const published[] = {"HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT"};
@@ -3571,7 +3573,14 @@ game:
         ready = ready && launch.apply_config_item(key, value).ok();
       auto status =
           launch.complete_configuration(/*force=*/!clean, clean, false, clean ? "view" : "", false, -1.0, root);
-      return Launched{ready, std::move(status), YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"]};
+      const char* limit = std::getenv(published[0]);
+      const char* count = std::getenv(published[1]);
+      return Launched{
+          ready,
+          std::move(status),
+          YAML::LoadFile(path.string())["hstream_ui"]["stitching_calibration"],
+          limit ? limit : "",
+          count ? count : ""};
     };
     // The limit is in the game's canonical key here, and the launch names it in the stamp's spelling.
     const std::string viewed_legacy =
@@ -3599,6 +3608,12 @@ game:
         forced.ready && !forced.stamp["reframe"] && forced.stamp["invalidation_id"].as<std::string>() != "view" &&
             forced.stamp["frame_count"] && forced.stamp["frame_count"].as<int>() == 3,
         "A forced launch that cancels a view edit must take the saved stamp whole and stage the game's count");
+    // A launch gives the solve's sampling to its workers through the environment.
+    if (forced.limit != "750" || forced.count != "3")
+      std::cerr << "worker environment after the launch: " << forced.limit << '/' << forced.count << '\n';
+    ok &= expect(
+        forced.limit == "750" && forced.count == "3",
+        "A launch must publish a pending solve's sampling to the worker environment");
 
     // A launch that resumes a pending solve is compared with it where master compares it, from its
     // effective configuration: a limit it names in the stamp's spelling, or a canonical count,
@@ -3648,6 +3663,26 @@ game:
       ok &= expect(
           ready && !status.ok() && std::string(status.message()).find(refusal) != std::string::npos,
           "A launch must be compared with the pending solve it resumes from its effective configuration");
+    }
+    // A launch also compares the solve it resumes with what the worker environment names, each
+    // value, as before.
+    for (const auto& [name, value] :
+         {std::pair{"HM_MAX_CONTROL_POINTS", "640"}, std::pair{"HM_STITCH_CALIBRATION_FRAME_COUNT", "5"}}) {
+      for (const char* variable : published)
+        g_unsetenv(variable);
+      g_setenv(name, value, TRUE);
+      std::ofstream(path) << pending_solve("control_points: 750, frame_count: 3");
+      hm::Configurator launch("view-count", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const bool ready =
+          launch.configure().ok() && launch.underlay_config("pipeline", canonical_clean_pipeline_path.string());
+      const auto status = launch.complete_configuration(false, false, false, "view", false, -1.0, root);
+      g_unsetenv(name);
+      const std::string conflict = std::string(name) + "=" + value + " conflicts with pending stitching calibration";
+      if (!absl::IsInvalidArgument(status) || std::string(status.message()).find(conflict) == std::string::npos)
+        std::cerr << "launch under " << name << ": " << status << '\n';
+      ok &= expect(
+          ready && absl::IsInvalidArgument(status) && std::string(status.message()).find(conflict) != std::string::npos,
+          "A launch must compare the worker environment with the pending solve it resumes");
     }
     // On a cleanup's side the same block still notices a solve that another writer changed after
     // the cleaner read the game, and leaves the artifacts. Unchanged, the cleanup goes on.
@@ -4359,6 +4394,75 @@ game:
               overridden.config()["stitching"]["stitch_frame_time"].as<std::string>() == "00:00:08",
           "Reference-time changes must fail without changing the saved player frames; unchanged overrides must "
           "preserve the plan's stored anchor even when inherited settings make it redundant");
+    }
+    {
+      // A promoted selection whose plan is anchored at 8 s, on a game that saves or inherits another
+      // reference. A cleanup holds its reference to the plan's own. A launch keeps the rule it had:
+      // its reference may not move off the saved or inherited one, whatever the plan's is, and one
+      // that does not move leaves the launch's configuration as it loaded it. The launch compares
+      // the plan's reference later, where it binds its capture.
+      const fs::path rule_dir = games / "selected-reference-rule";
+      fs::create_directories(rule_dir / "_hockeymon");
+      const auto rule_fixture = player_selection_fixture(rule_dir, 1, 0.0, true, false);
+      ok &= expect(rule_fixture.ok(), "Selected reference fixture must bind its source pair");
+      if (rule_fixture.ok()) {
+        YAML::Node rule_saved = YAML::Clone(*rule_fixture);
+        rule_saved["stitching"]["calibration_frame_count"] = 1;
+        rule_saved["hstream_ui"]["stitching_calibration"] =
+            YAML::Load("{frame_count: 1, control_points: 1500, status: complete, invalidation_id: promoted-selection}");
+        struct Answer {
+          bool loaded;
+          absl::StatusOr<bool> edit;
+          std::string effective;
+          bool file_unchanged;
+        };
+        const auto rule_path = rule_dir / "_hockeymon/config.yaml";
+        const auto answer = [&](bool clean_only, const char* time) {
+          const bool published = hm::stitching::publish_game_config(rule_dir, YAML::Dump(rule_saved) + "\n").ok();
+          const auto before = YAML::Dump(YAML::LoadFile(rule_path.string()));
+          hm::Configurator launch(
+              "selected-reference-rule", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, clean_only);
+          const bool loaded = published && launch.configure().ok();
+          auto edit = launch.reconcile_stitch_frame_time_override(time, {}, clean_only);
+          return Answer{
+              loaded,
+              std::move(edit),
+              hm::get_node_value(launch.config(), "stitching.stitch_frame_time", std::string()),
+              YAML::Dump(YAML::LoadFile(rule_path.string())) == before};
+        };
+        const auto refused = [](const Answer& given) {
+          return given.loaded && absl::IsFailedPrecondition(given.edit.status()) && given.file_unchanged;
+        };
+        const auto kept = [](const Answer& given) {
+          return given.loaded && given.edit.ok() && !*given.edit && given.file_unchanged;
+        };
+        // Nothing saved, and the user's settings say 00:00:00 for these four.
+        std::string user_bytes;
+        {
+          std::ifstream user_file(user_config_path);
+          user_bytes.assign(std::istreambuf_iterator<char>(user_file), {});
+        }
+        YAML::Node user_zero = YAML::Load(user_bytes);
+        user_zero["stitching"]["stitch_frame_time"] = "00:00:00";
+        std::ofstream(user_config_path) << YAML::Dump(user_zero) << '\n';
+        const auto launch_plan = answer(false, "00:00:08"), launch_inherited = answer(false, "00:00:00");
+        const auto cleanup_plan = answer(true, "00:00:08"), cleanup_inherited = answer(true, "00:00:00");
+        std::ofstream(user_config_path) << user_bytes;
+        // A saved reference, in a spelling of its own.
+        rule_saved["stitching"]["stitch_frame_time"] = "00:00:07.000";
+        const auto launch_saved = answer(false, "00:00:07"), cleanup_saved = answer(true, "00:00:07");
+        for (const auto* given : {&launch_plan, &launch_inherited, &launch_saved})
+          if (!given->edit.ok() && !absl::IsFailedPrecondition(given->edit.status()))
+            std::cerr << "selected reference, launch: " << given->edit.status() << '\n';
+        ok &= expect(
+            refused(launch_plan) && kept(launch_inherited) && launch_inherited.effective == "00:00:00" &&
+                kept(launch_saved) && launch_saved.effective == "00:00:07.000",
+            "A launch must hold its reference to the saved or inherited one while a frame selection is promoted, "
+            "and keep the form it loaded");
+        ok &= expect(
+            kept(cleanup_plan) && refused(cleanup_inherited) && refused(cleanup_saved),
+            "A cleanup must hold its reference to the promoted frame selection's own");
+      }
     }
     // A cleanup is about to keep or replace the selected plan it loaded, so settings another
     // writer saved since then stop it here. A launch goes on to the checks it always made.

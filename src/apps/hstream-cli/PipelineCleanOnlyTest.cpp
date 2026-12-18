@@ -324,12 +324,12 @@ hstream_ui:
   const bool selection_replaced = hm::cli_test::CheckSelectedCleanup(
       root / "games/clean-selected",
       [&](const std::vector<const char*>& flags) { return run_clean("clean-selected", flags, nullptr); });
-  // The application tells a cleanup from a launch in three places: which options a stage below 0
-  // keeps, how it reconciles --stitch-frame-time, and whether it checks a playback start against a
-  // reserved capture. An ordinary launch gets none of the cleanup's handling there, nor where the
-  // configurator reads the limit of the solve it resumes. The first three launches here end where
-  // one without its calibration model ends, after they have configured and have cleaned their
-  // pending generation. The fourth is refused before that.
+  // The application tells a cleanup from a launch in four places: how it loads the game, which
+  // options a stage below 0 keeps, how it reconciles --stitch-frame-time, and whether it checks a
+  // playback start against a reserved capture. An ordinary launch gets none of the cleanup's
+  // handling there, nor in the configurator and the shared reference check behind them. The first
+  // three launches here end where one without its calibration model ends, after they have
+  // configured and have cleaned their pending generation. The others are refused before that.
   std::string ordinary_launch_fault;
   {
     const fs::path state = root / "games" / "ordinary-launch" / "_hockeymon";
@@ -352,7 +352,10 @@ hstream_ui:
       if (played || fs::exists(generated))
         return std::nullopt;
       const YAML::Node document = YAML::LoadFile(saved_path.string());
-      return document["hstream_ui"]["stitching_calibration"];
+      const YAML::Node ui = document.IsMap() ? document["hstream_ui"] : YAML::Node();
+      const YAML::Node stamp = ui.IsMap() ? ui["stitching_calibration"] : YAML::Node();
+      // A launch that left no stamp is a fault of its case, never a crash of this test.
+      return stamp.IsMap() ? stamp : YAML::Node(YAML::NodeType::Map);
     };
     // Below stage 0 a launch drops an option that names the stamp's limit. Kept, as a cleanup
     // keeps it, the option would contradict the pending solve and stop the launch.
@@ -394,6 +397,39 @@ hstream_ui:
         {"--options=stitching.stitch_frame_time=00:00:05"});
     if (unlimited || last_exit_code != 3)
       ordinary_launch_fault = "a launch whose pending solve records no limit was not told that first";
+    // A promoted frame selection, planned at 5 s on a game that inherits 00:00:00. A launch may not
+    // move its reference off the inherited one, whatever the plan's is: the plan's 5 s is a failed
+    // precondition (9) that leaves the game alone, and the inherited reference goes on to where
+    // the launch binds its capture, which aborts (10) on the plan. A cleanup holds its reference
+    // to the plan's instead.
+    auto selected_game = YAML::Load(
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input,"
+        " artifacts_invalidated: false, control_points: 750, frame_count: 1}}");
+    selected_game["stitching"]["calibration_frame_selection"] = hm::cli_test::Selected(state.parent_path());
+    const std::string selected_text = YAML::Dump(selected_game) + "\n";
+    const auto saved_text = [&] {
+      std::ifstream input(saved_path);
+      return std::string(std::istreambuf_iterator<char>(input), {});
+    };
+    const auto moved = stamp_after(selected_text.c_str(), stage0, {"--stitch-frame-time=00:00:05"});
+    if (moved || last_exit_code != 9 || saved_text() != selected_text)
+      ordinary_launch_fault = "a launch moved its reference to a promoted frame selection's, as only a cleanup does";
+    const auto inherited = stamp_after(selected_text.c_str(), stage0, {"--stitch-frame-time=00:00:00"});
+    if (inherited || last_exit_code != 10)
+      ordinary_launch_fault = "a launch on its inherited reference did not reach the capture binding";
+    // A launch retires an abandoned pending output in the saved game when it loads it. A cleanup
+    // puts that off to the document it publishes. This launch is refused right after it loaded,
+    // by a guard that names no saved generation, so the file shows what loading did.
+    const auto loaded = stamp_after(
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input,"
+        " control_points: 750, frame_count: 3}}\n"
+        "rink: {stitched_output_generation: g1, stitched_output_pending_generation: abandoned}\n",
+        stage0,
+        {"--clean-expected-invalidation-id=stale"});
+    const YAML::Node after_load = YAML::LoadFile(saved_path.string());
+    const YAML::Node rink = after_load.IsMap() ? after_load["rink"] : YAML::Node();
+    if (loaded || (rink.IsMap() && rink["stitched_output_pending_generation"]))
+      ordinary_launch_fault = "a launch did not retire an abandoned pending output when it loaded the game";
   }
   if (!ordinary_launch_fault.empty()) {
     std::cerr << "FAIL: " << ordinary_launch_fault << '\n';
