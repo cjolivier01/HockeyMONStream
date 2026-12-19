@@ -1850,13 +1850,14 @@ card's own H.264 limits and fits the picture inside the result, so it writes a
 file smaller than the configuration asked for. Its `g_message` prints the
 already-intersected bound as the "encoder maximum", so it cannot tell an
 operator whether the card or their own ceiling shrank it; the card's own
-limits are logged separately at `GST_INFO` level. AMD has no fit: `VaProgramSink` reports what the encoder refused and
-the run fails. The streaming runner would catch a quietly smaller file anyway,
-because its archive readback requires the configured size exactly; the default
-runner performs no such readback, so there the sink's refusal is the only
-guard.
+limits are logged separately at `GST_INFO` level. AMD has no fit:
+`VaProgramSink` reports what the encoder refused and the run fails. The
+streaming runner would catch a quietly smaller file anyway, because its
+archive readback requires the configured size exactly; the default runner
+performs no such readback, so there the sink's refusal is the only guard.
 Neither selects an H.264 level. On the RX 9060 XT `vah264enc` accepts
 96-4096 by 32-4096 in NV12, so UHD is comfortably inside it there.
+
 `--options=video_out.output_video_path=/path/to/new.mp4` selects an explicit
 Program filename. Sink names may be comma-separated. Rendering needs an available
 display; a headless host

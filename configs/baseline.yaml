@@ -378,8 +378,9 @@ video_out:
   # this reduces ~1.94x per axis, and bilinear's footprint is two source
   # pixels wide whatever the ratio: too narrow to cover that, so it aliases,
   # while cubic and lanczos ring the scoreboard. Super averages the real
-  # footprint and cannot overshoot. AMD has no second resize to apply this
-  # to and logs that it selects nothing there; its crop averages instead.
+  # footprint and cannot overshoot. The default AMD runner has no second
+  # resize to apply this to and logs that it selects nothing there, its crop
+  # averaging instead; the opt-in streaming runner does resize with it.
   program_4k_interpolation: "algo2"
   # Independent H.264 Program copy (ENCODE_PROGRAM_MOBILE_FILE), written
   # alongside the 8K master and the 4K upload copy rather than instead of them.
@@ -426,13 +427,14 @@ video_out:
     # for no quality: worth revisiting for them separately.
     keyframe_interval_seconds: 2.0
     # Scaling filter for the downscale, same vocabulary as
-    # program_4k_interpolation above. At the UHD ceiling this reduces ~1.94x
-    # per axis, as that key's branch does, which is already past what a
-    # bilinear footprint of two source pixels covers; a smaller ceiling only
-    # widens the gap. The default AMD runner never selects this and says so;
-    # the opt-in streaming runner does resize with it, though at the shipped
-    # runtime.amd.output neither has a reduction left to make. See
-    # docs/amd-gpu.md.
+    # program_4k_interpolation above. On the NVIDIA runner the UHD ceiling
+    # reduces ~1.94x per axis, as that key's branch does, which is already
+    # past what a bilinear footprint of two source pixels covers; a smaller
+    # ceiling only widens the gap. The default AMD runner never selects this
+    # and says so, reducing from the panorama crop with a fixed kernel
+    # instead; the opt-in streaming runner does resize with it, though at the
+    # shipped runtime.amd.output neither key has a reduction to name there.
+    # See docs/amd-gpu.md.
     interpolation: "algo2"
   show_image: false
   show_scaled: null
