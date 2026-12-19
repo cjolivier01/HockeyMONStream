@@ -43,6 +43,16 @@ absl::StatusOr<std::optional<int64_t>> ParseRinkMaskFrameTime(const std::string&
   return std::optional<int64_t>(negative ? -offset : offset);
 }
 
+absl::StatusOr<int64_t> ParseCalibrationFrameTime(const std::string& value) {
+  const auto parsed = ParseRinkMaskFrameTime(value);
+  if (!parsed.ok())
+    return parsed.status();
+  constexpr int64_t day_ns = 24LL * 3600 * 1'000'000'000;
+  if (!*parsed || **parsed <= -day_ns || **parsed >= day_ns)
+    return absl::InvalidArgumentError("Calibration reference time must be within one day");
+  return **parsed;
+}
+
 std::string FormatRinkMaskFrameTime(std::optional<int64_t> offset_ns) {
   if (!offset_ns)
     return "auto";

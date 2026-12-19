@@ -35,6 +35,23 @@ inline bool parse_one_pass_bool(const YAML::Node& node, bool default_value) {
   return default_value;
 }
 
+inline bool StitcherOwnsCleanup(const YAML::Node& config) {
+  if (!config.IsMap())
+    return false;
+  const auto pipeline = config["pipeline"];
+  if (!pipeline || !pipeline.IsMap())
+    return false;
+  const YAML::Node stitcher = pipeline["hmstitcher"];
+  if (!stitcher || !stitcher.IsMap())
+    return false;
+  const auto enabled = stitcher["enable"];
+  if (parse_one_pass_bool(enabled, false) || parse_one_pass_bool(stitcher["configure-only"], false) ||
+      parse_one_pass_bool(stitcher["one-pass-mode"], false))
+    return true;
+  const YAML::Node stitching = config["stitching"];
+  return !enabled && stitching && stitching.IsMap() && parse_one_pass_bool(stitching["enabled"], false);
+}
+
 inline StitcherSizingConfig ParseStitcherSizingConfig(const YAML::Node& pipeline) {
   StitcherSizingConfig config;
   if (!pipeline || !pipeline.IsMap()) {

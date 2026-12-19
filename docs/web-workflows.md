@@ -624,7 +624,8 @@ and, when saved controls changed since the selected source, paired
 It calls native artifact cleanup and the same config-pruning function used by
 Qt. A view edit that is still pending in the successor, such as a staged Reset,
 is cancelled first through `CancelStitchingReframeIntent`, as the desktop's
-Clean and `hstream-cli --clean` do; the cleanup alone refuses to delete the
+Clean and the NVIDIA `hstream-cli --clean` do (the ROCm one makes the same edit
+in the configuration it publishes); the cleanup alone refuses to delete the
 alignment such an edit would reuse, and this operation used to fail there.
 Sampling, iteration settings, selected frame plans and frozen optics survive;
 the solved geometry, crop/leveling review, output identities and scoreboard

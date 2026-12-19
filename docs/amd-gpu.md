@@ -1127,7 +1127,7 @@ separates the two runners item by item.
 | --- | --- | --- |
 | Decode and encode | VA H.264/HEVC stereo readers and HEVC/MP4 output in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
 | Allocation and pairing | Bounded VA DMA-BUF pools, HIP imports and exact stereo clock | Broader codec/device qualification |
-| Stitching | Fresh or saved alignment, a saved leveling edit, timed ice mask and HIP `hm-cupano` playback | Live rotation and other saved-view edits |
+| Stitching | Fresh or saved alignment, saved leveling and projection edits, timed ice mask and HIP `hm-cupano` playback | Live rotation and other saved-view edits |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
 | Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
 | Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
@@ -1468,7 +1468,7 @@ test covers source selection and display scaling. The saved-calibration Qt seek
 test still needs the on-demand diagnostic frame capture to verify the displayed
 frame after a jump. Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched
 archive in the desktop prevents that launch. Stitched archive output in this mode,
-standalone clean commands, live Program rotation, and scoreboard polygon selection remain open.
+live Program rotation, and scoreboard polygon selection remain open.
 
 A Qt Save on a private, completed 14-chapter recording requested a −1.25°
 pitch adjustment. The shipped CLI applied the saved edit on the Radeon 780M
@@ -1484,8 +1484,24 @@ the 2048-pixel limit, the tool selected 17597×5227 on the first host and
 binary and libraries on the 780M reproduced the 1923×602 result. The RTX 4090
 also applied the saved edit and restarted playback with Hugin 2023.0.0.
 Both PTO files, all six mapping TIFFs and the seam PNG matched byte for byte
-across all three GPUs with the matched tool. Other saved-view edits still
-need hardware checks.
+across all three GPUs with the matched tool.
+
+On the same completed game, Qt saved a change from General Panini to
+Cylindrical. Auto FOV changed the stored horizontal field of view from 195°
+to 180° and retained the −1.25° pitch and full crop. The two Radeons and
+RTX 4090 retained all 159 control points and produced the same 2,043×811
+canvas with Hugin 2023.0.0. Both PTOs, all six map TIFFs, the seam PNG and
+the rendered panorama TIFF matched byte for byte. With a one-second limit,
+each Radeon played 60 Stitched frames. The NVIDIA video sink rendered 63
+and dropped zero.
+
+Qt then switched off Auto FOV and saved a fixed 150° horizontal field of
+view on the cylindrical recording. All three hosts retained the 159 control
+points and produced the same 2,047×1,114 panorama. The two project files, six
+maps, seam, panorama and both input stills matched byte for byte and kept
+their hashes through a second Stitched playback. Each Radeon played 60 frames
+in one second. The NVIDIA sink rendered 62 and dropped zero. Other saved-view
+edits and exact timed-clip archive lengths still need qualification.
 
 ## Shared Program configuration
 
@@ -1918,12 +1934,18 @@ by standalone runs, whose archives are not written there. Managed runs register 
 publisher, described below. An error flushing the directory after linking
 reports that the completed working file is already named.
 
-The CLI accepts one application YAML and rejects two-stage calibration, unknown
-arguments, unsupported sinks and malformed time/preview arguments. Time limits
-advance from completed Program frames. In the default CLI, additional desktop
-preview channels, interactive scoreboard selection, analytics overlays,
-telemetry, managed jobs and automatic calibration are still integration work;
-the streaming CLI has the preview channels and the telemetry.
+Play accepts one application YAML and rejects the older two-YAML launch. A
+cleanup takes several and uses the first stage that completes configuration and
+owns the stitcher. The CLI rejects unknown arguments, unsupported sinks and
+malformed time or preview arguments.
+Fresh stereo Play runs calibration and mask generation before playback. With
+telemetry enabled, the shipped CLI selects the shared graph and can publish
+the database with every video archive off. Additional preview channels are
+available on that graph. Interactive scoreboard selection, analytics overlays
+and distributed GPU jobs remain open. Time limits advance from completed
+Program frames. [Calibration](#amd-stitching-calibration-graph) ·
+[Desktop telemetry checks](#desktop-telemetry-only-qualification)
+
 Tracker association uses the explicit AMD geometric settings; it does not run
 NvDCF's appearance model. Compiled-model reuse follows `runtime.amd.model_cache`.
 
@@ -2245,9 +2267,64 @@ finished rink mask, so the flag does not say that a complete calibration cannot
 be played.
 
 The desktop invalidates a calibration through the shared cleanup functions and
-passes its owner to the CLI. A subsequent AMD Play can rebuild it. Standalone
-`--clean` and `--clean-from-control-points` remain open. Camera discovery and
-synchronization emit the shared startup timing records on both backends.
+passes its owner to the CLI. A subsequent AMD Play can rebuild it. The standalone AMD CLI also
+accepts `--clean` and `--clean-from-control-points` without a sink or GPU runtime.
+`--benchmark-backend` and `--benchmark-decode` are answered as before, without
+this parser. For any other command line the launcher parses once before it
+selects a runtime, printing nothing, and skips the selection for a valid cleanup,
+however the flag is spelled (`--clean=1` is `--clean`). Everything else selects
+the runtime first. A command line that the first parse turned down, `--help` and
+an invalid cleanup included, is then parsed again under diagnostics, which prints
+its usage or its error.
+Both accept `--clean-expected-invalidation-id` and resolve the bundled application
+from the executable. An explicit `--stitch-frame-time=[-]HH:MM:SS[.mmm]` can
+restart an unguarded solve. A matching guard allows an edit to a completed
+capture and creates a new generation, including on older recordings without
+a backend capture record. Under a guard, a pending capture keeps its reserved reference. In YAML and `--options`, `5.25` and `00:00:05.250` match the same
+reserved capture or promoted frame selection. A cleanup holds its
+`--stitch-frame-time` to the reference that a promoted selection's plan recorded.
+An ordinary NVIDIA launch does not go through the cleaners' edit. Its own stays in
+the configurator, with the rules it had: while a selection is promoted it may not
+move the reference off the saved one, or else a reserved capture's, or else the
+inherited one, and it compares the plan's reference where it binds its capture. Full cleanup preserves a
+promoted frame selection and its synchronized inputs. To replace the selection
+while changing the reference, explicitly set a different calibration frame count
+in the same command. Both launchers validate the replacement count, reference and
+control-point limit before releasing the saved selection and manual matches. The
+shared transaction preserves the stored representation of equivalent references. A reference edit that starts a solve records the launch's
+effective frame count and control-point limit before deleting artifacts. When the
+game has no saved sampling values, worker environment settings can supply them.
+A pending solve binds the values that its stamp, or the game's canonical key for
+the value, records. If a launch option, a settings overlay or a worker setting
+contradicts one, cleanup leaves the game configuration and stitching artifacts in
+place. A cleanup that owns the pending solve compares both values with the launch's
+whole configuration, the user's Defaults included. It owns it under
+a guard, and when the application stage enables the stitcher (`hmstitcher: enable`),
+which resumes the pending solve it finds; no shipped application file does that. A
+control-point limit that neither the stamp nor the game's
+`stitching.control_point_limit` holds is then refused, and a frame count that neither
+the stamp nor the game's `stitching.calibration_frame_count` holds is read as the
+baseline's. A cleanup without an owner does not compare a value that neither holds,
+and the user's Defaults do not contest one that is recorded. Both cleaners make
+these comparisons before they publish anything.
+The cleaner takes the artifact and
+configuration locks once and holds them to its last write. It looks for a stop
+once, just before its first write. A signal or a desktop **Request stop** that has
+arrived by then leaves the seam and the configuration as they were; past that
+point the cleanup finishes. If the cleaner's
+claim is released, or force-released from Review ownership, while it waits for the
+artifact lock, it exits 1 and leaves both as they were. If the desktop owns
+the game, it retains its claim. A `config.yaml` whose document is not a YAML map
+is refused before anything is removed, by both cleaners and by the shared cleanup
+the desktop and the web adapter call. A file with no document, or with a null one
+(`~`, `null`, `---`), is a game without settings and cleans.
+`amd_clean_only_test` exercises both scopes, interrupted and live output
+authorizations, retained frames, reference edits and stale guards. The sampling
+cases, the documents that are not maps and the stamps without a value are in
+`CleanSelectedFramesTest.h`, which `pipeline_clean_only_test` runs against the
+NVIDIA cleaner as well.
+Camera discovery and synchronization emit the shared startup timing records on
+both backends.
 
 `VaProgramSink` observes glimagesink's draw callback and fences the GL thread
 from the processing owner before announcing `ready`. Submitted buffers and
@@ -2943,6 +3020,16 @@ and foreign-key checks and no MP4 was created.
 | Radeon 780M | On | 14 | 156 |
 | RX 9060 XT | Off | 12 | 132 |
 | RX 9060 XT | On | 13 | 144 |
+
+The ROCm CLI then cleaned a private copy of each of these four recordings,
+with `--clean` for the two taken with Render off and
+`--clean-from-control-points` for the two taken with Render on. Each run
+removed the same 14 files: the two project files, six maps, the seam, the
+panorama, the rink mask, the stitched snapshot and the two generation records.
+Each left the published database byte for byte as it was, and all four
+databases passed the same SQLite checks afterwards. All four copies carry a
+promoted frame selection, so both commands kept the camera stills. A cleanup
+uses no GPU, and all four ran on the Radeon 780M host.
 
 Three things differ from the NVIDIA application. It lets a typed
 `pipeline.ds-playtracker.properties.plugin-private-config` replace the private

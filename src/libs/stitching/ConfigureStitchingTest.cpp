@@ -9,7 +9,9 @@
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/LoadSnapshotScratch.h"
 #include "hstream/src/libs/stitching/PanoramaRender.h"
+#include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 
 #include <opencv2/imgcodecs.hpp>
@@ -1236,7 +1238,69 @@ bool expect_clean_preserves_selected_inputs(const fs::path& tmpdir) {
               << '\n';
     return false;
   }
-  return true;
+
+  // A legacy YAML round-trip reformatted one field of a saved plan, which a retained bundle can
+  // prove. Only a command-line cleaner reads such a plan against its bundle: it repairs the plan
+  // in the document it publishes, and without the bundle it refuses, whatever its scope. The
+  // cleanup that the desktop, the web adapter and Play call treats the plan as before: a full
+  // cleanup refuses it, and one from the control points does not read it.
+  plan.context["output_rotation_degrees"] = "0.000000";
+  const auto legacy_fingerprint = PlayerFrameSelectionFingerprint(plan);
+  if (!legacy_fingerprint.ok())
+    return false;
+  plan.fingerprint = *legacy_fingerprint;
+  auto selection = PlayerFrameSelectionPlanYaml(plan);
+  selection["context"]["output_rotation_degrees"] = "0.0";
+  config["stitching"]["calibration_frame_selection"] = selection;
+  config["stitching"]["calibration_frame_inputs_fingerprint"] = plan.fingerprint;
+  const std::string legacy = YAML::Dump(config);
+  const fs::path config_path = saved_state(dir) / "config.yaml", seam = saved_state(dir) / "seam_file.png";
+  struct Legacy {
+    bool from_control_points;
+    bool standalone;
+    bool cleans;
+    const char* degrees;
+  };
+  const auto legacy_cleanups = [&](const char* bundle, std::initializer_list<Legacy> expected) {
+    for (const auto& [from_control_points, standalone, cleans, degrees] : expected) {
+      if (!write_text_file(config_path, legacy) || !write_text_file(seam, "stale"))
+        return false;
+      // The other programs pass no fourth argument, so neither do their rows.
+      const auto status = standalone
+          ? (from_control_points ? clean_stitching_artifacts_from_control_points(dir.string(), "", nullptr, true)
+                                 : clean_stitching_artifacts(dir.string(), "", nullptr, true))
+          : (from_control_points ? clean_stitching_artifacts_from_control_points(dir.string())
+                                 : clean_stitching_artifacts(dir.string()));
+      const auto after = YAML::LoadFile(config_path.string());
+      const auto saved_degrees =
+          after["stitching"]["calibration_frame_selection"]["context"]["output_rotation_degrees"].as<std::string>("");
+      if (status.ok() != cleans || fs::exists(seam) == cleans || saved_degrees != degrees ||
+          (!cleans && read_file_bytes(config_path) != legacy)) {
+        std::cerr << "A legacy frame selection " << bundle << ": " << (standalone ? "a command-line" : "a caller's")
+                  << (from_control_points ? " cleanup from the control points" : " full cleanup") << " gave " << status
+                  << " and saved " << saved_degrees << '\n';
+        return false;
+      }
+    }
+    return true;
+  };
+  if (!legacy_cleanups(
+          "without its bundle",
+          {{false, false, false, "0.0"},
+           {true, false, true, "0.0"},
+           {false, true, false, "0.0"},
+           {true, true, false, "0.0"}}))
+    return false;
+  const fs::path image = dir / "selected.png";
+  if (!cv::imwrite(image.string(), cv::Mat(4, 8, CV_8UC3, cv::Scalar::all(120))) ||
+      !PublishPlayerFrameInputs(dir, plan, {{image, image}}).ok())
+    return false;
+  return legacy_cleanups(
+      "with its bundle",
+      {{false, false, false, "0.0"},
+       {true, false, true, "0.0"},
+       {false, true, true, "0.000000"},
+       {true, true, true, "0.000000"}});
 }
 
 bool expect_clean_preserves_unrelated_config(const fs::path& tmpdir) {
@@ -1361,6 +1425,234 @@ hstream_ui:
     std::cerr << "completed cleanup state was not revalidated: publish=" << published
               << " validation=" << cleanup_after.status() << std::endl;
     return false;
+  }
+  return true;
+}
+
+bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
+  using namespace hm::stitching;
+  const fs::path game = tmpdir / "clean-live-output";
+  if (!write_valid_stitching_artifacts(game))
+    return false;
+  const fs::path config_path = saved_state(game) / "config.yaml";
+  const fs::path seam = saved_state(game) / "seam_file.png";
+  const std::string original_seam = read_file_bytes(seam);
+  {
+    auto lock = HuginProject::RecoverAndLock(game);
+    if (!lock.ok())
+      return false;
+    const auto hugin = HuginProject::GenerationId(game, **lock);
+    if (!hugin.ok())
+      return false;
+    const auto output = stitched_output_generation_id(*hugin, 0, 160, 32);
+    if (!output.ok())
+      return false;
+    YAML::Node config;
+    config["rink"]["stitched_output_generation"] = *output;
+    auto state = config["hstream_ui"]["stitching_calibration"];
+    state["invalidation_id"] = "clean-owner";
+    state["status"] = "pending";
+    if (!write_text_file(config_path, YAML::Dump(config)))
+      return false;
+  }
+  // A live rotation obtains its authorization after the caller's cleanup preflight.
+  const auto live = authorize_live_stitched_output_rotation(game.string(), 9.0, "live-rotation");
+  if (!live.ok() || live->pending_generation.empty())
+    return false;
+  const std::string authorized_config = read_file_bytes(config_path);
+  // A live authorization is none to retire: the reconciliation a launch runs when it loads the
+  // game reports no change, and writes nothing. The comment would not survive a write.
+  const std::string commented = authorized_config + "# as saved\n";
+  if (!write_text_file(config_path, commented))
+    return false;
+  const auto reconciled = reconcile_inactive_live_stitched_output_authorization(game.string());
+  if (!reconciled.ok() || *reconciled || read_file_bytes(config_path) != commented) {
+    std::cerr << "Reconciling a live output changed it or wrote the game's settings: " << reconciled.status() << '\n';
+    return false;
+  }
+  if (!write_text_file(config_path, authorized_config))
+    return false;
+  // The desktop and the web adapter clean with the default; the two command-line cleaners ask for more.
+  for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
+    for (const bool standalone : {false, true}) {
+      size_t removed = 1;
+      const auto status = clean(game.string(), "clean-owner", &removed, standalone);
+      if (!absl::IsAborted(status) || removed || read_file_bytes(config_path) != authorized_config ||
+          read_file_bytes(seam) != original_seam) {
+        std::cerr << "Cleanup changed a live output or its authorization: " << status << '\n';
+        return false;
+      }
+    }
+  }
+  if (!rollback_live_stitched_output_rotation(game.string(), live->pending_generation, live->authorization_id).ok())
+    return false;
+  const auto before_cancel = read_file_bytes(config_path);
+  // The caller reads a pending view. A rotation can still authorize the retained Hugin output.
+  auto config = YAML::Load(before_cancel);
+  auto pending_view = config["hstream_ui"]["stitching_calibration"];
+  pending_view["reframe"]["desired_owner"] = "clean-owner";
+  pending_view["artifacts_invalidated"] = true;
+  if (!write_text_file(config_path, YAML::Dump(config)))
+    return false;
+  const auto rotation = authorize_live_stitched_output_rotation(game.string(), 9.0, "view-rotation");
+  if (!rotation.ok() || rotation->pending_generation.empty())
+    return false;
+  const auto live_view = read_file_bytes(config_path);
+  const auto cancel_live = CancelStitchingReframeIntent(game, pending_view);
+  if (!absl::IsAborted(cancel_live.status()) || read_file_bytes(config_path) != live_view ||
+      read_file_bytes(seam) != original_seam) {
+    std::cerr << "Cancelling a saved view changed a live output: " << cancel_live.status() << '\n';
+    return false;
+  }
+  if (!rollback_live_stitched_output_rotation(game.string(), rotation->pending_generation, rotation->authorization_id)
+           .ok())
+    return false;
+  const auto cancelled = CancelStitchingReframeIntent(game, pending_view);
+  if (!cancelled.ok() || !cancelled->has_value() || HasStitchingReframeIntent(**cancelled))
+    return false;
+  // Older saves only recorded a generation, without granting a live writer authority.
+  auto legacy = YAML::LoadFile(config_path.string());
+  legacy["rink"]["stitched_output_pending_generation"] = live->pending_generation;
+  if (!write_text_file(config_path, YAML::Dump(legacy)) ||
+      !clean_stitching_artifacts(game.string(), "clean-owner").ok() || fs::exists(seam))
+    return false;
+  // An authorization whose owner is not a live process holds no caller's cleanup back either:
+  // an identity from before the boot was recorded, and a process of this boot that is gone.
+  const auto self = current_live_stitched_output_owner_process();
+  if (!self.ok())
+    return false;
+  const std::string this_boot = self->substr(self->find(':', self->find(':') + 1));
+  for (const std::string owner : {std::string("999999999:1"), "999999999:1" + this_boot}) {
+    auto abandoned = YAML::Clone(legacy);
+    abandoned["rink"]["stitched_output_pending_authorization_id"] = "abandoned";
+    abandoned["rink"]["stitched_output_pending_owner_process"] = owner;
+    for (const bool standalone : {false, true}) {
+      if (!write_text_file(seam, "seam") || !write_text_file(config_path, YAML::Dump(abandoned)))
+        return false;
+      const auto status = clean_stitching_artifacts(game.string(), "clean-owner", nullptr, standalone);
+      if (!status.ok() || fs::exists(seam)) {
+        std::cerr << "Cleanup was held back by an authorization whose owner " << owner
+                  << " is no live process: " << status << '\n';
+        return false;
+      }
+    }
+  }
+  // A record that names an authorization and no generation cannot be told live from abandoned:
+  // no caller's cleanup goes on past it.
+  auto unreadable = YAML::Clone(legacy);
+  unreadable["rink"].remove("stitched_output_pending_generation");
+  unreadable["rink"]["stitched_output_pending_authorization_id"] = "unreadable";
+  for (const bool standalone : {false, true}) {
+    if (!write_text_file(seam, "seam") || !write_text_file(config_path, YAML::Dump(unreadable)))
+      return false;
+    const auto before = read_file_bytes(config_path);
+    const auto status = clean_stitching_artifacts(game.string(), "clean-owner", nullptr, standalone);
+    if (status.ok() || !fs::exists(seam) || read_file_bytes(config_path) != before) {
+      std::cerr << "Cleanup went on past a pending-output record without its generation: " << status << '\n';
+      return false;
+    }
+  }
+  return true;
+}
+
+// yaml-cpp turns a sequence into a map at the first key written to it, and a scalar cannot hold one.
+// Neither may cost the artifacts, whichever caller cleans.
+bool expect_clean_requires_a_map(const fs::path& tmpdir) {
+  using namespace hm::stitching;
+  const fs::path game = tmpdir / "clean-not-a-map";
+  if (!write_valid_stitching_artifacts(game))
+    return false;
+  const fs::path config_path = saved_state(game) / "config.yaml";
+  const fs::path seam = saved_state(game) / "seam_file.png";
+  const std::string original_seam = read_file_bytes(seam);
+  for (const std::string document : {"[broken]\n", "- {a: 1}\n- b\n", "settings\n"}) {
+    if (!write_text_file(config_path, document))
+      return false;
+    for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
+      for (const bool standalone : {false, true}) {
+        size_t removed = 1;
+        const auto status = clean(game.string(), "", &removed, standalone);
+        if (!absl::IsInvalidArgument(status) || removed || read_file_bytes(config_path) != document ||
+            read_file_bytes(seam) != original_seam) {
+          std::cerr << "Cleanup accepted a configuration that is not a map: " << status << '\n';
+          return false;
+        }
+      }
+    }
+  }
+  // A file with no document in it is a game without settings.
+  return write_text_file(config_path, "# No game overrides\n") && clean_stitching_artifacts(game.string()).ok() &&
+      !fs::exists(seam);
+}
+
+// A game without private settings has none after a cleanup either: only a document the cleanup
+// read is published again.
+bool expect_clean_creates_no_config(const fs::path& tmpdir) {
+  using namespace hm::stitching;
+  const fs::path game = tmpdir / "clean-without-settings";
+  const fs::path config_path = saved_state(game) / "config.yaml";
+  const fs::path seam = saved_state(game) / "seam_file.png";
+  for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
+    for (const bool standalone : {false, true}) {
+      if (!write_text_file(seam, "seam") || fs::exists(config_path))
+        return false;
+      size_t removed = 0;
+      const auto status = clean(game.string(), "", &removed, standalone);
+      if (!status.ok() || removed != 1 || fs::exists(seam) || fs::exists(config_path)) {
+        std::cerr << "Cleanup of a game without settings failed or created them: " << status << '\n';
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// The two scopes by the files they remove: every stitch artifact, or everything but the
+// synchronized inputs. A file of the game's state that is no stitch artifact stays.
+bool expect_clean_removes_its_scope(const fs::path& tmpdir) {
+  using namespace hm::stitching;
+  const fs::path game = tmpdir / "clean-scope";
+  const std::vector<std::string> artifacts{
+      "hm_project.pto",
+      "autooptimiser_out.pto",
+      "candidate.pto",
+      "mapping_0000.tif",
+      "mapping_0001.tiff",
+      "stitching_canvas_provenance",
+      kStitchGenerationArtifact,
+      "panorama.tif",
+      kPanoramaCropMaskArtifact,
+      "seam_file.png",
+      "matches.png",
+      "keypoints.png",
+      "s.png",
+      "rink_mask_0.png"};
+  const std::vector<std::string> inputs{"left.png", "right.png"};
+  const std::vector<std::string> others{"rink-map.yaml", "left.jpg"};
+  bool from_control_points = false;
+  for (auto clean : {clean_stitching_artifacts, clean_stitching_artifacts_from_control_points}) {
+    for (const auto* names : {&artifacts, &inputs, &others}) {
+      for (const auto& name : *names) {
+        if (!write_text_file(saved_state(game) / name, "file"))
+          return false;
+      }
+    }
+    size_t removed = 0;
+    const auto status = clean(game.string(), "", &removed, false);
+    std::string wrong;
+    for (const auto& name : artifacts)
+      wrong += fs::exists(saved_state(game) / name) ? " kept " + name : "";
+    for (const auto& name : inputs)
+      wrong += fs::exists(saved_state(game) / name) != from_control_points ? " wrong for " + name : "";
+    for (const auto& name : others)
+      wrong += fs::exists(saved_state(game) / name) ? "" : " removed " + name;
+    if (!status.ok() || removed != artifacts.size() + (from_control_points ? 0 : inputs.size()) || !wrong.empty()) {
+      std::cerr << "Cleanup " << (from_control_points ? "from the control points" : "of everything")
+                << " did not remove its scope and count it:" << wrong << ", " << removed << " removed, " << status
+                << '\n';
+      return false;
+    }
+    from_control_points = true;
   }
   return true;
 }
@@ -4833,7 +5125,9 @@ int main() {
     finish(tmpdir, 11);
   }
 
-  if (!expect_clean_waits_for_transaction_locks(tmpdir)) {
+  if (!expect_clean_waits_for_transaction_locks(tmpdir) || !expect_clean_preserves_live_output(tmpdir) ||
+      !expect_clean_requires_a_map(tmpdir) || !expect_clean_creates_no_config(tmpdir) ||
+      !expect_clean_removes_its_scope(tmpdir)) {
     finish(tmpdir, 9);
   }
 

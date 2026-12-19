@@ -332,6 +332,7 @@ class GameConfigLock final {
       bool advisory_read = false);
 
  private:
+  friend class GameConfigTransactionLock;
   struct Admission;
   GameConfigLock(int descriptor, std::unique_ptr<Admission> admission);
 
@@ -349,6 +350,9 @@ class GameConfigTransactionLock final {
   GameConfigTransactionLock& operator=(const GameConfigTransactionLock&) = delete;
 
   static absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> Acquire(const std::filesystem::path& game_dir);
+
+  // Verify the exact operation and its durable stop request using the admission lock already held.
+  absl::Status RequireActiveOperation(const std::string& token) const;
 
   // Returns Unavailable instead of waiting when either publication lock is
   // active. Interrupted rink transactions are recovered before success.
@@ -383,13 +387,19 @@ absl::StatusOr<size_t> publish_game_config_without_rink_masks(
     const std::string& contents,
     bool remove_stitched_snapshot = false);
 
+// Recover an externally reformatted legacy plan from its retained frames in this document only.
+absl::StatusOr<bool> recover_player_frame_selection(const std::filesystem::path& game_dir, YAML::Node& config);
+
+enum class PlayerFrameSelectionRead { kRecoverAndPublish, kDeferRecovery };
+
 // Loads game/_hockeymon/config.yaml while holding the config/rink transaction
 // lock. Other locations are rejected; a missing file is an empty optional node.
 // Advisory readers never recover or rewrite calibration state and may inspect a
 // workflow-owned game. A pending transaction returns Unavailable.
 absl::StatusOr<std::optional<YAML::Node>> load_game_config_file(
     const std::filesystem::path& config_path,
-    bool advisory_read = false);
+    bool advisory_read = false,
+    PlayerFrameSelectionRead selection_read = PlayerFrameSelectionRead::kRecoverAndPublish);
 
 // Requires the supplied document to contain the expected pending stitching
 // invalidation. Callers use this while holding GameConfigTransactionLock so

@@ -101,6 +101,7 @@
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/assets/AssetManager.h"
 #include "hstream/src/libs/camera/AutoFocus.h"
+#include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ManagedObject.h"
 #include "hstream/src/libs/common/PreviewOverlayMeta.h"
 #include "hstream/src/libs/common/Status.h"
@@ -1447,7 +1448,9 @@ absl::Status PipelineApplication::initializeInstances(CleanupStack& cleanup_stac
       app_ctx->config.multi_source_config[0].uri = g_strdup_printf("%s", input_uris_[i]);
       g_free(input_uris_[i]);
     }
-    HM_RETURN_IF_ERROR(app_ctx->load_config());
+    HM_RETURN_IF_ERROR(
+        clean_stitching_artifacts_ || clean_stitching_from_control_points_ ? app_ctx->load_clean_config()
+                                                                           : app_ctx->load_config());
     long stage = 0;
     if (g_str_has_suffix(app_ctx->app_config_file().c_str(), ".yml") ||
         g_str_has_suffix(app_ctx->app_config_file().c_str(), ".yaml")) {
@@ -1544,7 +1547,8 @@ absl::Status PipelineApplication::configureInstances(
             if (current_stage_ < 0 && kv_item.first != "runtime.gpu_memory_profile" &&
                 kv_item.first != "runtime.gpu-memory-profile" && kv_item.first != "stitching.canvas_renderer" &&
                 kv_item.first != "pipeline.hmstitcher.canvas-renderer" &&
-                kv_item.first != "stitching.stitch_frame_time" && kv_item.first != "playback.start_seconds") {
+                kv_item.first != "stitching.stitch_frame_time" && kv_item.first != "playback.start_seconds" &&
+                !(clean_only_requested && hm::config::IsStitchingCleanupOption(kv_item.first))) {
               continue;
             }
             layer[kv_item.first] = kv_item.second;
@@ -1705,6 +1709,7 @@ absl::Status PipelineApplication::configureInstances(
         if (!clean_eligible || clean_only_action_completed_) {
           continue;
         }
+        HM_RETURN_IF_ERROR(app_ctx->configurator().validate_clean_generation(expected_owner, stitch_frame_time_set_));
       } else {
         // Canonical baseline/user/game/CLI settings must be translated before
         // active-stage inspection (notably stitching.enabled and rotation).
@@ -1716,8 +1721,10 @@ absl::Status PipelineApplication::configureInstances(
         bool stitch_frame_time_changed = false;
         HM_ASSIGN_OR_RETURN(
             stitch_frame_time_changed,
-            app_ctx->configurator().reconcile_stitch_frame_time_override(
-                stitch_frame_time_override_config_value_, expected_owner));
+            clean_only_requested ? app_ctx->configurator().reconcile_clean_stitch_frame_time(
+                                       stitch_frame_time_override_config_value_, expected_owner)
+                                 : app_ctx->configurator().reconcile_stitch_frame_time_override(
+                                       stitch_frame_time_override_config_value_, expected_owner));
         if (stitch_frame_time_changed) {
           if (!expected_owner.empty()) {
             // Reconciliation checked this guard under the game lock. A deliberate
@@ -1730,6 +1737,10 @@ absl::Status PipelineApplication::configureInstances(
           g_print("Changed stitch-frame time; stitching calibration is pending from the input stage\n");
         }
       }
+
+      // A dedicated reference edit can start a new generation with its own capture clock.
+      if (clean_only_requested)
+        HM_RETURN_IF_ERROR(app_ctx->configurator().validate_clean_playback_start(explicit_start_time_, start_time_ns_));
 
       // Now auto-configure stuff as needed, i.e. dependent pipelines or stitching (if needed)
       absl::Status configuration_status = app_ctx->complete_configuration(

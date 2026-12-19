@@ -16,30 +16,7 @@ std::string ExpectedHuginGenerationProperty(const std::string& generation) {
 }
 
 absl::StatusOr<unsigned> ResolveCalibrationFrameCount(const config::ProgramConfiguration& configuration) {
-  // These are the spellings used by the NVIDIA configurator when an explicit
-  // count is supplied for a promoted frame selection, in descending priority.
-  const char* key = "stitching.calibration_frame_count";
-  for (const char* path :
-       {"pipeline.hmstitcher.calibration-frame-count",
-        "pipeline.hmstitcher.calibration_frame_count",
-        "hstream_ui.stitching_calibration.frame_count"}) {
-    const auto rank = configuration.ranks.find(path);
-    if (rank != configuration.ranks.end() && rank->second == 3) {
-      key = path;
-      break;
-    }
-  }
-  const auto selected = get_node(configuration.values, key);
-  if (!selected || !selected->IsScalar())
-    return absl::InvalidArgumentError(std::string("Missing scalar ") + key);
-  try {
-    const auto value = selected->as<unsigned>();
-    if (value < 1 || value > 64)
-      return absl::InvalidArgumentError(std::string(key) + " must be in the range 1..64");
-    return value;
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError(std::string(key) + ": " + error.what());
-  }
+  return config::EffectiveCalibrationFrameCount(configuration.values, configuration.ranks);
 }
 
 absl::StatusOr<int> ResolveCalibrationMaxWidth(const config::ProgramConfiguration& configuration) {

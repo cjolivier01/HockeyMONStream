@@ -15,6 +15,7 @@
 #include "hstream/src/libs/program/ProgramCalibrationGeneration.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 
 namespace {
@@ -1077,6 +1078,65 @@ int main(int argc, char** argv) {
       Check(
           replay->inference.IsMap() && replay->inference.size() == 0 && !replay->tiling,
           "Replay must await the recorded vocabulary without reading current detector settings");
+    }
+
+    {
+      // A launch repairs a frame selection that a legacy YAML round-trip reformatted, in the saved
+      // file, when it reads the game. A cleanup reads the same file and leaves it: it makes the
+      // repair in the document it publishes, so that a cleanup it refuses changes nothing.
+      namespace st = hm::stitching;
+      const auto legacy_dir = game_root / "legacy";
+      const auto legacy_path = legacy_dir / "_hockeymon" / "config.yaml";
+      fs::create_directories(legacy_path.parent_path());
+      YAML::Node legacy;
+      auto plan = st::ParsePlayerFrameSelectionPlan(SelectedPlan(legacy_dir, legacy, 5 * st::kPlayerFrameSecond));
+      Check(plan.ok(), plan.status().ToString());
+      plan->context["output_rotation_degrees"] = "0.000000";
+      const auto fingerprint = st::PlayerFrameSelectionFingerprint(*plan);
+      Check(fingerprint.ok(), fingerprint.status().ToString());
+      plan->fingerprint = *fingerprint;
+      const auto image = legacy_dir / "selected.png";
+      Check(cv::imwrite(image.string(), cv::Mat::zeros(cv::Size(8, 4), CV_8UC3)), "Cannot write a selected input");
+      const auto retained = st::PublishPlayerFrameInputs(legacy_dir, *plan, {{image, image}});
+      Check(retained.ok(), retained.ToString());
+      auto selection = st::PlayerFrameSelectionPlanYaml(*plan);
+      selection["context"]["output_rotation_degrees"] = "0.0";
+      legacy["stitching"]["calibration_frame_selection"] = selection;
+      legacy["hstream_ui"]["stitching_calibration"] =
+          YAML::Load("{status: pending, invalidation_id: capture, control_points: 750, frame_count: 1}");
+      const auto degrees_after = [&](hm::program::LaunchStages stages) {
+        Write(legacy_path, legacy);
+        const auto launch = hm::program::LoadProgramLaunchConfig("legacy", config_root / "app.yaml", {}, {}, stages);
+        Check(launch.ok(), launch.status().ToString());
+        const auto saved = YAML::LoadFile(legacy_path.string());
+        return saved["stitching"]["calibration_frame_selection"]["context"]["output_rotation_degrees"]
+            .as<std::string>();
+      };
+      Check(
+          degrees_after(hm::program::LaunchStages::kCleanStitching) == "0.0",
+          "A cleanup repaired a legacy frame selection in the saved file when it read the game");
+      Check(
+          degrees_after(hm::program::LaunchStages::kPrepareCalibration) == "0.000000",
+          "A launch did not repair a legacy frame selection when it read the game");
+    }
+
+    {
+      // A config.yaml that holds no document is a game without settings for a cleanup alone, which
+      // keeps the document as it read it. A launch is told that its game layer is no map, as before.
+      const auto empty_dir = game_root / "empty";
+      fs::create_directories(empty_dir / "_hockeymon");
+      std::ofstream(empty_dir / "_hockeymon" / "config.yaml") << "# No game overrides\n";
+      const auto stages = [&](hm::program::LaunchStages stage) {
+        return hm::program::LoadProgramLaunchConfig("empty", config_root / "app.yaml", {}, {}, stage);
+      };
+      const auto cleanup = stages(hm::program::LaunchStages::kCleanStitching);
+      Check(cleanup.ok(), cleanup.status().ToString());
+      Check(cleanup->saved_game.IsNull(), "A cleanup did not keep the empty document it read");
+      const auto launch = stages(hm::program::LaunchStages::kStitching);
+      Check(
+          absl::IsInvalidArgument(launch.status()) &&
+              launch.status().message() == "Program configuration layers must be YAML maps",
+          "A launch took an empty config.yaml for a game without settings: " + launch.status().ToString());
     }
 
     // Older calibrations store synchronization in the top-level section; null

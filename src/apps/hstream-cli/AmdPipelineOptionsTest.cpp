@@ -1,5 +1,8 @@
 #include "AmdPipelineOptions.h"
 
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <iostream>
 #include <stdexcept>
 
@@ -57,13 +60,64 @@ int main() {
             !parse({"--benchmark-detection", "--force-reconfigure"}).ok() &&
             !parse({"--stitching-calibration-only", "--enable-sinks=ENCODE_FILE"}).ok(),
         "Invalid calibration mode was accepted");
+    {
+      // A cleanup opens no sink and takes every application stage; Play takes one of each.
+      using hm::program::AmdCleanMode;
+      const auto bare = [](const std::vector<std::string>& flags) {
+        std::vector<std::string> args{"hstream-cli", "-g", "game"};
+        args.insert(args.end(), flags.begin(), flags.end());
+        return hm::program::ParseAmdPipelineOptions(std::move(args));
+      };
+      auto clean = bare({"--clean"});
+      Check(clean.ok() && clean->clean == AmdCleanMode::kAll && clean->sinks.empty(), "A cleanup needs no sink");
+      clean = bare({"--clean-from-control-points", "--clean-expected-invalidation-id=solve"});
+      Check(
+          clean.ok() && clean->clean == AmdCleanMode::kControlPoints && clean->expected_invalidation == "solve",
+          "Control-point cleanup lost its scope or its guard");
+      clean = bare({"--clean", "--clean-from-control-points"});
+      Check(clean.ok() && clean->clean == AmdCleanMode::kAll, "Full cleanup wins when both scopes are named");
+      clean = bare({"--clean", "-c", "first.yaml", "-c", "second.yaml"});
+      Check(
+          clean.ok() && clean->applications == std::vector<std::string>{"first.yaml", "second.yaml"},
+          "A cleanup takes every application stage");
+      Check(!parse({"-c", "first.yaml", "-c", "second.yaml"}).ok(), "Play took a second application YAML");
+      Check(!bare({}).ok(), "Play started without a sink");
+      Check(parse({}).ok() && parse({})->clean == AmdCleanMode::kNone, "Play selected a cleanup");
+      Check(
+          !bare({"--clean", "--benchmark-stitching"}).ok() &&
+              !bare({"--clean-from-control-points", "--benchmark-detection"}).ok(),
+          "A benchmark cleaned stitching artifacts");
+      // GLib takes a value on a flag: these name the same cleanups.
+      clean = bare({"--clean=1"});
+      Check(clean.ok() && clean->clean == AmdCleanMode::kAll, "--clean=1 is not a full cleanup");
+      clean = bare({"--clean-from-control-points=1"});
+      Check(clean.ok() && clean->clean == AmdCleanMode::kControlPoints, "--clean-from-control-points=1 lost its scope");
+      // What a launch without a game or a sink is told is unchanged, and a cleanup needs only the game.
+      for (const auto& incomplete :
+           {bare({}), hm::program::ParseAmdPipelineOptions({"hstream-cli", "--enable-sinks=FAKE"})})
+        Check(
+            !incomplete.ok() && incomplete.status().message() == "Program requires --game-id and --enable-sinks",
+            "A launch without a game or a sink got another message");
+      const auto no_game = hm::program::ParseAmdPipelineOptions({"hstream-cli", "--clean"});
+      Check(!no_game.ok() && no_game.status().message() == "--game-id is required", "A cleanup without a game");
+      // An empty name is no name, for the game and for the sinks, and a cleanup's sinks are parsed too.
+      for (const auto& [arguments, message] : std::vector<std::pair<std::vector<std::string>, const char*>>{
+               {{"hstream-cli", "--clean", "--game-id="}, "--game-id is required"},
+               {{"hstream-cli", "--game-id=", "--enable-sinks=FAKE"}, "Program requires --game-id and --enable-sinks"},
+               {{"hstream-cli", "-g", "ice", "--enable-sinks="}, "Program requires --game-id and --enable-sinks"},
+               {{"hstream-cli", "-g", "ice", "--clean", "--enable-sinks="}, "Empty Program sink"}}) {
+        const auto empty = hm::program::ParseAmdPipelineOptions(arguments);
+        const std::string wanted = std::string("An empty game or sink name was not refused with: ") + message;
+        Check(!empty.ok() && empty.status().message() == message, wanted.c_str());
+      }
+    }
     result = parse({"--clip-end-time=01:02.5"});
     Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
     result = parse({"--settings-overlay", "ordered,inputs=2.yaml"});
     Check(result.ok() && result->settings_overlay == "ordered,inputs=2.yaml", "Overlay filename was split");
     result = parse({"--start-time=01:02.5", "-c", "app.yaml", "--options=a=1", "-o", "b=2"});
     Check(
-        result.ok() && result->start == 62500000000 && result->application == "app.yaml" &&
+        result.ok() && result->start == 62500000000 && result->applications == std::vector<std::string>{"app.yaml"} &&
             result->options == std::vector<std::string>{"a=1", "b=2"},
         "Launch options lost");
     result = parse({"--enable-sinks=RENDER,ENCODE_FILE", "--render-window-id=1234", "--render-realtime", "--show"});
@@ -202,6 +256,19 @@ int main() {
              {"--progress-ui", "--progress-ui-graph", "--progress-ui-no-graph"}})
       Check(!parse(extra).ok(), "A malformed progress screen launch was accepted");
     Check(!hm::program::ParseAmdPipelineOptions({"hstream-cli", "--enable-sinks=FAKE"}).ok(), "Missing game accepted");
+    // GLib's own help prints the usage and ends the process with 0. Without it --help is an option
+    // nobody knows. The parse runs in a child, so that an exit from inside it is seen as one.
+    const pid_t child = fork();
+    Check(child >= 0, "Cannot fork the parse without help");
+    if (child == 0) {
+      const auto silent =
+          hm::program::ParseAmdPipelineOptions({"hstream-cli", "-g", "game", "--clean", "--help"}, /*help=*/false);
+      _exit(silent.ok() ? 1 : 17);
+    }
+    int status = 0;
+    Check(
+        waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 17,
+        "A parse without help took --help or ended the process");
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
