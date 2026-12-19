@@ -886,7 +886,7 @@ std::vector<unsigned char> read_bytes(const fs::path& path) {
   return std::vector<unsigned char>((std::istreambuf_iterator<char>(input)), {});
 }
 
-const std::array<const char*, 8> kOutputs{
+const std::array<const char*, 9> kOutputs{
     "mapping_0000.tif",
     "mapping_0000_x.tif",
     "mapping_0000_y.tif",
@@ -894,7 +894,8 @@ const std::array<const char*, 8> kOutputs{
     "mapping_0001_x.tif",
     "mapping_0001_y.tif",
     "seam_file.png",
-    "panorama.tif"};
+    "panorama.tif",
+    "s.png"};
 
 bool no_outputs(const fs::path& directory) {
   return std::none_of(kOutputs.begin(), kOutputs.end(), [&](const char* name) { return fs::exists(directory / name); });
@@ -1130,6 +1131,23 @@ bool artifact_tests(const fs::path& root, stitching::PanoramaArtifactFormat form
           cv::norm(published, expected, cv::NORM_INF) == 0,
       depth + "panorama.tif must be the composed panorama");
 
+  // The scoreboard selector shows s.png and saves corners in its coordinates,
+  // which the play cropper samples out of the stitched canvas. It is published
+  // here, from this render's own maps and seam, so that those are the same
+  // picture; a canvas captured from a running graph need not be.
+  cv::Mat canvas = cv::imread((directory / "s.png").string(), cv::IMREAD_UNCHANGED), canvas_expected;
+  cv::Mat narrowed = *panorama;
+  if (bits != 8)
+    panorama->convertTo(narrowed, CV_8UC4, 1.0 / 257.0);
+  cv::cvtColor(narrowed, canvas_expected, cv::COLOR_RGBA2BGR);
+  ok &= expect(
+      canvas.type() == CV_8UC3 && canvas.size() == maps->canvas.size(),
+      depth + "s.png must be an 8-bit BGR picture of the whole canvas");
+  ok &= expect(
+      canvas.size() == canvas_expected.size() && canvas.type() == canvas_expected.type() &&
+          cv::norm(canvas, canvas_expected, cv::NORM_INF) == 0,
+      depth + "s.png must be the composed panorama, so selected corners land where the cropper samples");
+
   // The validators calibration runs on a staged render leave these files alone.
   const auto before_maps = read_bytes(directory / "mapping_0000_x.tif");
   const auto before_seam = read_bytes(directory / "seam_file.png");
@@ -1179,8 +1197,12 @@ bool artifact_tests(const fs::path& root, stitching::PanoramaArtifactFormat form
       seam_written_last(directory) && seam_written_last(again),
       depth + "the seam must be written after the six mapping files");
   *load_bytes = 0;
+  // Neither of the two pictures is loaded by a stitcher: panorama.tif is the
+  // visual check of a calibration and s.png is the scoreboard selector's
+  // canvas. Both forms publish the same s.png, so counting it here would only
+  // dilute the ratio this measures.
   for (const char* name : kOutputs)
-    if (std::string(name) != "panorama.tif")
+    if (std::string(name) != "panorama.tif" && std::string(name) != "s.png")
       *load_bytes += fs::file_size(directory / name);
   return ok;
 }

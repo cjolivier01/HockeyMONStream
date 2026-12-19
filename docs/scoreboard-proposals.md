@@ -1,5 +1,36 @@
 # Scoreboard selector proposals
 
+## The selector canvas
+
+`_hockeymon/s.png` is what the selector puts in front of the operator, and
+`rink.scoreboard.perspective_polygon` holds the corners they pick in its
+coordinates. The play cropper samples those coordinates out of the stitched
+canvas, so the two pictures have to be the same calibration.
+
+`RenderPanoramaArtifacts` publishes it, from the maps and the seam of that
+render, beside `panorama.tif`. It is the same calibration as the maps the
+cropper samples by construction rather than by a check, and it exists as soon
+as calibration does.
+
+It used to have no producer of its own. The play cropper wrote it only when it
+was missing or zero length, from whatever frame the running graph was on, and
+the rink-mask transaction re-staged whatever bytes were already there into the
+new generation. `OpenCanvas` compares the canvas size against the
+stitched-output generation and nothing else, so a recalibration that landed on
+the same canvas size carried the old picture forward and passed every check:
+the operator selected correctly on a stale canvas and the overlay sampled a
+window beside the scoreboard. One game was out by 146 px in x and 62 px in y
+at the scoreboard, which left about a quarter of the board inside the overlay.
+
+The upstream cause of that stale picture is in the stitcher, not here. A
+re-render of the same Hugin project keeps the generation id and replaces the
+derived files, so a graph still stitching with the earlier maps passed the
+generation-only check at the rink-mask input publication and stamped its frame
+with the identity of the maps now on disk. The rink mask detected on that
+frame, and the canvas published beside it, were then bound to maps that did
+not draw them. The stitcher compares the artifact revision as well; see the
+comment at that publication in `stitcher.cpp`.
+
 When `rink.scoreboard.perspective_polygon` is missing, the native selector
 proposes a quadrilateral from the October 15 Mask2Former R50 scoreboard model
 (best iteration 4000). The desktop dialog and browser show the same editable

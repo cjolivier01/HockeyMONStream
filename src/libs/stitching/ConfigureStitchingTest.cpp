@@ -4032,6 +4032,52 @@ std::optional<hm::stitching::StitchArtifactContentIdentity> published_identity(c
   return bound.ok() ? *bound : std::nullopt;
 }
 
+// Re-rendering the same Hugin project keeps the generation id and replaces the derived files, so
+// the generation id alone cannot tell a graph holding the earlier maps that the published ones are
+// no longer its own. The artifact revision can, which is why the stitcher compares it before
+// publishing a rink-mask input taken from the canvas it is still stitching.
+bool expect_artifact_revision_follows_a_rerender(const fs::path& tmpdir) {
+  using hm::stitching::lock_stitching_artifacts_for_stitcher;
+  const fs::path dir = tmpdir / "artifact_revision_rerender";
+  struct Loaded {
+    std::string generation;
+    std::string revision;
+  };
+  const auto load = [&]() -> std::optional<Loaded> {
+    auto locked = lock_stitching_artifacts_for_stitcher(dir.string());
+    if (!locked.ok() || !locked->artifact_lock)
+      return std::nullopt;
+    return Loaded{locked->generation_id, locked->artifact_revision};
+  };
+  fs::remove_all(dir);
+  if (!write_compact_stitching_artifacts(dir))
+    return false;
+  const auto before = load();
+  if (!before.has_value() || before->revision.empty()) {
+    std::cerr << "A stitcher load must report the artifact revision it took its maps from" << std::endl;
+    return false;
+  }
+  // The same project, rendered again over the same directory.
+  if (!write_compact_stitching_artifacts(dir))
+    return false;
+  const auto after = load();
+  if (!after.has_value())
+    return false;
+  if (after->generation != before->generation) {
+    std::cerr << "Re-rendering the same project must keep its generation id, which is what makes the "
+                 "generation-only check insufficient: "
+              << before->generation << " became " << after->generation << std::endl;
+    return false;
+  }
+  if (after->revision == before->revision) {
+    std::cerr << "Re-rendering must change the artifact revision, or a graph holding the earlier maps "
+                 "cannot tell that the published ones are not its own"
+              << std::endl;
+    return false;
+  }
+  return true;
+}
+
 // The stitcher's first load after an in-process render takes the renderer's images, and only
 // then: the published sidecar has to name that render with its bindings unchanged, one load
 // gets the images, and what was published is still checked afterwards.
@@ -4990,6 +5036,10 @@ int main() {
 
   if (!expect_stitcher_load_takes_rendered_images(tmpdir)) {
     finish(tmpdir, 67);
+  }
+
+  if (!expect_artifact_revision_follows_a_rerender(tmpdir)) {
+    finish(tmpdir, 71);
   }
 
   if (!expect_handed_over_load_reads_the_files_after_a_wrong_hash(tmpdir)) {
