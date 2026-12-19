@@ -241,6 +241,12 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   std::unique_ptr<STITCHER_RGB10_FP16> stitcher_rgb10_fp16_ ABSL_GUARDED_BY(stitcher_mu_);
   std::optional<stitching::StitchSourceSizes> source_sizes_ ABSL_GUARDED_BY(stitcher_mu_);
   std::string hugin_generation_id_ ABSL_GUARDED_BY(stitcher_mu_);
+  // The artifact revision the loaded maps came from. The generation id names
+  // the Hugin project, which a re-render of that same project leaves alone;
+  // this also covers the derived files that re-render replaces, so it is what
+  // tells a graph still stitching with the earlier maps that the ones on disk
+  // are no longer its own.
+  std::string hugin_artifact_revision_ ABSL_GUARDED_BY(stitcher_mu_);
   bool validated_artifact_load_failed_{false} ABSL_GUARDED_BY(stitcher_mu_);
   std::string config_file_;
   std::string calibration_invalidation_id_;

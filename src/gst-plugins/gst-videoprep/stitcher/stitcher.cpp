@@ -271,6 +271,7 @@ void StitcherPriv::Shutdown() {
     stitcher_fp16_.reset();
     stitcher_rgb10_fp16_.reset();
     hugin_generation_id_.clear();
+    hugin_artifact_revision_.clear();
     validated_artifact_load_failed_ = false;
   }
   high_bit_left_.reset();
@@ -871,6 +872,7 @@ absl::Status StitcherPriv::ensure_stitcher() {
     }
     source_sizes_ = artifacts->source_sizes;
     hugin_generation_id_ = std::move(artifacts->generation_id);
+    hugin_artifact_revision_ = artifacts->artifact_revision;
     update_canvas_hints(control_masks.canvas_width(), control_masks.canvas_height());
     artifacts->artifact_lock.reset();
     build_stitcher(control_masks);
@@ -1489,6 +1491,7 @@ absl::Status StitcherPriv::configure_one_pass_from_frame_pairs(
         stitcher_fp16_.reset();
         stitcher_rgb10_fp16_.reset();
         hugin_generation_id_.clear();
+        hugin_artifact_revision_.clear();
         update_canvas_hints(0, 0);
       }
       configured_during_run_ = true;
@@ -2719,9 +2722,11 @@ absl::Status StitcherPriv::GenerateOutput(
     hm::surface::Surface logical_output_surface(&logical_output_params);
 
     std::string hugin_generation;
+    std::string hugin_artifact_revision;
     {
       absl::MutexLock lk(&stitcher_mu_);
       hugin_generation = hugin_generation_id_;
+      hugin_artifact_revision = hugin_artifact_revision_;
     }
     std::string output_generation;
     HM_ASSIGN_OR_RETURN(
@@ -2873,7 +2878,21 @@ absl::Status StitcherPriv::GenerateOutput(
             HM_ASSIGN_OR_RETURN(
                 identity,
                 stitching::stitch_artifact_content_identity_locked(hm::game_storage::StateDirectory(config_file_)));
-            if (identity.generation_id != hugin_generation)
+            // The generation id alone does not say the maps are still this
+            // graph's. It names the Hugin project, and a re-render of the same
+            // project keeps it while replacing autooptimiser_out.pto, the
+            // coordinate maps and the seam. A graph that loaded the earlier
+            // maps and is still stitching with them therefore passes a
+            // generation-only check, and the frame below is published, and the
+            // rink mask and scoreboard canvas built from it are bound, to maps
+            // that did not draw it. The artifact revision covers those derived
+            // files, so compare it too. A load that recorded none, which no
+            // load that reached a stitcher does, keeps the old check.
+            std::string current_artifact_revision;
+            HM_ASSIGN_OR_RETURN(
+                current_artifact_revision, stitching::stitch_artifact_revision_locked(config_file_));
+            if (identity.generation_id != hugin_generation ||
+                (!hugin_artifact_revision.empty() && current_artifact_revision != hugin_artifact_revision))
               return report_calibration_failure(absl::AbortedError("Rink-mask input mapping changed"));
             identity_timer.Stop();
             if (mask_preparation_) {
