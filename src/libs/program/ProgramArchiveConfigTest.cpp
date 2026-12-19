@@ -161,12 +161,21 @@ int main(int argc, char** argv) {
       Check(
           result->size() == 3 && phone.kind == "program-mobile" && phone.sink_id == 7 &&
               phone.path == directory / "program_mobile_output.mp4" && phone.output.width == 3840 &&
-              phone.output.height == 2160 && phone.output.width == upload.output.width &&
-              phone.output.height == upload.output.height && phone.output.bitrate_kbps == 20000 &&
+              phone.output.height == 2160 && phone.output.bitrate_kbps == 20000 &&
               phone.output.bitrate_kbps != upload.output.bitrate_kbps && phone.output.keyframe_interval == 120 &&
               !phone.hevc && result->at("ENCODE_FILE").hevc && upload.hevc,
           "Baseline mobile archive geometry, bitrate or keyframe interval changed");
     }
+    // The case above cannot tell the ceiling from Program: the shipped
+    // runtime.amd.output is 3840x2160, so the fit is scale 1.0 either way and
+    // the assertion holds even with no ceiling in the resolver at all. Only a
+    // Program larger than the ceiling separates them, so pin it here as well.
+    result = mobile({"runtime.amd.output.width=7680,runtime.amd.output.height=4320"});
+    Check(
+        result.ok() && result->at("ENCODE_FILE").output.width == 7680 &&
+            result->at("ENCODE_PROGRAM_MOBILE_FILE").output.width == 3840 &&
+            result->at("ENCODE_PROGRAM_MOBILE_FILE").output.height == 2160,
+        "The baseline mobile ceiling did not bound a Program larger than it");
     result = mobile({"video_out.program_mobile.interpolation=nicest,pipeline.sink6.interpolation-method=bilinear"});
     Check(
         result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").interpolation == ArchiveInterpolation::kNicest &&

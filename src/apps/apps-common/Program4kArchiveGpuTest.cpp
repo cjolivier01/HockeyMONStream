@@ -11,18 +11,21 @@
 GST_DEBUG_CATEGORY(NVDS_APP);
 
 // Exercise the real sink factory: a full-resolution Program archive and its
-// optional upload and H.264 copies must each negotiate their own size without
-// CPU readback. The two copies share a size under the shipped ceilings, so
-// what this proves is that each branch reaches its own, not that they differ;
-// ProgramArchiveConfigTest covers a mobile ceiling of its own. The mobile
-// copy's ceiling is configured rather than a format contract, so a missing one
-// must fail the factory instead of meaning "unlimited".
+// optional upload and H.264 copies must negotiate different sizes without CPU
+// readback. The mobile copy's ceiling is configured rather than a format
+// contract, so a missing one must fail the factory instead of meaning
+// "unlimited".
 namespace {
-// The shipped ceiling, so the encode this exercises is the 4K H.264 one that
-// ships. Level 5.2 is the furthest this route asks NVENC for, and the factory
-// clamps to the card's own H.264 limits before it gets there.
+// The first size runs the shipped ceiling, so the encode this exercises is the
+// 4K H.264 one that ships: Level 5.2 is the furthest this route asks NVENC
+// for, and the factory clamps to the card's own H.264 limits before it gets
+// there. The rest run a ceiling of their own, because at the shipped one this
+// branch resolves the same size as the 4K copy, and swapping it for that
+// copy's fixed UHD clamp would go unnoticed.
 constexpr int kMobileMaxWidth = 3840;
 constexpr int kMobileMaxHeight = 2160;
+constexpr int kMobileAltWidth = 2560;
+constexpr int kMobileAltHeight = 1440;
 std::pair<int, int> fitted(std::pair<int, int> size, int max_width, int max_height) {
   const double scale = std::min({1.0, double(max_width) / size.first, double(max_height) / size.second});
   return {int(size.first * scale) & ~1, int(size.second * scale) & ~1};
@@ -51,6 +54,9 @@ int main(int argc, char** argv) {
       !hm::interpolation_method_from_string("bogus").has_value();
   for (const auto& size : {std::make_pair(4096, 2304), std::make_pair(4096, 2048), std::make_pair(1920, 1080)}) {
     const bool override_with_cubic = size == std::make_pair(4096, 2304);
+    const bool shipped_ceiling = size == std::make_pair(4096, 2304);
+    const int mobile_max_width = shipped_ceiling ? kMobileMaxWidth : kMobileAltWidth;
+    const int mobile_max_height = shipped_ceiling ? kMobileMaxHeight : kMobileAltHeight;
     gchar* paths[3]{};
     NvDsSinkSubBinConfig configs[3]{};
     for (int i = 0; i < 3; ++i) {
@@ -69,8 +75,8 @@ int main(int argc, char** argv) {
       configs[i].encoder_config.bitrate = i == 2 ? 20000000 : 45000000;
       configs[i].encoder_config.output_file_path = paths[i];
       if (i == 2) {
-        configs[i].encoder_config.max_output_width = kMobileMaxWidth;
-        configs[i].encoder_config.max_output_height = kMobileMaxHeight;
+        configs[i].encoder_config.max_output_width = mobile_max_width;
+        configs[i].encoder_config.max_output_height = mobile_max_height;
         configs[i].encoder_config.iframeinterval = 120;
         configs[i].encoder_config.iframeinterval_set = TRUE;
       }
@@ -165,7 +171,7 @@ int main(int argc, char** argv) {
       g_free(debug);
     }
     const auto copy_size = fitted(size, 3840, 2160);
-    const auto mobile_size = fitted(size, kMobileMaxWidth, kMobileMaxHeight);
+    const auto mobile_size = fitted(size, mobile_max_width, mobile_max_height);
     for (int i = 0; i < 3; ++i) {
       GstPad* pad = gst_element_get_static_pad(sinks.sub_bins[i].encoder, "sink");
       GstCaps* caps = gst_pad_get_current_caps(pad);

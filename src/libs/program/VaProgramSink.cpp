@@ -396,14 +396,34 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
     auto* encoder_input = encoder ? gst_element_get_static_pad(encoder, "sink") : nullptr;
     auto* supported = encoder_input ? gst_pad_query_caps(encoder_input, nullptr) : nullptr;
     const bool compatible = supported && gst_caps_can_intersect(supported, impl->pool->caps());
+    std::string supported_description;
+    if (supported && !compatible) {
+      gchar* text = gst_caps_to_string(supported);
+      if (text) {
+        supported_description = text;
+        g_free(text);
+      }
+    }
     if (supported)
       gst_caps_unref(supported);
     if (encoder_input)
       gst_object_unref(encoder_input);
     if (!compatible) {
+      // Name the size and what the encoder offered. This route carries whatever
+      // video_out.program_mobile asks for and the archive readback requires the
+      // configured size exactly, so there is nothing to fit it to: the run has
+      // to stop, and the operator needs to see which number to lower. Only at a
+      // UHD ceiling is this reachable at all; 1080p fit every VCN.
+      if (supported_description.empty())
+        supported_description = "nothing";
+      const char* const format = gst_video_format_to_string(GST_VIDEO_INFO_FORMAT(&config.video));
+      auto status = absl::InvalidArgumentError(
+          "The selected VA encoder cannot accept " + std::to_string(GST_VIDEO_INFO_WIDTH(&config.video)) + "x" +
+          std::to_string(GST_VIDEO_INFO_HEIGHT(&config.video)) + " " + (format ? format : "an unnamed format") +
+          "; it accepts " + supported_description);
       if (encoder)
         gst_object_unref(encoder);
-      return absl::InvalidArgumentError("The selected VA encoder cannot accept the output dimensions or format");
+      return status;
     }
     if (!SetUnsigned(encoder, "bitrate", config.bitrate_kbps) ||
         !SetUnsigned(encoder, "key-int-max", config.keyframe_interval)) {
