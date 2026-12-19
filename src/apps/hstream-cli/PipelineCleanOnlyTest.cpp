@@ -82,8 +82,17 @@ int main(int argc, char** argv) {
     }
     int status = 0;
     const bool exited = child > 0 && ::waitpid(child, &status, 0) == child && WIFEXITED(status);
-    last_exit_code = exited ? WEXITSTATUS(status) : -1;
-    return exited && last_exit_code == 0;
+    if (!exited) {
+      // A launcher that a signal ended has refused nothing: no case takes that for an answer.
+      std::cerr << "FAIL: the launcher did not exit by itself:";
+      for (const char* flag : clean_flags)
+        std::cerr << ' ' << flag;
+      std::cerr << '\n';
+      fs::remove_all(root);
+      std::exit(1);
+    }
+    last_exit_code = WEXITSTATUS(status);
+    return last_exit_code == 0;
   };
 
   const fs::path full_game = root / "games" / "clean-only-test";
