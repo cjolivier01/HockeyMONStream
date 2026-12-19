@@ -396,14 +396,36 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
     auto* encoder_input = encoder ? gst_element_get_static_pad(encoder, "sink") : nullptr;
     auto* supported = encoder_input ? gst_pad_query_caps(encoder_input, nullptr) : nullptr;
     const bool compatible = supported && gst_caps_can_intersect(supported, impl->pool->caps());
+    std::string supported_description;
+    if (supported && !compatible) {
+      gchar* text = gst_caps_to_string(supported);
+      if (text) {
+        supported_description = text;
+        g_free(text);
+      }
+    }
     if (supported)
       gst_caps_unref(supported);
     if (encoder_input)
       gst_object_unref(encoder_input);
     if (!compatible) {
-      if (encoder)
-        gst_object_unref(encoder);
-      return absl::InvalidArgumentError("The selected VA encoder cannot accept the output dimensions or format");
+      // Name the size and what the encoder offered. An archive carries the
+      // size its configuration resolved and the readback requires that size
+      // exactly, so there is nothing to fit it to: the run has to stop, and the
+      // operator needs to see which number to lower. The mobile route is the
+      // one this became reachable for, its ceiling having moved to UHD; at
+      // 1080p every VCN took it.
+      if (supported_description.empty())
+        supported_description = "nothing";
+      const char* const format = gst_video_format_to_string(GST_VIDEO_INFO_FORMAT(&config.video));
+      if (!encoder)
+        return absl::InternalError("The encoded output graph has no encoder to negotiate with");
+      auto status = absl::InvalidArgumentError(
+          "The selected VA encoder cannot accept " + std::to_string(GST_VIDEO_INFO_WIDTH(&config.video)) + "x" +
+          std::to_string(GST_VIDEO_INFO_HEIGHT(&config.video)) + " " + (format ? format : "an unnamed format") +
+          "; it accepts " + supported_description);
+      gst_object_unref(encoder);
+      return status;
     }
     if (!SetUnsigned(encoder, "bitrate", config.bitrate_kbps) ||
         !SetUnsigned(encoder, "key-int-max", config.keyframe_interval)) {

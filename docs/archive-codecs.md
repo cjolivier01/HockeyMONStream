@@ -1,8 +1,14 @@
 # Archive encoding policy
 
 New mobile Program archives use H.264 High, 8-bit 4:2:0 on NVIDIA and AMD.
-Existing mobile bitrate, ceiling and keyframe settings still apply. Old saved
-HEVC codec/profile settings cannot change this route's format. Other desktop
+The route's ceiling, bitrate and keyframe interval come from
+`video_out.program_mobile`, and a configuration that sets them keeps its own
+values; the baseline ships 3840x2160 at 24 Mbit/s. At that size the stream is
+High profile at Level 5.2 and 59.94 fps, and the frame rate is what a device
+refuses first: phone decoders that manage 4K60 in HEVC commonly cap H.264 at
+4K30, so this no longer plays everywhere the 1080p copy did. A smaller ceiling
+widens the set of devices that take it. Old saved HEVC
+codec/profile settings cannot change this route's format. Other desktop
 archives retain their existing HEVC settings.
 
 The web service sets `video_out.prefer_h264: true` in each private runtime

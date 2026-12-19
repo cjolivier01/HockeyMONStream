@@ -154,15 +154,48 @@ int main(int argc, char** argv) {
     result = mobile();
     Check(result.ok(), result.status().ToString());
     {
+      // The baseline ceiling is UHD, so this copy carries the 4K copy's
+      // picture. What separates them here is codec, bitrate and, on this
+      // resolver's Main 10 archives, bit depth.
       const auto& phone = result->at("ENCODE_PROGRAM_MOBILE_FILE");
+      const auto& upload = result->at("ENCODE_PROGRAM_4K_FILE");
       Check(
           result->size() == 3 && phone.kind == "program-mobile" && phone.sink_id == 7 &&
-              phone.path == directory / "program_mobile_output.mp4" && phone.output.width == 1920 &&
-              phone.output.height == 1080 && phone.output.bitrate_kbps == 6000 &&
-              phone.output.keyframe_interval == 120 && !phone.hevc && result->at("ENCODE_FILE").hevc &&
-              result->at("ENCODE_PROGRAM_4K_FILE").hevc,
+              phone.path == directory / "program_mobile_output.mp4" && phone.output.width == 3840 &&
+              phone.output.height == 2160 && phone.output.bitrate_kbps == 24000 &&
+              // This fixture gives no source density, so ENCODE_FILE keeps Program's own bitrate.
+              // The clause catches the mobile write landing on the shared Program struct rather
+              // than on this archive; the literal above is what pins the value itself.
+              phone.output.bitrate_kbps != result->at("ENCODE_FILE").output.bitrate_kbps &&
+              phone.output.keyframe_interval == 120 &&
+              !phone.hevc && result->at("ENCODE_FILE").hevc && upload.hevc,
           "Baseline mobile archive geometry, bitrate or keyframe interval changed");
     }
+    // The case above cannot tell the ceiling from Program: the shipped
+    // runtime.amd.output is 3840x2160, so the fit is scale 1.0 either way and
+    // the assertion holds even with no ceiling in the resolver at all. Only a
+    // Program larger than the ceiling separates them, so pin it here as well.
+    // Use the real Program shape rather than a round multiple: 7466x4200 is
+    // height-bound and truncates to 3838, so this also pins the even mask that
+    // a 2x reduction would hide.
+    result = mobile({"runtime.amd.output.width=7466,runtime.amd.output.height=4200"});
+    Check(
+        result.ok() && result->at("ENCODE_FILE").output.width == 7466 &&
+            result->at("ENCODE_PROGRAM_MOBILE_FILE").output.width == 3838 &&
+            result->at("ENCODE_PROGRAM_MOBILE_FILE").output.height == 2160,
+        "The baseline mobile ceiling did not bound a Program larger than it");
+    // Every other mobile case here is height-bound against a 16:9 Program, so
+    // the baseline's max_width could hold any value at all and they would all
+    // still pass. A Program wider than 16:9 is what reads it. Dropping the
+    // width leg entirely stays invisible even here, because the compiled-in
+    // UHD clamp this route falls back to carries the same 3840; that is a
+    // consequence of the shipped ceiling equalling the clamp, not a gap a
+    // config case can close.
+    result = mobile({"runtime.amd.output.width=5120,runtime.amd.output.height=2160"});
+    Check(
+        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.width == 3840 &&
+            result->at("ENCODE_PROGRAM_MOBILE_FILE").output.height == 1620,
+        "The baseline mobile ceiling's width did not bound a wider Program");
     result = mobile({"video_out.program_mobile.interpolation=nicest,pipeline.sink6.interpolation-method=bilinear"});
     Check(
         result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").interpolation == ArchiveInterpolation::kNicest &&
@@ -174,11 +207,12 @@ int main(int argc, char** argv) {
     // The camera's bits-per-pixel is what this route exists to not inherit.
     result = mobile({}, hm::make_bitrate_per_pixel(100000000, 5312, 2988));
     Check(
-        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.bitrate_kbps == 6000,
+        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.bitrate_kbps == 24000,
         "Source bitrate density leaked into the mobile archive");
-    result = mobile({"video_out.bit_rate=20000000"});
+    // Distinct from the baseline's own mobile bitrate, so a leak is visible in the result.
+    result = mobile({"video_out.bit_rate=33000000"});
     Check(
-        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.bitrate_kbps == 6000,
+        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.bitrate_kbps == 24000,
         "Program-wide bitrate leaked into the independent mobile branch");
     result = mobile({"video_out.program_mobile.bitrate=4000000,video_out.program_mobile.max_height=720"});
     Check(

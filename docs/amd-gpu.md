@@ -1839,6 +1839,41 @@ Use `RENDER` for a GL preview, optionally with `--render-window-id=XID` and
 Both use HEVC Main 10. `ENCODE_PROGRAM_MOBILE_FILE` writes H.264 High
 within the configured mobile size. Each `HSTREAM_OUTPUT` archive record
 reports the codec of its own stream.
+
+`ENCODE_FILE` and `ENCODE_PROGRAM_4K_FILE` produce the same file on this
+backend, and selecting both spends two encode sessions on it. With the mobile
+ceiling also at UHD the set is three wide: a run asking for all of them gets
+three 3840x2160 files from one picture, differing only in that the third is
+H.264 and asks a bitrate of its own. The 4K copy fits Program inside 3840x2160
+and the shipped `runtime.amd.output` already renders Program at exactly that,
+so the two agree on size, codec and profile. They agree on bitrate too
+wherever the cameras report one, since both then take the same bits per pixel
+over the same pixels; without that metadata they diverge, because sink6
+carries a 45 Mbit/s fallback and `ENCODE_FILE` does not. Measured on an RX
+9060 XT with both selected, each wrote HEVC Main 10 at 3840x2160 and
+19,495,027 bit/s — the same stream twice. That figure is what the encoder
+spent, not what it was asked for: those cameras give 3.52 bits per pixel, so
+the request was nearer 29 Mbit/s. NVIDIA does not have this, because its
+Program is the full crop. Both sinks ship disabled, so a run only pays for it
+by asking for both; there is no preflight that notices. Raising
+`runtime.amd.output` to the crop size would make the copy a real reduction,
+at the cost of encoding Program at that size on one VCN.
+
+The two backends disagree about a mobile size the encoder will not take, and
+the shipped UHD ceiling is the first one that can reach the disagreement; at
+1080p every VCN accepted it. NVIDIA intersects the configured ceiling with the
+card's own H.264 limits and fits the picture inside the result, so it writes a
+file smaller than the configuration asked for. Its `g_message` prints the
+already-intersected bound as the "encoder maximum", so it cannot tell an
+operator whether the card or their own ceiling shrank it; the card's own
+limits are logged separately at `GST_INFO` level. AMD has no fit:
+`VaProgramSink` reports what the encoder refused and the run fails. The
+streaming runner would catch a quietly smaller file anyway, because its
+archive readback requires the configured size exactly; the default runner
+performs no such readback, so there the sink's refusal is the only guard.
+Neither selects an H.264 level. On the RX 9060 XT `vah264enc` accepts
+96-4096 by 32-4096 in NV12, so UHD is comfortably inside it there.
+
 `--options=video_out.output_video_path=/path/to/new.mp4` selects an explicit
 Program filename. Sink names may be comma-separated. Rendering needs an available
 display; a headless host
@@ -2846,9 +2881,13 @@ allows more than one picture to be outstanding; a branch that has not taken
 its picture still holds the cropper back through its queue. The default AMD
 runner validates and logs the archive's filter setting, then renders the crop
 again at each archive's size with its own kernel, which is bilinear and
-averages a reduction of 1.75x or more. With the shipped `runtime.amd.output`
-the Program and 4K sizes are both 3840x2160, so of the Program outputs only
-the mobile copy is resized.
+averages a reduction of 1.75x or more. Each archive is rendered from the
+panorama crop and not from Program, so that reduction is there whatever
+`runtime.amd.output` says, and the archive's configured filter selects nothing
+because the kernel is fixed. This opt-in streaming runner is the opposite: it
+resizes each branch from Program with that archive's own `interpolation`, so
+the key is live here — and with the shipped sizes all 3840x2160 there is no
+reduction left for it to make.
 
 Every archive, `FAKE` and the Program preview read the recorded camera audio,
 each through a reader of its own. An archive carries it and the Program

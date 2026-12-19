@@ -2273,8 +2273,14 @@ def run_case(cli, game, start, directory, case, streaming=False):
                     "program-mobile": (directory / (case + "-mobile.mp4"), "h264")}
     # The three-archive cases name the Program size and the mobile bound themselves, so the size each archive
     # must have is known before the run says anything: Program as named, the 4K copy inside 3840x2160, and the
-    # mobile copy inside its bound.
-    archive_sizes = {"program": (3840, 2160), "program-4k": (3840, 2160), "program-mobile": (1920, 1080)}
+    # mobile copy inside its bound. The bound below is a literal that matches the shipped ceiling rather than
+    # the baseline's own value, so lowering the baseline leaves this running UHD; it is here to put 4K H.264
+    # through the VA encoder. No host can run this case today - it needs a game with both a saved calibration
+    # and a saved scoreboard polygon, and none has both - so these sizes are checked by a direct three-archive
+    # run instead, which confirms an RX 9060 XT takes 4096x2304 HEVC and both 3840x2160 copies at once.
+    # Program is larger than both copies, so a copy standing in for it cannot pass; the two copies are the same
+    # size as each other, and only the per-file codec check separates those.
+    archive_sizes = {"program": (4096, 2304), "program-4k": (3840, 2160), "program-mobile": (3840, 2160)}
     args = [
         cli, "-g", game, "--enable-sources=URI-MULTIPLE",
         "--enable-sinks=" + sinks,
