@@ -1137,6 +1137,100 @@ inline bool CheckEmptyWorkerVariables(const fs::path& game, const Launcher& laun
   return true;
 }
 
+// A worker variable or a recorded value that is no count stops a cleanup with the game as it
+// was, wherever the cleanup compares it with a pending solve or would stamp a new solve with it.
+// A cleanup that does neither is not held to a worker variable. A frame count is 1 to 64.
+inline bool CheckMalformedSampling(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const std::string guard = "--clean-expected-invalidation-id=solve";
+  const std::string edit = "--stitch-frame-time=00:00:02";
+  const auto pending = PendingSolve();
+  auto finished = PendingSolve();
+  finished["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+  finished["hstream_ui"]["stitching_calibration"].remove("stale_from");
+  const auto empty = YAML::Load("{}");
+  const auto refused = [&](const YAML::Node& saved, const std::vector<std::string>& flags) {
+    files.Write(saved);
+    return !files.run(flags) && files.Kept(saved);
+  };
+  for (const auto& [name, value] : std::vector<std::pair<const char*, const char*>>{
+           {"HM_MAX_CONTROL_POINTS", "many"},
+           {"HM_MAX_CONTROL_POINTS", "0"},
+           {"HM_MAX_CONTROL_POINTS", "+750"},
+           {"HM_STITCH_CALIBRATION_FRAME_COUNT", "few"},
+           {"HM_STITCH_CALIBRATION_FRAME_COUNT", "0"},
+           {"HM_STITCH_CALIBRATION_FRAME_COUNT", "+3"},
+           {"HM_STITCH_CALIBRATION_FRAME_COUNT", "65"}}) {
+    setenv(name, value, 1);
+    const bool compared = refused(pending, {"--clean"}) && refused(pending, {"--clean", guard}) &&
+        refused(pending, {"--clean-from-control-points"}) && refused(pending, {"--clean", guard, edit});
+    const bool stamped = refused(finished, {"--clean", edit}) && refused(empty, {"--clean", edit});
+    files.Write(finished);
+    const bool passed_by = files.run({"--clean"}) && !fs::exists(files.seam);
+    unsetenv(name);
+    const std::string setting = std::string(name) + "=" + value;
+    if (!compared)
+      return Failed(setting + " did not stop the cleanup of a pending solve with the game as it was");
+    if (!stamped)
+      return Failed(setting + " did not stop a reference edit that starts a solve with the game as it was");
+    if (!passed_by)
+      return Failed(setting + " stopped the cleanup of a finished calibration, which reads no worker variable");
+  }
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "64", 1);
+  files.Write(empty);
+  const bool most = files.run({"--clean", edit}) && !fs::exists(files.seam);
+  const int most_frames = most ? files.Load()["hstream_ui"]["stitching_calibration"]["frame_count"].as<int>(0) : 0;
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  if (most_frames != 64)
+    return Failed("a worker's frame count of 64 was refused or was not the new solve's");
+  // The same for what a pending stamp records, with and without an owner.
+  struct Recorded {
+    const char* key;
+    int value;
+    bool valid;
+  };
+  for (const auto& [key, value, valid] :
+       {Recorded{"frame_count", 64, true},
+        Recorded{"frame_count", 65, false},
+        Recorded{"frame_count", 0, false},
+        Recorded{"control_points", 0, false}}) {
+    auto recorded = PendingSolve();
+    recorded["hstream_ui"]["stitching_calibration"][key] = value;
+    for (const auto& flags : std::vector<std::vector<std::string>>{{"--clean"}, {"--clean", guard}}) {
+      files.Write(recorded);
+      const bool cleaned = files.run(flags);
+      if (cleaned != valid || (valid ? fs::exists(files.seam) : !files.Kept(recorded)))
+        return Failed(
+            std::string("a pending stamp with ") + key + ": " + std::to_string(value) +
+            (valid ? " was not cleaned" : " was cleaned, or its refusal changed the game"));
+    }
+  }
+  // What a finished calibration records is read only where a reference edit takes it for the new
+  // solve.
+  for (const auto& [key, value, valid] :
+       {Recorded{"control_points", 0, false}, Recorded{"frame_count", 0, false}, Recorded{"frame_count", 65, false}}) {
+    auto recorded = YAML::Clone(finished);
+    recorded["hstream_ui"]["stitching_calibration"][key] = value;
+    const std::string what = std::string(key) + " of " + std::to_string(value);
+    if (!refused(recorded, {"--clean", edit}))
+      return Failed("a reference edit took a finished calibration's " + what + " for its solve");
+    files.Write(recorded);
+    if (!files.run({"--clean"}) || fs::exists(files.seam))
+      return Failed("a finished calibration's " + what + " stopped a cleanup that does not read it");
+  }
+  // A stamp and the game's canonical key have to name the same frame count.
+  auto canonical = PendingSolve();
+  canonical["stitching"]["calibration_frame_count"] = 5;
+  if (!refused(canonical, {"--clean"}) || !refused(canonical, {"--clean", guard}) ||
+      !refused(canonical, {"--clean-from-control-points"}))
+    return Failed("a pending stamp that contradicts the game's canonical frame count was cleaned or changed");
+  canonical["stitching"]["calibration_frame_count"] = 3;
+  files.Write(canonical);
+  if (!files.run({"--clean"}) || fs::exists(files.seam))
+    return Failed("a pending stamp that repeats the game's canonical frame count was not cleaned");
+  return true;
+}
+
 // The reference a game inherits can be the user's, from the Defaults. An edit to that reference
 // saves none, and an edit away from it saves one, even when that one is the baseline's.
 inline bool CheckInheritedReference(const fs::path& game, const Launcher& launcher) {

@@ -321,6 +321,7 @@ hstream_ui:
       !shared("clean-baseline-count", hm::cli_test::CheckBaselineFrameCount) ||
       !shared("clean-inherited-reference", hm::cli_test::CheckInheritedReference) ||
       !shared("clean-empty-variables", hm::cli_test::CheckEmptyWorkerVariables) ||
+      !shared("clean-malformed-sampling", hm::cli_test::CheckMalformedSampling) ||
       !shared("clean-stamp-options", hm::cli_test::CheckStampOptions) ||
       !shared("clean-reserved-start", hm::cli_test::CheckReservedPlaybackStart) ||
       !shared("clean-stage-owner", hm::cli_test::CheckStageOwnsCleanup) ||

@@ -451,7 +451,7 @@ cc_test(
 
 cc_test(
     name = "pipeline_clean_only_test",
-    # Several hundred launches of the CLI: about three minutes alone, and more beside a suite.
+    # Several hundred launches of the CLI: about four minutes alone, and more beside a suite.
     timeout = "long",
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,

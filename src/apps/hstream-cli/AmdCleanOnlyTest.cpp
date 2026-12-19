@@ -11,6 +11,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 
 #include "CleanSelectedFramesTest.h"
 #include "absl/cleanup/cleanup.h"
@@ -193,6 +194,9 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       "A reference edit must be measured against the reference the game inherits");
   Check(hm::cli_test::CheckEmptyWorkerVariables(game, launcher), "An empty worker variable must be no setting");
   Check(
+      hm::cli_test::CheckMalformedSampling(game, launcher),
+      "A worker variable or a recorded value that is no count must stop a cleanup that reads it");
+  Check(
       hm::cli_test::CheckStampOptions(game, launcher),
       "A launch option must not contradict the pending stamp's own keys");
   Check(
@@ -342,9 +346,14 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       run({"--clean", "--clean-from-control-points"}) && !fs::exists(left),
       "Full clean must win when both cleanup modes are named");
-  // The cleanup reports its time with its scope, as the NVIDIA cleaner does.
-  for (const auto& [mode, scope] :
-       {std::pair{"--clean", " detail=all\n"}, std::pair{"--clean-from-control-points", " detail=control-points\n"}}) {
+  // The cleanup reports its time with its scope, as the NVIDIA cleaner does, and says how many
+  // files of which scope it removed. One that finds nothing to remove says nothing.
+  for (const auto& [mode, scope, removed] :
+       {std::tuple{"--clean", " detail=all\n", "Removed 2 stitch artifact file(s) from \""},
+        std::tuple{
+            "--clean-from-control-points",
+            " detail=control-points\n",
+            "Removed 1 control-point-dependent stitch artifact file(s) from \""}}) {
     const fs::path capture = root / "scope";
     write(saved);
     Check(exit_code(start({mode}, capture)) == 0, std::string("Cleanup failed while its report was read: ") + mode);
@@ -352,6 +361,10 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     Check(
         times(printed, "HSTREAM_TIMING scope=calibration step=invalidate ms=") == 1 && times(printed, scope) == 1,
         std::string("Cleanup did not report its time with its scope: ") + mode);
+    Check(times(printed, removed) == 1, std::string("Cleanup did not say what it removed: ") + mode);
+    Check(
+        exit_code(start({mode}, capture)) == 0 && times(stream(capture, ".out"), "Removed ") == 0,
+        std::string("A cleanup with nothing to remove said that it removed files: ") + mode);
   }
   const std::string changed_time = "--stitch-frame-time=-00:00:01.500";
   Check(
