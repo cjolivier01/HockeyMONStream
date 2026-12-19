@@ -381,23 +381,32 @@ video_out:
   # footprint and cannot overshoot. AMD has no second resize to apply this
   # to and logs that it selects nothing there; its crop averages instead.
   program_4k_interpolation: "algo2"
-  # Independent phone-sized Program copy (ENCODE_PROGRAM_MOBILE_FILE), written
+  # Independent H.264 Program copy (ENCODE_PROGRAM_MOBILE_FILE), written
   # alongside the 8K master and the 4K upload copy rather than instead of them.
   # It publishes as <game>-program_mobile_output-with-audio-N.mp4 through the
   # same remux as the others, with H.264 8-bit 4:2:0, AAC-LC and faststart
   # for ordinary browser playback.
   program_mobile:
     # The copy is fitted inside this box on the GPU, preserving the Program
-    # aspect, and keeps the source frame rate. 1080p is the phone-screen
-    # resolution; raise it to 2560x1440 or 3840x2160 to trade size for a
-    # better look when the file is cast to a television.
-    max_width: 1920
-    max_height: 1080
+    # aspect, and keeps the source frame rate. UHD is the compatibility copy of
+    # the 4K upload rather than a phone-screen reduction: Program's 7466x4200
+    # lands on 3838x2160, the same picture the 4K copy gets. Lower it to
+    # 2560x1440 or 1920x1080 to trade the detail back for a file a phone can
+    # hold. At UHD the two copies differ only by codec and bitrate, and on the
+    # AMD CLI, whose Program is already UHD, nothing is resized at all.
+    max_width: 3840
+    max_height: 2160
     # Bits per second. This route does not inherit the camera's bits-per-pixel
-    # the way the other archives do: a phone copy is a distribution target, not
-    # an acquisition one. The target remains fixed when changing codec; raise
-    # it explicitly when a higher H.264 bitrate is wanted.
-    bitrate: 6000000
+    # the way the other archives do: this copy is a distribution target, not an
+    # acquisition one. The target remains fixed when changing codec or size:
+    # raising max_width/max_height alone leaves this bitrate spread over four
+    # times the pixels, so the two move together. 20 Mbit/s at 3838x2160 is
+    # 2.4 bits/pixel, against 2.9 at the 1080p this replaced and the ~29.4
+    # Mbit/s the HEVC 4K copy asks for at the same size. Matching that copy's
+    # quality in H.264 would cost more than it does, not less; this is
+    # deliberately the cheaper picture of the two. Raise it toward 24 Mbit/s
+    # if fast play blocks up.
+    bitrate: 20000000
     # Apple asks for an IDR every 2 seconds, and seeking on a phone wants one
     # at least that often. Resolved to whole frames against the source frame
     # rate, so it is exact only on a constant-rate recording: a variable-rate
@@ -408,8 +417,11 @@ video_out:
     # for no quality: worth revisiting for them separately.
     keyframe_interval_seconds: 2.0
     # Scaling filter for the downscale, same vocabulary as
-    # program_4k_interpolation above. Reducing 4x per axis from Program is well
-    # past the point where a bilinear footprint covers the source pixels.
+    # program_4k_interpolation above. At the UHD ceiling this reduces ~1.94x
+    # per axis, as that key's branch does, which is already past what a
+    # bilinear footprint of two source pixels covers; a smaller ceiling only
+    # widens the gap. The AMD CLI renders its crop at UHD and has no reduction
+    # left for this key to name there.
     interpolation: "algo2"
   show_image: false
   show_scaled: null

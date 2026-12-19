@@ -306,8 +306,8 @@ sink6:
   # Fallback when source bitrate metadata is unavailable.
   bitrate: 45000000
 
-# Independent phone-sized Program copy, written alongside sink2/sink6 rather
-# than instead of them. Its size, bitrate and keyframe interval all come from
+# Independent H.264 Program copy, written alongside sink2/sink6 rather than
+# instead of them. Its size, bitrate and keyframe interval all come from
 # video_out.program_mobile; nothing here is a fallback for them.
 sink7:
   enable: 0

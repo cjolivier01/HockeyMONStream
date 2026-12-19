@@ -16,8 +16,11 @@ GST_DEBUG_CATEGORY(NVDS_APP);
 // contract, so a missing one must fail the factory instead of meaning
 // "unlimited".
 namespace {
-constexpr int kMobileMaxWidth = 1920;
-constexpr int kMobileMaxHeight = 1080;
+// The shipped ceiling, so the encode this exercises is the 4K H.264 one that
+// ships. Level 5.2 is the furthest this route asks NVENC for, and the factory
+// clamps to the card's own H.264 limits before it gets there.
+constexpr int kMobileMaxWidth = 3840;
+constexpr int kMobileMaxHeight = 2160;
 std::pair<int, int> fitted(std::pair<int, int> size, int max_width, int max_height) {
   const double scale = std::min({1.0, double(max_width) / size.first, double(max_height) / size.second});
   return {int(size.first * scale) & ~1, int(size.second * scale) & ~1};
@@ -61,7 +64,7 @@ int main(int argc, char** argv) {
       configs[i].encoder_config.codec = web ? NV_DS_ENCODER_H264 : NV_DS_ENCODER_H265;
       configs[i].encoder_config.profile = web ? 4 : 0;
       configs[i].encoder_config.container = NV_DS_CONTAINER_MKV;
-      configs[i].encoder_config.bitrate = i == 2 ? 6000000 : 45000000;
+      configs[i].encoder_config.bitrate = i == 2 ? 20000000 : 45000000;
       configs[i].encoder_config.output_file_path = paths[i];
       if (i == 2) {
         configs[i].encoder_config.max_output_width = kMobileMaxWidth;
