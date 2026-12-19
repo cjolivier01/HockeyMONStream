@@ -786,7 +786,9 @@ after conversion, on the same stream and before the encoder fence. Both GPUs
 check NV12 UV ordering and padding. On AMD, the camera-to-archive test decodes
 the marked HEVC file and checks the red glyph region. The Program archive
 bridge takes the mark already drawn on the full-sized Program by the cropper.
-Its 4K and mobile copies resize that mark with the rest of the image.
+Its 4K and mobile copies resize that mark with the rest of the image wherever
+they are smaller than Program; under the shipped AMD sizes they carry it
+unresized.
 
 The AMD stitched archive bin accepts the uncropped panorama at a dedicated tee
 branch. A bounded queue precedes the zero-copy demux. The device's hardware

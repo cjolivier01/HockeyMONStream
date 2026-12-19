@@ -388,12 +388,11 @@ video_out:
   # for ordinary browser playback.
   program_mobile:
     # The copy is fitted inside this box on the GPU, preserving the Program
-    # aspect, and keeps the source frame rate. UHD is the compatibility copy of
-    # the 4K upload rather than a phone-screen reduction: Program's 7466x4200
-    # lands on 3838x2160, the same picture the 4K copy gets. Lower it to
-    # 2560x1440 or 1920x1080 to trade the detail back for a file a phone can
-    # hold. At UHD the two copies differ only by codec and bitrate, and on the
-    # AMD CLI, whose Program is already UHD, nothing is resized at all.
+    # aspect, and keeps the source frame rate. UHD makes this the compatibility
+    # copy of the 4K upload rather than a phone-screen reduction: on the default
+    # NVIDIA runner Program's 7466x4200 lands on 3838x2160, the same picture the
+    # 4K copy gets. Lower it to 2560x1440 or 1920x1080 to trade that detail back
+    # for a file a phone can hold.
     max_width: 3840
     max_height: 2160
     # Bits per second. This route does not inherit the camera's bits-per-pixel
@@ -402,21 +401,23 @@ video_out:
     # raising max_width/max_height alone leaves this bitrate spread over four
     # times the pixels, so the two move together.
     #
-    # 20 Mbit/s is low for 4K60 H.264 measured against capture or upload
-    # ladders, which is the wrong comparison. This picture is reduced 3.8x in
-    # area from the 7466x4200 crop by an averaging filter, so it reaches the
-    # encoder without the sensor grain that spends most of the bits in native
-    # 4K: the encoder reads smooth gradients and clean edges. What it does have
-    # is continuous panning over textured crowd, which is where the number is
-    # actually at risk.
+    # 20 Mbit/s is low for 4K60 H.264 against capture or upload ladders, which
+    # is the wrong comparison: those describe native sensor capture, where
+    # grain is what consumes the bits. This picture is reduced to UHD from a
+    # much larger crop by an averaging filter on either backend, so it arrives
+    # without that grain. It does carry continuous panning over crowd texture,
+    # which the reduction does not help and which is where the number is at
+    # risk.
     #
-    # Against the two in-tree references: the HEVC 4K copy asks ~29.4 Mbit/s
-    # for this same picture, and an H.264 encode of equal quality would cost
-    # more than that rather than less, so this is deliberately the cheaper of
-    # the two. Nothing here has rate-control headroom to spend on a scrum
-    # either: NVENC runs preset P2, AMD runs b-frames=0, and neither carries a
-    # VBV or peak-bitrate setting. Raise toward 24 Mbit/s if fast play blocks
-    # up; that is still under the HEVC copy.
+    # The in-tree comparison is the HEVC 4K copy. On the reference cameras it
+    # asks ~29.4 Mbit/s for this same picture, though that figure follows the
+    # camera's bits-per-pixel and moves with the source. An H.264 encode of
+    # equal quality would cost more than that rather than less, so this is
+    # deliberately the cheaper of the two. Nothing here has rate-control
+    # headroom to spend on a scrum either: NVENC runs preset P2, AMD runs
+    # b-frames=0, and neither carries a VBV or peak-bitrate setting. Those all
+    # argue upward, so 24 Mbit/s is the reasonable next stop and is still under
+    # the HEVC copy; raise it if fast play blocks up.
     bitrate: 20000000
     # Apple asks for an IDR every 2 seconds, and scrubbing a long game wants
     # one at least that often. Resolved to whole frames against the source frame
@@ -431,8 +432,7 @@ video_out:
     # program_4k_interpolation above. At the UHD ceiling this reduces ~1.94x
     # per axis, as that key's branch does, which is already past what a
     # bilinear footprint of two source pixels covers; a smaller ceiling only
-    # widens the gap. The AMD CLI renders its crop at UHD and has no reduction
-    # left for this key to name there.
+    # widens the gap. The AMD runners never select this: see docs/amd-gpu.md.
     interpolation: "algo2"
   show_image: false
   show_scaled: null

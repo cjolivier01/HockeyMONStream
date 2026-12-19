@@ -172,8 +172,8 @@ absl::StatusOr<std::map<std::string, ProgramArchiveConfig>> ResolveProgramArchiv
       int bitrate_rank = Rank(config, prefix + "bitrate");
       const int amd_bitrate_rank = Rank(config, "runtime.amd.output.bitrate_kbps");
       if (mobile) {
-        // This route exists so a phone does not receive the camera's
-        // acquisition rate, so it never reaches the source-bits-per-pixel
+        // This route exists so a distribution copy does not receive the
+        // camera's acquisition rate, so it never reaches the source-bits-per-pixel
         // branch below. Only a higher-ranked explicit per-sink bitrate wins.
         // A direct native property wins over its canonical mapping at the same
         // layer, structural app YAML included, so a defined sink-local bitrate

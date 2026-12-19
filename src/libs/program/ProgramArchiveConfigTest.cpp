@@ -170,10 +170,13 @@ int main(int argc, char** argv) {
     // runtime.amd.output is 3840x2160, so the fit is scale 1.0 either way and
     // the assertion holds even with no ceiling in the resolver at all. Only a
     // Program larger than the ceiling separates them, so pin it here as well.
-    result = mobile({"runtime.amd.output.width=7680,runtime.amd.output.height=4320"});
+    // Use the real Program shape rather than a round multiple: 7466x4200 is
+    // height-bound and truncates to 3838, so this also pins the even mask that
+    // a 2x reduction would hide.
+    result = mobile({"runtime.amd.output.width=7466,runtime.amd.output.height=4200"});
     Check(
-        result.ok() && result->at("ENCODE_FILE").output.width == 7680 &&
-            result->at("ENCODE_PROGRAM_MOBILE_FILE").output.width == 3840 &&
+        result.ok() && result->at("ENCODE_FILE").output.width == 7466 &&
+            result->at("ENCODE_PROGRAM_MOBILE_FILE").output.width == 3838 &&
             result->at("ENCODE_PROGRAM_MOBILE_FILE").output.height == 2160,
         "The baseline mobile ceiling did not bound a Program larger than it");
     result = mobile({"video_out.program_mobile.interpolation=nicest,pipeline.sink6.interpolation-method=bilinear"});

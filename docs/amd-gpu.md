@@ -2769,10 +2769,12 @@ allows more than one picture to be outstanding; a branch that has not taken
 its picture still holds the cropper back through its queue. The default AMD
 runner validates and logs the archive's filter setting, then renders the crop
 again at each archive's size with its own kernel, which is bilinear and
-averages a reduction of 1.75x or more. With the shipped `runtime.amd.output`
-the Program, 4K and mobile sizes are all 3840x2160, so none of the Program
-outputs is resized and each archive's filter setting goes unused. A Program
-larger than 3840x2160 puts both copies back on that kernel.
+averages a reduction of 1.75x or more, so an archive's configured filter never
+selects anything on this runner whatever the sizes are. With the shipped
+`runtime.amd.output` the Program, 4K and mobile sizes are all 3840x2160, so
+there is no reduction either: each branch converts a picture it already has at
+its own size. A Program larger than 3840x2160 gives both copies a reduction
+again, still through that kernel rather than through their settings.
 
 Every archive, `FAKE` and the Program preview read the recorded camera audio,
 each through a reader of its own. An archive carries it and the Program

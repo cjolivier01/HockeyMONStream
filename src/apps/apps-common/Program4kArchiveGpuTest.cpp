@@ -17,11 +17,11 @@ GST_DEBUG_CATEGORY(NVDS_APP);
 // "unlimited".
 namespace {
 // The first size runs the shipped ceiling, so the encode this exercises is the
-// 4K H.264 one that ships: Level 5.2 is the furthest this route asks NVENC
-// for, and the factory clamps to the card's own H.264 limits before it gets
-// there. The rest run a ceiling of their own, because at the shipped one this
-// branch resolves the same size as the 4K copy, and swapping it for that
-// copy's fixed UHD clamp would go unnoticed.
+// 4K H.264 one that ships; nothing selects an H.264 level anywhere, so what
+// NVENC emits for it is only observable from the written file. The rest run a
+// ceiling of their own, because at the shipped one this branch resolves the
+// same size as the 4K copy, and swapping it for that copy's fixed UHD clamp
+// would go unnoticed.
 constexpr int kMobileMaxWidth = 3840;
 constexpr int kMobileMaxHeight = 2160;
 constexpr int kMobileAltWidth = 2560;
