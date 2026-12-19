@@ -1516,16 +1516,39 @@ bool expect_clean_preserves_live_output(const fs::path& tmpdir) {
   if (!write_text_file(config_path, YAML::Dump(legacy)) ||
       !clean_stitching_artifacts(game.string(), "clean-owner").ok() || fs::exists(seam))
     return false;
-  // An authorization whose owner process is gone holds no caller's cleanup back either.
-  auto abandoned = YAML::Clone(legacy);
-  abandoned["rink"]["stitched_output_pending_authorization_id"] = "abandoned";
-  abandoned["rink"]["stitched_output_pending_owner_process"] = "999999999:1";
+  // An authorization whose owner is not a live process holds no caller's cleanup back either:
+  // an identity from before the boot was recorded, and a process of this boot that is gone.
+  const auto self = current_live_stitched_output_owner_process();
+  if (!self.ok())
+    return false;
+  const std::string this_boot = self->substr(self->find(':', self->find(':') + 1));
+  for (const std::string owner : {std::string("999999999:1"), "999999999:1" + this_boot}) {
+    auto abandoned = YAML::Clone(legacy);
+    abandoned["rink"]["stitched_output_pending_authorization_id"] = "abandoned";
+    abandoned["rink"]["stitched_output_pending_owner_process"] = owner;
+    for (const bool standalone : {false, true}) {
+      if (!write_text_file(seam, "seam") || !write_text_file(config_path, YAML::Dump(abandoned)))
+        return false;
+      const auto status = clean_stitching_artifacts(game.string(), "clean-owner", nullptr, standalone);
+      if (!status.ok() || fs::exists(seam)) {
+        std::cerr << "Cleanup was held back by an authorization whose owner " << owner
+                  << " is no live process: " << status << '\n';
+        return false;
+      }
+    }
+  }
+  // A record that names an authorization and no generation cannot be told live from abandoned:
+  // no caller's cleanup goes on past it.
+  auto unreadable = YAML::Clone(legacy);
+  unreadable["rink"].remove("stitched_output_pending_generation");
+  unreadable["rink"]["stitched_output_pending_authorization_id"] = "unreadable";
   for (const bool standalone : {false, true}) {
-    if (!write_text_file(seam, "seam") || !write_text_file(config_path, YAML::Dump(abandoned)))
+    if (!write_text_file(seam, "seam") || !write_text_file(config_path, YAML::Dump(unreadable)))
       return false;
+    const auto before = read_file_bytes(config_path);
     const auto status = clean_stitching_artifacts(game.string(), "clean-owner", nullptr, standalone);
-    if (!status.ok() || fs::exists(seam)) {
-      std::cerr << "Cleanup was held back by an authorization whose owner is gone: " << status << '\n';
+    if (status.ok() || !fs::exists(seam) || read_file_bytes(config_path) != before) {
+      std::cerr << "Cleanup went on past a pending-output record without its generation: " << status << '\n';
       return false;
     }
   }

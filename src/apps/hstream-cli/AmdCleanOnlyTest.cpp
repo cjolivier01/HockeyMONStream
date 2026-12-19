@@ -134,7 +134,12 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   // neither --help nor an unknown option gets further: the one thing printed is that failure, in
   // one line, and nothing is removed.
   for (const std::vector<std::string>& flags : std::vector<std::vector<std::string>>{
-           {"--help"}, {"--no-such-option"}, {"--clean", "--help"}, {"--clean", "--no-such-option"}}) {
+           {"--help"},
+           {"--no-such-option"},
+           {"--clean", "--help"},
+           {"--clean", "--no-such-option"},
+           // The last game id wins here, and an empty one names no game to clean.
+           {"--clean", "--game-id="}}) {
     const std::string line = flags.size() == 1 ? flags[0] : flags[0] + " " + flags[1];
     const fs::path capture = root / "before-runtime";
     write(saved);
@@ -194,6 +199,9 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       "A reference edit must be measured against the reference the game inherits");
   Check(hm::cli_test::CheckEmptyWorkerVariables(game, launcher), "An empty worker variable must be no setting");
   Check(
+      hm::cli_test::CheckWorkerGuard(game, launcher),
+      "The worker's guard variable must agree with the command line's guard, or be empty");
+  Check(
       hm::cli_test::CheckMalformedSampling(game, launcher),
       "A worker variable or a recorded value that is no count must stop a cleanup that reads it");
   Check(
@@ -217,6 +225,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   // it had loaded.
   enum class StopMethod {
     kSignal,
+    kInterrupt,
     kRequestStop,
     kRepresentedRequestStop,
     kForceRelease,
@@ -233,6 +242,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   std::vector<Stop> stops;
   for (auto method :
        {StopMethod::kSignal,
+        StopMethod::kInterrupt,
         StopMethod::kRequestStop,
         StopMethod::kRepresentedRequestStop,
         StopMethod::kForceRelease,
@@ -279,8 +289,10 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     fs::path tombstone;
     std::string taken_over;
     YAML::Node expected = YAML::Clone(saved);
-    if (method == StopMethod::kSignal) {
-      Check(kill(child, SIGTERM) == 0, "Cannot signal the cleaner");
+    // A termination, or the interrupt a terminal sends: the cleaner handles both.
+    const int signal_sent = method == StopMethod::kInterrupt ? SIGINT : SIGTERM;
+    if (method == StopMethod::kSignal || method == StopMethod::kInterrupt) {
+      Check(kill(child, signal_sent) == 0, "Cannot signal the cleaner");
     } else if (method == StopMethod::kSettingsSaved) {
       expected["rink"]["name"] = "saved while the cleaner waited";
       write(expected);
@@ -310,7 +322,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     const bool refused = method == StopMethod::kForceRelease || method == StopMethod::kRelease ||
         method == StopMethod::kTakenOver || method == StopMethod::kSettingsSaved;
     Check(
-        code == (refused ? 1 : 128 + SIGTERM) && fs::exists(seam) && fs::exists(left) &&
+        code == (refused ? 1 : 128 + signal_sent) && fs::exists(seam) && fs::exists(left) &&
             YAML::Dump(load()) == YAML::Dump(expected),
         "Cleanup stopped while waiting for the artifact lock changed the game or reported the wrong outcome");
     if (!tombstone.empty())

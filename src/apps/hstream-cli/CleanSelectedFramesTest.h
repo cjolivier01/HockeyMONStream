@@ -6,6 +6,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -90,7 +91,10 @@ inline YAML::Node Selected(const fs::path& game, bool wrapped = false) {
   return st::PlayerFrameSelectionPlanYaml(plan);
 }
 
-// Selected() with entries of its context replaced, or taken out where the value is null.
+// Selected() with entries of its context replaced, or taken out where the value is null. Three
+// of the plans the cases below make this way are ones no version of the code wrote: a plan
+// without its anchor, one on the newer clock without its reference, and one on an unknown clock.
+// A launch refuses each. The cleaners' reference rule answers for them all the same.
 inline YAML::Node SelectedWith(
     const fs::path& game,
     bool wrapped,
@@ -296,8 +300,9 @@ inline bool CheckSelectedCleanup(
         after["hstream_ui"]["stitching_calibration"]["frame_count"].as<int>(0) != 1)
       return Failed("--clean at a frame selection's own reference and count did not keep the selected plan");
   }
-  // An older plan records no reference of its own. The game's saved reference stands for it, in
-  // the spelling the game saved, and without one no reference can be shown to be the plan's.
+  // A plan without its anchor records no reference of its own. The game's saved reference stands
+  // for it, in the spelling the game saved, and without one no reference can be shown to be the
+  // plan's.
   {
     auto legacy = YAML::Load(
         "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: promoted, control_points: 750,"
@@ -309,14 +314,14 @@ inline bool CheckSelectedCleanup(
     if (!refuses(unreferenced, {"--clean", "--stitch-frame-time=00:00:05"}))
       return Failed("--clean named a reference for a frame selection that records none and has no saved one");
     if (!refuses(referenced, {"--clean", "--stitch-frame-time=00:00:02"}))
-      return Failed("--clean at another reference than the saved one of an older frame selection was admitted");
+      return Failed("--clean at another reference than the saved one of a selection without an anchor was admitted");
     reset(referenced);
     if (!run({"--clean", "--stitch-frame-time=00:00:05"}) || fs::exists(seam) || !fs::exists(left))
-      return Failed("--clean at the saved reference of an older frame selection did not clean and keep its input");
+      return Failed("--clean at the saved reference of a selection without an anchor did not clean and keep its input");
     const auto after = YAML::LoadFile(path.string());
     if (!after["stitching"]["calibration_frame_selection"] ||
         after["stitching"]["stitch_frame_time"].as<std::string>("") != "00:00:05.000")
-      return Failed("--clean at the saved reference of an older frame selection lost the plan or the saved spelling");
+      return Failed("--clean at the saved reference of a selection without an anchor lost the plan or the spelling");
     // An anchor at the start of the recording is a reference like any other.
     legacy["stitching"].remove("stitch_frame_time");
     legacy["stitching"]["calibration_frame_selection"] = SelectedWith(game, false, {{"decode_anchor_ns", "0"}});
@@ -456,15 +461,23 @@ struct CleanGame {
     fs::create_directories(state);
     fs::create_directories(defaults.parent_path());
     fs::remove(defaults);
-    for (const char* name : {"HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT"})
+    for (const char* name :
+         {"HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT", "HSTREAM_CALIBRATION_INVALIDATION_ID"})
       unsetenv(name);
   }
   void Artifacts() const {
     std::ofstream(seam) << "generated seam";
     std::ofstream(left) << "synchronized input";
   }
+  // The file Write() makes of a document. It ends in a comment, which a launcher that wrote the
+  // same settings again would not keep.
+  static std::string Document(const YAML::Node& saved) {
+    std::ostringstream out;
+    out << saved << "\n# as the test saved it\n";
+    return out.str();
+  }
   void Write(const YAML::Node& saved) const {
-    std::ofstream(config) << saved << '\n';
+    std::ofstream(config) << Document(saved);
     Artifacts();
   }
   void WriteText(const std::string& document) const {
@@ -478,9 +491,9 @@ struct CleanGame {
     std::ifstream in(config);
     return std::string(std::istreambuf_iterator<char>(in), {});
   }
-  // What a refusal leaves: both artifacts and the saved document.
+  // What a refusal leaves: both artifacts and the file Write() made, byte for byte.
   bool Kept(const YAML::Node& saved) const {
-    return fs::exists(seam) && fs::exists(left) && YAML::Dump(Load()) == YAML::Dump(saved);
+    return fs::exists(seam) && fs::exists(left) && Text() == Document(saved);
   }
 };
 
@@ -1134,6 +1147,36 @@ inline bool CheckEmptyWorkerVariables(const fs::path& game, const Launcher& laun
     return Failed("an empty worker variable stopped a guarded cleanup");
   if (!edited || stamp["frame_count"].as<int>(0) != 8 || stamp["control_points"].as<int>(0) != 640)
     return Failed("an empty worker variable displaced the inherited sampling of a new solve");
+  return true;
+}
+
+// The worker's guard variable beside the command line's guard: an empty one is no guard, one
+// that names the same generation agrees, and one that names another stops the cleanup. Without a
+// guard on the command line the variable binds nothing.
+inline bool CheckWorkerGuard(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const std::string guard = "--clean-expected-invalidation-id=solve";
+  const char* const variable = "HSTREAM_CALIBRATION_INVALIDATION_ID";
+  for (const char* value : {"", "solve"}) {
+    setenv(variable, value, 1);
+    files.Write(PendingSolve());
+    const bool cleaned = files.run({"--clean", guard}) && !fs::exists(files.seam);
+    unsetenv(variable);
+    if (!cleaned)
+      return Failed(std::string("a guarded cleanup was stopped by the worker's guard variable \"") + value + "\"");
+  }
+  setenv(variable, "other", 1);
+  files.Write(PendingSolve());
+  const bool refused = !files.run({"--clean", guard}) && files.Kept(PendingSolve());
+  unsetenv(variable);
+  if (!refused)
+    return Failed("a worker's guard variable that names another generation did not stop the guarded cleanup");
+  setenv(variable, "other", 1);
+  files.Write(PendingSolve());
+  const bool unguarded = files.run({"--clean"}) && !fs::exists(files.seam);
+  unsetenv(variable);
+  if (!unguarded)
+    return Failed("a worker's guard variable stopped a cleanup that names no guard");
   return true;
 }
 

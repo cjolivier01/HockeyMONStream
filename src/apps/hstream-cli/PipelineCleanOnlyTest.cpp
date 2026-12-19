@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -29,6 +30,8 @@ int main(int argc, char** argv) {
   }
   const fs::path root(pattern);
   const fs::path executable = fs::absolute(argv[1]);
+  // The shared cases pass this variable on to a launch; none inherited may reach one.
+  ::unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
   // Where the next run's standard output goes, when a case reads it.
   fs::path output_capture;
   // The last run's exit code, for a case that tells one refusal from another.
@@ -310,7 +313,13 @@ hstream_ui:
       // A case that names an application of its own runs with that one alone.
       const bool own_application =
           std::any_of(flags.begin(), flags.end(), [](const char* flag) { return std::string_view(flag) == "-c"; });
-      return run_clean(game_id, flags, nullptr, nullptr, /*append_calibration_config=*/!own_application);
+      // A shared case sets the worker's guard variable in this process; the launch gets it.
+      return run_clean(
+          game_id,
+          flags,
+          std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"),
+          nullptr,
+          /*append_calibration_config=*/!own_application);
     });
   };
   if (!shared("clean-not-a-map", hm::cli_test::CheckConfigurationMustBeMap) ||
@@ -321,6 +330,7 @@ hstream_ui:
       !shared("clean-baseline-count", hm::cli_test::CheckBaselineFrameCount) ||
       !shared("clean-inherited-reference", hm::cli_test::CheckInheritedReference) ||
       !shared("clean-empty-variables", hm::cli_test::CheckEmptyWorkerVariables) ||
+      !shared("clean-worker-guard", hm::cli_test::CheckWorkerGuard) ||
       !shared("clean-malformed-sampling", hm::cli_test::CheckMalformedSampling) ||
       !shared("clean-stamp-options", hm::cli_test::CheckStampOptions) ||
       !shared("clean-reserved-start", hm::cli_test::CheckReservedPlaybackStart) ||
@@ -510,6 +520,15 @@ hstream_ui:
       !fs::exists(combined_game / "_hockeymon/right.png");
   const bool mismatched_runtime_token_rejected = !run_clean(
       "clean-only-test", {"--clean", "--clean-expected-invalidation-id=cli-token"}, "different-environment-token");
+  // Below stage 0 a cleanup keeps the options that are a cleanup's own and drops the others, as a
+  // launch there does. This one would end the configuration if it were read.
+  std::ofstream(full_game / "_hockeymon/seam_file.png") << "generated artifact\n";
+  if (!run_clean("clean-only-test", {"--clean", "--options=pipeline.hmstitcher.enable=true"}, nullptr) ||
+      fs::exists(full_game / "_hockeymon/seam_file.png")) {
+    std::cerr << "FAIL: a cleanup below stage 0 read an option that is none of a cleanup's\n";
+    fs::remove_all(root);
+    return 1;
+  }
   const fs::path incomplete_malformed_config = root / "incomplete-malformed.yaml";
   std::ofstream(incomplete_malformed_config) << "application:\n  stage: -1\n  complete-configuration: 0\n"
                                              << "hmstitcher:\n  enable: 1\n  post-stitch-rotate-degrees: malformed\n";

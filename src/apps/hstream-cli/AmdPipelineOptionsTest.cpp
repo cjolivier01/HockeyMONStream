@@ -100,6 +100,16 @@ int main() {
             "A launch without a game or a sink got another message");
       const auto no_game = hm::program::ParseAmdPipelineOptions({"hstream-cli", "--clean"});
       Check(!no_game.ok() && no_game.status().message() == "--game-id is required", "A cleanup without a game");
+      // An empty name is no name, for the game and for the sinks, and a cleanup's sinks are parsed too.
+      for (const auto& [arguments, message] : std::vector<std::pair<std::vector<std::string>, const char*>>{
+               {{"hstream-cli", "--clean", "--game-id="}, "--game-id is required"},
+               {{"hstream-cli", "--game-id=", "--enable-sinks=FAKE"}, "Program requires --game-id and --enable-sinks"},
+               {{"hstream-cli", "-g", "ice", "--enable-sinks="}, "Program requires --game-id and --enable-sinks"},
+               {{"hstream-cli", "-g", "ice", "--clean", "--enable-sinks="}, "Empty Program sink"}}) {
+        const auto empty = hm::program::ParseAmdPipelineOptions(arguments);
+        const std::string wanted = std::string("An empty game or sink name was not refused with: ") + message;
+        Check(!empty.ok() && empty.status().message() == message, wanted.c_str());
+      }
     }
     result = parse({"--clip-end-time=01:02.5"});
     Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
