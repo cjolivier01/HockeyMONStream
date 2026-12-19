@@ -711,7 +711,7 @@ void CleanStitching(
     const bool view_edit = HasStitchingReframeIntent(saved);
     if (view_edit)
       CancelStitchingReframeIntentLocked(saved);
-    // The stop check comes once, before the first write. A stop that arrives earlier
+    // The last look for a stop, before the first write. A stop that arrives earlier
     // leaves the game as it was, and a cleanup that has started writing finishes.
     const auto active_operation = lock->RequireActiveOperation(operation_token);
     if (absl::IsCancelled(active_operation))

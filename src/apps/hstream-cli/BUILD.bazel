@@ -456,7 +456,8 @@ cc_test(
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["CleanSelectedFramesTest.h", "PipelineCleanOnlyTest.cpp"],
-    deps = ["//src/libs/stitching:player_frame_selection", "//src/libs/stitching:player_frame_input_store",
+    deps = ["//src/libs/stitching:game_config",
+            "//src/libs/stitching:player_frame_selection", "//src/libs/stitching:player_frame_input_store",
             "@opencv_linux//:opencv", "@yaml-cpp"],
     args = [
         "$(location :hstream-cli)",

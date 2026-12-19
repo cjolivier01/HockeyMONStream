@@ -2308,10 +2308,10 @@ baseline's. A cleanup without an owner does not compare a value that neither hol
 and the user's Defaults do not contest one that is recorded. Both cleaners make
 these comparisons before they publish anything.
 The cleaner takes the artifact and
-configuration locks once and holds them to its last write. It looks for a stop
-once, just before its first write. A signal or a desktop **Request stop** that has
-arrived by then leaves the seam and the configuration as they were; past that
-point the cleanup finishes. If the cleaner's
+configuration locks once and holds them to its last write. It looks for a signal
+once it holds its claim, and for a stop just before its first write. A signal or a
+desktop **Request stop** that has arrived by then leaves the seam and the
+configuration as they were; past that point the cleanup finishes. If the cleaner's
 claim is released, or force-released from Review ownership, while it waits for the
 artifact lock, it exits 1 and leaves both as they were. If the desktop owns
 the game, it retains its claim. A `config.yaml` whose document is not a YAML map

@@ -331,6 +331,11 @@ hstream_ui:
       !shared("clean-inherited-reference", hm::cli_test::CheckInheritedReference) ||
       !shared("clean-empty-variables", hm::cli_test::CheckEmptyWorkerVariables) ||
       !shared("clean-worker-guard", hm::cli_test::CheckWorkerGuard) ||
+      !shared("clean-live-authorization", hm::cli_test::CheckLiveAuthorization) ||
+      !shared("clean-interrupted-edit", hm::cli_test::CheckInterruptedEdit) ||
+      !shared("clean-unreadable-reference", hm::cli_test::CheckUnreadableReference) ||
+      !shared("clean-finished-guard", hm::cli_test::CheckGuardOnFinishedCalibration) ||
+      !shared("clean-reserved-reference-edit", hm::cli_test::CheckReservedReferenceEdit) ||
       !shared("clean-malformed-sampling", hm::cli_test::CheckMalformedSampling) ||
       !shared("clean-stamp-options", hm::cli_test::CheckStampOptions) ||
       !shared("clean-reserved-start", hm::cli_test::CheckReservedPlaybackStart) ||

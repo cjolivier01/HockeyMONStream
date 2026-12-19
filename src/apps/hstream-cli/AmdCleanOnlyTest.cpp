@@ -91,12 +91,19 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   };
   const auto run = [&](const std::vector<std::string>& flags) { return exit_code(start(flags)) == 0; };
   const auto seam = state / "seam_file.png", left = state / "left.png", path = state / "config.yaml";
+  // The file write() makes of a document ends in a comment, which a cleaner that wrote the same
+  // settings again would not keep: unchanged() holds a refusal to the file's bytes.
+  const auto as_saved = [](const YAML::Node& saved) { return YAML::Dump(saved) + "\n# as the test saved it\n"; };
   const auto write = [&](const YAML::Node& saved) {
-    std::ofstream(path) << saved << '\n';
+    std::ofstream(path) << as_saved(saved);
     std::ofstream(seam) << "generated seam";
     std::ofstream(left) << "synchronized input";
   };
   const auto load = [&] { return YAML::LoadFile(path.string()); };
+  const auto unchanged = [&](const YAML::Node& saved) {
+    std::ifstream in(path);
+    return std::string(std::istreambuf_iterator<char>(in), {}) == as_saved(saved);
+  };
   YAML::Node saved = YAML::Load(
       "game: {stitching: {frame_offsets: {left: 3, right: 0}}}\n"
       "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input, control_points: 750, frame_count: 3}}\n"
@@ -179,6 +186,20 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       hm::cli_test::CheckFlagValues(game, launcher),
       "A flag spelled with a value must name the same cleanup, without a runtime");
+  Check(
+      hm::cli_test::CheckLiveAuthorization(game, launcher),
+      "A live stitched-output authorization must stop every cleanup with the game as it was");
+  Check(
+      hm::cli_test::CheckInterruptedEdit(game, launcher), "A reference edit that is not published must remove nothing");
+  Check(
+      hm::cli_test::CheckUnreadableReference(game, launcher),
+      "A saved or inherited reference that no parser takes must stop a reference edit");
+  Check(
+      hm::cli_test::CheckGuardOnFinishedCalibration(game, launcher),
+      "A guard on a finished calibration must stop a cleanup that edits no reference");
+  Check(
+      hm::cli_test::CheckReservedReferenceEdit(game, launcher),
+      "A guarded reference edit must not move a reserved capture's reference");
   Check(
       hm::cli_test::CheckSelectedCleanup(game, launcher),
       "Selection replacement must validate the launch sampling before publishing or deleting artifacts");
@@ -284,7 +305,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     Check(
-        waiting && fs::exists(seam) && fs::exists(left) && YAML::Dump(load()) == YAML::Dump(saved),
+        waiting && fs::exists(seam) && fs::exists(left) && unchanged(saved),
         "Cleanup changed files before the stop request");
     fs::path tombstone;
     std::string taken_over;
@@ -322,8 +343,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     const bool refused = method == StopMethod::kForceRelease || method == StopMethod::kRelease ||
         method == StopMethod::kTakenOver || method == StopMethod::kSettingsSaved;
     Check(
-        code == (refused ? 1 : 128 + signal_sent) && fs::exists(seam) && fs::exists(left) &&
-            YAML::Dump(load()) == YAML::Dump(expected),
+        code == (refused ? 1 : 128 + signal_sent) && fs::exists(seam) && fs::exists(left) && unchanged(expected),
         "Cleanup stopped while waiting for the artifact lock changed the game or reported the wrong outcome");
     if (!tombstone.empty())
       fs::remove(tombstone);
@@ -390,7 +410,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     write(saved);
     Check(
         !run({"--clean", guard, stamp_option + contradiction}) && fs::exists(seam) && fs::exists(left) &&
-            YAML::Dump(load()) == YAML::Dump(saved),
+            unchanged(saved),
         std::string("An explicit cleanup override contradicted the pending game: ") + contradiction);
   }
   write(saved);
@@ -401,7 +421,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   precleaned["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
   write(precleaned);
   Check(
-      !run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(precleaned),
+      !run({"--clean", guard}) && fs::exists(seam) && unchanged(precleaned),
       "Repeated guarded cleanup deleted an artifact produced after invalidation");
 
   auto reserved = YAML::Clone(saved);
@@ -502,14 +522,14 @@ void Test(const fs::path& executable, const fs::path& baseline) {
        {std::string("--options=stitching.stitch_frame_time=00:00:08"), "--settings-overlay=" + overlay.string()}) {
     write(reserved);
     Check(
-        !run({"--clean", guard, option}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(reserved),
+        !run({"--clean", guard, option}) && fs::exists(seam) && unchanged(reserved),
         "A launch setting conflicted with the reserved reference but cleanup deleted its artifacts");
   }
   auto inconsistent = YAML::Clone(reserved);
   inconsistent["stitching"]["stitch_frame_time"] = "00:00:08";
   write(inconsistent);
   Check(
-      !run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(inconsistent),
+      !run({"--clean", guard}) && fs::exists(seam) && unchanged(inconsistent),
       "Cleanup admitted a private preference that disagreed with its reserved reference");
   write(reserved);
   Check(
@@ -536,7 +556,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   previous["frame_count"] = 3;
   write(abandoned);
   Check(
-      !run({"--clean", guard, changed_time}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(abandoned),
+      !run({"--clean", guard, changed_time}) && fs::exists(seam) && unchanged(abandoned),
       "A guarded command moved a reserved calibration reference");
   Check(
       run({"--clean", changed_time}) && !fs::exists(seam) && !fs::exists(left),
@@ -552,9 +572,10 @@ void Test(const fs::path& executable, const fs::path& baseline) {
           stamp["stale_from"].as<std::string>() == "input" && stamp["frame_count"].as<int>() == 3 &&
           stamp["control_points"].as<int>() == 734,
       "Restart lost its signed reference, sampling controls or new owner");
+  write(restarted);
   std::ofstream(seam) << "new generation";
   Check(
-      !run({"--clean", guard, changed_time}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(restarted),
+      !run({"--clean", guard, changed_time}) && fs::exists(seam) && unchanged(restarted),
       "Obsolete owner reentered the restarted calibration");
 
   auto active = YAML::Clone(saved);
@@ -563,7 +584,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   active["rink"]["stitched_output_pending_owner_process"] = Take(st::current_live_stitched_output_owner_process());
   write(active);
   Check(
-      !run({"--clean", changed_time}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(active),
+      !run({"--clean", changed_time}) && fs::exists(seam) && unchanged(active),
       "A new reference superseded a live output authorization");
 
   auto legacy = YAML::Clone(saved);
@@ -573,15 +594,19 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   const bool interrupted = run({"--clean-from-control-points", guard, changed_time});
   unsetenv("HSTREAM_GAME_CONFIG_TEST_INTERRUPT_BEFORE_RENAME");
   Check(
-      !interrupted && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(legacy),
+      !interrupted && fs::exists(seam) && unchanged(legacy),
       "An interrupted reference edit deleted artifacts or changed the private generation");
   Check(
       run({"--clean-from-control-points", guard, changed_time}) && !fs::exists(seam) && fs::exists(left) &&
           load()["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != "solve" &&
           load()["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500",
       "Editing a completed unreserved reference must start a new calibration generation");
+  const auto successor = load();
+  write(successor);
   std::ofstream(seam) << "new seam";
-  Check(!run({"--clean", guard}) && fs::exists(seam), "The previous generation must leave the new seam in place");
+  Check(
+      !run({"--clean", guard}) && fs::exists(seam) && unchanged(successor),
+      "The previous generation must leave the new seam and the new generation's settings in place");
   Check(
       run({"--clean", "--stitch-frame-time=00:00:00.000"}) && !load()["stitching"]["stitch_frame_time"],
       "A reference equal to the baseline was left in game preferences");
@@ -636,7 +661,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   write(edited);
   setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "other", 1);
   Check(
-      !run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(edited),
+      !run({"--clean", guard}) && fs::exists(seam) && unchanged(edited),
       "Conflicting environment and CLI guards changed the saved view");
   unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
   Check(
@@ -668,8 +693,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       };
       write(retained);
       Check(
-          !run({"--clean", flag("00:00:00"), guard}) && fs::exists(seam) && fs::exists(left) &&
-              YAML::Dump(load()) == YAML::Dump(retained),
+          !run({"--clean", flag("00:00:00"), guard}) && fs::exists(seam) && fs::exists(left) && unchanged(retained),
           option + " displaced the frozen scan reference");
       Check(run({"--clean", flag(original), guard}), option + " rejected the equivalent scan reference");
       const auto after = load();
@@ -687,12 +711,12 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   const std::string count = "--options=pipeline.hmstitcher.calibration-frame-count=2";
   setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "3", 1);
   Check(
-      !run({"--clean", guard, changed_time, count}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(counted),
+      !run({"--clean", guard, changed_time, count}) && fs::exists(seam) && unchanged(counted),
       "A conflicting worker count replaced a promoted frame selection");
   setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "2", 1);
   Check(
       !run({"--clean", changed_time, count, "--clean-expected-invalidation-id=stale"}) && fs::exists(seam) &&
-          YAML::Dump(load()) == YAML::Dump(counted),
+          unchanged(counted),
       "A stale count and reference edit released retained frames or matches");
   Check(
       run({"--clean", guard, changed_time, count}) && !fs::exists(left) && !fs::exists(seam),
@@ -710,7 +734,9 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   const auto incomplete = configs / "incomplete.yaml";
   std::ofstream(incomplete) << "application: {complete-configuration: 0}\nsource0: {config-file: missing.yaml}\n";
   write(saved);
-  Check(!run({"--clean", "-c", incomplete.string()}) && fs::exists(seam), "Incomplete config owned cleanup");
+  Check(
+      !run({"--clean", "-c", incomplete.string()}) && fs::exists(seam) && unchanged(saved),
+      "Incomplete config owned cleanup");
   Check(
       run({"--clean", "-c", incomplete.string(), "-c", application.string()}) && !fs::exists(seam),
       "An incomplete stage hid the eligible cleanup stage");
@@ -730,7 +756,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   std::ofstream(unowned) << "application: {complete-configuration: 1}\nhmstitcher: {enable: 0}\n";
   write(saved);
   Check(
-      !run({"--clean", "-c", unowned.string()}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(saved),
+      !run({"--clean", "-c", unowned.string()}) && fs::exists(seam) && unchanged(saved),
       "A stage whose stitcher is off owned cleanup");
 
   write(saved);
@@ -741,9 +767,7 @@ void Test(const fs::path& executable, const fs::path& baseline) {
     const auto status = lock->Claim(owner);
     Check(status.ok(), status.ToString());
   }
-  Check(
-      !run({"--clean", guard}) && fs::exists(seam) && YAML::Dump(load()) == YAML::Dump(saved),
-      "Unrelated game operation admitted cleanup");
+  Check(!run({"--clean", guard}) && fs::exists(seam) && unchanged(saved), "Unrelated game operation admitted cleanup");
   Check(!fs::exists(root / "home/.hstream/models"), "Offline clean prepared a model");
 }
 } // namespace

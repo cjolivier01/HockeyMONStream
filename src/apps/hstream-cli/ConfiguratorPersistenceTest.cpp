@@ -3818,18 +3818,25 @@ game:
           std::cerr << "legacy selection load: " << loaded << '\n';
         const auto after = YAML::LoadFile((state / "config.yaml").string());
         const auto degrees = after["stitching"]["calibration_frame_selection"]["context"]["output_rotation_degrees"];
+        // What the launch itself holds of the game after the load, beside what it left in the file.
+        const auto held = hm::get_node(launch.game_private_config(), "rink.stitched_output_pending_generation");
         return std::tuple(
             loaded.ok(),
             degrees ? degrees.as<std::string>() : std::string(),
-            static_cast<bool>(after["rink"]["stitched_output_pending_generation"]));
+            static_cast<bool>(after["rink"]["stitched_output_pending_generation"]),
+            held.has_value());
       };
-      const auto [launch_loaded, launch_degrees, launch_pending] = loaded_as(false);
-      const auto [cleanup_loaded, cleanup_degrees, cleanup_pending] = loaded_as(true);
+      const auto [launch_loaded, launch_degrees, launch_pending, launch_holds] = loaded_as(false);
+      const auto [cleanup_loaded, cleanup_degrees, cleanup_pending, cleanup_holds] = loaded_as(true);
       ok &= expect(
           bundle && launch_loaded && launch_degrees == "0.000000" && !launch_pending,
           "A launch must repair a legacy frame selection and retire an abandoned pending output when it loads");
       ok &= expect(
-          cleanup_loaded && cleanup_degrees == "0.0" && cleanup_pending,
+          !launch_holds,
+          "A launch must read the game again after it retired an abandoned pending output: its own document still"
+          " names the output");
+      ok &= expect(
+          cleanup_loaded && cleanup_degrees == "0.0" && cleanup_pending && cleanup_holds,
           "A cleanup must leave the saved game as it found it when it loads");
     }
   }
