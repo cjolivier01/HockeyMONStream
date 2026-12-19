@@ -10728,7 +10728,7 @@ bool test_output_controls(HStreamWindow* window) {
     return false;
   if (!expect(!program_mobile->isChecked(), "Mobile Program copy must be opt-in"))
     return false;
-  // The phone copy is a third independent route: selecting it must not
+  // The H.264 copy is a third independent route: selecting it must not
   // disturb the other two, and all three must be able to run together.
   archive->setChecked(true);
   program_mobile->setChecked(true);

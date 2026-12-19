@@ -42,19 +42,26 @@ int main(int argc, char** argv) {
       return std::move(*archives);
     };
 
-    // The shipped AMD Program size is the 4K bound, so only the phone copy is smaller.
+    // The shipped AMD Program size is the 4K bound, which both copies now also carry, so this
+    // runner resizes neither of them. This structural file gives its sinks no bitrate, so the
+    // 4K copy carries Program's picture and Program's bitrate, differing only in sink id, kind,
+    // filename and the filter it records; the H.264 copy has a bitrate of its own as well.
     auto archives = resolve({}, 3840, 2160);
     const auto* four = &archives.at("ENCODE_PROGRAM_4K_FILE");
     const auto* phone = &archives.at("ENCODE_PROGRAM_MOBILE_FILE");
     Check(
         four->sink_id == 6 && four->kind == "program-4k" && four->hevc && four->interpolation == Method::kSuper &&
             four->output.width == 3840 && four->output.height == 2160 &&
+            // Program's own bitrate, which this archive inherits because amd_streaming_archive.yaml
+            // gives sink6 none. Pin it so the mobile copy's independent number has something to be
+            // compared against here; the default structural file supplies 45000 instead.
+            four->output.bitrate_kbps == 20000 &&
             four->path == directory / "program_4k_output.mp4",
         "The 4K copy is not HEVC inside 3840x2160 with the baseline filter");
     Check(
         phone->sink_id == 7 && phone->kind == "program-mobile" && !phone->hevc &&
-            phone->interpolation == Method::kSuper && phone->output.width == 1920 && phone->output.height == 1080 &&
-            phone->output.bitrate_kbps == 6000 && phone->output.keyframe_interval == 120 &&
+            phone->interpolation == Method::kSuper && phone->output.width == 3840 && phone->output.height == 2160 &&
+            phone->output.bitrate_kbps == 24000 && phone->output.keyframe_interval == 120 &&
             phone->path == directory / "program_mobile_output.mp4",
         "The mobile copy is not H.264 inside the baseline's box, bitrate and keyframe interval");
 
@@ -63,8 +70,8 @@ int main(int argc, char** argv) {
     four = &archives.at("ENCODE_PROGRAM_4K_FILE");
     phone = &archives.at("ENCODE_PROGRAM_MOBILE_FILE");
     Check(
-        four->output.width == 3840 && four->output.height == 2160 && phone->output.width == 1920 &&
-            phone->output.height == 1080,
+        four->output.width == 3840 && four->output.height == 2160 && phone->output.width == 3840 &&
+            phone->output.height == 2160,
         "A larger Program was not fitted to its copies");
 
     // The stitched archive has the panorama's shape as the encoder takes it, which the caller supplies. It

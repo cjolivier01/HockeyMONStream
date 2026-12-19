@@ -7613,8 +7613,8 @@ absl::Status Configurator::configure_encode_file_outputs(
     const bool native_bitrate_is_fixed =
         sink_node["bitrate"].IsDefined() && !sink_node["bitrate"].IsNull() && native_bitrate_rank >= 1;
     // The mobile copy always carries its own resolved bitrate. Letting it fall
-    // through to source-bits-per-pixel would hand a phone the camera's
-    // acquisition rate, which is the thing this route exists to not do.
+    // through to source-bits-per-pixel would hand a distribution copy the
+    // camera's acquisition rate, which is the thing this route exists to not do.
     const bool mobile = sink_type == sink_schema::kEncodeProgramMobileFile;
     archive_outputs.push_back(
         {sink_node,
