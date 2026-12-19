@@ -409,20 +409,20 @@ video_out:
     # which the reduction does not help and which is where the number is at
     # risk.
     #
-    # The in-tree comparison is the HEVC 4K copy. On the reference cameras it
-    # asks ~29.4 Mbit/s for this same picture, though that figure follows the
-    # camera's bits-per-pixel and moves with the source. An H.264 encode of
-    # equal quality would cost more than that rather than less, so this stays
-    # the cheaper of the two. Nothing here has rate-control headroom to spend
-    # on a scrum either: NVENC runs preset P2, AMD runs b-frames=0, and neither
-    # carries a VBV or peak-bitrate setting, so a hard passage cannot borrow
-    # from an easy one. Those all argue upward from a bare pixel count.
+    # Nothing here has rate-control headroom to spend on a scrum: NVENC runs
+    # preset P2, AMD runs b-frames=0, and neither carries a VBV or peak-bitrate
+    # setting, so a hard passage cannot borrow from an easy one. That argues
+    # upward from a bare pixel count.
     #
-    # Keep this clear of runtime.amd.output.bitrate_kbps, which is 20000. The
-    # AMD CLI renders Program at UHD, so at 20 Mbit/s this copy asked exactly
-    # what the HEVC master asked for the same picture at the same size - the
-    # weaker codec for the same bits, which is a worse file for no reason. A
-    # measured three-archive run on an RX 9060 XT is what showed that.
+    # This copy is not the cheapest archive and is not meant to be. H.264 needs
+    # more bits than HEVC for comparable quality, so buying codec reach costs
+    # size: against the reference cameras' ~29.4 Mbit/s HEVC 4K copy it is
+    # below, but on the default AMD CLI, where runtime.amd.output.bitrate_kbps
+    # fixes both HEVC archives at 20000 for the same UHD picture, this copy
+    # asks the most of the three. Keep it clear of that 20000 deliberately:
+    # matching it would spend the same bits on the weaker codec. Whether an
+    # encoder uses the whole target is separate - a measured RX 9060 XT run
+    # reached 14.3 Mbit/s of a 20 Mbit/s request on quiet play.
     bitrate: 24000000
     # Apple asks for an IDR every 2 seconds, and scrubbing a long game wants
     # one at least that often. Resolved to whole frames against the source frame
@@ -437,7 +437,8 @@ video_out:
     # program_4k_interpolation above. At the UHD ceiling this reduces ~1.94x
     # per axis, as that key's branch does, which is already past what a
     # bilinear footprint of two source pixels covers; a smaller ceiling only
-    # widens the gap. The AMD runners never select this: see docs/amd-gpu.md.
+    # widens the gap. The default AMD runner never selects this and says so;
+    # the opt-in streaming runner does resize with it. See docs/amd-gpu.md.
     interpolation: "algo2"
   show_image: false
   show_scaled: null

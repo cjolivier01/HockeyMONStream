@@ -51,6 +51,9 @@ int main(int argc, char** argv) {
     Check(
         four->sink_id == 6 && four->kind == "program-4k" && four->hevc && four->interpolation == Method::kSuper &&
             four->output.width == 3840 && four->output.height == 2160 &&
+            // The structural bitrate both HEVC archives take here. The mobile copy asking more than
+            // this is the point of its own number, so pin the thing it is measured against.
+            four->output.bitrate_kbps == 20000 &&
             four->path == directory / "program_4k_output.mp4",
         "The 4K copy is not HEVC inside 3840x2160 with the baseline filter");
     Check(

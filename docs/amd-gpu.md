@@ -1825,7 +1825,10 @@ within the configured mobile size. Each `HSTREAM_OUTPUT` archive record
 reports the codec of its own stream.
 
 `ENCODE_FILE` and `ENCODE_PROGRAM_4K_FILE` produce the same file on this
-backend, and selecting both spends two encode sessions on it. The 4K copy
+backend, and selecting both spends two encode sessions on it. With the mobile
+ceiling also at UHD the set is three wide: a run asking for all of them gets
+three 3840x2160 files from one picture, differing only in that the third is
+H.264. The 4K copy
 fits Program inside 3840x2160, and the shipped `runtime.amd.output` already
 renders Program at exactly that, so the two agree on size, codec, profile and
 bitrate. Measured on an RX 9060 XT with both selected: HEVC Main 10,
@@ -1839,10 +1842,14 @@ The two backends disagree about a mobile size the encoder will not take, and
 the shipped UHD ceiling is the first one that can reach the disagreement; at
 1080p every VCN accepted it. NVIDIA intersects the configured ceiling with the
 card's own H.264 limits and fits the picture inside the result, so it writes a
-file smaller than the configuration asked for and says so only in a
-`g_message`. AMD has no fit: `VaProgramSink` reports what the encoder refused
-and the run fails, because the archive readback in `AmdPipelineApp` requires
-the configured size exactly and a quietly smaller file would fail it anyway.
+file smaller than the configuration asked for. It says so only in a
+`g_message`, which prints the already-intersected bound as the "encoder
+maximum" and so cannot tell an operator whether the card or their own ceiling
+shrank it. AMD has no fit: `VaProgramSink` reports what the encoder refused and
+the run fails. The streaming runner would catch a quietly smaller file anyway,
+because its archive readback requires the configured size exactly; the default
+runner performs no such readback, so there the sink's refusal is the only
+guard.
 Neither selects an H.264 level. On the RX 9060 XT `vah264enc` accepts
 96-4096 by 32-4096 in NV12, so UHD is comfortably inside it there.
 `--options=video_out.output_video_path=/path/to/new.mp4` selects an explicit
@@ -2791,12 +2798,14 @@ allows more than one picture to be outstanding; a branch that has not taken
 its picture still holds the cropper back through its queue. The default AMD
 runner validates and logs the archive's filter setting, then renders the crop
 again at each archive's size with its own kernel, which is bilinear and
-averages a reduction of 1.75x or more, so an archive's configured filter never
-selects anything on this runner whatever the sizes are. With the shipped
-`runtime.amd.output` the Program, 4K and mobile sizes are all 3840x2160, so
-there is no reduction either: each branch converts a picture it already has at
-its own size. A Program larger than 3840x2160 gives both copies a reduction
-again, still through that kernel rather than through their settings.
+averages a reduction of 1.75x or more. That kernel is fixed, so on the default
+runner an archive's configured filter selects nothing whatever the sizes are.
+This opt-in streaming runner is the opposite: `StreamingProgram` builds each
+branch's filter from the archive's own `interpolation` and reduces with it, so
+the key is live here. With the shipped `runtime.amd.output` the Program, 4K and
+mobile sizes are all 3840x2160, which leaves neither runner any reduction to
+make; raising `runtime.amd.output` gives both copies one again, through the
+fixed kernel on the default runner and through their settings on this one.
 
 Every archive, `FAKE` and the Program preview read the recorded camera audio,
 each through a reader of its own. An archive carries it and the Program

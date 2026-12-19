@@ -20098,8 +20098,9 @@ void HStreamWindow::updateRunControls() {
             : QStringLiteral(
                   "Save an H.264 Program MP4 with audio, scaled to fit the size in "
                   "video_out.program_mobile while preserving aspect ratio, at its own bitrate and with a "
-                  "2-second keyframe interval. Needs no conversion to play on iOS, Android or Safari, "
-                  "though the shipped 4K size asks more of a phone's decoder than a smaller one does. "
+                  "2-second keyframe interval. Needs no conversion to play on iOS, Android or Safari, but "
+                  "at the shipped 4K size and 59.94 fps some phones that manage 4K HEVC still refuse H.264; "
+                  "a smaller size in video_out.program_mobile widens that. "
                   "Select independently of Encode 8K Program and Encode 4K Program. "
                   "Telemetry refers to the full-size Program video. "
                   "Available in Program mode."));

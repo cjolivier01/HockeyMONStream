@@ -162,7 +162,10 @@ int main(int argc, char** argv) {
           result->size() == 3 && phone.kind == "program-mobile" && phone.sink_id == 7 &&
               phone.path == directory / "program_mobile_output.mp4" && phone.output.width == 3840 &&
               phone.output.height == 2160 && phone.output.bitrate_kbps == 24000 &&
-              phone.output.bitrate_kbps != upload.output.bitrate_kbps && phone.output.keyframe_interval == 120 &&
+              // Clear of runtime.amd.output.bitrate_kbps, which ENCODE_FILE carries here: matching it
+              // would spend the HEVC master's bits on the weaker codec at the same size.
+              phone.output.bitrate_kbps != result->at("ENCODE_FILE").output.bitrate_kbps &&
+              phone.output.keyframe_interval == 120 &&
               !phone.hevc && result->at("ENCODE_FILE").hevc && upload.hevc,
           "Baseline mobile archive geometry, bitrate or keyframe interval changed");
     }
@@ -180,9 +183,12 @@ int main(int argc, char** argv) {
             result->at("ENCODE_PROGRAM_MOBILE_FILE").output.height == 2160,
         "The baseline mobile ceiling did not bound a Program larger than it");
     // Every other mobile case here is height-bound against a 16:9 Program, so
-    // the baseline's max_width could hold any value at all — or never be
-    // applied, leaving the 4K branch's compiled-in 3840 in its place — and
-    // they would all still pass. A Program wider than 16:9 is what reads it.
+    // the baseline's max_width could hold any value at all and they would all
+    // still pass. A Program wider than 16:9 is what reads it. Dropping the
+    // width leg entirely stays invisible even here, because the compiled-in
+    // UHD clamp this route falls back to carries the same 3840; that is a
+    // consequence of the shipped ceiling equalling the clamp, not a gap a
+    // config case can close.
     result = mobile({"runtime.amd.output.width=5120,runtime.amd.output.height=2160"});
     Check(
         result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.width == 3840 &&
@@ -201,7 +207,7 @@ int main(int argc, char** argv) {
     Check(
         result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.bitrate_kbps == 24000,
         "Source bitrate density leaked into the mobile archive");
-    // Not the baseline's own 20 Mbit/s: a leak has to be visible in the result.
+    // Distinct from the baseline's own mobile bitrate, so a leak is visible in the result.
     result = mobile({"video_out.bit_rate=33000000"});
     Check(
         result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.bitrate_kbps == 24000,
