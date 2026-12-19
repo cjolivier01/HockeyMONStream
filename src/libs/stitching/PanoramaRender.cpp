@@ -96,6 +96,7 @@ constexpr const char* kOutputs[] = {
     "mapping_0001_y.tif",
     "seam_file.png",
     "panorama.tif",
+    "s.png",
 };
 
 absl::Status Declined(std::string reason) {
@@ -1902,6 +1903,69 @@ absl::Status write_seam(const fs::path& path, const std::vector<unsigned char>& 
   return write_file(path, encoded);
 }
 
+// The canvas the scoreboard selector shows the operator, as 8-bit BGR. It is
+// composed here, from the maps and the seam this render publishes, so corners
+// picked on it are corners the cropper samples. The alternative this replaces
+// captured a frame from a running graph, which can belong to another
+// calibration: neither the canvas size nor the stitched-output generation
+// catches that when the two calibrations agree on both, and the overlay then
+// samples a window beside the scoreboard.
+absl::Status write_scoreboard_canvas(
+    const fs::path& path,
+    const Composer& composer,
+    const cv::Size& size,
+    bool narrow,
+    const std::function<bool()>& stopped) {
+  hm::ScopedStepTimer timer("calibration", "render-write", "s.png");
+  cv::Mat picture;
+  try {
+    picture.create(size, CV_8UC3);
+  } catch (const cv::Exception&) {
+    return absl::ResourceExhaustedError("Unable to allocate the scoreboard selector canvas");
+  }
+  // One band a task, as the panorama's own writer takes them, so the rows a
+  // thread composes stay small beside the picture itself.
+  constexpr int kChunk = 64;
+  try {
+    parallel_for((size.height + kChunk - 1) / kChunk, machine_threads(), [&](int index) {
+      if (stopped && stopped())
+        return;
+      const int first = index * kChunk;
+      const int rows = std::min(kChunk, size.height - first);
+      cv::Mat band(rows, size.width, narrow ? CV_8UC4 : CV_16UC4);
+      if (narrow)
+        compose_rows<uint8_t>(composer, first, rows, band.ptr<uint8_t>());
+      else
+        compose_rows<uint16_t>(composer, first, rows, band.ptr<uint16_t>());
+      cv::Mat narrowed;
+      if (narrow)
+        narrowed = band;
+      else
+        band.convertTo(narrowed, CV_8UC4, 1.0 / 257.0);
+      cv::Mat destination = picture.rowRange(first, first + rows);
+      cv::cvtColor(narrowed, destination, cv::COLOR_RGBA2BGR);
+    });
+  } catch (const std::bad_alloc&) {
+    return absl::ResourceExhaustedError("Unable to allocate the scoreboard selector canvas rows");
+  } catch (const cv::Exception& error) {
+    return absl::InternalError(std::string("Unable to compose the scoreboard selector canvas: ") + error.what());
+  } catch (const std::exception& error) {
+    return absl::InternalError(std::string("Unable to compose the scoreboard selector canvas: ") + error.what());
+  }
+  if (stopped && stopped())
+    return Cancelled();
+  std::vector<unsigned char> encoded;
+  try {
+    if (!cv::imencode(".png", picture, encoded) || encoded.empty())
+      return absl::InternalError("Unable to encode s.png");
+  } catch (const cv::Exception& error) {
+    return absl::InternalError(std::string("Unable to encode s.png: ") + error.what());
+  } catch (const std::bad_alloc&) {
+    return absl::ResourceExhaustedError("Unable to allocate the s.png encoder state");
+  }
+  return write_file(path, encoded);
+}
+
 struct PngHeader {
   cv::Size size;
   int bits{0};
@@ -2184,6 +2248,11 @@ absl::Status render_artifacts(
     status = finished;
   if (status.ok() && options.is_cancelled && options.is_cancelled())
     status = Cancelled();
+  // After the writers, not beside them: the picture is composed a second time
+  // rather than held through the panorama's own streaming write, which keeps
+  // that write's peak memory where it was. Calibration pays the pass once.
+  if (status.ok())
+    status = write_scoreboard_canvas(directory / "s.png", *composer, maps.canvas.size(), bits == 8, stopped);
   // Every writer has ended: nothing reads the maps or the labels any more.
   if (status.ok() && options.rendered != nullptr) {
     options.rendered->maps = std::move(maps);
