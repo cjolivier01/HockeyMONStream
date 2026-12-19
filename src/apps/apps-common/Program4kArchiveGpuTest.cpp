@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
       configs[i].encoder_config.codec = web ? NV_DS_ENCODER_H264 : NV_DS_ENCODER_H265;
       configs[i].encoder_config.profile = web ? 4 : 0;
       configs[i].encoder_config.container = NV_DS_CONTAINER_MKV;
-      configs[i].encoder_config.bitrate = i == 2 ? 20000000 : 45000000;
+      configs[i].encoder_config.bitrate = i == 2 ? 24000000 : 45000000;
       configs[i].encoder_config.output_file_path = paths[i];
       if (i == 2) {
         configs[i].encoder_config.max_output_width = mobile_max_width;

@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
       Check(
           result->size() == 3 && phone.kind == "program-mobile" && phone.sink_id == 7 &&
               phone.path == directory / "program_mobile_output.mp4" && phone.output.width == 3840 &&
-              phone.output.height == 2160 && phone.output.bitrate_kbps == 20000 &&
+              phone.output.height == 2160 && phone.output.bitrate_kbps == 24000 &&
               phone.output.bitrate_kbps != upload.output.bitrate_kbps && phone.output.keyframe_interval == 120 &&
               !phone.hevc && result->at("ENCODE_FILE").hevc && upload.hevc,
           "Baseline mobile archive geometry, bitrate or keyframe interval changed");
@@ -199,12 +199,12 @@ int main(int argc, char** argv) {
     // The camera's bits-per-pixel is what this route exists to not inherit.
     result = mobile({}, hm::make_bitrate_per_pixel(100000000, 5312, 2988));
     Check(
-        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.bitrate_kbps == 20000,
+        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.bitrate_kbps == 24000,
         "Source bitrate density leaked into the mobile archive");
     // Not the baseline's own 20 Mbit/s: a leak has to be visible in the result.
     result = mobile({"video_out.bit_rate=33000000"});
     Check(
-        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.bitrate_kbps == 20000,
+        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.bitrate_kbps == 24000,
         "Program-wide bitrate leaked into the independent mobile branch");
     result = mobile({"video_out.program_mobile.bitrate=4000000,video_out.program_mobile.max_height=720"});
     Check(

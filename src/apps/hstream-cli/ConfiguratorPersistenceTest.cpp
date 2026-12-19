@@ -1052,7 +1052,7 @@ int main() {
           // ProgramArchiveConfigTest.
           mapped_defaults["sink7"]["max-output-width"].as<int>() == 3840 &&
           mapped_defaults["sink7"]["max-output-height"].as<int>() == 2160 &&
-          mapped_defaults["sink7"]["bitrate"].as<int>() == 20000000 &&
+          mapped_defaults["sink7"]["bitrate"].as<int>() == 24000000 &&
           mapped_defaults["sink7"]["codec"].as<int>() == NV_DS_ENCODER_H264 &&
           mapped_defaults["sink7"]["profile"].as<int>() == 4 &&
           mapped_defaults["sink7"]["interpolation-method"].as<int>() == 3 &&

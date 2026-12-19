@@ -1824,6 +1824,17 @@ Both use HEVC Main 10. `ENCODE_PROGRAM_MOBILE_FILE` writes H.264 High
 within the configured mobile size. Each `HSTREAM_OUTPUT` archive record
 reports the codec of its own stream.
 
+`ENCODE_FILE` and `ENCODE_PROGRAM_4K_FILE` produce the same file on this
+backend, and selecting both spends two encode sessions on it. The 4K copy
+fits Program inside 3840x2160, and the shipped `runtime.amd.output` already
+renders Program at exactly that, so the two agree on size, codec, profile and
+bitrate. Measured on an RX 9060 XT with both selected: HEVC Main 10,
+3840x2160, 19,495,027 bit/s in each. NVIDIA does not have this, because its
+Program is the full crop. Both sinks ship disabled, so a run only pays for it
+by asking for both; there is no preflight that notices. Raising
+`runtime.amd.output` to the crop size would make the copy a real reduction,
+at the cost of encoding Program at that size on one VCN.
+
 The two backends disagree about a mobile size the encoder will not take, and
 the shipped UHD ceiling is the first one that can reach the disagreement; at
 1080p every VCN accepted it. NVIDIA intersects the configured ceiling with the

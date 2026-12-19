@@ -401,7 +401,7 @@ video_out:
     # raising max_width/max_height alone leaves this bitrate spread over four
     # times the pixels, so the two move together.
     #
-    # 20 Mbit/s is low for 4K60 H.264 against capture or upload ladders, which
+    # 24 Mbit/s is low for 4K60 H.264 against capture or upload ladders, which
     # is the wrong comparison: those describe native sensor capture, where
     # grain is what consumes the bits. This picture is reduced to UHD from a
     # much larger crop by an averaging filter on either backend, so it arrives
@@ -412,13 +412,18 @@ video_out:
     # The in-tree comparison is the HEVC 4K copy. On the reference cameras it
     # asks ~29.4 Mbit/s for this same picture, though that figure follows the
     # camera's bits-per-pixel and moves with the source. An H.264 encode of
-    # equal quality would cost more than that rather than less, so this is
-    # deliberately the cheaper of the two. Nothing here has rate-control
-    # headroom to spend on a scrum either: NVENC runs preset P2, AMD runs
-    # b-frames=0, and neither carries a VBV or peak-bitrate setting. Those all
-    # argue upward, so 24 Mbit/s is the reasonable next stop and is still under
-    # the HEVC copy; raise it if fast play blocks up.
-    bitrate: 20000000
+    # equal quality would cost more than that rather than less, so this stays
+    # the cheaper of the two. Nothing here has rate-control headroom to spend
+    # on a scrum either: NVENC runs preset P2, AMD runs b-frames=0, and neither
+    # carries a VBV or peak-bitrate setting, so a hard passage cannot borrow
+    # from an easy one. Those all argue upward from a bare pixel count.
+    #
+    # Keep this clear of runtime.amd.output.bitrate_kbps, which is 20000. The
+    # AMD CLI renders Program at UHD, so at 20 Mbit/s this copy asked exactly
+    # what the HEVC master asked for the same picture at the same size - the
+    # weaker codec for the same bits, which is a worse file for no reason. A
+    # measured three-archive run on an RX 9060 XT is what showed that.
+    bitrate: 24000000
     # Apple asks for an IDR every 2 seconds, and scrubbing a long game wants
     # one at least that often. Resolved to whole frames against the source frame
     # rate, so it is exact only on a constant-rate recording: a variable-rate

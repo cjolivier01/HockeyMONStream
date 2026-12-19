@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
     Check(
         phone->sink_id == 7 && phone->kind == "program-mobile" && !phone->hevc &&
             phone->interpolation == Method::kSuper && phone->output.width == 3840 && phone->output.height == 2160 &&
-            phone->output.bitrate_kbps == 20000 && phone->output.keyframe_interval == 120 &&
+            phone->output.bitrate_kbps == 24000 && phone->output.keyframe_interval == 120 &&
             phone->path == directory / "program_mobile_output.mp4",
         "The mobile copy is not H.264 inside the baseline's box, bitrate and keyframe interval");
 
