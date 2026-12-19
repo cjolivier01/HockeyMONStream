@@ -42,9 +42,9 @@ QString safe_game_id(const QString& game_id) {
 // Rank used to order archives by fidelity: the full-resolution program output
 // first, then its 4K reduction, then its H.264 copy, then the raw stitched
 // panorama. Codec is what keeps the H.264 copy last where the baseline gives
-// it and the 4K copy the same size; its bitrate can be the higher of the two,
-// because H.264 buys reach rather than efficiency. A Program copy of any size
-// beats the panorama.
+// it and the 4K copy the same size, since the two bitrates are set
+// independently and neither ordering is guaranteed. A Program copy of any
+// size beats the panorama.
 int kind_rank(const QString& kind) {
   if (kind == "program")
     return 0;

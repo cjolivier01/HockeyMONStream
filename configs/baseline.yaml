@@ -401,28 +401,20 @@ video_out:
     # raising max_width/max_height alone leaves this bitrate spread over four
     # times the pixels, so the two move together.
     #
-    # 24 Mbit/s is low for 4K60 H.264 against capture or upload ladders, which
-    # is the wrong comparison: those describe native sensor capture, where
-    # grain is what consumes the bits. This picture is reduced to UHD from a
-    # much larger crop by an averaging filter on either backend, so it arrives
-    # without that grain. It does carry continuous panning over crowd texture,
-    # which the reduction does not help and which is where the number is at
-    # risk.
+    # 24 Mbit/s is what holds this route's own density across that change.
+    # The 1080p copy it replaces was 6 Mbit/s, and 6e6/(1920*1080) and
+    # 24e6/(3840*2160) are both 2.894 bits/pixel: four times the pixels, four
+    # times the bits. The route's quality intent did not change, only its
+    # size, so the density is the thing to hold. That reasoning is also
+    # camera-independent, which a comparison against the HEVC copies is not -
+    # those follow the source's bits-per-pixel and move with it.
     #
-    # Nothing here has rate-control headroom to spend on a scrum: NVENC runs
-    # preset P2, AMD runs b-frames=0, and neither carries a VBV or peak-bitrate
-    # setting, so a hard passage cannot borrow from an easy one. That argues
-    # upward from a bare pixel count.
-    #
-    # This copy is not the cheapest archive and is not meant to be. H.264 needs
-    # more bits than HEVC for comparable quality, so buying codec reach costs
-    # size: against the reference cameras' ~29.4 Mbit/s HEVC 4K copy it is
-    # below, but on the default AMD CLI, where runtime.amd.output.bitrate_kbps
-    # fixes both HEVC archives at 20000 for the same UHD picture, this copy
-    # asks the most of the three. Keep it clear of that 20000 deliberately:
-    # matching it would spend the same bits on the weaker codec. Whether an
-    # encoder uses the whole target is separate - a measured RX 9060 XT run
-    # reached 14.3 Mbit/s of a 20 Mbit/s request on quiet play.
+    # Rate control has no headroom to spend on a scrum: NVENC runs preset P2,
+    # AMD runs b-frames=0, and neither carries a VBV or peak-bitrate setting,
+    # so a hard passage cannot borrow from an easy one. That argues for
+    # holding the density rather than trimming it. An encoder need not spend
+    # the whole target either - a measured RX 9060 XT run used about 70% of
+    # it on quiet play, in both codecs.
     bitrate: 24000000
     # Apple asks for an IDR every 2 seconds, and scrubbing a long game wants
     # one at least that often. Resolved to whole frames against the source frame
@@ -438,7 +430,9 @@ video_out:
     # per axis, as that key's branch does, which is already past what a
     # bilinear footprint of two source pixels covers; a smaller ceiling only
     # widens the gap. The default AMD runner never selects this and says so;
-    # the opt-in streaming runner does resize with it. See docs/amd-gpu.md.
+    # the opt-in streaming runner does resize with it, though at the shipped
+    # runtime.amd.output neither has a reduction left to make. See
+    # docs/amd-gpu.md.
     interpolation: "algo2"
   show_image: false
   show_scaled: null

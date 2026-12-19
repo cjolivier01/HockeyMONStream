@@ -43,16 +43,18 @@ int main(int argc, char** argv) {
     };
 
     // The shipped AMD Program size is the 4K bound, which both copies now also carry, so this
-    // runner resizes neither of them: they differ from Program and from each other by codec
-    // and bitrate alone.
+    // runner resizes neither of them. This structural file gives its sinks no bitrate, so the
+    // 4K copy comes out identical to Program in every field below; only the H.264 copy, with a
+    // bitrate of its own, differs from either.
     auto archives = resolve({}, 3840, 2160);
     const auto* four = &archives.at("ENCODE_PROGRAM_4K_FILE");
     const auto* phone = &archives.at("ENCODE_PROGRAM_MOBILE_FILE");
     Check(
         four->sink_id == 6 && four->kind == "program-4k" && four->hevc && four->interpolation == Method::kSuper &&
             four->output.width == 3840 && four->output.height == 2160 &&
-            // The structural bitrate both HEVC archives take here. The mobile copy asking more than
-            // this is the point of its own number, so pin the thing it is measured against.
+            // Program's own bitrate, which this archive inherits because amd_streaming_archive.yaml
+            // gives sink6 none. Pin it so the mobile copy's independent number has something to be
+            // compared against here; the default structural file supplies 45000 instead.
             four->output.bitrate_kbps == 20000 &&
             four->path == directory / "program_4k_output.mp4",
         "The 4K copy is not HEVC inside 3840x2160 with the baseline filter");

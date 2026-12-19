@@ -1828,11 +1828,16 @@ reports the codec of its own stream.
 backend, and selecting both spends two encode sessions on it. With the mobile
 ceiling also at UHD the set is three wide: a run asking for all of them gets
 three 3840x2160 files from one picture, differing only in that the third is
-H.264. The 4K copy
-fits Program inside 3840x2160, and the shipped `runtime.amd.output` already
-renders Program at exactly that, so the two agree on size, codec, profile and
-bitrate. Measured on an RX 9060 XT with both selected: HEVC Main 10,
-3840x2160, 19,495,027 bit/s in each. NVIDIA does not have this, because its
+H.264 and asks a bitrate of its own. The 4K copy fits Program inside 3840x2160
+and the shipped `runtime.amd.output` already renders Program at exactly that,
+so the two agree on size, codec and profile. They agree on bitrate too
+wherever the cameras report one, since both then take the same bits per pixel
+over the same pixels; without that metadata they diverge, because sink6
+carries a 45 Mbit/s fallback and `ENCODE_FILE` does not. Measured on an RX
+9060 XT with both selected, each wrote HEVC Main 10 at 3840x2160 and
+19,495,027 bit/s — the same stream twice. That figure is what the encoder
+spent, not what it was asked for: those cameras give 3.52 bits per pixel, so
+the request was nearer 29 Mbit/s. NVIDIA does not have this, because its
 Program is the full crop. Both sinks ship disabled, so a run only pays for it
 by asking for both; there is no preflight that notices. Raising
 `runtime.amd.output` to the crop size would make the copy a real reduction,
@@ -1842,10 +1847,10 @@ The two backends disagree about a mobile size the encoder will not take, and
 the shipped UHD ceiling is the first one that can reach the disagreement; at
 1080p every VCN accepted it. NVIDIA intersects the configured ceiling with the
 card's own H.264 limits and fits the picture inside the result, so it writes a
-file smaller than the configuration asked for. It says so only in a
-`g_message`, which prints the already-intersected bound as the "encoder
-maximum" and so cannot tell an operator whether the card or their own ceiling
-shrank it. AMD has no fit: `VaProgramSink` reports what the encoder refused and
+file smaller than the configuration asked for. Its `g_message` prints the
+already-intersected bound as the "encoder maximum", so it cannot tell an
+operator whether the card or their own ceiling shrank it; the card's own
+limits are logged separately at `GST_INFO` level. AMD has no fit: `VaProgramSink` reports what the encoder refused and
 the run fails. The streaming runner would catch a quietly smaller file anyway,
 because its archive readback requires the configured size exactly; the default
 runner performs no such readback, so there the sink's refusal is the only
@@ -2798,14 +2803,13 @@ allows more than one picture to be outstanding; a branch that has not taken
 its picture still holds the cropper back through its queue. The default AMD
 runner validates and logs the archive's filter setting, then renders the crop
 again at each archive's size with its own kernel, which is bilinear and
-averages a reduction of 1.75x or more. That kernel is fixed, so on the default
-runner an archive's configured filter selects nothing whatever the sizes are.
-This opt-in streaming runner is the opposite: `StreamingProgram` builds each
-branch's filter from the archive's own `interpolation` and reduces with it, so
-the key is live here. With the shipped `runtime.amd.output` the Program, 4K and
-mobile sizes are all 3840x2160, which leaves neither runner any reduction to
-make; raising `runtime.amd.output` gives both copies one again, through the
-fixed kernel on the default runner and through their settings on this one.
+averages a reduction of 1.75x or more. Each archive is rendered from the
+panorama crop and not from Program, so that reduction is there whatever
+`runtime.amd.output` says, and the archive's configured filter selects nothing
+because the kernel is fixed. This opt-in streaming runner is the opposite: it
+resizes each branch from Program with that archive's own `interpolation`, so
+the key is live here — and with the shipped sizes all 3840x2160 there is no
+reduction left for it to make.
 
 Every archive, `FAKE` and the Program preview read the recorded camera audio,
 each through a reader of its own. An archive carries it and the Program

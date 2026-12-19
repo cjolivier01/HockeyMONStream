@@ -21,7 +21,8 @@ namespace {
 // NVENC emits for it is only observable from the written file. The rest run a
 // ceiling of their own, because at the shipped one this branch resolves the
 // same size as the 4K copy, and swapping it for that copy's fixed UHD clamp
-// would go unnoticed.
+// would go unnoticed. Only the 4096x2048 case separates them; 1920x1080 is
+// under both clamps and resolves alike either way.
 constexpr int kMobileMaxWidth = 3840;
 constexpr int kMobileMaxHeight = 2160;
 constexpr int kMobileAltWidth = 2560;
@@ -53,10 +54,13 @@ int main(int argc, char** argv) {
       hm::interpolation_method_from_string("nicest") == NvBufSurfTransformInter_Algo4 &&
       !hm::interpolation_method_from_string("bogus").has_value();
   for (const auto& size : {std::make_pair(4096, 2304), std::make_pair(4096, 2048), std::make_pair(1920, 1080)}) {
-    const bool override_with_cubic = size == std::make_pair(4096, 2304);
-    const bool shipped_ceiling = size == std::make_pair(4096, 2304);
-    const int mobile_max_width = shipped_ceiling ? kMobileMaxWidth : kMobileAltWidth;
-    const int mobile_max_height = shipped_ceiling ? kMobileMaxHeight : kMobileAltHeight;
+    // The first size carries both the cubic override on the 4K branch and the
+    // shipped ceiling on the mobile one; they are separate dimensions that
+    // happen to share a case.
+    const bool first_size = size == std::make_pair(4096, 2304);
+    const bool override_with_cubic = first_size;
+    const int mobile_max_width = first_size ? kMobileMaxWidth : kMobileAltWidth;
+    const int mobile_max_height = first_size ? kMobileMaxHeight : kMobileAltHeight;
     gchar* paths[3]{};
     NvDsSinkSubBinConfig configs[3]{};
     for (int i = 0; i < 3; ++i) {

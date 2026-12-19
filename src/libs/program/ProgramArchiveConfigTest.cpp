@@ -155,15 +155,17 @@ int main(int argc, char** argv) {
     Check(result.ok(), result.status().ToString());
     {
       // The baseline ceiling is UHD, so this copy carries the 4K copy's
-      // picture and differs from it only by codec and bitrate.
+      // picture. What separates them here is codec, bitrate and, on this
+      // resolver's Main 10 archives, bit depth.
       const auto& phone = result->at("ENCODE_PROGRAM_MOBILE_FILE");
       const auto& upload = result->at("ENCODE_PROGRAM_4K_FILE");
       Check(
           result->size() == 3 && phone.kind == "program-mobile" && phone.sink_id == 7 &&
               phone.path == directory / "program_mobile_output.mp4" && phone.output.width == 3840 &&
               phone.output.height == 2160 && phone.output.bitrate_kbps == 24000 &&
-              // Clear of runtime.amd.output.bitrate_kbps, which ENCODE_FILE carries here: matching it
-              // would spend the HEVC master's bits on the weaker codec at the same size.
+              // This fixture gives no source density, so ENCODE_FILE keeps Program's own bitrate.
+              // The clause catches the mobile write landing on the shared Program struct rather
+              // than on this archive; the literal above is what pins the value itself.
               phone.output.bitrate_kbps != result->at("ENCODE_FILE").output.bitrate_kbps &&
               phone.output.keyframe_interval == 120 &&
               !phone.hevc && result->at("ENCODE_FILE").hevc && upload.hevc,
