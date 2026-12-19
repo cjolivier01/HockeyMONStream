@@ -3,7 +3,10 @@
 New mobile Program archives use H.264 High, 8-bit 4:2:0 on NVIDIA and AMD.
 The route's ceiling, bitrate and keyframe interval come from
 `video_out.program_mobile`, and a configuration that sets them keeps its own
-values; the baseline ships 3840x2160 at 20 Mbit/s. Old saved HEVC
+values; the baseline ships 3840x2160 at 20 Mbit/s. At that size the stream is
+High profile at Level 5.2, which plays without conversion on current iOS,
+Android and Safari but asks more of a phone decoder than 4K HEVC does; a
+smaller ceiling widens the set of devices that take it. Old saved HEVC
 codec/profile settings cannot change this route's format. Other desktop
 archives retain their existing HEVC settings.
 

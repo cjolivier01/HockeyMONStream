@@ -1044,8 +1044,12 @@ int main() {
           !mapped_defaults["sink0"]["bitrate"].IsDefined() && !mapped_defaults["sink0"]["output-file"].IsDefined() &&
           !mapped_defaults["sink0"]["width"].IsDefined() && !mapped_defaults["sink0"]["height"].IsDefined() &&
           mapped_defaults["sink6"]["interpolation-method"].as<int>() == 3 &&
-          // The mobile copy takes its whole shape from video_out.program_mobile,
-          // and nothing about it is a compiled-in literal.
+          // The mobile copy takes its whole shape from video_out.program_mobile.
+          // These two lines are the only cover for that mapping, and the shipped
+          // ceiling happens to equal the 4K route's compiled-in clamp, so they
+          // cannot tell a working mapping from a hard-coded UHD pair. The AMD
+          // resolver's equivalent is pinned against a narrower ceiling in
+          // ProgramArchiveConfigTest.
           mapped_defaults["sink7"]["max-output-width"].as<int>() == 3840 &&
           mapped_defaults["sink7"]["max-output-height"].as<int>() == 2160 &&
           mapped_defaults["sink7"]["bitrate"].as<int>() == 20000000 &&

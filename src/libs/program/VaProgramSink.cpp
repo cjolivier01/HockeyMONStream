@@ -409,20 +409,22 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
     if (encoder_input)
       gst_object_unref(encoder_input);
     if (!compatible) {
-      // Name the size and what the encoder offered. This route carries whatever
-      // video_out.program_mobile asks for and the archive readback requires the
-      // configured size exactly, so there is nothing to fit it to: the run has
-      // to stop, and the operator needs to see which number to lower. Only at a
-      // UHD ceiling is this reachable at all; 1080p fit every VCN.
+      // Name the size and what the encoder offered. An archive carries the
+      // size its configuration resolved and the readback requires that size
+      // exactly, so there is nothing to fit it to: the run has to stop, and the
+      // operator needs to see which number to lower. The mobile route is the
+      // one this became reachable for, its ceiling having moved to UHD; at
+      // 1080p every VCN took it.
       if (supported_description.empty())
         supported_description = "nothing";
       const char* const format = gst_video_format_to_string(GST_VIDEO_INFO_FORMAT(&config.video));
+      if (!encoder)
+        return absl::InternalError("The encoded output graph has no encoder to negotiate with");
       auto status = absl::InvalidArgumentError(
           "The selected VA encoder cannot accept " + std::to_string(GST_VIDEO_INFO_WIDTH(&config.video)) + "x" +
           std::to_string(GST_VIDEO_INFO_HEIGHT(&config.video)) + " " + (format ? format : "an unnamed format") +
           "; it accepts " + supported_description);
-      if (encoder)
-        gst_object_unref(encoder);
+      gst_object_unref(encoder);
       return status;
     }
     if (!SetUnsigned(encoder, "bitrate", config.bitrate_kbps) ||

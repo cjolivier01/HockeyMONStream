@@ -179,6 +179,15 @@ int main(int argc, char** argv) {
             result->at("ENCODE_PROGRAM_MOBILE_FILE").output.width == 3838 &&
             result->at("ENCODE_PROGRAM_MOBILE_FILE").output.height == 2160,
         "The baseline mobile ceiling did not bound a Program larger than it");
+    // Every other mobile case here is height-bound against a 16:9 Program, so
+    // the baseline's max_width could hold any value at all — or never be
+    // applied, leaving the 4K branch's compiled-in 3840 in its place — and
+    // they would all still pass. A Program wider than 16:9 is what reads it.
+    result = mobile({"runtime.amd.output.width=5120,runtime.amd.output.height=2160"});
+    Check(
+        result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").output.width == 3840 &&
+            result->at("ENCODE_PROGRAM_MOBILE_FILE").output.height == 1620,
+        "The baseline mobile ceiling's width did not bound a wider Program");
     result = mobile({"video_out.program_mobile.interpolation=nicest,pipeline.sink6.interpolation-method=bilinear"});
     Check(
         result.ok() && result->at("ENCODE_PROGRAM_MOBILE_FILE").interpolation == ArchiveInterpolation::kNicest &&

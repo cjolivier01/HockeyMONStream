@@ -1823,6 +1823,17 @@ Use `RENDER` for a GL preview, optionally with `--render-window-id=XID` and
 Both use HEVC Main 10. `ENCODE_PROGRAM_MOBILE_FILE` writes H.264 High
 within the configured mobile size. Each `HSTREAM_OUTPUT` archive record
 reports the codec of its own stream.
+
+The two backends disagree about a mobile size the encoder will not take, and
+the shipped UHD ceiling is the first one that can reach the disagreement; at
+1080p every VCN accepted it. NVIDIA intersects the configured ceiling with the
+card's own H.264 limits and fits the picture inside the result, so it writes a
+file smaller than the configuration asked for and says so only in a
+`g_message`. AMD has no fit: `VaProgramSink` reports what the encoder refused
+and the run fails, because the archive readback in `AmdPipelineApp` requires
+the configured size exactly and a quietly smaller file would fail it anyway.
+Neither selects an H.264 level. On the RX 9060 XT `vah264enc` accepts
+96-4096 by 32-4096 in NV12, so UHD is comfortably inside it there.
 `--options=video_out.output_video_path=/path/to/new.mp4` selects an explicit
 Program filename. Sink names may be comma-separated. Rendering needs an available
 display; a headless host
