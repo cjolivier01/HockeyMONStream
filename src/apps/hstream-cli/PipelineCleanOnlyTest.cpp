@@ -427,6 +427,14 @@ hstream_ui:
         {"--stitch-frame-time=00:00:02", "--clean-expected-invalidation-id=solve"});
     if (!edited || (*edited)["invalidation_id"].as<std::string>("") != "solve")
       fault("a launch reconciled --stitch-frame-time as a cleanup does");
+    // The same launch on a game that records no frame count, with no worker variable: the stamp
+    // takes the baseline's count, which master had compiled in.
+    const auto inherited_count = stamp_after(
+        "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: solve, control_points: 750}}\n",
+        stage0,
+        {"--stitch-frame-time=00:00:02", "--clean-expected-invalidation-id=solve"});
+    if (!inherited_count || (*inherited_count)["frame_count"].as<int>(0) != 4)
+      fault("a launch's reference edit did not stamp the baseline's frame count on a game that records none");
     // A forced launch replaces a reserved capture with its own, whatever playback start the old
     // one reserved. A cleanup that names another start is refused.
     const auto forced = stamp_after(

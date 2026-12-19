@@ -1448,6 +1448,24 @@ inline bool CheckMalformedSampling(const fs::path& game, const Launcher& launche
   unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
   if (most_frames != 64)
     return Failed("a worker's frame count of 64 was refused or was not the new solve's");
+  // The smallest counts a worker can name, one frame and one control point: a new solve takes
+  // them, and a pending solve that records them is cleaned.
+  setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "1", 1);
+  setenv("HM_MAX_CONTROL_POINTS", "1", 1);
+  files.Write(empty);
+  const bool least = files.run({"--clean", edit}) && !fs::exists(files.seam);
+  const YAML::Node least_stamp = least ? files.Load()["hstream_ui"]["stitching_calibration"] : YAML::Node();
+  auto smallest = PendingSolve();
+  smallest["hstream_ui"]["stitching_calibration"]["control_points"] = 1;
+  smallest["hstream_ui"]["stitching_calibration"]["frame_count"] = 1;
+  files.Write(smallest);
+  const bool least_compared = files.run({"--clean", guard}) && !fs::exists(files.seam);
+  unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+  unsetenv("HM_MAX_CONTROL_POINTS");
+  if (!least || least_stamp["frame_count"].as<int>(0) != 1 || least_stamp["control_points"].as<int>(0) != 1)
+    return Failed("a worker's one frame and one control point were refused or were not the new solve's");
+  if (!least_compared)
+    return Failed("one frame and one control point, in the worker and in the pending solve, stopped the cleanup");
   // The same for what a pending stamp records, with and without an owner.
   struct Recorded {
     const char* key;
@@ -1532,6 +1550,26 @@ inline bool CheckInheritedReference(const fs::path& game, const Launcher& launch
     return Failed("an edit to the reference the user's Defaults give did not clean or saved a reference");
   if (!from_inherited)
     return Failed("an edit away from the reference the user's Defaults give did not clean and save its own");
+  // The same for the reference in the baseline file, which is not one the cleaner carries: with
+  // 00:00:07 there and no Defaults, an edit to that time saves none.
+  std::string bundled;
+  {
+    std::ifstream input(files.baseline);
+    bundled.assign(std::istreambuf_iterator<char>(input), {});
+  }
+  const std::string start = "\n  stitch_frame_time: \"00:00:00\"\n";
+  const auto at = bundled.find(start);
+  if (at == std::string::npos || bundled.find(start, at + 1) != std::string::npos)
+    return Failed("the test's baseline does not name the reference 00:00:00, once");
+  std::string later = bundled;
+  later.replace(at, start.size(), "\n  stitch_frame_time: \"00:00:07\"\n");
+  std::ofstream(files.baseline) << later;
+  files.Write(saved_reference);
+  const bool to_baseline = files.run({"--clean", "--stitch-frame-time=00:00:07"}) && !fs::exists(files.seam) &&
+      !files.Load()["stitching"]["stitch_frame_time"];
+  std::ofstream(files.baseline) << bundled;
+  if (!to_baseline)
+    return Failed("an edit to the reference the baseline file gives did not clean or saved a reference");
   // A reference the launch names in --options is no edit. It is held to the one a pending solve
   // will resume. A finished calibration resumes nothing, nor does a pending stamp that names no
   // solve, so there the option is not compared.

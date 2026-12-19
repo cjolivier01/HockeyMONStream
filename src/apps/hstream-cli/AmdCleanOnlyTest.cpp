@@ -179,6 +179,10 @@ void Test(const fs::path& executable, const fs::path& baseline) {
           times(stream(help_capture, ".err"), "Unknown option") == 0,
       "--help did not print the usage alone and succeed: " + std::to_string(help));
   Check(
+      times(stream(help_capture, ".out"), "--clean ") == 1 &&
+          times(stream(help_capture, ".out"), "--clean-from-control-points ") == 1,
+      "--help does not list the two cleanup flags");
+  Check(
       unknown == 1 && stream(unknown_capture, ".out").empty() &&
           times(stream(unknown_capture, ".err"), "Unknown option --no-such-option") == 1,
       "An unknown option was not refused by the parser, once: " + std::to_string(unknown));
