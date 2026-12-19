@@ -2273,8 +2273,9 @@ def run_case(cli, game, start, directory, case, streaming=False):
                     "program-mobile": (directory / (case + "-mobile.mp4"), "h264")}
     # The three-archive cases name the Program size and the mobile bound themselves, so the size each archive
     # must have is known before the run says anything: Program as named, the 4K copy inside 3840x2160, and the
-    # mobile copy inside its bound.
-    archive_sizes = {"program": (3840, 2160), "program-4k": (3840, 2160), "program-mobile": (1920, 1080)}
+    # mobile copy inside its bound. The mobile bound is the shipped one, so this is the run that puts 4K H.264
+    # through the VA encoder; Program is larger than both copies so a swapped archive cannot pass.
+    archive_sizes = {"program": (4096, 2304), "program-4k": (3840, 2160), "program-mobile": (3840, 2160)}
     args = [
         cli, "-g", game, "--enable-sources=URI-MULTIPLE",
         "--enable-sinks=" + sinks,

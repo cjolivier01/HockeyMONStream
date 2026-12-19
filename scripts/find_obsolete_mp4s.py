@@ -59,7 +59,7 @@ def plex_rank(base: str) -> tuple[bool, bool, bool]:
     """
     stripped = base.lower().removesuffix("-with-audio")
     # The 4K export stays the preferred publication, then the master, and the
-    # phone copy last. Without an explicit place the phone copy tied with the
+    # H.264 copy last. Without an explicit place that copy tied with the
     # master and lexical order picked, so the choice depended on how the
     # master's name happened to be spelled.
     if stripped.endswith(MOBILE_SUFFIXES):

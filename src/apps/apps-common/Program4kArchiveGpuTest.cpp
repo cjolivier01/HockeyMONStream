@@ -11,10 +11,12 @@
 GST_DEBUG_CATEGORY(NVDS_APP);
 
 // Exercise the real sink factory: a full-resolution Program archive and its
-// optional upload and phone copies must negotiate different sizes without CPU
-// readback. The mobile copy's ceiling is configured rather than a format
-// contract, so a missing one must fail the factory instead of meaning
-// "unlimited".
+// optional upload and H.264 copies must each negotiate their own size without
+// CPU readback. The two copies share a size under the shipped ceilings, so
+// what this proves is that each branch reaches its own, not that they differ;
+// ProgramArchiveConfigTest covers a mobile ceiling of its own. The mobile
+// copy's ceiling is configured rather than a format contract, so a missing one
+// must fail the factory instead of meaning "unlimited".
 namespace {
 // The shipped ceiling, so the encode this exercises is the 4K H.264 one that
 // ships. Level 5.2 is the furthest this route asks NVENC for, and the factory

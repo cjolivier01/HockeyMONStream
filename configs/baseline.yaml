@@ -400,15 +400,26 @@ video_out:
     # the way the other archives do: this copy is a distribution target, not an
     # acquisition one. The target remains fixed when changing codec or size:
     # raising max_width/max_height alone leaves this bitrate spread over four
-    # times the pixels, so the two move together. 20 Mbit/s at 3838x2160 is
-    # 2.4 bits/pixel, against 2.9 at the 1080p this replaced and the ~29.4
-    # Mbit/s the HEVC 4K copy asks for at the same size. Matching that copy's
-    # quality in H.264 would cost more than it does, not less; this is
-    # deliberately the cheaper picture of the two. Raise it toward 24 Mbit/s
-    # if fast play blocks up.
+    # times the pixels, so the two move together.
+    #
+    # 20 Mbit/s is low for 4K60 H.264 measured against capture or upload
+    # ladders, which is the wrong comparison. This picture is reduced 3.8x in
+    # area from the 7466x4200 crop by an averaging filter, so it reaches the
+    # encoder without the sensor grain that spends most of the bits in native
+    # 4K: the encoder reads smooth gradients and clean edges. What it does have
+    # is continuous panning over textured crowd, which is where the number is
+    # actually at risk.
+    #
+    # Against the two in-tree references: the HEVC 4K copy asks ~29.4 Mbit/s
+    # for this same picture, and an H.264 encode of equal quality would cost
+    # more than that rather than less, so this is deliberately the cheaper of
+    # the two. Nothing here has rate-control headroom to spend on a scrum
+    # either: NVENC runs preset P2, AMD runs b-frames=0, and neither carries a
+    # VBV or peak-bitrate setting. Raise toward 24 Mbit/s if fast play blocks
+    # up; that is still under the HEVC copy.
     bitrate: 20000000
-    # Apple asks for an IDR every 2 seconds, and seeking on a phone wants one
-    # at least that often. Resolved to whole frames against the source frame
+    # Apple asks for an IDR every 2 seconds, and scrubbing a long game wants
+    # one at least that often. Resolved to whole frames against the source frame
     # rate, so it is exact only on a constant-rate recording: a variable-rate
     # source, or chapters at different rates, report an average and the
     # interval drifts with them. The run warns when the selected sources

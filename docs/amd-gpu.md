@@ -2770,8 +2770,9 @@ its picture still holds the cropper back through its queue. The default AMD
 runner validates and logs the archive's filter setting, then renders the crop
 again at each archive's size with its own kernel, which is bilinear and
 averages a reduction of 1.75x or more. With the shipped `runtime.amd.output`
-the Program and 4K sizes are both 3840x2160, so of the Program outputs only
-the mobile copy is resized.
+the Program, 4K and mobile sizes are all 3840x2160, so none of the Program
+outputs is resized and each archive's filter setting goes unused. A Program
+larger than 3840x2160 puts both copies back on that kernel.
 
 Every archive, `FAKE` and the Program preview read the recorded camera audio,
 each through a reader of its own. An archive carries it and the Program
