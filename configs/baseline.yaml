@@ -431,10 +431,11 @@ video_out:
     # reduces ~1.94x per axis, as that key's branch does, which is already
     # past what a bilinear footprint of two source pixels covers; a smaller
     # ceiling only widens the gap. The default AMD runner never selects this
-    # and says so, reducing from the panorama crop with a fixed kernel
-    # instead; the opt-in streaming runner does resize with it, though at the
-    # shipped runtime.amd.output neither key has a reduction to name there.
-    # See docs/amd-gpu.md.
+    # and says so: it reduces from the panorama crop with a fixed kernel, and
+    # that reduction is there whatever runtime.amd.output says. The opt-in
+    # streaming runner does resize with this key, and is the one that has
+    # nothing left to reduce at the shipped runtime.amd.output. See
+    # docs/amd-gpu.md.
     interpolation: "algo2"
   show_image: false
   show_scaled: null

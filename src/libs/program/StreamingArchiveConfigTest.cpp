@@ -44,8 +44,8 @@ int main(int argc, char** argv) {
 
     // The shipped AMD Program size is the 4K bound, which both copies now also carry, so this
     // runner resizes neither of them. This structural file gives its sinks no bitrate, so the
-    // 4K copy comes out identical to Program in every field below; only the H.264 copy, with a
-    // bitrate of its own, differs from either.
+    // 4K copy carries Program's picture and Program's bitrate, differing only in sink id, kind,
+    // filename and the filter it records; the H.264 copy has a bitrate of its own as well.
     auto archives = resolve({}, 3840, 2160);
     const auto* four = &archives.at("ENCODE_PROGRAM_4K_FILE");
     const auto* phone = &archives.at("ENCODE_PROGRAM_MOBILE_FILE");
