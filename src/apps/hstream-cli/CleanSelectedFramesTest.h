@@ -6,6 +6,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -422,6 +423,20 @@ inline bool CheckSelectedCleanup(
     if (calibration["status"].as<std::string>("") != "pending" ||
         calibration["invalidation_id"].as<std::string>("").empty() || calibration["frame_count"].as<int>(0) != 2)
       return Failed("a replacement of the selected frames of a game without a stamp started no solve");
+    // The stamp it gives has a new solve's keys and no other.
+    std::set<std::string> keys;
+    for (const auto& entry : calibration)
+      keys.insert(entry.first.as<std::string>());
+    if (keys !=
+        std::set<std::string>{
+            "artifacts_invalidated",
+            "control_points",
+            "frame_count",
+            "invalidation_id",
+            "rink_mask_status",
+            "stale_from",
+            "status"})
+      return Failed("a replacement of the selected frames of a game without a stamp stamped other keys than a solve's");
   }
   // An empty worker variable is no setting: the replacement goes on as without it.
   setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "", 1);

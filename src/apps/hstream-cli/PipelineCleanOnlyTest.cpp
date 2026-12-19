@@ -370,7 +370,7 @@ hstream_ui:
   // options a stage below 0 keeps, how it reconciles --stitch-frame-time, and whether it checks a
   // playback start against a reserved capture. An ordinary launch gets none of the cleanup's
   // handling there, nor in the configurator and the shared reference check behind them. The first
-  // three launches here end where one without its calibration model ends, after they have
+  // four launches here end where one without its calibration model ends, after they have
   // configured and have cleaned their pending generation. The others are refused before that.
   // Every launch that answered otherwise is named, in the order of the launches.
   std::vector<std::string> ordinary_launch_faults;
