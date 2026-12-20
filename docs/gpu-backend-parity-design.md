@@ -393,10 +393,11 @@ already had them.
   `HM_STITCH_CALIBRATION_FRAME_COUNT` other than four, `--stitch-frame-time`
   stamps a count and the launch then fails on the conflict, leaving
   `config.yaml` changed. The same happens with `HM_MAX_CONTROL_POINTS` other
-  than the saved limit. Master does the same. Neither cleaner ends that way:
-  where the game saves no count they stamp the default's or the worker's and
-  clean, and where a worker variable names another value than a saved one
-  they refuse before they write.
+  than the saved limit. Master does the same. Neither cleaner ends that way.
+  A cleanup that starts a solve on a game without a saved count stamps the
+  default's or the worker's and cleans. One that owns a pending solve whose
+  count the launch contradicts, or meets a worker variable that names another
+  value than a saved one, refuses before it writes.
 - **A cleanup's `--options=stitching.control_point_limit=N` does not replace
   a game's saved control-point limit** in the stamp of the solve its reference
   edit starts, on either cleaner: the saved
