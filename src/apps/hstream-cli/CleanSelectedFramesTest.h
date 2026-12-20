@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -191,6 +192,19 @@ inline bool CheckDeferredSelectionRecovery(
   if (!repaired.ok() || repaired->fingerprint != plan.fingerprint ||
       result["rink"]["stitched_output_pending_generation"])
     return Failed("--clean did not publish the repaired frame selection and retire the abandoned output");
+  // A replacement checks the plan as this cleanup repaired it. The launch's configuration still
+  // has it as the file does, with the reformatted field.
+  std::ofstream(config) << original;
+  std::ofstream(seam) << "seam";
+  if (!run(
+          {"--clean",
+           "--clean-expected-invalidation-id=capture",
+           "--stitch-frame-time=00:00:05",
+           "--options=stitching.calibration_frame_count=2"}) ||
+      fs::exists(seam) || fs::exists(input) ||
+      YAML::LoadFile(config.string())["stitching"]["calibration_frame_selection"])
+    return Failed(
+        "a replacement of a legacy-formatted frame selection's frames did not release the selection and clean");
   return true;
 }
 
@@ -703,14 +717,19 @@ inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launch
   };
   for (const auto& [name, stamp, user_default] :
        {Case{"frame count", no_count, "stitching: {calibration_frame_count: 8}\n"},
-        Case{"control-point limit", no_limit, "stitching: {control_point_limit: 640}\n"}}) {
+        Case{"control-point limit", no_limit, "stitching: {control_point_limit: 640}\n"},
+        // The same default under the stamp's own key: the game still records no limit.
+        Case{"control-point limit", no_limit, "hstream_ui: {stitching_calibration: {control_points: 640}}\n"}}) {
     std::ofstream(files.defaults) << user_default;
     for (const std::string mode : {"--clean", "--clean-from-control-points"}) {
       files.Write(stamp);
       if (!files.run({mode}) || fs::exists(files.seam) ||
           fs::exists(files.left) != (mode == "--clean-from-control-points")) {
         fs::remove(files.defaults);
-        return Failed(mode + " was refused for a pending stamp that records no " + name);
+        std::string named = user_default;
+        named.pop_back();
+        return Failed(
+            mode + " was refused for a pending stamp that records no " + name + ", under the default " + named);
       }
     }
     fs::remove(files.defaults);
@@ -729,6 +748,14 @@ inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launch
   fs::remove(files.defaults);
   if (!refused)
     return Failed("a guarded cleanup admitted a frame count that its pending generation does not have");
+  // A default under the stamp's own key is not the launch's count, which is the baseline's then,
+  // as the count of a stamp that names none is: the guarded cleanup goes on.
+  std::ofstream(files.defaults) << "hstream_ui: {stitching_calibration: {frame_count: 8}}\n";
+  files.Write(no_count);
+  const bool stamp_default = files.run({"--clean", guard}) && !fs::exists(files.seam);
+  fs::remove(files.defaults);
+  if (!stamp_default)
+    return Failed("a guarded cleanup took a default under the stamp's key for the launch's frame count");
   // An active stitcher's stage owns the pending generation as a guard does. A reference edit
   // starts a generation of its own instead, stamped with the launch's count.
   const std::string application = ActiveStitcher(game);
@@ -2194,6 +2221,16 @@ inline bool CheckReferenceCleanups(const fs::path& game, const Launcher& launche
             replaced["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500" &&
             replaced["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() == "solve",
         "Count replacement split the retained edits, reference and invalidation owner");
+    // The replacement writes its stamp and the game's count where they are read. A cleanup also
+    // clears the scoreboard's polygon, under rink; no other key appears at the top of the game.
+    std::set<std::string> known{"rink"}, found;
+    for (const auto& entry : counted)
+      known.insert(entry.first.as<std::string>());
+    for (const auto& entry : replaced)
+      found.insert(entry.first.as<std::string>());
+    Require(
+        std::includes(known.begin(), known.end(), found.begin(), found.end()),
+        "Count replacement saved a key at the top of the game's settings that the game did not have");
   });
   // A sequence that ended early may have left these behind.
   for (const char* name :
