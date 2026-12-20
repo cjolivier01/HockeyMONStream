@@ -3898,6 +3898,23 @@ game:
         loaded.ok() && checked.ok() && absl::IsInvalidArgument(edit.status()) &&
             edit.status().message() == "Game-private config.yaml must contain a YAML map" && saved == sequence,
         "A cleanup's reference edit must refuse settings that are no map and leave the file as it was");
+    // A launch is told so when it loads the game, and so is one on a file with no document, which
+    // a save can leave. Neither file is written.
+    for (const std::string settings : {sequence, std::string()}) {
+      std::ofstream(path) << settings;
+      hm::Configurator launch("sequence-settings", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const auto launched = launch.configure();
+      std::ifstream left(path);
+      const std::string kept{std::istreambuf_iterator<char>(left), {}};
+      if (!absl::IsInvalidArgument(launched) || kept != settings)
+        std::cerr << "launch on settings of " << settings.size() << " bytes that are no map: " << launched << '\n'
+                  << kept;
+      ok &= expect(
+          absl::IsInvalidArgument(launched) &&
+              std::string(launched.message()).find("Game config must be a map") != std::string::npos &&
+              kept == settings,
+          "A launch must refuse settings that are no map when it loads the game, and leave the file as it was");
+    }
   }
 
   {
