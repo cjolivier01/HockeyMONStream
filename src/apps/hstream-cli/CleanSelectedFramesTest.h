@@ -8,7 +8,9 @@
 #include <iterator>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -25,6 +27,24 @@ namespace st = hm::stitching;
 inline bool Failed(const std::string& what) {
   std::cerr << "FAIL: " << what << '\n';
   return false;
+}
+
+// For cases written as one sequence, where the first check that fails ends it: Require() throws,
+// and Sequence() makes the test's failure of that, and of a saved document without a key that a
+// case reads.
+inline void Require(bool ok, const std::string& what) {
+  if (!ok)
+    throw std::runtime_error(what);
+}
+
+template <class Cases>
+bool Sequence(Cases&& cases) {
+  try {
+    cases();
+    return true;
+  } catch (const std::exception& error) {
+    return Failed(error.what());
+  }
 }
 
 inline bool CheckGuardedReframeCleanup(
@@ -1651,6 +1671,513 @@ inline bool CheckFlagValues(const fs::path& game, const Launcher& launcher) {
     files.Write(saved);
     if (files.run({mode, "--clean-expected-invalidation-id=stale"}) || !files.Kept(saved))
       return Failed(mode + " ignored a stale guard");
+  }
+  return true;
+}
+
+// What the ROCm CLI test alone asked of a cleaner until both tests ran it: a launch option that
+// contradicts the stamp, a reserved capture's playback start and reference, a reference edit of
+// a solve that was interrupted, of a finished calibration and of a finished capture, an abandoned
+// and a live stitched output, the worker's guard beside a view edit, and a promoted frame
+// selection with its reference and its replacement.
+inline bool CheckReferenceCleanups(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const auto& seam = files.seam;
+  const auto& left = files.left;
+  const auto& path = files.config;
+  const auto& defaults = files.defaults;
+  const auto& run = files.run;
+  const auto write = [&](const YAML::Node& saved) { files.Write(saved); };
+  const auto load = [&] { return files.Load(); };
+  const auto unchanged = [&](const YAML::Node& saved) { return files.Text() == CleanGame::Document(saved); };
+  const std::string guard = "--clean-expected-invalidation-id=solve";
+  YAML::Node saved = PendingSolve();
+  const bool passed = Sequence([&] {
+    const std::string changed_time = "--stitch-frame-time=-00:00:01.500";
+    const std::string stamp_option = "--options=hstream_ui.stitching_calibration.";
+    for (const char* contradiction : {"status=complete", "invalidation_id=other", "artifacts_invalidated=true"}) {
+      write(saved);
+      Require(
+          !run({"--clean", guard, stamp_option + contradiction}) && fs::exists(seam) && fs::exists(left) &&
+              unchanged(saved),
+          std::string("An explicit cleanup override contradicted the pending game: ") + contradiction);
+    }
+    write(saved);
+    Require(
+        run({"--clean", guard, stamp_option + "artifacts_invalidated=0"}) && !fs::exists(seam),
+        "An equivalent explicit cleanup mark blocked the pending generation");
+    auto precleaned = YAML::Clone(saved);
+    precleaned["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = true;
+    write(precleaned);
+    Require(
+        !run({"--clean", guard}) && fs::exists(seam) && unchanged(precleaned),
+        "Repeated guarded cleanup deleted an artifact produced after invalidation");
+
+    auto reserved = YAML::Clone(saved);
+    auto reservation = reserved["hstream_ui"]["stitching_calibration"];
+    reservation["control_points"] = 750;
+    reservation["frame_count"] = 4;
+    auto claim = reservation["backend_generation"];
+    claim["invalidation_id"] = "solve";
+    claim["stitch_frame_time"] = "00:00:07";
+    const auto overlay = game.parent_path().parent_path() / "runtime-settings.yaml";
+    auto clock = YAML::Clone(reserved);
+    auto clock_claim = clock["hstream_ui"]["stitching_calibration"]["backend_generation"];
+    clock_claim["stitch_frame_time"] = "00:00:00";
+    clock_claim["playback_start_ns"] = 8000000000ULL;
+    std::ofstream(overlay) << "playback: {start_seconds: 15}\n";
+    const std::string start_overlay = "--settings-overlay=" + overlay.string();
+    const std::string wrong_start = "--start-time=15";
+    const std::string start_option = "--options=playback.start_seconds=15";
+    for (const auto& reference : {"00:00:00", "-00:00:01"}) {
+      clock_claim["stitch_frame_time"] = reference;
+      write(clock);
+      const auto before = YAML::Dump(clock) + "\n# Preserve the capture and its artifacts\n";
+      std::ofstream(path) << before;
+      for (const auto& flags : std::vector<std::vector<std::string>>{
+               {"--clean", guard, wrong_start},
+               {"--clean", guard, start_option},
+               {"--clean", start_overlay},
+               {"--clean-from-control-points", wrong_start}}) {
+        Require(
+            !run(flags) && fs::exists(seam) && fs::exists(left), "A conflicting playback start deleted capture inputs");
+        std::ifstream input(path);
+        Require(
+            std::string(std::istreambuf_iterator<char>(input), {}) == before,
+            "Refused playback start changed the capture");
+      }
+      Require(
+          run({"--clean", guard, start_option, "--start-time=00:00:08.000"}) && !fs::exists(seam),
+          "Dedicated playback start did not take precedence over its options setting");
+    }
+    write(clock);
+    Require(
+        run({"--clean", guard, "--options=playback.start_seconds=8.0"}) && !fs::exists(seam),
+        "Equivalent playback start did not resume the reserved capture");
+    write(clock);
+    std::ofstream(defaults) << "playback: {start_seconds: 15}\n";
+    Require(run({"--clean", guard}) && !fs::exists(seam), "Inherited playback start displaced the capture clock");
+    fs::remove(defaults);
+    write(clock);
+    Require(
+        run({"--clean", "--stitch-frame-time=00:00:09", wrong_start}) && !fs::exists(seam),
+        "A successor capture could not select a new playback start");
+    clock["hstream_ui"]["stitching_calibration"]["frame_count"] = 1;
+    write(clock);
+    Require(
+        run({"--clean", guard, wrong_start}) && !fs::exists(seam), "A single end-relative frame used playback start");
+    clock["hstream_ui"]["stitching_calibration"]["frame_count"] = 4;
+    clock_claim["stitch_frame_time"] = "00:00:07";
+    write(clock);
+    Require(run({"--clean", guard, start_option}) && !fs::exists(seam), "Forward reference used playback start");
+    clock_claim["stitch_frame_time"] = "00:00:00";
+    clock_claim.remove("playback_start_ns");
+    write(clock);
+    Require(
+        run({"--clean", guard, wrong_start}) && !fs::exists(seam), "Cleanup required a legacy capture to bind a start");
+    // A pending solve may have no backend reservation yet. Its original reference still controls cleanup.
+    std::ofstream(defaults) << "stitching: {stitch_frame_time: '00:00:06'}\n";
+    for (bool private_time : {false, true}) {
+      auto unbound = YAML::Clone(saved);
+      if (private_time)
+        unbound["stitching"]["stitch_frame_time"] = "00:00:02";
+      const std::string equivalent = private_time ? "00:00:02.000" : "00:00:06.000";
+      for (bool use_overlay : {false, true}) {
+        const auto option = [&](const std::string& time) {
+          if (!use_overlay)
+            return "--options=stitching.stitch_frame_time=" + time;
+          std::ofstream(overlay) << "stitching: {stitch_frame_time: '" << time << "'}\n";
+          return "--settings-overlay=" + overlay.string();
+        };
+        write(unbound);
+        const auto before = YAML::Dump(unbound) + "\n# Preserve the pending capture on refusal\n";
+        std::ofstream(path) << before;
+        Require(
+            !run({"--clean", guard, option("00:00:08")}) && fs::exists(seam) && fs::exists(left),
+            "Cleanup admitted a different launch reference before capture reservation");
+        std::ifstream after(path);
+        Require(
+            std::string(std::istreambuf_iterator<char>(after), {}) == before,
+            "Refusing an unreserved reference override changed the private document");
+        Require(
+            run({"--clean", guard, option(equivalent)}) && !fs::exists(seam),
+            "Cleanup refused the pending capture's equivalent private or inherited reference");
+        auto saved_time = load()["stitching"]["stitch_frame_time"];
+        Require(
+            private_time ? saved_time.as<std::string>() == "00:00:02" : !saved_time,
+            "An equivalent launch reference changed the pending capture's saved preference");
+      }
+    }
+    fs::remove(defaults);
+    std::ofstream(overlay) << "stitching: {stitch_frame_time: '00:00:08'}\n";
+    for (const std::string& option :
+         {std::string("--options=stitching.stitch_frame_time=00:00:08"), "--settings-overlay=" + overlay.string()}) {
+      write(reserved);
+      Require(
+          !run({"--clean", guard, option}) && fs::exists(seam) && unchanged(reserved),
+          "A launch setting conflicted with the reserved reference but cleanup deleted its artifacts");
+    }
+    auto inconsistent = YAML::Clone(reserved);
+    inconsistent["stitching"]["stitch_frame_time"] = "00:00:08";
+    write(inconsistent);
+    Require(
+        !run({"--clean", guard}) && fs::exists(seam) && unchanged(inconsistent),
+        "Cleanup admitted a private preference that disagreed with its reserved reference");
+    write(reserved);
+    Require(
+        run({"--clean", guard}) && !fs::exists(seam) && !load()["stitching"]["stitch_frame_time"],
+        "An inherited default displaced the compact game's reserved reference");
+    write(reserved);
+    Require(
+        run(
+            {"--clean",
+             guard,
+             "--settings-overlay=" + overlay.string(),
+             "--options=stitching.stitch_frame_time=00:00:07.000"}) &&
+            !fs::exists(seam) && !load()["stitching"]["stitch_frame_time"],
+        "Cleanup rejected an equivalent reference supplied above the settings overlay");
+
+    auto abandoned = YAML::Clone(precleaned);
+    abandoned["rink"]["stitched_output_pending_generation"] = "old-interrupted-output";
+    abandoned["stitching"]["stitch_frame_time"] = "00:00:02";
+    auto previous = abandoned["hstream_ui"]["stitching_calibration"];
+    previous["backend_generation"]["invalidation_id"] = "solve";
+    previous["backend_generation"]["stitch_frame_time"] = "00:00:02";
+    previous["stale_from"] = "features";
+    previous["control_points"] = 734;
+    previous["frame_count"] = 3;
+    write(abandoned);
+    Require(
+        !run({"--clean", guard, changed_time}) && fs::exists(seam) && unchanged(abandoned),
+        "A guarded command moved a reserved calibration reference");
+    Require(
+        run({"--clean", changed_time}) && !fs::exists(seam) && !fs::exists(left),
+        "Deliberate reference change failed to restart after the interrupted solve");
+    const auto restarted = load();
+    const auto stamp = restarted["hstream_ui"]["stitching_calibration"];
+    Require(
+        restarted["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500" &&
+            !restarted["rink"]["stitched_output_pending_generation"] &&
+            !stamp["invalidation_id"].as<std::string>().empty() &&
+            stamp["invalidation_id"].as<std::string>() != "solve" && stamp["status"].as<std::string>() == "pending" &&
+            stamp["rink_mask_status"].as<std::string>() == "pending" &&
+            stamp["stale_from"].as<std::string>() == "input" && stamp["frame_count"].as<int>() == 3 &&
+            stamp["control_points"].as<int>() == 734,
+        "Restart lost its signed reference, sampling controls or new owner");
+    write(restarted);
+    std::ofstream(seam) << "new generation";
+    Require(
+        !run({"--clean", guard, changed_time}) && fs::exists(seam) && unchanged(restarted),
+        "Obsolete owner reentered the restarted calibration");
+
+    auto active = YAML::Clone(saved);
+    active["rink"]["stitched_output_pending_generation"] = "active-output";
+    active["rink"]["stitched_output_pending_authorization_id"] = "live";
+    active["rink"]["stitched_output_pending_owner_process"] = st::current_live_stitched_output_owner_process().value();
+    write(active);
+    Require(
+        !run({"--clean", changed_time}) && fs::exists(seam) && unchanged(active),
+        "A new reference superseded a live output authorization");
+
+    auto legacy = YAML::Clone(saved);
+    legacy["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+    write(legacy);
+    setenv("HSTREAM_GAME_CONFIG_TEST_INTERRUPT_BEFORE_RENAME", "1", 1);
+    const bool interrupted = run({"--clean-from-control-points", guard, changed_time});
+    unsetenv("HSTREAM_GAME_CONFIG_TEST_INTERRUPT_BEFORE_RENAME");
+    Require(
+        !interrupted && fs::exists(seam) && unchanged(legacy),
+        "An interrupted reference edit deleted artifacts or changed the private generation");
+    Require(
+        run({"--clean-from-control-points", guard, changed_time}) && !fs::exists(seam) && fs::exists(left) &&
+            load()["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != "solve" &&
+            load()["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500",
+        "Editing a completed unreserved reference must start a new calibration generation");
+    const auto successor = load();
+    write(successor);
+    std::ofstream(seam) << "new seam";
+    Require(
+        !run({"--clean", guard}) && fs::exists(seam) && unchanged(successor),
+        "The previous generation must leave the new seam and the new generation's settings in place");
+    Require(
+        run({"--clean", "--stitch-frame-time=00:00:00.000"}) && !load()["stitching"]["stitch_frame_time"],
+        "A reference equal to the baseline was left in game preferences");
+
+    auto completed = YAML::Clone(legacy);
+    completed["stitching"]["stitch_frame_time"] = "00:00:02";
+    auto capture = completed["hstream_ui"]["stitching_calibration"]["backend_generation"];
+    capture["invalidation_id"] = "solve";
+    capture["stitch_frame_time"] = "00:00:02";
+    write(completed);
+    Require(run({"--clean", guard, changed_time}) && !fs::exists(seam), "Completed capture edit failed");
+    const auto next = load();
+    Require(
+        next["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != "solve" &&
+            next["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500",
+        "Editing a completed capture reused its source generation");
+
+    auto interrupted_output = YAML::Clone(completed);
+    interrupted_output["rink"]["stitched_output_pending_generation"] = "interrupted";
+    const auto verify_refusal = [&](const YAML::Node& fixture, const std::string& guard_flag) {
+      write(fixture);
+      std::ofstream(path, std::ios::app) << "# Preserve the private document on rejection\n";
+      const auto bytes = [&] {
+        std::ifstream in(path);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+      };
+      const auto before = bytes();
+      return !run({"--clean", guard_flag, changed_time}) && fs::exists(seam) && fs::exists(left) && bytes() == before;
+    };
+    Require(
+        verify_refusal(interrupted_output, "--clean-expected-invalidation-id=stale"),
+        "Stale reference edit published legacy output recovery");
+    auto live_output = YAML::Clone(interrupted_output);
+    live_output["rink"]["stitched_output_pending_authorization_id"] = "live";
+    live_output["rink"]["stitched_output_pending_owner_process"] =
+        st::current_live_stitched_output_owner_process().value();
+    Require(verify_refusal(live_output, guard), "Completed capture edit superseded a live output authorization");
+    write(interrupted_output);
+    Require(
+        run({"--clean", guard, changed_time}) && !fs::exists(seam),
+        "Guarded completed capture edit could not recover an interrupted legacy output");
+    const auto recovered = load();
+    Require(
+        !recovered["rink"]["stitched_output_pending_generation"] &&
+            recovered["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() != "solve" &&
+            recovered["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500",
+        "Legacy output recovery lost the reference edit or its successor");
+
+    auto edited = YAML::Clone(saved);
+    auto calibration = edited["hstream_ui"]["stitching_calibration"];
+    calibration["reframe"]["desired_owner"] = "solve";
+    calibration["artifacts_invalidated"] = true;
+    write(edited);
+    setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "other", 1);
+    Require(
+        !run({"--clean", guard}) && fs::exists(seam) && unchanged(edited),
+        "Conflicting environment and CLI guards changed the saved view");
+    unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
+    saved["hstream_ui"]["stitching_calibration"]["frame_count"] = 1;
+    saved["stitching"]["calibration_frame_selection"] = Selected(game);
+    write(saved);
+    Require(
+        run({"--clean", "--clean-from-control-points", guard}) && !fs::exists(seam) && fs::exists(left) &&
+            load()["stitching"]["calibration_frame_selection"],
+        "Full clean discarded selected frame inputs");
+
+    for (const bool wrapped : {false, true}) {
+      auto retained = YAML::Clone(saved);
+      retained["stitching"]["calibration_frame_selection"] = Selected(game, wrapped);
+      const std::string original = wrapped ? "-00:00:01.000" : "00:00:05.000";
+      write(retained);
+      Require(
+          run({"--clean", guard}) && !fs::exists(seam) && fs::exists(left) && !load()["stitching"]["stitch_frame_time"],
+          "An inherited default displaced the promoted scan reference");
+      for (const std::string option :
+           {"--stitch-frame-time=", "--options=stitching.stitch_frame_time=", "--settings-overlay="}) {
+        const auto flag = [&](const std::string& time) {
+          if (option != "--settings-overlay=")
+            return option + time;
+          std::ofstream(overlay) << "stitching: {stitch_frame_time: '" << time << "'}\n";
+          return option + overlay.string();
+        };
+        write(retained);
+        Require(
+            !run({"--clean", flag("00:00:00"), guard}) && fs::exists(seam) && fs::exists(left) && unchanged(retained),
+            option + " displaced the frozen scan reference");
+        Require(run({"--clean", flag(original), guard}), option + " rejected the equivalent scan reference");
+        const auto after = load();
+        Require(!fs::exists(seam) && fs::exists(left), "Equivalent scan reference cleaned its synchronized inputs");
+        Require(!after["stitching"]["stitch_frame_time"], "Equivalent scan reference created a private preference");
+        Require(
+            st::player_frame_selection_fingerprint(after).value() ==
+                st::player_frame_selection_fingerprint(retained).value(),
+            "Equivalent scan reference changed the contents of the retained plan");
+      }
+    }
+    auto counted = YAML::Clone(saved);
+    counted["stitching"]["manual_control_points"] = "saved-edits";
+    counted["hstream_ui"]["stitching_calibration"]["match_snapshot"] = "saved-match";
+    write(counted);
+    const std::string count = "--options=pipeline.hmstitcher.calibration-frame-count=2";
+    setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "3", 1);
+    Require(
+        !run({"--clean", guard, changed_time, count}) && fs::exists(seam) && unchanged(counted),
+        "A conflicting worker count replaced a promoted frame selection");
+    setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "2", 1);
+    Require(
+        !run({"--clean", changed_time, count, "--clean-expected-invalidation-id=stale"}) && fs::exists(seam) &&
+            unchanged(counted),
+        "A stale count and reference edit released retained frames or matches");
+    Require(
+        run({"--clean", guard, changed_time, count}) && !fs::exists(left) && !fs::exists(seam),
+        "Explicit count and reference changes did not release selected frames");
+    unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+    const auto replaced = load();
+    Require(
+        !replaced["stitching"]["calibration_frame_selection"] && !replaced["stitching"]["manual_control_points"] &&
+            !replaced["hstream_ui"]["stitching_calibration"]["match_snapshot"] &&
+            replaced["stitching"]["calibration_frame_count"].as<int>() == 2 &&
+            replaced["stitching"]["stitch_frame_time"].as<std::string>() == "-00:00:01.500" &&
+            replaced["hstream_ui"]["stitching_calibration"]["invalidation_id"].as<std::string>() == "solve",
+        "Count replacement split the retained edits, reference and invalidation owner");
+  });
+  // A sequence that ended early may have left these behind.
+  for (const char* name :
+       {"HSTREAM_CALIBRATION_INVALIDATION_ID",
+        "HM_STITCH_CALIBRATION_FRAME_COUNT",
+        "HSTREAM_GAME_CONFIG_TEST_INTERRUPT_BEFORE_RENAME"})
+    unsetenv(name);
+  fs::remove(defaults);
+  return passed;
+}
+
+// The sampling a launch names for the solve its cleanup starts or resumes, as the NVIDIA CLI test
+// alone asked it until both tests ran these: a count that is no number, the canonical keys as
+// launch options, a finished calibration's successor, a guarded resume, and a capture that
+// records its limit under the canonical key.
+inline bool CheckLaunchSampling(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const std::string time = "--stitch-frame-time=00:00:02";
+  const std::vector<std::string> explicit_sampling{
+      "--clean", time, "--options=stitching.calibration_frame_count=7,stitching.control_point_limit=600"};
+  fs::remove(files.config);
+  files.Artifacts();
+  if (files.run({"--clean", time, "--options=pipeline.hmstitcher.calibration_frame_count=bad"}) ||
+      !fs::exists(files.seam) || fs::exists(files.config) || !files.run(explicit_sampling) || fs::exists(files.seam))
+    return Failed("fresh cleanup must validate explicit sampling before publication and deletion");
+  const auto stamp = files.Load()["hstream_ui"]["stitching_calibration"];
+  std::ofstream(files.seam) << "regenerated";
+  if (stamp["frame_count"].as<int>(0) != 7 || stamp["control_points"].as<int>(0) != 600 ||
+      !files.run(explicit_sampling) || fs::exists(files.seam))
+    return Failed("repeating the same cleanup must agree with the newly persisted sampling");
+
+  files.WriteText(
+      "stitching: {calibration_frame_count: 3}\n"
+      "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: completed, "
+      "frame_count: 3, control_points: 750}}\n");
+  const std::vector<std::string> successor{
+      "--clean",
+      time,
+      "--options=pipeline.hmstitcher.calibration-frame-count=1,stitching.calibration_frame_count=5,"
+      "hstream_ui.stitching_calibration.control_points=600"};
+  if (!files.run(successor) || fs::exists(files.seam))
+    return Failed("a completed calibration could not accept new launch sampling");
+  const auto next = files.Load()["hstream_ui"]["stitching_calibration"];
+  std::ofstream(files.seam) << "regenerated";
+  if (next["frame_count"].as<int>(0) != 1 || next["control_points"].as<int>(0) != 600 || !files.run(successor) ||
+      fs::exists(files.seam))
+    return Failed("completed cleanup failed to retain or reuse the winning sampling options");
+
+  const std::string guard = "--clean-expected-invalidation-id=" + next["invalidation_id"].as<std::string>("");
+  std::ofstream(files.seam) << "regenerated";
+  if (!files.run({"--clean", guard, successor.back()}) || fs::exists(files.seam))
+    return Failed("a guarded resume must use the same winning count as generation creation");
+
+  const auto pending_bytes = files.Text();
+  std::ofstream(files.seam) << "regenerated";
+  for (const std::string field : {"status=complete", "invalidation_id=other", "artifacts_invalidated=true"}) {
+    if (files.run({"--clean", guard, "--options=hstream_ui.stitching_calibration." + field}) ||
+        !fs::exists(files.seam) || files.Text() != pending_bytes)
+      return Failed("calibration-stage cleanup discarded a contradictory admission setting: " + field);
+  }
+
+  const std::string legacy_sampling =
+      "stitching: {calibration_frame_count: 3, control_point_limit: 400}\n"
+      "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input}}\n";
+  const std::string legacy_guard = "--clean-expected-invalidation-id=solve";
+  for (const std::string scope : {"--clean", "--clean-from-control-points"}) {
+    files.WriteText(legacy_sampling);
+    if (files.run({scope, legacy_guard, "--options=stitching.control_point_limit=401"}) || !fs::exists(files.seam) ||
+        files.Text() != legacy_sampling || !files.run({scope, legacy_guard}) || fs::exists(files.seam))
+      return Failed("guarded cleanup must match the legacy capture's canonical control-point limit");
+  }
+  return true;
+}
+
+// A reserved capture's playback start holds a cleanup that names another one, however the launch
+// spells it: the dedicated flag, the canonical option and its two older names. The capture's own
+// start goes through, and a forward reference binds no start.
+inline bool CheckReservedStartSpellings(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  auto clock = YAML::Load(
+      "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: clock, frame_count: 4,"
+      " control_points: 750, backend_generation: {invalidation_id: clock, playback_start_ns: 8000000000}}}");
+  auto clock_claim = clock["hstream_ui"]["stitching_calibration"]["backend_generation"];
+  for (const auto* reference : {"00:00:00", "-00:00:01"}) {
+    clock_claim["stitch_frame_time"] = reference;
+    const auto before = YAML::Dump(clock) + "\n# Preserve the reserved capture\n";
+    files.WriteText(before);
+    for (const auto& flags : std::vector<std::vector<std::string>>{
+             {"--clean", "--clean-expected-invalidation-id=clock", "--start-time=15"},
+             {"--clean", "--options=playback.start_seconds=15"},
+             {"--clean-from-control-points", "--options=runtime.amd.playback_start_seconds=15"},
+             {"--clean", "--options=hstream_ui.playback_start_time=00:00:15"}}) {
+      if (files.run(flags) || !fs::exists(files.seam) || files.Text() != before)
+        return Failed("cleanup changed a capture with a conflicting playback start: " + flags.back());
+    }
+    if (!files.run({"--clean", "--start-time=00:00:08", "--options=playback.start_seconds=15"}) ||
+        fs::exists(files.seam))
+      return Failed("cleanup refused the capture's matching explicit start");
+  }
+  clock_claim["stitch_frame_time"] = "00:00:07";
+  files.WriteText(YAML::Dump(clock) + "\n");
+  if (!files.run({"--clean", "--start-time=15"}) || fs::exists(files.seam))
+    return Failed("a forward reference acquired a playback start constraint");
+  return true;
+}
+
+// A pending solve whose worker has not reserved its capture yet holds a guarded cleanup to the
+// reference the game saves: another one is refused with the file as it was, and the same one in
+// another spelling goes through.
+inline bool CheckUnreservedReference(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const std::string saved =
+      "# Before the worker reserves its capture\n"
+      "stitching: {stitch_frame_time: '00:00:02'}\n"
+      "hstream_ui: {stitching_calibration: {control_points: 750, frame_count: 4, status: pending,"
+      " invalidation_id: one}}\n";
+  const std::string guard = "--clean-expected-invalidation-id=one";
+  files.WriteText(saved);
+  if (files.run({"--clean", guard, "--options=stitching.stitch_frame_time=00:00:08"}) || !fs::exists(files.seam) ||
+      files.Text() != saved)
+    return Failed("a guarded cleanup admitted another reference than an unreserved pending solve's, or changed it");
+  if (!files.run({"--clean", guard, "--options=stitching.stitch_frame_time=00:00:02.000"}) || fs::exists(files.seam))
+    return Failed("a guarded cleanup refused an unreserved pending solve's own reference in another spelling");
+  return true;
+}
+
+// Runs the cleaner and gives what it printed on standard output; `ok` says whether it succeeded.
+using Reporter = std::function<std::string(const std::vector<std::string>&, bool& ok)>;
+
+// A cleanup reports its time with its scope, and says how many files of which scope it removed.
+// One that finds nothing to remove says nothing of the kind.
+inline bool CheckCleanupReport(const fs::path& game, const Launcher& launcher, const Reporter& report) {
+  const CleanGame files(game, launcher);
+  const auto times = [](const std::string& text, const std::string& what) {
+    size_t count = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1))
+      ++count;
+    return count;
+  };
+  for (const auto& [mode, scope, removed] :
+       {std::tuple{"--clean", " detail=all\n", "Removed 2 stitch artifact file(s) from \""},
+        std::tuple{
+            "--clean-from-control-points",
+            " detail=control-points\n",
+            "Removed 1 control-point-dependent stitch artifact file(s) from \""}}) {
+    files.Write(PendingSolve());
+    bool ok = false;
+    const std::string printed = report({mode}, ok);
+    if (!ok)
+      return Failed(std::string("Cleanup failed while its report was read: ") + mode);
+    if (times(printed, "HSTREAM_TIMING scope=calibration step=invalidate ms=") != 1 || times(printed, scope) != 1)
+      return Failed(std::string("Cleanup did not report its time with its scope: ") + mode);
+    if (times(printed, removed) != 1)
+      return Failed(std::string("Cleanup did not say what it removed: ") + mode);
+    const std::string again = report({mode}, ok);
+    if (!ok || times(again, "Removed ") != 0)
+      return Failed(std::string("A cleanup with nothing to remove said that it removed files: ") + mode);
   }
   return true;
 }
