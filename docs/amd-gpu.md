@@ -2318,11 +2318,14 @@ the game, it retains its claim. A `config.yaml` whose document is not a YAML map
 is refused before anything is removed, by both cleaners and by the shared cleanup
 the desktop and the web adapter call. A file with no document, or with a null one
 (`~`, `null`, `---`), is a game without settings and cleans.
-`amd_clean_only_test` exercises both scopes, interrupted and live output
-authorizations, retained frames, reference edits and stale guards. The sampling
-cases, the documents that are not maps and the stamps without a value are in
-`CleanSelectedFramesTest.h`, which `pipeline_clean_only_test` runs against the
-NVIDIA cleaner as well.
+`CleanSelectedFramesTest.h` holds the cases both cleaners decide alike: both
+scopes, interrupted and live output authorizations, retained frames, reference
+edits, stale guards, launch sampling, the documents that are not maps, the
+stamps without a value and what a cleanup prints. `amd_clean_only_test` runs
+them against this cleaner and `pipeline_clean_only_test` against the NVIDIA
+one. `amd_clean_only_test` adds what only this cleaner has: a command line that
+is no valid cleanup, a stop while it waits for the artifact lock, the stage
+files it passes by, and its claim on the game.
 Camera discovery and synchronization emit the shared startup timing records on
 both backends.
 

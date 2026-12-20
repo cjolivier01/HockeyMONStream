@@ -90,6 +90,8 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   };
   const auto run = [&](const std::vector<std::string>& flags) { return exit_code(start(flags)) == 0; };
   const auto seam = state / "seam_file.png", left = state / "left.png", path = state / "config.yaml";
+  // What /proc names as the worker's program once it has become the cleaner.
+  const fs::path launcher_binary = fs::canonical(executable);
   // The file write() makes of a document ends in a comment, which a cleaner that wrote the same
   // settings again would not keep: unchanged() holds a refusal to the file's bytes.
   const auto as_saved = [](const YAML::Node& saved) { return YAML::Dump(saved) + "\n# as the test saved it\n"; };
@@ -294,12 +296,16 @@ void Test(const fs::path& executable, const fs::path& baseline) {
       stopped.push_back("--stitch-frame-time=00:00:02");
     const pid_t child = start(stopped);
     // Wait until the cleaner has opened this exact inode, after claiming the game
-    // and installing its handlers. The exec closes its inherited copy of our lock.
+    // and installing its handlers. The exec closes its inherited copy of our lock, so only a
+    // child that has become the cleaner is looked at: the claim alone does not show that, where
+    // the desktop's claim is this test's own.
     bool waiting = false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const fs::path proc = fs::path("/proc") / std::to_string(child);
     while (!waiting && std::chrono::steady_clock::now() < deadline) {
-      if (fs::exists(state / "game-operation.yaml"))
-        for (const auto& fd : fs::directory_iterator(fs::path("/proc") / std::to_string(child) / "fd")) {
+      std::error_code not_yet;
+      if (fs::exists(state / "game-operation.yaml") && fs::read_symlink(proc / "exe", not_yet) == launcher_binary)
+        for (const auto& fd : fs::directory_iterator(proc / "fd")) {
           std::error_code error;
           if (fs::read_symlink(fd.path(), error) == lock_path)
             waiting = true;
@@ -411,6 +417,12 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       hm::cli_test::CheckUnreservedReference(game, launcher),
       "A pending solve without a reserved capture must hold a guarded cleanup to its saved reference");
+  Check(
+      hm::cli_test::CheckActiveStitcherOnFinished(game, launcher),
+      "An active stitcher's cleanup of a finished calibration must go on without an owner");
+  Check(
+      hm::cli_test::CheckViewEditReference(game, launcher),
+      "A pending view edit's source reference must hold a cleanup as a reserved capture's does");
   Check(
       hm::cli_test::CheckGuardedReframeCleanup(game, launcher),
       "Only the current cleanup generation can cancel a pending view edit");

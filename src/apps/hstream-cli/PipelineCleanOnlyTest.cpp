@@ -82,9 +82,16 @@ int main(int argc, char** argv) {
     }
     int status = 0;
     const bool exited = child > 0 && ::waitpid(child, &status, 0) == child && WIFEXITED(status);
-    if (!exited) {
-      // A launcher that a signal ended has refused nothing: no case takes that for an answer.
-      std::cerr << "FAIL: the launcher did not exit by itself:";
+    // A launcher that a signal ended has refused nothing, and neither has a child that never
+    // became the launcher (125 to 127 above): no case takes either for an answer.
+    if (!exited || (WEXITSTATUS(status) >= 125 && WEXITSTATUS(status) <= 127)) {
+      std::cerr << "FAIL: the launcher " << (exited ? "was not started" : "did not exit by itself") << ':';
+      if (game_id != nullptr)
+        std::cerr << " -g " << game_id;
+      if (leading_config != nullptr)
+        std::cerr << " -c " << leading_config->string();
+      if (append_calibration_config)
+        std::cerr << " -c " << argv[2];
       for (const char* flag : clean_flags)
         std::cerr << ' ' << flag;
       std::cerr << '\n';
@@ -219,7 +226,9 @@ int main(int argc, char** argv) {
       !shared("clean-reference-cleanups", hm::cli_test::CheckReferenceCleanups) ||
       !shared("clean-launch-sampling", hm::cli_test::CheckLaunchSampling) ||
       !shared("clean-start-spellings", hm::cli_test::CheckReservedStartSpellings) ||
-      !shared("clean-unreserved-reference", hm::cli_test::CheckUnreservedReference)) {
+      !shared("clean-unreserved-reference", hm::cli_test::CheckUnreservedReference) ||
+      !shared("clean-view-edit-reference", hm::cli_test::CheckViewEditReference) ||
+      !shared("clean-active-finished", hm::cli_test::CheckActiveStitcherOnFinished)) {
     std::cerr << "FAIL: the NVIDIA cleaner decided a shared cleanup case differently\n";
     fs::remove_all(root);
     return 1;
