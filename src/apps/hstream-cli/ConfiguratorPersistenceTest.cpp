@@ -4569,6 +4569,26 @@ game:
               (clean_only ? absl::IsAborted(reconciled.status()) : reconciled.ok() && !*reconciled),
           "Only a cleanup is stopped here by settings saved after it loaded a selected plan");
     }
+    // The loader restores a generated backend choice in its working copy alone. A cleanup compares
+    // the file with the document as it was loaded, so it does not take such a game for a changed one.
+    {
+      auto marked = YAML::Clone(promoted);
+      marked["hstream_ui"]["generated_control_point_selection"]["generated"] = "legacy";
+      const bool written = hm::stitching::publish_game_config(input_override_dir, YAML::Dump(marked) + "\n").ok();
+      hm::Configurator cleaner(
+          "selected-frame-input-overrides",
+          baseline_root.string(),
+          hm::Configurator::kUseConfigFileGpu,
+          /*clean_only=*/true);
+      const auto loaded = cleaner.configure();
+      const auto reconciled = cleaner.reconcile_clean_stitch_frame_time("00:00:08", {});
+      if (!reconciled.ok())
+        std::cerr << "selected plan in a game with a generated backend choice: " << reconciled.status() << '\n';
+      ok &= expect(
+          written && loaded.ok() && reconciled.ok() && !*reconciled,
+          "A cleanup must not take a backend choice that the loader restored in its own copy for settings saved "
+          "after it loaded a selected plan");
+    }
     // The same when the other writer released the plan the cleanup loaded, or promoted one after
     // the cleanup loaded the game without any: either side's plan makes the cleanup compare.
     for (const bool promoted_first : {true, false}) {
