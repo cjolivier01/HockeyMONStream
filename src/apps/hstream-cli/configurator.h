@@ -98,7 +98,11 @@ class Configurator {
  public:
   static constexpr int kUseConfigFileGpu = -1;
 
-  Configurator(const std::string& game_id, const std::string& config_root_dir, int override_gpu_id);
+  Configurator(
+      const std::string& game_id,
+      const std::string& config_root_dir,
+      int override_gpu_id,
+      bool clean_only = false);
   virtual ~Configurator();
   absl::StatusOr<YAML::Node> load_config();
 
@@ -125,6 +129,8 @@ class Configurator {
       const YAML::Node& private_config,
       const std::string& expected_invalidation_id = {},
       bool remove_canvas_artifacts = false);
+  absl::Status validate_clean_generation(const std::string& expected_owner, bool edit_reference) const;
+  absl::Status validate_clean_playback_start(bool explicit_start, uint64_t start_ns) const;
   absl::Status persist_stitch_frame_time_override(const std::string& normalized_stitch_frame_time);
   absl::Status persist_effective_stitching_backend_choices(
       const std::string& expected_invalidation_id = {},
@@ -133,6 +139,10 @@ class Configurator {
   absl::StatusOr<bool> reconcile_stitch_frame_time_override(
       const std::string& normalized_stitch_frame_time,
       const std::string& expected_invalidation_id = {});
+  // The standalone cleaner's reference edit. It has rules of its own, so it is a function of its own.
+  absl::StatusOr<bool> reconcile_clean_stitch_frame_time(
+      const std::string& normalized_stitch_frame_time,
+      const std::string& expected_invalidation_id);
 
   static std::filesystem::path get_game_dir(const std::string& game_id);
   static std::filesystem::path get_private_config_file_name(const std::string& game_id);
@@ -310,6 +320,7 @@ class Configurator {
 
   YAML::Node auto_config(YAML::Node&& config);
 
+  const bool clean_only_;
   const std::string game_id_;
   const std::string config_root_dir_;
   const int override_gpu_id_;

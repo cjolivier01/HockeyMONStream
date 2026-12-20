@@ -145,6 +145,20 @@ cc_test(
 )
 
 cc_library(
+  name = "stitch_frame_time_override",
+  srcs = ["StitchFrameTimeOverride.cpp"],
+  hdrs = ["StitchFrameTimeOverride.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  deps = [
+    ":game_config", ":player_frame_selection", ":rink_mask_frame_time", ":stitching_reframe",
+    "//src/libs/common:baseline_config", "//src/libs/common:config_layers", "//src/libs/common:config_path", "@gstreamer",
+    "//src/libs/common:status_macros", "//src/libs/common:utils_base",
+    "@com_google_absl//absl/status:statusor", "@yaml-cpp",
+  ],
+)
+
+cc_library(
   name = "calibration_backend_config",
   srcs = ["CalibrationBackendConfig.cpp"],
   hdrs = ["CalibrationBackendConfig.h"],
@@ -1044,8 +1058,10 @@ CONFIGURE_STITCHING_TEST_DEPS = [
   ":control_mask_images",
   ":load_snapshot_scratch",
   ":panorama_render",
+  ":player_frame_input_store",
   ":player_frame_selection",
   ":stitching",
+  ":stitching_reframe",
   ":transaction_state",
   "//src/libs/common:baseline_config",
   "//src/libs/common:game_storage",
@@ -1301,6 +1317,7 @@ cc_library(
     ":hugin_project",
     ":game_config",
     ":canvas_constraint_check",
+    ":live_stitching_generation",
     ":player_frame_input_store",
     ":player_frame_selection",
     ":rink_mask_frame_time",

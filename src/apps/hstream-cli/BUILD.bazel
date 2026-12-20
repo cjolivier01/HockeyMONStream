@@ -13,7 +13,7 @@ HSTREAM_CLI_SRCS = glob(
         "*.cpp",
         "*.h",
     ],
-    exclude = ["*Test.cpp", "PlayerModelCache.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
+    exclude = ["*Test.cpp", "*Test.h", "PlayerModelCache.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
 )
 
 HSTREAM_CLI_COPTS = [
@@ -38,6 +38,7 @@ HSTREAM_CLI_RUNTIME_DATA = [
 ]
 
 HSTREAM_CLI_DEPS = [
+    "//src/libs/stitching:stitch_frame_time_override",
     "//src/apps/hstream-cli/benchmark:decode_benchmark",
     "//src/apps/apps-common:native_preview_resolution",
     "//src/gst-plugins/gst-telemetry-replay:telemetry_replay",
@@ -217,7 +218,8 @@ cc_test(
 # sources include files with NVIDIA's proprietary tag, which a ROCm build names nowhere.
 HSTREAM_CLI_BACKEND_SRCS = select({
     "//:use_hip": ["AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
-        "RuntimePropertyAllowlist.h", "TelemetryConfiguration.h"],
+        "PipelineRuntimePaths.cpp", "PipelineRuntimePaths.h",
+        "RuntimePropertyAllowlist.h", "StitcherOnePassConfig.h", "TelemetryConfiguration.h"],
     "//conditions:default": HSTREAM_CLI_SRCS,
 })
 
@@ -249,10 +251,12 @@ cc_library(
 
 HSTREAM_AMD_CLI_DEPS = [
     ":amd_calibration_assets",
+    "//src/libs/stitching:live_stitching_generation",
+    "//src/libs/stitching:stitch_frame_time_override",
     "//src/libs/program:amd_stitched_playback", "//src/libs/program:calibration_graph_settings",
     "//src/libs/program:amd_calibration_graph", "//src/libs/program:calibration_sources",
     "//src/libs/program:calibration_generation",
-    "//src/libs/stitching:game_config",
+    "//src/libs/stitching:game_config", "//src/libs/common:step_timing", "//src/libs/stitching:stitching_reframe",
     "//src/libs/media:stereo_frame_plan",
     "//src/libs/program:recorded_seek_camera", "//src/libs/program:streaming_program", "//src/libs/program:telemetry_config",
     "//src/libs/program:amd_video_stages",
@@ -311,7 +315,8 @@ cc_binary(
     name = "hstream-cli-streaming",
     srcs = [
         "AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
-        "RuntimePropertyAllowlist.h", "TelemetryConfiguration.h",
+        "PipelineRuntimePaths.cpp", "PipelineRuntimePaths.h",
+        "RuntimePropertyAllowlist.h", "StitcherOnePassConfig.h", "TelemetryConfiguration.h",
     ],
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_STREAMING_PROGRAM"],
     data = [
@@ -389,7 +394,11 @@ cc_test(
     copts = HSTREAM_CLI_COPTS,
     data = ["//configs:ds_hockey_app_config.yaml"],
     linkopts = HSTREAM_CLI_LINKOPTS,
-    deps = cuda_dependencies("configurator_persistence_test", HSTREAM_CLI_DEPS + ["//src/libs/stitching:source_identity"], testonly = True),
+    deps = cuda_dependencies(
+        "configurator_persistence_test",
+        HSTREAM_CLI_DEPS + ["//src/libs/stitching:player_frame_input_store", "//src/libs/stitching:source_identity"],
+        testonly = True,
+    ),
 )
 
 cc_test(
@@ -442,9 +451,14 @@ cc_test(
 
 cc_test(
     name = "pipeline_clean_only_test",
+    # Some five hundred launches of the CLI: about seven minutes alone, and more beside a suite.
+    timeout = "long",
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
-    srcs = ["PipelineCleanOnlyTest.cpp"],
+    srcs = ["CleanSelectedFramesTest.h", "PipelineCleanOnlyTest.cpp"],
+    deps = ["//src/libs/stitching:game_config",
+            "//src/libs/stitching:player_frame_selection", "//src/libs/stitching:player_frame_input_store",
+            "@opencv_linux//:opencv", "@yaml-cpp"],
     args = [
         "$(location :hstream-cli)",
         "$(location //configs:ds_hockey_configure_stitching.yaml)",
@@ -455,6 +469,20 @@ cc_test(
         "//configs:baseline.yaml",
         "//configs:ds_hockey_configure_stitching.yaml",
     ],
+)
+
+cc_test(
+    name = "amd_clean_only_test",
+    srcs = ["AmdCleanOnlyTest.cpp", "CleanSelectedFramesTest.h"],
+    args = ["$(location :hstream-cli)", "$(location //configs:baseline.yaml)"],
+    data = [":hstream-cli", "//configs:baseline.yaml"],
+    deps = [
+        "//src/libs/common:game_operation_owner", "//src/libs/stitching:game_config",
+        "//src/libs/stitching:player_frame_selection", "//src/libs/stitching:player_frame_input_store",
+        "@opencv_linux//:opencv", "@com_google_absl//absl/cleanup",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
 )
 
 cc_test(

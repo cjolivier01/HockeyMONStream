@@ -1,13 +1,20 @@
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include "CleanSelectedFramesTest.h"
+#include "yaml-cpp/yaml.h"
 
 namespace fs = std::filesystem;
 
@@ -23,8 +30,12 @@ int main(int argc, char** argv) {
   }
   const fs::path root(pattern);
   const fs::path executable = fs::absolute(argv[1]);
+  // The shared cases pass this variable on to a launch; none inherited may reach one.
+  ::unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
   // Where the next run's standard output goes, when a case reads it.
   fs::path output_capture;
+  // The last run's exit code, for a case that tells one refusal from another.
+  int last_exit_code = -1;
   auto run_clean = [&](const char* game_id,
                        const std::vector<const char*>& clean_flags,
                        const char* runtime_invalidation_id,
@@ -49,11 +60,12 @@ int main(int argc, char** argv) {
         ::setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", runtime_invalidation_id, 1);
       else
         ::unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
-      std::vector<char*> child_argv = {
-          const_cast<char*>(executable.c_str()),
-          const_cast<char*>("-g"),
-          const_cast<char*>(game_id),
-      };
+      // A null game id leaves -g out.
+      std::vector<char*> child_argv = {const_cast<char*>(executable.c_str())};
+      if (game_id != nullptr) {
+        child_argv.push_back(const_cast<char*>("-g"));
+        child_argv.push_back(const_cast<char*>(game_id));
+      }
       if (leading_config != nullptr) {
         child_argv.push_back(const_cast<char*>("-c"));
         child_argv.push_back(const_cast<char*>(leading_config->c_str()));
@@ -69,7 +81,25 @@ int main(int argc, char** argv) {
       _exit(127);
     }
     int status = 0;
-    return child > 0 && ::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    const bool exited = child > 0 && ::waitpid(child, &status, 0) == child && WIFEXITED(status);
+    // A launcher that a signal ended has refused nothing, and neither has a child that never
+    // became the launcher (125 to 127 above): no case takes either for an answer.
+    if (!exited || (WEXITSTATUS(status) >= 125 && WEXITSTATUS(status) <= 127)) {
+      std::cerr << "FAIL: the launcher " << (exited ? "was not started" : "did not exit by itself") << ':';
+      if (game_id != nullptr)
+        std::cerr << " -g " << game_id;
+      if (leading_config != nullptr)
+        std::cerr << " -c " << leading_config->string();
+      if (append_calibration_config)
+        std::cerr << " -c " << argv[2];
+      for (const char* flag : clean_flags)
+        std::cerr << ' ' << flag;
+      std::cerr << '\n';
+      fs::remove_all(root);
+      std::exit(1);
+    }
+    last_exit_code = WEXITSTATUS(status);
+    return last_exit_code == 0;
   };
 
   const fs::path full_game = root / "games" / "clean-only-test";
@@ -151,6 +181,231 @@ int main(int argc, char** argv) {
       (std::istreambuf_iterator<char>(partial_config_input)), std::istreambuf_iterator<char>());
   const bool synchronization_preserved = partial_config.find("frame_offsets") != std::string::npos;
 
+  if (!hm::cli_test::CheckGuardedReframeCleanup(
+          root / "games/clean-reframe",
+          [&](const std::vector<const char*>& flags) { return run_clean("clean-reframe", flags, nullptr); })) {
+    std::cerr << "FAIL: only the current cleanup generation can cancel a pending view edit\n";
+    fs::remove_all(root);
+    return 1;
+  }
+  // The cases both launchers have to decide alike, each on a game of its own.
+  const auto shared = [&](const char* game_id, bool (*check)(const fs::path&, const hm::cli_test::Launcher&)) {
+    return check(root / "games" / game_id, [&, game_id](const std::vector<const char*>& flags) {
+      // A case that names an application of its own runs with that one alone.
+      const bool own_application =
+          std::any_of(flags.begin(), flags.end(), [](const char* flag) { return std::string_view(flag) == "-c"; });
+      // A shared case sets the worker's guard variable in this process; the launch gets it.
+      return run_clean(
+          game_id,
+          flags,
+          std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"),
+          nullptr,
+          /*append_calibration_config=*/!own_application);
+    });
+  };
+  if (!shared("clean-not-a-map", hm::cli_test::CheckConfigurationMustBeMap) ||
+      !shared("clean-pending-sampling", hm::cli_test::CheckPendingSampling) ||
+      !shared("clean-unrecorded-sampling", hm::cli_test::CheckUnrecordedSampling) ||
+      !shared("clean-fresh-sampling", hm::cli_test::CheckFreshSampling) ||
+      !shared("clean-no-settings", hm::cli_test::CheckNoSettingsCreated) ||
+      !shared("clean-baseline-count", hm::cli_test::CheckBaselineFrameCount) ||
+      !shared("clean-inherited-reference", hm::cli_test::CheckInheritedReference) ||
+      !shared("clean-empty-variables", hm::cli_test::CheckEmptyWorkerVariables) ||
+      !shared("clean-worker-guard", hm::cli_test::CheckWorkerGuard) ||
+      !shared("clean-live-authorization", hm::cli_test::CheckLiveAuthorization) ||
+      !shared("clean-interrupted-edit", hm::cli_test::CheckInterruptedEdit) ||
+      !shared("clean-unreadable-reference", hm::cli_test::CheckUnreadableReference) ||
+      !shared("clean-finished-guard", hm::cli_test::CheckGuardOnFinishedCalibration) ||
+      !shared("clean-reserved-reference-edit", hm::cli_test::CheckReservedReferenceEdit) ||
+      !shared("clean-malformed-sampling", hm::cli_test::CheckMalformedSampling) ||
+      !shared("clean-stamp-options", hm::cli_test::CheckStampOptions) ||
+      !shared("clean-reserved-start", hm::cli_test::CheckReservedPlaybackStart) ||
+      !shared("clean-stage-owner", hm::cli_test::CheckStageOwnsCleanup) ||
+      !shared("clean-stamp-kept", hm::cli_test::CheckStampKept) ||
+      !shared("clean-flag-values", hm::cli_test::CheckFlagValues) ||
+      !shared("clean-reference-cleanups", hm::cli_test::CheckReferenceCleanups) ||
+      !shared("clean-launch-sampling", hm::cli_test::CheckLaunchSampling) ||
+      !shared("clean-start-spellings", hm::cli_test::CheckReservedStartSpellings) ||
+      !shared("clean-unreserved-reference", hm::cli_test::CheckUnreservedReference) ||
+      !shared("clean-view-edit-reference", hm::cli_test::CheckViewEditReference) ||
+      !shared("clean-active-finished", hm::cli_test::CheckActiveStitcherOnFinished)) {
+    std::cerr << "FAIL: the NVIDIA cleaner decided a shared cleanup case differently\n";
+    fs::remove_all(root);
+    return 1;
+  }
+  // What a cleanup prints: the launch's standard output goes to a file for these.
+  const hm::cli_test::Reporter report = [&](const std::vector<std::string>& flags, bool& ok) {
+    std::vector<const char*> raw;
+    for (const auto& flag : flags)
+      raw.push_back(flag.c_str());
+    output_capture = root / "report.stdout";
+    ok = run_clean("clean-report", raw, nullptr);
+    std::ifstream input(output_capture);
+    output_capture.clear();
+    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  };
+  if (!hm::cli_test::CheckCleanupReport(
+          root / "games/clean-report",
+          [&](const std::vector<const char*>& flags) { return run_clean("clean-report", flags, nullptr); },
+          report)) {
+    std::cerr << "FAIL: the NVIDIA cleaner did not report its cleanup as the shared case says\n";
+    fs::remove_all(root);
+    return 1;
+  }
+  const bool selection_replaced = hm::cli_test::CheckSelectedCleanup(
+      root / "games/clean-selected",
+      [&](const std::vector<const char*>& flags) { return run_clean("clean-selected", flags, nullptr); });
+  // A cleanup that names no game is refused, and its reference edit has no game to write into:
+  // the games' root gets no state of its own.
+  if (run_clean(nullptr, {"--clean", "--stitch-frame-time=00:00:02"}, nullptr) || last_exit_code != 3 ||
+      fs::exists(root / "games/_hockeymon")) {
+    std::cerr << "FAIL: a reference edit without a game was not refused as a cleanup without one is\n";
+    fs::remove_all(root);
+    return 1;
+  }
+  // The application tells a cleanup from a launch in four places: how it loads the game, which
+  // options a stage below 0 keeps, how it reconciles --stitch-frame-time, and whether it checks a
+  // playback start against a reserved capture. An ordinary launch gets none of the cleanup's
+  // handling there, nor in the configurator and the shared reference check behind them. The first
+  // four launches here end where one without its calibration model ends, after they have
+  // configured and have cleaned their pending generation. The others are refused before that.
+  // Every launch that answered otherwise is named, in the order of the launches.
+  std::vector<std::string> ordinary_launch_faults;
+  const auto fault = [&](const char* what) { ordinary_launch_faults.push_back(what); };
+  {
+    const fs::path state = root / "games" / "ordinary-launch" / "_hockeymon";
+    fs::create_directories(state);
+    const fs::path saved_path = state / "config.yaml", generated = state / "seam_file.png";
+    const fs::path stage0 = root / "launch-stage0.yaml", below0 = root / "launch-below0.yaml";
+    for (const auto& [application, stage] : {std::pair{stage0, "0"}, std::pair{below0, "-1"}})
+      std::ofstream(application) << "application: {stage: " << stage << ", complete-configuration: 1}\n"
+                                 << "hmstitcher: {enable: 1, one-pass-mode: 1}\n";
+    // What a launch left in the game's file. A file that is gone or cannot be read is a fault of
+    // the case that reads it, never a crash of this test.
+    const auto saved_document = [&]() -> YAML::Node {
+      try {
+        return YAML::LoadFile(saved_path.string());
+      } catch (const YAML::Exception&) {
+        return YAML::Node();
+      }
+    };
+    // The saved stamp after a launch that got as far as cleaning its pending generation; a launch
+    // that was refused before that has none.
+    const auto stamp_after = [&](const char* saved,
+                                 const fs::path& application,
+                                 std::vector<const char*> flags) -> std::optional<YAML::Node> {
+      std::ofstream(saved_path) << saved;
+      std::ofstream(generated) << "generated seam\n";
+      flags.insert(flags.begin(), {"--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"});
+      const bool played =
+          run_clean("ordinary-launch", flags, nullptr, &application, /*append_calibration_config=*/false);
+      if (played || fs::exists(generated))
+        return std::nullopt;
+      const YAML::Node document = saved_document();
+      const YAML::Node ui = document.IsMap() ? document["hstream_ui"] : YAML::Node();
+      const YAML::Node stamp = ui.IsMap() ? ui["stitching_calibration"] : YAML::Node();
+      return stamp.IsMap() ? stamp : YAML::Node(YAML::NodeType::Map);
+    };
+    // Below stage 0 a launch drops an option that names the stamp's limit. Kept, as a cleanup
+    // keeps it, the option would contradict the pending solve and stop the launch.
+    if (!stamp_after(
+            "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input,"
+            " control_points: 750, frame_count: 3}}\n",
+            below0,
+            {"--clean-expected-invalidation-id=solve",
+             "--options=hstream_ui.stitching_calibration.control_points=751"}))
+      fault("a launch below stage 0 kept an option that only a cleanup keeps there");
+    // A launch that changes the reference of a completed calibration under its guard keeps that
+    // ID. A cleanup issues the next solve's.
+    const auto edited = stamp_after(
+        "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: solve, control_points: 750,"
+        " frame_count: 3}}\n",
+        stage0,
+        {"--stitch-frame-time=00:00:02", "--clean-expected-invalidation-id=solve"});
+    if (!edited || (*edited)["invalidation_id"].as<std::string>("") != "solve")
+      fault("a launch reconciled --stitch-frame-time as a cleanup does");
+    // The same launch on a game that records no frame count, with no worker variable: the stamp
+    // takes the baseline's count, which master had compiled in.
+    const auto inherited_count = stamp_after(
+        "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: solve, control_points: 750}}\n",
+        stage0,
+        {"--stitch-frame-time=00:00:02", "--clean-expected-invalidation-id=solve"});
+    if (!inherited_count || (*inherited_count)["frame_count"].as<int>(0) != 4)
+      fault("a launch's reference edit did not stamp the baseline's frame count on a game that records none");
+    // A forced launch replaces a reserved capture with its own, whatever playback start the old
+    // one reserved. A cleanup that names another start is refused.
+    const auto forced = stamp_after(
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: clock, frame_count: 4,"
+        " control_points: 750, backend_generation: {invalidation_id: clock, playback_start_ns: 8000000000,"
+        " stitch_frame_time: '00:00:00'}}}\n",
+        stage0,
+        {"--force-reconfigure", "--start-time=15"});
+    const YAML::Node claim = forced ? (*forced)["backend_generation"] : YAML::Node();
+    if (!forced || !claim.IsMap() || claim["playback_start_ns"].as<uint64_t>(0) != 15000000000ULL)
+      fault("a forced launch was held to the playback start of the capture it replaces");
+    // A launch whose pending solve records no limit is told that, as an invalid argument, before
+    // the check of its reference, which would abort it. Only a cleanup takes the limit from the
+    // canonical key. The launcher exits with the status code: 3 and 10 for those two.
+    const auto unlimited = stamp_after(
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve,"
+        " artifacts_invalidated: false}}\n"
+        "stitching: {stitch_frame_time: '00:00:00'}\n",
+        stage0,
+        {"--options=stitching.stitch_frame_time=00:00:05"});
+    if (unlimited || last_exit_code != 3)
+      fault("a launch whose pending solve records no limit was not told that first");
+    // A promoted frame selection, planned at 5 s on a game that inherits 00:00:00. A launch may not
+    // move its reference off the inherited one, whatever the plan's is: the plan's 5 s is a failed
+    // precondition (9) that leaves the game alone, and the inherited reference goes on to where
+    // the launch binds its capture, which aborts (10) on the plan. A cleanup holds its reference
+    // to the plan's instead.
+    auto selected_game = YAML::Load(
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input,"
+        " artifacts_invalidated: false, control_points: 750, frame_count: 1}}");
+    selected_game["stitching"]["calibration_frame_selection"] = hm::cli_test::Selected(state.parent_path());
+    // The comment shows a file that was written again, even with the same settings.
+    const std::string selected_text = YAML::Dump(selected_game) + "\n# as the desktop saved it\n";
+    const auto saved_text = [&] {
+      std::ifstream input(saved_path);
+      return std::string(std::istreambuf_iterator<char>(input), {});
+    };
+    const auto moved = stamp_after(selected_text.c_str(), stage0, {"--stitch-frame-time=00:00:05"});
+    if (moved || last_exit_code != 9)
+      fault("a launch moved its reference to a promoted frame selection's, as only a cleanup does");
+    // Loading the game found nothing to repair or retire, so the launch has not written the file.
+    if (saved_text() != selected_text)
+      fault("a launch that was refused wrote a saved game it had nothing to change in");
+    const auto inherited = stamp_after(selected_text.c_str(), stage0, {"--stitch-frame-time=00:00:00"});
+    if (inherited || last_exit_code != 10)
+      fault("a launch on its inherited reference did not reach the capture binding");
+    // A launch compares its guard on a reserved capture or where its reference edit publishes. On
+    // this game it meets the selection's rule before either: the same 9 with a guard that names no
+    // saved generation, and not the 10 of a superseded guard.
+    const auto unguarded = stamp_after(
+        selected_text.c_str(), stage0, {"--stitch-frame-time=00:00:05", "--clean-expected-invalidation-id=other"});
+    if (unguarded || last_exit_code != 9 || saved_text() != selected_text)
+      fault("a launch compared its guard before its frame selection's rule");
+    // A launch retires an abandoned pending output in the saved game when it loads it. A cleanup
+    // puts that off to the document it publishes. This launch is refused right after it loaded,
+    // by a guard that names no saved generation, so the file shows what loading did.
+    const auto loaded = stamp_after(
+        "hstream_ui: {stitching_calibration: {status: pending, invalidation_id: solve, stale_from: input,"
+        " control_points: 750, frame_count: 3}}\n"
+        "rink: {stitched_output_generation: g1, stitched_output_pending_generation: abandoned}\n",
+        stage0,
+        {"--clean-expected-invalidation-id=stale"});
+    const YAML::Node after_load = saved_document();
+    const YAML::Node rink = after_load.IsMap() ? after_load["rink"] : YAML::Node();
+    if (loaded || !after_load.IsMap() || (rink.IsMap() && rink["stitched_output_pending_generation"]))
+      fault("a launch did not retire an abandoned pending output when it loaded the game");
+  }
+  if (!ordinary_launch_faults.empty()) {
+    for (const auto& what : ordinary_launch_faults)
+      std::cerr << "FAIL: " << what << '\n';
+    fs::remove_all(root);
+    return 1;
+  }
+
   const fs::path combined_game = root / "games" / "combined-clean-only-test";
   fs::create_directories(combined_game / "_hockeymon");
   std::ofstream(combined_game / "_hockeymon/left.png") << "synchronized left input\n";
@@ -162,6 +417,15 @@ int main(int argc, char** argv) {
       !fs::exists(combined_game / "_hockeymon/right.png");
   const bool mismatched_runtime_token_rejected = !run_clean(
       "clean-only-test", {"--clean", "--clean-expected-invalidation-id=cli-token"}, "different-environment-token");
+  // Below stage 0 a cleanup keeps the options that are a cleanup's own and drops the others, as a
+  // launch there does. This one would end the configuration if it were read.
+  std::ofstream(full_game / "_hockeymon/seam_file.png") << "generated artifact\n";
+  if (!run_clean("clean-only-test", {"--clean", "--options=pipeline.hmstitcher.enable=true"}, nullptr) ||
+      fs::exists(full_game / "_hockeymon/seam_file.png")) {
+    std::cerr << "FAIL: a cleanup below stage 0 read an option that is none of a cleanup's\n";
+    fs::remove_all(root);
+    return 1;
+  }
   const fs::path incomplete_malformed_config = root / "incomplete-malformed.yaml";
   std::ofstream(incomplete_malformed_config) << "application:\n  stage: -1\n  complete-configuration: 0\n"
                                              << "hmstitcher:\n  enable: 1\n  post-stitch-rotate-degrees: malformed\n";
@@ -256,7 +520,7 @@ int main(int argc, char** argv) {
   const bool no_asset_download = !fs::exists(root / "home" / ".hstream" / "models");
   fs::remove_all(root);
   if (!full_clean_ok || !default_config_from_executable || !partial_clean_ok || !synchronization_preserved ||
-      !combined_clean_ok || !mismatched_runtime_token_rejected || !incomplete_context_skipped ||
+      !selection_replaced || !combined_clean_ok || !mismatched_runtime_token_rejected || !incomplete_context_skipped ||
       !incomplete_subconfig_skipped || !configure_only_clean_ok || !one_pass_clean_ok || !malformed_camera_ignored ||
       !missing_tracker_ignored || !no_asset_download) {
     std::cerr << "FAIL: clean-only modes must respect dependency boundaries without downloading pretrained models\n";

@@ -259,9 +259,13 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
     auto root = user_config::game_root(lower);
     if (!root.ok())
       return root.status();
-    ProgramLaunchConfig result;
+    ProgramLaunchConfig result{};
     result.game = fs::absolute(*root / game_id);
-    auto game = stitching::load_game_config_file(hm::game_storage::StateDirectory(result.game) / "config.yaml");
+    auto game = stitching::load_game_config_file(
+        hm::game_storage::StateDirectory(result.game) / "config.yaml",
+        /*advisory_read=*/false,
+        stages == LaunchStages::kCleanStitching ? stitching::PlayerFrameSelectionRead::kDeferRecovery
+                                                : stitching::PlayerFrameSelectionRead::kRecoverAndPublish);
     if (!game.ok())
       return game.status();
     const bool ordinary_play = stages == LaunchStages::kProgramOrCalibration;
@@ -277,9 +281,9 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
           stages = LaunchStages::kProgram;
       }
     }
-    if (!*game && stages != LaunchStages::kPrepareCalibration)
+    if (!*game && stages != LaunchStages::kPrepareCalibration && stages != LaunchStages::kCleanStitching)
       return absl::FailedPreconditionError("Program requires saved game configuration and calibration");
-    result.saved_game = *game ? YAML::Clone(**game) : YAML::Node(YAML::NodeType::Map);
+    result.saved_game.reset(*game ? YAML::Clone(**game) : YAML::Node(YAML::NodeType::Map));
     result.application_file = fs::absolute(application_file);
     result.application_text = ReadText(result.application_file);
     const auto native = YAML::Load(result.application_text);
@@ -290,7 +294,11 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
         return loaded.status();
       overlay = *loaded;
     }
-    YAML::Node game_settings = result.saved_game;
+    // A native save can leave an empty config.yaml. Keep the original document for
+    // cleanup's locked comparison, and apply its empty settings as a map.
+    YAML::Node game_settings = stages == LaunchStages::kCleanStitching && result.saved_game.IsNull()
+        ? YAML::Node(YAML::NodeType::Map)
+        : result.saved_game;
     const auto resolve = [&] {
       const bool prepare = stages == LaunchStages::kPrepareCalibration;
       if (prepare) {
@@ -319,6 +327,8 @@ absl::StatusOr<ProgramLaunchConfig> LoadProgramLaunchConfig(
       }
     }
     result.stages = stages;
+    if (stages == LaunchStages::kCleanStitching)
+      return result;
     const auto blend = ResolveProgramBlendSettings(
         {baseline->values, user, game_settings}, result.configuration.values, result.configuration.ranks);
     if (!blend.ok())

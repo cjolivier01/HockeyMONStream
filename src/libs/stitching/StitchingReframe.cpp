@@ -21,6 +21,7 @@
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
@@ -738,6 +739,13 @@ void ClearStitchingReframeIntent(YAML::Node& config) {
     state.remove("reframe");
 }
 
+void CancelStitchingReframeIntentLocked(YAML::Node& config) {
+  ClearStitchingReframeIntent(config);
+  // The edit's plan marked cleanup as done, because a reframe deletes
+  // nothing. The cleanup that follows has to be allowed to run.
+  config["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = false;
+}
+
 absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
     const fs::path& directory,
     const YAML::Node& expected_state) {
@@ -754,10 +762,9 @@ absl::StatusOr<std::optional<YAML::Node>> CancelStitchingReframeIntent(
       return absl::AbortedError("Calibration changed before explicit recalibration");
     if (!HasStitchingReframeIntent(latest))
       return std::nullopt;
-    ClearStitchingReframeIntent(latest);
-    // The edit's plan marked cleanup as done, because a reframe deletes
-    // nothing. The cleanup that follows has to be allowed to run.
-    latest["hstream_ui"]["stitching_calibration"]["artifacts_invalidated"] = false;
+    // A live rotation can take ownership after the cleaner reads the pending view.
+    HM_RETURN_IF_ERROR(reconcile_stitching_cleanup_output_locked(directory, latest));
+    CancelStitchingReframeIntentLocked(latest);
     HM_RETURN_IF_ERROR(publish_game_config(directory, YAML::Dump(latest) + "\n"));
     return latest;
   } catch (const YAML::Exception& error) {

@@ -12,7 +12,7 @@
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 
 namespace hm::program {
-enum class LaunchStages { kProgram, kStitching, kPrepareCalibration, kProgramOrCalibration };
+enum class LaunchStages { kProgram, kStitching, kPrepareCalibration, kProgramOrCalibration, kCleanStitching };
 struct SavedProgramCalibrationInputs {
   bool has_sources;
   bool has_alignment;

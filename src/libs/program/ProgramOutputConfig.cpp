@@ -71,6 +71,16 @@ Choice CropChoice(const Configuration& config, const std::string& canonical, con
   return result;
 }
 } // namespace
+absl::StatusOr<uint64_t> ResolveProgramPlaybackStart(const config::ProgramConfiguration& config) try {
+  const double start = Required(config, "playback.start_seconds").as<double>();
+  const long double ns = static_cast<long double>(start) * 1'000'000'000;
+  if (!std::isfinite(start) || start < 0 || ns > INT64_MAX)
+    return absl::InvalidArgumentError("AMD playback start must fit nonnegative nanoseconds");
+  return static_cast<uint64_t>(ns);
+} catch (const std::exception& error) {
+  return absl::InvalidArgumentError(std::string("Invalid playback.start_seconds: ") + error.what());
+}
+
 absl::StatusOr<ProgramOutputConfig> ResolveProgramOutputConfig(const Configuration& config) {
   try {
     ProgramOutputConfig result;
@@ -103,10 +113,10 @@ absl::StatusOr<ProgramOutputConfig> ResolveProgramOutputConfig(const Configurati
     }
     result.keyframe_interval = Positive(Required(config, root + "keyframe_interval"), root + "keyframe_interval");
     result.realtime = Boolean(Required(config, "playback.realtime"));
-    const double start = Required(config, "playback.start_seconds").as<double>();
-    if (!std::isfinite(start) || start < 0 || static_cast<long double>(start) * 1000000000 > INT64_MAX)
-      return absl::InvalidArgumentError("AMD playback start must fit nonnegative nanoseconds");
-    result.start_ns = static_cast<uint64_t>(static_cast<long double>(start) * 1000000000);
+    const auto start = ResolveProgramPlaybackStart(config);
+    if (!start.ok())
+      return start.status();
+    result.start_ns = *start;
     const auto crop = CropChoice(config, "apply_camera.crop_output_image", "no-crop");
     result.render.no_crop = crop.path == "apply_camera.crop_output_image" ? !Boolean(crop.value) : Boolean(crop.value);
     const std::string rotation = "rink.camera.fixed_edge_rotation_angle";

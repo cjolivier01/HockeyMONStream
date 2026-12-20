@@ -81,6 +81,11 @@ int main(int argc, char** argv) {
           "runtime.amd.output.height=0",
           "runtime.amd.playback_start_seconds=-1",
           "runtime.amd.playback_start_seconds=.inf",
+          "runtime.amd.playback_start_seconds=.nan",
+          "runtime.amd.playback_start_seconds=1e30",
+          "runtime.amd.playback_start_seconds=soon",
+          "playback.start_seconds=soon",
+          "playback.start_seconds=.nan",
           "hstream_ui.camera_controls.Exposure_x100=131",
           "hstream_ui.camera_controls.Bring_Up_Shadows=.nan"})
       Check(!load({options}).ok(), std::string("Invalid output accepted: ") + options);

@@ -2407,6 +2407,17 @@ GameConfigTransactionLock::GameConfigTransactionLock(std::unique_ptr<State> stat
 
 GameConfigTransactionLock::~GameConfigTransactionLock() = default;
 
+absl::Status GameConfigTransactionLock::RequireActiveOperation(const std::string& token) const {
+  const auto owner = state_->config->admission_->lock->Read();
+  if (!owner.ok())
+    return owner.status();
+  if (!*owner || (**owner).token != token)
+    return absl::AbortedError("Game operation changed before stitching cleanup");
+  if ((**owner).cancel_requested)
+    return absl::CancelledError("Game operation cancelled before stitching cleanup");
+  return absl::OkStatus();
+}
+
 absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> GameConfigTransactionLock::Acquire(
     const fs::path& game_dir) {
   auto config = GameConfigLock::Acquire(game_dir);
@@ -2743,7 +2754,26 @@ absl::StatusOr<size_t> publish_game_config_without_rink_masks(
   return removed;
 }
 
-absl::StatusOr<std::optional<YAML::Node>> load_game_config_file(const fs::path& config_path, bool advisory_read) {
+absl::StatusOr<bool> recover_player_frame_selection(const fs::path& game_dir, YAML::Node& config) {
+  const auto selection = get_node(config, "stitching.calibration_frame_selection");
+  if (!selection || selection->IsNull())
+    return false;
+  auto parsed = ParsePlayerFrameSelectionPlan(*selection);
+  if (parsed.ok() ||
+      parsed.status().message().find("plan fingerprint does not match its contents") == std::string::npos)
+    return false;
+  std::optional<YAML::Node> repaired;
+  HM_ASSIGN_OR_RETURN(repaired, RecoverPlayerFrameSelectionFromRetainedInputs(game_dir, *selection));
+  if (!repaired)
+    return false;
+  config["stitching"]["calibration_frame_selection"] = *repaired;
+  return true;
+}
+
+absl::StatusOr<std::optional<YAML::Node>> load_game_config_file(
+    const fs::path& config_path,
+    bool advisory_read,
+    PlayerFrameSelectionRead selection_read) {
   if (config_path.filename() != "config.yaml" || config_path.parent_path().filename() != "_hockeymon")
     return absl::InvalidArgumentError("Game config must be _hockeymon/config.yaml");
   auto lock = advisory_read ? GameConfigTransactionLock::TryAcquireSnapshot(config_path.parent_path().parent_path())
@@ -2760,22 +2790,12 @@ absl::StatusOr<std::optional<YAML::Node>> load_game_config_file(const fs::path& 
     return absl::FailedPreconditionError("Game config is not a regular file: " + config_path.string());
   try {
     YAML::Node config = YAML::LoadFile(config_path.string());
-    const YAML::Node stitching = config && config.IsMap() ? config["stitching"] : YAML::Node();
-    const YAML::Node selection =
-        stitching && stitching.IsMap() ? stitching["calibration_frame_selection"] : YAML::Node();
-    if (!advisory_read && selection && !selection.IsNull()) {
-      const auto parsed = ParsePlayerFrameSelectionPlan(selection);
-      if (!parsed.ok() &&
-          parsed.status().message().find("plan fingerprint does not match its contents") != std::string::npos) {
-        std::optional<YAML::Node> recovered;
-        HM_ASSIGN_OR_RETURN(
-            recovered,
-            RecoverPlayerFrameSelectionFromRetainedInputs(config_path.parent_path().parent_path(), selection));
-        if (recovered) {
-          config["stitching"]["calibration_frame_selection"] = *recovered;
-          HM_RETURN_IF_ERROR(publish_game_config(config_path.parent_path().parent_path(), YAML::Dump(config) + "\n"));
-        }
-      }
+    if (!advisory_read && selection_read == PlayerFrameSelectionRead::kRecoverAndPublish) {
+      const auto game_dir = config_path.parent_path().parent_path();
+      bool repaired;
+      HM_ASSIGN_OR_RETURN(repaired, recover_player_frame_selection(game_dir, config));
+      if (repaired)
+        HM_RETURN_IF_ERROR(publish_game_config(game_dir, YAML::Dump(config) + "\n"));
     }
     return std::optional<YAML::Node>(std::move(config));
   } catch (const YAML::Exception& exception) {

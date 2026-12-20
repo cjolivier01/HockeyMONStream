@@ -594,6 +594,7 @@ cc_test(
     deps = [
         ":blend_settings", ":calibration_generation", ":launch_config",
         "//src/libs/stitching:calibration_matches", "//src/libs/stitching:canvas_constraint_check",
+        "//src/libs/stitching:player_frame_input_store",
         "//src/libs/stitching:player_frame_selection", "@opencv_linux//:opencv",
     ],
 )

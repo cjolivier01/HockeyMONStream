@@ -1993,69 +1993,14 @@ absl::StatusOr<bool> is_stitching_invalidation_cleanup_applied(
       hm::game_storage::StateDirectory(game_dir_path) / "config.yaml", expected_invalidation_id);
 }
 
-absl::Status clean_stitching_artifacts_impl(
-    const std::string& game_dir,
+absl::Status clean_stitching_artifacts_locked(
+    const fs::path& game_dir_path,
+    YAML::Node& config,
+    bool publish_config,
     bool preserve_synchronized_inputs,
-    const std::string& expected_invalidation_id,
     size_t* removed_count) {
-  if (removed_count)
-    *removed_count = 0;
-  if (game_dir.empty()) {
-    return absl::InvalidArgumentError("Missing game directory");
-  }
-
-  const fs::path game_dir_path(game_dir);
-  std::error_code ec;
-  if (!fs::exists(game_dir_path, ec) || ec) {
-    return absl::NotFoundError(TO_STRING("Game directory does not exist: " << game_dir));
-  }
-
-  // Every artifact owner follows Hugin -> config -> rink ordering. Holding all
-  // three locks prevents clean from splitting a committed generation or
-  // racing a config.yaml read-modify-write.
-  auto hugin_lock = HuginProject::RecoverAndLock(game_dir_path);
-  if (!hugin_lock.ok())
-    return hugin_lock.status();
-  auto config_transaction = GameConfigTransactionLock::Acquire(game_dir_path);
-  if (!config_transaction.ok())
-    return config_transaction.status();
-
+  const std::string game_dir = game_dir_path.string();
   const fs::path cfg_file_path = hm::game_storage::StateDirectory(game_dir_path) / "config.yaml";
-  // Asked once: the config lock held here keeps the file from appearing or going.
-  bool has_config = false;
-  HM_ASSIGN_OR_RETURN(has_config, private_config_exists(cfg_file_path));
-  if (has_config) {
-    try {
-      if (HasStitchingReframeIntent(YAML::LoadFile(cfg_file_path.string())))
-        return absl::FailedPreconditionError(
-            "Cannot clean the saved alignment while a view edit is pending. Explicitly cancel that edit "
-            "before requesting a new solve; the existing calibration has been preserved.");
-    } catch (const YAML::Exception& error) {
-      return absl::InvalidArgumentError(
-          "Cannot validate pending view edit before cleanup: " + std::string(error.what()));
-    }
-  }
-  // A retained plan binds the camera offsets and exact paired inputs. Even an
-  // explicit clean only invalidates the solve until that plan is replaced.
-  if (!preserve_synchronized_inputs && has_config) {
-    try {
-      std::string selected_fingerprint;
-      HM_ASSIGN_OR_RETURN(
-          selected_fingerprint, player_frame_selection_fingerprint(YAML::LoadFile(cfg_file_path.string())));
-      preserve_synchronized_inputs = !selected_fingerprint.empty();
-    } catch (const YAML::Exception& exception) {
-      return absl::InvalidArgumentError(
-          "Cannot validate selected frames before cleanup: " + std::string(exception.what()));
-    }
-  }
-  if (!expected_invalidation_id.empty()) {
-    bool artifacts_invalidated = false;
-    HM_ASSIGN_OR_RETURN(
-        artifacts_invalidated, read_stitching_invalidation_cleanup_state(cfg_file_path, expected_invalidation_id));
-    if (artifacts_invalidated)
-      return absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion");
-  }
-
   // Counted in the caller's variable where there is one: it then holds what
   // was removed when a later deletion or the config publication fails.
   size_t counted_here = 0;
@@ -2082,17 +2027,16 @@ absl::Status clean_stitching_artifacts_impl(
     HM_RETURN_IF_ERROR(clean_pattern("right.png"));
   }
 
-  if (has_config) {
+  if (publish_config) {
     try {
-      YAML::Node cfg = YAML::LoadFile(cfg_file_path.string());
       if (preserve_synchronized_inputs) {
-        remove_control_point_dependent_cache_keys(cfg);
+        remove_control_point_dependent_cache_keys(config);
       } else {
-        remove_cleanable_stitching_cache_keys(cfg);
+        remove_cleanable_stitching_cache_keys(config);
       }
       std::ostringstream out;
-      if (!is_empty_yaml_document(cfg)) {
-        out << cfg << "\n";
+      if (!is_empty_yaml_document(config)) {
+        out << config << "\n";
       }
       HM_RETURN_IF_ERROR(publish_game_config(game_dir_path, out.str()));
     } catch (const YAML::Exception& ex) {
@@ -2113,20 +2057,109 @@ absl::Status clean_stitching_artifacts_impl(
   return hm::game_storage::RefreshManifest(game_dir, "clean-stitching");
 }
 
+absl::Status clean_stitching_artifacts_impl(
+    const std::string& game_dir,
+    bool preserve_synchronized_inputs,
+    const std::string& expected_invalidation_id,
+    size_t* removed_count,
+    bool standalone_clean) {
+  if (removed_count)
+    *removed_count = 0;
+  if (game_dir.empty()) {
+    return absl::InvalidArgumentError("Missing game directory");
+  }
+
+  const fs::path game_dir_path(game_dir);
+  std::error_code ec;
+  if (!fs::exists(game_dir_path, ec) || ec) {
+    return absl::NotFoundError(TO_STRING("Game directory does not exist: " << game_dir));
+  }
+
+  // Every artifact owner follows Hugin -> config -> rink ordering. Holding all
+  // three locks prevents clean from splitting a committed generation or
+  // racing a config.yaml read-modify-write.
+  auto hugin_lock = HuginProject::RecoverAndLock(game_dir_path);
+  if (!hugin_lock.ok())
+    return hugin_lock.status();
+  auto config_transaction = GameConfigTransactionLock::Acquire(game_dir_path);
+  if (!config_transaction.ok())
+    return config_transaction.status();
+
+  const fs::path cfg_file_path = hm::game_storage::StateDirectory(game_dir_path) / "config.yaml";
+  // Asked once: the config lock held here keeps the file from appearing or going.
+  bool has_config = false;
+  HM_ASSIGN_OR_RETURN(has_config, private_config_exists(cfg_file_path));
+  YAML::Node config;
+  if (has_config) {
+    try {
+      config = YAML::LoadFile(cfg_file_path.string());
+      // An empty file cleans like a game without settings. Anything else has to be a map before a
+      // key is read or removed: yaml-cpp would turn a sequence into one and publish that.
+      if (config.IsDefined() && !config.IsNull() && !config.IsMap())
+        return absl::InvalidArgumentError("Game config must be a map");
+      if (standalone_clean) {
+        HM_RETURN_IF_ERROR(recover_player_frame_selection(game_dir_path, config).status());
+        HM_RETURN_IF_ERROR(reconcile_stitching_cleanup_output_locked(game_dir_path, config));
+      }
+      if (HasStitchingReframeIntent(config))
+        return absl::FailedPreconditionError(
+            "Cannot clean the saved alignment while a view edit is pending. Explicitly cancel that edit "
+            "before requesting a new solve; the existing calibration has been preserved.");
+      // A live rotation can acquire authorization after a caller's preflight.
+      // Legacy saves with only a pending generation never held an authorization.
+      const YAML::Node rink = std::as_const(config)["rink"];
+      if (!standalone_clean && rink && rink.IsMap() && rink["stitched_output_pending_authorization_id"]) {
+        bool active;
+        HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(config));
+        if (active)
+          return absl::AbortedError("Live stitched-output authorization prevents cleanup");
+      }
+    } catch (const YAML::Exception& error) {
+      return absl::InvalidArgumentError(
+          "Cannot validate game configuration before cleanup: " + std::string(error.what()));
+    }
+  }
+  // A retained plan binds the camera offsets and exact paired inputs. Even an
+  // explicit clean only invalidates the solve until that plan is replaced.
+  if (has_config && (standalone_clean || !preserve_synchronized_inputs)) {
+    try {
+      std::string selected_fingerprint;
+      HM_ASSIGN_OR_RETURN(selected_fingerprint, player_frame_selection_fingerprint(config));
+      if (!selected_fingerprint.empty())
+        preserve_synchronized_inputs = true;
+    } catch (const YAML::Exception& exception) {
+      return absl::InvalidArgumentError(
+          "Cannot validate selected frames before cleanup: " + std::string(exception.what()));
+    }
+  }
+  if (!expected_invalidation_id.empty()) {
+    bool artifacts_invalidated = false;
+    HM_ASSIGN_OR_RETURN(
+        artifacts_invalidated, read_stitching_invalidation_cleanup_state(cfg_file_path, expected_invalidation_id));
+    if (artifacts_invalidated)
+      return absl::AbortedError("Stitching cleanup invalidation was already applied before artifact deletion");
+  }
+
+  return clean_stitching_artifacts_locked(
+      game_dir_path, config, has_config, preserve_synchronized_inputs, removed_count);
+}
+
 absl::Status clean_stitching_artifacts(
     const std::string& game_dir,
     const std::string& expected_invalidation_id,
-    size_t* removed_files) {
+    size_t* removed_files,
+    bool standalone_clean) {
   return clean_stitching_artifacts_impl(
-      game_dir, /*preserve_synchronized_inputs=*/false, expected_invalidation_id, removed_files);
+      game_dir, /*preserve_synchronized_inputs=*/false, expected_invalidation_id, removed_files, standalone_clean);
 }
 
 absl::Status clean_stitching_artifacts_from_control_points(
     const std::string& game_dir,
     const std::string& expected_invalidation_id,
-    size_t* removed_files) {
+    size_t* removed_files,
+    bool standalone_clean) {
   return clean_stitching_artifacts_impl(
-      game_dir, /*preserve_synchronized_inputs=*/true, expected_invalidation_id, removed_files);
+      game_dir, /*preserve_synchronized_inputs=*/true, expected_invalidation_id, removed_files, standalone_clean);
 }
 
 enum class SeamValidationMode {

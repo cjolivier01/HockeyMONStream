@@ -23,6 +23,7 @@ struct RawOptions {
   gboolean realtime{false}, show{false}, benchmark_stitching{false}, benchmark_detection{false};
   gboolean require_telemetry_replay{false}, calibration_only{false}, calibration_with_mask{false},
       force_reconfigure{false};
+  gboolean clean{false}, clean_from_points{false};
   gdouble show_scale{-1};
   gboolean progress_ui{false}, progress_graph{false}, progress_no_graph{false}, progress_no_capture{false};
   // Read as text, so that a number the launch did not give is a null pointer
@@ -65,7 +66,7 @@ uint64_t Time(const char* text) {
   return time;
 }
 } // namespace
-absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments) {
+absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments, bool help) {
   try {
     Require(!arguments.empty(), "Missing executable name");
     std::vector<char*> pointers;
@@ -126,6 +127,14 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
         {"render-realtime", 0, 0, G_OPTION_ARG_NONE, &raw.realtime, "Pace preview to source time", nullptr},
         {"render-window-id", 0, 0, G_OPTION_ARG_INT64, &raw.window, "Native preview window", "XID"},
         {"stitch-frame-time", 0, 0, G_OPTION_ARG_STRING, &raw.stitch_time, "Saved calibration reference", "TIME"},
+        {"clean", 0, 0, G_OPTION_ARG_NONE, &raw.clean, "Clean stitching artifacts and exit", nullptr},
+        {"clean-from-control-points",
+         0,
+         0,
+         G_OPTION_ARG_NONE,
+         &raw.clean_from_points,
+         "Clean stitching artifacts while keeping synchronized inputs",
+         nullptr},
         {"clean-expected-invalidation-id",
          0,
          0,
@@ -211,21 +220,30 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
         {nullptr}};
     auto* context = g_option_context_new("— native AMD Program playback");
     g_option_context_add_main_entries(context, entries, nullptr);
+    g_option_context_set_help_enabled(context, help);
     GError* error{};
     const bool parsed = g_option_context_parse(context, &argc, &argv, &error);
     const std::string detail = error ? error->message : "";
     g_clear_error(&error);
     g_option_context_free(context);
     Require(parsed && argc == 1, detail.empty() ? "Unexpected positional argument" : detail);
-    Require(raw.game && *raw.game && raw.sinks && *raw.sinks, "Program requires --game-id and --enable-sinks");
+    const bool clean_only = raw.clean || raw.clean_from_points;
+    if (clean_only)
+      Require(raw.game && *raw.game, "--game-id is required");
+    else
+      Require(raw.game && *raw.game && raw.sinks && *raw.sinks, "Program requires --game-id and --enable-sinks");
     Require(
-        !raw.applications || !raw.applications[1],
+        clean_only || !raw.applications || !raw.applications[1],
         "AMD Program accepts one application YAML; two-stage calibration is not supported");
     Require(
         !raw.sources || std::string(raw.sources) == "URI-MULTIPLE", "AMD Program requires URI-MULTIPLE saved cameras");
     Require(raw.window >= 0 && uint64_t(raw.window) <= UINTPTR_MAX, "Invalid native window ID");
     AmdPipelineOptions result;
     result.game = raw.game;
+    if (clean_only) {
+      result.clean = raw.clean ? AmdCleanMode::kAll : AmdCleanMode::kControlPoints;
+      Require(!raw.benchmark_stitching && !raw.benchmark_detection, "Benchmarks cannot clean stitching artifacts");
+    }
     Require(!raw.benchmark_stitching || !raw.benchmark_detection, "Select one benchmark");
     result.calibration_only = raw.calibration_only;
     result.calibration_with_mask = raw.calibration_with_mask;
@@ -256,16 +274,19 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
       result.expected_invalidation = raw.invalidation;
     }
     if (raw.applications) {
-      Require(*raw.applications[0], "Empty application YAML path");
-      result.application = raw.applications[0];
+      for (auto** app = raw.applications; *app; ++app) {
+        Require(**app, "Empty application YAML path");
+        result.applications.emplace_back(*app);
+      }
     }
     if (raw.options)
       for (auto** option = raw.options; *option; ++option)
         result.options.emplace_back(*option);
     if (raw.output_label)
       result.options.emplace_back("output.label=" + hm::output_label::Normalize(raw.output_label));
-    std::istringstream names(raw.sinks);
-    Require(std::string(raw.sinks).back() != ',', "Empty Program sink");
+    const std::string sinks = raw.sinks ? raw.sinks : "";
+    Require(!raw.sinks || (!sinks.empty() && sinks.back() != ','), "Empty Program sink");
+    std::istringstream names(sinks);
     for (std::string name; std::getline(names, name, ',');) {
       Require(
           name == "FAKE" || name == "RENDER" || name == "ENCODE_FILE" || name == "ENCODE_PROGRAM_4K_FILE" ||

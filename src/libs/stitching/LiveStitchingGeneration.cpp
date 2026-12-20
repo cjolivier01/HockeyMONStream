@@ -8,6 +8,7 @@
 #include "hstream/src/libs/stitching/TransactionState.h"
 
 #include <yaml-cpp/yaml.h>
+#include <utility>
 
 #include <cctype>
 #include <cmath>
@@ -331,28 +332,8 @@ absl::StatusOr<SavedRotationStage> stage_saved_stitched_output_rotation(
   }
 }
 
-absl::StatusOr<bool> reconcile_inactive_live_stitched_output_authorization(const std::string& game_dir) {
-  if (game_dir.empty())
-    return false;
-  const fs::path root(game_dir);
-  auto hugin_lock = lock_canvas_constraint_artifacts(root);
-  if (!hugin_lock.ok())
-    return hugin_lock.status();
-  auto config_transaction = GameConfigTransactionLock::Acquire(root);
-  if (!config_transaction.ok())
-    return config_transaction.status();
-  const fs::path config_path = hm::game_storage::StateDirectory(root) / "config.yaml";
-  std::error_code error;
-  const bool has_config = fs::is_regular_file(config_path, error);
-  if (error == std::errc::no_such_file_or_directory)
-    return false;
-  if (error)
-    return absl::InternalError("Unable to inspect game config: " + error.message());
-  if (!has_config)
-    return false;
-
+absl::StatusOr<bool> reconcile_inactive_live_stitched_output_locked(const fs::path& root, YAML::Node& config) {
   try {
-    YAML::Node config = YAML::LoadFile(config_path.string());
     if (!config || !config.IsMap())
       return absl::InvalidArgumentError("Game config must be a map");
     const YAML::Node pending_generation = config["rink"]["stitched_output_pending_generation"];
@@ -395,11 +376,55 @@ absl::StatusOr<bool> reconcile_inactive_live_stitched_output_authorization(const
     if (scoreboard_polygon_can_restore(config, active_polygon) && completed_generation_matches_hugin)
       config["rink"]["scoreboard"]["perspective_polygon"] = saved_polygon;
     remove_pending_authorization(config);
-    HM_RETURN_IF_ERROR(publish_game_config(root, YAML::Dump(config) + "\n"));
     return true;
   } catch (const YAML::Exception& exception) {
     return absl::InvalidArgumentError(
         "Unable to reconcile inactive live stitched-output authorization: " + std::string(exception.what()));
+  }
+}
+
+absl::Status reconcile_stitching_cleanup_output_locked(const fs::path& root, YAML::Node& config) {
+  const auto& document = std::as_const(config);
+  const auto rink = document.IsMap() ? document["rink"] : YAML::Node();
+  if (!rink || !rink.IsMap() ||
+      (!rink["stitched_output_pending_generation"] && !rink["stitched_output_pending_authorization_id"]))
+    return absl::OkStatus();
+  HM_RETURN_IF_ERROR(reconcile_inactive_live_stitched_output_locked(root, config).status());
+  bool active;
+  HM_ASSIGN_OR_RETURN(active, live_stitched_output_authorization_is_active(config));
+  return active ? absl::AbortedError("Live stitched-output authorization prevents cleanup") : absl::OkStatus();
+}
+
+absl::StatusOr<bool> reconcile_inactive_live_stitched_output_authorization(const std::string& game_dir) {
+  if (game_dir.empty())
+    return false;
+  const fs::path root(game_dir);
+  auto hugin_lock = lock_canvas_constraint_artifacts(root);
+  if (!hugin_lock.ok())
+    return hugin_lock.status();
+  auto config_transaction = GameConfigTransactionLock::Acquire(root);
+  if (!config_transaction.ok())
+    return config_transaction.status();
+  const fs::path config_path = hm::game_storage::StateDirectory(root) / "config.yaml";
+  std::error_code error;
+  const bool has_config = fs::is_regular_file(config_path, error);
+  if (error == std::errc::no_such_file_or_directory)
+    return false;
+  if (error)
+    return absl::InternalError("Unable to inspect game config: " + error.message());
+  if (!has_config)
+    return false;
+
+  try {
+    YAML::Node config = YAML::LoadFile(config_path.string());
+    bool changed;
+    HM_ASSIGN_OR_RETURN(changed, reconcile_inactive_live_stitched_output_locked(root, config));
+    if (changed)
+      HM_RETURN_IF_ERROR(publish_game_config(root, YAML::Dump(config) + "\n"));
+    return changed;
+  } catch (const YAML::Exception& exception) {
+    return absl::InvalidArgumentError(
+        "Unable to read inactive live stitched-output authorization: " + std::string(exception.what()));
   }
 }
 
