@@ -1121,6 +1121,25 @@ int main(int argc, char** argv) {
     }
 
     {
+      // A game without a frame selection has nothing to repair. A launch that reads it leaves the
+      // file as a person wrote it, comment and all.
+      const auto plain_path = game_root / "plain" / "_hockeymon" / "config.yaml";
+      fs::create_directories(plain_path.parent_path());
+      const std::string written = "# a comment a person wrote\nstitching: {control_point_limit: 300}\n";
+      for (const auto stages :
+           {hm::program::LaunchStages::kPrepareCalibration, hm::program::LaunchStages::kProgramOrCalibration}) {
+        std::ofstream(plain_path) << written;
+        const auto launch = hm::program::LoadProgramLaunchConfig("plain", config_root / "app.yaml", {}, {}, stages);
+        std::ifstream after(plain_path);
+        const std::string saved{std::istreambuf_iterator<char>(after), {}};
+        Check(
+            saved == written,
+            "A launch rewrote the settings of a game without a frame selection when it read the game: " +
+                launch.status().ToString());
+      }
+    }
+
+    {
       // A config.yaml that holds no document is a game without settings for a cleanup alone, which
       // keeps the document as it read it. A launch is told that its game layer is no map, as before.
       const auto empty_dir = game_root / "empty";

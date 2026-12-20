@@ -3838,7 +3838,66 @@ game:
       ok &= expect(
           cleanup_loaded && cleanup_degrees == "0.0" && cleanup_pending && cleanup_holds,
           "A cleanup must leave the saved game as it found it when it loads");
+      // The same selection in a game that has lost the retained inputs cannot be repaired. A cleanup
+      // without a reference refuses it in its first check. The configuration stage, which the
+      // launcher reaches only past that check, would cancel a pending view edit before the shared
+      // cleanup read the plan.
+      {
+        const fs::path unbundled = games / "legacy-selection-unbundled";
+        fs::create_directories(unbundled / "_hockeymon");
+        YAML::Node viewed = YAML::Clone(saved);
+        viewed.remove("rink");
+        viewed["hstream_ui"]["stitching_calibration"] = YAML::Load(
+            "{status: pending, invalidation_id: view, stale_from: canvas, control_points: 750, frame_count: 1,"
+            " artifacts_invalidated: true, reframe: {desired_owner: view, source_owner: capture}}");
+        const std::string viewed_text = YAML::Dump(viewed) + "\n";
+        const auto viewed_path = unbundled / "_hockeymon/config.yaml";
+        std::ofstream(viewed_path) << viewed_text;
+        hm::Configurator cleaner(
+            "legacy-selection-unbundled", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, true);
+        const bool ready =
+            cleaner.configure().ok() && cleaner.underlay_config("pipeline", canonical_clean_pipeline_path.string());
+        auto status = cleaner.validate_clean_generation({}, /*edit_reference=*/false);
+        if (status.ok())
+          status = cleaner.complete_configuration(false, true, false, {}, false, -1.0, root);
+        std::ifstream after(viewed_path);
+        const std::string after_text{std::istreambuf_iterator<char>(after), {}};
+        if (!absl::IsInvalidArgument(status) || after_text != viewed_text)
+          std::cerr << "cleanup of a selection without its inputs, on a view edit: " << status << '\n' << after_text;
+        ok &= expect(
+            ready && absl::IsInvalidArgument(status) &&
+                std::string(status.message()).find("plan fingerprint does not match its contents") !=
+                    std::string::npos &&
+                after_text == viewed_text,
+            "A cleanup must refuse a frame selection that it cannot repair before it cancels a pending view edit");
+      }
     }
+  }
+
+  {
+    // Settings that are no map. A cleanup's reference edit reads the file again under the game's
+    // lock and refuses it there, with the file as it was.
+    const auto dir = games / "sequence-settings" / "_hockeymon";
+    fs::create_directories(dir);
+    const auto path = dir / "config.yaml";
+    const std::string sequence = "- a\n- b\n";
+    std::ofstream(path) << sequence;
+    hm::Configurator cleaner("sequence-settings", baseline_root.string(), hm::Configurator::kUseConfigFileGpu, true);
+    const auto loaded = cleaner.configure();
+    // The launcher's order: the first check, then the edit.
+    const auto checked = cleaner.validate_clean_generation({}, /*edit_reference=*/true);
+    const auto edit =
+        checked.ok() ? cleaner.reconcile_clean_stitch_frame_time("00:00:02", {}) : absl::StatusOr<bool>(checked);
+    std::ifstream after(path);
+    const std::string saved{std::istreambuf_iterator<char>(after), {}};
+    if (!loaded.ok() || !absl::IsInvalidArgument(edit.status()) || saved != sequence)
+      std::cerr << "cleanup's reference edit on settings that are a sequence: load " << loaded << ", first check "
+                << checked << ", edit " << edit.status() << '\n'
+                << saved;
+    ok &= expect(
+        loaded.ok() && checked.ok() && absl::IsInvalidArgument(edit.status()) &&
+            edit.status().message() == "Game-private config.yaml must contain a YAML map" && saved == sequence,
+        "A cleanup's reference edit must refuse settings that are no map and leave the file as it was");
   }
 
   {
@@ -4589,6 +4648,48 @@ game:
           "A cleanup must not take a backend choice that the loader restored in its own copy for settings saved "
           "after it loaded a selected plan");
     }
+    // An active stitcher's stage resumes the pending solve it finds, so its cleanup compares that
+    // solve with the launch's whole configuration. It does so too where a promoted selection holds
+    // the reference to the plan's own and the edit starts nothing. The solve's limit is the game's
+    // canonical one here, and the user's Defaults name another under the stamp's key.
+    {
+      auto resumed = YAML::Clone(promoted);
+      resumed["hstream_ui"]["stitching_calibration"] =
+          YAML::Load("{status: pending, invalidation_id: promoted-selection, stale_from: input, frame_count: 1}");
+      resumed["stitching"]["control_point_limit"] = 750;
+      const bool written = hm::stitching::publish_game_config(input_override_dir, YAML::Dump(resumed) + "\n").ok();
+      const fs::path active_pipeline_path = root / "active-clean-stitching-pipeline.yaml";
+      std::ofstream(active_pipeline_path) << "application:\n  complete-configuration: 1\nhmstitcher: {enable: 1}\n";
+      const auto answer = [&](const char* defaults) {
+        if (*defaults)
+          std::ofstream(defaults_path) << defaults;
+        hm::Configurator cleaner(
+            "selected-frame-input-overrides",
+            baseline_root.string(),
+            hm::Configurator::kUseConfigFileGpu,
+            /*clean_only=*/true);
+        const bool ready =
+            cleaner.configure().ok() && cleaner.underlay_config("pipeline", active_pipeline_path.string());
+        auto reconciled = cleaner.reconcile_clean_stitch_frame_time("00:00:08", {});
+        fs::remove(defaults_path);
+        return std::pair(ready, std::move(reconciled));
+      };
+      const auto contradicted = answer("hstream_ui: {stitching_calibration: {control_points: 400}}\n");
+      const auto agreed = answer("");
+      if (!absl::IsAborted(contradicted.second.status()) || !agreed.second.ok())
+        std::cerr << "active stitcher at a selected plan's own reference: under the Defaults "
+                  << contradicted.second.status() << ", without them " << agreed.second.status() << '\n';
+      ok &= expect(
+          written && contradicted.first && absl::IsAborted(contradicted.second.status()) &&
+              std::string(contradicted.second.status().message()).find("control-point limit changed before cleanup") !=
+                  std::string::npos,
+          "An active stitcher's cleanup at a selected plan's own reference must compare the solve it resumes with "
+          "the launch's whole configuration");
+      ok &= expect(
+          agreed.first && agreed.second.ok() && !*agreed.second,
+          "An active stitcher's cleanup at a selected plan's own reference must go on when its launch names what "
+          "the solve has");
+    }
     // The same when the other writer released the plan the cleanup loaded, or promoted one after
     // the cleanup loaded the game without any: either side's plan makes the cleanup compare.
     for (const bool promoted_first : {true, false}) {
@@ -4642,6 +4743,32 @@ game:
         ok &= expect(
             loaded && absl::IsAborted(changed.status()) && YAML::Dump(YAML::LoadFile(path.string())) == before,
             "Ordinary configuration must retain a guarded capture's reserved frame plan");
+      }
+    }
+    // A launch's reference edit stamps the solve it starts with the worker's frame count where the
+    // game records none. A worker value that is no count is refused before that stamp is saved.
+    {
+      const auto dir = games / "worker-count-launch";
+      fs::create_directories(dir / "_hockeymon");
+      const auto path = dir / "_hockeymon/config.yaml";
+      const std::string finished =
+          "hstream_ui: {stitching_calibration: {status: complete, invalidation_id: solve, control_points: 750}}\n";
+      for (const char* value : {"65", "0", "abc", "99999999999999999999999", "+3"}) {
+        std::ofstream(path) << finished;
+        g_setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", value, TRUE);
+        hm::Configurator launch("worker-count-launch", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+        const bool loaded = launch.configure().ok();
+        const auto edit = launch.reconcile_stitch_frame_time_override("00:00:02");
+        g_unsetenv("HM_STITCH_CALIBRATION_FRAME_COUNT");
+        std::ifstream after(path);
+        const std::string saved{std::istreambuf_iterator<char>(after), {}};
+        if (!loaded || !absl::IsInvalidArgument(edit.status()) || saved != finished)
+          std::cerr << "launch's reference edit under a worker frame count of " << value << ": loaded " << loaded
+                    << ", " << edit.status() << '\n'
+                    << saved;
+        ok &= expect(
+            loaded && absl::IsInvalidArgument(edit.status()) && saved == finished,
+            "A launch's reference edit must refuse a worker frame count that is no count before it saves a stamp");
       }
     }
     const fs::path no_count_dir = games / "selected-frame-missing-count";
