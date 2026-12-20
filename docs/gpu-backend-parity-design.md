@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 16, 2026.
+Updated December 20, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -285,12 +285,40 @@ preview, and a cached alignment with a pending optional mask restarted and stopp
 cleanly. Both AMD GPUs applied the same saved leveling edit and retained all
 159 control points. The two hosts' `pano_modify` installations chose different
 canvas sizes from identical inputs. With the same tool and libraries, the
-RTX 4090 and both AMD GPUs produced identical maps and seam. The standalone
-CLI also runs full and control-point cleanup with the shared ownership and
-selection guards. The RTX 4090 ran the same three 60-second 4K exports at a
-median 77.313 fps on master and 77.161 fps with the calibration restart.
-Both peaked at 7,216 MiB above idle.
+RTX 4090 and both AMD GPUs produced identical maps and seam. The RTX 4090
+ran the same three 60-second 4K exports at a median 77.313 fps on master and
+77.161 fps with the calibration restart. Both peaked at 7,216 MiB above idle.
 [https://github.com/cjolivier01/HockeyMONStream/pull/662](https://github.com/cjolivier01/HockeyMONStream/pull/662)
+
+The standalone AMD CLI runs full and control-point cleanup with the shared
+ownership and selection guards, and a flag spelled with a value (`--clean=1`)
+names the same cleanup. Both cleaners compare a launch with a pending solve
+before they publish or delete, and not again after, through one library
+(`stitching/StitchFrameTimeOverride`). An ordinary NVIDIA launch keeps the
+configurator's own reference edit, which is master's apart from one line that
+reads a reserved reference with the shared parser. The two cleaners ran the
+same 28,328 command lines against private games, with the bundled application
+and with one that enables the stitcher; most of the lines were written or made
+from seeds during the review. They agree on admit or refuse, on the files
+removed and on the saved configuration in 28,254, and no refused cleanup
+changed anything on AMD. The other 74 are differences that master's NVIDIA
+launcher already had, apart from two small new ones;
+[Seen along the way](#seen-along-the-way) lists them. They answer 345 more
+alike, which put a promoted frame selection, a frame count in the launch and a
+worker variable together. Of 3,863 ordinary NVIDIA launches, 3,847 answer as
+master's launcher does. The other 16 run under a live output authorization,
+where a launch that has to clean its pending generation is now refused before
+it removes anything. Two more changes reach a launch only in hand-made
+states: a launch on a saved reference in a short spelling (`5.25`) now gets
+past the configurator and cleans its pending generation, where master refused
+it before it wrote anything, and the default frame count comes from the
+baseline, which says four, where it was compiled in. The ROCm CLI cleaned
+copies of the four desktop telemetry recordings and left each published
+database byte for byte as it was, and played five seconds of one on the 780M.
+The RTX 4090 ran the three exports at a median 77.227 fps on master and
+77.180 fps with the cleaner, and peaked at 7,216 MiB above idle in all six
+runs.
+[https://github.com/cjolivier01/HockeyMONStream/pull/666](https://github.com/cjolivier01/HockeyMONStream/pull/666)
 
 Qt also saved a change from General Panini to Cylindrical. Both Radeons and
 the RTX 4090 produced identical projects, maps, seam and panorama from that
@@ -324,9 +352,6 @@ already had them.
   artifact's device number, which differs between hosts that mount the same
   home. It was seen once and is not explained: desktop runs on both hosts had
   played the same copy before.
-- **`//scripts:run_detector_precision_test` fails on `master`.** `run.sh` takes
-  the hockey-roles detector by default, and the test copies only the older
-  detector's configs.
 - **`stitching_experiment_dialog_test` failed once in a full run on rocky** and
   passed five times alone.
 - **The ROCm desktop sets `GST_GL_WINDOW` once its application object
@@ -339,6 +364,154 @@ already had them.
 - **The CLI's refusal of a named window with another `GST_GL_WINDOW` has no
   test**, and the element test of the header-only copy holds one video meta
   with no frame flags.
+- **The NVIDIA cleaner does not look at a recorded stop request.** With a
+  desktop-owned game whose owner has `cancel_requested: true`, `hstream-cli
+  --clean` on NVIDIA removes the artifacts. The AMD cleaner looks for a
+  signal once it holds its claim and for a stop just before its first write,
+  and stops with the game as it was.
+- **The NVIDIA launcher wants booleans in an application file spelled `1` and
+  `0`.** `complete-configuration: true` is refused ("bad conversion"), and
+  `hmstitcher: {enable: true}` ends the launcher on an uncaught yaml-cpp
+  conversion in `complete_configuration`, for a cleanup with a reference edit
+  after that edit was published. The AMD launcher takes both spellings. The
+  NVIDIA cleaner now refuses `enable: 2`, which master's cleaner and the AMD
+  one read as enabled.
+- **The NVIDIA cleaner reads a pending solve's `status`, `stale_from`, cleanup
+  mark and view edit from the launch's configuration**, so an option or overlay
+  that names those stamp keys changes what it cleans, and so do user Defaults
+  that name the mark. The AMD cleaner reads the saved game. No caller passes
+  such an option, and no code writes the mark into the Defaults.
+- **With `--stitch-frame-time` the NVIDIA cleaner reads the game twice and
+  compares the two reads only when the game has a frame selection.** It reads
+  when it starts and again under the locks. A writer that takes the game's file
+  locks without its claim can change a pending solve in between. The cleaner
+  then cleans the changed game, or, when the change took the recorded limit
+  away, refuses after it dropped a redundant reference. Master did not compare
+  the reads at all. The AMD cleaner compares its two reads and refuses.
+- **An ordinary NVIDIA launch can publish a reference edit and then refuse.**
+  With no saved frame count and a user default or
+  `HM_STITCH_CALIBRATION_FRAME_COUNT` other than four, `--stitch-frame-time`
+  stamps a count and the launch then fails on the conflict, leaving
+  `config.yaml` changed. The same happens with `HM_MAX_CONTROL_POINTS` other
+  than the saved limit. Master does the same. Neither cleaner ends that way:
+  where the game saves no count they stamp the default's or the worker's and
+  clean, and where a worker variable names another value than a saved one
+  they refuse before they write.
+- **A cleanup's `--options=stitching.control_point_limit=N` does not replace
+  a game's saved control-point limit** in the stamp of the solve its reference
+  edit starts, on either cleaner: the saved
+  `hstream_ui.stitching_calibration.control_points` wins, which is
+  `read_control_point_limit`'s precedence. Naming that key in `--options`
+  does replace it.
+- **The two cleaners read a command line differently in four ways.** A
+  refused cleanup exits 1 on AMD and 3, 9, 10 or 13 on NVIDIA. With several
+  `-c` files the AMD cleaner takes the first eligible file on the command line
+  and the NVIDIA cleaner the lowest `application.stage`; below stage 0 the
+  NVIDIA launcher also drops every option but a short list. A game named
+  twice is the first `-g` or `--game-id` on NVIDIA and the last on AMD. And
+  the AMD launcher applies every check of its option parser to a cleanup:
+  `--clean` with a sink or source only NVIDIA has (`--enable-sinks=RTSP`,
+  `--enable-sources=CSI`), with a preview option and no preview sink, or with
+  `--time-limit=0` is refused there and runs on NVIDIA.
+- **A forced NVIDIA launch with a stale guard cancels a pending view edit
+  before it is refused.** `complete_configuration` cancels the edit for a
+  forced launch before anything compares
+  `--clean-expected-invalidation-id`, so the launch exits 10 with the saved
+  configuration changed. Master does the same. The desktop passes the guard,
+  `--force-reconfigure` and `--stitch-frame-time` together.
+- **An ordinary NVIDIA launch can be tested without a pipeline.** With a
+  private home a launch ends at "Missing native calibration model", after it
+  has configured and cleaned its pending generation, in about a second on the
+  RTX 4090. `pipeline_clean_only_test` starts nine launches with a private
+  home to hold a launch to what master does with a saved game: four end
+  there and five at a refusal before it.
+- **No non-manual test starts a ROCm Play.** What a valid ROCm launch does
+  after its options are parsed is held only by the hardware tests tagged
+  `manual`; `launch_config_test` holds what it does when it reads the game,
+  and `output_config_test` how it resolves its playback start.
+- **Two refusals of the cleaners have no test.** Both are on a pending stamp
+  that records no frame count beside a promoted frame selection, cleaned with
+  a launch that names a frame count. An active stitcher's `--clean
+  --options=stitching.calibration_frame_count=3` is refused there
+  ("Stitching calibration frame count changed before cleanup"), and so is a
+  guarded cleanup with `--stitch-frame-time` at the plan's own reference whose
+  launch names the plan's own size. One edit of each comparison lets the
+  cleanup through and passes the focused tests of every build that compiles
+  it: `edit_reference` given as `true` where `AmdPipelineApp.cpp`, which only
+  a ROCm build compiles, compares for an active stitcher, and the last
+  operand of `replaces_selection` dropped in `StitchFrameTimeOverride.cpp`.
+  The cases belong in `CleanSelectedFramesTest.h`, which both CLI tests run.
+  In that state an owner reads the unrecorded count as the baseline's and not
+  as the size of the selection's plan. So a launch that names the plan's own
+  size is refused, and one that names the baseline's cleans: with
+  `--stitch-frame-time` it replaces the selection, and without it the
+  selection stays.
+- **`pipeline_clean_only_test` takes 406 to 459 s of its 900 s limit**, alone
+  and in a whole suite, on the RTX 4090 and on the Jetson, and up to 486 s
+  beside other copies of itself. That is enough for a suite today and not for
+  another set of cases of the size the review added. Each shared check has a
+  game of its own, so no case would have to change for the test to be split
+  into shards; its `main` would have to pick its checks by `TEST_SHARD_INDEX`
+  and touch `TEST_SHARD_STATUS_FILE`, and keep its own cases and the nine
+  ordinary launches, which reuse two games in turn, in one shard.
+- **`scripts/check_target_kinds.py cuda` fails on `master`.** Three rules are
+  left out of a CUDA build and not tagged `amd-only`:
+  `//src/libs/program:amd_calibration_graph`, `amd_graph_plugins` and
+  `amd_stitched_playback`.
+- **Eleven tests failed now and then** in the whole suites that ran for
+  [https://github.com/cjolivier01/HockeyMONStream/pull/666](https://github.com/cjolivier01/HockeyMONStream/pull/666)
+  on monster and on rocky. The counts below are of those suites. On monster:
+  - `//scripts:side_by_side_video_test` times out at its 60-second limit in
+    every suite, and alone, as on `master`.
+  - `hstream_ui_test` lost `test_game_setup` in two suites and
+    `test_camera_controls` in one. `test_game_setup` alone fails 4 of 20 runs
+    on `master`.
+  - `paced_playback_test`, which compares audio and video clocks, failed in
+    four suites and passed 3 runs of 3 alone after each.
+  - `pipeline_startup_error_test` failed in one suite and passed 10 runs of
+    10 alone.
+  - `process_diagnostics_test`, which wants a log rotated by a writer thread
+    within four seconds, failed in one suite while 23 idle Bazel servers held
+    37 GB and the host's swap was full, and passed 3 runs of 3 alone once
+    they were shut down.
+  - `//scripts:run_stitching_calibration_matrix_test` lost its SIGTERM case
+    in one suite, where it read the file its child writes on the signal
+    before the file was there, and passed 10 runs of 10 alone.
+  - `//scripts:benchmark_detection_test` and `scoreboard_selector_test`,
+    which each wait on a deadline, failed in one suite whose driver gave
+    Bazel another `PATH`, so that it looked every action up again while the
+    tests ran. Both passed in the suites before and after it.
+
+  On rocky, three of those:
+  - `paced_playback_test` failed in two of four suites at one commit, in a
+    later one while another script ran on the host, and in 1 of 20 runs
+    alone on the idle host.
+  - `pipeline_startup_error_test` failed in one of those four suites and in
+    a later one, and in none of 20 runs alone.
+  - `hstream_ui_test` lost a check of `test_pipeline_buttons` in two suites,
+    a different check each time, and passed 3 runs of 3 alone.
+
+  And three that only rocky lost:
+  - `webrtc_sender_clock_test`, which compares two clocks to a millisecond,
+    failed in one suite while another job ran on the host, and passed 10
+    runs of 10 alone.
+  - `workflow_setup_test` failed in one suite with a `KeyError` in
+    `scripts/hstream_workflow/local.py` `collect()`, where two threads of a
+    worker pool reap the same child, and passed in the next suite.
+  - `workflow_dispatch_test` failed in one suite and fails one run of ten
+    alone, in `test_checkout_runs_and_exports_using_installed_controller`,
+    where `run --plan` returns 2 with an empty standard error.
+
+  Two more tests of this kind passed in all of those suites and are named
+  elsewhere in this document: `stitching_experiment_dialog_test` above, and
+  `preview_rtp_gate_test` under [Per-PR gates](#per-pr-gates).
+- **`parity-qt-latency-experiment` is a local branch with one commit
+  (`6c261f7e7`) and no pull request**, in the checkout `~/src/hstream` on the
+  development hosts' shared home. It defers the AMD sink's latency queries
+  until its outputs preroll, and was written while the database-only desktop
+  run stalled. The stall was the ALSA null device
+  ([https://github.com/cjolivier01/HockeyMONStream/pull/669](https://github.com/cjolivier01/HockeyMONStream/pull/669)),
+  so nothing waits on it.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
@@ -1448,10 +1621,12 @@ them the installed SDK's repository rule failed outright on a host without the
 SDK. `make check-target-kinds-rocm` asserts that the set is not empty and
 fails if a build left out a target that is not NVIDIA-only. The December 3 packaging failure in this
 set is recorded above. `hstream_ui_test`
-timed out in the first runs of the set and has passed in each since, in about
-500 of its 900 seconds. `pipeline_startup_error_test`,
+timed out in the first runs of the set and has not timed out since; it takes
+about 500 of its 900 seconds. `pipeline_startup_error_test`,
 `preview_rtp_gate_test`, `paced_playback_test` and `workflow_setup_test` have
 each failed in a full run there and passed by themselves.
+[Seen along the way](#seen-along-the-way) has the later failures of that set,
+`hstream_ui_test`'s among them.
 `make test-amd-import` names the manual AMD hardware tests that import and are
 in no other target, `rink_map_gpu_test` and `camera_decoder_test`, with the
 import suite, for the gates that touch them.
@@ -1598,8 +1773,8 @@ separate options.
 | `show-stitching`, `show-playtracker`, `show-scaled`, `ui-preview-realtime`, `source-render-window-ids` | 8 |
 | `headless-render-video`, which keeps render audio routing without a window | 8 |
 | `progress-ui`, `progress-bar-lines`, `progress-ui-{lines,refresh-ms,start-threshold,graph,no-graph,no-capture}` | 8 |
-| `stitching-calibration-only`, `force-reconfigure`, `clean`, `clean-from-control-points` | 9a |
-| `stitching-calibration-with-ice-mask` | 9b |
+| `stitching-calibration-only`, `force-reconfigure`, `clean`, `clean-from-control-points` | 9a, available in the shipped AMD runner |
+| `stitching-calibration-with-ice-mask` | 9b, available in the shipped AMD runner |
 | `stitching-materialize-selected-frames`, `stitching-player-scan-{output,reference,playback-start,interval-ms,frame-count}` | 9c |
 | `int8-sample-{output,count,width,height}` | 9, with INT8 preparation |
 | `encode-job`, `web-preview-run-id` | 11 |
