@@ -2322,7 +2322,14 @@ killed, and its candidate was kept as `Process group still active; workspace
 retained`; in the other two it ended in time. Those are counts and no rate:
 the last runs were repeated until the runner was killed. `--gpu-cancel` fails
 on the retained row, and `--gpu-cancel-accept-retained` accepts it once no
-game stays claimed.
+game stays claimed. `--gpu-cancel` also reads the dialog's line for the
+cancelled candidate, because a row reads Cancelled for a killed runner too
+when the dialog confirms its stop. It passed on both Radeons with `Candidate
+1: Cancelled; Runner exited 130`, and on the RTX 4090 in four runs in which
+the runner ended in time (`Runner exited 0`). With a dialog that kills its
+solving runner instead of interrupting it, the row on the 780M still read
+Cancelled, with `Runner exited 137`: the mode failed there and
+`--gpu-cancel-accept-retained` passed.
 
 With the same Hugin 2023.0.0 binaries and libraries, the two Radeons produced
 the same bytes for both candidates: both stills, both projects with their
@@ -2351,7 +2358,8 @@ What is still refused or unchecked on AMD:
   also prints `HSTREAM_CALIBRATION stage=playback-restart status=failed
   message=Playback did not start`, which the dialog does not read for a
   preview. A runner more than three seconds from that loop is killed by the
-  dialog first, as before.
+  dialog first, as before. The dialog test holds the dialog's side of both
+  with a fixture runner that sleeps before it reads its command.
 - **The player frame scan.** The AMD CLI has none of
   `--stitching-player-scan-*` and no `--stitching-materialize-selected-frames`.
   With **Prefer player-rich frames** checked, which is the dialog's default
@@ -2359,13 +2367,95 @@ What is still refused or unchecked on AMD:
   mask and the Players row fails at its scan with the runner's own words,
   `INVALID_ARGUMENT: Unknown option --stitching-player-scan-output=...`.
   Uncheck it, or solve from one frame, to queue ordinary candidates only.
-- **Match editing** has no AMD hardware check: `stitching_match_editor_e2e`
-  is NVIDIA-only. The editor and its storage are CPU code the ROCm desktop
-  builds, and an edited set is solved as one more candidate.
 - **The distributed workflow.** `hstream-experiment-task` still refuses
   every GPU stage on a ROCm profile, as the paragraph on distributed
   Stitching Experiments above says. The dialog's own local batch does not go
   through that task.
+
+### Match editing
+
+`stitching_match_editor_e2e`, the match editor's real-media check, builds for
+ROCm, and `GPU_TYPE=amd scripts/test_stitching_match_editor_e2e.sh GAME` runs
+it with the AMD CLI as its runner. `docs/stitching-experiments.md` has the
+command, the backend selection and what the check reads. Nothing in the
+workflow is AMD's own code: the editor, the match sets and the edited
+candidate are the desktop's CPU code, and an edited set's recalibration is one
+more candidate solve. The AMD CLI resumes the generation the dialog staged,
+and the shared `hmstitcher` loads the candidate's retained pairs with the
+saved matches (`reusing 2 retained frame pairs with manual matches; automatic
+matching is bypassed`) and captures no frame.
+
+On the Radeon 780M and the RX 9060 XT the script passed (`Passed; logs and
+screenshots: ...`), at a calibration reference of one minute into a
+two-chapter recording. The AMD CLI solved an automatic candidate of two
+pairs. The check opened its matches, moved one endpoint by 1.25 pixels,
+deleted a match of each pair through the editor's controls and saved the
+Manual candidate, and the AMD CLI recalibrated that in its private game from
+the same four stills: 198 control points for 99 and 99 matches. The
+candidate's preview then showed two different pictures in the dialog's
+window, 609 and 617 ms apart by the default screen capture. Stop ended the
+runner with its own `HSTREAM_AMD_COMPLETE` (35 and 55 frames into the
+passage), the candidate was promoted, the promoted Main reopened in the
+editor with the saved set, and the leveling preview rendered. The check's
+`main` mode, which edits the matches a promoted Main already has, passed on
+both too (196 control points for 98 and 98 matches).
+
+With the same Hugin 2023.0.0 binaries and libraries the two Radeons made the
+same edit of the same stills and solved it to the same bytes: both stills,
+both projects, the six maps, the seam and the panorama. The two sets'
+fingerprints differ all the same. The edited set descends from a candidate's
+automatic set, whose source context binds the paths of the candidate's private
+game, and that game lies under a session directory with a random name.
+
+One edit of one saved game gave the same on all three GPUs. An RTX 4090
+promoted an edited candidate; that game's saved state was restored at the same
+local path on each host, and the `main` mode edited the promoted Main there.
+The RTX 4090, the 780M and the RX 9060 XT saved the same set, by fingerprint,
+and solved it to the same twelve files. In the default scenario the RTX 4090's
+automatic candidate is of other stills, as for any fresh solve: at a reference
+of one minute its two pairs are the frames at 60.010 and 59.993 s (left and
+right) and at 60.027 and 60.010 s, and the Radeons' are those at 60.027 and
+60.010 s and at 60.043 and 60.027 s, one frame later in both cameras. A
+candidate that is edited captures nothing, so that difference reaches a
+Manual candidate only through the automatic set it was edited from.
+
+What an unattended run needs of its host:
+
+- **A display whose root window holds what its clients draw.** The default
+  capture asks the X server for the root window's pixels at the dialog's
+  window. Xvfb is such a display on the 780M's host (GStreamer 1.28.2, Mesa
+  26.0). On the RX 9060 XT's host (GStreamer 1.24.2, Mesa 25.2) Xvfb takes
+  none of the preview's pictures, and the check ends at `Preview retired
+  before changing pixels were captured`. The rootless Xwayland of a headless
+  compositor, which the desktop checks there use, keeps nothing in its root
+  window: a read of it with `xwd` fails, and the check was not run on it. The
+  check passed there on a second Xwayland started without `-rootless` inside
+  the same compositor, which is one Wayland window with a root of its own,
+  accelerated by the Radeon.
+- **A sound device that plays at the recording's pace.** A candidate's passage
+  is paced, and its clock is the sound device's (`common/PacedPlayback`).
+  PipeWire's default device, a dummy output on both hosts, keeps the
+  recording's pace.
+  ALSA's bare `null` device takes sound as fast as it is given: on the 780M's
+  host a preview with it ran its whole passage, 1,199 pictures to the
+  runner's handoff sink, while the window's renderer was given two. It drew
+  the first with the clock already 6 min 43 s past it, dropped the second as
+  late and got no other. The check then ends at `Preview runner retired or
+  changed under its process guard`, once the passage is over. The 780M
+  previews of
+  [Stitching Experiments candidates](#stitching-experiments-candidates) ran
+  with that device; that record counts the frames the runner's outputs took
+  and compares no pictures.
+
+What the check does not hold on AMD:
+
+- **The `native-gl-front` capture** is the NVIDIA runner's. It reads the
+  renderer's front buffer through `@capture-preview-frame`, which no AMD
+  runner answers, so an AMD run has the default screen capture alone and
+  needs the display above.
+- **The reviewed-matches and failed-candidate routes** of the check
+  (`HSTREAM_MATCH_EDITOR_REVIEWED_MATCHES`, `automatic-failed`) were not run
+  with the AMD runner.
 
 ### Desktop Program preview
 

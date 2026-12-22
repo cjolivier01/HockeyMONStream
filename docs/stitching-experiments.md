@@ -524,9 +524,11 @@ lost: it waits in the runner's input, and the runner takes it when its command l
 ends with `HSTREAM_AMD_COMPLETE frames=0`, which this mode does not count as an end record, and prints
 `HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback did not start`, which the dialog does
 not read for a preview. The forced stop ends such a runner only when its command loop is more than three seconds
-away. The dialog test's CPU fixture holds the forced stop alone, with a runner that never reads its input; no test
-of the dialog holds that a command written during startup is taken. Closing the dialog must also
-release the game operation and leave the main configuration unchanged.
+away. The dialog test's CPU cases hold both ends. Its `startup-stop` fixture never reads its input and holds the
+forced stop alone. A second fixture sleeps before it reads its command: after a startup of a second and a half it
+must end by the command, and after one of six seconds the dialog must have killed it before it read anything.
+The dialog asks for the kill three seconds after Stop, and the process guard acts on it within its one-second
+poll. Closing the dialog must also release the game operation and leave the main configuration unchanged.
 
 For a cancelled solve use `--gpu-cancel` with the same three arguments and a fresh game copy; it needs no display
 (`QT_QPA_PLATFORM=offscreen`). The test starts two candidates and presses **Cancel batch** once the first runner
@@ -537,8 +539,11 @@ way, with exit status 130. A runner that outlives the dialog's three seconds is 
 cannot confirm that its process group stopped the row reads `Process group still active; workspace retained`.
 `--gpu-cancel` fails on that outcome and names `--gpu-cancel-accept-retained`, which accepts it and then requires
 that no game stays claimed and that the saved configuration is unchanged. The NVIDIA runner on an RTX 4090 ended
-either way from one run to the next. Neither mode can tell a runner that ended by the interrupt from one the
-dialog killed after its three seconds and then confirmed stopped: that row reads Cancelled too.
+either way from one run to the next. A row also reads Cancelled for a runner that ignored the interrupt, was
+killed after the dialog's three seconds and was then confirmed stopped. The dialog's line for the candidate tells
+the two apart, and `--gpu-cancel` reads it: a runner that ended by the interrupt leaves `Candidate N: Cancelled;
+Runner exited 130` (the AMD runner) or `Runner exited 0` (the NVIDIA one), and any other ending fails the mode.
+`--gpu-cancel-accept-retained` accepts a killed runner whose row reads Cancelled as it accepts a retained row.
 
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.
@@ -597,7 +602,55 @@ Success and failure
 both use ordinary dialog cancellation/close, wait for native process ownership
 to retire, and retain cleanup failures in the report. The test preserves
 unapplied results when closing. The source game is unchanged. This opt-in script
-builds the Blackwell desktop configuration; run it only in an allocated GPU lane.
+builds for the host's GPU; run it only in an allocated GPU lane.
+
+`GPU_TYPE=nvidia` or `GPU_TYPE=amd` names the build; without the variable it is
+the one for the GPU the host has, by the benchmark scripts' rule: a Jetson and
+a host with an NVIDIA display device are NVIDIA's, and a host whose display
+devices are AMD's alone is AMD's. NVIDIA's build is the Blackwell desktop
+configuration, as before. For AMD the script prepares the private VA runtime
+as `make perf-rocm` does, builds `--config=opt --config=rocm` and gives the
+test the AMD CLI as its runner. `//scripts:stitching_match_editor_e2e_script_test`
+holds the selection, both build lines and what the script starts, with
+stand-ins for Bazel, make and the two programs.
+
+The test reads either runner's records. The Stitched channel's first picture
+is `HSTREAM_PREVIEW channel=stitched status=ready generation=N message=first
+GPU frame presented`, which the AMD runner writes with a capital F and the
+picture's size. A runner can report it under one renderer generation, be
+re-armed for the dialog's window and report it again under the next; the NVIDIA
+runner did in every run whose source was Main. The generation is the last one
+reported: a front-buffer sample already accepted under an earlier one ends the
+test, and a screen capture, which names no generation, begins its sampling
+again. After Stop the preview's runner must have printed its own end record,
+`App run successful` or `HSTREAM_AMD_COMPLETE frames=N`: a runner the dialog
+had to kill prints neither, and the dialog retires the preview all the same.
+
+The dialog starts a preview through `hstream-process-guard`, in a session of
+the guard's own, so the process the experiment store records is that guard. The
+test requires it, the runner as the command it was given, and one child of it
+that runs the runner's executable. The test opens the experiment store once and
+then only loads the catalog: every open rewrites the game's `manifest.json`
+beside the saved calibration, and a promotion aborts (`Transaction recovery
+root changed while synchronizing its protocol marker`) when that directory
+changes while its transaction verifies it. A promotion that fails ends the
+test with the dialog's reason.
+
+`native-gl-front` is the NVIDIA runner's: the AMD runners have no
+`@capture-preview-frame` command yet, so an AMD run uses the default capture.
+That capture asks the X server for the root window's pixels at the dialog's
+window, so an unattended AMD run needs two things of its host. Its display
+must hold in its root window what clients draw, and its GL must take the
+preview's pictures: Xvfb does both where the software GL imports DMA-BUF
+pictures, and a rootless Xwayland keeps nothing in its root, where an
+Xwayland started without `-rootless` does. And its sound device must play at
+the recording's pace, because a candidate's passage is paced by that
+device's clock: PipeWire's default device does, and ALSA's bare `null` device
+takes sound at once, after which the preview draws its first picture and no
+other. A preview that ends before two different pictures were read fails the
+test at `Preview retired before changing pixels were captured` or `Preview
+runner retired or changed under its process guard`. `docs/amd-gpu.md`, under
+Match editing, has the hosts and the runs.
 
 For independently reviewed foreground matches or recovery after a genuine
 automatic failure, first capture all original pairs:
