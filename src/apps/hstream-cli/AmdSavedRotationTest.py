@@ -172,9 +172,10 @@ def main():
             # The launch's angle is not the game's saved setting, so saving it in the desktop is a way out.
             assert "Save Preset" in refused and "--force-reconfigure" in refused, (other, refused[-4000:])
             unchanged("A refused rotation")
-        # No launch reads the stitcher's own maps, and NVIDIA's stitcher takes four keys there as this setting.
-        # A rotation named under one of them that is not the one the stitcher is given is refused, before
-        # anything is written: by Program, by Stitched playback, and by Stitched playback that makes a mask.
+        # No launch reads the rotation from the stitcher's own maps, and NVIDIA's stitcher takes four keys of
+        # its private settings and one typed property as this setting. A rotation named under one of them
+        # that is not the one the stitcher is given is refused, before anything is written: by Program, by
+        # Stitched playback, and by Stitched playback that makes a mask.
         for mode, key in (((), "private-properties.post-stitch-rotate-degrees"),
                           ((), "private-properties.stitch_rotate_degrees"),
                           ((), "properties.post_stitch_rotate_degrees"),

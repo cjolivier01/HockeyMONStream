@@ -134,9 +134,11 @@ absl::Status RecordMaskRotation(const std::filesystem::path& game, const std::st
     if (!made || *made != rotation)
       return absl::OkStatus();
     // Where NVIDIA names this output, its launcher must keep the mask: the record is written if that launcher
-    // would find the mask stale. Where it cannot, no record may describe this mask. One that says this angle
+    // would find the mask stale. Where it cannot, no record describes this mask. One that says this angle
     // makes that launcher keep a mask it cannot load, and one that says another makes it keep this mask at a
-    // launch of that other angle. Without a record a rotated NVIDIA launch makes its own mask.
+    // launch of that other angle. No NVIDIA launch plays for it: at such an angle NVIDIA makes the mask three
+    // times and gives up, with its own game too, and without a record its unrotated launch fails where the
+    // game's own setting is unrotated. The header says what each launch does.
     const bool named = NvidiaNamesRotation(rotation);
     if (named ? !MaskRotationRecordIsStale(current, rotation) : !has_node(current, kRecord, true))
       return absl::OkStatus();

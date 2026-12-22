@@ -98,9 +98,10 @@ void CheckRotation() {
   Check(
       !ResolveCalibrationRotation(Config("{}", "{}", {"stitching.post_stitch_rotate_degrees=none"})).ok(),
       "A rotation that is no number was read");
-  // The stitcher's own maps are not read. The element takes four keys there as this setting and the NVIDIA
-  // application hands it each one, so a key that names another angle than the resolved one is refused, by
-  // its path and with the setting to use: under either map, either name, with `-` or `_`.
+  // The rotation is not read from the stitcher's own maps. The element takes four keys as this setting
+  // under `private-properties` and one typed property under `properties`, and the NVIDIA application hands
+  // it each one, so a key that names another angle than the resolved one is refused, by its path and with
+  // the setting to use: under either map, either name, with `-` or `_`.
   for (const auto* map : {"properties", "private-properties"})
     for (const auto* key :
          {"post-stitch-rotate-degrees", "post_stitch_rotate_degrees", "stitch-rotate-degrees", "stitch_rotate_degrees"}) {

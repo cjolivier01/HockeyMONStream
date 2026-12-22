@@ -16,10 +16,10 @@ absl::StatusOr<unsigned> ResolveCalibrationFrameCount(const config::ProgramConfi
 absl::StatusOr<int> ResolveCalibrationMaxWidth(const config::ProgramConfiguration& configuration);
 
 // Resolve the same canonical, native and legacy spellings used by the NVIDIA configurator.
-// This is the angle every AMD graph gives its stitcher. The stitcher's own `properties` and
-// `private-properties` maps are not read: a key there that the element takes as this setting
-// (`post-stitch-rotate-degrees` or `stitch-rotate-degrees`, with `-` or `_`) and that names another angle
-// is refused, for every launch that resolves a rotation, since NVIDIA's stitcher would apply it.
+// This is the angle every AMD graph gives its stitcher. The rotation is not read from the stitcher's own
+// `properties` and `private-properties` maps: a key there that names this setting
+// (`post-stitch-rotate-degrees` or `stitch-rotate-degrees`, with `-` or `_`) and another angle is refused,
+// for every launch that resolves a rotation, since NVIDIA's stitcher would apply it or its launch would fail.
 absl::StatusOr<double> ResolveCalibrationRotation(const config::ProgramConfiguration& configuration);
 absl::StatusOr<stitching::CanvasRenderer> ResolveCalibrationCanvasRenderer(
     const config::ProgramConfiguration& configuration);

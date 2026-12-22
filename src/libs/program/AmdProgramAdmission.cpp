@@ -49,8 +49,8 @@ absl::Status ValidateAmdProgramAdmission(
     if (stitching.IsNull() || !Flag(stitching))
       return absl::UnimplementedError("AMD Program currently requires stitching.enabled=true");
     // The angle every AMD graph gives its stitcher. Null means no post-projection rotation, as in the
-    // native configurator. The same reading refuses an angle named under the stitcher's own maps, which
-    // no AMD runner reads, in each spelling the element takes: it would be stitched at another.
+    // native configurator. The same reading refuses an angle named under the stitcher's own maps, where
+    // no AMD runner reads the rotation: it would be stitched at another.
     const auto applied = ResolveCalibrationRotation(config);
     if (!applied.ok())
       return applied.status();

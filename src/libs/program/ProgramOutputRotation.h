@@ -49,8 +49,13 @@ bool NvidiaNamesRotation(double rotation);
 // another rotation. For an angle NVIDIA cannot name (`NvidiaNamesRotation`)
 // no record is written and the one the game has is removed, whatever it
 // says: that launcher must not keep a mask it cannot load, nor this mask at
-// a launch of an older record's angle, and without a record a rotated NVIDIA
-// launch drops the mask and makes its own.
+// a launch of an older record's angle. That buys no NVIDIA launch that
+// plays. NVIDIA plays no such angle, with its own game either: its launch at
+// the angle makes the mask three times and gives up. Without a record that
+// launch drops this mask first, and an unrotated NVIDIA launch on a game
+// whose own setting is unrotated, which makes its own mask and plays where
+// the record of the angle is written, fails in the mask's publication until
+// the game is cleaned (docs/amd-gpu.md, "Saved post-stitch rotation").
 // This is a second write, after the mask's own publication. A launch stopped
 // between the two leaves the mask with the old record or none. An NVIDIA
 // launch at the mask's rotation then makes the mask again. One at the old

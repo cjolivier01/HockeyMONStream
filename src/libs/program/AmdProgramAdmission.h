@@ -26,9 +26,12 @@ namespace hm::program {
 // rotation in each frame's output generation, which the saved rink mask and
 // scoreboard corners are checked against. `ResolveCalibrationRotation` reads
 // the angle it is given, and refuses one named under the stitcher's own
-// `properties` or `private-properties` map, in each of the four spellings the
-// element takes, where it is another angle: no AMD runner reads those maps,
-// so it would be dropped. That refusal is the resolver's, so it reaches every
+// `properties` or `private-properties` map where it is another angle: the AMD
+// runners read other settings from those maps and not the rotation, so it
+// would be dropped. Under `private-properties` the element takes four
+// spellings as the rotation. Under `properties` it has one typed property,
+// and the two `stitch-rotate-degrees` spellings there fail an NVIDIA launch.
+// All eight are refused. That refusal is the resolver's, so it reaches every
 // launch that resolves a rotation, calibration-only ones included. A runner
 // with its own stitch stage refuses any rotation.
 absl::Status ValidateAmdProgramAdmission(

@@ -378,9 +378,10 @@ int main(int argc, char** argv) {
           absl::IsUnimplemented(rotated(read, false)),
           std::string("A runner with its own stitch stage admitted a rotation: ") + read);
     }
-    // The runner builds its stitcher's settings itself and reads neither of the stitcher's property maps. The
-    // element takes four keys there as this setting, and the NVIDIA application hands it each. An angle asked
-    // for under any of them that is not the one the stitcher is given would be dropped, so it is refused for
+    // The runner builds its stitcher's settings itself and does not read the rotation from the stitcher's
+    // property maps. The element takes four keys as this setting under `private-properties` and one typed
+    // property under `properties`, and the NVIDIA application hands it each. An angle asked for under any
+    // key of either map that is not the one the stitcher is given would be dropped, so it is refused for
     // either runner, with the setting to use: alone, beside a read spelling, and where it says zero beside a
     // read one that rotates.
     for (const auto* map : {"properties", "private-properties"})

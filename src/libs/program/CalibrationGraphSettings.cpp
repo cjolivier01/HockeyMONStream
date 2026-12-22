@@ -97,16 +97,18 @@ bool ClearedRotation(const YAML::Node& value) {
   return value.IsNull() || (value.IsScalar() && (value.Scalar() == "null" || value.Scalar() == "~"));
 }
 
-// The stitcher element reads this setting under either name, written with `-` or `_`.
+// The stitcher element reads this setting from its private settings under either name, written with `-` or `_`.
 bool NamesRotation(std::string key) {
   std::replace(key.begin(), key.end(), '_', '-');
   return key == "post-stitch-rotate-degrees" || key == "stitch-rotate-degrees";
 }
 
 // The NVIDIA application hands the stitcher every entry of its `properties` and `private-properties` maps,
-// after its own rotation. The AMD runners build the stitcher's settings themselves and read neither map, so
-// an angle named there that is not the one they give it would be dropped. It is refused, under each key the
-// element reads as this setting.
+// after its own rotation. The AMD runners build the stitcher's settings themselves. They read other settings
+// from those maps and not the rotation, so an angle named there that is not the one they give the stitcher
+// would be dropped. It is refused under each key of this setting: the four spellings the element takes under
+// `private-properties`, and under `properties` its one typed property and the two `stitch-rotate-degrees`
+// spellings, which are no property of the element and fail an NVIDIA launch.
 absl::Status ValidateStitcherMapRotations(const config::ProgramConfiguration& config, double angle) {
   for (const char* map : {"pipeline.hmstitcher.properties", "pipeline.hmstitcher.private-properties"}) {
     const auto entries = get_node(config.values, map);
