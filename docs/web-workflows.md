@@ -509,7 +509,12 @@ Mask assistance (`use_mask`) starts the same `hstream-cli` mask run as the
 desktop editor, on the request's clone. A cancelled request asks that run to
 end and gives it `workflow.shutdown_timeout_seconds` before killing it, as the
 desktop does; the outer supervisor's containment of every descendant is
-unchanged.
+unchanged. For a job the service runs itself that supervisor ends every
+descendant, with SIGTERM for ten seconds and then SIGKILL, so the adapter's
+own wait ends there at the latest; a native worker retires within
+`workflow.shutdown_timeout_seconds`. The browser's editor already says
+"Stopping rink analysis… Waiting for supervised cleanup." meanwhile. No test
+starts the adapter with `use_mask` or cancels such a request.
 
 Only a successful `rink-map-save` receipt can become the selected calibration;
 Read and Update retain drafts without replacing the original source. Empty

@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -347,9 +347,12 @@ On the Radeon 780M and the RX 9060 XT the editor prepared a missing mask and a
 stale one and added its two suggestions. Pressed in the mask stage, **Stop**
 ended the run in 1.9 s and 2.1 s and left no owner, and the next attempt
 prepared the mask. With the rink model absent the run ended with an error on
-both, the editor reported it, and the next attempt prepared the mask. The
-desktop window gave the same on both GPUs. The RTX 4090 passes the same
-checks, except that a stopped run leaves the game owned, as it did before.
+both, the editor reported it, and the next attempt prepared the mask. Through
+the desktop window two of these ran on each GPU, a missing mask and a Stop,
+with the same results. On the RTX 4090 the editor prepared a missing mask and
+a stale one, reported the failing run and prepared the mask on the attempt
+after it. A stopped run leaves the game owned there, as it did before, and
+the attempt after it is refused; through the window, the same two checks ran.
 [Mask run, checks and limits](amd-gpu.md#rink-map-editors-mask-run)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
@@ -389,6 +392,18 @@ already had them.
   launcher installs a handler when it takes its claim (`ClaimPipelineGame`)
   and gives the game back. The same handler in the NVIDIA launcher would close
   this.
+- **The editor ends a mask run it had to kill with the text of a clean
+  stop.** "Stopped. Previous marks are retained." is what it shows after any
+  Stop, for a run that ended by itself and gave the game back and for one
+  that was killed and may have left it owned. On NVIDIA that is every Stop
+  after the claim; on AMD only a run that outlives
+  `workflow.shutdown_timeout_seconds`. The operator learns that the game is
+  owned from the next attempt. `hm::run_command` already tells the two apart
+  (it returns -1 for a run that died of a signal), so the editor could say it.
+- **`//scripts:workflow_controller_test` failed once in a full run on rocky**
+  (`test_unproved_local_retirement_retains_ownership_and_scratch`:
+  `'running' != 'recovery'`) and passed five times alone. It had failed under
+  load on monster before.
 - **A stopped or failed mask run records `rink_mask_status` differently.** The
   NVIDIA configurator writes `rink_mask_status: pending` and
   `artifacts_invalidated: true` when it starts a mask over a complete

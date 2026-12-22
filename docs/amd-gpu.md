@@ -2840,22 +2840,25 @@ The run resumes the completed alignment under its saved owner, makes the mask
 at the configured time, publishes it and plays one second of the panorama
 into the `FAKE` sink. It claims the game for itself, as any standalone run
 does, and removes none of the alignment. The editor shows each
-`HSTREAM_CALIBRATION ... message=` record as progress: "Looking for the ice
-surface in the stitched panorama", "Ice surface calibration is ready",
-"Stitching calibration complete", "Starting playback" and "Playback
-restarted". The NVIDIA runner says "Preparing mask at recording time ..."
-first and words its last records differently. When the run has ended, the
-editor opens the published mask again and checks its generation and
-dimensions before it uses it; a run that ends well is not taken as proof of a
-mask.
+`HSTREAM_CALIBRATION ... message=` record as progress. From the AMD runner an
+operator sees "Looking for the ice surface in the stitched panorama", "Ice
+surface calibration is ready", "Starting playback" and "Playback restarted".
+The runner also reports "Stitching calibration complete", which "Starting
+playback" replaces at once. The NVIDIA runner says "Preparing mask at
+recording time ..." first and words its last records differently. When the
+run has ended, the editor opens the published mask again and checks its
+generation and dimensions before it uses it; a run that ends well is not
+taken as proof of a mask.
 
 On a private copy of a two-camera recording with a completed, leveled NONA
 calibration, the editor prepared a missing mask and a stale one on the Radeon
 780M (29 s for each check) and on the RX 9060 XT (40 s and 38 s) and added the
 far-board line and the near-board arc. Pressed when the progress said "Looking
 for the ice surface", **Stop** ended the run in 1.9 s and 2.1 s and left no
-owner and no mask, and the next **Use rink mask** prepared the mask. The
-desktop window gave the same on both GPUs (`HSTREAM_UI_E2E_RINK_MAP_MASK`).
+owner and no mask, and the next **Use rink mask** prepared the mask.
+Through the desktop window (`HSTREAM_UI_E2E_RINK_MAP_MASK`) two of these ran
+on each GPU, a missing mask and a Stop: the suggestions were added, and the
+stopped run left no owner.
 
 **Stop** asks the run to end and waits for it. The run has claimed the game,
 and only a run that ends by itself gives the game back: one that is killed
@@ -2868,6 +2871,9 @@ and 0.9 s at two later points on the RX 9060 XT. The editor now
 gives a stopped run `workflow.shutdown_timeout_seconds` from the baseline,
 through the second `hm::run_command` in `common/Process.h`, which takes the
 time between SIGTERM and SIGKILL; every other caller keeps half a second.
+The AMD CLI gives its own helpers that same time before it gives up its
+claim, so a run that needed all of it would be killed as it finished. A mask
+run starts no helper that lives that long.
 
 What a stopped or failed run leaves: the alignment, its owner and
 `status: complete` as they were, no mask, and no claim. The record's
@@ -2888,16 +2894,24 @@ stopped. `gst_videoprep_submit_input_buffer` now releases an input that is
 turned down, as `GstBaseTransform` expects of the function it hands the buffer
 to. NVIDIA builds compile the same line. `videoprep_element_test` fails its
 algorithm, pushes one more input and requires its release.
-With the release the failing run ends with exit 1 on the RX 9060 XT host, as
-it does on the Radeon 780M host (GStreamer 1.28.2, where it also ended
+With the release the failing run ends with an error on the RX 9060 XT host,
+as it does on the Radeon 780M host (GStreamer 1.28.2, where it also ended
 before); the editor reports it, and the next **Use rink mask** prepares the
 mask.
+
+Limits. The checks used one recording, on the shared NFS home, and the
+desktop window ran under Xvfb. After a Stop the editor says "Stopped.
+Previous marks are retained." whether the run ended by itself or had to be
+killed, so a run that outlived its time leaves the game owned without the
+editor saying so; none did here. On NVIDIA every stopped run is of that kind:
+see [Seen along the way](gpu-backend-parity-design.md#seen-along-the-way).
 
 `rink_map_dialog_test` holds the editor's side on every build: the command
 line, that the AMD option parser reads it as this run, the runner's directory
 and environment, the progress, a stopped run that needs a second and a half,
-a failing run, and a run that publishes nothing. Its `--prepare-mask` mode
-runs the real thing on a private copy, and
+that the time it gets is the baseline's and that a baseline without one
+starts no run, a failing run, and a run that publishes nothing. Its
+`--prepare-mask` mode runs the real thing on a private copy, and
 `HSTREAM_UI_E2E_RINK_MAP_MASK=1` does so through the desktop window; see
 [the rink map's checks](rink-map.md#checks) and
 [the desktop's](hstream-ui-e2e-testing.md#rink-map-editors-mask-assistance).

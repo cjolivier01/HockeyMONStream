@@ -614,9 +614,9 @@ without an owner, which the NVIDIA runner does not give back. The window's own
 readers hold the calibration's lock for moments after a game is loaded, and a
 click on **Rink map and goals…** in one of those is answered with "Calibration
 is changing"; the check clicks again, as an operator would. It saves no map,
-and prints each progress text, the editor's last status and the game's owner
-on stderr. It opens no preview, so it runs under Xvfb or, as checked on
-NVIDIA, with `QT_QPA_PLATFORM=offscreen`.
+and prints on stderr the progress texts it reads from the dialog every 20 ms,
+the editor's last status and the game's owner. It opens no preview, so it
+runs under Xvfb or, as checked on NVIDIA, with `QT_QPA_PLATFORM=offscreen`.
 
 Interactive Program playback with only DriveGPT telemetry must use the same managed
 publication lifecycle as a run with video archives. `hstream-job
