@@ -269,7 +269,7 @@ HSTREAM_AMD_CLI_DEPS = [
     "//src/libs/program:archive_config", "//src/libs/publication", "//src/libs/common:user_config",
     "//src/gst-plugins/gst-amd-program:graph", "//src/libs/program:launch_config",
     "//src/libs/program:detector_settings", "//src/libs/program:output_config",
-    "//src/libs/program:scoreboard_config", "//src/libs/program:runtime_control",
+    "//src/libs/program:scoreboard_config", "//src/libs/program:runtime_control", "//src/libs/program:runtime_properties",
     "//src/libs/program:audio_config", "//src/libs/media:audio_playlist",
     "//src/libs/program:va_program_sink", "//src/libs/program:va_offscreen_display",
     "//src/libs/gpu:amd_runtime", "//src/libs/gpu/vaapi:va_stereo_video",

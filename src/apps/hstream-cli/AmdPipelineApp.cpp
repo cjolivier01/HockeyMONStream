@@ -75,6 +75,7 @@
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/ProgramTelemetryConfig.h"
 #include "hstream/src/libs/program/RecordedSeekCamera.h"
+#include "hstream/src/libs/program/RuntimeProperties.h"
 #include "hstream/src/libs/program/StreamingProgram.h"
 #include "hstream/src/libs/program/VaOffscreenDisplay.h"
 #include "hstream/src/libs/program/VaProgramSink.h"
@@ -158,6 +159,14 @@ T Take(absl::StatusOr<T> result) {
 void Require(bool ok, const std::string& message) {
   if (!ok)
     throw Failure(absl::InvalidArgumentError(message));
+}
+// A Program launch whose scoreboard is drawn from corners nobody has saved
+// needs the selector. The shared cropper has it, and the default runner draws
+// saved corners only, so that launch plays on the shared graph.
+bool NeedsScoreboardSelector(
+    const hm::program::AmdPipelineOptions& args,
+    const hm::program::ProgramLaunchConfig& launch) {
+  return !args.calibration_only && Take(hm::program::ProgramScoreboardUnselected(launch.configuration));
 }
 class Cancellation {
  public:
@@ -808,20 +817,25 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       : Take(
             hm::program::ResolveProgramTelemetryConfig(
                 launch.configuration, launch.game, args.game, telemetry_launch, managed_work));
-  const bool streaming = kStreamingByDefault || !telemetry.directory.empty();
+  // The shared graph's own launches: the streaming binary's, and a run that
+  // records telemetry. A launch whose scoreboard has no saved corners plays
+  // there too, for the selector alone, and is admitted as the default runner
+  // admits it: what a launch may ask for does not depend on the state of the
+  // scoreboard's corners.
+  const bool shared = kStreamingByDefault || !telemetry.directory.empty();
+  bool streaming = shared || NeedsScoreboardSelector(args, launch);
   hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
   if (interrupted.load(std::memory_order_relaxed))
     throw Failure(absl::CancelledError("Program cancelled during startup"));
   if (!args.calibration_only) {
-    Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, streaming, streaming, streaming, streaming));
-    if (streaming) {
+    Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, shared, shared, shared, shared));
+    if (streaming)
       Require(
           launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
               launch.blend.mode != "laplacian",
           "Streaming Program supports eleven Laplacian blend levels");
-    } else {
+    if (!shared)
       Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
-    }
   }
   hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, args.expected_invalidation};
   bool restarting = false;
@@ -852,6 +866,15 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             args.settings_overlay,
             args.calibration_only ? LaunchStages::kStitching : LaunchStages::kProgram));
     output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
+    // Calibration retires scoreboard corners saved for the output it replaced.
+    // A launch that had them and has none now needs the selector after all.
+    if (!streaming && NeedsScoreboardSelector(args, launch)) {
+      streaming = true;
+      Require(
+          launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
+              launch.blend.mode != "laplacian",
+          "Streaming Program supports eleven Laplacian blend levels");
+    }
   }
   const auto first_output = [&] {
     if (restarting) {
@@ -1562,14 +1585,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              &overlay_state,
              drawing,
              // What a running graph may be told by name: the list the NVIDIA
-             // application keeps, less three properties this runner has no
-             // owner for yet. The stitched output's epoch belongs to live
-             // rotation, and the scoreboard's corners and their selection to
-             // the interactive selector.
+             // application keeps, less two properties this runner has no
+             // owner for. The stitched output's epoch belongs to live
+             // rotation. The scoreboard's corners are the selector's to save:
+             // the NVIDIA application sets them by name to put a selection
+             // back into a graph it rebuilt, and this runner rebuilds none.
              [](std::string_view element, std::string_view property) {
                return hm::pipeline::is_allowlisted_runtime_property(element, property) &&
-                   property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon" &&
-                   property != "scoreboard-reselect";
+                   property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon";
              },
              seed_camera,
              // The screen's graph panel shows the runner's graph, read when it
@@ -1919,6 +1942,27 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             return absl::OkStatus();
           },
           [] { Stop(SIGINT); },
+          // This runner draws the saved scoreboard itself and has no cropper
+          // to tell. The desktop's footer waits for an answer that names its
+          // command, so its two scoreboard commands are refused by name and
+          // it reports the refusal at once. Any other property command is
+          // answered as a command this runner does not have, as before.
+          [](const std::string& text, bool several) {
+            const auto assignments = hm::program::ParsePropertyAssignments(text, several);
+            if (assignments.ok())
+              for (const auto& assignment : *assignments)
+                if ((assignment.element == "playcropper0" || assignment.element == "playcropper") &&
+                    (assignment.property == "scoreboard-reselect" || assignment.property == "scoreboard-position")) {
+                  g_print(
+                      "runtime command failed: %s %s: this run draws the saved scoreboard on the default AMD "
+                      "runner, which can neither select nor move it; a run that records telemetry can\n",
+                      assignment.element.c_str(),
+                      assignment.property.c_str());
+                  return absl::OkStatus();
+                }
+            g_print("runtime command failed: unsupported or malformed AMD Program command\n");
+            return absl::OkStatus();
+          },
       }));
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   if (!args.preview_windows.empty()) {
