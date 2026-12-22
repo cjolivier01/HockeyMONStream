@@ -1127,7 +1127,7 @@ separates the two runners item by item.
 | --- | --- | --- |
 | Decode and encode | VA H.264/HEVC stereo readers and HEVC/MP4 output in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
 | Allocation and pairing | Bounded VA DMA-BUF pools, HIP imports and exact stereo clock | Broader codec/device qualification |
-| Stitching | Fresh or saved alignment, saved leveling and projection edits, timed ice mask and HIP `hm-cupano` playback | Live rotation and other saved-view edits |
+| Stitching | Fresh or saved alignment, saved leveling and projection edits, a saved post-stitch rotation, timed ice mask and HIP `hm-cupano` playback | Live rotation and other saved-view edits |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
 | Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
 | Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
@@ -1503,6 +1503,57 @@ their hashes through a second Stitched playback. Each Radeon played 60 frames
 in one second. The NVIDIA sink rendered 62 and dropped zero. Other saved-view
 edits and exact timed-clip archive lengths still need qualification.
 
+### Saved post-stitch rotation
+
+A game saved with `stitching.post_stitch_rotate_degrees` plays on AMD, Program
+and Stitched. The shared `hmstitcher` turns the panorama about its middle after
+stitching and names the angle in every frame's output generation. Everything
+behind it reads that name: the saved rink mask is loaded for the frame's
+generation, the saved scoreboard corners must name it, and the play tracker's
+rink framing and the mini-map undo the turn they read from it.
+
+The default runner's own stitch stage does not rotate, so the standard ROCm CLI
+and the desktop give a launch whose output is rotated to the shared graph, as
+they do for a run that records telemetry. `--stitch-rotate-degrees` is the
+NVIDIA application's option: its number becomes the same two settings,
+`stitching.post_stitch_rotate_degrees` and
+`pipeline.hmstitcher.post-stitch-rotate-degrees`, after the launch's own
+`--options` groups. A rotation named only under the stitcher's `properties` or
+`private-properties` map is refused, because the runner builds the stitcher's
+settings itself and would drop it.
+
+The rotation a game's mask was saved for is the one inside
+`rink.stitched_output_generation`. A launch that makes no mask must ask for
+that rotation. Another one, from a launch option or from a Rotation control the
+desktop has not saved, is refused before any output opens, with both angles:
+the NVIDIA launcher drops the mask and the scoreboard corners at such a launch
+and makes the mask again, and AMD does not yet (that goes with live rotation).
+A rotation the desktop saves is not that case. Save Preset drops the old
+output's mask and scoreboard corners itself and marks the mask pending, and
+the next Play makes the mask for the new output with the alignment it has.
+`--force-reconfigure` calibrates the whole game again at the launch's angle.
+
+A fresh game whose settings ask for a rotation calibrates through ordinary
+Play: the calibration graph was already given the angle, so its mask is the
+rotated output's, and Program then restarts on that output. After a calibration
+made a mask, the CLI records the angle in
+`stitching.generated_field_mask_post_stitch_rotate_degrees` by the NVIDIA
+launcher's own rule. That launcher compares its rotation with this record at
+every launch and makes the mask again where they differ, so without it a
+rotated mask made on AMD would be discarded by the game's first NVIDIA launch,
+with its scoreboard corners.
+
+Limits. `--benchmark-stitching` and `--benchmark-detection` measure the default
+runner's stitch stage and refuse a game saved with a rotation. The standard
+CLI's structural file names no scaling filter for the stitched archive, so
+`ENCODE_STITCHED_FILE` on a rotated game needs
+`pipeline.sink5.interpolation-method` in its launch, as it does on a run that
+records telemetry; `hstream-cli-streaming`'s own file names one. NVIDIA gives
+its stitcher the angle as a `float` printed with six significant digits and AMD
+gives it the configured number, so an angle those digits do not hold names a
+different output on the two backends: a game NVIDIA saved with one is refused
+on AMD, with both angles, until the launch names NVIDIA's.
+
 ## Shared Program configuration
 
 `common/ConfigPath` resolves and updates YAML paths without depending on GPU or
@@ -1536,13 +1587,15 @@ this stage converts YUV matrices/ranges but is not a tone mapper.
 
 The owner pins and validates saved control maps and the exact-generation rink
 mask before GPU preparation. It currently requires the current unrotated saved
-geometry. The AMD CLI runs calibration before this playback path. Live Program
+geometry: a launch whose stitched output is rotated goes to the shared graph
+instead ([Saved post-stitch rotation](#saved-post-stitch-rotation)). The AMD
+CLI runs calibration before this playback path. Live Program
 rotation and reconstruction on changed source caps remain open. The shared `RinkMaskInputStore` validates
 and copies exact retained selected-time panoramas without a GPU dependency.
 NVIDIA's selected-time capture and live mask regeneration use it, but this does
 not add AMD live post-stitch rotation: AMD still rejects that unsupported request.
-HIP capture/reload and actual AMD rotated-mask presentation remain unimplemented
-and unqualified. The caller owns source identity, stereo pairing, timestamps,
+The HIP reload of a retained panorama for a mask made again at another rotation
+remains unimplemented and unqualified. The caller owns source identity, stereo pairing, timestamps,
 output pools and decoder/sink lifecycles.
 
 `AmdStitcher::Create` locks the saved artifacts with
@@ -2961,8 +3014,8 @@ the cropper's `show-scoreboard` on, as `configs/ds_hockey_app_config.yaml`
 does for the shipped runners.
 
 Saved corners are coordinates in one stitched output. This runner produces the
-saved calibration's unrotated output, refuses corners saved for another, and
-stops if a frame carries another. With the scoreboard camera off, a game whose
+saved calibration's output turned by the launch's post-stitch rotation, refuses
+corners saved for another, and stops if a frame carries another. With the scoreboard camera off, a game whose
 scoreboard was never selected is refused while the overlay is on, as the
 default AMD runner refuses it: the selection dialog is not part of this entry
 point.

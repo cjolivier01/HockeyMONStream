@@ -3,9 +3,13 @@
 Requires HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a
 saved, unrotated calibrated game with at least two seconds remaining, plus
 ffprobe/ffmpeg, and PyYAML for the cases that read the saved game's camera
-lists. The rink-map case also needs the game to have a reviewed rink map
-saved for that calibration. Video readback here is solely an offline output
-verifier.
+lists. The standard CLI gives a game saved with a post-stitch rotation to the
+shared graph, so on such a game its cases take `--streaming` too. Two do not:
+`telemetry` and `rink_map` expect the binary's own structural file and its own
+archives. The cases that write the stitched archive are hstream-cli-streaming's
+there: the standard CLI's structural file names no scaling filter for it. The
+rink-map case also needs the game to have a reviewed rink map saved for that
+calibration. Video readback here is solely an offline output verifier.
 """
 
 from decimal import Decimal

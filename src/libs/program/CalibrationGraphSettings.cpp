@@ -91,6 +91,13 @@ absl::StatusOr<stitching::CanvasRenderer> ResolveCalibrationCanvasRenderer(const
   return renderer;
 }
 
+namespace {
+// An option's value is text. `null` and `~` there mean what a null in a settings file means.
+bool ClearedRotation(const YAML::Node& value) {
+  return value.IsNull() || (value.IsScalar() && (value.Scalar() == "null" || value.Scalar() == "~"));
+}
+} // namespace
+
 absl::StatusOr<double> ResolveCalibrationRotation(const config::ProgramConfiguration& config) {
   const char* canonical = "stitching.post_stitch_rotate_degrees";
   for (const char* alias :
@@ -114,14 +121,14 @@ absl::StatusOr<double> ResolveCalibrationRotation(const config::ProgramConfigura
     // effective_stitch_output_rotation does after the properties are mapped.
     for (const char* candidate : {native, underscored}) {
       const auto value = get_node(config.values, candidate);
-      if (value && !value->IsNull()) {
+      if (value && !ClearedRotation(*value)) {
         path = candidate;
         break;
       }
     }
   }
   const auto value = get_node(config.values, path);
-  if (!value || value->IsNull())
+  if (!value || ClearedRotation(*value))
     return 0.;
   try {
     const double angle = value->as<double>();

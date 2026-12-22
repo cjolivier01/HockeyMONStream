@@ -7,6 +7,7 @@
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/detection/TileInferenceConfig.h"
+#include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramDiagnosticDrawing.h"
 
 namespace hm::program {
@@ -41,7 +42,8 @@ absl::Status ValidateAmdProgramAdmission(
     bool shared_play_tracker,
     bool frames_by_rink_map,
     bool draws_diagnostics,
-    bool detects_at_intervals) {
+    bool detects_at_intervals,
+    bool rotates_output) {
   try {
     const auto reuse = get_node(config.values, "telemetry.reuse.mode");
     const bool recorded_detections =
@@ -64,15 +66,24 @@ absl::Status ValidateAmdProgramAdmission(
          "pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees"},
         true);
     // Null means no post-projection rotation, as in the native configurator.
-    // The processor independently verifies that the saved output is unrotated.
     const bool cleared_rotation =
         rotation.IsNull() || (rotation.IsScalar() && (rotation.Scalar() == "null" || rotation.Scalar() == "~"));
-    if (!cleared_rotation) {
-      if (!std::isfinite(rotation.as<double>()))
-        return absl::InvalidArgumentError("AMD Program post-stitch rotation must be finite");
-      if (rotation.as<double>() != 0)
-        return absl::UnimplementedError("AMD Program currently requires unrotated saved output geometry");
-    }
+    const double asked = cleared_rotation ? 0. : rotation.as<double>();
+    if (!std::isfinite(asked))
+      return absl::InvalidArgumentError("AMD Program post-stitch rotation must be finite");
+    // The angle the shared stitcher is given. A saved rink mask belongs to one
+    // rotation, so an angle asked for where that reading does not find it is
+    // refused rather than stitched at another.
+    const auto applied = ResolveCalibrationRotation(config);
+    if (!applied.ok())
+      return applied.status();
+    if (asked != *applied)
+      return absl::InvalidArgumentError(
+          "Set the stitched output's rotation with stitching.post_stitch_rotate_degrees or "
+          "pipeline.hmstitcher.post-stitch-rotate-degrees; another setting asks for a different rotation");
+    // The default runner's stitch stage independently verifies that the saved output is unrotated.
+    if (*applied != 0 && !rotates_output)
+      return absl::UnimplementedError("AMD Program currently requires unrotated saved output geometry");
     for (const auto* stage : {"primary-gie", "ds-fieldmask", "tracker", "ds-playtracker", "hmplaycropper"}) {
       if ((recorded_detections && std::string(stage) == "primary-gie") ||
           (recorded_tracks && std::string(stage) == "tracker"))

@@ -137,7 +137,9 @@ def main():
                    HSTREAM_USER_CONFIG_SNAPSHOT=snapshot)
         state = game / "_hockeymon"
         config = state / "config.yaml"
-        rejected = run(cli, game, start, env, "--options=pipeline.hmstitcher.post-stitch-rotate-degrees=17", succeeds=False)
+        # A launch that is refused creates nothing. A rotation is refused where the stitcher would not be given it.
+        rejected = run(cli, game, start, env,
+                       "--options=pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=17", succeeds=False)
         assert "rotat" in rejected.lower() and not config.exists(), rejected[-4000:]
         database_dir = root / "telemetry"
         log = run(cli, game, start, env, "--options=stitching.stitch_frame_time=00:00:30",

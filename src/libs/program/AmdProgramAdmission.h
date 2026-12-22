@@ -21,10 +21,19 @@ namespace hm::program {
 // admits `pipeline.primary-gie.interval`, the number of frames it passes by
 // after each one it reads. A runner whose detector reads every frame refuses
 // an interval other than zero.
+// A runner whose stitcher is the shared element admits a stitched output
+// rotated after stitching: that element turns the panorama and names the
+// rotation in each frame's output generation, which the saved rink mask and
+// scoreboard corners are checked against. `ResolveCalibrationRotation` reads
+// the angle it is given. A setting that asks for another angle than that
+// function reads, under a spelling it does not read, is refused for every
+// runner: the angle would be dropped. A runner with its own stitch stage
+// refuses any rotation.
 absl::Status ValidateAmdProgramAdmission(
     const config::ProgramConfiguration& config,
     bool shared_play_tracker = false,
     bool frames_by_rink_map = false,
     bool draws_diagnostics = false,
-    bool detects_at_intervals = false);
+    bool detects_at_intervals = false,
+    bool rotates_output = false);
 } // namespace hm::program

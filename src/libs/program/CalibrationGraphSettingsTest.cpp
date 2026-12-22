@@ -77,6 +77,27 @@ void CheckRotation() {
                                       {"pipeline.hmstitcher.post-stitch-rotate-degrees=.inf"}))
            .ok(),
       "Nonfinite native rotation accepted");
+  // An option's value is text, and `null` or `~` there clears a saved rotation as a null in a file does.
+  for (const auto* cleared : {"null", "~"}) {
+    Check(
+        ResolveCalibrationRotation(Config(
+                                       "stitching: {post_stitch_rotate_degrees: 10}",
+                                       "{}",
+                                       {std::string("stitching.post_stitch_rotate_degrees=") + cleared}))
+                .value() == 0.,
+        "An option did not clear a saved rotation");
+    // The native property cleared the same way leaves the canonical angle, as a null one in a file does.
+    Check(
+        ResolveCalibrationRotation(Config(
+                                       "stitching: {post_stitch_rotate_degrees: 2.5}",
+                                       "{}",
+                                       {std::string("pipeline.hmstitcher.post-stitch-rotate-degrees=") + cleared}))
+                .value() == 2.5,
+        "An option that clears the native rotation hid the canonical angle");
+  }
+  Check(
+      !ResolveCalibrationRotation(Config("{}", "{}", {"stitching.post_stitch_rotate_degrees=none"})).ok(),
+      "A rotation that is no number was read");
 }
 
 void CheckRenderer() {
