@@ -7,7 +7,20 @@
 #include "hstream/src/libs/scoreboard/ScoreboardPlan.h"
 
 namespace hm::program {
+// How a launch's scoreboard corners stand.
+enum class ScoreboardCorners {
+  // Corners are saved, with the stitched output they were chosen on, or the
+  // scoreboard camera supplies the picture.
+  kSaved,
+  // The overlay is on and no layer holds corners: someone has to choose them.
+  kUnselected,
+  // The saved corners are the four zeros that switch the overlay off.
+  kSwitchedOff,
+};
 struct ProgramScoreboardConfig {
+  // Read only where `corners` is kSaved: otherwise the polygon is zeros and
+  // the generation empty.
+  ScoreboardCorners corners = ScoreboardCorners::kSaved;
   std::array<std::array<float, 2>, 4> polygon;
   std::string generation;
   int requested_width, requested_height;
@@ -20,22 +33,38 @@ struct ProgramScoreboardConfig {
   scoreboard::Orientation flip;
   std::optional<scoreboard::CameraRegion> camera_region;
 };
-// Whose arithmetic the two sizes are resolved and checked with. The default
-// AMD renderer drops a size's fraction and then scales it, for saved corners
-// and for the scoreboard camera alike. The shared cropper does that for saved
-// corners, and for the scoreboard camera scales first and drops the fraction
-// after, so a small size that the one refuses the other can still draw.
+// Which consumer a launch's scoreboard is resolved for.
+//
+// The two differ in arithmetic. The default AMD renderer drops a size's
+// fraction and then scales it, for saved corners and for the scoreboard camera
+// alike. The shared cropper does that for saved corners, and for the
+// scoreboard camera scales first and drops the fraction after, so a small size
+// that the one refuses the other can still draw.
+//
+// They also differ in what they can do about corners that are not saved. The
+// default renderer draws saved corners and nothing else. The shared cropper
+// runs the selector, at the first picture of a game that has none and when the
+// operator asks, so a launch for it resolves the placement whatever the
+// corners' state and says which state that is.
 enum class ScoreboardSizes { kAmdRenderer, kSharedCropper };
 
 // Resolve saved polygon, dimensions and placement without opening GPU state.
-// Disabled and all-zero sentinel polygons return no overlay. An enabled overlay
-// requires a saved polygon and its output-generation identity; interactive
-// selection is still owned by the NVIDIA/desktop path.
+// A switched-off overlay returns no overlay.
+//
+// For the default renderer the four-zero polygon returns no overlay either,
+// and an enabled overlay requires a saved polygon and its output-generation
+// identity. For the shared cropper an enabled overlay always resolves: with
+// its saved corners and their generation, or as kUnselected or kSwitchedOff
+// with the placement a later selection is drawn with.
 absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardConfig(
     const config::ProgramConfiguration& config,
     int output_width,
     int output_height,
     ScoreboardSizes sizes = ScoreboardSizes::kAmdRenderer);
+// Whether a launch draws its scoreboard from corners nobody has chosen: the
+// overlay is on, the scoreboard camera is off and no layer holds a polygon.
+// Only a runner with the selector can play that launch.
+absl::StatusOr<bool> ProgramScoreboardUnselected(const config::ProgramConfiguration& config);
 absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
     const ProgramScoreboardConfig& config,
     const std::string& generation,

@@ -55,6 +55,13 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     }
     return ScoreboardCropperProperties{text.str(), true, {}};
   }
+  // Corners nobody has chosen: the cropper is given none. It reads the game's
+  // saved configuration, and asks the operator where that has none either.
+  if (settings.corners == ScoreboardCorners::kUnselected)
+    return ScoreboardCropperProperties{text.str(), false, {}};
+  // The four zeros keep the overlay on with nothing to draw, as they do for
+  // the NVIDIA application: corners the operator chooses later in the run are
+  // drawn with the placement above.
   text << ";scoreboard-perspective-polygon=" << std::setprecision(9);
   const char* separator = "";
   for (const auto& point : settings.polygon)

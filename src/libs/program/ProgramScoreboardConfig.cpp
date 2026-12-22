@@ -101,10 +101,16 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     const auto polygon = independent
         ? (*camera)["polygon"]
         : CropSetting(config, "rink.scoreboard.perspective_polygon", "scoreboard-perspective-polygon");
-    if (polygon.IsNull())
+    // The shared cropper asks for corners nobody has saved. The default
+    // renderer and the scoreboard camera's own crop have nobody to ask.
+    const bool selects = sizes == ScoreboardSizes::kSharedCropper && !independent;
+    if (polygon.IsNull() && !selects)
       return absl::FailedPreconditionError("AMD scoreboard requires a saved polygon; select it before playback");
     ProgramScoreboardConfig result;
-    if (polygon.IsSequence() && polygon.size() == 4) {
+    result.polygon = {};
+    if (polygon.IsNull()) {
+      result.corners = ScoreboardCorners::kUnselected;
+    } else if (polygon.IsSequence() && polygon.size() == 4) {
       for (size_t i = 0; i < 4; ++i) {
         if (!polygon[i].IsSequence() || polygon[i].size() != 2)
           return absl::InvalidArgumentError("Scoreboard polygon requires four x,y points");
@@ -140,12 +146,19 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
         return region.status();
       result.camera_region = *region;
       result.polygon = region->polygon;
-    } else if (disabled)
-      return std::nullopt;
+    } else if (disabled && result.corners == ScoreboardCorners::kSaved) {
+      // The four zeros switch the overlay off. The shared cropper keeps its
+      // placement all the same: the operator can still ask it for corners.
+      if (!selects)
+        return std::nullopt;
+      result.corners = ScoreboardCorners::kSwitchedOff;
+    }
+    // Saved corners are coordinates in one stitched output, which they name.
+    const bool saved = !independent && result.corners == ScoreboardCorners::kSaved;
     const auto generation = get_node(config.values, "rink.stitched_output_generation");
-    if (!independent && (!generation || !generation->IsScalar() || generation->Scalar().empty()))
+    if (saved && (!generation || !generation->IsScalar() || generation->Scalar().empty()))
       return absl::FailedPreconditionError("Scoreboard requires a saved output-generation identity");
-    if (!independent)
+    if (saved)
       result.generation = generation->Scalar();
     const double scale =
         Number(BaselineOnNull(
@@ -188,6 +201,18 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     if (filter->as<std::string>() != "bilinear" || Number(sharpen->as<std::string>()) != 0)
       return absl::UnimplementedError("AMD scoreboard currently requires bilinear sampling without sharpening");
     return result;
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(std::string("Invalid Program scoreboard configuration: ") + error.what());
+  }
+}
+absl::StatusOr<bool> ProgramScoreboardUnselected(const config::ProgramConfiguration& config) {
+  try {
+    if (!Flag(CropSetting(config, {}, "show-scoreboard")))
+      return false;
+    const auto camera = get_node(config.values, "rink.scoreboard.camera");
+    if (camera && (*camera)["enabled"].as<bool>())
+      return false;
+    return CropSetting(config, "rink.scoreboard.perspective_polygon", "scoreboard-perspective-polygon").IsNull();
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Invalid Program scoreboard configuration: ") + error.what());
   }
