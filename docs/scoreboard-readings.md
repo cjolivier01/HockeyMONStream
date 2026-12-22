@@ -63,7 +63,9 @@ layouts are read-only. A saved personal layout can be opened and edited again.
 
 Load a frame from the game’s selected scoreboard, or import one or more upright
 board images. Switch between frames to see different scores, a lit penalty or a
-clock in the final minute. A stitched game supplies its saved calibration image.
+clock in the final minute. A stitched game supplies its saved calibration image. The editor reads the selected
+board from that panorama at native detail, keeping one decoded row and the board
+crop in memory.
 An independent recorded camera can seek to a time on its own recording. A live
 scoreboard camera can capture a current frame.
 

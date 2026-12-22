@@ -4,10 +4,15 @@
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
 #include "hstream/src/libs/scoreboard/CameraRegion.h"
 #include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
+#include "hstream/src/libs/stitching/CalibrationImageLimits.h"
 #include "hstream/src/libs/stitching/ScoreboardSelector.h"
+
+#include <png.h>
 
 #include <opencv2/imgproc.hpp>
 #include <cmath>
+#include <cstring>
+#include <limits>
 
 namespace hm::scoreboard {
 namespace {
@@ -51,6 +56,107 @@ absl::StatusOr<media::VideoStill> Rectify(
   if (cancelled && cancelled())
     return absl::CancelledError("Scoreboard layout frame cancelled");
   return output;
+}
+
+struct SnapshotInput {
+  const std::string& bytes;
+  size_t offset = 0;
+};
+
+void ReadSnapshotBytes(png_structp png, png_bytep out, png_size_t count) {
+  auto* input = static_cast<SnapshotInput*>(png_get_io_ptr(png));
+  if (count > input->bytes.size() - input->offset)
+    png_error(png, "Truncated scoreboard snapshot");
+  std::memcpy(out, input->bytes.data() + input->offset, count);
+  input->offset += count;
+}
+
+struct PngReader {
+  png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+  png_infop info = png ? png_create_info_struct(png) : nullptr;
+  ~PngReader() {
+    png_destroy_read_struct(&png, &info, nullptr);
+  }
+};
+
+// Keep the libpng jump target inside this function. The caller owns the PNG
+// reader, scanline and crop, so errors and cancellation release all three.
+absl::Status ReadBoardRows(
+    const PngReader& reader,
+    SnapshotInput& input,
+    int width,
+    int height,
+    const CameraRegion& region,
+    const Cancel& cancelled,
+    uint8_t* row,
+    cv::Mat& crop) {
+  auto* png = reader.png;
+  auto* info = reader.info;
+  if (setjmp(png_jmpbuf(png)))
+    return absl::DataLossError("Could not decode the scoreboard calibration PNG");
+  png_set_read_fn(png, &input, ReadSnapshotBytes);
+  png_set_user_limits(png, stitching::kMaximumCalibrationImageDimension, stitching::kMaximumCalibrationImageDimension);
+  png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
+  png_read_info(png, info);
+  if (png_get_image_width(png, info) != unsigned(width) || png_get_image_height(png, info) != unsigned(height))
+    return absl::DataLossError("Scoreboard calibration PNG dimensions changed");
+  const int type = png_get_color_type(png, info);
+  if (png_get_bit_depth(png, info) == 16)
+    png_set_strip_16(png);
+  if (type == PNG_COLOR_TYPE_PALETTE)
+    png_set_palette_to_rgb(png);
+  if (type == PNG_COLOR_TYPE_GRAY && png_get_bit_depth(png, info) < 8)
+    png_set_expand_gray_1_2_4_to_8(png);
+  if (!(type & PNG_COLOR_MASK_COLOR))
+    png_set_gray_to_rgb(png);
+  // Match the previous IMREAD_COLOR preview: ignore transparency and return opaque RGBA.
+  png_set_strip_alpha(png);
+  png_set_filler(png, 0xff, PNG_FILLER_AFTER);
+  const int passes = png_set_interlace_handling(png);
+  png_read_update_info(png, info);
+  if (png_get_rowbytes(png, info) != size_t(width) * 4 || png_get_bit_depth(png, info) != 8)
+    return absl::DataLossError("Unsupported scoreboard calibration PNG format");
+  const size_t stride = size_t(region.width) * 4;
+  for (int pass = 0; pass < passes; ++pass) {
+    for (int y = 0; y < height; ++y) {
+      if (cancelled && cancelled())
+        return absl::CancelledError("Scoreboard layout frame cancelled");
+      if (y < region.top || y >= region.top + region.height) {
+        png_read_row(png, nullptr, nullptr);
+        continue;
+      }
+      auto* target = crop.ptr(y - region.top);
+      auto* slice = row + size_t(region.left) * 4;
+      if (pass)
+        std::memcpy(slice, target, stride); // Adam7 refines the previous pass in place.
+      png_read_row(png, row, nullptr);
+      std::memcpy(target, slice, stride);
+    }
+  }
+  png_read_end(png, nullptr);
+  return absl::OkStatus();
+}
+
+absl::StatusOr<cv::Mat> ReadBoardCrop(
+    const Selector::CanvasSnapshot& canvas,
+    const CameraRegion& region,
+    int64_t max_pixels,
+    const Cancel& cancelled) {
+  if (uint64_t(canvas.width) * canvas.height > stitching::kMaximumCalibrationImagePixels ||
+      unsigned(canvas.width) > stitching::kMaximumCalibrationImageDimension ||
+      unsigned(canvas.height) > stitching::kMaximumCalibrationImageDimension)
+    return absl::ResourceExhaustedError("Panorama exceeds the calibration image dimensions");
+  if (int64_t(region.width) * region.height > max_pixels ||
+      std::max(region.width, region.height) >= std::numeric_limits<int16_t>::max())
+    return absl::ResourceExhaustedError("The selected scoreboard region is too large to preview");
+  PngReader reader;
+  if (!reader.info)
+    return absl::ResourceExhaustedError("Cannot allocate the scoreboard PNG reader");
+  SnapshotInput input{canvas.png_bytes};
+  std::vector<uint8_t> row(size_t(canvas.width) * 4);
+  cv::Mat crop(region.height, region.width, CV_8UC4);
+  HM_RETURN_IF_ERROR(ReadBoardRows(reader, input, canvas.width, canvas.height, region, cancelled, row.data(), crop));
+  return crop;
 }
 
 absl::StatusOr<media::VideoStill> CameraFrame(
@@ -148,9 +254,8 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
     if (camera["enabled"].as<bool>())
       return CameraFrame(game, camera, time, limit, max_pixels, flip, cancelled);
 
-    cv::Mat full;
     Selector::CanvasSnapshot canvas;
-    HM_ASSIGN_OR_RETURN(canvas, Selector::OpenCanvas(game, true, cancelled, max_pixels, &full));
+    HM_ASSIGN_OR_RETURN(canvas, Selector::CaptureEncodedCanvas(game, true, cancelled));
     if (!canvas.configured_selection || Selector::IsDisabled(*canvas.configured_selection))
       return absl::FailedPreconditionError("Select the scoreboard corners in this game's panorama first");
     Selector::Polygon selection;
@@ -168,7 +273,7 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
     CameraRegion region;
     HM_ASSIGN_OR_RETURN(region, MakeCameraRegion(polygon, canvas.width, canvas.height, 1));
     cv::Mat rgba;
-    cv::cvtColor(full(cv::Rect(region.left, region.top, region.width, region.height)), rgba, cv::COLOR_BGR2RGBA);
+    HM_ASSIGN_OR_RETURN(rgba, ReadBoardCrop(canvas, region, max_pixels, cancelled));
     return Rectify(rgba, region.polygon, flip, limit, 0, cancelled);
   } catch (const YAML::Exception& e) {
     return absl::InvalidArgumentError(e.what());

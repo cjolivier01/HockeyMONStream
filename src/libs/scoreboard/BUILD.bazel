@@ -355,6 +355,7 @@ cc_library(
     name = "layout_frame",
     srcs = ["LayoutFrame.cpp"],
     hdrs = ["LayoutFrame.h"],
+    linkopts = ["-lpng"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
@@ -363,6 +364,7 @@ cc_library(
         "//src/libs/common:status_macros",
         "//src/libs/media:mp4_video_track",
         "//src/libs/media:video_still",
+        "//src/libs/stitching:calibration_image_limits",
         "//src/libs/stitching:stitching_core",
         "@opencv_linux//:opencv",
         "@yaml-cpp",

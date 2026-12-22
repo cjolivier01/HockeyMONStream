@@ -10,10 +10,6 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 
-namespace cv {
-class Mat;
-}
-
 namespace YAML {
 class Node;
 }
@@ -47,9 +43,14 @@ class ScoreboardSelector {
   static absl::StatusOr<CanvasSnapshot> OpenCanvas(
       const std::filesystem::path& game_dir,
       bool allow_single_source = false,
-      const std::function<bool()>& is_cancelled = {},
-      std::optional<uint64_t> maximum_pixels = std::nullopt,
-      cv::Mat* decoded_color = nullptr);
+      const std::function<bool()>& is_cancelled = {});
+
+  // Captures the same generation, selection and PNG bytes as OpenCanvas. The
+  // dimensions come from IHDR. Callers must decode and validate the pixels.
+  static absl::StatusOr<CanvasSnapshot> CaptureEncodedCanvas(
+      const std::filesystem::path& game_dir,
+      bool allow_single_source,
+      const std::function<bool()>& is_cancelled);
 
   // Compare source ownership independently from stitched artifacts.
   static absl::StatusOr<bool> SameSingleSource(

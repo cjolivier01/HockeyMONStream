@@ -1,4 +1,5 @@
 #include "src/apps/hstream-ui/CalibrationImage.h"
+#include "hstream/src/libs/stitching/CalibrationImageLimits.h"
 
 #include <png.h>
 #include <tiffio.h>
@@ -19,8 +20,8 @@ namespace {
 constexpr qint64 kMaximumPreviewBytes = 96LL * 1024LL * 1024LL;
 constexpr int kMaximumPreviewDimension = 8192;
 
-constexpr png_uint_32 kMaximumSourceDimension = 65535;
-constexpr uint64_t kMaximumSourcePixels = 256ULL * 1024ULL * 1024ULL;
+using hm::stitching::kMaximumCalibrationImageDimension;
+using hm::stitching::kMaximumCalibrationImagePixels;
 
 struct PngDecodeContext {
   FILE* file{nullptr};
@@ -74,7 +75,7 @@ PngPreview read_bounded_png_preview(const QByteArray& path, const QSize& request
     return result;
   }
 
-  png_set_user_limits(context->png, kMaximumSourceDimension, kMaximumSourceDimension);
+  png_set_user_limits(context->png, kMaximumCalibrationImageDimension, kMaximumCalibrationImageDimension);
   png_init_io(context->png, context->file);
   png_read_info(context->png, context->info);
   png_uint_32 source_width = 0;
@@ -99,7 +100,7 @@ PngPreview read_bounded_png_preview(const QByteArray& path, const QSize& request
     release_png_context(context);
     return result;
   }
-  if (source_width == 0 || source_height == 0 || source_pixels > kMaximumSourcePixels || requested_size.width() <= 0 ||
+  if (source_width == 0 || source_height == 0 || source_pixels > kMaximumCalibrationImagePixels || requested_size.width() <= 0 ||
       requested_size.height() <= 0 || static_cast<png_uint_32>(requested_size.width()) > source_width ||
       static_cast<png_uint_32>(requested_size.height()) > source_height ||
       (!require_native_size && interlace_type != PNG_INTERLACE_NONE)) {
@@ -243,8 +244,8 @@ QImage readCalibrationTiff(const QString& path, int maximum_dimension) {
   // Both panorama renderers, PanoramaRender and enblend, write stripped,
   // contiguous RGB(A). Decode one row at a time so a native panorama never needs
   // a full-size CPU bitmap or a Qt TIFF plugin.
-  if (!width || !height || width > kMaximumSourceDimension || height > kMaximumSourceDimension ||
-      uint64_t(width) * height > kMaximumSourcePixels || TIFFIsTiled(file.get()) || (bits != 8 && bits != 16) ||
+  if (!width || !height || width > kMaximumCalibrationImageDimension || height > kMaximumCalibrationImageDimension ||
+      uint64_t(width) * height > kMaximumCalibrationImagePixels || TIFFIsTiled(file.get()) || (bits != 8 && bits != 16) ||
       (samples != 3 && samples != 4) || planar != PLANARCONFIG_CONTIG || photometric != PHOTOMETRIC_RGB ||
       orientation != ORIENTATION_TOPLEFT || sample_format != SAMPLEFORMAT_UINT)
     return {};

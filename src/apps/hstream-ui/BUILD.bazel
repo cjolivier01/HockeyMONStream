@@ -249,7 +249,7 @@ cc_library(
     copts = COMMON_COPTS,
     linkopts = ["-lpng", "-ltiff"],
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = ["@qt//:qt_gui"],
+    deps = ["//src/libs/stitching:calibration_image_limits", "@qt//:qt_gui"],
 )
 
 cc_library(

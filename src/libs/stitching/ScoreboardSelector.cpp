@@ -143,7 +143,9 @@ absl::StatusOr<OpenedSnapshotFile> open_snapshot_file(const fs::path& path) {
   return OpenedSnapshotFile(descriptor, static_cast<size_t>(metadata.st_size), snapshot_identity(metadata));
 }
 
-absl::StatusOr<std::string> read_opened_snapshot_file(OpenedSnapshotFile* snapshot) {
+absl::StatusOr<std::string> read_opened_snapshot_file(
+    OpenedSnapshotFile* snapshot,
+    const std::function<bool()>& is_cancelled) {
   if (snapshot == nullptr || snapshot->descriptor < 0 || snapshot->size == 0)
     return absl::InvalidArgumentError("Stitched snapshot descriptor is not open");
   std::string bytes;
@@ -154,7 +156,10 @@ absl::StatusOr<std::string> read_opened_snapshot_file(OpenedSnapshotFile* snapsh
   }
   size_t offset = 0;
   while (offset < bytes.size()) {
-    const ssize_t count = ::read(snapshot->descriptor, bytes.data() + offset, bytes.size() - offset);
+    if (is_cancelled && is_cancelled())
+      return absl::CancelledError("Scoreboard snapshot read cancelled");
+    const ssize_t count =
+        ::read(snapshot->descriptor, bytes.data() + offset, std::min<size_t>(bytes.size() - offset, 1024 * 1024));
     if (count < 0 && errno == EINTR)
       continue;
     if (count <= 0)
@@ -753,12 +758,10 @@ absl::Status ScoreboardSelector::Save(
   return publish_game_config(game_dir, serialized.str());
 }
 
-absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::OpenCanvas(
+absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::CaptureEncodedCanvas(
     const fs::path& game_dir,
     bool allow_single_source,
-    const std::function<bool()>& is_cancelled,
-    std::optional<uint64_t> maximum_pixels,
-    cv::Mat* decoded_color) {
+    const std::function<bool()>& is_cancelled) {
   auto hugin_lock =
       acquire_scoreboard_lock([&](bool wait) { return HuginProject::RecoverAndLock(game_dir, wait); }, is_cancelled);
   if (!hugin_lock.ok())
@@ -806,34 +809,45 @@ absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::OpenCanva
   config_lock->reset();
   hugin_lock->reset();
   std::string snapshot_bytes;
-  HM_ASSIGN_OR_RETURN(snapshot_bytes, read_opened_snapshot_file(&snapshot));
+  HM_ASSIGN_OR_RETURN(snapshot_bytes, read_opened_snapshot_file(&snapshot, is_cancelled));
   std::pair<size_t, size_t> header_dimensions;
   HM_ASSIGN_OR_RETURN(header_dimensions, png_snapshot_dimensions(snapshot_bytes));
-  if (maximum_pixels && header_dimensions.first > *maximum_pixels / header_dimensions.second)
-    return absl::ResourceExhaustedError("Panorama exceeds the scoreboard preview pixel limit");
+  if (header_dimensions.first > INT_MAX || header_dimensions.second > INT_MAX)
+    return absl::FailedPreconditionError("Stitched snapshot dimensions exceed the coordinate range");
   if (!output_generation_value.empty())
     HM_RETURN_IF_ERROR(validate_stitched_output_generation_dimensions(
         output_generation_value, header_dimensions.first, header_dimensions.second));
-  const cv::Mat encoded(1, static_cast<int>(snapshot_bytes.size()), CV_8U, snapshot_bytes.data());
+  return CanvasSnapshot{
+      int(header_dimensions.first),
+      int(header_dimensions.second),
+      std::move(snapshot_bytes),
+      canvas_generation,
+      ReadConfiguredSelection(config)};
+}
+
+absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::OpenCanvas(
+    const fs::path& game_dir,
+    bool allow_single_source,
+    const std::function<bool()>& is_cancelled) {
+  CanvasSnapshot canvas;
+  HM_ASSIGN_OR_RETURN(canvas, CaptureEncodedCanvas(game_dir, allow_single_source, is_cancelled));
+  const cv::Mat encoded(1, static_cast<int>(canvas.png_bytes.size()), CV_8U, canvas.png_bytes.data());
   cv::Mat dimensions;
   try {
-    dimensions = cv::imdecode(encoded, decoded_color ? cv::IMREAD_COLOR : cv::IMREAD_GRAYSCALE);
+    dimensions = cv::imdecode(encoded, cv::IMREAD_GRAYSCALE);
   } catch (const cv::Exception& exception) {
     return absl::FailedPreconditionError("Unable to decode stitched snapshot: " + std::string(exception.what()));
   } catch (const std::bad_alloc&) {
     return absl::ResourceExhaustedError("Unable to allocate the decoded stitched snapshot");
   }
   if (dimensions.empty())
-    return absl::NotFoundError("Scoreboard selector requires " + image_path.string());
-  if (static_cast<size_t>(dimensions.cols) != header_dimensions.first ||
-      static_cast<size_t>(dimensions.rows) != header_dimensions.second) {
+    return absl::NotFoundError(
+        "Scoreboard selector requires " + (hm::game_storage::StateDirectory(game_dir) / "s.png").string());
+  if (dimensions.cols != canvas.width || dimensions.rows != canvas.height) {
     return absl::FailedPreconditionError("Decoded stitched snapshot dimensions do not match its PNG header");
   }
 
-  if (decoded_color)
-    *decoded_color = dimensions;
-  return CanvasSnapshot{dimensions.cols, dimensions.rows, std::move(snapshot_bytes), canvas_generation,
-                        ReadConfiguredSelection(config)};
+  return canvas;
 }
 
 absl::Status ScoreboardSelector::Run(

@@ -146,14 +146,21 @@ int main(int argc, char** argv) {
     const auto state = QDir(game).filePath("_hockeymon");
     check(QDir().mkpath(state), "Cannot make test calibration directory");
     const QByteArray geometry =
-        "game: {videos: {single: camera.mp4}}\nrink: {scoreboard: {perspective_polygon: [[0,0],[109,0],[109,57],[0,57]]}}\n";
+        "game: {videos: {single: camera.mp4}}\nrink: {scoreboard: {perspective_polygon: [[100,80],[209,80],[209,137],[100,137]]}}\n";
     QFile gameConfig(QDir(state).filePath("config.yaml"));
     check(
         gameConfig.open(QIODevice::WriteOnly) && gameConfig.write(geometry) == geometry.size(),
         "Cannot write game geometry");
     gameConfig.close();
-    check(QFile::copy(lit, QDir(state).filePath("s.png")), "Cannot create calibrated panorama");
+    QImage panorama(640, 360, QImage::Format_RGB32);
+    panorama.fill(Qt::black);
+    {
+      QPainter painter(&panorama);
+      painter.drawImage(100, 80, QImage(lit));
+    }
+    check(panorama.save(QDir(state).filePath("s.png")), "Cannot create calibrated panorama");
     auto board = YAML::LoadFile(argv[1])["rink"]["scoreboard"];
+    board["camera"]["preview_max_source_pixels"] = 110 * 58;
     board["perspective_polygon"] = YAML::Load(geometry.constData())["rink"]["scoreboard"]["perspective_polygon"];
     ScoreboardLayoutDialog clone(helper, installed, "@rink", "sharks-ice", game, board);
     ScoreboardLayoutDialog stale(helper, installed, "@rink", "sharks-ice", {}, {});

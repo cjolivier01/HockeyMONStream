@@ -2,6 +2,8 @@
 
 #include <gst/rtsp-server/rtsp-server.h>
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+#include <png.h>
 #include <fstream>
 #include <thread>
 #include "hstream/src/libs/media/TestMp4.h"
@@ -9,6 +11,39 @@
 namespace {
 using hm::media::test::Check;
 using hm::scoreboard::ReadLayoutFrame;
+
+// Include transparent pixels. Program reads the LED color independently of PNG alpha.
+void WriteInterlaced(const std::filesystem::path& file, const cv::Mat& panorama) {
+  cv::Mat rgba;
+  cv::cvtColor(panorama, rgba, cv::COLOR_BGR2RGBA);
+  std::vector<png_bytep> rows;
+  for (int y = 0; y < rgba.rows; ++y) {
+    rows.push_back(rgba.ptr(y));
+    for (int x = 0; x < rgba.cols; ++x)
+      rows.back()[4 * x + 3] = (x + y) % 256;
+  }
+  FILE* stream = std::fopen(file.c_str(), "wb");
+  Check(stream != nullptr, "Cannot open interlaced fixture");
+  png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+  png_infop info = png_create_info_struct(png);
+  Check(png && info && !setjmp(png_jmpbuf(png)), "Cannot encode interlaced fixture");
+  png_init_io(png, stream);
+  png_set_IHDR(
+      png,
+      info,
+      rgba.cols,
+      rgba.rows,
+      8,
+      PNG_COLOR_TYPE_RGBA,
+      PNG_INTERLACE_ADAM7,
+      PNG_COMPRESSION_TYPE_DEFAULT,
+      PNG_FILTER_TYPE_DEFAULT);
+  png_write_info(png, info);
+  png_write_image(png, rows.data());
+  png_write_end(png, nullptr);
+  png_destroy_write_struct(&png, &info);
+  std::fclose(stream);
+}
 
 void CheckSnapshot(const std::filesystem::path& game, YAML::Node board) {
   const auto state = game / "_hockeymon";
@@ -18,35 +53,48 @@ void CheckSnapshot(const std::filesystem::path& game, YAML::Node board) {
   for (int y = 0; y < roi.height; ++y)
     for (int x = 0; x < roi.width; ++x)
       panorama.at<cv::Vec3b>(roi.y + y, roi.x + x) = {uint8_t(y * 7), uint8_t(x * 3), uint8_t(x % 2 ? 255 : 0)};
-  Check(cv::imwrite((state / "s.png").string(), panorama), "Cannot write full-size panorama fixture");
   YAML::Node saved;
   saved["game"]["videos"]["single"] = "game.mp4";
   const auto polygon = YAML::Load("[[3450,250],[3513,250],[3513,281],[3450,281]]");
   saved["rink"]["scoreboard"]["perspective_polygon"] = polygon;
   std::ofstream(state / "config.yaml") << saved;
   board["perspective_polygon"] = polygon;
-  for (bool flip_x : {false, true})
-    for (bool flip_y : {false, true}) {
-      board["flip_horizontal"] = flip_x;
-      board["flip_vertical"] = flip_y;
-      auto image = ReadLayoutFrame(game, board, 0, {});
-      Check(image.ok(), image.status().ToString());
-      Check(image->width == 64 && image->height == 32 && image->time_ns == 0, "Wrong board bounds");
-      for (int y = 0; y < 32; ++y)
-        for (int x = 0; x < 64; ++x) {
-          const auto pixel = panorama.at<cv::Vec3b>(roi.y + (flip_y ? 31 - y : y), roi.x + (flip_x ? 63 - x : x));
-          const auto* actual = image->rgba.data() + (64 * y + x) * 4;
-          Check(
-              actual[0] == pixel[2] && actual[1] == pixel[1] && actual[2] == pixel[0] && actual[3] == 255,
-              "Rectification lost native pixel detail or used the wrong flip");
-        }
-    }
+  const auto snapshot = state / "s.png";
+  board["camera"]["preview_max_source_pixels"] = roi.area();
+  for (bool interlaced : {false, true}) {
+    if (interlaced)
+      WriteInterlaced(snapshot, panorama);
+    else
+      Check(cv::imwrite(snapshot.string(), panorama), "Cannot write full-size panorama fixture");
+    for (bool flip_x : {false, true})
+      for (bool flip_y : {false, true}) {
+        board["flip_horizontal"] = flip_x;
+        board["flip_vertical"] = flip_y;
+        auto image = ReadLayoutFrame(game, board, 0, {});
+        Check(image.ok(), image.status().ToString());
+        Check(image->width == 64 && image->height == 32 && image->time_ns == 0, "Wrong board bounds");
+        for (int y = 0; y < 32; ++y)
+          for (int x = 0; x < 64; ++x) {
+            const auto pixel = panorama.at<cv::Vec3b>(roi.y + (flip_y ? 31 - y : y), roi.x + (flip_x ? 63 - x : x));
+            const auto* actual = image->rgba.data() + (64 * y + x) * 4;
+            Check(
+                actual[0] == pixel[2] && actual[1] == pixel[1] && actual[2] == pixel[0] && actual[3] == 255,
+                "Rectification lost native pixel detail or used the wrong flip");
+          }
+      }
+  }
+  int polls = 0;
+  const auto stopped = ReadLayoutFrame(game, board, 0, [&polls] { return ++polls > 100; });
+  Check(absl::IsCancelled(stopped.status()), "Cancelled PNG scan continued");
+  std::filesystem::resize_file(snapshot, std::filesystem::file_size(snapshot) - 6);
+  Check(absl::IsDataLoss(ReadLayoutFrame(game, board, 0, {}).status()), "Truncated PNG accepted after the board rows");
+  Check(cv::imwrite(snapshot.string(), panorama), "Cannot restore panorama fixture");
   Check(!ReadLayoutFrame(game, board, 0, [] { return true; }).ok(), "Cancelled read succeeded");
   board["perspective_polygon"][0][0] = 10;
   Check(!ReadLayoutFrame(game, board, 0, {}).ok(), "Changed saved selection admitted");
   board["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
   board["camera"]["preview_max_source_pixels"] = 1000;
-  Check(!ReadLayoutFrame(game, board, 0, {}).ok(), "Oversized snapshot admitted");
+  Check(!ReadLayoutFrame(game, board, 0, {}).ok(), "Oversized scoreboard region admitted");
   board["camera"]["preview_max_source_pixels"] = 3000000;
   saved["game"]["videos"]["second"] = "other.mp4";
   std::ofstream(state / "config.yaml") << saved;
