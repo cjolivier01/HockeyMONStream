@@ -13,9 +13,9 @@ GST_DEBUG_CATEGORY(NVDS_APP);
 
 namespace hm {
 struct ConfiguratorTestAccess {
-  static void Enable(Configurator& value) {
+  static void Enable(Configurator& value, bool readings = true) {
     value.config_["rink"]["scoreboard"]["camera"]["enabled"] = false;
-    value.scoreboard_readings_enabled_ = true;
+    value.scoreboard_readings_enabled_ = readings;
   }
 };
 } // namespace hm
@@ -143,7 +143,22 @@ int main() {
     hm::media::test::Ffmpeg(
         {"-f", "lavfi", "-i", "testsrc2=s=384x192:r=30:d=7", "-c:v", "libx264", "-bf", "2", "-g", "30", path.string()});
     hm::Configurator config("scoreboard-uri-clock", "configs", -1);
+    // An unclocked synthetic source is still playable. An explicitly requested
+    // layout capture reports no timestamp; an ordinary reading still requires one.
+    auto synthetic = std::make_unique<NvDsPipeline>();
+    auto description = std::make_unique<NvDsConfig>();
+    GstElement* target = gst_element_factory_make("playcropper", nullptr);
+    Check(target, "Missing synthetic test cropper");
+    synthetic->common_elements.hmplaycropper_bin.playcropper = target;
+    g_setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", directory.path.c_str(), TRUE);
+    hm::ConfiguratorTestAccess::Enable(config, false);
+    Check(config.prepare_initial_pipeline_position(*synthetic, *description, 0).ok(), "editor clock blocked playback");
+    Check(hm::scoreboard::PausedLayoutFrame::RecordingTime(target, 123, 123) == GST_CLOCK_TIME_NONE,
+          "editor supplied a guessed recording time");
     hm::ConfiguratorTestAccess::Enable(config);
+    Check(!config.prepare_initial_pipeline_position(*synthetic, *description, 0).ok(), "required reader clock lost");
+    g_unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    gst_object_unref(target);
     Cropper clock;
     Run(config, clock, path, NV_DS_SOURCE_URI, false, 5 * GST_SECOND);
     // A runtime rebuild promotes plain URIs to one-file playlists. A seek back

@@ -222,6 +222,10 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
   }
   std::shared_ptr<const gpu::Image> image;
   HM_ASSIGN_OR_RETURN(image, session->Select(game_time));
+  // Both the hidden editor crop and a visible overlay enqueue work using this
+  // image. The next GenerateOutput releases it after this frame's GPU fence.
+  if (layout_frame_ || ShowRealScoreboard())
+    scoreboard_camera_images_.push_back(image);
   if (layout_frame_)
     layout_frame_->Observe(
         *image,
@@ -277,9 +281,6 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
     scoreboard_camera_plan_ = plan;
     scoreboard_camera_plan_position_ = position;
   }
-  // Retain all images until GenerateOutput's completion fence has run, including
-  // errors and multi-surface batches. The next call releases the previous set.
-  scoreboard_camera_images_.push_back(image);
   return to_status(CompositeScoreboard(
       *image,
       {output.dataptr(), output.pitch(), int(output.width()), int(output.height()), gpu::PixelFormat::kRgba8},

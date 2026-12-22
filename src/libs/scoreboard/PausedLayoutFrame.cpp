@@ -168,28 +168,29 @@ void PausedLayoutFrame::SetFlushing(bool value) {
   impl_->flushing = value;
   impl_->Fail("Waiting for a current scoreboard frame.");
 }
-void PausedLayoutFrame::SetRecordingOrigin(GstElement* element, uint64_t value) {
+void PausedLayoutFrame::SetRecordingOrigin(GstElement* element, std::optional<uint64_t> value) {
   if (element && Requested())
     g_object_set_data_full(
-        G_OBJECT(element), "hstream-layout-recording-origin", new uint64_t(value), [](gpointer data) {
-          delete static_cast<uint64_t*>(data);
-        });
+        G_OBJECT(element),
+        "hstream-layout-recording-origin",
+        value ? new uint64_t(*value) : nullptr,
+        [](gpointer data) { delete static_cast<uint64_t*>(data); });
 }
 uint64_t PausedLayoutFrame::RecordingTime(GstElement* element, uint64_t relative, uint64_t fallback) {
-  uint64_t origin = GST_CLOCK_TIME_NONE;
+  std::optional<uint64_t> origin;
   if (element)
     g_object_dup_data(
         G_OBJECT(element),
         "hstream-layout-recording-origin",
         [](gpointer data, gpointer user) -> gpointer {
           if (data)
-            *static_cast<uint64_t*>(user) = *static_cast<uint64_t*>(data);
+            *static_cast<std::optional<uint64_t>*>(user) = *static_cast<uint64_t*>(data);
           return nullptr;
         },
         &origin);
-  if (!GST_CLOCK_TIME_IS_VALID(origin))
+  if (!origin)
     return fallback;
-  return relative <= UINT64_MAX - origin ? origin + relative : GST_CLOCK_TIME_NONE;
+  return relative <= UINT64_MAX - *origin ? *origin + relative : GST_CLOCK_TIME_NONE;
 }
 
 void PausedLayoutFrame::ConfigureStitched(GstElement* element, const YAML::Node& config, uint64_t origin) {
@@ -323,11 +324,18 @@ void PausedLayoutFrame::Publish(const Owner& owner, uint64_t generation) {
         throw std::runtime_error("The paused scoreboard GPU is unavailable.");
       const auto restore = absl::MakeCleanup([&] { (void)cudaSetDevice(previous); });
       rgba.create(p.plan->height, p.plan->width, CV_8UC4);
-      // Media and its producer have settled at the pause barrier. Never
-      // wait on a new frame or an outstanding GPU operation in the controller.
-      if (cudaEventQuery(p.complete) != cudaSuccess ||
-          cudaMemcpy(rgba.data, p.pixels, rgba.total() * 4, cudaMemcpyDeviceToHost) != cudaSuccess)
-        throw std::runtime_error("Cannot read the paused scoreboard frame.");
+      // A graph can reach PAUSED while the last buffer's GPU work is still
+      // retiring. Wait only for the already recorded event, with a deadline.
+      const auto deadline = g_get_monotonic_time() + G_TIME_SPAN_SECOND / 2;
+      auto status = cudaEventQuery(p.complete);
+      while (status == cudaErrorNotReady && g_get_monotonic_time() < deadline) {
+        g_usleep(1000);
+        status = cudaEventQuery(p.complete);
+      }
+      if (status == cudaSuccess)
+        status = cudaMemcpy(rgba.data, p.pixels, rgba.total() * 4, cudaMemcpyDeviceToHost);
+      if (status != cudaSuccess)
+        throw std::runtime_error(std::string("Cannot read the paused scoreboard frame: ") + cudaGetErrorString(status));
       time = p.time;
       source = p.source;
     }

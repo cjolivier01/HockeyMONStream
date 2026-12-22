@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "hstream/src/libs/gpu/Image.h"
@@ -40,7 +41,7 @@ class PausedLayoutFrame {
   // post-rotation buffer directly, using the pair clock of its current seek.
   // The VA stereo source rebases the exact first camera pair to zero. Its
   // original time may include a fractional trim outside the nominal FPS grid.
-  static void SetRecordingOrigin(GstElement* element, uint64_t value);
+  static void SetRecordingOrigin(GstElement* element, std::optional<uint64_t> value);
   static uint64_t RecordingTime(GstElement* element, uint64_t relative, uint64_t fallback);
   static void ConfigureStitched(GstElement* stitcher, const YAML::Node& effective, uint64_t origin_ns);
   void ObserveStitched(const gpu::Image& image, const std::string& generation, uint64_t pts, cudaStream_t stream);

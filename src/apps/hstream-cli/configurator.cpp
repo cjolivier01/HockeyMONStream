@@ -9455,6 +9455,85 @@ uint64_t camera_trim(const NvDsConfig& config, size_t count, size_t index) {
     return 0;
   return index == 0 ? config.hmsticher_config.left_frame_offset_ns : config.hmsticher_config.right_frame_offset_ns;
 }
+absl::Status prepare_scoreboard_timeline(
+    NvDsPipeline& pipeline,
+    const NvDsConfig& config,
+    uint64_t start_time_ns,
+    bool independent_camera,
+    const std::optional<YAML::Node>& camera,
+    GstElement* cropper) {
+  const bool live = pipeline.multi_src_bin.live_source;
+  if (independent_camera && (!(*camera)["uri"].IsNull()) != live)
+    return absl::InvalidArgumentError(
+        "Scoreboard source must be recorded for recorded games and live for live games");
+  if (live && independent_camera) {
+    auto* clock = gst_system_clock_obtain();
+    gst_pipeline_use_clock(GST_PIPELINE(pipeline.pipeline), clock);
+    gst_object_unref(clock);
+  } else if (!live) {
+    const auto files = recorded_camera_bins(pipeline);
+    size_t raw_count = 0;
+    for (size_t index = 0; index < files.size(); ++index) {
+      auto* bin = files[index];
+      // A plain URI with an explicit uri-list also uses the playlist rebasing path.
+      if (bin->uri_list && bin->num_uri_list)
+        continue;
+      const uint64_t trim = camera_trim(config, files.size(), index);
+      if (start_time_ns >= GST_CLOCK_TIME_NONE - trim)
+        return absl::OutOfRangeError("Recorded scoreboard seek time overflows");
+      if (!scoreboard::InstallSourceSegmentClock(bin->bin, trim, start_time_ns + trim))
+        return absl::FailedPreconditionError("Cannot install the scoreboard clock on the game camera source");
+      ++raw_count;
+    }
+    std::string timeline;
+    if (raw_count && raw_count == files.size()) {
+      timeline = "source-segment";
+    } else {
+      const auto& source = config.multi_source_config[0];
+      int fps_n = source.camera_fps_n, fps_d = source.camera_fps_d;
+      if (fps_n <= 0 || fps_d <= 0) {
+        // A single prerecorded panorama has no stitching preparation pass.
+        // Inspect its original track before NULL -> READY, when decoded caps
+        // are not available yet. Never use the scoreboard's own frame rate.
+        const std::string playlist = source.uri_list ? source.uri_list : source.uri ? source.uri : "";
+        const auto uri = playlist.substr(0, playlist.find(';'));
+        gchar* filename = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
+        if (!filename)
+          return absl::FailedPreconditionError("Recorded scoreboard requires a local game-camera clock");
+        const std::filesystem::path path(filename);
+        g_free(filename);
+        auto format = stitching::ReadCameraTrackFormat(path);
+        if (!format.ok())
+          return format.status();
+        fps_n = format->fps_n;
+        const auto divisor = int64_t(format->fps_d) * std::max(source.frame_decimation, 1);
+        if (divisor > INT_MAX)
+          return absl::OutOfRangeError("Recorded game-camera clock denominator overflows");
+        fps_d = static_cast<int>(divisor);
+      }
+      const auto frame = gst_util_uint64_scale_ceil(start_time_ns, fps_n, uint64_t(fps_d) * GST_SECOND);
+      timeline = std::to_string(frame) + "," + std::to_string(fps_n) + "," + std::to_string(fps_d);
+      if (raw_count)
+        timeline += ",source-segment";
+    }
+    GstState state = GST_STATE_NULL;
+    gst_element_get_state(cropper, &state, nullptr, 0);
+    if (state == GST_STATE_NULL) {
+      gchar* properties = nullptr;
+      g_object_get(cropper, "plugin-private-config", &properties, nullptr);
+      const auto value = std::string(properties ? properties : "") + ";scoreboard-camera-timeline=" + timeline;
+      g_free(properties);
+      g_object_set(cropper, "plugin-private-config", value.c_str(), nullptr);
+    } else {
+      auto* event = gst_event_new_custom(
+          GST_EVENT_CUSTOM_DOWNSTREAM_OOB,
+          gst_structure_new("hstream-scoreboard-timeline", "value", G_TYPE_STRING, timeline.c_str(), nullptr));
+      if (!gst_element_send_event(cropper, event))
+        return absl::FailedPreconditionError("Cannot restore scoreboard camera after game seek");
+    }
+  }
+  return absl::OkStatus();
+}
 } // namespace
 
 absl::Status Configurator::prepare_initial_pipeline_position(
@@ -9467,77 +9546,17 @@ absl::Status Configurator::prepare_initial_pipeline_position(
   const bool independent_camera = camera && camera->IsMap() && (*camera)["enabled"].as<bool>();
   if (!cropper)
     scoreboard::PausedLayoutFrame::ConfigureStitched(pipeline.hmstitcher_bin.elem_hmstitcher, config_, start_time_ns);
-  if (cropper && (independent_camera || scoreboard_readings_enabled_ || scoreboard::PausedLayoutFrame::Requested())) {
-    const bool live = pipeline.multi_src_bin.live_source;
-    if (independent_camera && (!(*camera)["uri"].IsNull()) != live)
-      return absl::InvalidArgumentError(
-          "Scoreboard source must be recorded for recorded games and live for live games");
-    if (live && independent_camera) {
-      auto* clock = gst_system_clock_obtain();
-      gst_pipeline_use_clock(GST_PIPELINE(pipeline.pipeline), clock);
-      gst_object_unref(clock);
-    } else if (!live) {
-      const auto files = recorded_camera_bins(pipeline);
-      size_t raw_count = 0;
-      for (size_t index = 0; index < files.size(); ++index) {
-        auto* bin = files[index];
-        // A plain URI with an explicit uri-list also uses the playlist rebasing path.
-        if (bin->uri_list && bin->num_uri_list)
-          continue;
-        const uint64_t trim = camera_trim(config, files.size(), index);
-        if (start_time_ns >= GST_CLOCK_TIME_NONE - trim)
-          return absl::OutOfRangeError("Recorded scoreboard seek time overflows");
-        if (!scoreboard::InstallSourceSegmentClock(bin->bin, trim, start_time_ns + trim))
-          return absl::FailedPreconditionError("Cannot install the scoreboard clock on the game camera source");
-        ++raw_count;
-      }
-      std::string timeline;
-      if (raw_count && raw_count == files.size()) {
-        timeline = "source-segment";
-      } else {
-        const auto& source = config.multi_source_config[0];
-        int fps_n = source.camera_fps_n, fps_d = source.camera_fps_d;
-        if (fps_n <= 0 || fps_d <= 0) {
-          // A single prerecorded panorama has no stitching preparation pass.
-          // Inspect its original track before NULL -> READY, when decoded caps
-          // are not available yet. Never use the scoreboard's own frame rate.
-          const std::string playlist = source.uri_list ? source.uri_list : source.uri ? source.uri : "";
-          const auto uri = playlist.substr(0, playlist.find(';'));
-          gchar* filename = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
-          if (!filename)
-            return absl::FailedPreconditionError("Recorded scoreboard requires a local game-camera clock");
-          const std::filesystem::path path(filename);
-          g_free(filename);
-          auto format = stitching::ReadCameraTrackFormat(path);
-          if (!format.ok())
-            return format.status();
-          fps_n = format->fps_n;
-          const auto divisor = int64_t(format->fps_d) * std::max(source.frame_decimation, 1);
-          if (divisor > INT_MAX)
-            return absl::OutOfRangeError("Recorded game-camera clock denominator overflows");
-          fps_d = static_cast<int>(divisor);
-        }
-        const auto frame = gst_util_uint64_scale_ceil(start_time_ns, fps_n, uint64_t(fps_d) * GST_SECOND);
-        timeline = std::to_string(frame) + "," + std::to_string(fps_n) + "," + std::to_string(fps_d);
-        if (raw_count)
-          timeline += ",source-segment";
-      }
-      GstState state = GST_STATE_NULL;
-      gst_element_get_state(cropper, &state, nullptr, 0);
-      if (state == GST_STATE_NULL) {
-        gchar* properties = nullptr;
-        g_object_get(cropper, "plugin-private-config", &properties, nullptr);
-        const auto value = std::string(properties ? properties : "") + ";scoreboard-camera-timeline=" + timeline;
-        g_free(properties);
-        g_object_set(cropper, "plugin-private-config", value.c_str(), nullptr);
-      } else {
-        auto* event = gst_event_new_custom(
-            GST_EVENT_CUSTOM_DOWNSTREAM_OOB,
-            gst_structure_new("hstream-scoreboard-timeline", "value", G_TYPE_STRING, timeline.c_str(), nullptr));
-        if (!gst_element_send_event(cropper, event))
-          return absl::FailedPreconditionError("Cannot restore scoreboard camera after game seek");
-      }
-    }
+  const bool layout_capture = scoreboard::PausedLayoutFrame::Requested();
+  const bool clock_required = independent_camera || scoreboard_readings_enabled_;
+  if (cropper && (clock_required || layout_capture)) {
+    const auto clock = prepare_scoreboard_timeline(pipeline, config, start_time_ns, independent_camera, camera, cropper);
+    if (!clock.ok() && clock_required)
+      return clock;
+    // A launch that only wants an editor frame still plays when its source
+    // cannot supply a recording clock. Never label those frames with guessed PTS.
+    if (layout_capture)
+      scoreboard::PausedLayoutFrame::SetRecordingOrigin(
+          cropper, clock.ok() ? std::nullopt : std::optional<uint64_t>(GST_CLOCK_TIME_NONE));
   }
   const bool needs_position =
       start_time_ns || config.hmsticher_config.left_frame_offset_ns || config.hmsticher_config.right_frame_offset_ns;

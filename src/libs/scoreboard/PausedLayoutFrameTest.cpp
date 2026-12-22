@@ -56,8 +56,9 @@ void Exercise(const fs::path& root, int width, int height) {
   Frame::Publish(owner, 8);
   const auto failed = Receipt(root);
   Check(failed.Text("generation") == "8" && failed.Has("error") && !failed.Has("source"), "seek served old pixels");
+  // Gst can acknowledge PAUSED before the last camera warp completes.
+  Gpu(cudaLaunchHostFunc(stream, [](void*) { g_usleep(40000); }, nullptr));
   owner->Observe(image, quad, {}, 320, 1800000000, true, stream);
-  Gpu(cudaStreamSynchronize(stream));
   Frame::Publish(owner, 9);
   const auto camera = Receipt(root);
   Check(camera.Text("source") == "camera" && camera.Integer("width", 1, 8192) == 320, "lost independent camera cap");
