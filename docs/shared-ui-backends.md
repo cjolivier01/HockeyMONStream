@@ -25,8 +25,10 @@ The browser stages the same edit in its private calibration copy before launch.
 AMD Program plays that override when it is the rotation the game's rink mask
 was saved for, through the shared graph, and refuses another: it does not yet
 invalidate the mask and the scoreboard geometry at startup as the NVIDIA
-launcher does. A rotation saved with Save Preset plays, because the desktop
-invalidates them itself. [Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
+launcher does. A rotation saved with Save Preset is not that case: the desktop
+invalidates them itself, and the next AMD Play makes the mask again. A hardware
+test holds that with the same edit made by hand; the desktop itself was not run
+on a rotated game. [Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
 Initial Program envelopes include source ownership resolved by the Python
 adapter before Qt opens, bound to the same game, arguments and working directory.
 Qt checks it before calibration cleanup or crop admission. A single-source CLI

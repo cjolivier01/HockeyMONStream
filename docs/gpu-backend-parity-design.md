@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -336,11 +336,16 @@ calibrates to that output through ordinary Play. The RTX 4090 saved a copy of
 the reference game at 3 degrees. Both Radeons played it with the geometry,
 output revision, mask and play-tracker arena the RTX 4090 records, and their
 stitched frames compare with its own at 32.6 to 32.8 dB, as an unrotated
-copy's do. A rotation the desktop saves over a calibrated game drops the mask
-there, and the next AMD Play makes it again with the alignment kept. A launch
-option or an unsaved Rotation control that differs from the saved mask's
-rotation is refused by name: the NVIDIA launcher makes the mask again at such
-a launch, and that goes with the rotation controls during Play.
+copy's do. The Program camera starts on another window there than the RTX
+4090's: ten-second recordings of both backends trace that to the tracks each
+tracker has at the first sample, with the same detections, configuration and
+arena, and AMD's camera leaves the widest window within two seconds. The
+desktop's Save Preset drops the mask when a saved rotation changes. With that
+edit made by hand in a hardware test, the next AMD Play makes the mask again
+with the alignment kept; the desktop itself was not run on a rotated game. A
+launch option or an unsaved Rotation control that differs from the saved
+mask's rotation is refused by name: the NVIDIA launcher makes the mask again
+at such a launch, and that goes with the rotation controls during Play.
 [Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
 [https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678)
 
@@ -529,6 +534,14 @@ already had them.
   run stalled. The stall was the ALSA null device
   ([https://github.com/cjolivier01/HockeyMONStream/pull/669](https://github.com/cjolivier01/HockeyMONStream/pull/669)),
   so nothing waits on it.
+- **Four lifecycle cases fail at `master` on an unrotated game.** With
+  `hstream-cli-streaming` on the Radeon 780M at `ae015b6d8`,
+  `preview_protocol`, `preview_realtime` and `preview_rink_map` stop where
+  they expect the Stitched preview fitted inside Program's size
+  (`fitted_preview_size`): the runner sizes its previews by the desktop's
+  budget (`NativePreviewSize`), 7102x1874 for a 12348x3258 panorama.
+  `seek_camera` stops answering at its first step. The first and the third
+  fail the same way on a rotated game, before they read what was drawn.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
@@ -1705,8 +1718,9 @@ milestone 8 requirement.
 "M" is the milestone that delivers the feature on AMD. "Have" means today's AMD
 CLI already does it, and cutover must keep it. Where a row distinguishes the
 default and streaming runners, a telemetry capture through the desktop or
-default CLI uses the streaming runner. Other default CLI runs use the legacy
-runner. "Refused" means startup rejects the feature by name.
+default CLI uses the streaming runner, and so does a default CLI run whose
+stitched output is rotated after stitching. Other default CLI runs use the
+legacy runner. "Refused" means startup rejects the feature by name.
 
 Milestones 5 and 6 exercise the streaming elements in the graph fixture.
 Milestone 7 exposes the first subset through the opt-in archive CLI. The
