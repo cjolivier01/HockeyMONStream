@@ -1847,6 +1847,63 @@ def seek_case(cli, game, start, directory, case):
             process.stdin.close()
 
 
+def seek_clip_case(cli, game, start, directory, case):
+    """A clip end is a place on the frame grid from the run's first pair, also for a run a seek has moved.
+
+    Three launches that write nothing. The first shows where the run's first pair lies. The second seeks, before
+    its first pair, to a second into a clip of a second and a half: it delivers the pairs from there to the
+    clip's last place and none after it. The third seeks to the clip's very end, where no pair of the clip is
+    left: it ends at the boundary without delivering one.
+    """
+    rate = recording_rate(game)
+    period = Fraction(10**9) / rate
+    length = Decimal("1.5")
+    count = math.ceil(Fraction(length) * rate)
+    base = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start,
+            "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"]
+    logs = []
+
+    def launch(bound, commands=""):
+        run = subprocess.run(base + [bound], env=clean_environment(), input=commands, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, timeout=600)
+        logs.append(run.stdout)
+        assert run.returncode == 0, (case, bound, commands, run.returncode)
+        times = [int(next(word[8:] for word in line.split() if word.startswith("time-ns=")))
+                 for line in run.stdout.splitlines() if line.startswith("HSTREAM_AMD_FRAME ")]
+        return run.stdout, times
+
+    try:
+        _, first = launch("-t=0.001")
+        assert len(first) == 1, (case, "a run of one pair", first)
+        origin = first[0]
+        clip = "--clip-end-time=" + str(Decimal(start) + length)
+        log, moved = launch(clip, "@seek 1000000000 1\n")
+        assert "HSTREAM_SEEK status=ok generation=1 position_ns=" in log, (case, "the seek into the clip")
+        assert moved, (case, "no pair after the seek into the clip")
+        # The seek lands inside the clip, on the grid of the run's first pair.
+        place = round(Fraction(moved[0] - origin) / period)
+        assert 0 < place < count, (case, place, count, moved[0], origin)
+        for index, moment in enumerate(moved):
+            assert abs(moment - (origin + (place + index) * period)) <= 1000, (case, index, moment, origin, place)
+        # The clip's last pair lies count - 1 places after the run's first pair, wherever the seek began.
+        assert place + len(moved) == count, (case, place, len(moved), count)
+        assert "HSTREAM_CLIP_RESULT reason=end-boundary\n" in log, (case, "the moved run's clip result")
+        log, last = launch(clip, "@seek %d 1\n" % int(length * 10**9))
+        assert "HSTREAM_SEEK status=ok generation=1 position_ns=" in log, (case, "the seek to the clip's end")
+        # The seek finds the first pair at or after the clip's end. For a start on the frame grid, and for most
+        # others, that pair lies at the clip's count or past it and is not delivered.
+        end_place = math.ceil((Fraction(start) * 10**9 + Fraction(length) * 10**9 - origin) / period)
+        assert len(last) == max(0, count - end_place), (case, "pairs at the clip's end", last, end_place, count)
+        assert "HSTREAM_CLIP_RESULT reason=end-boundary\n" in log, (case, "the clip result at the clip's end")
+        game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+        assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+        print(json.dumps(dict(case=case, clip_frames=count, seek_place=place, delivered=len(moved),
+                              end_place=end_place, at_end=len(last))), flush=True)
+    except BaseException:
+        print("".join(logs), file=sys.stderr)
+        raise
+
+
 def fitted_preview_size(picture, program):
     """A picture as a Stitched or source preview shows it: fitted inside Program's size, with even sides."""
     scale = min(1.0, program[0] / picture[0], program[1] / picture[1])
@@ -2602,7 +2659,7 @@ if __name__ == "__main__":
             requested = ["queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit",
                          "paused_desktop_quit",
                          "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos",
-                         "clip_queued_quit", "seek_discard", "preview_protocol", "preview_realtime",
+                         "clip_queued_quit", "seek_discard", "seek_clip", "preview_protocol", "preview_realtime",
                          "preview_rink_map", "preview_start", "preview_window",
                          "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
                          "archive_controls", "clip_drain_abort",
@@ -2614,7 +2671,7 @@ if __name__ == "__main__":
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
-            "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
+            "seek_clip", "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
             "archive_codecs", "rink_map", "preview_protocol", "preview_realtime", "telemetry", "telemetry_abort",
         ]:
             if case.startswith("scoreboard_"):
@@ -2637,6 +2694,8 @@ if __name__ == "__main__":
                 progress_screen_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case == "seek_discard":
                 seek_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "seek_clip":
+                seek_clip_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("preview_"):
                 preview_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case == "rink_map":
