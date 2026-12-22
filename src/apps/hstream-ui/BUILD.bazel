@@ -804,6 +804,7 @@ cc_test(
         "//src/libs/stitching:game_config",
         "//src/libs/stitching:player_frame_input_store",
         "//src/libs/stitching:player_frame_selection",
+        "//src/libs/stitching:stitching_core",
         "@opencv_linux//:opencv",
         "@qt//:qt_widgets",
         "@yaml-cpp",
