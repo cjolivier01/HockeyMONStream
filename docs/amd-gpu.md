@@ -1559,8 +1559,9 @@ launcher's own rule. That launcher compares its rotation with this record at
 every launch and makes the mask again where they differ, so without it a
 rotated mask made on AMD would be discarded by the game's first NVIDIA launch,
 with its scoreboard corners. The record is a second write, after the mask's
-own publication: a Stop between the two leaves the old record or none, and
-an NVIDIA launch at the mask's rotation then makes the mask again.
+own publication. A launch stopped between the two leaves the old record or
+none. An NVIDIA launch at the mask's rotation then makes the mask again; the
+last limit below says what other NVIDIA launches can meet.
 
 The record is written only for an angle NVIDIA's stitcher is given unchanged.
 That application hands its stitcher the angle as a `float` printed with six
@@ -1570,9 +1571,10 @@ After a mask for such an angle the game carries no record: none is written and
 the one it had is removed, so that a rotated NVIDIA launch makes its own mask.
 
 Limits. `--benchmark-stitching` and `--benchmark-detection` measure the default
-runner's stitch stage. They refuse a game saved with a rotation and refuse
-`--stitch-rotate-degrees`; a rotation in a benchmark's `--options` is not
-applied, as before. The standard
+runner's stitch stage. They refuse `--stitch-rotate-degrees`, and a rotation
+in a benchmark's `--options` is not applied, as before. By the code, and not
+run here, they refuse a game saved with a rotation: that stage takes only the
+unrotated output. The standard
 CLI's structural file names no scaling filter for the stitched archive, so
 `ENCODE_STITCHED_FILE` on a rotated game needs
 `pipeline.sink5.interpolation-method` in its launch, as it does on a run that
@@ -1582,13 +1584,24 @@ hold is refused on AMD, with both angles, until the launch names NVIDIA's.
 The option prints six decimals on both backends, so below 0.1 degrees that
 takes `--options=stitching.post_stitch_rotate_degrees=`. A game AMD calibrated
 at such an angle has no record for NVIDIA to compare. A rotated NVIDIA launch
-then makes its own mask. An unrotated one, on a game whose own setting is
-unrotated because the angle was only a launch option, finds nothing stale.
-That state was made by hand on the RTX 4090, from a 3 degree mask with its
-record removed: the launch failed in the mask's publication ("Cannot replace a
-completed stitched-output generation outside a pending calibration epoch"),
-and the next one waited for a restart that did not come. Such a game needs
-Clean Stitching before NVIDIA plays it unrotated.
+then makes its own mask: that is its launcher's rule for a game without a
+record, run at 3 degrees on its own game and read, not run, for such an angle.
+One state is left in which an NVIDIA launch neither keeps the mask nor makes
+it again: a mask of a rotated output, no record, the game's own setting
+unrotated, and an unrotated launch. AMD leaves that state where the rotation
+was only a launch option and either NVIDIA cannot name the angle or the launch
+was stopped between the mask's publication and the record. It was made by
+hand on the RTX 4090, from a 3 degree mask with its record removed and the
+game's own rotation set to null. Two unrotated launches in a row did the same:
+a mask pass, the mask's publication refused ("Cannot replace a completed
+stitched-output generation outside a pending calibration epoch"), five minutes
+of waiting for a restart, and a failed run. The first left the mask marked
+pending in the saved settings. A launch stopped in that window can also leave
+an older record beside the new mask, and an NVIDIA launch at that record's
+angle then fails the same way: run with a record of 1.5 beside the 3 degree
+mask. The way out was run too: after `hstream-cli --clean`, the command line's
+Clean Stitching, the same unrotated launch calibrated the game again, made
+its mask and played.
 A rotation that changes drops the scoreboard corners on either backend, and AMD
 cannot select them again yet: until the selector is on AMD such a game plays
 with the overlay off or with the scoreboard camera.
@@ -1600,10 +1613,7 @@ Checked on 2026-12-22 on `ripper` (RX 9060 XT) and `rocky` (Radeon 780M).
 `amd_saved_rotation_test` takes the one-pass calibration test's environment
 (`HM_GAME_DIR`, `HSTREAM_AMD_TEST_GAME_ID`, `HSTREAM_AMD_TEST_START_SECONDS`)
 and makes a private game of the two cameras whose settings ask for 2.5 degrees.
-The Radeon 780M ran all of the following at the last code commit. The RX 9060
-XT ran the test as it was before its last additions: without the stitcher's
-keys, with only 4 on the calibration's way in, and without the refusal that
-names Clean Stitching and the 2.4999999 step.
+On both GPUs, at the last code commit:
 
 - Ordinary Play calibrated it, made its mask for the turned output and played
   Program through the shared graph. A second Play calibrated nothing, and
@@ -1663,11 +1673,13 @@ copy were recorded again on the RTX 4090 and the RX 9060 XT:
 - At the first sample the camera steps with, every track AMD has is at the
   place of one of NVIDIA's: 20 of 27 on the rotated copy, 19 of 23 on the
   unrotated one. AMD detects each of the people only NVIDIA tracks, at the
-  same place and within 0.03 of NVIDIA's score. Those scores are 0.29 to 0.68,
-  and `NativeTracker` begins a track at 0.7 (`runtime.amd.tracker`). The
-  far-left skater scores about 0.80 on the unrotated copy and 0.53 to 0.68 on
-  the rotated one for nine samples, on both backends, so AMD tracks him from
-  the eleventh sample there. Over the ten seconds AMD's recording holds 93%
+  same place and within 0.03 of NVIDIA's score. Those scores are 0.29 to 0.68.
+  `NativeTracker` begins a track at a detection of 0.7 and reports it once a
+  second frame confirms it (`runtime.amd.tracker`), so a person AMD comes to
+  track appears one sample after a score of at least 0.7. The far-left skater
+  scores about 0.80 on the unrotated copy and 0.53 to 0.68 on the rotated one
+  for nine samples, on both backends, so AMD tracks him from the eleventh
+  sample there. Over the ten seconds AMD's recording holds 93%
   as many tracks as NVIDIA's on the rotated copy and 92% on the unrotated one.
 - The pinned engine, given a recording's tracks offline, gives each run's
   first recorded rectangle exactly. Its cluster box is wider than 5000 pixels
@@ -1684,9 +1696,10 @@ copy were recorded again on the RTX 4090 and the RX 9060 XT:
 
 So a run's first window follows the tracks of its first sample, and
 [the trackers differ](gpu-backend-parity-design.md#risks-and-known-limits).
-Two foreground people at the lower right are tracked on the rotated copy
-only. There the turn lifts that corner by about 125 pixels, and both backends
-detect them in at least eleven of the first fourteen samples, at 0.25 to
+In the first fourteen samples two foreground people at the lower right are
+tracked on the rotated copy only: NVIDIA tracks both, AMD the first of them
+from its tenth sample. There the turn lifts that corner by about 125 pixels,
+and both backends detect them in at least eleven of those samples, at 0.25 to
 0.74. On the unrotated copy both backends detect one of them in two of those
 samples, at 0.25 to 0.41, and the other in none.
 
@@ -1711,16 +1724,17 @@ edge, 37 pixels from another skater's box. Its `IGNORED` label is kept inside
 the picture, so it starts over that skater's box, and the case excuses what is
 drawn inside a box only when another box comes within one 8-pixel square of
 it. Every box is where the recording says. The figure is the first of the two
-foreground people above, tracked from the sample its score first reaches 0.7.
-On the unrotated copy the case passes through the shared graph (Radeon 780M).
+foreground people above, tracked from the sample after its score first
+reaches 0.7. On the unrotated copy the case passes through the shared graph
+on both GPUs.
 The preview cases fail on the size they expect of the Stitched preview, as
 they do on an unrotated game
 ([Seen along the way](gpu-backend-parity-design.md#seen-along-the-way)).
 
-`amd_one_pass_calibration_test` and `amd_managed_telemetry_test` build sources
-this change touches and passed on the Radeon 780M at the same commit. So did
-`amd_stitched_playback_test`, which plays Stitched at 7.5 degrees, inside
-`make test-amd-video`.
+`amd_one_pass_calibration_test`, `amd_managed_telemetry_test` and
+`amd_calibration_graph_test` build sources this change touches and passed on
+both GPUs at the same commit. So did `amd_stitched_playback_test`, which plays
+Stitched at 7.5 degrees, inside `make test-amd-video`.
 
 ## Shared Program configuration
 

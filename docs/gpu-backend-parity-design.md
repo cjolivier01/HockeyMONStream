@@ -338,8 +338,9 @@ output revision, mask and play-tracker arena the RTX 4090 records, and their
 stitched frames compare with its own at 32.6 to 32.8 dB, as an unrotated
 copy's do. The Program camera starts on another window there than the RTX
 4090's: ten-second recordings of both backends trace that to the tracks each
-tracker has at the first sample, with the same detections, configuration and
-arena, and AMD's camera leaves the widest window within two seconds. The
+tracker has at the first sample, with the same configuration and arena and the
+same detections but for one at the threshold, and AMD's camera leaves the
+widest window within two seconds. The
 desktop's Save Preset drops the mask when a saved rotation changes. With that
 edit made by hand in a hardware test, the next AMD Play makes the mask again
 with the alignment kept; the desktop itself was not run on a rotated game. A
