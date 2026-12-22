@@ -66,6 +66,7 @@ struct MigraphxSession::Impl {
   hipStream_t stream{nullptr};
   bool retired{false};
   bool cache_hit{false};
+  std::string cache_key;
   std::optional<migraphx::program> program;
   std::optional<migraphx::program_parameters> parameters;
   std::optional<migraphx::arguments> results;
@@ -127,6 +128,7 @@ absl::StatusOr<std::unique_ptr<MigraphxSession>> MigraphxSession::Compile(
     std::unique_ptr<MigraphxCache> cache;
     if (cache_config) {
       cache = MigraphxCache::Prepare(*cache_config, *impl->program, device, precision == Precision::kFloat16);
+      impl->cache_key = cache->key();
       impl->cache_hit = cache->Load(*impl->program);
       std::fprintf(stderr, "MIGraphX cache %s: %s\n", impl->cache_hit ? "hit" : "miss", cache->key().c_str());
     }
@@ -175,6 +177,9 @@ size_t MigraphxSession::input_count() const {
 }
 bool MigraphxSession::cache_hit() const {
   return impl_->cache_hit;
+}
+const std::string& MigraphxSession::cache_key() const {
+  return impl_->cache_key;
 }
 const MigraphxSession::Tensor& MigraphxSession::input(size_t index) const {
   return impl_->inputs.at(index);

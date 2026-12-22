@@ -214,4 +214,58 @@ absl::StatusOr<std::string> PlayerFrameDetectorRuntimeIdentity(
   }
 }
 
+absl::StatusOr<std::string> PlayerFrameMigraphxModelIdentity(
+    const fs::path& config_path,
+    const std::string& config_text,
+    uint32_t component_id,
+    const fs::path& onnx,
+    const fs::path& labels,
+    const std::string& settings) {
+  auto config_hash = digest_file(config_path);
+  if (!config_hash.ok())
+    return config_hash.status();
+  // The detector was prepared from the text the launch read. The file is what a
+  // reader of the report can look at, so it must still hold that text.
+  const auto prepared = digest_string(config_text);
+  if (!prepared.ok())
+    return prepared.status();
+  if (*prepared != *config_hash)
+    return error("detector configuration changed after the launch read it");
+  std::string material = "player-detector-model-migraphx-v1:" + *config_hash + ":" + std::to_string(component_id);
+  try {
+    auto status = append_file(&material, "onnx", onnx);
+    if (!status.ok())
+      return status;
+    auto external = OnnxExternalDataFiles(onnx);
+    if (!external.ok())
+      return external.status();
+    for (const auto& tensor : *external) {
+      status = append_file(&material, "external:" + tensor.generic_string(), onnx.parent_path() / tensor);
+      if (!status.ok())
+        return status;
+    }
+    if (!labels.empty()) {
+      status = append_file(&material, "labels", labels);
+      if (!status.ok())
+        return status;
+    }
+    material += ":settings:" + settings;
+    // Hashing the model must refer to the configuration bytes hashed above.
+    auto after = digest_file(config_path);
+    if (!after.ok())
+      return after.status();
+    if (*after != *config_hash)
+      return error("detector configuration changed while identifying inputs");
+    return digest_string(material);
+  } catch (const std::exception& exception) {
+    return error(exception.what());
+  }
+}
+
+absl::StatusOr<std::string> PlayerFrameMigraphxRuntimeIdentity(const std::string& program_key) {
+  if (program_key.empty())
+    return error("inference did not expose its compiled MIGraphX program; the model cache names it");
+  return digest_string("player-detector-runtime-migraphx-v1:program:" + program_key);
+}
+
 } // namespace hm::pipeline

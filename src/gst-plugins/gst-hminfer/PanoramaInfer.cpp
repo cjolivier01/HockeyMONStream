@@ -196,4 +196,11 @@ absl::StatusOr<GstElement*> CreatePanoramaInfer(
   reinterpret_cast<HmInfer*>(element)->state = state.release();
   return element;
 }
+
+absl::StatusOr<PanoramaInferModel> DescribePanoramaInfer(GstElement* infer) {
+  if (!infer || G_OBJECT_TYPE(infer) != hm_infer_get_type() || !reinterpret_cast<HmInfer*>(infer)->state)
+    return absl::InvalidArgumentError("Not a prepared panorama detector element");
+  const auto& state = *reinterpret_cast<HmInfer*>(infer)->state;
+  return PanoramaInferModel{state.settings.model.onnx, state.settings.component_id, state.detector->program_key()};
+}
 } // namespace hm::program
