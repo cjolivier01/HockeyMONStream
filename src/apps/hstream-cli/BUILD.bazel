@@ -258,6 +258,7 @@ HSTREAM_AMD_CLI_DEPS = [
     "//src/libs/program:calibration_generation",
     "//src/libs/stitching:game_config", "//src/libs/common:step_timing", "//src/libs/stitching:stitching_reframe",
     "//src/libs/media:stereo_frame_plan",
+    "//src/libs/media:clip_frames",
     "//src/libs/program:recorded_seek_camera", "//src/libs/program:streaming_program", "//src/libs/program:telemetry_config",
     "//src/libs/program:amd_video_stages",
     "//src/apps/hstream-cli/benchmark:decode_benchmark",

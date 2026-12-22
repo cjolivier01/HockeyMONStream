@@ -178,8 +178,10 @@ def check_amd_stitching_bounds(cli, configs, root, env):
     for start, options, expected in [
         ("0", ["--time-limit=0.1"], 3),
         ("0.01", ["--time-limit=0.05"], 2),
-        ("0", ["--clip-end-time=0.1"], 4),
-        ("0", ["--clip-end-time=0.1", "--time-limit=0.1", "-c", str(configs / "ds_hockey_app_config.yaml")], 4),
+        # A clip end is a length from the start, and holds as many pairs as a time limit of that length.
+        ("0", ["--clip-end-time=0.1"], 3),
+        ("0", ["--clip-end-time=0.1", "--time-limit=0.1", "-c", str(configs / "ds_hockey_app_config.yaml")], 3),
+        ("0.01", ["--clip-end-time=0.06"], 2),
     ]:
         run = subprocess.run(cmd + [f"--start-time={start}"] + options, env=env, capture_output=True,
                              text=True, timeout=60)

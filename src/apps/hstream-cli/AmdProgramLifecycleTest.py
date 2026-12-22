@@ -2306,10 +2306,15 @@ def run_case(cli, game, start, directory, case, streaming=False):
                 "limit_one", "discard", "source_eos", "video_only", "queued_end_seek"):
             # A limit also bounds where a seek can go, so the queued seek to the end runs without one.
             args.append("-t=20")
+    clip_frames = None
     if clip:
         # Start is the synchronized source time, including when supplied by the game.
         endpoint = Decimal(start) + (Decimal("0.251") if boundary or case == "clip_drain_abort" else 86400)
         args.append("--clip-end-time=" + str(endpoint))
+        if boundary or case == "clip_drain_abort":
+            # A clip holds as many pairs as a time limit of its length: the pairs whose time from the first
+            # pair is less than the length, and none after them.
+            clip_frames = math.ceil(Fraction("0.251") * recording_rate(game))
         if case == "clip_boundary":
             args.remove("--start-time=" + start)
             args.extend(["--options=playback.start_seconds=" + start, "-t=0.251"])
@@ -2385,7 +2390,8 @@ def run_case(cli, game, start, directory, case, streaming=False):
             if line.startswith("HSTREAM_AMD_FRAME "):
                 frames += 1
                 frame_times.append(int(next(word[8:] for word in line.split() if word.startswith("time-ns="))))
-                if case == "clip_drain_abort" and not acted and frame_times[-1] >= int(endpoint * 10**9):
+                if case == "clip_drain_abort" and not acted and frames >= clip_frames:
+                    # The clip's last pair is reported and the outputs are being finished.
                     acted = True
                     process.terminate()
                 if case != "clip_drain_abort" and not acted and frames >= (1 if case in ("quit_one", "archive_controls") else 20):
@@ -2464,8 +2470,12 @@ def run_case(cli, game, start, directory, case, streaming=False):
             reason = "end-boundary" if boundary else "source-eos" if seek else "interrupted"
             assert clip_result == [reason], (case, clip_result)
             if boundary:
-                boundary_ns = int(endpoint * 10**9)
-                assert len(frame_times) >= 2 and frame_times[-2] < boundary_ns <= frame_times[-1], frame_times
+                # The last pair lies less than the clip's length after the first, and the next one would not.
+                length_ns = Fraction("0.251") * 10**9
+                period = Fraction(10**9) / recording_rate(game)
+                assert frames == clip_frames, (case, frames, clip_frames)
+                covered = frame_times[-1] - frame_times[0]
+                assert covered < length_ns <= covered + period + 1, (case, frame_times)
         published = code == 0 and not seek and not discard
         assert path.exists() == published, (case, "publication")
         for kind, (filename, _) in archives.items():
