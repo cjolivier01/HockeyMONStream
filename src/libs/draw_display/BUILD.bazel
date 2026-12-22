@@ -231,7 +231,7 @@ cc_test(
     name = "scorebug_gpu_test",
     srcs = ["ScorebugGpuTest.cpp"],
     tags = ["manual", "requires-gpu"],
-    deps = [":scorebug", "//src/libs/gpu:runtime"],
+    deps = [":scorebug", ":watermark", "//src/libs/gpu:runtime"],
 )
 
 cc_library(

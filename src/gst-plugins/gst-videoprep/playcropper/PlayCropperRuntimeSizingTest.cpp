@@ -46,6 +46,14 @@ class TestPlayCropperPriv : public hm::playcropper::PlayCropperPriv {
   void expire_scoreboard_config_poll_interval() {
     scoreboard_config_poll_after_ = std::chrono::steady_clock::time_point{};
   }
+  void enable_hidden_reader() {
+    auto reader = hm::scoreboard::Reader::Create(
+        R"({"schema":"hstream-scoreboard-layout-v1","name":"fixture","size":[24,48],
+            "fields":{"period":{"number":{"digits":[[0,0,24,48]]}}}})",
+        100);
+    scoreboard_reader_ = std::move(reader.value());
+    show_scoreboard_ = false;
+  }
   void set_config_file(const std::string& config_file) {
     config_file_ = config_file;
   }
@@ -145,9 +153,31 @@ bool scoreboard_config_polling_is_rate_limited() {
   cropper.set_config_file(game_dir.string());
   NvBufSurfaceParams stitched_params{};
   const hm::surface::Surface stitched_surface(&stitched_params);
+  {
+    TestPlayCropperPriv reader(0, 1);
+    reader.set_config_file(game_dir.string());
+    reader.enable_hidden_reader();
+    const char* original = g_getenv("HSTREAM_PROGRAM_BATCH");
+    const std::optional<std::string> saved = original ? std::optional<std::string>(original) : std::nullopt;
+    g_setenv("HSTREAM_PROGRAM_BATCH", "1", TRUE);
+    const auto missing = reader.EnsureScoreboardConfigured(stitched_surface, nullptr);
+    if (saved)
+      g_setenv("HSTREAM_PROGRAM_BATCH", saved->c_str(), TRUE);
+    else
+      g_unsetenv("HSTREAM_PROGRAM_BATCH");
+    if (!absl::IsFailedPrecondition(missing) || missing.message().find("corners") == std::string::npos) {
+      std::cerr << "Detached recognition must report missing scoreboard corners before producing output\n";
+      return false;
+    }
+  }
+  // A reader with the real inset hidden still opens the initial selector.
+  // The fixture has no stitched image, so it stops at the metadata check.
+  cropper.enable_hidden_reader();
   const auto before_first_frame = std::chrono::steady_clock::now();
 
-  if (cropper.EnsureScoreboardConfigured(stitched_surface, nullptr).ok() || cropper.scoreboard_point_count() != 0) {
+  const auto interactive = cropper.EnsureScoreboardConfigured(stitched_surface, nullptr);
+  if (!absl::IsFailedPrecondition(interactive) || interactive.message().find("generation") == std::string::npos ||
+      cropper.scoreboard_point_count() != 0) {
     std::cerr << "An unconfigured scoreboard must read the game config on its first frame\n";
     return false;
   }

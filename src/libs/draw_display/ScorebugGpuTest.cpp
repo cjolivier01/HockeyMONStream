@@ -1,4 +1,5 @@
 #include "hstream/src/libs/draw_display/Scorebug.h"
+#include "hstream/src/libs/draw_display/Watermark.h"
 
 #include <array>
 #include <cstdint>
@@ -14,6 +15,53 @@ constexpr Pixel kIce{200, 201, 202, 255};
 void Check(cudaError_t result) {
   if (result != cudaSuccess)
     throw std::runtime_error(cudaGetErrorString(result));
+}
+// At 8K a legal 4x UI setting used to exceed the compositor's tile budget,
+// which stopped Program as soon as it tried to draw the scoreboard.
+void CheckLargeArchive(cudaStream_t stream) {
+  namespace graphics = hm::draw_display::analytics;
+  constexpr unsigned width = 7680, height = 4320;
+  const size_t pitch = width * sizeof(Pixel);
+  void* pixels = nullptr;
+  Check(cudaMallocAsync(&pixels, pitch * height, stream));
+  Check(cudaMemsetAsync(pixels, 0, pitch * height, stream));
+  graphics::Compositor renderer;
+  graphics::ImageView image{pixels, pitch, width, height, graphics::PixelFormat::kRgba8};
+  hm::scoreboard::Observation reading{};
+  reading.fields = {
+      {"home_score", "123"},
+      {"away_score", "321"},
+      {"game_clock", "19:59"},
+      {"period", "10"},
+      {"home_shots", "121"},
+      {"away_shots", "199"}};
+  for (const char* team : {"home", "away"}) {
+    for (int slot = 1; slot <= 3; ++slot) {
+      std::string key = std::string(team) + "_penalty_" + std::to_string(slot);
+      reading.fields[key + "_player"] = "99";
+      reading.fields[key + "_clock"] = "12:34";
+    }
+  }
+  for (const bool both : {false, true}) {
+    graphics::CommandList commands;
+    if (!hm::draw_display::AppendWatermark(&commands, width, height) ||
+        !hm::draw_display::AppendScorebug(
+            &commands,
+            reading,
+            width,
+            height,
+            hm::scoreboard::Position::kUpperRight,
+            4,
+            both ? 320 : 0,
+            both ? 160 : 0))
+      throw std::runtime_error("Cannot place 8K scoreboard");
+    const auto result = renderer.Render(image, commands, stream);
+    if (result.status != graphics::RenderStatus::kOk || !result.launched)
+      throw std::runtime_error("8K scoreboard exceeded rendering capacity");
+    Check(cudaStreamSynchronize(stream));
+  }
+  Check(cudaFreeAsync(pixels, stream));
+  Check(cudaStreamSynchronize(stream));
 }
 } // namespace
 
@@ -70,6 +118,7 @@ int main() {
     }
     Check(cudaFreeAsync(device, stream));
     Check(cudaStreamSynchronize(stream));
+    CheckLargeArchive(stream);
     Check(cudaStreamDestroy(stream));
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

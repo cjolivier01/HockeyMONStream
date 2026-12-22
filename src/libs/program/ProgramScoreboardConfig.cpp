@@ -107,8 +107,6 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     const auto polygon = independent
         ? (*camera)["polygon"]
         : CropSetting(config, "rink.scoreboard.perspective_polygon", "scoreboard-perspective-polygon");
-    if (polygon.IsNull() && !real)
-      return std::nullopt;
     if (polygon.IsNull())
       return absl::FailedPreconditionError("AMD scoreboard requires a saved polygon; select it before playback");
     ProgramScoreboardConfig result;

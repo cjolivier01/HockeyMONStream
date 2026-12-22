@@ -129,6 +129,14 @@ int main(int argc, char** argv) {
         result->panoramic_readings && result->saved_generation == "saved" && entries.at("show-scoreboard") == "0" &&
             entries.count("scoreboard-perspective-polygon"),
         "A hidden board must retain its reading clock and corners");
+    auto missing = YAML::Clone(reading);
+    missing["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node();
+    missing["rink"]["scoreboard"]["display"] = "generated";
+    for (const char* visible : {"0", "1"}) {
+      const auto incomplete = resolve(missing, {std::string("pipeline.hmplaycropper.show-scoreboard=") + visible});
+      Check(!incomplete.ok() && absl::IsFailedPrecondition(incomplete.status()),
+            "Explicit recognition without corners must report the missing calibration");
+    }
     auto payload = hm::program::DecodeReadingProperty(entries.at("scoreboard-readings"));
     Check(
         payload.ok() && payload->display == hm::scoreboard::DisplayMode::kBoth && payload->profile == profile &&

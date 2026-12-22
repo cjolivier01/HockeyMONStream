@@ -104,8 +104,13 @@ struct Rect {
 // Choose between the strip below the real inset and the space beside it.
 // With equally legible placements, keep both boards against the same edge.
 Rect Place(float board_w, float board_h, int w, int h, Position anchor, double scale, int real_w, int real_h) {
+  // The compositor bins the filled plate into 16-pixel tiles. Size against
+  // the largest penalty panel so a new penalty cannot overflow that table
+  // mid-game. Leave space for partially covered edge tiles and the watermark.
+  constexpr double tile_pixels = analytics::kTileSize * analytics::kTileSize;
+  const double max_zoom = std::sqrt(.75 * analytics::kMaximumActiveTiles * tile_pixels / (kFullWidth * kFullHeight));
   const float desired =
-      std::min<double>({w / board_w, h / board_h, std::max(.74, std::min(w / 1920., h / 1080.)) * scale});
+      std::min<double>({w / board_w, h / board_h, max_zoom, std::max(.74, std::min(w / 1920., h / 1080.)) * scale});
   const float margin = std::min(14.F * desired, std::min(w, h) * .02F);
   const auto anchored = [anchor](float available) {
     return anchor == Position::kUpperCenter ? available * .5F : anchor == Position::kUpperRight ? available : 0.F;

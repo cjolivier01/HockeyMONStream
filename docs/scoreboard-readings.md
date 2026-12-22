@@ -13,6 +13,8 @@ for the next Play. **Real board** shows the perspective-corrected camera image.
 and penalties. **Real board and graphic** shows them together. **Hide scoreboard** keeps the ice
 clear. A selected layout continues producing readings with the artwork hidden.
 The usual scoreboard position, scale and Show Scoreboard settings still apply.
+At large scales the generated graphic fits within both the picture and the
+GPU drawing budget, including room for penalty rows.
 
 The bundled layouts are `eagles` and `city-national`. The game configuration
 can select one for recorded or live playback. For example, in
@@ -31,7 +33,9 @@ The defaults preserve the real inset and leave recognition off. A layout can
 also be an absolute path to a custom JSON file on the processing host. The
 web workspace can select installed layouts. Use the saved scoreboard corners
 for the chosen source. The selector finds the board's outline, and the layout
-identifies the digit and separator positions within it.
+identifies the digit and separator positions within it. In interactive NVIDIA
+playback a missing selection opens the selector. A detached run or AMD Program
+launch needs saved corners before it can read the board.
 
 The default interval is one second. A 100 ms interval can follow tenths in
 the last minute. On each due frame, Program immediately emits a line beginning

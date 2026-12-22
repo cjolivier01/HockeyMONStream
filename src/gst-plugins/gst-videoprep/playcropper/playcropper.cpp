@@ -1135,14 +1135,14 @@ absl::Status PlayCropperPriv::EnsureScoreboardPerspectiveConfigured(
     if (reload_status.code() != absl::StatusCode::kNotFound) {
       return reload_status;
     }
-    if (!ShowRealScoreboard() || scoreboard_configure_attempted_) {
+    const bool detached = g_strcmp0(g_getenv("HSTREAM_PROGRAM_BATCH"), "1") == 0;
+    const bool prompts_disabled = g_strcmp0(g_getenv("HM_NO_SCOREBOARD"), "1") == 0;
+    if (scoreboard_reader_ && (detached || prompts_disabled))
+      return absl::FailedPreconditionError(
+          "Scoreboard readings require saved scoreboard corners. Select the board before running with prompts disabled.");
+    if (scoreboard_configure_attempted_ || detached)
       return absl::OkStatus();
-    }
     scoreboard_configure_attempted_ = true;
-    // A detached archive uses a saved scoreboard. With no saved corners there
-    // is no operator to answer the selector and no selection to persist.
-    if (g_strcmp0(g_getenv("HSTREAM_PROGRAM_BATCH"), "1") == 0)
-      return absl::OkStatus();
   }
 
   if (config_file_.empty()) {
