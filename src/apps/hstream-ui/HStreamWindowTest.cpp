@@ -21200,6 +21200,13 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
                 frame_count() > frames_at_cancel && !window->completeLogText().contains("pipeline stop requested"),
             "Canceling Stop must keep checked Play processing frames"))
       return false;
+    // The footer's Select scoreboard and Position reach the shared cropper, which a run that records plays
+    // on. The game needs saved corners: the dialog is cancelled once and saved once as it opened.
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_SCOREBOARD_CONTROLS") &&
+        !expect(
+            exercise_scoreboard_controls(window, qEnvironmentVariable("HSTREAM_UI_E2E_ARTIFACT_DIR")),
+            "AMD Program must take the footer's scoreboard selection and placement"))
+      return false;
   } else if (!exercise_amd_program_preview_controls(window, render, tabs, surface)) {
     return false;
   }

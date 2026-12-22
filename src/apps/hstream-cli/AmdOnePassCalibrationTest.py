@@ -11,16 +11,16 @@ import tempfile
 
 import yaml
 
-from AmdProgramLifecycleTest import clean_environment, telemetry_run
+from AmdProgramLifecycleTest import clean_environment, scoreboard_corners, telemetry_run, write_scoreboard_corners
 
 
-def run(cli, game, start, env, *extra, succeeds=True, width=2048):
+def run(cli, game, start, env, *extra, succeeds=True, width=2048, scoreboard="0"):
     command = [cli, "-g", game.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
                "--start-time=" + start, "-t=0.25",
                "--options=stitching.control_point_matcher=akaze-hamming,stitching.control_point_filtering.epipolar_ransac=true,"
                "stitching.control_point_filtering.homography_consistency=true,pipeline.hmstitcher.calibration-frame-count=1,"
                f"stitching.max_output_width={width},stitching.rink_mask_frame_time=-00:00:01,telemetry.enabled=0,"
-               "pipeline.hmplaycropper.show-scoreboard=0",
+               "pipeline.hmplaycropper.show-scoreboard=" + scoreboard,
                "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml", *extra]
     result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, env=env, timeout=900)
@@ -162,17 +162,31 @@ def main():
 
         check_db_restart_edit(cli, game, start, env)
 
-        # An ordinary Play changing only the sampled mask frame keeps the solved alignment.
-        retimed = run(cli, game, start, env, "--options=stitching.rink_mask_frame_time=-2")
+        # An ordinary Play changing only the sampled mask frame keeps the solved alignment. This one draws
+        # the scoreboard, which nobody has chosen corners for: it plays on the shared graph, whose cropper is
+        # the one that asks. HM_NO_SCOREBOARD=1 has it ask nobody and save the four zeros.
+        unattended = dict(env, HM_NO_SCOREBOARD="1")
+        shared_graph = "HSTREAM_HIGH_BIT_DEPTH mode=forced-on "
+        zeros = [[0, 0]] * 4
+        assert scoreboard_corners(config) is None, scoreboard_corners(config)
+        retimed = run(cli, game, start, unattended, "--options=stitching.rink_mask_frame_time=-2", scoreboard="1")
         assert check_restart(retimed) > 0
+        assert shared_graph in retimed and scoreboard_corners(config) == zeros, (
+            scoreboard_corners(config), retimed[-3000:])
         saved = yaml.safe_load(config.read_text())
         calibration = saved["hstream_ui"]["stitching_calibration"]
         assert saved["rink"]["mask_frame"]["selection"] == "-00:00:02"
         assert calibration["invalidation_id"] == owner and (state / "stitching_generation_id").read_bytes() == generation
 
-        # Changing only the effective canvas limit invalidates the maps at ordinary Play entry.
-        resized = run(cli, game, start, env, "--options=stitching.rink_mask_frame_time=-2", width=1536)
+        # Changing only the effective canvas limit invalidates the maps at ordinary Play entry. The launch
+        # has corners saved for the output it replaces, and calibration retires them: the Program that follows
+        # has none, and takes the runner that can ask for them although the launch did not start on it.
+        write_scoreboard_corners(config, [[10, 10], [200, 10], [200, 100], [10, 100]])
+        resized = run(cli, game, start, unattended, "--options=stitching.rink_mask_frame_time=-2", width=1536,
+                      scoreboard="1")
         check_restart(resized)
+        assert shared_graph in resized and scoreboard_corners(config) == zeros, (
+            scoreboard_corners(config), resized[-3000:])
         saved = yaml.safe_load(config.read_text())
         calibration = saved["hstream_ui"]["stitching_calibration"]
         assert calibration["invalidation_id"] != owner
