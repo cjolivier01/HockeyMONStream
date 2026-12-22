@@ -326,7 +326,31 @@ edit. The one-second run delivered 60 frames on each Radeon and 63 at the
 NVIDIA sink. Saving a fixed 150° horizontal field of view on that recording
 also produced identical projects, maps and a 2,047×1,114 panorama on all three
 GPUs. Exact clip lengths, other saved-view edits, diagnostic frame capture for
-Qt seek verification, live rotation and map assistance remain open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
+Qt seek verification and live rotation remain open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
+
+The Rink map editor's mask assistance works in a ROCm desktop. With the saved
+ice mask missing or of another size, **Use rink mask** starts the AMD CLI's
+calibration-only run with the ice mask, shows the progress that run reports,
+checks the mask it published against the editor's own calibration and suggests
+the far-board line and the near-board arc from it. Nothing refused it at
+`ae015b6d8`: the launch, the options and the mask check were already there, and
+it had not been run. Two endings were wrong. The run claims the game for
+itself, and the editor killed it half a second after **Stop**, which left the
+game owned by a dead process from the mask stage on. A stopped run now gets
+`workflow.shutdown_timeout_seconds` to end by itself, and the AMD runner gives
+the game back within about three seconds. And on the RX 9060 XT host a mask
+pass that failed never ended: the videoprep element kept each input its failed
+stitcher turned down, the camera converters ran out of pool buffers, and the
+graph could not be stopped. The element now releases an input that is turned
+down, on both backends.
+On the Radeon 780M and the RX 9060 XT the editor prepared a missing mask and a
+stale one and added its two suggestions. Pressed in the mask stage, **Stop**
+ended the run in 1.9 s and 2.1 s and left no owner, and the next attempt
+prepared the mask. With the rink model absent the run ended with an error on
+both, the editor reported it, and the next attempt prepared the mask. The
+desktop window gave the same on both GPUs. The RTX 4090 passes the same
+checks, except that a stopped run leaves the game owned, as it did before.
+[Mask run, checks and limits](amd-gpu.md#rink-map-editors-mask-run)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
@@ -354,6 +378,24 @@ already had them.
   played the same copy before.
 - **`stitching_experiment_dialog_test` failed once in a full run on rocky** and
   passed five times alone.
+- **A Stop of the Rink map editor's mask run leaves an NVIDIA game owned.** The
+  run claims the game for itself, and **Stop** sends SIGTERM to its process
+  group. Outside player-model preparation the NVIDIA launcher has no handler
+  for that signal, so the run dies with its claim: after a Stop three seconds
+  in, or in the mask stage, `_hockeymon/game-operation.yaml` names a dead
+  `pipeline` owner, the next **Use rink mask** fails with "Game is owned by
+  pipeline ...; wait for confirmed completion or cancellation cleanup", and
+  the game needs **Review ownership**. `master` does the same. The AMD
+  launcher installs a handler when it takes its claim (`ClaimPipelineGame`)
+  and gives the game back. The same handler in the NVIDIA launcher would close
+  this.
+- **A stopped or failed mask run records `rink_mask_status` differently.** The
+  NVIDIA configurator writes `rink_mask_status: pending` and
+  `artifacts_invalidated: true` when it starts a mask over a complete
+  alignment. The AMD launcher leaves the record as it found it until the mask
+  is published. Both end at `complete` on success, and neither reads
+  `complete` without checking the mask file against the output generation, so
+  the next run on either backend makes the mask.
 - **The ROCm desktop sets `GST_GL_WINDOW` once its application object
   exists**, because Qt's `-platform` option decides the window system. Qt's
   threads and the diagnostics writer run by then, and with glibc before 2.41
@@ -1746,7 +1788,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Automatic calibration, stitching calibration mode, reframe, and their CLI options | Fresh Program and Stitched-only calibration work. Both AMD GPUs and the RTX 4090 produced identical maps for saved leveling and projection edits with the same Hugin tool. Standalone clean passed with and without an expected generation. Other saved-view edits remain open. | 9a |
 | Timed rink mask | The graph passed on both AMD GPUs. Normal CLI Play generated its timed mask and reached Program on the Radeon 780M. | 9b |
 | Live rotation | Missing | 9b: a changed output regenerates the mask |
-| Rink map editor's mask assistance | Missing | 9b |
+| Rink map editor's mask assistance | Have. The editor starts the AMD CLI's mask run for a missing or stale mask, shows its progress and takes the mask after the same check as on NVIDIA. A stopped run and a failed run give the game back. | 9b |
 | Stitching experiments, player frame scan, match editor | Refused | 9c |
 | Interactive scoreboard selection and proposals | Missing | 9d |
 | Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. DINOv2-S/14 has standalone team results on both GPUs. Streaming team assignment is open. |

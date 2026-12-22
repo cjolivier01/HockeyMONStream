@@ -505,6 +505,11 @@ all enabled observations, and returns the shared feature catalog, projected
 layout, detection contours, mask assistance and partial/inconsistent/ready
 state. Automatic suggestions must be reviewed before a separate Save.
 The canonical baseline supplies rink dimensions to both interfaces.
+Mask assistance (`use_mask`) starts the same `hstream-cli` mask run as the
+desktop editor, on the request's clone. A cancelled request asks that run to
+end and gives it `workflow.shutdown_timeout_seconds` before killing it, as the
+desktop does; the outer supervisor's containment of every descendant is
+unchanged.
 
 Only a successful `rink-map-save` receipt can become the selected calibration;
 Read and Update retain drafts without replacing the original source. Empty

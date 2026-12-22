@@ -141,6 +141,15 @@ mark selection, and the quality of the source calibration.
 editor runs the native mask-preparation pipeline with a cancellable progress
 dialog, then validates the published result before continuing. Successful process
 exit alone is insufficient. Failure or cancellation retains all previous marks.
+The pipeline is the build's own `hstream-cli`, NVIDIA or AMD, started as a
+calibration-only run with the ice mask into the `FAKE` sink for one second. It
+claims the game for itself while it runs. **Stop** asks it to end and waits for
+it to give the game back, for at most `workflow.shutdown_timeout_seconds`
+before it is killed: a run that is killed leaves the game owned, and **Review
+ownership** in the main window then has to release it. The status line says
+"Stopping rink analysis…" meanwhile. The AMD runner ends within about three
+seconds. The NVIDIA runner has no handler for that signal and leaves its
+claim; see "Seen along the way" in `docs/gpu-backend-parity-design.md`.
 With a valid mask, it proposes a far straight-board
 line and a smooth near-board arc wherever there is enough support. Both rows start
 unchecked and say **mask · review**. Guidance selects the next useful landmark;
@@ -440,7 +449,29 @@ QT_QPA_PLATFORM=offscreen bazel-bin/src/apps/hstream-ui/rink_map_dialog_test \
 ```
 
 This uses the production preparation callback and verifies that the replacement
-mask supplies board suggestions. It does not save landmark changes.
+mask supplies board suggestions. It does not save landmark changes. It prints
+each progress text the editor shows. A ROCm build runs the same command with
+its own `hstream-cli` (`--config=opt --config=rocm`, and the binaries of that
+build's output tree, not the `bazel-bin` symlink).
+
+A seventh argument presses the progress dialog's **Stop** once the progress
+shows that text, and the check then requires the editor's stopped state with
+no suggestion added:
+
+```sh
+QT_QPA_PLATFORM=offscreen .../rink_map_dialog_test \
+  --prepare-mask /path/to/copied-game .../hstream-cli \
+  "$PWD/configs/ds_hockey_app_config.yaml" /tmp/rink-mask-stopped.png \
+  "Looking for the ice surface"
+```
+
+A `_hockeymon/game-operation.yaml` that is still there afterwards means the
+stopped run did not give the game back. `rink_map_dialog_test` itself, without
+arguments, holds the same preparation callback against a stand-in runner: its
+command line, which the AMD option parser must read as the same run, its
+directory and environment, the progress it relays, a run that needs longer
+than half a second to stop and what the editor says meanwhile, a failing run
+and one that publishes no mask.
 
 For an isolated copied game only, append a marks file and `--save-reviewed-map`
 to save a fitted fixture. `playback_rink_map_test --load-game <copied-game>`
