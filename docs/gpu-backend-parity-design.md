@@ -360,7 +360,7 @@ Which runner the CLI runs by default did not change.
 
 The lifecycle lists played the harness's game with the calibration of
 November 18. Through the standard CLI the list also passed against the
-compact calibration, 46 of 46 on the 780M. The desktop played a copy with the
+compact calibration, 46 of 46 on each GPU. The desktop played a copy with the
 compact calibration, on ripper on a private display the card accelerates and
 on rocky on a virtual display with software GL
 ([the displays](amd-gpu.md#desktop-program-preview)).
@@ -416,7 +416,14 @@ measured beside it, and both are above the 5.284 of November 29 that the
 budget names. The shared graph holds 662 MiB more at its peak, which is
 6,777 MiB on the device of the card's 8,144. It read the desktop's
 structural file here, with the FP32 detector, two stitcher buffers and three
-cropper buffers.
+cropper buffers. Runs of three seconds, whose peaks for these two were the
+long runs' to the MiB, give the rest above the idle card:
+
+| Peak GPU memory above idle | FP32 detector | FP16 detector |
+| --- | --- | --- |
+| Default runner | 5,395 MiB | 5,182 MiB |
+| Shared graph, the desktop's structural file | 6,057 MiB | 5,869 and 5,916 MiB |
+| Shared graph, the first-party file: one stitcher and one cropper buffer | | 5,645 MiB |
 
 What stands between the shared graph and the default:
 
@@ -434,8 +441,9 @@ What stands between the shared graph and the default:
   hold today (`bazel/licence.bzl`).
 - **Memory on the 8 GiB card.** From the desktop's file the shared graph
   peaked at 6,777 MiB of the card's 8,144 on the reference run, 662 MiB above
-  the default runner. What the first-party file's single stitcher and cropper
-  buffers and its FP16 detector give back was not measured.
+  the default runner. The first-party file's FP16 detector and single
+  stitcher and cropper buffers give back about 410 MiB of that, and leave the
+  shared graph 250 MiB above the default runner with its FP32 detector.
 - **What only the shared graph refuses.** Laplacian blending with a
   `stitching.max_blend_levels` other than eleven, which the default runner
   takes: with six levels the default runner played and the shared graph
@@ -478,10 +486,12 @@ What stands between the shared graph and the default:
   restarts into the shared graph. `amd_managed_telemetry_test` has to pass
   against the shared graph too. Its unmanaged desktop case expects the default
   runner's frame record (`expected legacy frames`) and changes with the
-  cutover. On December 22 it stopped on the RX 9060 XT at
-  `cancel-during-admission`, the same way with the variable and without it:
-  the launch failed after it had read the saved configuration and before it
-  claimed the game, which is before a runner is chosen.
+  cutover. On December 22 it stopped at `cancel-during-admission`, on the
+  RX 9060 XT at master as at the head, with the variable and without it, and
+  on the 780M: the launch failed after it had read the saved configuration
+  and before it claimed the game, which is before a runner is chosen. The
+  same step passes when it is run by itself with the checkout's configuration
+  directory.
 - **The package** and the installed runs, as milestone 8 lists them.
 
 ### Seen along the way
