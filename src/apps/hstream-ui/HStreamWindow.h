@@ -1127,7 +1127,7 @@ class HStreamWindow : public QMainWindow {
   QString scoreboard_layout_reason_;
   QString scoreboard_layout_game_;
   std::unique_ptr<QTemporaryDir> scoreboard_frame_directory_;
-  bool scoreboard_playback_frame_ready_{false};
+  QString scoreboard_playback_frame_reason_;
   quint64 scoreboard_manage_pause_{0};
   QJsonObject scoreboard_catalog_;
   QString scoreboard_catalog_error_;

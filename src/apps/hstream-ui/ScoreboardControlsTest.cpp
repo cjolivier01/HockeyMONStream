@@ -69,8 +69,13 @@ struct HStreamWindowTestAccess {
                              .toJson();
       return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
     };
-    window.handlePipelineOutputLine("HSTREAM_SCOREBOARD_LAYOUT_READY source=stitched", false);
     auto* manage = window.scoreboard_manage_layouts_;
+    window.handlePipelineOutputLine("HSTREAM_SCOREBOARD_LAYOUT_READY source=none reason=camera-unavailable", false);
+    ok &= !manage->isEnabled() && manage->toolTip().contains("scoreboard camera source") &&
+        manage->toolTip().contains("restart playback");
+    window.handlePipelineOutputLine("HSTREAM_SCOREBOARD_LAYOUT_READY source=none reason=corners", false);
+    ok &= !manage->isEnabled() && manage->toolTip().contains("four scoreboard corners");
+    window.handlePipelineOutputLine("HSTREAM_SCOREBOARD_LAYOUT_READY source=stitched", false);
     ok &= manage->isEnabled();
     bool sawFrame = false;
     auto closeEditor = [&] {

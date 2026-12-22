@@ -13098,7 +13098,7 @@ void HStreamWindow::startPipeline() {
   env.insert("HSTREAM_GAME_OPERATION_TOKEN", QString::fromStdString(operation_token_));
   env.insert(hm::stitching::failure::kBindingEnvironment, QString::fromStdString(calibration_failure_binding_));
   scoreboard_manage_pause_ = 0;
-  scoreboard_playback_frame_ready_ = false;
+  scoreboard_playback_frame_reason_ = tr("Wait for a calibrated scoreboard frame from playback.");
   scoreboard_frame_directory_.reset();
   env.remove("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
   if (!backend_.isHockeyMon()) {
@@ -14032,8 +14032,20 @@ void HStreamWindow::handlePipelineOutputLine(const QString& line, bool stderr_ou
   }
   recordStitchingCalibrationDiagnostic(trimmed);
   if (trimmed.startsWith("HSTREAM_SCOREBOARD_LAYOUT_READY source=")) {
-    scoreboard_playback_frame_ready_ = trimmed == "HSTREAM_SCOREBOARD_LAYOUT_READY source=stitched" ||
-        trimmed == "HSTREAM_SCOREBOARD_LAYOUT_READY source=camera";
+    if (trimmed == "HSTREAM_SCOREBOARD_LAYOUT_READY source=stitched" ||
+        trimmed == "HSTREAM_SCOREBOARD_LAYOUT_READY source=camera") {
+      scoreboard_playback_frame_reason_.clear();
+    } else {
+      static const QMap<QString, QString> reasons{
+          {"camera-unavailable",
+           tr("Check the scoreboard camera source and its time offset, then seek or restart playback.")},
+          {"corners", tr("Select the four scoreboard corners for this game.")},
+          {"clock", tr("This source has no usable recording clock for scoreboard capture.")},
+          {"capture", tr("Check the scoreboard capture settings and restart playback.")},
+          {"camera-wait", tr("Wait until the synchronized scoreboard camera reaches its start time.")}};
+      scoreboard_playback_frame_reason_ =
+          reasons.value(trimmed.section(" reason=", 1), tr("Wait for a calibrated scoreboard frame from playback."));
+    }
     updateScoreboardControls();
     return;
   }
@@ -18244,14 +18256,13 @@ void HStreamWindow::updateScoreboardControls() {
       active_run_game_id_ == game_id_edit_->text().trimmed() && !isCalibrationRun() && !isArchiveFinalizing() &&
       !selecting && !calibration_pending_ && !pipeline_stop_requested_) {
     if (pending_process_pause_generation_ || pending_process_resume_generation_ || pending_playback_seek_generation_ ||
-        playback_seek_recovery_generation_ || !pending_scoreboard_property_.isEmpty())
+        playback_seek_recovery_generation_ || !pending_scoreboard_property_.isEmpty() ||
+        live_rotation_authorization_pending_ || (live_rotation_config_owner_ && live_rotation_config_owner_->pending()))
       reason = "Wait for the playback change to finish.";
     else if (!scoreboard_frame_directory_ || !scoreboard_frame_directory_->isValid())
       reason = "Restart playback to prepare a private scoreboard frame.";
-    else if (!scoreboard_playback_frame_ready_)
-      reason = "Wait for a stitched frame with calibrated scoreboard corners.";
     else
-      reason.clear();
+      reason = scoreboard_playback_frame_reason_;
   } else if (!editable || scoreboard_layout_game_busy_)
     reason = "Finish or stop the current operation before managing scoreboard layouts.";
   else if (scoreboard_layout_game_ != gameDirectory(game_id_edit_->text().trimmed()))
