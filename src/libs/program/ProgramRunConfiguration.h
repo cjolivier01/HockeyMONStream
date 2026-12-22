@@ -66,7 +66,9 @@ absl::StatusOr<uint64_t> CameraStartNs(double frames, int fps_n, int fps_d);
 // Makes `referenced_files`, the archive's list of configuration files, hold
 // the text the launch parsed for each of `texts`: a file changed or removed
 // since the launch read it is archived as it was read. An entry is matched by
-// its path and added where the list has none.
+// its path and added where the list has none. An entry that names the same
+// file under another path, as one reached through a link does, is taken out:
+// the list holds each of these files once, under the launch's path.
 void UseLaunchTexts(
     YAML::Node& referenced_files,
     const std::vector<std::pair<std::filesystem::path, std::string>>& texts);

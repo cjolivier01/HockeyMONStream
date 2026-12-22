@@ -78,6 +78,19 @@ void UseLaunchTexts(
     }
     found["contents"] = text;
     found["status"] = "captured";
+    // The same file under another spelling is one file. A structural file in a
+    // runfiles tree names its neighbours through links, while the launch names
+    // what the links lead to, and a reader that looks a configuration up by
+    // its file name refuses two entries as ambiguous.
+    YAML::Node kept(YAML::NodeType::Sequence);
+    for (const auto& entry : referenced_files) {
+      std::error_code missing;
+      if (entry["path"] && entry["path"].as<std::string>() != path &&
+          std::filesystem::equivalent(entry["path"].as<std::string>(), path, missing))
+        continue;
+      kept.push_back(entry);
+    }
+    referenced_files = kept;
   }
 }
 } // namespace hm::program
