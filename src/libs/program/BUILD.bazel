@@ -712,6 +712,21 @@ cc_test(
     deps = [":telemetry_config"],
 )
 
+# HSTREAM_AMD_PROGRAM_RUNNER: the runner one launch of the ROCm CLI is asked for.
+cc_library(
+    name = "runner",
+    srcs = ["ProgramRunner.cpp"],
+    hdrs = ["ProgramRunner.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["@com_google_absl//absl/status:statusor"],
+)
+
+cc_test(
+    name = "runner_test",
+    srcs = ["ProgramRunnerTest.cpp"],
+    deps = [":runner"],
+)
+
 cc_library(
     name = "rink_framing",
     srcs = ["ProgramRinkFraming.cpp"],

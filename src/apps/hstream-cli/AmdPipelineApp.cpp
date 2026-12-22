@@ -71,6 +71,7 @@
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/program/ProgramRunConfiguration.h"
+#include "hstream/src/libs/program/ProgramRunner.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/ProgramTelemetryConfig.h"
@@ -776,6 +777,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   if (kStreamingByDefault)
     Require(args.applications.empty(), "Streaming Program supports the bundled saved archive configuration only");
+  // HSTREAM_AMD_PROGRAM_RUNNER=streaming asks this launch for the shared graph, with the launch's own
+  // application file: what a run that records telemetry already gets. A value that names no runner is
+  // refused, by the build that runs the shared graph anyway too.
+  const bool streaming_requested =
+      Take(hm::program::StreamingRunnerRequested(std::getenv(hm::program::kProgramRunnerVariable))) ||
+      kStreamingByDefault;
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||
       args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE") || args.sinks.count("ENCODE_STITCHED_FILE");
   const auto root = Take(hm::baseline_config::resolve_root());
@@ -808,7 +815,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       : Take(
             hm::program::ResolveProgramTelemetryConfig(
                 launch.configuration, launch.game, args.game, telemetry_launch, managed_work));
-  const bool streaming = kStreamingByDefault || !telemetry.directory.empty();
+  const bool streaming = streaming_requested || !telemetry.directory.empty();
   hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
   if (interrupted.load(std::memory_order_relaxed))
     throw Failure(absl::CancelledError("Program cancelled during startup"));
