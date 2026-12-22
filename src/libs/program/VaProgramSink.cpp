@@ -53,7 +53,7 @@ struct PreviewEpoch {
   // Draw no picture older than this, the one glimagesink holds included.
   // Zero draws any picture.
   GstClockTime drawn_from;
-  std::atomic<bool> observed{false};
+  std::atomic<GstClockTime> drawn_pts{GST_CLOCK_TIME_NONE};
   bool presented{false}; // Processing owner only.
   PreviewEpoch(bool visible, GstClockTime time, GstClockTime drawn_from)
       : visible(visible), minimum_time(time), drawn_from(drawn_from) {}
@@ -83,7 +83,7 @@ gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpoi
     return TRUE;
   }
   if (current)
-    epoch->observed.store(true, std::memory_order_release);
+    epoch->drawn_pts.store(GST_BUFFER_PTS(buffer), std::memory_order_release);
   state->pictures.fetch_add(1, std::memory_order_relaxed);
   return FALSE; // Let glimagesink render the imported GPU texture.
 }
@@ -679,7 +679,7 @@ absl::StatusOr<bool> VaProgramSink::PreviewReady() {
   if (!impl.preview)
     return absl::FailedPreconditionError("Readiness requires a Program preview");
   const auto epoch = std::atomic_load(&impl.preview->epoch);
-  if (!epoch->visible || !epoch->observed.load(std::memory_order_acquire))
+  if (!epoch->visible || !GST_CLOCK_TIME_IS_VALID(epoch->drawn_pts.load(std::memory_order_acquire)))
     return false;
   if (!epoch->presented) {
     FencePreview(impl.sink);
@@ -689,6 +689,25 @@ absl::StatusOr<bool> VaProgramSink::PreviewReady() {
     epoch->presented = true;
   }
   return true;
+}
+GstClockTime VaProgramSink::PausedPreviewPts() {
+  auto& impl = *impl_;
+  if (!impl.preview || !impl.paused || !impl.Poll().ok())
+    return GST_CLOCK_TIME_NONE;
+  GstState state = GST_STATE_VOID_PENDING;
+  // A PAUSED request can still have a preroll draw outstanding. If a
+  // settled output has no more pictures to complete it, decline capture.
+  const auto settled = gst_element_get_state(impl.pipeline, &state, nullptr, 0);
+  if (settled == GST_STATE_CHANGE_FAILURE)
+    return GST_CLOCK_TIME_NONE;
+  FencePreview(impl.sink);
+  const auto epoch = std::atomic_load(&impl.preview->epoch);
+  const auto drawn = epoch->drawn_pts.load(std::memory_order_acquire);
+  // An empty queue can wait indefinitely for a future preroll. If its
+  // final submitted picture already drew, no later picture can replace it.
+  if (!epoch->visible || (drawn != impl.previous && (settled == GST_STATE_CHANGE_ASYNC || state != GST_STATE_PAUSED)))
+    return GST_CLOCK_TIME_NONE;
+  return drawn;
 }
 absl::StatusOr<VaProgramSink::PreviewDraws> VaProgramSink::PreviewDrawn() {
   auto& impl = *impl_;

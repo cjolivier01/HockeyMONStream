@@ -1969,8 +1969,15 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           [] { Stop(SIGINT); },
       }));
   if (layout_frame)
-    control->SetPauseCapture(
-        [&](uint64_t generation) { hm::scoreboard::PausedLayoutFrame::Publish(layout_frame, generation); });
+    control->SetPauseCapture([&](uint64_t generation) {
+      std::optional<GstClockTime> presented;
+      if (preview_output && (args.preview_windows.empty() || preview_channel == "program")) {
+        const auto drawn = preview_output->PausedPreviewPts();
+        presented =
+            GST_CLOCK_TIME_IS_VALID(drawn) && drawn < GST_CLOCK_TIME_NONE - first ? first + drawn : GST_CLOCK_TIME_NONE;
+      }
+      hm::scoreboard::PausedLayoutFrame::Publish(layout_frame, generation, presented);
+    });
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   if (layout_frame)
     hm::scoreboard::PausedLayoutFrame::Announce(layout_frame);

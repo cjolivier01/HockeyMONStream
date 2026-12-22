@@ -537,6 +537,8 @@ struct RendererState {
   guint64 ready_generation{G_MAXUINT64};
   guint64 presented_generation{G_MAXUINT64};
   GstClockTime presented_pts{GST_CLOCK_TIME_NONE};
+  GstClockTime presented_frame_pts{GST_CLOCK_TIME_NONE};
+  bool presentation_held = false;
   // Test launch opt-in. Copy bounded scalar metadata with the rendered pixels;
   // no buffer retention, pixel readback, serialization or I/O during rendering.
   const bool capture_metadata_enabled{g_strcmp0(g_getenv("HSTREAM_PREVIEW_CAPTURE_METADATA"), "1") == 0};
@@ -930,12 +932,17 @@ void report_rink_map_frame(RendererState* state, const char* reason) {
   }
 }
 
-PreviewOverlays collect_preview_overlays(GstHmGpuPreviewSink* self, GstBuffer* buffer) {
+PreviewOverlays collect_preview_overlays(
+    GstHmGpuPreviewSink* self,
+    GstBuffer* buffer,
+    GstClockTime* frame_pts = nullptr) {
   RendererState* state = self->state;
   NvDsBatchMeta* batch_meta = gst_buffer_get_nvds_batch_meta(buffer);
   const auto* frame_meta = batch_meta && batch_meta->frame_meta_list
       ? static_cast<const NvDsFrameMeta*>(batch_meta->frame_meta_list->data)
       : nullptr;
+  if (frame_pts)
+    *frame_pts = frame_meta && !batch_meta->frame_meta_list->next ? frame_meta->buf_pts : GST_CLOCK_TIME_NONE;
   const hm::gpu_preview::PreviewOverlayOptions options{
       state->channel,
       state->negotiated_width,
@@ -1349,7 +1356,7 @@ gboolean preview_sink_set_caps(GstBaseSink* base_sink, GstCaps* caps) noexcept {
         post_sink_failure(self, "could not retire the previous preview texture size");
         return TRUE;
       }
-      state->presented_pts = GST_CLOCK_TIME_NONE;
+      state->presented_pts = state->presented_frame_pts = GST_CLOCK_TIME_NONE;
       state->presented_metadata.reset();
     }
     state->video_info = info;
@@ -1478,13 +1485,14 @@ GstFlowReturn preview_sink_render_impl(GstBaseSink* base_sink, GstBuffer* buffer
   std::lock_guard<std::mutex> lock(state->mutex);
   if (state->failed.load())
     return GST_FLOW_ERROR;
-  if (state->stopping.load())
+  if (state->stopping.load() || state->presentation_held)
     return GST_FLOW_OK;
   if (!cuda_succeeded(self, cudaSetDevice(state->gpu_id), "cudaSetDevice"))
     return GST_FLOW_ERROR;
   if (!initialize_renderer(self))
     return GST_FLOW_ERROR;
-  const PreviewOverlays overlays = collect_preview_overlays(self, buffer);
+  GstClockTime frame_pts = GST_CLOCK_TIME_NONE;
+  const PreviewOverlays overlays = collect_preview_overlays(self, buffer, &frame_pts);
   ScopedBufferMap mapping(buffer, GST_MAP_READ);
   if (!mapping) {
     post_sink_failure(self, "could not inspect the NvBufSurface descriptor");
@@ -1548,6 +1556,7 @@ GstFlowReturn preview_sink_render_impl(GstBaseSink* base_sink, GstBuffer* buffer
     if (!state->failed.load()) {
       state->presented_generation = generation;
       state->presented_pts = GST_BUFFER_PTS(buffer);
+      state->presented_frame_pts = frame_pts;
       if (state->capture_metadata_enabled)
         state->presented_metadata = hm::preview::ReadCaptureMetadata(buffer);
     }
@@ -1628,6 +1637,7 @@ gboolean preview_sink_unlock_stop(GstBaseSink* base_sink) noexcept {
 
 bool destroy_renderer_locked(GstHmGpuPreviewSink* self) {
   RendererState* state = self->state;
+  state->presented_frame_pts = GST_CLOCK_TIME_NONE;
   if (state->context) {
     if (!make_cleanup_context_current(self))
       return false;
@@ -1982,6 +1992,16 @@ void gst_hm_gpu_preview_sink_class_init(GstHmGpuPreviewSinkClass* klass) {
       "Sink/Video",
       "Renders CUDA-device NVMM into a foreign X11 window without device-to-host copies",
       "HStream");
+  base_sink_class->event = +[](GstBaseSink* sink, GstEvent* event) -> gboolean {
+    if (GST_EVENT_TYPE(event) == GST_EVENT_SEGMENT || GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP) {
+      auto* state = reinterpret_cast<GstHmGpuPreviewSink*>(sink)->state;
+      if (state) {
+        std::lock_guard lock(state->mutex);
+        state->presented_frame_pts = GST_CLOCK_TIME_NONE;
+      }
+    }
+    return GST_BASE_SINK_CLASS(gst_hm_gpu_preview_sink_parent_class)->event(sink, event);
+  };
   base_sink_class->start = preview_sink_start;
   base_sink_class->stop = preview_sink_stop;
   base_sink_class->set_caps = preview_sink_set_caps;
@@ -2185,11 +2205,11 @@ bool presented_frame(GstElement* sink, std::uint64_t* generation, GstClockTime* 
   if (!self->state)
     return false;
   std::lock_guard<std::mutex> lock(self->state->mutex);
-  if (self->state->failed.load() || self->state->stopping.load() ||
-      !GST_CLOCK_TIME_IS_VALID(self->state->presented_pts))
+  const auto time = self->state->presented_pts;
+  if (self->state->failed.load() || self->state->stopping.load() || !GST_CLOCK_TIME_IS_VALID(time))
     return false;
   *generation = self->state->presented_generation;
-  *pts = self->state->presented_pts;
+  *pts = time;
   return true;
 #else
   (void)sink;
@@ -2197,6 +2217,21 @@ bool presented_frame(GstElement* sink, std::uint64_t* generation, GstClockTime* 
   (void)pts;
   return false;
 #endif
+}
+
+GstClockTime hold_presented_frame(GstElement* sink, std::optional<uint64_t> generation) {
+#if defined(__x86_64__) || defined(__aarch64__)
+  if (sink && G_TYPE_CHECK_INSTANCE_TYPE(sink, gst_hm_gpu_preview_sink_get_type())) {
+    auto* self = reinterpret_cast<GstHmGpuPreviewSink*>(sink);
+    if (auto* state = self->state) {
+      std::lock_guard lock(state->mutex);
+      state->presentation_held = generation.has_value();
+      if (generation && !state->failed.load() && !state->stopping.load() && state->presented_generation == *generation)
+        return state->presented_frame_pts;
+    }
+  }
+#endif
+  return GST_CLOCK_TIME_NONE;
 }
 
 std::pair<unsigned, unsigned> bounded_capture_dimensions(unsigned width, unsigned height) {

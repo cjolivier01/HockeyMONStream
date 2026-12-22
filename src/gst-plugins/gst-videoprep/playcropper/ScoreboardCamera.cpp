@@ -239,7 +239,8 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
         layout_dimension_limit_,
         overlay_time,
         true,
-        stream);
+        stream,
+        frame->buf_pts);
   // Continue draining the bounded live queue while hidden. A later Show uses
   // the same camera clock and cannot start a connection behind the game frame.
   if (scoreboard_reader_ && !scoreboard_selection_cancelled_)

@@ -7318,7 +7318,8 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       g_printerr("runtime command failed: process pause/resume requires a positive generation\n");
       return false;
     }
-    if (prepare_process_pause && runtime_seek_pending_) {
+    if (prepare_process_pause &&
+        (runtime_seek_pending_ || pipeline_recreation_active_.load(std::memory_order_acquire))) {
       g_printerr("runtime process pause failed: seek still pending\n");
       return false;
     }
@@ -7355,14 +7356,39 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       process_pause_active_ = true;
       hm::scoreboard::CameraClock::SetPaused(true);
       set_uri_playlist_process_paused(TRUE);
-      if (hm::scoreboard::PausedLayoutFrame::Requested())
-        hm::scoreboard::PausedLayoutFrame::Publish(current_layout_frame(current_stage_), generation);
+      if (hm::scoreboard::PausedLayoutFrame::Requested()) {
+        std::optional<GstClockTime> presented;
+        std::shared_ptr<hm::scoreboard::PausedLayoutFrame> owner;
+        {
+          std::lock_guard lock(pipeline_access_mu_);
+          if (!pipeline_recreation_active_.load(std::memory_order_acquire)) {
+            owner = current_layout_frame(current_stage_);
+            const auto& channel = preview_routes_.selected_channel();
+            if (web_preview_) {
+              presented = web_preview_->PausedProgramPts();
+            } else if (!ui_preview_window_ids_.empty() && (channel == "program" || channel == "stitched")) {
+              presented = GST_CLOCK_TIME_NONE;
+              const auto route = ui_preview_channels_.find(channel);
+              if (route != ui_preview_channels_.end())
+                presented =
+                    hm::gpu_preview::hold_presented_frame(route->second.sink, preview_routes_.operation_generation());
+            }
+          }
+        }
+        hm::scoreboard::PausedLayoutFrame::Publish(owner, generation, presented);
+      }
       // The UI may stop all threads as soon as it reads this acknowledgment.
       g_print("HSTREAM_PROCESS_PAUSE status=prepared generation=%" G_GUINT64_FORMAT "\n", generation);
       std::fflush(stdout);
       return true;
     }
     if (resume_process_pause && generation == process_pause_generation_) {
+      if (hm::scoreboard::PausedLayoutFrame::Requested()) {
+        std::lock_guard lock(pipeline_access_mu_);
+        if (!pipeline_recreation_active_.load(std::memory_order_acquire))
+          for (const auto& route : ui_preview_channels_)
+            hm::gpu_preview::hold_presented_frame(route.second.sink, {});
+      }
       for (const auto& paused : process_clock_paused_) {
         const auto context = paused.lock();
         if (!context || !context->pipeline.pipeline)

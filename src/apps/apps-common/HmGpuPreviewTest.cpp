@@ -983,6 +983,7 @@ GstPadProbeReturn attach_stitched_generation(GstPad*, GstPadProbeInfo* info, gpo
     // live NVMM surface and persisted rink mask remain full resolution.
     frame->source_frame_width = 320;
     frame->source_frame_height = 180;
+    frame->buf_pts = GST_BUFFER_PTS(buffer) + 90 * GST_SECOND;
     nvds_add_frame_meta_to_batch(batch, frame);
     if (!hm::stitching::add_stitched_output_generation_meta(frame, state->generation)) {
       nvds_destroy_batch_meta(batch);
@@ -1139,6 +1140,20 @@ bool run_rink_mask_reactivation_test(Window window) {
       },
       std::chrono::seconds(10));
 
+  const auto frame = hm::gpu_preview::hold_presented_frame(sink, 17);
+  GstClockTime outer = GST_CLOCK_TIME_NONE, later = GST_CLOCK_TIME_NONE;
+  bool same_draw = hm::gpu_preview::presented_frame(sink, &generation, &outer) && generation == 17 &&
+      frame == outer + 90 * GST_SECOND;
+  // Leave the live producer running to exercise late buffers and preroll.
+  g_usleep(120000);
+  gst_element_set_state(pipeline, GST_STATE_PAUSED);
+  gst_element_get_state(pipeline, nullptr, nullptr, GST_SECOND);
+  same_draw &= hm::gpu_preview::presented_frame(sink, &generation, &later) && later == outer;
+  hm::gpu_preview::hold_presented_frame(sink, {});
+  gst_element_set_state(pipeline, GST_STATE_PLAYING);
+  same_draw &= wait_for_condition(
+      [&] { return hm::gpu_preview::presented_frame(sink, &generation, &later) && later > outer; },
+      std::chrono::seconds(2));
   hm::gpu_preview::set_isolation_active(gate, false, 17);
   gst_element_set_state(pipeline, GST_STATE_NULL);
   gst_pad_remove_probe(gate_sink, probe);
@@ -1150,13 +1165,14 @@ bool run_rink_mask_reactivation_test(Window window) {
     g_setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", saved_invalidation.c_str(), TRUE);
   else
     g_unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
-  const bool passed =
-      initially_loaded && rink_captured && rink_visible && quiesced && cache_cleared && resumed && screenshot_saved;
+  const bool passed = initially_loaded && rink_captured && rink_visible && quiesced && cache_cleared && resumed &&
+      screenshot_saved && same_draw;
   if (!passed) {
     std::cerr << "Rink mask did not reload after same-generation renderer quiesce/reactivation: initial="
               << initially_loaded << " captured=" << rink_captured << " visible=" << rink_visible
               << " capture-size=" << rink_width << 'x' << rink_height << " capture-error=" << rink_capture_error
-              << " quiesced=" << quiesced << " cleared=" << cache_cleared << " resumed-frames=" << advancing_frames << '\n';
+              << " quiesced=" << quiesced << " cleared=" << cache_cleared << " resumed-frames=" << advancing_frames
+              << " held-draw=" << same_draw << '\n';
   }
   return passed;
 }

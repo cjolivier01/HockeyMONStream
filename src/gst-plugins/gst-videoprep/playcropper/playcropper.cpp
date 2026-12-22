@@ -1408,7 +1408,8 @@ void PlayCropperPriv::ObserveLayoutPanorama(surface::Surface input, const NvDsFr
   }
   const auto game_time =
       scoreboard::PausedLayoutFrame::RecordingTime(scoreboard_camera_element_, frame->buf_pts, *time);
-  layout_frame_->Observe(image, polygon, scoreboard_flip_, layout_dimension_limit_, game_time, false, cuda_stream_);
+  layout_frame_->Observe(
+      image, polygon, scoreboard_flip_, layout_dimension_limit_, game_time, false, cuda_stream_, frame->buf_pts);
 }
 
 absl::Status PlayCropperPriv::RenderScoreboard(

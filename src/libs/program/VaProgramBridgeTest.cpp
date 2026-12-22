@@ -410,11 +410,19 @@ void HiddenPreview(bool whole_panorama) {
     }
   }
   Check(ready, "a selected preview did not show a picture");
+  Ok(bridge->SetPaused(true));
+  Check(
+      bridge->PausedFramePts() == (frames - 1) * 40 * GST_MSECOND,
+      "the paused VA window lost its displayed source frame");
+  Ok(bridge->SetPaused(false));
   // Hidden again, it is back to taking pictures it does not read.
   Ok(bridge->SetPreviewVisible(false, 0));
   graph.Push(Frame(frames * 40 * GST_MSECOND, &kRgb709, panorama.first, panorama.second, Damage::kLayout));
   wait(++frames);
   Check(!Take(bridge->PreviewReady()), "a preview hidden again still says it shows a picture");
+  Ok(bridge->SetPaused(true));
+  Check(!GST_CLOCK_TIME_IS_VALID(bridge->PausedFramePts()), "a hidden preview reused a prior display");
+  Ok(bridge->SetPaused(false));
   // Selected, the same picture is read, and cannot be converted. That is the
   // preview's own failure and not its branch's: it keeps what it failed with,
   // takes the pair, and shows nothing more. It refuses to be selected again,

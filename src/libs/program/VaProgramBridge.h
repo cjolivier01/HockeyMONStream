@@ -121,6 +121,8 @@ class VaProgramBridge {
   // which Wait() says, this is what held when the last picture was drawn. A
   // Stitched or source preview that has failed has drawn none.
   absl::StatusOr<bool> PreviewReady();
+  // The paused draw on the upstream frame metadata clock, after undoing the output rebase.
+  GstClockTime PausedFramePts();
   // What a Stitched or source preview failed with, or OK. Any other output's
   // failure ends its branch and is the run's.
   absl::Status PreviewFailure();

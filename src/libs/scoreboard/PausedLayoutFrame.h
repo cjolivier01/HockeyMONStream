@@ -14,7 +14,7 @@
 
 namespace hm::scoreboard {
 
-// An explicitly opted-in run keeps one bounded board rectangle on its GPU.
+// An explicitly opted-in run keeps a bounded history of board rectangles on its GPU.
 // The source and its mapping may be borrowed for just this frame. Only a
 // pause reads pixels to the host, after the output graphs have settled.
 class PausedLayoutFrame {
@@ -31,7 +31,8 @@ class PausedLayoutFrame {
       int dimension_limit,
       uint64_t game_time,
       bool camera,
-      cudaStream_t stream);
+      cudaStream_t stream,
+      GstClockTime frame_pts = GST_CLOCK_TIME_NONE);
   enum class Unavailable { kTransient, kCameraUnavailable, kCorners, kClock, kCapture, kCameraWait };
   void Reset(
       std::string message = "Waiting for a current scoreboard frame.",
@@ -62,7 +63,12 @@ class PausedLayoutFrame {
       std::optional<uint64_t> segment_time,
       cudaStream_t stream);
   void SetFlushing(bool flushing);
-  static void Publish(const std::shared_ptr<PausedLayoutFrame>& owner, uint64_t generation);
+  // No presentation route selects the newest processed frame. An active route
+  // must identify the exact picture it drew (NONE is an unavailable receipt).
+  static void Publish(
+      const std::shared_ptr<PausedLayoutFrame>& owner,
+      uint64_t generation,
+      std::optional<GstClockTime> presented = {});
 
  private:
   struct Impl;

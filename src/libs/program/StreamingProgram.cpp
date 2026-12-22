@@ -1657,8 +1657,16 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // output's own pipeline: an encoder can reject a packet it was handed
   // before the pause. Its failure ends the wait for a command, and the run.
   if (scoreboard::PausedLayoutFrame::Requested())
-    control->SetPauseCapture([capture = crop ? crop : stitch](uint64_t generation) {
-      scoreboard::PausedLayoutFrame::Publish(scoreboard::PausedLayoutFrame::From(capture), generation);
+    control->SetPauseCapture([&, capture = crop ? crop : stitch](uint64_t generation) {
+      std::optional<GstClockTime> presented;
+      const auto& channel = routes.selected_channel();
+      if (desktop && (channel == "program" || channel == "stitched")) {
+        const auto found = channels.find(channel);
+        presented = found == channels.end() ? GST_CLOCK_TIME_NONE : found->second.bridge->PausedFramePts();
+      } else if (!desktop && shown) {
+        presented = shown->PausedFramePts();
+      }
+      scoreboard::PausedLayoutFrame::Publish(scoreboard::PausedLayoutFrame::From(capture), generation, presented);
     });
   control->SetIdle([&]() -> absl::Status {
     for (auto* bridge : bridges) {
