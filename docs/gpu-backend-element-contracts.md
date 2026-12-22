@@ -1277,6 +1277,11 @@ The shared `StitcherPriv` algorithm builds on HIP. Its existing test now drives
 the HIP worker through an allocation failure after a queued input read and
 checks that pooled inputs stay protected until the stream completes. A padded
 RGBA fixture checks the production post-stitch rotation on CUDA and HIP.
+That is the eight-bit canvas. The high-bit canvas is turned by its two
+conversion kernels and by the calibration image's, and
+`high_bit_stitch_kernel_test` holds them on both backends to the same
+rotation about the canvas's middle: quarter and half turns, and turns by a
+few degrees with their empty corners.
 The AMD `saved_stitcher_graph_test` links the built-in `hmstitcher` factory
 to the shared element and both camera bins. With 384×192/25 and 256×128/50
 inputs, it checks each camera's independently predicted BT.2020 pixel in the
