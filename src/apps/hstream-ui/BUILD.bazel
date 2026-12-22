@@ -2124,6 +2124,7 @@ cc_test(
     deps = [
         ":hstream_window",
         ":value_control_wheel",
+        "//src/libs/media:test_mp4",
         "@qt//:qt_test",
         "@qt//:qt_widgets",
         "@yaml-cpp",
@@ -2237,7 +2238,7 @@ cc_test(
     env = {"QT_QPA_PLATFORM": "offscreen"},
     env_inherit = ["PATH"],
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":scoreboard_layout_dialog", ":value_control_wheel", "@qt//:qt_widgets", "@qt//:qt_test"],
+    deps = [":scoreboard_layout_dialog", ":value_control_wheel", "//src/libs/media:test_mp4", "@qt//:qt_widgets", "@qt//:qt_test"],
 )
 
 cc_test(

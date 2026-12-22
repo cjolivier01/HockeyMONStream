@@ -199,6 +199,45 @@ QJsonObject scoreboardLayoutCatalog(const QString& tool, QString* error) {
   return runTool(tool, "catalog", {}, error);
 }
 
+std::optional<PausedScoreboardFrame> readPausedScoreboardFrame(
+    const QString& directory,
+    quint64 generation,
+    QString* error) {
+  *error = "The current playback frame is unavailable. Resume playback until the scoreboard is visible and try again.";
+  if (directory.isEmpty() || generation == 0)
+    return {};
+  const QDir root(directory);
+  QFile receipt(root.filePath("frame.json"));
+  if (!receipt.open(QIODevice::ReadOnly) || receipt.size() > 16384)
+    return {};
+  const auto record = QJsonDocument::fromJson(receipt.readAll()).object();
+  if (record["version"].toInt() != 1 || record["generation"].toString() != QString::number(generation))
+    return {};
+  if (!record["error"].toString().isEmpty()) {
+    *error = record["error"].toString();
+    return {};
+  }
+  const auto source = record["source"].toString();
+  const auto time = record["time_ns"].toString();
+  bool ok = false;
+  const auto ns = time.toLongLong(&ok);
+  if (!ok || ns < 0 || (source != "stitched" && source != "camera"))
+    return {};
+  QFile image(root.filePath("frame.png"));
+  if (!image.open(QIODevice::ReadOnly) || image.size() <= 0 || image.size() > 16 * 1024 * 1024)
+    return {};
+  QByteArray png = image.readAll();
+  QBuffer data(&png);
+  data.open(QIODevice::ReadOnly);
+  const QImageReader reader(&data, "png");
+  const QSize size(record["width"].toInt(), record["height"].toInt());
+  if (size.width() < 2 || size.height() < 2 || size.width() > 4096 || size.height() > 4096 || reader.size() != size)
+    return {};
+  error->clear();
+  const QString title = source == "camera" ? "Paused scoreboard camera" : "Paused stitched frame";
+  return PausedScoreboardFrame{std::move(png), QString("%1 · %2 s").arg(title).arg(ns / 1e9, 0, 'f', 3)};
+}
+
 struct ScoreboardLayoutDialog::Editor {
   ScoreboardLayoutDialog* dialog;
   QString tool, installed, rink, game, result, key, draftRevision;
@@ -224,6 +263,7 @@ struct ScoreboardLayoutDialog::Editor {
   QProcess* preview{};
   QByteArray frameBytes;
   quint64 frameSelection = 0;
+  std::optional<qint64> playbackStartNs;
   QTemporaryDir captured;
   bool rinkChanged = false, dirty = false, frozen = false, loading = false, catalogueReady = false;
   std::atomic<bool> cancelled{false};
@@ -236,8 +276,16 @@ struct ScoreboardLayoutDialog::Editor {
       QString selected,
       QString arena,
       QString gameDir,
-      YAML::Node board)
-      : dialog(owner), tool(program), installed(dir), rink(arena), game(gameDir), scoreboard(board) {
+      YAML::Node board,
+      std::optional<qint64> startNs,
+      std::optional<PausedScoreboardFrame> pausedFrame)
+      : dialog(owner),
+        tool(program),
+        installed(dir),
+        rink(arena),
+        game(gameDir),
+        scoreboard(board),
+        playbackStartNs(startNs) {
     build();
     auto readProfile = [this](const QString& file, const QString& id) {
       QFile input(file);
@@ -254,8 +302,24 @@ struct ScoreboardLayoutDialog::Editor {
     const bool custom = QDir::isAbsolutePath(selected);
     const bool available = !custom || readProfile(selected, selected);
     reloadLibrary(selected);
-    if (!game.isEmpty())
+    if (pausedFrame) {
+      const auto file = captured.filePath("paused.png");
+      QFile output(file);
+      if (!captured.isValid() || !output.open(QIODevice::WriteOnly) ||
+          output.write(pausedFrame->png) != pausedFrame->png.size())
+        throw std::runtime_error("Cannot open the paused scoreboard frame in the editor.");
+      output.close();
+      load->hide();
+      time->hide();
+      const QSignalBlocker blocker(frames);
+      frames->addItem(pausedFrame->label, file);
+      frames->setCurrentIndex(frames->count() - 1);
+      showFrame();
+      if (canvas->board.isNull())
+        throw std::runtime_error("Cannot decode the paused scoreboard frame.");
+    } else if (!game.isEmpty()) {
       loadGameFrame();
+    }
     if (!available)
       status->setText("Could not read the selected custom layout. Choose another layout or create one.");
   }
@@ -368,7 +432,7 @@ void ScoreboardLayoutDialog::Editor::build() {
   time->setToolTip("Time from the start of the independent scoreboard recording.");
   time->setVisible(camera && !live && !game.isEmpty());
   load = button(
-      camera ? (live ? "Capture camera frame" : "Load camera frame") : "Refresh calibration frame",
+      camera ? (live ? "Capture camera frame" : "Load camera frame") : "Refresh game frame",
       ActionIcon::Camera,
       "layoutGameFrame");
   load->setEnabled(!game.isEmpty());
@@ -851,13 +915,14 @@ void ScoreboardLayoutDialog::Editor::loadGameFrame() {
   status->setText("Loading scoreboard frame…");
   const auto ns = time->isHidden() ? int64_t(0) : *parsed;
   worker = std::thread([this, ns, requestedFrame = frameSelection] {
-    auto still =
-        hm::scoreboard::ReadLayoutFrame(game.toStdString(), scoreboard, ns, [this] { return cancelled.load(); });
+    hm::scoreboard::LayoutFrameOrigin origin{};
+    auto still = hm::scoreboard::ReadLayoutFrame(
+        game.toStdString(), scoreboard, ns, [this] { return cancelled.load(); }, nullptr, playbackStartNs, &origin);
     if (cancelled.load())
       return;
     QMetaObject::invokeMethod(
         dialog,
-        [this, requestedFrame, still = std::move(still)] {
+        [this, requestedFrame, origin, still = std::move(still)] {
           load->setEnabled(true);
           if (!still.ok()) {
             if (requestedFrame == frameSelection)
@@ -872,9 +937,22 @@ void ScoreboardLayoutDialog::Editor::loadGameFrame() {
             return;
           }
           const QSignalBlocker blocker(frames);
-          const bool camera = scoreboard["camera"]["enabled"].as<bool>();
-          const QString label = camera ? QString("Camera · %1 s").arg(still->time_ns / 1e9, 0, 'f', 3)
-                                       : QString("Calibration frame");
+          QString source;
+          switch (origin) {
+            case hm::scoreboard::LayoutFrameOrigin::kRinkMask:
+              source = "Rink-mask calibration";
+              break;
+            case hm::scoreboard::LayoutFrameOrigin::kPlaybackStart:
+              source = "Playback start";
+              break;
+            case hm::scoreboard::LayoutFrameOrigin::kLive:
+              source = "Live game frame";
+              break;
+            case hm::scoreboard::LayoutFrameOrigin::kScoreboardCamera:
+              source = "Scoreboard camera";
+              break;
+          }
+          const auto label = QString("%1 · %2 s").arg(source).arg(still->time_ns / 1e9, 0, 'f', 3);
           frames->addItem(label, path);
           if (requestedFrame == frameSelection) {
             frames->setCurrentIndex(index);
@@ -1070,9 +1148,21 @@ ScoreboardLayoutDialog::ScoreboardLayoutDialog(
     QString rink,
     QString game,
     YAML::Node scoreboard,
-    QWidget* parent)
+    QWidget* parent,
+    std::optional<qint64> playbackStartNs,
+    std::optional<PausedScoreboardFrame> pausedFrame)
     : QDialog(parent, Qt::Window),
-      editor_(std::make_unique<Editor>(this, tool, installed, selection, rink, game, scoreboard)) {}
+      editor_(
+          std::make_unique<Editor>(
+              this,
+              tool,
+              installed,
+              selection,
+              rink,
+              game,
+              scoreboard,
+              playbackStartNs,
+              std::move(pausedFrame))) {}
 ScoreboardLayoutDialog::~ScoreboardLayoutDialog() = default;
 QString ScoreboardLayoutDialog::selection() const {
   return editor_->result;

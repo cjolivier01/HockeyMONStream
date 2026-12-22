@@ -1,15 +1,19 @@
+#include "hstream/src/libs/media/TestMp4.h"
 #include "src/apps/hstream-ui/HStreamWindow.h"
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QtCore/QJsonDocument>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QTimer>
 #include <QtGui/QEnterEvent>
 #include <QtGui/QHelpEvent>
 #include <QtGui/QImage>
 #include <QtGui/QWheelEvent>
 #include <QtTest/QTest>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QDialog>
 #include <QtWidgets/QToolTip>
 
 #include <iostream>
@@ -34,6 +38,85 @@ struct HStreamWindowTestAccess {
   static bool layoutProbeDueAfter(HStreamWindow& window, const absl::Status& status) {
     window.applyScoreboardLayoutAvailability(status);
     return window.scoreboard_layout_probe_due_;
+  }
+  static bool editActiveBoard(HStreamWindow& window) {
+    // Drive the regular Qt pause/ack path with a live child that echoes its
+    // control input. Runtime tests independently verify the pixels it publishes.
+    QProcess child;
+    child.start("/bin/cat");
+    if (!child.waitForStarted())
+      return false;
+    auto* original = window.pipeline_process_;
+    window.pipeline_process_ = &child;
+    window.pipeline_uses_process_group_ = false;
+    window.active_run_game_id_ = window.game_id_edit_->text().trimmed();
+    window.calibration_pending_ = false;
+    window.scoreboard_frame_directory_ = std::make_unique<QTemporaryDir>();
+    const QDir frames(window.scoreboard_frame_directory_->path());
+    QImage board(110, 58, QImage::Format_RGB32);
+    board.fill(Qt::green);
+    bool ok = board.save(frames.filePath("frame.png"));
+    auto publish = [&] {
+      QFile file(frames.filePath("frame.json"));
+      const auto bytes = QJsonDocument(
+                             QJsonObject{
+                                 {"version", 1},
+                                 {"generation", QString::number(window.process_pause_generation_)},
+                                 {"source", "stitched"},
+                                 {"width", board.width()},
+                                 {"height", board.height()},
+                                 {"time_ns", "1230000000"}})
+                             .toJson();
+      return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+    };
+    window.handlePipelineOutputLine("HSTREAM_SCOREBOARD_LAYOUT_READY source=stitched", false);
+    auto* manage = window.scoreboard_manage_layouts_;
+    ok &= manage->isEnabled();
+    bool sawFrame = false;
+    auto closeEditor = [&] {
+      auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+      if (dialog) {
+        auto* gallery = dialog->findChild<QComboBox*>("layoutFrames");
+        sawFrame = gallery && gallery->currentText() == "Paused stitched frame · 1.230 s" && window.pipeline_paused_;
+        dialog->reject();
+      }
+    };
+    // First Manage acquires the pause. Stop, a replacement run, or an already
+    // paused game must never receive an automatic Resume from this dialog.
+    manage->click();
+    const auto gen = window.pending_process_pause_generation_;
+    ok &= gen != 0 && window.scoreboard_manage_pause_ == gen && publish();
+    QTimer::singleShot(100, &window, closeEditor);
+    window.handleProcessPauseOutput(QString("HSTREAM_PROCESS_PAUSE status=prepared generation=%1").arg(gen));
+    ok &= QTest::qWaitFor([&] { return window.pending_process_resume_generation_ == gen && sawFrame; });
+    window.handleProcessPauseOutput(QString("HSTREAM_PROCESS_PAUSE status=resumed generation=%1").arg(gen));
+    // A normal Pause issued by the operator stays set when Manage closes.
+    window.pauseOrResumePipeline();
+    const auto manual = window.pending_process_pause_generation_;
+    ok &= manual > gen && publish();
+    window.handleProcessPauseOutput(QString("HSTREAM_PROCESS_PAUSE status=prepared generation=%1").arg(manual));
+    sawFrame = false;
+    QTimer::singleShot(100, &window, closeEditor);
+    manage->click();
+    ok &= sawFrame && window.pipeline_paused_ && window.pending_process_resume_generation_ == 0;
+    window.pauseOrResumePipeline();
+    window.handleProcessPauseOutput(QString("HSTREAM_PROCESS_PAUSE status=resumed generation=%1").arg(manual));
+    // An old receipt at a new pause must neither open a stale frame nor leave
+    // a previously running game paused on failure.
+    manage->click();
+    const auto stale = window.pending_process_pause_generation_;
+    window.handleProcessPauseOutput(QString("HSTREAM_PROCESS_PAUSE status=prepared generation=%1").arg(stale));
+    ok &= QTest::qWaitFor([&] { return window.pending_process_resume_generation_ == stale; });
+    ok &= window.scoreboard_controls_status_->text().contains("unavailable");
+    window.handleProcessPauseOutput(QString("HSTREAM_PROCESS_PAUSE status=resumed generation=%1").arg(stale));
+    window.handlePipelineOutputLine("HSTREAM_SCOREBOARD_LAYOUT_READY source=none", false);
+    ok &= !manage->isEnabled();
+    child.kill();
+    child.waitForFinished();
+    window.pipeline_process_ = original;
+    window.active_run_game_id_.clear();
+    window.updateRunControls();
+    return ok;
   }
   static bool scaleDisabledDuringPlayback(HStreamWindow& window) {
     QProcess process;
@@ -87,9 +170,7 @@ int main(int argc, char** argv) {
     Write(
         root.filePath("games/two/_hockeymon/config.yaml"),
         "game: {videos: {single: one.mp4}}\nrink: {scoreboard: {perspective_polygon: [[2,2],[18,2],[18,12],[2,12]]}}\n");
-    QImage frame(30, 20, QImage::Format_RGB32);
-    frame.fill(Qt::blue);
-    Check(frame.save(root.filePath("games/two/_hockeymon/s.png")), "Cannot save test scoreboard frame");
+    hm::media::test::Chapter(root.filePath("games/two/one.mp4").toStdString(), "blue", "0");
     QApplication app(argc, argv);
     install_value_control_wheel_guard();
     HStreamWindow window;
@@ -128,6 +209,7 @@ int main(int argc, char** argv) {
     QToolTip::hideText();
     Check(scale->value() == 1.7, "Native scale alias must win within the game layer");
     Check(HStreamWindowTestAccess::scaleDisabledDuringPlayback(window), "Scale must be disabled during playback");
+    Check(HStreamWindowTestAccess::editActiveBoard(window), "Scoreboard editor lost pause ownership or frame identity");
     Check(!horizontal->isChecked() && vertical->isChecked(), "Game scoreboard flips did not load independently");
     Check(
         display->currentData() == "real" && layout->currentData() == "@rink",

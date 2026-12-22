@@ -65,15 +65,22 @@ The manager opens with the selected game’s scoreboard already visible. Hover o
 **Manage scoreboard layouts…** button to see which step the game needs, such as finishing
 stitching calibration or selecting the four scoreboard corners in Program.
 
-A stitched game uses its saved panorama. If that image is missing, the editor generates
-the board from the calibrated panorama TIFF or from the synchronized recordings and
-their stitching maps. With maps alone it uses the camera that covers the most scoreboard
-pixels, filling any uncovered area from the synchronized second view. Generated frames
-stay in the editor. A single
-camera game can supply a frame directly from its recording or live source. An independent
-scoreboard camera opens at its initial recording time or captures the current live frame.
-Use the camera time control or import upright board images to check other scores, lit
-penalties, or the clock in the final minute.
+During local Program playback, opening the editor pauses the game and shows the
+current stitched scoreboard with its recording time. Save or close the editor
+to resume. Opening it on a game you paused yourself leaves playback paused
+when you close it. The frame comes from the full-resolution game image, so
+you can open Manage from either preview tab. A separate scoreboard camera
+supplies its synchronized frame when it is the game's scoreboard source.
+
+With playback stopped, the editor uses the frame chosen for rink-mask
+calibration. If the game has no such frame, the **Start** playback time selects
+the frame from the original recordings. A calibrated pair uses its camera
+offsets, including when the selected instant is in a later chapter. For a
+board that spans the two cameras, the source with the most scoreboard pixels
+supplies the overlap. The other camera fills the uncovered area. Editing
+leaves the game's calibration files intact. A stopped independent camera
+uses its saved preview time for recordings or captures its current live frame.
+Import upright board images to check other scores, lit penalties, or tenths.
 
 Select a field, its display format and the role of the box. Draw boxes around
 whole digit cells from left to right. Clocks can have boxes for lit dots, dark
@@ -82,6 +89,12 @@ against the image. An unfamiliar reflection or partially lit digit can give an
 unknown value. Select red LED illumination on boards with white reflections
 across red digits. A board that omits the decimal point can use an implicit
 decimal when both colon dots are dark and a spare digit is blank.
+
+If a clock mapping is incomplete, the editor identifies the field and format
+even when a different field is selected. For example, an away penalty clock
+using `m:ss` needs three **Digit** boxes, then two **Lit separator** boxes,
+one for each dot of the colon. The message shows how many of each you mapped.
+Other mapped fields continue to show their readings while you finish the clock.
 
 Save the layout to reuse it across games. **Use as this rink’s default** assigns
 it to the selected rink. **Clear rink default** removes that assignment and keeps

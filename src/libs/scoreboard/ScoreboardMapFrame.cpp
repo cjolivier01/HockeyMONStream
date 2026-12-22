@@ -154,10 +154,13 @@ struct Source {
 
 // Apply the same start-frame rounding as Program, including mixed-rate inputs.
 // Locate the chosen native frame on its own ordered chapter timeline.
-absl::StatusOr<std::array<Source, 2>> FirstAlignedPair(
+absl::StatusOr<std::array<Source, 2>> AlignedPair(
     const std::array<Camera, 2>& cameras,
+    int64_t start_ns,
     int64_t timeout,
     const Cancel& cancel) {
+  if (start_ns < 0)
+    return absl::InvalidArgumentError("Playback start must be nonnegative");
   std::array<Source, 2> pair;
   for (size_t i = 0; i < pair.size(); ++i) {
     HM_ASSIGN_OR_RETURN(pair[i].recording, LayoutRecording::Open(cameras[i].files.front()));
@@ -171,13 +174,22 @@ absl::StatusOr<std::array<Source, 2>> FirstAlignedPair(
   if (rates.step[0] == rates.step[1]) {
     media::StereoFramePlan plan;
     HM_ASSIGN_OR_RETURN(
-        plan, media::PlanStereoFrames(0, cameras[0].frame_offset, cameras[1].frame_offset, rates.fps_n, rates.fps_d));
+        plan,
+        media::PlanStereoFrames(
+            double(start_ns) / 1000000000, cameras[0].frame_offset, cameras[1].frame_offset, rates.fps_n, rates.fps_d));
     indices = {plan.left_frame, plan.right_frame};
   } else {
+    // Program keeps the first native frame of each group after trimming and
+    // seeks to the first delivered pair at or after the selected start.
+    const int64_t denominator = int64_t(rates.fps_d) * 1000000000;
+    const __int128 delivered = (static_cast<__int128>(start_ns) * rates.fps_n + denominator - 1) / denominator;
     for (size_t i = 0; i < indices.size(); ++i) {
       if (cameras[i].frame_offset >= double(INT64_MAX))
         return absl::OutOfRangeError("Camera frame offset exceeds the recording timeline");
-      indices[i] = static_cast<uint64_t>(cameras[i].frame_offset);
+      const __int128 frame = static_cast<int64_t>(cameras[i].frame_offset) + delivered * rates.step[i];
+      if (frame > INT64_MAX)
+        return absl::OutOfRangeError("Playback start exceeds the recording timeline");
+      indices[i] = static_cast<uint64_t>(frame);
     }
   }
   for (size_t i = 0; i < pair.size(); ++i) {
@@ -191,7 +203,7 @@ absl::StatusOr<std::array<Source, 2>> FirstAlignedPair(
         break;
       indices[i] -= source.track.frames;
       if (++chapter == cameras[i].files.size())
-        return absl::OutOfRangeError("The camera synchronization offset exceeds the selected recording.");
+        return absl::OutOfRangeError("Playback start plus the camera synchronization offset exceeds the recording.");
       source.earlier_chapters.push_back(source.recording.snapshot);
       HM_ASSIGN_OR_RETURN(source.recording, LayoutRecording::Open(cameras[i].files[chapter]));
       HM_ASSIGN_OR_RETURN(source.track, media::ReadMp4VideoTrack(source.recording.url(), timeout, cancel));
@@ -300,12 +312,13 @@ absl::Status CheckMappedLayoutSources(
     int64_t max_pixels,
     int64_t timeout,
     const Cancel& cancel,
-    const LayoutFrameSources* authorized) {
+    const LayoutFrameSources* authorized,
+    int64_t playback_start_ns) {
   if (!canvas.source_sizes)
     return absl::FailedPreconditionError("Run stitching calibration to record the source camera dimensions.");
   std::array<Camera, 2> cameras;
   HM_ASSIGN_OR_RETURN(cameras, Cameras(game, canvas.config, authorized));
-  auto pair = FirstAlignedPair(cameras, timeout, cancel);
+  auto pair = AlignedPair(cameras, playback_start_ns, timeout, cancel);
   if (!pair.ok()) {
     if (absl::IsCancelled(pair.status()))
       return pair.status();
@@ -329,7 +342,8 @@ absl::StatusOr<cv::Mat> ReadMappedLayoutCrop(
     int64_t max_pixels,
     int64_t timeout,
     const Cancel& cancel,
-    const LayoutFrameSources* authorized) {
+    const LayoutFrameSources* authorized,
+    int64_t playback_start_ns) {
   if (region.empty() || int64_t(region.width) * region.height > max_pixels)
     return absl::ResourceExhaustedError("The scoreboard region exceeds the preview limit.");
   std::array<Camera, 2> cameras;
@@ -348,7 +362,7 @@ absl::StatusOr<cv::Mat> ReadMappedLayoutCrop(
       stitching::ReadCameraFrameFlips(stitching && stitching.IsMap() ? stitching["input_cameras"] : YAML::Node()));
   cv::Mat result(region.size(), CV_8UC4, cv::Scalar(0, 0, 0, 255)), filled(region.size(), CV_8UC1, cv::Scalar(0));
   std::array<Source, 2> pair;
-  HM_ASSIGN_OR_RETURN(pair, FirstAlignedPair(cameras, timeout, cancel));
+  HM_ASSIGN_OR_RETURN(pair, AlignedPair(cameras, playback_start_ns, timeout, cancel));
   for (size_t i = 0; i < pair.size(); ++i)
     HM_RETURN_IF_ERROR(CheckMappedTrack(pair[i].track, maps[i].source, maps[i].display_oriented, max_pixels));
   for (int i : {first, 1 - first}) {

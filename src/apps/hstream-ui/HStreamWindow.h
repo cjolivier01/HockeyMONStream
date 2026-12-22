@@ -368,6 +368,7 @@ class HStreamWindow : public QMainWindow {
   void refreshScoreboardLayoutCatalog(const QString& selected);
   void updateScoreboardRinkLayout();
   void manageScoreboardLayouts();
+  void openScoreboardLayoutEditor(quint64 pauseGeneration = 0, bool resumeOnClose = false);
   void checkScoreboardLayoutAvailability(bool selectionChanged = false);
   void applyScoreboardLayoutAvailability(const absl::Status& status);
   QString scoreboardReadingError() const;
@@ -1125,6 +1126,9 @@ class HStreamWindow : public QMainWindow {
   quint64 scoreboard_layout_revision_{0};
   QString scoreboard_layout_reason_;
   QString scoreboard_layout_game_;
+  std::unique_ptr<QTemporaryDir> scoreboard_frame_directory_;
+  bool scoreboard_playback_frame_ready_{false};
+  quint64 scoreboard_manage_pause_{0};
   QJsonObject scoreboard_catalog_;
   QString scoreboard_catalog_error_;
   QString saved_scoreboard_display_, saved_scoreboard_layout_;

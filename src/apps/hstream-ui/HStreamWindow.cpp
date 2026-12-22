@@ -6501,6 +6501,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
                                                                     : kStitchFrameTimeFractionalFormat);
     updateInheritedStitchFrameTime();
     updatePresetDirtyState();
+    checkScoreboardLayoutAvailability(true);
   });
   setStitchingIterationSettings(default_iteration_settings_);
 
@@ -13096,6 +13097,15 @@ void HStreamWindow::startPipeline() {
   env.insert("HSTREAM_GAME_OPERATION_GAME", QString::fromStdString(operation_game_.string()));
   env.insert("HSTREAM_GAME_OPERATION_TOKEN", QString::fromStdString(operation_token_));
   env.insert(hm::stitching::failure::kBindingEnvironment, QString::fromStdString(calibration_failure_binding_));
+  scoreboard_manage_pause_ = 0;
+  scoreboard_playback_frame_ready_ = false;
+  scoreboard_frame_directory_.reset();
+  env.remove("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+  if (!backend_.isHockeyMon()) {
+    scoreboard_frame_directory_ = std::make_unique<QTemporaryDir>(QDir::tempPath() + "/hstream-scoreboard-XXXXXX");
+    if (scoreboard_frame_directory_->isValid())
+      env.insert("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", scoreboard_frame_directory_->path());
+  }
   pipeline_process_->setProcessEnvironment(env);
   pipeline_process_->setWorkingDirectory(working_dir);
   const bool test_without_setsid =
@@ -13197,6 +13207,10 @@ void HStreamWindow::pauseOrResumePipeline() {
         if (!resumeProcessPause(generation)) {
           stopPipeline();
           return;
+        }
+        if (scoreboard_manage_pause_ == generation) {
+          scoreboard_manage_pause_ = 0;
+          scoreboard_controls_status_->setText("Playback could not pause for the scoreboard editor.");
         }
         appendLog("pipeline pause was not acknowledged; playback continues");
         updateRunControls();
@@ -14017,6 +14031,12 @@ void HStreamWindow::handlePipelineOutputLine(const QString& line, bool stderr_ou
       rink_framing_controls_->showRunStatus(trimmed.mid(message + 8));
   }
   recordStitchingCalibrationDiagnostic(trimmed);
+  if (trimmed.startsWith("HSTREAM_SCOREBOARD_LAYOUT_READY source=")) {
+    scoreboard_playback_frame_ready_ = trimmed == "HSTREAM_SCOREBOARD_LAYOUT_READY source=stitched" ||
+        trimmed == "HSTREAM_SCOREBOARD_LAYOUT_READY source=camera";
+    updateScoreboardControls();
+    return;
+  }
   if (handleProcessPauseOutput(trimmed) || handleStartupProgressOutput(trimmed) || handleHighBitDepthOutput(trimmed) ||
       handlePlaybackProgressOutput(trimmed) || handlePlaybackSeekOutput(trimmed) || handleGpuPreviewStatus(trimmed) ||
       handlePreviewOverlayDiagnostic(trimmed) || handlePreviewOverlayResponse(trimmed) ||
@@ -14130,6 +14150,16 @@ void HStreamWindow::completeProcessPause(quint64 generation) {
   pipeline_state_->setText("PAUSED");
   preview_status_->setText("Pipeline paused");
   appendLog("pipeline paused");
+  if (scoreboard_manage_pause_ == generation) {
+    scoreboard_manage_pause_ = 0;
+    const auto run = pipeline_run_generation_;
+    // Open the modal editor after this acknowledgement handler unwinds.
+    QTimer::singleShot(0, this, [this, run, generation] {
+      if (run == pipeline_run_generation_ && pipeline_paused_ && !pipeline_stop_requested_ &&
+          generation == process_pause_generation_ && pending_process_resume_generation_ == 0)
+        openScoreboardLayoutEditor(generation, true);
+    });
+  }
   updateRunControls();
   // Cooperative backends keep reading commands while paused. Native pauses
   // retain mutations until the matching runtime Resume acknowledgement.
@@ -17980,12 +18010,12 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
   const auto revision = scoreboard_layout_revision_;
   auto checked = std::make_shared<absl::Status>();
   scoreboard_layout_probe_due_ = false;
-  auto* worker = QThread::create([game, baseline, checked] {
+  const int64_t startNs = qint64(playback_start_time_edit_->time().msecsSinceStartOfDay()) * 1000000;
+  auto* worker = QThread::create([game, baseline, checked, startNs] {
     try {
       const auto board = scoreboard_layout_config(game, baseline);
-      *checked = hm::scoreboard::CheckLayoutFrameEligibility(game.toStdString(), board, [] {
-        return QThread::currentThread()->isInterruptionRequested();
-      });
+      *checked = hm::scoreboard::CheckLayoutFrameEligibility(
+          game.toStdString(), board, [] { return QThread::currentThread()->isInterruptionRequested(); }, startNs);
     } catch (const std::exception& error) {
       *checked = absl::InvalidArgumentError(std::string("Check the game configuration: ") + error.what());
     }
@@ -18013,6 +18043,40 @@ void HStreamWindow::applyScoreboardLayoutAvailability(const absl::Status& status
 }
 
 void HStreamWindow::manageScoreboardLayouts() {
+  if (!scoreboard_manage_layouts_->isEnabled())
+    return;
+  if (pipeline_process_ && pipeline_process_->state() == QProcess::Running) {
+    if (pipeline_paused_) {
+      openScoreboardLayoutEditor(process_pause_generation_, false);
+      return;
+    }
+    pauseOrResumePipeline();
+    scoreboard_manage_pause_ = pending_process_pause_generation_;
+    if (!scoreboard_manage_pause_)
+      scoreboard_controls_status_->setText("Playback could not pause for the scoreboard editor.");
+    return;
+  }
+  openScoreboardLayoutEditor();
+}
+
+void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool resumeOnClose) {
+  const auto run = pipeline_run_generation_;
+  const auto resume = qScopeGuard([this, run, pauseGeneration, resumeOnClose] {
+    if (resumeOnClose && pipeline_run_generation_ == run && pipeline_paused_ && !pipeline_stop_requested_ &&
+        process_pause_generation_ == pauseGeneration && pending_process_resume_generation_ == 0 && pipeline_process_ &&
+        pipeline_process_->state() == QProcess::Running)
+      pauseOrResumePipeline();
+  });
+  std::optional<PausedScoreboardFrame> paused;
+  if (pauseGeneration) {
+    QString error;
+    paused = readPausedScoreboardFrame(
+        scoreboard_frame_directory_ ? scoreboard_frame_directory_->path() : QString(), pauseGeneration, &error);
+    if (!paused) {
+      scoreboard_controls_status_->setText(error);
+      return;
+    }
+  }
   const auto game = !editing_defaults_ && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty()
       ? gameDirectory(game_id_edit_->text().trimmed())
       : QString();
@@ -18030,7 +18094,9 @@ void HStreamWindow::manageScoreboardLayouts() {
         rink,
         game,
         board,
-        this);
+        this,
+        qint64(playback_start_time_edit_->time().msecsSinceStartOfDay()) * 1000000,
+        std::move(paused));
     const auto accepted = dialog.exec() == QDialog::Accepted;
     if (accepted || dialog.changedRinkDefault()) {
       const auto selected = accepted ? dialog.selection() : previous;
@@ -18171,14 +18237,31 @@ void HStreamWindow::updateScoreboardControls() {
   QString reason = scoreboard_layout_reason_;
   if (editing_defaults_ || !game_id_edit_ || game_id_edit_->text().trimmed().isEmpty())
     reason = "Select a game to manage its scoreboard layouts.";
-  else if (!editable || scoreboard_layout_game_busy_)
-    reason = "Finish or stop the current operation before managing scoreboard layouts.";
   else if (backend_.isHockeyMon())
     reason = "Choose the HStream backend to manage scoreboard layouts.";
+  else if (
+      running && pipeline_process_->state() == QProcess::Running &&
+      active_run_game_id_ == game_id_edit_->text().trimmed() && !isCalibrationRun() && !isArchiveFinalizing() &&
+      !selecting && !calibration_pending_ && !pipeline_stop_requested_) {
+    if (pending_process_pause_generation_ || pending_process_resume_generation_ || pending_playback_seek_generation_ ||
+        playback_seek_recovery_generation_ || !pending_scoreboard_property_.isEmpty())
+      reason = "Wait for the playback change to finish.";
+    else if (!scoreboard_frame_directory_ || !scoreboard_frame_directory_->isValid())
+      reason = "Restart playback to prepare a private scoreboard frame.";
+    else if (!scoreboard_playback_frame_ready_)
+      reason = "Wait for a stitched frame with calibrated scoreboard corners.";
+    else
+      reason.clear();
+  } else if (!editable || scoreboard_layout_game_busy_)
+    reason = "Finish or stop the current operation before managing scoreboard layouts.";
   else if (scoreboard_layout_game_ != gameDirectory(game_id_edit_->text().trimmed()))
     reason = "Checking the game’s scoreboard frame…";
   scoreboard_manage_layouts_->setEnabled(reason.isEmpty());
-  scoreboard_manage_layouts_->setToolTip(reason.isEmpty() ? "Open the layout editor with this game’s scoreboard frame." : reason);
+  scoreboard_manage_layouts_->setToolTip(
+      !reason.isEmpty() ? reason
+          : running && !pipeline_paused_
+          ? "Pause playback, edit the scoreboard layout, then resume when the editor closes."
+          : "Open the layout editor with this game’s scoreboard frame.");
   scoreboard_manage_layouts_->setAccessibleDescription(scoreboard_manage_layouts_->toolTip());
   scoreboard_layout_path_->setVisible(scoreboard_layout_combo_->currentData() == "custom");
   scoreboard_layout_path_->setEnabled(scoreboard_layout_combo_->isEnabled());

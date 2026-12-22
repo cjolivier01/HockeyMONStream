@@ -1,4 +1,5 @@
 #include "src/apps/hstream-ui/ScoreboardLayoutDialog.h"
+#include "hstream/src/libs/media/TestMp4.h"
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
 #include <QtCore/QElapsedTimer>
@@ -174,9 +175,20 @@ int main(int argc, char** argv) {
       QPainter painter(&panorama);
       painter.drawImage(100, 80, QImage(lit));
     }
-    check(panorama.save(QDir(state).filePath("s.png")), "Cannot create calibrated panorama");
+    const auto sample = root.filePath("playback-start.png");
+    check(panorama.save(sample), "Cannot create playback frame");
+    hm::media::test::Ffmpeg(
+        {"-i",
+         sample.toStdString(),
+         "-c:v",
+         "libx264",
+         "-pix_fmt",
+         "yuv420p",
+         "-qp",
+         "0",
+         QDir(game).filePath("camera.mp4").toStdString()});
     auto board = YAML::LoadFile(argv[1])["rink"]["scoreboard"];
-    board["camera"]["preview_max_source_pixels"] = 110 * 58;
+    board["camera"]["preview_max_source_pixels"] = 640 * 360;
     board["perspective_polygon"] = YAML::Load(geometry.constData())["rink"]["scoreboard"]["perspective_polygon"];
     ScoreboardLayoutDialog clone(helper, installed, "@rink", "sharks-ice", game, board);
     ScoreboardLayoutDialog stale(helper, installed, "@rink", "sharks-ice", {}, {});

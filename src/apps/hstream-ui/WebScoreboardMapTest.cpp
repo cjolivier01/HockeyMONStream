@@ -137,9 +137,9 @@ rink:
   return cfg;
 }
 
-void Recording(const fs::path& path, const std::string& size, int phase) {
-  const auto scene =
-      "nullsrc=s=" + size + ":r=25:d=0.4,geq=lum='40+mod(2*X+Y+41*N+" + std::to_string(phase) + ",150)':cb=128:cr=128";
+void Recording(const fs::path& path, const std::string& size, int phase, int fps = 25) {
+  const auto scene = "nullsrc=s=" + size + ":r=" + std::to_string(fps) + ":d=0.4,geq=lum='40+mod(2*X+Y+41*N+" +
+      std::to_string(phase) + ",150)':cb=128:cr=128";
   Ffmpeg({"-f", "lavfi", "-i", scene, "-c:v", "libx264", "-bf", "0", "-qp", "0", path.string()});
 }
 
@@ -193,11 +193,15 @@ void CheckReadiness(
   videos["right"][0] = "archived-right.mp4";
   videos["right"][1] = "archived-second.mp4";
   Check(cv::imwrite((state / "s.png").string(), cv::Mat::zeros(32, 112, CV_8UC3)), "Cannot write panorama PNG");
+  Check(!check().ok(), "Generic snapshot enabled a game with missing playback sources");
+  cfg["rink"]["ice_contours_mask_count"] = 1;
+  Check(cv::imwrite((state / "rink_mask_0.png").string(), cv::Mat::ones(32, 112, CV_8UC1)), "Cannot create rink mask");
   ready();
   fs::remove(state / "s.png");
   PositionedTiff(state / "panorama.tif", 11, 112, 3);
-  ready();
+  Check(!check().ok(), "An alignment TIFF was treated as the playback start");
   fs::remove(state / "panorama.tif");
+  fs::remove(state / "rink_mask_0.png");
 }
 
 cv::Mat Run(
@@ -206,7 +210,8 @@ cv::Mat Run(
     const YAML::Node& cfg,
     QJsonObject groups,
     QJsonArray allowed,
-    bool success) {
+    bool success,
+    int64_t playback_start_ns = 0) {
   auto state = root / "game/_hockeymon";
   std::ofstream(state / "config.yaml") << cfg;
   const auto png = root / "scoreboard-layout-frame.png";
@@ -219,7 +224,11 @@ cv::Mat Run(
       {"operation", "scoreboard-layout-frame"},
       {"root", q(root)},
       {"game_dir", "game"},
-      {"payload", QJsonObject{{"flip_horizontal", false}, {"flip_vertical", false}}},
+      {"payload",
+       QJsonObject{
+           {"flip_horizontal", false},
+           {"flip_vertical", false},
+           {"playback_start_ns", QString::number(playback_start_ns)}}},
       {"authorized_media", allowed},
       {"runtime", QJsonObject{{"program_media", groups}}}};
   QFile file(q(root / "request.json"));
@@ -239,13 +248,19 @@ cv::Mat Run(
   return success ? cv::imread(png.string()) : cv::Mat{};
 }
 
-void CheckViews(const cv::Mat& board, const fs::path& left, const fs::path& right, int left_frame, int right_frame) {
+void CheckViews(
+    const cv::Mat& board,
+    const fs::path& left,
+    const fs::path& right,
+    int left_frame,
+    int right_frame,
+    int64_t right_period_ns = 40000000) {
   Check(board.size() == cv::Size(40, 16), "Incorrect perspective crop dimensions");
   for (int camera = 0; camera < 2; ++camera) {
     const auto s = hm::media::ReadVideoStill(
         (camera ? right : left).string(),
         false,
-        40000000LL * (camera ? right_frame : left_frame),
+        camera ? right_period_ns * right_frame : 40000000LL * left_frame,
         256,
         10000,
         1000000000,
@@ -284,27 +299,53 @@ int main(int argc, char** argv) {
     inputs.sources = {{"left", {left.string()}}, {"right", {right.string()}}};
     auto settings = YAML::LoadFile(baseline.string())["rink"]["scoreboard"];
     CheckReadiness(game, YAML::Clone(cfg), YAML::Clone(settings), left, right);
-    auto read = [&] {
+    auto read = [&](int64_t start = 0) {
       std::ofstream(game / "_hockeymon/config.yaml") << cfg;
-      return hm::scoreboard::ReadLayoutFrame(game, settings, 0, {}, &inputs);
+      return hm::scoreboard::ReadLayoutFrame(game, settings, 0, {}, &inputs, start);
     };
     const auto lp = Media(left), rp = Media(right);
     QJsonObject groups{{"left", QJsonArray{lp}}, {"right", QJsonArray{rp}}};
     const QJsonArray admitted{q(left), q(right)};
     // The shared reader runs on both backends. Where the web adapter is built,
     // check that its descriptor pins reproduce the same frame for both offsets.
-    auto verify = [&](int lf, int rf) {
-      auto frame = read();
+    auto verify = [&](int lf, int rf, int64_t start = 0) {
+      auto frame = read(start);
       Check(frame.ok(), frame.status().ToString());
       cv::Mat bgr;
       cv::cvtColor(cv::Mat(frame->height, frame->width, CV_8UC4, frame->rgba.data()), bgr, cv::COLOR_RGBA2BGR);
       CheckViews(bgr, left, right, lf, rf);
       if (argc == 3) {
-        const auto published = Run(fs::absolute(argv[2]), root, cfg, groups, admitted, true);
+        const auto published = Run(fs::absolute(argv[2]), root, cfg, groups, admitted, true, start);
         Check(cv::norm(published, bgr, cv::NORM_INF) == 0, "Native web adapter published different board pixels");
       }
     };
     verify(1, 2);
+    verify(4, 5, 100000000);
+    Check(!read(500000000).ok(), "Playback start outside both recordings was accepted");
+    // Mixed-rate playback consumes one slow frame and two fast frames per pair.
+    const auto fast = temp.path / "50fps.mp4";
+    Recording(fast, "80x64", 8, 50);
+    const auto original = inputs.sources["right"];
+    inputs.sources["right"] = {fast.string()};
+    auto mixed = read(100000000);
+    Check(mixed.ok(), mixed.status().ToString());
+    cv::Mat pixels;
+    cv::cvtColor(cv::Mat(mixed->height, mixed->width, CV_8UC4, mixed->rgba.data()), pixels, cv::COLOR_RGBA2BGR);
+    CheckViews(pixels, left, fast, 4, 8, 20000000);
+    inputs.sources["right"] = original;
+    // A start on the next chapter advances both cameras past the first ten frames.
+    for (const auto* role : {"left", "right"})
+      cfg["game"]["videos"][role].push_back(cfg["game"]["videos"][role][0].as<std::string>());
+    inputs.sources["left"].push_back(left.string());
+    inputs.sources["right"].push_back(right.string());
+    auto chapter = read(400000000);
+    Check(chapter.ok(), chapter.status().ToString());
+    cv::cvtColor(cv::Mat(chapter->height, chapter->width, CV_8UC4, chapter->rgba.data()), pixels, cv::COLOR_RGBA2BGR);
+    CheckViews(pixels, left, right, 1, 2);
+    for (const auto* role : {"left", "right"}) {
+      cfg["game"]["videos"][role].remove(1);
+      inputs.sources[role].pop_back();
+    }
     cfg["game"]["stitching"]["frame_offsets"]["left"] = 0.4;
     cfg["game"]["stitching"]["frame_offsets"]["right"] = 0.0;
     verify(1, 1);

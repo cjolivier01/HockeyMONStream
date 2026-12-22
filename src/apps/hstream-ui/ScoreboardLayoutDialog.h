@@ -6,10 +6,19 @@
 #include <QtWidgets/QDialog>
 
 #include <memory>
+#include <optional>
 
 QString scoreboardLayoutTool(const QString& development_root);
 QJsonObject scoreboardLayoutCatalog(const QString& tool, QString* error);
 
+struct PausedScoreboardFrame {
+  QByteArray png;
+  QString label;
+};
+std::optional<PausedScoreboardFrame> readPausedScoreboardFrame(
+    const QString& directory,
+    quint64 generation,
+    QString* error);
 class ScoreboardLayoutDialog final : public QDialog {
  public:
   ScoreboardLayoutDialog(
@@ -19,7 +28,9 @@ class ScoreboardLayoutDialog final : public QDialog {
       QString rink,
       QString game,
       YAML::Node scoreboard,
-      QWidget* parent = nullptr);
+      QWidget* parent = nullptr,
+      std::optional<qint64> playbackStartNs = {},
+      std::optional<PausedScoreboardFrame> pausedFrame = {});
   ~ScoreboardLayoutDialog() override;
   QString selection() const;
   bool changedRinkDefault() const;
