@@ -245,7 +245,10 @@ void apply_reviewed_matches(MatchEditorDialog& editor, const YAML::Node& review)
 }
 
 StitchingExperimentCatalog read_catalog(const std::filesystem::path& game) {
-  const auto store = OpenStitchingExperimentStore(game);
+  // Opening the store refreshes the game's inventory, which rewrites manifest.json beside the saved
+  // calibration. This driver reads its one game's catalog several times in every tick, so it opens
+  // the store once: a promotion aborts when the directory its transaction verifies changes under it.
+  static const auto store = OpenStitchingExperimentStore(game);
   require(store.ok(), store.status().ToString());
   const auto catalog = LoadStitchingExperimentStore(*store);
   require(catalog.ok(), catalog.status().ToString());
@@ -311,18 +314,27 @@ bool preview_process_matches(const StoredStitchingExperiment& record) {
       QByteArray::fromStdString("HSTREAM_EXPERIMENT_PROCESS_TOKEN=" + record.process_token));
 }
 
+// The fields of /proc/PID/stat after the command's name: the parent is 1, the group 2, the session 3
+// and the start time 19.
+QList<QByteArray> process_stat(const QString& pid) {
+  QFile stat("/proc/" + pid + "/stat");
+  if (!stat.open(QIODevice::ReadOnly))
+    return {};
+  const QByteArray fields = stat.readAll();
+  return fields.mid(fields.lastIndexOf(')') + 2).simplified().split(' ');
+}
+
 QByteArray preview_process_identity(
     const StoredStitchingExperiment& record,
     const std::filesystem::path& runner,
     WId window) {
   require(preview_process_matches(record), "Preview process token changed");
   const QString root = QString("/proc/%1/").arg(record.process_session_id);
-  QFile stat(root + "stat"), command(root + "cmdline"), environment(root + "environ");
+  QFile command(root + "cmdline"), environment(root + "environ");
+  const auto values = process_stat(QString::number(record.process_session_id));
   require(
-      stat.open(QIODevice::ReadOnly) && command.open(QIODevice::ReadOnly) && environment.open(QIODevice::ReadOnly),
+      !values.isEmpty() && command.open(QIODevice::ReadOnly) && environment.open(QIODevice::ReadOnly),
       "Preview process is unavailable");
-  const QByteArray fields = stat.readAll();
-  const auto values = fields.mid(fields.lastIndexOf(')') + 2).simplified().split(' ');
   require(values.size() > 19, "Preview starttime is unavailable");
   require(values[1].toLongLong() == QCoreApplication::applicationPid(), "Preview is not this dialog's child");
   require(
@@ -343,11 +355,29 @@ QByteArray preview_process_identity(
               QByteArray("--ui-preview-windows=stitched:") + QByteArray::number(static_cast<qulonglong>(window))) &&
           args.contains("--ui-preview-active=stitched"),
       "Preview command does not target the selected candidate and exact Qt window");
+  // The dialog starts a preview under hstream-process-guard, in a session of the guard's own
+  // (SupervisedProcess.cpp): the recorded process is that guard, the command it was given is the
+  // runner's, and the runner is its child.
+  const QString executable = QFileInfo(QString::fromStdString(runner.string())).canonicalFilePath();
+  const int guarded = args.indexOf("--");
   require(
-      QFileInfo(root + "exe").canonicalFilePath() ==
-          QFileInfo(QString::fromStdString(runner.string())).canonicalFilePath(),
-      "Preview executable changed");
-  return values[19] + '\0' + arguments;
+      QFileInfo(root + "exe").canonicalFilePath().endsWith("/hstream-process-guard") && guarded >= 0 &&
+          guarded + 1 < args.size() &&
+          QFileInfo(QString::fromLocal8Bit(args[guarded + 1])).canonicalFilePath() == executable,
+      "Preview is not this runner under the dialog's process guard");
+  QByteArray runner_start;
+  for (const auto& name : QDir("/proc").entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    bool numeric = false;
+    name.toLongLong(&numeric);
+    const auto child = numeric ? process_stat(name) : QList<QByteArray>();
+    if (child.size() <= 19 || child[1].toLongLong() != record.process_session_id ||
+        QFileInfo("/proc/" + name + "/exe").canonicalFilePath() != executable)
+      continue;
+    require(runner_start.isEmpty(), "Preview guard runs more than one runner");
+    runner_start = child[19];
+  }
+  require(!runner_start.isEmpty(), "Preview runner retired or changed under its process guard");
+  return values[19] + '\0' + runner_start + '\0' + arguments;
 }
 
 QSize viewable_preview_size(QWidget* video, YAML::Node& report) {
@@ -962,18 +992,26 @@ int main(int argc, char** argv) {
           report["preview_session_id"] = owner.process_session_id;
           report["preview_process_token"] = owner.process_token;
         }
-        const auto ready =
-            QRegularExpression(
-                "HSTREAM_PREVIEW channel=stitched status=ready generation=(\\d+) message=first GPU frame presented")
-                .match(preview_output);
+        // A runner can present its first picture and then be re-armed for this window, which presents
+        // again under the next renderer generation: the current generation is the last one reported.
+        static const QRegularExpression ready_record(
+            "HSTREAM_PREVIEW channel=stitched status=ready generation=(\\d+) message=first GPU frame presented");
+        QRegularExpressionMatch ready;
+        for (auto records = ready_record.globalMatch(preview_output); records.hasNext();)
+          ready = records.next();
         report["preview_ready_marker_seen"] = ready.hasMatch();
         if (!ready.hasMatch()) {
           report["preview_wait_reason"] = "Current process has not emitted the ready marker";
           return;
         }
-        if (preview_generation.isEmpty())
+        if (ready.captured(1) != preview_generation) {
+          // Both samples belong to one generation. A front-buffer sample accepted under the earlier one
+          // ends the check. A screen capture names no generation: its sampling begins again under this one.
+          require(
+              !native_front_capture || first_pixel_hash.isEmpty(), "Native renderer generation changed during capture");
           preview_generation = ready.captured(1);
-        require(ready.captured(1) == preview_generation, "Native renderer generation changed during capture");
+          first_pixel_hash.clear();
+        }
         auto* video = widget<QWidget>(dialog, "stitchExperimentVideo");
         const QPoint global = video->mapToGlobal(QPoint());
         report["preview_widget_xid"] = static_cast<unsigned long long>(video->winId());
@@ -1189,6 +1227,11 @@ int main(int argc, char** argv) {
             argc == 6 ? QString::fromLocal8Bit(argv[5]) : QStringLiteral("00:09:42"));
         reopened_dialog->show();
         step = 10;
+      } else if (step == 8) {
+        // A promotion that failed leaves the dialog open with its reason: end here, not at this test's limit.
+        require(
+            !log->toPlainText().contains("Candidate publication failed: "),
+            "Promotion failed: " + current.toStdString());
       } else if (step == 10) {
         auto* reopened_table = widget<QTableWidget>(*reopened_dialog, "stitchExperimentCandidates");
         int main_row = -1;
