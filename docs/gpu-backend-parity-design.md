@@ -488,10 +488,11 @@ What stands between the shared graph and the default:
   runner's frame record (`expected legacy frames`) and changes with the
   cutover. On December 22 it stopped at `cancel-during-admission`, on the
   RX 9060 XT at master as at the head, with the variable and without it, and
-  on the 780M: the launch failed after it had read the saved configuration
-  and before it claimed the game, which is before a runner is chosen. The
-  same step passes when it is run by itself with the checkout's configuration
-  directory.
+  on the 780M. The test finds no claim once the launch has the manifest lock
+  open, which by the code is a launch that failed after it read the saved
+  configuration and before it claimed the game, and so before a runner is
+  chosen. The same step passes when it is run by itself with the checkout's
+  configuration directory. What fails is not known: the test removes the log.
 - **The package** and the installed runs, as milestone 8 lists them.
 
 ### Seen along the way
