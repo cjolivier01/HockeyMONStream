@@ -182,6 +182,64 @@ void QueuedDisplay(const fs::path& root) {
   Gpu(cudaStreamSynchronize(f.stream));
   Gpu(cudaStreamDestroy(f.stream));
 }
+void CheckHistoryWindow(const fs::path& root, int width, int height, int slots, bool browser, bool camera) {
+  auto* element = gst_element_factory_make("identity", nullptr);
+  Check(element != nullptr, "missing fixture element");
+  if (camera) {
+    // The cropper creates its owner at caps initialization, after browser attachment.
+    if (browser)
+      Frame::EnableReceiverHistory(element);
+    Frame::Attach(element, Frame::Create());
+  }
+  Frame::Polygon quad{{{0, 0}, {float(width - 1), 0}, {float(width - 1), float(height - 1)}, {0, float(height - 1)}}};
+  if (!camera) {
+    auto config = YAML::Load(
+        "rink: {stitched_output_generation: test, scoreboard: {flip_horizontal: false,"
+        " flip_vertical: false, camera: {enabled: false, preview_max_dimension: 1024}}}");
+    config["rink"]["scoreboard"]["perspective_polygon"] = quad;
+    Frame::ConfigureStitched(element, config, {});
+    if (browser)
+      Frame::EnableReceiverHistory(element);
+  }
+  auto owner = Frame::From(element);
+  Check(bool(owner), "fixture has no layout frame owner");
+  cudaStream_t stream;
+  Gpu(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+  void* input = nullptr;
+  size_t bytes = size_t(width) * height * 4;
+  Gpu(cudaMallocAsync(&input, bytes, stream));
+  const hm::gpu::Image image{input, nullptr, size_t(width) * 4, 0, width, height, hm::gpu::PixelFormat::kRgba8};
+  constexpr int latest = 140;
+  auto pts = [](int index) { return gst_util_uint64_scale(index, GST_SECOND, 60); };
+  for (int i = 1; i <= latest; ++i) {
+    Gpu(cudaMemsetAsync(input, i, bytes, stream));
+    if (camera)
+      owner->Observe(image, quad, {}, 1024, pts(i), true, stream, pts(i));
+    else
+      owner->ObserveStitched(image, "test", pts(i), {}, stream);
+  }
+  if (browser) {
+    Frame::EnableReceiverHistory(element); // Reattachment must preserve a live ring.
+    const Frame::ReceiverFrame receiver{"program", 2, 7, latest - 23};
+    Check(
+        Frame::Publish(owner, 3, pts(latest - 23), receiver, Frame::Artifact::kReceiverRequest),
+        "ordinary browser delay lost the receiver-confirmed frame");
+    const auto png = cv::imread((root / "presented.png").string(), cv::IMREAD_UNCHANGED);
+    Check(
+        png.cols == width && png.rows == height && png.at<cv::Vec4b>(height / 2, width / 2)[0] == latest - 23 &&
+            Receipt(root, "presented.json").Text("source") == (camera ? "camera" : "stitched"),
+        "delayed receiver request returned different board pixels or source");
+  }
+  Check(Frame::Publish(owner, 4, pts(latest - slots + 1)), "oldest board inside the frame or byte budget was lost");
+  Check(
+      !Frame::Publish(owner, 5, pts(latest - slots)) && Receipt(root).Has("error"),
+      "served a board beyond the frame or byte budget");
+  gst_object_unref(element);
+  owner.reset();
+  Gpu(cudaFreeAsync(input, stream));
+  Gpu(cudaStreamSynchronize(stream));
+  Gpu(cudaStreamDestroy(stream));
+}
 void Exercise(const fs::path& root, int width, int height) {
   auto owner = Frame::Create();
   Check(bool(owner), "opted-in run lost its frame source");
@@ -270,6 +328,9 @@ int main() {
     Check(Receipt(name).Text("generation") == "4", "used a shared directory");
     chmod(name, 0700);
     QueuedDisplay(name);
+    CheckHistoryWindow(name, 639, 320, 82, true, false); // 64 MiB at production board dimensions
+    CheckHistoryWindow(name, 160, 80, 128, true, true); // frame-count cap for a compact camera crop
+    CheckHistoryWindow(name, 160, 80, 16, false, true); // local playback retains its smaller queue
     Exercise(name, 3840, 2160);
     Exercise(name, 7680, 4320);
     fs::remove_all(name);

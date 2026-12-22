@@ -4,6 +4,7 @@
 #include "hstream/src/libs/common/PacedPlayback.h"
 #include "hstream/src/libs/common/PreviewOverlayMeta.h"
 #include "hstream/src/libs/draw_display/RinkMiniMap.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 #include "hstream/src/libs/stitching/FieldMaskArtifact.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
@@ -494,6 +495,8 @@ void WebPreviewSession::DrainOverlayStatus() {
 
 absl::Status WebPreviewSession::Attach(const std::function<bool()>& reconcile_overlays) {
   reconcile_overlays_ = reconcile_overlays;
+  scoreboard::PausedLayoutFrame::EnableReceiverHistory(app_.pipeline.common_elements.hmplaycropper_bin.playcropper);
+  scoreboard::PausedLayoutFrame::EnableReceiverHistory(app_.pipeline.hmstitcher_bin.elem_hmstitcher);
   if (auto owner = gst::PacedPlayback::Find(app_.pipeline.pipeline)) {
     if (!target_->SetPresentationMapper(
             [owner](

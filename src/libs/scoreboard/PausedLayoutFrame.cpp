@@ -23,6 +23,7 @@ namespace hm::scoreboard {
 namespace {
 constexpr char kDirectory[] = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR";
 constexpr char kProperty[] = "hstream-paused-scoreboard-layout-frame-v1";
+constexpr char kReceiverHistory[] = "hstream-scoreboard-receiver-history";
 using Owner = std::shared_ptr<PausedLayoutFrame>;
 using Polygon = PausedLayoutFrame::Polygon;
 
@@ -101,10 +102,16 @@ struct PausedLayoutFrame::Impl {
     uint64_t game_time = 0;
     const char* source = nullptr;
   };
-  // Sixteen ordinary board crops cover queued previews. Large crops share
-  // the same 64 MiB ceiling, enough for one maximum-size 4096-square board.
-  std::array<Sample, 16> samples{};
+  // Bound both renderer queues by the same GPU byte budget. Browser
+  // presentation also includes the encoder, network and decoder latency.
+  static constexpr size_t kLocalFrames = 16;
+  static constexpr size_t kReceiverFrames = 128;
   static constexpr size_t kMaximumBytes = 64u << 20;
+  std::array<Sample, kReceiverFrames> samples{};
+  bool receiver_history = false;
+  size_t Slots(size_t bytes) const {
+    return std::min(receiver_history ? kReceiverFrames : kLocalFrames, kMaximumBytes / bytes);
+  }
   size_t count = 0, next = 0;
   cudaStream_t last_stream = nullptr;
   void* pixels = nullptr;
@@ -178,10 +185,28 @@ Owner PausedLayoutFrame::Create() {
   return Requested() ? Owner(new PausedLayoutFrame()) : nullptr;
 }
 void PausedLayoutFrame::Attach(GstElement* element, const Owner& frame) {
-  if (element)
-    g_object_set_data_full(G_OBJECT(element), kProperty, frame ? new Owner(frame) : nullptr, [](gpointer p) {
-      delete static_cast<Owner*>(p);
-    });
+  if (!element)
+    return;
+  g_object_set_data_full(G_OBJECT(element), kProperty, frame ? new Owner(frame) : nullptr, [](gpointer p) {
+    delete static_cast<Owner*>(p);
+  });
+  if (frame && g_object_get_data(G_OBJECT(element), kReceiverHistory))
+    frame->EnableReceiverHistory();
+}
+void PausedLayoutFrame::EnableReceiverHistory(GstElement* element) {
+  if (!element || !Requested())
+    return;
+  g_object_set_data(G_OBJECT(element), kReceiverHistory, GINT_TO_POINTER(1));
+  if (auto owner = From(element))
+    owner->EnableReceiverHistory();
+}
+void PausedLayoutFrame::EnableReceiverHistory() {
+  std::lock_guard lock(impl_->mutex);
+  if (!impl_->receiver_history) {
+    impl_->receiver_history = true;
+    if (impl_->count)
+      impl_->Fail("Waiting for a current scoreboard frame.", Unavailable::kTransient);
+  }
 }
 Owner PausedLayoutFrame::From(GstElement* element) {
   if (!element)
@@ -334,7 +359,7 @@ void PausedLayoutFrame::Observe(
     if (!p.complete)
       status = cudaEventCreateWithFlags(&p.complete, cudaEventDisableTiming);
     const size_t bytes = size_t(p.plan->width) * p.plan->height * 4;
-    const size_t slots = std::min(p.samples.size(), Impl::kMaximumBytes / bytes);
+    const size_t slots = p.Slots(bytes);
     const size_t required = slots * bytes;
     if (status == cudaSuccess && p.capacity && p.last_stream != stream)
       status = cudaStreamWaitEvent(stream, p.complete, 0);
@@ -414,7 +439,7 @@ bool PausedLayoutFrame::Publish(
       if (!p.source)
         throw std::runtime_error(p.reason);
       const size_t bytes = size_t(p.plan->width) * p.plan->height * 4;
-      const size_t slots = std::min(p.samples.size(), Impl::kMaximumBytes / bytes);
+      const size_t slots = p.Slots(bytes);
       size_t selected = (p.next + slots - 1) % slots;
       if (presented) {
         size_t matches = 0;

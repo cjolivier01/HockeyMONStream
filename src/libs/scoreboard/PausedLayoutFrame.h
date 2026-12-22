@@ -49,6 +49,9 @@ class PausedLayoutFrame {
   // sides live in different DSOs and a retired graph must not serve a new one.
   static void Attach(GstElement* element, const std::shared_ptr<PausedLayoutFrame>& owner);
   static std::shared_ptr<PausedLayoutFrame> From(GstElement* element);
+  // Browser decoding and presentation can trail the producer by more than
+  // the local renderer queue. Applies to current and future owners of this element.
+  static void EnableReceiverHistory(GstElement* element);
   // Stitched-only playback has no Program cropper. Its stitcher reports the
   // post-rotation buffer directly, using the pair clock of its current seek.
   // The VA stereo source rebases the exact first camera pair to zero. Its
@@ -82,6 +85,7 @@ class PausedLayoutFrame {
  private:
   struct Impl;
   PausedLayoutFrame();
+  void EnableReceiverHistory();
   std::unique_ptr<Impl> impl_;
 };
 } // namespace hm::scoreboard
