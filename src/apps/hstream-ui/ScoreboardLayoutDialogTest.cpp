@@ -82,10 +82,10 @@ void drag(QWidget* canvas, QPoint start, QPoint end, Qt::KeyboardModifiers modif
   mouse(canvas, QEvent::MouseMove, end, modifiers);
   mouse(canvas, QEvent::MouseButtonRelease, end, modifiers);
 }
-void key(QWidget* target, Qt::Key code) {
-  QKeyEvent press(QEvent::KeyPress, code, Qt::NoModifier);
+void key(QWidget* target, Qt::Key code, bool repeat = false) {
+  QKeyEvent press(QEvent::KeyPress, code, Qt::NoModifier, {}, repeat);
   QApplication::sendEvent(target, &press);
-  QKeyEvent release(QEvent::KeyRelease, code, Qt::NoModifier);
+  QKeyEvent release(QEvent::KeyRelease, code, Qt::NoModifier, {}, repeat);
   QApplication::sendEvent(target, &release);
 }
 void checkInteractiveEditing(const QString& helper, const QString& installed, const QString& image) {
@@ -134,6 +134,8 @@ void checkInteractiveEditing(const QString& helper, const QString& installed, co
   check(coords() == QList<int>{40, 10, 21, 41}, "Dragging the corner did not resize both axes");
   mouse(canvas, QEvent::MouseButtonPress, point(50, 25));
   mouse(canvas, QEvent::MouseMove, point(70, 25));
+  key(canvas, Qt::Key_Delete);
+  check(cell->count() == 2, "Delete during a drag removed the selected box");
   key(canvas, Qt::Key_Escape);
   mouse(canvas, QEvent::MouseButtonRelease, point(70, 25));
   check(
@@ -154,12 +156,15 @@ void checkInteractiveEditing(const QString& helper, const QString& installed, co
   name->setText("Canvas edits");
   click(5, 1);
   key(canvas, Qt::Key_Delete);
-  check(cell->count() == 2 && canvas->accessibleDescription() == original, "Delete removed the wrong digit");
+  key(canvas, Qt::Key_Delete, true);
+  check(cell->count() == 2 && canvas->accessibleDescription() == original, "Held Delete removed a second digit");
   field->setCurrentText("away_score");
   check(
       canvas->accessibleDescription() == "Away score · number · Digit 1" && coords() == QList<int>{5, 5, 24, 44},
       "Changing fields did not select the corresponding box");
   cell->setFocus();
+  key(cell, Qt::Key_Delete, true);
+  check(cell->count() == 2, "The picker repeated Delete");
   key(cell, Qt::Key_Delete);
   check(
       cell->count() == 1 && cell->currentData().toInt() == -1 && canvas->accessibleDescription().isEmpty(),

@@ -511,6 +511,7 @@ void ScoreboardLayoutDialog::Editor::build() {
   for (auto* picker : {format, role, cell}) {
     auto* shortcut = new QShortcut(QKeySequence(Qt::Key_Delete), picker);
     shortcut->setContext(Qt::WidgetShortcut);
+    shortcut->setAutoRepeat(false);
     QObject::connect(shortcut, &QShortcut::activated, dialog, [this] {
       if (!QApplication::activePopupWidget())
         removeCell->click();

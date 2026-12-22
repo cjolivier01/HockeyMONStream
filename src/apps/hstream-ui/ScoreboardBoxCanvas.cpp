@@ -267,8 +267,8 @@ void ScoreboardBoxCanvas::keyPressEvent(QKeyEvent* e) {
     return;
   }
   if (e->key() == Qt::Key_Delete && editable && selected_.index >= 0) {
-    cancelGesture();
-    remove();
+    if (!gesture_ && !e->isAutoRepeat())
+      remove();
     e->accept();
     return;
   }
