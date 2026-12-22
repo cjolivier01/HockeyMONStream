@@ -27,6 +27,14 @@ def frames(log):
     return len(re.findall(r"^HSTREAM_AMD_FRAME ", log, re.M))
 
 
+def changed_settings(before, after, prefix=""):
+    """The paths of the saved settings whose values differ between two readings of them."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        return set().union(*(changed_settings(before.get(key), after.get(key), prefix + str(key) + ".")
+                             for key in set(before) | set(after)))
+    return set() if before == after else {prefix.rstrip(".")}
+
+
 def save_rotation(state, rotation):
     """What the desktop's Save Preset leaves in a calibrated game whose Rotation control changed.
 
@@ -161,23 +169,43 @@ def main():
             assert "saved for one rotated by %s." % ROTATION in refused and frames(refused) == 0, (
                 other, refused[-4000:])
             assert "HSTREAM_CALIBRATION " not in refused, (other, "a refused launch calibrated")
+            # The launch's angle is not the game's saved setting, so saving it in the desktop is a way out.
+            assert "Save Preset" in refused and "--force-reconfigure" in refused, (other, refused[-4000:])
             unchanged("A refused rotation")
-        # A rotation the stitcher would not be given is refused whatever it says, the saved one included.
-        unread = run(cli, game, start, env,
-                     "--options=pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=4", succeeds=False)
-        assert "stitching.post_stitch_rotate_degrees" in unread and frames(unread) == 0, unread[-4000:]
-        unchanged("A rotation under a setting the stitcher does not read")
+        # No launch reads the stitcher's own maps, and NVIDIA's stitcher takes four keys there as this setting.
+        # A rotation named under one of them that is not the one the stitcher is given is refused, before
+        # anything is written: by Program, by Stitched playback, and by Stitched playback that makes a mask.
+        for mode, key in (((), "private-properties.post-stitch-rotate-degrees"),
+                          ((), "private-properties.stitch_rotate_degrees"),
+                          ((), "properties.post_stitch_rotate_degrees"),
+                          (("--stitching-calibration-only",), "private-properties.stitch-rotate-degrees"),
+                          (("--stitching-calibration-only", "--stitching-calibration-with-ice-mask"),
+                           "private-properties.post_stitch_rotate_degrees")):
+            unread = run(cli, game, start, env, *mode, "--options=pipeline.hmstitcher.%s=4" % key, succeeds=False)
+            assert "stitching.post_stitch_rotate_degrees" in unread and "pipeline.hmstitcher." + key in unread, (
+                mode, key, unread[-4000:])
+            assert frames(unread) == 0 and "HSTREAM_CALIBRATION " not in unread, (mode, key, unread[-4000:])
+            unchanged("A rotation under a setting the stitcher does not read")
         # A launch the desktop marks as calibrating takes the calibration's way in, with its completed
         # alignment. It would have to make the mask again for the other rotation, which is the same change:
         # refused before the mask pass, and the mask stays.
-        pending = run(cli, game, start, dict(env, HSTREAM_CALIBRATION_PENDING="1"), "--stitch-rotate-degrees=4",
-                      succeeds=False)
-        assert "stitched output is rotated by 4 degrees" in pending and frames(pending) == 0, pending[-4000:]
-        assert "stage=rink-mask status=started" not in pending, "A refused rotation started a mask pass"
-        kept = yaml.safe_load(config.read_text())
-        assert kept["rink"]["stitched_output_generation"] == output and mask.read_bytes() == picture
-        assert kept["hstream_ui"]["stitching_calibration"]["rink_mask_status"] == "complete", kept["hstream_ui"]
-        # That launch reserved its calibration, which the saved game records.
+        reserved = set()
+        for other, angle in (("--stitch-rotate-degrees=4", "4"), ("--stitch-rotate-degrees=0", "0"),
+                             ("--options=stitching.post_stitch_rotate_degrees=null", "0"),
+                             ("--options=stitching.post_stitch_rotate_degrees=-%s" % ROTATION, "-%s" % ROTATION)):
+            before = yaml.safe_load(config.read_text())
+            pending = run(cli, game, start, dict(env, HSTREAM_CALIBRATION_PENDING="1"), other, succeeds=False)
+            assert "stitched output is rotated by %s degrees" % angle in pending and frames(pending) == 0, (
+                other, pending[-4000:])
+            assert "stage=rink-mask status=started" not in pending, (other, "A refused rotation started a mask pass")
+            kept = yaml.safe_load(config.read_text())
+            assert kept["rink"] == before["rink"] and mask.read_bytes() == picture, (other, "the mask or its output")
+            calibration = kept["hstream_ui"]["stitching_calibration"]
+            assert calibration["status"] == calibration["rink_mask_status"] == "complete", (other, calibration)
+            # That launch reserved its calibration before it was refused, which the saved game records. The
+            # settings it wrote are named in this test's last line; none is the mask's or its output's.
+            reserved |= changed_settings(before, kept)
+        assert not any(path == "rink" or path.startswith("rink.") for path in reserved), reserved
         settled = config.read_bytes()
 
         # The stitcher's own property reads the angle it applies.
@@ -207,6 +235,8 @@ def main():
         settings = run(cli, game, start, env, succeeds=False)
         assert "stitched output is rotated by %s degrees" % ROTATION in settings, settings[-4000:]
         assert "saved for one rotated by 4." in settings and frames(settings) == 0, settings[-4000:]
+        # Saving that rotation in the desktop would change nothing, so the refusal does not offer it.
+        assert "Save Preset" not in settings and "Clean Stitching" in settings, settings[-4000:]
 
         # A rotation the desktop saved over the calibrated game: the desktop has dropped the old output's mask
         # itself. The next Play makes the mask for the new output with the alignment it has, and plays.
@@ -225,9 +255,31 @@ def main():
         once_more = run(cli, game, start, env)
         assert "HSTREAM_CALIBRATION " not in once_more and frames(once_more) > 0, once_more[-4000:]
         assert config.read_bytes() == settled, "A Play of the saved rotation changed the saved game"
+
+        # An angle that six significant digits do not hold, saved the same way. Every frame is checked against
+        # the output this launch names, so Program plays only if the stitcher turns by the configured number:
+        # a stitcher given the angle through a stream's six digits, or through its own property after the
+        # private settings, turns by 2.5 and names another output. NVIDIA's stitcher is given 2.5 for this
+        # angle, so the mask is of an output NVIDIA cannot name and its launcher must not keep it: the game
+        # is left without a record, and a rotated NVIDIA launch then makes its own mask.
+        fine = 2.4999999
+        save_rotation(state, fine)
+        exact = run(cli, game, start, env)
+        assert check_restart(exact) > 0 and SHARED_GRAPH in exact, "The finer rotation did not play"
+        finer = yaml.safe_load(config.read_text())
+        named = [line for line in finer["rink"]["stitched_output_generation"].splitlines()
+                 if line.startswith("post-stitch-rotate-degrees:")]
+        assert len(named) == 1 and float(named[0].split(":", 1)[1]) == fine, named
+        assert (state / "stitching_generation_id").read_bytes() == alignment, "The finer rotation replaced the maps"
+        assert "generated_field_mask_post_stitch_rotate_degrees" not in finer["stitching"], finer["stitching"]
+        settled = config.read_bytes()
+        replayed = run(cli, game, start, env)
+        assert "HSTREAM_CALIBRATION " not in replayed and frames(replayed) > 0, replayed[-4000:]
+        assert config.read_bytes() == settled, "A Play of the finer rotation changed the saved game"
         print(json.dumps(dict(rotation=ROTATION, frames=frames(again), output=output.splitlines()[-2:],
                               again=turned["rink"]["stitched_output_generation"].splitlines()[-2:],
-                              saved=kept["rink"]["stitched_output_generation"].splitlines()[-2:])), flush=True)
+                              saved=kept["rink"]["stitched_output_generation"].splitlines()[-2:],
+                              finer=named, reserved=sorted(reserved))), flush=True)
 
 
 if __name__ == "__main__":
