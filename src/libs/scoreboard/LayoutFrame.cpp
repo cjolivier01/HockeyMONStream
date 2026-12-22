@@ -298,10 +298,11 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
     if (cancelled && cancelled())
       return absl::CancelledError("Scoreboard layout frame cancelled");
     const auto camera = scoreboard["camera"];
-    const int limit = camera["preview_max_dimension"].as<int>();
+    const int preview_limit = camera["preview_max_dimension"].as<int>();
     const int64_t max_pixels = camera["preview_max_source_pixels"].as<int64_t>();
-    if (limit < 2 || limit > 8192 || max_pixels < 4 || max_pixels > INT_MAX / 4)
+    if (preview_limit < 2 || preview_limit > 8192 || max_pixels < 4 || max_pixels > INT_MAX / 4)
       return absl::InvalidArgumentError("Invalid scoreboard preview image bounds");
+    const int limit = std::min(preview_limit, kMaximumLayoutDimension);
     const auto finish = [origin](absl::StatusOr<media::VideoStill> frame, LayoutFrameOrigin selected) {
       if (frame.ok() && origin)
         *origin = selected;

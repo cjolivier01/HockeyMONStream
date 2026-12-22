@@ -6,6 +6,9 @@
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 
 namespace hm::scoreboard {
+// Maximum reference width or height accepted by the digit-layout format.
+inline constexpr int kMaximumLayoutDimension = 4096;
+
 // Compose a reflection in the final rectangle with the perspective warp.
 inline std::array<cv::Point2f, 4> RectangleCorners(int width, int height, Orientation flip) {
   const float x = width - 1, y = height - 1;
