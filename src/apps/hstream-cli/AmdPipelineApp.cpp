@@ -1658,6 +1658,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         mute && std::string(mute) == "1",
         audio_config->paced_playback};
   }
+  const auto reading_settings =
+      Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values["rink"]["scoreboard"]));
+  std::unique_ptr<hm::scoreboard::Reader> scoreboard_reader;
+  if (!reading_settings.profile.empty())
+    scoreboard_reader = Take(hm::scoreboard::Reader::Create(reading_settings.profile, reading_settings.sample_ms));
+  std::optional<hm::program::ProgramScoreboardConfig> reading_geometry;
   for (const auto& name : args.sinks) {
     const auto kind = files.count(name)
         ? (archives.at(name).hevc ? hm::program::VaProgramSinkKind::kHevcMp4 : hm::program::VaProgramSinkKind::kH264Mp4)
@@ -1683,9 +1689,24 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     info.fps_d = left.fps_d;
     info.colorimetry = left.colorimetry;
     info.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
-    const auto scoreboard =
-        Take(hm::program::ResolveProgramScoreboardConfig(launch.configuration, settings.width, settings.height));
-    if (scoreboard)
+    const auto scoreboard = Take(
+        hm::program::ResolveProgramScoreboardConfig(
+            launch.configuration,
+            settings.width,
+            settings.height,
+            hm::program::ScoreboardSizes::kAmdRenderer,
+            &reading_settings));
+    if (scoreboard && scoreboard_reader) {
+      Require(
+          scoreboard->camera_region || scoreboard->generation == processor->generation(),
+          "Scoreboard layout corners belong to a different output generation");
+      reading_geometry = scoreboard;
+      if (scoreboard->show_generated) {
+        settings.render.scoreboard_position = scoreboard->position;
+        settings.render.scoreboard_scale = scoreboard->scale;
+      }
+    }
+    if (scoreboard && scoreboard->show_real)
       settings.render.scoreboard = Take(hm::program::PrepareProgramScoreboard(
           *scoreboard,
           processor->generation(),
@@ -1864,6 +1885,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                                                 : "position-out-of-range");
               return false;
             }
+            if (scoreboard_reader)
+              scoreboard_reader->Reset();
             if (scoreboard_camera) {
               scoreboard_camera->Cancel();
               scoreboard_camera.reset();
@@ -1969,15 +1992,22 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     const bool scoreboard_delayed = scoreboard_camera_config && scoreboard_camera_config->offset_ns > 0 &&
         pair->time < uint64_t(scoreboard_camera_config->offset_ns);
     if (scoreboard_camera_config && !scoreboard_delayed &&
-        std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
-          return output.second.scoreboard.has_value();
-        })) {
+        (reading_geometry || std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
+           return output.second.scoreboard.has_value();
+         }))) {
       if (!scoreboard_camera) {
         scoreboard_camera_config->epoch = ++scoreboard_epoch;
         scoreboard_camera_config->game_start_ns = pair->time;
         scoreboard_camera = Take(hm::scoreboard::CameraSession::Start(*scoreboard_camera_config));
       }
       scoreboard_image = Take(scoreboard_camera->Select(pair->time, [] { return DrainRequested(); }));
+    }
+    if (reading_geometry) {
+      if (scoreboard_delayed)
+        scoreboard_reader->Reset();
+      else
+        Status(processor->ReadScoreboard(
+            *scoreboard_reader, scoreboard_image.get(), reading_geometry->polygon, reading_geometry->flip, pair->time));
     }
     for (size_t index = 0; index < outputs.size(); ++index) {
       const auto& output = outputs[index];
@@ -1987,6 +2017,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         settings.scoreboard.reset();
       if (settings.scoreboard)
         settings.scoreboard_source = scoreboard_image;
+      if (reading_geometry && reading_geometry->show_generated)
+        settings.generated_scoreboard = scoreboard_reader->latest();
       if (output_rink_map && encoded_outputs[index])
         settings.rink_map = std::make_shared<const hm::draw_display::RinkMapFrame>(preview_boxes.RinkFrame(
             processor->generation(), processor->width(), processor->height(), pair->time, pair->sequence));

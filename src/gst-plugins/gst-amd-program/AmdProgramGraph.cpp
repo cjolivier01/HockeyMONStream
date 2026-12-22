@@ -564,6 +564,24 @@ absl::StatusOr<GstBuffer*> AmdProgramGraph::Render(
     return absl::InternalError(error.what());
   }
 }
+absl::Status AmdProgramGraph::ReadScoreboard(
+    scoreboard::Reader& reader,
+    const gpu::Image* independent,
+    const std::array<std::array<float, 2>, 4>& polygon,
+    scoreboard::Orientation flip,
+    uint64_t game_time) {
+  if (impl_->failed || !impl_->completed || !impl_->completed->panorama)
+    return absl::FailedPreconditionError("Program has no completed panorama to read");
+  const auto& panorama = *impl_->completed->panorama;
+  int previous;
+  hipError_t status = hipGetDevice(&previous);
+  if (status != hipSuccess || (status = hipSetDevice(panorama.device())) != hipSuccess)
+    return absl::InternalError(hipGetErrorString(status));
+  const auto observed =
+      reader.Observe(independent ? *independent : panorama.image(), polygon, flip, game_time, nullptr);
+  status = hipSetDevice(previous);
+  return status == hipSuccess ? observed : absl::InternalError(hipGetErrorString(status));
+}
 absl::Status AmdProgramGraph::Reset() {
   auto& impl = *impl_;
   if (impl.failed)

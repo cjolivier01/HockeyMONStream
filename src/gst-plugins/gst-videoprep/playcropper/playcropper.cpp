@@ -42,7 +42,10 @@
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/draw_display/DrawDisplayMeta.h"
 #include "hstream/src/libs/draw_display/Fonts.h"
+#include "hstream/src/libs/draw_display/Scorebug.h"
 #include "hstream/src/libs/draw_display/Watermark.h"
+#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
+#include "hstream/src/libs/program/ScoreboardReadingProperty.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
@@ -345,7 +348,27 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
   // std::cerr << "SetProperty(" << prop.key << "=" << prop.value << ")" << std::endl;
   std::string key = prop.key;
   std::replace(key.begin(), key.end(), '_', '-');
-  if (key == "scoreboard-camera") {
+  if (key == "scoreboard-readings") {
+    const auto settings = program::DecodeReadingProperty(prop.value);
+    if (!settings.ok()) {
+      g_printerr("Scoreboard readings: %s\n", settings.status().ToString().c_str());
+      return false;
+    }
+    std::unique_ptr<scoreboard::Reader> reader;
+    if (!settings->profile.empty()) {
+      auto created = scoreboard::Reader::Create(settings->profile, settings->sample_ms);
+      if (!created.ok()) {
+        g_printerr("Scoreboard readings: %s\n", created.status().ToString().c_str());
+        return false;
+      }
+      reader = std::move(*created);
+    }
+    scoreboard_.reset();
+    scoreboard_camera_plan_.reset();
+    scoreboard_display_ = settings->display;
+    scoreboard_reader_ = std::move(reader);
+    return true;
+  } else if (key == "scoreboard-camera") {
     const auto status = ConfigureScoreboardCamera(prop.value);
     if (!status.ok())
       g_printerr("Scoreboard camera configuration failed: %s\n", status.ToString().c_str());
@@ -487,6 +510,8 @@ bool PlayCropperPriv::SetScoreboardPerspectiveValue(std::string_view value) {
       return false;
     parsed_polygon.emplace_back(x, y);
   }
+  if (scoreboard_reader_)
+    scoreboard_reader_->Reset();
   scoreboard_perspective_polygion_ = std::move(parsed_polygon);
   scoreboard_.reset();
   scoreboard_camera_plan_.reset();
@@ -877,10 +902,12 @@ absl::Status PlayCropperPriv::GenerateOutput(
 #endif
     }
 
-    // Scoreboard
+    // Freeze the live placement for both graphics on this output frame.
+    scoreboard_frame_position_ = scoreboard_position_.load(std::memory_order_relaxed);
     if (scoreboard_reselect_requested_.exchange(false, std::memory_order_acq_rel) && !scoreboard_camera_config_)
       HM_RETURN_IF_ERROR(EnsureScoreboardPerspectiveConfigured(incoming_surface, frame_meta, true));
-    if (show_scoreboard_ || (scoreboard_camera_config_ && scoreboard_camera_config_->decoder.live)) {
+    if (ShowRealScoreboard() || scoreboard_reader_ ||
+        (scoreboard_camera_config_ && scoreboard_camera_config_->decoder.live)) {
       completion_fence.MarkSubmitted();
       HM_RETURN_IF_ERROR(RenderScoreboard(incoming_surface, outgoing_surface, frame_meta, cuda_stream_));
     }
@@ -892,10 +919,14 @@ absl::Status PlayCropperPriv::GenerateOutput(
       player_overlay_commands_.Clear();
       // Reserve the first commands for the mandatory mark. Player analytics
       // may fill the bounded list, but must not stop Program output.
-      if (!draw_display::AppendWatermark(
-              &player_overlay_commands_, static_cast<float>(output_width), static_cast<float>(output_height)))
-        return absl::ResourceExhaustedError("Program watermark command capacity exhausted");
-      const size_t watermark_commands = player_overlay_commands_.size();
+      const auto append_required = [&]() -> absl::Status {
+        HM_RETURN_IF_ERROR(AppendScorebug(output_width, output_height));
+        if (!draw_display::AppendWatermark(&player_overlay_commands_, output_width, output_height))
+          return absl::ResourceExhaustedError("Program watermark command capacity exhausted");
+        return absl::OkStatus();
+      };
+      HM_RETURN_IF_ERROR(append_required());
+      const size_t required_commands = player_overlay_commands_.size();
       if (player_layers)
         BuildPlayerOverlays(
             frame_meta,
@@ -905,8 +936,8 @@ absl::Status PlayCropperPriv::GenerateOutput(
             static_cast<float>(output_width),
             static_cast<float>(output_height),
             &player_overlay_commands_);
-      bool player_commands_rendered = player_overlay_commands_.size() > watermark_commands;
-      if (!player_overlay_commands_.MovePrefixToEnd(watermark_commands))
+      bool player_commands_rendered = player_overlay_commands_.size() > required_commands;
+      if (!player_overlay_commands_.MovePrefixToEnd(required_commands))
         return absl::InternalError("Program watermark command order failed");
       player_overlay_rejections_ += player_overlay_commands_.rejected();
       if (!player_overlay_commands_.empty()) {
@@ -931,9 +962,7 @@ absl::Status PlayCropperPriv::GenerateOutput(
           // Capacity is checked before any raster work. Keep the watermark
           // and drop this frame's optional analytics when the tile budget fills.
           player_overlay_commands_.Clear();
-          if (!draw_display::AppendWatermark(
-                  &player_overlay_commands_, static_cast<float>(output_width), static_cast<float>(output_height)))
-            return absl::ResourceExhaustedError("Program watermark command capacity exhausted");
+          HM_RETURN_IF_ERROR(append_required());
           player_commands_rendered = false;
           if (++player_overlay_suppressions_ == 1)
             g_printerr("HSTREAM_PLAYER_OVERLAY status=suppressed reason=capacity\n");
@@ -1059,6 +1088,8 @@ absl::Status PlayCropperPriv::LoadScoreboardPerspectiveFromConfig() {
       scoreboard_perspective_polygion_.clear();
     scoreboard_.reset();
     scoreboard_camera_plan_.reset();
+    if (scoreboard_reader_)
+      scoreboard_reader_->Reset();
     std::cout << (scoreboard_disabled_ ? "Scoreboard overlay disabled by config reload"
                                        : "Loaded scoreboard perspective polygon from config reload")
               << std::endl;
@@ -1104,7 +1135,7 @@ absl::Status PlayCropperPriv::EnsureScoreboardPerspectiveConfigured(
     if (reload_status.code() != absl::StatusCode::kNotFound) {
       return reload_status;
     }
-    if (scoreboard_configure_attempted_) {
+    if (!ShowRealScoreboard() || scoreboard_configure_attempted_) {
       return absl::OkStatus();
     }
     scoreboard_configure_attempted_ = true;
@@ -1283,6 +1314,40 @@ absl::Status PlayCropperPriv::RenderDisplayMeta(
   return absl::OkStatus();
 }
 
+bool PlayCropperPriv::ShowRealScoreboard() const {
+  return show_scoreboard_ &&
+      (scoreboard_display_ == scoreboard::DisplayMode::kReal || scoreboard_display_ == scoreboard::DisplayMode::kBoth);
+}
+
+absl::Status PlayCropperPriv::AppendScorebug(int width, int height) {
+  if (!show_scoreboard_ || !scoreboard_reader_ || !scoreboard_reader_->latest() ||
+      (scoreboard_display_ != scoreboard::DisplayMode::kGenerated &&
+       scoreboard_display_ != scoreboard::DisplayMode::kBoth))
+    return absl::OkStatus();
+  int real_width = 0, real_height = 0;
+  if (ShowRealScoreboard()) {
+    if (scoreboard_camera_config_ && scoreboard_camera_plan_) {
+      real_width = scoreboard_camera_plan_->width;
+      real_height = scoreboard_camera_plan_->height;
+    } else if (scoreboard_) {
+      real_width = scoreboard_->getWidth();
+      real_height = scoreboard_->getHeight();
+    }
+  }
+  if (!draw_display::AppendScorebug(
+          &player_overlay_commands_,
+          *scoreboard_reader_->latest(),
+          width,
+          height,
+          scoreboard_frame_position_,
+          scoreboard_scale_,
+          real_width,
+          real_height))
+    return absl::FailedPreconditionError(
+        "Cannot fit the generated scoreboard. Reduce scoreboard scale or select generated only");
+  return absl::OkStatus();
+}
+
 absl::Status PlayCropperPriv::RenderScoreboard(
     surface::Surface in_surface,
     surface::Surface out_surface,
@@ -1293,6 +1358,37 @@ absl::Status PlayCropperPriv::RenderScoreboard(
   if (scoreboard_perspective_polygion_.empty()) {
     HM_RETURN_IF_ERROR(EnsureScoreboardPerspectiveConfigured(in_surface, frame_meta));
   }
+  if (scoreboard_reader_ && !scoreboard_selection_cancelled_ && scoreboard_perspective_polygion_.size() == 4) {
+    std::array<std::array<float, 2>, 4> polygon;
+    for (size_t i = 0; i < polygon.size(); ++i)
+      polygon[i] = {scoreboard_perspective_polygion_[i].x, scoreboard_perspective_polygion_[i].y};
+    gpu::Image image{};
+    image.plane0 = in_surface.dataptr();
+    image.pitch0 = in_surface.pitch();
+    image.width = in_surface.width();
+    image.height = in_surface.height();
+    switch (in_surface->colorFormat) {
+      case NVBUF_COLOR_FORMAT_RGBA:
+        image.format = gpu::PixelFormat::kRgba8;
+        break;
+      case NVBUF_COLOR_FORMAT_RGB:
+        image.format = gpu::PixelFormat::kRgb8;
+        break;
+      case NVBUF_COLOR_FORMAT_GRAY8:
+        image.format = gpu::PixelFormat::kGray8;
+        break;
+      default:
+        return absl::InvalidArgumentError("Unsupported scoreboard input format");
+    }
+    auto time = ScoreboardGameTime(frame_meta);
+    if (!time.ok())
+      return time.status();
+    HM_RETURN_IF_ERROR(scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, *time, stream));
+  }
+  if (!ShowRealScoreboard())
+    return absl::OkStatus();
+  if (scoreboard_display_ == scoreboard::DisplayMode::kBoth && scoreboard_plan_position_ != scoreboard_frame_position_)
+    scoreboard_.reset();
   if (!scoreboard_ && !scoreboard_perspective_polygion_.empty()) {
     const auto resolve_dimension = [](const std::string& value, float fallback, guint extent) -> absl::StatusOr<int> {
       if (value.empty()) {
@@ -1333,8 +1429,32 @@ absl::Status PlayCropperPriv::RenderScoreboard(
     // so a degenerate one reaches the perspective transform. Scoreboard reports
     // that by throwing, and this runs on a bare worker thread.
     try {
+      int width = scoreboard_width, height = scoreboard_height;
+      const bool both = scoreboard_display_ == scoreboard::DisplayMode::kBoth;
+      if (both) {
+        std::array<std::array<float, 2>, 4> polygon;
+        for (size_t i = 0; i < polygon.size(); ++i)
+          polygon[i] = {scoreboard_perspective_polygion_[i].x, scoreboard_perspective_polygion_[i].y};
+        auto plan = scoreboard::MakePlan(
+            polygon,
+            in_surface.width(),
+            in_surface.height(),
+            out_surface.width(),
+            out_surface.height(),
+            width,
+            height,
+            scoreboard_frame_position_,
+            scoreboard_flip_,
+            true);
+        if (!plan.ok())
+          return plan.status();
+        HM_RETURN_IF_ERROR(program::FitCombinedScoreboardPlan(*plan, scoreboard_frame_position_, scoreboard_scale_));
+        width = plan->width;
+        height = plan->height;
+        scoreboard_plan_position_ = scoreboard_frame_position_;
+      }
       scoreboard_ = std::make_unique<hm::scoreboard::Scoreboard<uchar4>>(
-          scoreboard_perspective_polygion_, scoreboard_width, scoreboard_height, true, nullptr, scoreboard_flip_);
+          scoreboard_perspective_polygion_, width, height, !both, nullptr, scoreboard_flip_);
       if (size_t(scoreboard_->getWidth()) > out_surface.width() ||
           size_t(scoreboard_->getHeight()) > out_surface.height()) {
         scoreboard_.reset();
@@ -1347,8 +1467,8 @@ absl::Status PlayCropperPriv::RenderScoreboard(
   }
   if (scoreboard_) {
     const bool rewarp = frame_count_ % scoreboard_warp_interval_ == 0;
-    HM_RETURN_IF_ERROR(scoreboard_->forward_prod(
-        in_surface, out_surface, rewarp, cuda_stream_, scoreboard_position_.load(std::memory_order_relaxed)));
+    HM_RETURN_IF_ERROR(
+        scoreboard_->forward_prod(in_surface, out_surface, rewarp, cuda_stream_, scoreboard_frame_position_));
   }
   return absl::OkStatus();
 }

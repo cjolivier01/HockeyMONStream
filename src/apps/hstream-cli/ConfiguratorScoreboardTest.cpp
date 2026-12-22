@@ -14,6 +14,10 @@ struct ConfiguratorTestAccess {
     value.config_["rink"]["scoreboard"]["camera"]["uri"] =
         live ? YAML::Node("rtsp://scoreboard/live") : YAML::Node(YAML::NodeType::Null);
   }
+  static void PanoramicReadings(Configurator& value) {
+    value.config_["rink"]["scoreboard"]["camera"]["enabled"] = false;
+    value.scoreboard_readings_enabled_ = true;
+  }
   static absl::Status Rates(
       Configurator& value,
       const std::vector<std::string>& left,
@@ -53,6 +57,11 @@ int main() {
     }
     hm::ConfiguratorTestAccess::Enable(configurator);
     for (int count : {1, 2}) {
+      // Use a saved panorama alone for the single-file case.
+      if (count == 1)
+        hm::ConfiguratorTestAccess::PanoramicReadings(configurator);
+      else
+        hm::ConfiguratorTestAccess::Enable(configurator);
       for (const bool mixed : {false, true}) {
         if (count == 1 && mixed)
           continue;

@@ -16,7 +16,8 @@ cc_library(
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = ["//src/libs/gpu:runtime"] + select({
+    deps = ["//src/libs/gpu:runtime", "//src/libs/program:scoreboard_reading_property", "//src/libs/program:scoreboard_config",
+            "//src/libs/scoreboard:readings", "//src/libs/draw_display:scorebug"] + select({
         "//:use_hip": [
             "//src/libs/common:game_storage",
             "//src/libs/common:person_roles",
@@ -231,7 +232,7 @@ cc_test(
     }),
     linkopts = select({"//:use_hip": [], "//conditions:default": ["-lnvdsbufferpool"]}),
     tags = ["manual", "requires-gpu"],
-    deps = select({
+    deps = ["//src/libs/program:scoreboard_reading_property"] + select({
         "//:use_hip": [
             ":playcropper",
             "//src/gst-plugins/testutils:gst_plugin_test_harness",

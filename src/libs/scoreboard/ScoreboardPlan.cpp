@@ -47,7 +47,8 @@ absl::StatusOr<Plan> MakePlan(
     int requested_width,
     int requested_height,
     Position position,
-    Orientation flip) {
+    Orientation flip,
+    bool fit_output) {
   if (source_width < 2 || source_height < 2 || output_width < 2 || output_height < 2 || requested_width < 2 ||
       requested_height < 2 || requested_width > output_width || requested_height > output_height ||
       (position != Position::kUpperLeft && position != Position::kUpperCenter && position != Position::kUpperRight))
@@ -68,8 +69,15 @@ absl::StatusOr<Plan> MakePlan(
   if (!std::isfinite(width_candidate) || !std::isfinite(height_candidate))
     return absl::InvalidArgumentError("Scoreboard aspect is not finite");
   int width = requested_width, height = requested_height;
-  if (std::abs(requested_width - width_candidate) / requested_width <
-      std::abs(requested_height - height_candidate) / requested_height) {
+  bool adjust_width = std::abs(requested_width - width_candidate) / requested_width <
+      std::abs(requested_height - height_candidate) / requested_height;
+  if (fit_output) {
+    if (width_candidate > output_width)
+      adjust_width = false;
+    else if (height_candidate > output_height)
+      adjust_width = true;
+  }
+  if (adjust_width) {
     if (width_candidate < 2 || width_candidate > output_width)
       return absl::InvalidArgumentError("Scoreboard aspect-adjusted width exceeds output");
     width = static_cast<int>(width_candidate);

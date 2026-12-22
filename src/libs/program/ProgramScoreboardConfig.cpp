@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/draw_display/Scorebug.h"
 
 namespace hm::program {
 namespace {
@@ -90,9 +91,14 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     const config::ProgramConfiguration& config,
     int output_width,
     int output_height,
-    ScoreboardSizes sizes) {
+    ScoreboardSizes sizes,
+    const scoreboard::ReadingSettings* readings) {
   try {
-    if (!Flag(CropSetting(config, {}, "show-scoreboard")))
+    using Mode = scoreboard::DisplayMode;
+    const bool visible = Flag(CropSetting(config, {}, "show-scoreboard"));
+    const bool real = visible && (!readings || readings->display == Mode::kReal || readings->display == Mode::kBoth);
+    const bool recognize = readings && !readings->profile.empty();
+    if (!real && !recognize)
       return std::nullopt;
     if (output_width < 2 || output_height < 2)
       return absl::InvalidArgumentError("Scoreboard requires positive output dimensions");
@@ -101,9 +107,14 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     const auto polygon = independent
         ? (*camera)["polygon"]
         : CropSetting(config, "rink.scoreboard.perspective_polygon", "scoreboard-perspective-polygon");
+    if (polygon.IsNull() && !real)
+      return std::nullopt;
     if (polygon.IsNull())
       return absl::FailedPreconditionError("AMD scoreboard requires a saved polygon; select it before playback");
     ProgramScoreboardConfig result;
+    result.show_real = real;
+    result.show_generated =
+        visible && recognize && (readings->display == Mode::kGenerated || readings->display == Mode::kBoth);
     if (polygon.IsSequence() && polygon.size() == 4) {
       for (size_t i = 0; i < 4; ++i) {
         if (!polygon[i].IsSequence() || polygon[i].size() != 2)
@@ -165,8 +176,10 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
         CropSetting(config, "rink.scoreboard.projected_height", "scoreboard-projected-height"),
         "rink.scoreboard.projected_height");
     const bool scale_first = independent && sizes == ScoreboardSizes::kSharedCropper;
-    result.requested_width = Dimension(width, output_width, scale, scale_first);
-    result.requested_height = Dimension(height, output_height, scale, scale_first);
+    if (real) {
+      result.requested_width = Dimension(width, output_width, scale, scale_first);
+      result.requested_height = Dimension(height, output_height, scale, scale_first);
+    }
     result.projected_width = width.as<std::string>();
     result.projected_height = height.as<std::string>();
     const auto position = BaselineOnNull(
@@ -192,6 +205,24 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     return absl::InvalidArgumentError(std::string("Invalid Program scoreboard configuration: ") + error.what());
   }
 }
+absl::Status FitCombinedScoreboardPlan(scoreboard::Plan& plan, scoreboard::Position position, double scale) {
+  const auto [width, height] =
+      draw_display::FitScorebugInset(plan.output_width, plan.output_height, position, scale, plan.width, plan.height);
+  if (width == plan.width && height == plan.height)
+    return absl::OkStatus();
+  if (width < 2 || height < 2)
+    return absl::InvalidArgumentError("Program output is too small for both scoreboards");
+  const double sx = double(plan.width - 1) / (width - 1), sy = double(plan.height - 1) / (height - 1);
+  for (int row = 0; row < 3; ++row) {
+    plan.inverse[3 * row] *= sx;
+    plan.inverse[3 * row + 1] *= sy;
+  }
+  plan.width = width;
+  plan.height = height;
+  plan.left = scoreboard::HorizontalOffset(position, plan.output_width, width);
+  return scoreboard::ValidatePlan(plan) ? absl::OkStatus()
+                                        : absl::InvalidArgumentError("Invalid fitted scoreboard transform");
+}
 absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
     const ProgramScoreboardConfig& config,
     const std::string& generation,
@@ -205,7 +236,7 @@ absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
     source_width = config.camera_region->width;
     source_height = config.camera_region->height;
   }
-  return scoreboard::MakePlan(
+  auto plan = scoreboard::MakePlan(
       config.polygon,
       source_width,
       source_height,
@@ -214,6 +245,13 @@ absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
       config.requested_width,
       config.requested_height,
       config.position,
-      config.flip);
+      config.flip,
+      config.show_generated);
+  if (plan.ok() && config.show_generated) {
+    const auto fit = FitCombinedScoreboardPlan(*plan, config.position, config.scale);
+    if (!fit.ok())
+      return fit;
+  }
+  return plan;
 }
 } // namespace hm::program

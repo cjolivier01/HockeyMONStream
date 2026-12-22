@@ -5,6 +5,9 @@
 #include "hstream/src/libs/gpu/Image.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlan.h"
 
+namespace hm::scoreboard {
+struct Observation;
+}
 namespace hm::program {
 // Resolved rendering controls, shared independently of any GPU SDK.
 struct ProgramRenderSettings {
@@ -16,5 +19,9 @@ struct ProgramRenderSettings {
   std::optional<scoreboard::Plan> scoreboard;
   std::shared_ptr<const draw_display::RinkMapFrame> rink_map;
   std::shared_ptr<const gpu::Image> scoreboard_source;
+  // Borrowed during the synchronous per-output render call only.
+  const scoreboard::Observation* generated_scoreboard{};
+  scoreboard::Position scoreboard_position{};
+  double scoreboard_scale{};
 };
 } // namespace hm::program

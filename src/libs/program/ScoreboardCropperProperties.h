@@ -17,6 +17,7 @@ struct ScoreboardCropperProperties {
   // output, and is empty when no saved corners are used. The caller refuses a
   // run that stitches another.
   std::string saved_generation;
+  bool panoramic_readings{};
 };
 
 // What the shared play cropper needs to draw this launch's scoreboard, or the

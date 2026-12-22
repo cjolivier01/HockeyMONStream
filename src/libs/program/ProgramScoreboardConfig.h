@@ -4,13 +4,15 @@
 
 #include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/scoreboard/CameraRegion.h"
+#include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlan.h"
 
 namespace hm::program {
 struct ProgramScoreboardConfig {
   std::array<std::array<float, 2>, 4> polygon;
   std::string generation;
-  int requested_width, requested_height;
+  int requested_width{}, requested_height{};
+  bool show_real{}, show_generated{};
   // The settings those two sizes were resolved from: each size as configured,
   // pixels or "%N" of the output, and the scale as the number it parsed to.
   // The shared cropper resolves the sizes itself.
@@ -35,7 +37,11 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     const config::ProgramConfiguration& config,
     int output_width,
     int output_height,
-    ScoreboardSizes sizes = ScoreboardSizes::kAmdRenderer);
+    ScoreboardSizes sizes = ScoreboardSizes::kAmdRenderer,
+    const scoreboard::ReadingSettings* readings = nullptr);
+// Reparameterize the existing homography over the fitted rectangle, preserving
+// all four source corners when the generated board needs part of the output.
+absl::Status FitCombinedScoreboardPlan(scoreboard::Plan& plan, scoreboard::Position position, double scale);
 absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
     const ProgramScoreboardConfig& config,
     const std::string& generation,

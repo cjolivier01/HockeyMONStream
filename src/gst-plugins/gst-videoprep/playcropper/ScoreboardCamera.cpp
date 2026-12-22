@@ -1,5 +1,6 @@
 #include "hstream/src/gst-plugins/gst-videoprep/playcropper/playcropper.h"
 #include "hstream/src/libs/program/ProgramGpu.h"
+#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 
 #ifdef HSTREAM_USE_HIP
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
@@ -46,6 +47,8 @@ absl::Status PlayCropperPriv::ConfigureScoreboardCamera(const std::string& encod
       scoreboard_camera_session_.reset();
     }
     scoreboard_camera_config_ = std::move(*config);
+    if (scoreboard_reader_)
+      scoreboard_reader_->Reset();
     scoreboard_camera_enabled_.store(scoreboard_camera_config_.has_value(), std::memory_order_release);
     scoreboard_camera_stopping_.store(false, std::memory_order_release);
     scoreboard_camera_plan_.reset();
@@ -68,6 +71,8 @@ absl::Status PlayCropperPriv::SetScoreboardCameraTimeline(const std::string& val
     scoreboard_camera_session_.reset();
   }
   scoreboard_camera_stopping_.store(false, std::memory_order_release);
+  if (scoreboard_reader_)
+    scoreboard_reader_->Reset();
   scoreboard_camera_origin_frame_ = origin;
   scoreboard_camera_fps_n_ = numerator;
   scoreboard_camera_fps_d_ = denominator;
@@ -122,6 +127,19 @@ absl::Status PlayCropperPriv::StartScoreboardCamera(int64_t game_start) {
     session->Cancel();
   return config.decoder.live ? session->WaitReady() : absl::OkStatus();
 }
+absl::StatusOr<uint64_t> PlayCropperPriv::ScoreboardGameTime(const NvDsFrameMeta* frame) const {
+  if (!frame || !GST_CLOCK_TIME_IS_VALID(frame->buf_pts))
+    return absl::DataLossError("Scoreboard readings require a valid game timestamp");
+  // Live camera running time is already relative to the game pipeline.
+  if (!scoreboard_camera_fps_n_)
+    return frame->buf_pts;
+  const auto unit = uint64_t(scoreboard_camera_fps_d_) * GST_SECOND;
+  const auto relative = gst_util_uint64_scale_round(frame->buf_pts, scoreboard_camera_fps_n_, unit);
+  if (relative > UINT64_MAX - scoreboard_camera_origin_frame_)
+    return absl::OutOfRangeError("Scoreboard game-frame clock overflow");
+  return gst_util_uint64_scale(relative + scoreboard_camera_origin_frame_, unit, scoreboard_camera_fps_n_);
+}
+
 absl::Status PlayCropperPriv::RenderScoreboardCamera(
     surface::Surface output,
     const NvDsFrameMeta* frame,
@@ -141,21 +159,20 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
       return absl::FailedPreconditionError("Live scoreboard and game must share the system clock");
     game_time = base + frame->buf_pts;
   } else {
-    if (scoreboard_camera_fps_n_ <= 0 || scoreboard_camera_fps_d_ <= 0)
+    if (!scoreboard_camera_fps_n_)
       return absl::FailedPreconditionError("Recorded scoreboard has no game-frame timeline");
-    const auto unit = uint64_t(scoreboard_camera_fps_d_) * GST_SECOND;
-    const auto relative = gst_util_uint64_scale_round(frame->buf_pts, scoreboard_camera_fps_n_, unit);
-    if (relative > UINT64_MAX - scoreboard_camera_origin_frame_)
-      return absl::OutOfRangeError("Scoreboard game-frame clock overflow");
-    game_time = gst_util_uint64_scale(relative + scoreboard_camera_origin_frame_, unit, scoreboard_camera_fps_n_);
+    HM_ASSIGN_OR_RETURN(game_time, ScoreboardGameTime(frame));
   }
   if (game_time > INT64_MAX)
     return absl::OutOfRangeError("Scoreboard game time exceeds signed clock range");
   // A negative UI start offset deliberately leaves the output unobscured
   // until source time zero. This is the only permitted missing-frame interval.
   const auto overlay_time = scoreboard_camera_config_->decoder.live ? frame->buf_pts : game_time;
-  if (scoreboard_camera_config_->offset_ns > 0 && overlay_time < uint64_t(scoreboard_camera_config_->offset_ns))
+  if (scoreboard_camera_config_->offset_ns > 0 && overlay_time < uint64_t(scoreboard_camera_config_->offset_ns)) {
+    if (scoreboard_reader_)
+      scoreboard_reader_->Reset();
     return absl::OkStatus();
+  }
   std::shared_ptr<scoreboard::CameraSession> session;
   {
     std::lock_guard<std::mutex> lock(scoreboard_camera_mutex_);
@@ -170,9 +187,12 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
   HM_ASSIGN_OR_RETURN(image, session->Select(game_time));
   // Continue draining the bounded live queue while hidden. A later Show uses
   // the same camera clock and cannot start a connection behind the game frame.
-  if (!show_scoreboard_)
+  if (scoreboard_reader_ && !scoreboard_selection_cancelled_)
+    HM_RETURN_IF_ERROR(scoreboard_reader_->Observe(
+        *image, scoreboard_camera_config_->decoder.region.polygon, scoreboard_flip_, overlay_time, stream));
+  if (!ShowRealScoreboard())
     return absl::OkStatus();
-  const auto position = scoreboard_position_.load(std::memory_order_relaxed);
+  const auto position = scoreboard_frame_position_;
   if (!scoreboard_camera_plan_ || scoreboard_camera_plan_->output_width != int(output.width()) ||
       scoreboard_camera_plan_->output_height != int(output.height()) || scoreboard_camera_plan_position_ != position) {
     const auto dimension = [](const std::string& value, int extent, double scale) -> absl::StatusOr<int> {
@@ -204,7 +224,10 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
             width,
             height,
             position,
-            scoreboard_flip_));
+            scoreboard_flip_,
+            scoreboard_display_ == scoreboard::DisplayMode::kBoth));
+    if (scoreboard_display_ == scoreboard::DisplayMode::kBoth)
+      HM_RETURN_IF_ERROR(program::FitCombinedScoreboardPlan(plan, position, scoreboard_scale_));
     scoreboard_camera_plan_ = plan;
     scoreboard_camera_plan_position_ = position;
   }

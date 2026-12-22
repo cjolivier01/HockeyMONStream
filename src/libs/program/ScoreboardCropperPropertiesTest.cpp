@@ -1,5 +1,6 @@
 // What a launch's scoreboard settings become for the shared play cropper.
 #include <cmath>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -8,6 +9,7 @@
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_split.h"
 #include "hstream/src/libs/program/ScoreboardCropperProperties.h"
+#include "hstream/src/libs/program/ScoreboardReadingProperty.h"
 
 namespace {
 void Check(bool ok, const std::string& message) {
@@ -111,6 +113,27 @@ int main(int argc, char** argv) {
         "The unset polygon did not turn the scoreboard off");
     result = resolve(saved, {"pipeline.hmplaycropper.show-scoreboard=0"});
     Check(result.ok() && result->text == ";show-scoreboard=0", "The switch did not turn the scoreboard off");
+
+    const auto layout = std::filesystem::absolute(
+        std::filesystem::path(argv[1]).parent_path() / "scoreboard-layouts/city-national.json");
+    std::ifstream file(layout);
+    Check(file.good(), "Bundled scoreboard fixture is missing");
+    const std::string profile(std::istreambuf_iterator<char>(file), {});
+    auto reading = YAML::Clone(saved);
+    reading["rink"]["scoreboard"]["readings"]["layout"] = layout.string();
+    reading["rink"]["scoreboard"]["display"] = "both";
+    result = resolve(reading, {"pipeline.hmplaycropper.show-scoreboard=0"});
+    Check(result.ok(), result.status().ToString());
+    entries = Entries(result->text);
+    Check(
+        result->panoramic_readings && result->saved_generation == "saved" && entries.at("show-scoreboard") == "0" &&
+            entries.count("scoreboard-perspective-polygon"),
+        "A hidden board must retain its reading clock and corners");
+    auto payload = hm::program::DecodeReadingProperty(entries.at("scoreboard-readings"));
+    Check(
+        payload.ok() && payload->display == hm::scoreboard::DisplayMode::kBoth && payload->profile == profile &&
+            payload->sample_ms == 1000,
+        "The cropper must receive exactly the admitted layout and interval");
 
     // The independent camera replaces the saved corners. Its settings travel as
     // one unpadded base64 value, which the cropper pads and decodes.

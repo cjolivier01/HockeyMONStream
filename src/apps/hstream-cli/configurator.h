@@ -349,6 +349,7 @@ class Configurator {
   std::optional<std::string> retained_rink_mask_input_format_;
   bool retained_rink_mask_skip_pending_{false};
   bool stitching_matcher_model_required_{false};
+  bool scoreboard_readings_enabled_{false};
   bool scoreboard_perspective_materialized_from_rink_{false};
   bool loaded_generated_stitching_backend_choices_{false};
   mutable std::map<std::string, int> archive_lock_fds_;

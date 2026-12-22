@@ -9,6 +9,7 @@
 #include "hstream/src/libs/media/StereoFramePlan.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
+#include "hstream/src/libs/program/ScoreboardReadingProperty.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/recording/Database.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
@@ -6213,13 +6214,22 @@ void Configurator::clear_materialized_scoreboard_perspective() {
 
 absl::Status Configurator::apply_scoreboard_perspective(YAML::Node& pipeline) {
   scoreboard_perspective_materialized_from_rink_ = false;
+  scoreboard_readings_enabled_ = false;
   if (!pipeline["hmplaycropper"].IsDefined()) {
     return absl::OkStatus();
   }
   const auto camera = get_node(config_, "rink.scoreboard.camera");
   if (!camera || !camera->IsMap() || !(*camera)["enabled"].IsScalar())
     return absl::InvalidArgumentError("Effective baseline is missing rink.scoreboard.camera.enabled");
+  const auto readings = scoreboard::ResolveReadingSettings(config_["rink"]["scoreboard"]);
+  if (!readings.ok())
+    return readings.status();
+  scoreboard_readings_enabled_ = !readings->profile.empty();
   auto private_properties = pipeline["hmplaycropper"]["private-properties"];
+  if (scoreboard_readings_enabled_ || readings->display != scoreboard::DisplayMode::kReal)
+    pipeline["hmplaycropper"]["private-properties"]["scoreboard-readings"] = program::EncodeReadingProperty(*readings);
+  else if (private_properties.IsMap())
+    private_properties.remove("scoreboard-readings");
   if ((*camera)["enabled"].as<bool>()) {
     YAML::Node prepared;
     prepared["camera"] = YAML::Clone(*camera);
@@ -9431,16 +9441,17 @@ absl::Status Configurator::prepare_initial_pipeline_position(
   const auto camera = get_node(config_, "rink.scoreboard.camera");
   auto* cropper = pipeline.common_elements.hmplaycropper_bin.playcropper;
   // Calibration and source-only stages have no final scoreboard compositor.
-  if (cropper && camera && camera->IsMap() && (*camera)["enabled"].as<bool>()) {
-    const bool camera_live = !(*camera)["uri"].IsNull();
-    if (camera_live != static_cast<bool>(pipeline.multi_src_bin.live_source))
+  const bool independent_camera = camera && camera->IsMap() && (*camera)["enabled"].as<bool>();
+  if (cropper && (independent_camera || scoreboard_readings_enabled_)) {
+    const bool live = pipeline.multi_src_bin.live_source;
+    if (independent_camera && (!(*camera)["uri"].IsNull()) != live)
       return absl::InvalidArgumentError(
           "Scoreboard source must be recorded for recorded games and live for live games");
-    if (camera_live) {
+    if (live && independent_camera) {
       auto* clock = gst_system_clock_obtain();
       gst_pipeline_use_clock(GST_PIPELINE(pipeline.pipeline), clock);
       gst_object_unref(clock);
-    } else {
+    } else if (!live) {
       const auto& source = config.multi_source_config[0];
       int fps_n = source.camera_fps_n, fps_d = source.camera_fps_d;
       if (fps_n <= 0 || fps_d <= 0) {

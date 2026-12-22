@@ -1,5 +1,7 @@
 #include "hstream/src/libs/program/ScoreboardCropperProperties.h"
 
+#include "hstream/src/libs/program/ScoreboardReadingProperty.h"
+
 #include <iomanip>
 #include <limits>
 #include <locale>
@@ -14,12 +16,18 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     const std::filesystem::path& game,
     int output_width,
     int output_height) {
+  const auto readings = scoreboard::ResolveReadingSettings(config.values["rink"]["scoreboard"]);
+  if (!readings.ok())
+    return readings.status();
+  std::string property;
+  if (!readings->profile.empty() || readings->display != scoreboard::DisplayMode::kReal)
+    property = ";scoreboard-readings=" + EncodeReadingProperty(*readings);
   const auto scoreboard =
-      ResolveProgramScoreboardConfig(config, output_width, output_height, ScoreboardSizes::kSharedCropper);
+      ResolveProgramScoreboardConfig(config, output_width, output_height, ScoreboardSizes::kSharedCropper, &*readings);
   if (!scoreboard.ok())
     return scoreboard.status();
   if (!*scoreboard)
-    return ScoreboardCropperProperties{";show-scoreboard=0", false, {}};
+    return ScoreboardCropperProperties{";show-scoreboard=0" + property, false, {}};
   const auto& settings = **scoreboard;
   const char* position = settings.position == scoreboard::Position::kUpperRight ? "upper-right"
       : settings.position == scoreboard::Position::kUpperCenter                 ? "upper-center"
@@ -29,7 +37,8 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
   // take every form the resolver's parse does.
   std::ostringstream text;
   text.imbue(std::locale::classic());
-  text << ";show-scoreboard=1;scoreboard-projected-width=" << settings.projected_width
+  text << property << ";show-scoreboard=" << (settings.show_real || settings.show_generated)
+       << ";scoreboard-projected-width=" << settings.projected_width
        << ";scoreboard-projected-height=" << settings.projected_height
        << ";scoreboard-scale=" << std::setprecision(std::numeric_limits<double>::max_digits10) << settings.scale
        << ";scoreboard-position=" << position << ";scoreboard-flip-horizontal=" << settings.flip.horizontal
@@ -62,7 +71,7 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
       text << separator << coordinate;
       separator = ",";
     }
-  return ScoreboardCropperProperties{text.str(), false, settings.generation};
+  return ScoreboardCropperProperties{text.str(), false, settings.generation, !readings->profile.empty()};
 }
 
 std::string ScoreboardCameraTimelineValue(uint64_t start_ns, int fps_n, int fps_d, uint64_t pairs_on) {

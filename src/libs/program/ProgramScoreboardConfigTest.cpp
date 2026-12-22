@@ -39,6 +39,22 @@ int main(int argc, char** argv) {
     auto plan = hm::program::PrepareProgramScoreboard(**result, "saved", 1000, 1000, 3840, 2160);
     Check(
         plan.ok() && plan->width == 384 && plan->height == 192 && plan->left == 0, "Native aspect adjustment changed");
+    // A real board spanning every output pixel must still leave room in
+    // Both mode. Its fitted homography must sample the same four source points.
+    auto full = **result;
+    full.polygon = {{{0, 0}, {639, 0}, {639, 319}, {0, 319}}};
+    full.requested_width = 640;
+    full.requested_height = 320;
+    full.show_generated = true;
+    auto combined = hm::program::PrepareProgramScoreboard(full, "saved", 640, 320, 640, 320);
+    Check(combined.ok() && combined->width < 640 && combined->height < 320, "Both must shrink a full-frame real board");
+    const auto& h = combined->inverse;
+    const float x = combined->width - 1, y = combined->height - 1;
+    const float d = h[6] * x + h[7] * y + h[8];
+    Check(
+        std::abs((h[0] * x + h[1] * y + h[2]) / d - 639) < 0.01 &&
+            std::abs((h[3] * x + h[4] * y + h[5]) / d - 319) < 0.01,
+        "Fitting Both cropped the original instead of scaling it");
     for (const bool horizontal : {false, true}) {
       for (const bool vertical : {false, true}) {
         const auto selected = resolve(

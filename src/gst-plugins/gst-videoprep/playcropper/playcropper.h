@@ -10,6 +10,7 @@
 #include "hstream/src/libs/draw_display/PlayerOverlays.h"
 #include "hstream/src/libs/program/FrameGeometry.h"
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
+#include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/scoreboard/Scoreboard.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlan.h"
 
@@ -101,6 +102,12 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   absl::Status StartScoreboardCamera(int64_t game_start);
   absl::Status RenderScoreboardCamera(surface::Surface output, const NvDsFrameMeta* frame, cudaStream_t stream);
   void CancelScoreboardCamera();
+  absl::StatusOr<uint64_t> ScoreboardGameTime(const NvDsFrameMeta* frame) const;
+  bool ShowRealScoreboard() const;
+  absl::Status AppendScorebug(int width, int height);
+  std::unique_ptr<scoreboard::Reader> scoreboard_reader_;
+  scoreboard::DisplayMode scoreboard_display_{scoreboard::DisplayMode::kReal}; // Legacy plugin clients.
+
   std::optional<scoreboard::CameraSessionConfig> scoreboard_camera_config_;
   std::shared_ptr<scoreboard::CameraSession> scoreboard_camera_session_;
   std::mutex scoreboard_camera_mutex_;
@@ -109,6 +116,8 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   std::vector<std::shared_ptr<const gpu::Image>> scoreboard_camera_images_;
   std::optional<scoreboard::Plan> scoreboard_camera_plan_;
   scoreboard::Position scoreboard_camera_plan_position_{};
+  scoreboard::Position scoreboard_plan_position_{};
+  scoreboard::Position scoreboard_frame_position_{};
   uint64_t scoreboard_camera_origin_frame_{0}, scoreboard_camera_epoch_{0};
   int scoreboard_camera_fps_n_{0}, scoreboard_camera_fps_d_{0};
   GstElement* scoreboard_camera_element_{nullptr};

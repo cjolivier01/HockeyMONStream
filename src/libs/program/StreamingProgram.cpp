@@ -182,7 +182,7 @@ struct ProgramElements {
   // after the play tracker, where the Stitched preview is asked for. cameras
   // is the tee before the stitcher, where a source channel's preview is.
   GstElement *stitch, *tracker, *camera, *crop, *panorama, *colour, *tracked, *cameras;
-  bool scoreboard_camera;
+  bool scoreboard_timeline;
   std::vector<GstElement*> handoffs; // One for each Program output, in the request's order.
 };
 
@@ -529,7 +529,17 @@ ProgramElements AddProgramElements(
   gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
 
   auto* cameras = AttachCameraPreviews(graph, stitch, r);
-  return {stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard.camera, std::move(handoffs)};
+  return {
+      stitch,
+      tracker,
+      camera,
+      crop,
+      panorama,
+      colour,
+      tracked,
+      cameras,
+      scoreboard.camera || scoreboard.panoramic_readings,
+      std::move(handoffs)};
 }
 
 StreamingProgramResult Render(const StreamingProgramRequest& r) {
@@ -652,7 +662,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
 
     elements = AddProgramElements(graph.get(), r, camera_config, canvas, observed);
   }
-  const auto& [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_camera, handoffs] =
+  const auto& [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_timeline, handoffs] =
       elements;
 
   VaStereoSourceConfig source_config{};
@@ -699,7 +709,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // The cropper finds the game's time from a picture's place on the pair
   // clock, which starts at zero with the first pair. Give it that pair's
   // frame number on the game's clock.
-  if (scoreboard_camera)
+  if (scoreboard_timeline)
     AppendPrivateConfig(crop, ScoreboardCameraTimeline(r.start, slower.fps_n, slower.fps_d));
   if (r.telemetry) {
     // The play tracker starts its database with the first picture. It is
@@ -1156,7 +1166,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // What a seek resets. A lambda of C++17 cannot capture a structured binding.
   GstElement* const seek_tracker = tracker;
   GstElement* const seek_camera = camera;
-  GstElement* const seek_cropper = scoreboard_camera ? crop : nullptr;
+  GstElement* const seek_cropper = scoreboard_timeline ? crop : nullptr;
   // Returns whether the run was moved: a refusal is answered, moves nothing,
   // and leaves the command parser its turn.
   const auto seek = [&](int64_t amount, bool relative, uint64_t generation) -> absl::StatusOr<bool> {
