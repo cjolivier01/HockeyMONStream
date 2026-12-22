@@ -4,6 +4,7 @@
 #include <gst/app/gstappsrc.h>
 #include <gstnvdsbufferpool.h>
 
+#include <atomic>
 #include <filesystem>
 
 // The production plugin resolves built-in algorithms before calling this
@@ -104,10 +105,62 @@ void Run(const char* module, const char* incompatible) {
   gst_buffer_pool_set_active(pool, FALSE);
   gst_object_unref(pool);
 }
+
+// An algorithm that has failed turns down the input that still arrives. The element releases
+// what is turned down: kept, a buffer holds its source's pool buffers, and a source that waits
+// for its own pool cannot be stopped.
+void RunRefusal(const char* module) {
+  using namespace hm;
+  GstElement* graph = gst_pipeline_new(nullptr);
+  GstElement* source = gst_element_factory_make("appsrc", nullptr);
+  GstElement* prep = GST_ELEMENT(g_object_new(videoprep::gst_videoprep_get_type(), nullptr));
+  GstElement* sink = gst_element_factory_make("appsink", nullptr);
+  g_object_set(source, "format", GST_FORMAT_TIME, nullptr);
+  g_object_set(sink, "sync", FALSE, "enable-last-sample", FALSE, nullptr);
+  gst_bin_add_many(GST_BIN(graph), source, prep, sink, nullptr);
+  g_assert_true(gst_element_link_many(source, prep, sink, nullptr));
+  g_object_set(prep, "plugin-type", module, "output-width", 32u, "output-height", 16u, nullptr);
+  auto* caps = gst_caps_from_string(
+      "video/x-raw(memory:NVMM),format=RGBA,width=32,height=16,framerate=30/1,pixel-aspect-ratio=1/1");
+  gst_app_src_set_caps(GST_APP_SRC(source), caps);
+  gst_app_sink_set_caps(GST_APP_SINK(sink), caps);
+  gst_caps_unref(caps);
+  g_assert_cmpint(gst_element_set_state(graph, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  // The fixture fails on anything but one in-place GPU surface, and this header describes none.
+  const auto push = [&](std::atomic<int>* released, GstClockTime pts) {
+    const NvBufSurface none{};
+    GstBuffer* input = gst_buffer_new_allocate(nullptr, sizeof(none), nullptr);
+    gst_buffer_fill(input, 0, &none, sizeof(none));
+    GST_BUFFER_PTS(input) = pts;
+    GST_BUFFER_DURATION(input) = GST_SECOND / 30;
+    gst_mini_object_weak_ref(
+        GST_MINI_OBJECT_CAST(input),
+        [](gpointer count, GstMiniObject*) { ++*static_cast<std::atomic<int>*>(count); },
+        released);
+    g_assert_cmpint(gst_app_src_push_buffer(GST_APP_SRC(source), input), ==, GST_FLOW_OK);
+  };
+  std::atomic<int> failed{0}, late{0};
+  push(&failed, GST_SECOND);
+  auto* bus = gst_element_get_bus(graph);
+  auto* error = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, GST_MESSAGE_ERROR);
+  g_assert_nonnull(error);
+  g_assert_true(GST_MESSAGE_SRC(error) == GST_OBJECT(prep));
+  gst_message_unref(error);
+  gst_object_unref(bus);
+  push(&late, 2 * GST_SECOND);
+  const gint64 deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+  while ((failed == 0 || late == 0) && g_get_monotonic_time() < deadline)
+    g_usleep(1000);
+  g_assert_cmpint(failed, ==, 1);
+  g_assert_cmpint(late, ==, 1);
+  g_assert_cmpint(gst_element_set_state(graph, GST_STATE_NULL), !=, GST_STATE_CHANGE_FAILURE);
+  gst_object_unref(graph);
+}
 } // namespace
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   g_assert_cmpint(argc, ==, 3);
   Run(std::filesystem::absolute(argv[1]).c_str(), std::filesystem::absolute(argv[2]).c_str());
+  RunRefusal(std::filesystem::absolute(argv[1]).c_str());
 }
