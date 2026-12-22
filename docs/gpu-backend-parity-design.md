@@ -150,6 +150,7 @@ gave either of them the pair that reached the length and every pair its graph
 then held: 73 frames and 1.218 s of audio for one second. Its archives of a
 bounded run are shorter than they were by those pairs, and no longer lose
 the last picture the cropper rendered.
+[https://github.com/cjolivier01/HockeyMONStream/pull/683](https://github.com/cjolivier01/HockeyMONStream/pull/683)
 
 The opt-in streaming CLI published a 16-frame HEVC archive with 14 AAC
 packets on the RX 9060 XT. Managed finalization produced the recording and
