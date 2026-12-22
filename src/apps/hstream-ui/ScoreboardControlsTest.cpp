@@ -36,7 +36,8 @@ struct HStreamWindowTestAccess {
     window.updateScoreboardControls();
     const bool disabled = !window.scoreboard_scale_spin_->isEnabled() &&
         !window.scoreboard_display_combo_->isEnabled() && !window.scoreboard_layout_combo_->isEnabled() &&
-        !window.scoreboard_flips_[0].check->isEnabled() && !window.scoreboard_flips_[1].check->isEnabled();
+        !window.scoreboard_manage_layouts_->isEnabled() && !window.scoreboard_flips_[0].check->isEnabled() &&
+        !window.scoreboard_flips_[1].check->isEnabled();
     process.kill();
     const bool stopped = process.waitForFinished(5000);
     window.pipeline_process_ = original;
@@ -92,7 +93,7 @@ int main(int argc, char** argv) {
     Check(HStreamWindowTestAccess::scaleDisabledDuringPlayback(window), "Scale must be disabled during playback");
     Check(!horizontal->isChecked() && vertical->isChecked(), "Game scoreboard flips did not load independently");
     Check(
-        display->currentData() == "real" && layout->currentData().toString().isEmpty(),
+        display->currentData() == "real" && layout->currentData() == "@rink",
         "Legacy preset did not inherit real board and disabled readings");
     display->setCurrentIndex(display->findData("both"));
     Check(!HStreamWindowTestAccess::save(window), "Generated graphics require a layout");
@@ -170,8 +171,30 @@ int main(int argc, char** argv) {
     Check(!horizontal->isChecked() && !vertical->isChecked(), "Scoreboard flips leaked into another game");
     Check(scale->value() == 1, "Game scale leaked into another game");
     Check(
-        layout->currentData().toString().isEmpty() && path->text().isEmpty() && display->currentData() == "real",
+        layout->currentData() == "@rink" && path->text().isEmpty() && display->currentData() == "real",
         "Readings leaked into another game");
+    // A global rink choice follows the current rink draft. Explicit Off survives reloading this game.
+    const auto catalogPath = root.filePath(".config/hstream-ui/scoreboard-layouts.json");
+    Check(QDir().mkpath(QFileInfo(catalogPath).absolutePath()), "Cannot make catalog directory");
+    Write(
+        catalogPath,
+        R"({"version":1,"layouts":{"rival":{"schema":"hstream-scoreboard-layout-v1","name":"Rival board","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}}},"rinks":{"sharks-ice":"eagles"}})");
+    HStreamWindowTestAccess::reload(window);
+    auto* rink = Find<QComboBox>(window, "stitchRinkConfigurationCombo");
+    rink->setCurrentIndex(rink->findData("sharks-ice"));
+    Check(layout->currentText().contains("eagles", Qt::CaseInsensitive), "Rink default did not follow the draft rink");
+    layout->setCurrentIndex(layout->findData(""));
+    Check(HStreamWindowTestAccess::save(window), "Could not save explicit readings off");
+    HStreamWindowTestAccess::reload(window);
+    Check(layout->currentData().toString().isEmpty(), "Explicit Off incorrectly inherited the rink");
+    layout->setCurrentIndex(layout->findData("managed:rival"));
+    Check(
+        layout->currentText() == "Rival board" && HStreamWindowTestAccess::save(window),
+        "Could not select a managed game override");
+    HStreamWindowTestAccess::reload(window);
+    Check(
+        layout->currentData() == "managed:rival" && layout->currentText() == "Rival board",
+        "Managed game override did not survive reload");
     HStreamWindowTestAccess::defaults(window);
     layout->setCurrentIndex(layout->findData("eagles"));
     display->setCurrentIndex(display->findData("generated"));
@@ -185,7 +208,7 @@ int main(int argc, char** argv) {
         "Default scale did not persist");
     HStreamWindowTestAccess::reset(window);
     Check(
-        layout->currentData().toString().isEmpty() && display->currentData() == "real",
+        layout->currentData() == "@rink" && display->currentData() == "real",
         "Reset did not restore baseline scoreboard settings");
     Check(!vertical->isChecked(), "Reset did not restore baseline orientation");
     Check(scale->value() == 1 && HStreamWindowTestAccess::save(window), "Reset did not restore baseline scale");

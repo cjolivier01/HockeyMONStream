@@ -58,6 +58,8 @@ filegroup(
         "BackendPreview.h",
         "CalibrationImage.cpp",
         "CalibrationImage.h",
+        "ScoreboardLayoutDialog.cpp",
+        "ScoreboardLayoutDialog.h",
         "StitchingStillPreview.cpp",
         "StitchingStillPreview.h",
         "StitchingStillImage.cpp",
@@ -1154,6 +1156,7 @@ cc_library(
         "@qt//:qt_widgets",
         "@yaml-cpp",
         ":scoreboard_camera_dialog",
+        ":scoreboard_layout_dialog",
     ] + select({
         "//:use_hip": [],
         "//conditions:default": [":camera_experiment_dialog", ":highlights_dialog"],
@@ -2203,4 +2206,34 @@ sh_test(
         "//configs:baseline.yaml",
     ],
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+)
+
+cc_library(
+    name = "scoreboard_layout_dialog",
+    srcs = ["ScoreboardLayoutDialog.cpp"],
+    hdrs = ["ScoreboardLayoutDialog.h"],
+    data = ["//scripts:scoreboard_layout_tool", "//configs:scoreboard_layouts"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        ":action_icons",
+        ":preview_dialog_window",
+        "//src/libs/scoreboard:camera_config",
+        "//src/libs/scoreboard:reading_fields",
+        "//src/libs/scoreboard:layout_frame",
+        "@qt//:qt_widgets",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "scoreboard_layout_dialog_test",
+    srcs = ["ScoreboardLayoutDialogTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    copts = COMMON_COPTS,
+    env = {"QT_QPA_PLATFORM": "offscreen"},
+    env_inherit = ["PATH"],
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [":scoreboard_layout_dialog", ":value_control_wheel", "@qt//:qt_widgets", "@qt//:qt_test"],
 )

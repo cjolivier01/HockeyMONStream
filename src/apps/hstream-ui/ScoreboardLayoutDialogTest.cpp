@@ -1,0 +1,195 @@
+#include "src/apps/hstream-ui/ScoreboardLayoutDialog.h"
+#include "src/apps/hstream-ui/ValueControlWheel.h"
+
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QFile>
+#include <QtCore/QTemporaryDir>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QPainter>
+#include <QtTest/QTest>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QCheckBox>
+#include <QtWidgets/QComboBox>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
+#include <QtWidgets/QPlainTextEdit>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QScrollArea>
+#include <QtWidgets/QScrollBar>
+#include <QtWidgets/QToolButton>
+
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+void check(bool value, QString message) {
+  if (!value)
+    throw std::runtime_error(message.toStdString());
+}
+template <class T>
+T* widget(ScoreboardLayoutDialog& dialog, const char* name) {
+  auto* w = dialog.findChild<T*>(name);
+  check(w != nullptr, name);
+  return w;
+}
+void waitFor(ScoreboardLayoutDialog& dialog, const QString& text) {
+  auto* readings = widget<QPlainTextEdit>(dialog, "layoutReadings");
+  QElapsedTimer elapsed;
+  elapsed.start();
+  while (!readings->toPlainText().contains(text) && elapsed.elapsed() < 12000)
+    QTest::qWait(20);
+  check(
+      readings->toPlainText().contains(text),
+      "Unexpected reading: " + readings->toPlainText() + " " + widget<QLabel>(dialog, "layoutStatus")->text());
+}
+void makeBoard(const QString& path, bool lit) {
+  QImage image(110, 58, QImage::Format_RGB32);
+  image.fill(QColor(10, 10, 10));
+  if (lit) {
+    QPainter p(&image);
+    p.setPen(QPen(QColor(245, 150, 25), 3));
+    p.translate(5, 5);
+    for (const auto& line :
+         {QLine(4, 3, 19, 3),
+          QLine(20, 6, 20, 18),
+          QLine(20, 25, 20, 38),
+          QLine(4, 40, 19, 40),
+          QLine(3, 25, 3, 38),
+          QLine(3, 6, 3, 18),
+          QLine(4, 22, 19, 22)})
+      p.drawLine(line);
+  }
+  check(image.save(path), "Unable to save fixture");
+}
+QPoint canvasPoint(QWidget* canvas, QPoint p) {
+  QSizeF scaled(110, 58);
+  scaled.scale(canvas->rect().adjusted(8, 8, -8, -8).size(), Qt::KeepAspectRatio);
+  return {
+      qRound((canvas->width() - scaled.width()) / 2 + (p.x() + .5) * scaled.width() / 110),
+      qRound((canvas->height() - scaled.height()) / 2 + (p.y() + .5) * scaled.height() / 58)};
+}
+} // namespace
+int main(int argc, char** argv) {
+  try {
+    check(argc == 2, "Expected baseline configuration path");
+    QApplication app(argc, argv);
+    install_value_control_wheel_guard();
+    QTemporaryDir root;
+    check(root.isValid(), "Cannot create test home");
+    qputenv("HOME", root.path().toUtf8());
+    const QString helper = scoreboardLayoutTool({});
+    const QString installed = QFileInfo(argv[1]).dir().filePath("scoreboard-layouts");
+    const auto lit = root.filePath("occupied.png"), blank = root.filePath("empty.png");
+    makeBoard(lit, true);
+    makeBoard(blank, false);
+    ScoreboardLayoutDialog editor(helper, installed, "eagles", "sharks-ice", {}, {});
+    editor.show();
+    auto* maximize = widget<QToolButton>(editor, "layoutMaximize");
+    maximize->click();
+    QTest::qWait(20);
+    check(editor.isMaximized(), "Could not maximize the layout editor");
+    maximize->click();
+    editor.resize(900, 350);
+    QTest::qWait(20);
+    auto* field = widget<QComboBox>(editor, "layoutField");
+    auto* bar = widget<QScrollArea>(editor, "layoutControlPane")->verticalScrollBar();
+    bar->setValue(bar->minimum());
+    const auto previous = field->currentText();
+    QWheelEvent wheel(
+        QPointF(1, 1), QPointF(1, 1), QPoint(0, -30), QPoint(), Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+    QApplication::sendEvent(field, &wheel);
+    check(
+        field->currentText() == previous && bar->value() > bar->minimum(),
+        "Wheel changed a field or did not scroll the editor");
+    editor.resize(1120, 760);
+    QTest::qWait(30);
+    check(widget<QLineEdit>(editor, "layoutName")->isReadOnly(), "Bundled layout must be read-only");
+    widget<QPushButton>(editor, "layoutNew")->click();
+    auto* name = widget<QLineEdit>(editor, "layoutName");
+    name->setText("Home arena");
+    editor.addBoardImages({lit, blank});
+    field->setCurrentText("home_penalty_2_player");
+    auto* canvas = widget<QWidget>(editor, "scoreboardLayoutCanvas");
+    const auto pressAt = canvasPoint(canvas, {5, 5}), releaseAt = canvasPoint(canvas, {28, 48});
+    QMouseEvent press(
+        QEvent::MouseButtonPress,
+        pressAt,
+        canvas->mapToGlobal(pressAt),
+        Qt::LeftButton,
+        Qt::LeftButton,
+        Qt::NoModifier);
+    QMouseEvent release(
+        QEvent::MouseButtonRelease,
+        releaseAt,
+        canvas->mapToGlobal(releaseAt),
+        Qt::LeftButton,
+        Qt::NoButton,
+        Qt::NoModifier);
+    QApplication::sendEvent(canvas, &press);
+    QApplication::sendEvent(canvas, &release);
+    waitFor(editor, "home penalty 2 player    8");
+    widget<QComboBox>(editor, "layoutFrames")->setCurrentIndex(1);
+    waitFor(editor, "home penalty 2 player    —");
+    widget<QCheckBox>(editor, "layoutRinkDefault")->click();
+    widget<QPushButton>(editor, "layoutSave")->click();
+    check(
+        editor.result() == QDialog::Accepted && editor.selection() == "@rink",
+        widget<QLabel>(editor, "layoutStatus")->text());
+    QString error;
+    const auto cat = scoreboardLayoutCatalog(helper, &error)["catalog"].toObject();
+    const auto owned = cat["layouts"].toObject();
+    check(
+        error.isEmpty() && owned.size() == 1 && owned["home-arena"].toObject()["name"] == "Home arena" &&
+            cat["rinks"].toObject()["sharks-ice"] == "managed:home-arena",
+        "Managed layout or rink was not saved");
+    const auto game = root.filePath("game");
+    const auto state = QDir(game).filePath("_hockeymon");
+    check(QDir().mkpath(state), "Cannot make test calibration directory");
+    const QByteArray geometry =
+        "game: {videos: {single: camera.mp4}}\nrink: {scoreboard: {perspective_polygon: [[0,0],[109,0],[109,57],[0,57]]}}\n";
+    QFile gameConfig(QDir(state).filePath("config.yaml"));
+    check(
+        gameConfig.open(QIODevice::WriteOnly) && gameConfig.write(geometry) == geometry.size(),
+        "Cannot write game geometry");
+    gameConfig.close();
+    check(QFile::copy(lit, QDir(state).filePath("s.png")), "Cannot create calibrated panorama");
+    auto board = YAML::LoadFile(argv[1])["rink"]["scoreboard"];
+    board["perspective_polygon"] = YAML::Load(geometry.constData())["rink"]["scoreboard"]["perspective_polygon"];
+    ScoreboardLayoutDialog clone(helper, installed, "@rink", "sharks-ice", game, board);
+    ScoreboardLayoutDialog stale(helper, installed, "@rink", "sharks-ice", {}, {});
+    check(widget<QLineEdit>(clone, "layoutName")->text() == "Home arena", "Rink did not open its effective layout");
+    clone.show();
+    widget<QPushButton>(clone, "layoutGameFrame")->click();
+    waitFor(clone, "home penalty 2 player    8");
+    check(
+        gameConfig.open(QIODevice::ReadOnly) && gameConfig.readAll() == geometry,
+        "Layout editor changed camera geometry");
+    widget<QPushButton>(clone, "layoutClone")->click();
+    widget<QPushButton>(clone, "layoutSave")->click();
+    check(
+        clone.result() == QDialog::Accepted && clone.selection() == "managed:home-arena-copy",
+        "Failed to clone an editable layout");
+    widget<QLineEdit>(stale, "layoutName")->setText("Retained draft");
+    widget<QPushButton>(stale, "layoutSave")->click();
+    check(
+        stale.result() != QDialog::Accepted && widget<QLabel>(stale, "layoutStatus")->text().contains("changed") &&
+            widget<QLineEdit>(stale, "layoutName")->text() == "Retained draft",
+        "A stale editor silently replaced a global layout");
+    if (!qEnvironmentVariableIsEmpty("HSTREAM_SCOREBOARD_EDITOR_FRAME")) {
+      ScoreboardLayoutDialog capture(helper, installed, "dublin-iceland", "tv-dublin", {}, {});
+      capture.show();
+      capture.addBoardImages({qEnvironmentVariable("HSTREAM_SCOREBOARD_EDITOR_FRAME")});
+      widget<QComboBox>(capture, "layoutField")->setCurrentText("game_clock");
+      widget<QComboBox>(capture, "layoutFormat")->setCurrentText("ss.t");
+      waitFor(capture, "game clock    13.6");
+      waitFor(capture, "home penalty 1 clock    0:34");
+      QDir dir(qEnvironmentVariable("HSTREAM_SCOREBOARD_ARTIFACTS"));
+      check(dir.mkpath("."), "Cannot create screenshot directory");
+      check(capture.grab().save(dir.filePath("qt-layout-editor.png")), "Cannot save screenshot");
+    }
+    return 0;
+  } catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+  }
+}

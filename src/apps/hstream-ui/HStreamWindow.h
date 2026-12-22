@@ -28,6 +28,7 @@
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
+#include <QtCore/QJsonObject>
 #include <QtCore/QList>
 #include <QtCore/QProcess>
 #include <QtCore/QStringList>
@@ -363,6 +364,9 @@ class HStreamWindow : public QMainWindow {
   void closeStitchingCalibrationDialog();
   void handleScoreboardSelectorOutput(const QString& line);
   QString scoreboardLayout() const;
+  void refreshScoreboardLayoutCatalog(const QString& selected);
+  void updateScoreboardRinkLayout();
+  void manageScoreboardLayouts();
   QString scoreboardReadingError() const;
   void loadScoreboardControls(const YAML::Node& config);
   void updateScoreboardControls();
@@ -1110,6 +1114,9 @@ class HStreamWindow : public QMainWindow {
   QComboBox* scoreboard_display_combo_{nullptr};
   QComboBox* scoreboard_layout_combo_{nullptr};
   QLineEdit* scoreboard_layout_path_{nullptr};
+  QPushButton* scoreboard_manage_layouts_{nullptr};
+  QJsonObject scoreboard_catalog_;
+  QString scoreboard_catalog_error_;
   QString saved_scoreboard_display_, saved_scoreboard_layout_;
   struct ScoreboardFlipControl {
     const char* key;
