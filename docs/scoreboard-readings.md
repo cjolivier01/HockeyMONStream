@@ -51,8 +51,8 @@ scripts/read_scoreboard.py board.png --whole-board --layout configs/scoreboard-l
 Each line has schema `hstream-scoreboard-reading-v1`, the layout name,
 `time_ns` and a `fields` object. For example, a game clock reading of 7:43
 has the value `{"display":"7:43","milliseconds":463000}`. Both supplied layouts read
-final-minute tenths. The Eagles recording shows `43.9` and `22.6`; City
-National also shows an elapsed clock as `0.0`.
+final-minute tenths. The Eagles recording shows `43.9` and `22.6`. City
+National also displays `0.0` at zero.
 
 Scores, period, shots and penalty player numbers are integers. Penalty clocks
 use the same representation as the game clock. For example,
@@ -113,8 +113,9 @@ does not infer goal or penalty events.
 Six separately transcribed Program frames at 210, 660 and 900 seconds in
 `2025-2026/col-steamboat-b/tracking_output-with-audio.mp4` and
 `vegas-gknights-1/vegas-gknights-1-program_4k_output-with-audio-11.mp4`
-gave the results below. The layout measurements used other frames. The last
-column counts visually dark fields reported as null.
+gave the results below. FFmpeg extracted the individual frames. The layout
+measurements used other frames. The last column counts visually dark fields
+reported as null.
 
 | Field | Correct visible values | Wrong values | Visible but null | Dark and null |
 | --- | ---: | ---: | ---: | ---: |
@@ -127,7 +128,14 @@ column counts visually dark fields reported as null.
 
 The two missed penalty clocks were the Eagles board's away 0:06 and second
 home 2:57. The player numbers in both slots remained readable. These counts
-cover those two recordings.
+cover those two recordings. Additional Eagles checks found visible scores
+that returned null early in the game.
+
+The original City National Program file also ran directly through the video
+reader. It read `12:32`, `12:31` and `12:30` at 0, 1.001 and 2.002 seconds.
+The older 8036 × 4520 Eagles file has backwards presentation timestamps in its
+first GOP (0, 1072, 528 at 16000 ticks/s). Direct timeline extraction stops
+there. Its individually extracted frames remain usable for reading the board.
 
 Run `python3 scripts/read_scoreboard_test.py` for generated digit, clock,
 perspective, file-decode and timestamp regressions.
