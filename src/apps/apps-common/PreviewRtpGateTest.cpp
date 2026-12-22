@@ -111,6 +111,7 @@ struct Fixture {
     frame.operation = 1;
     frame.sequence = sequence;
     frame.source_pts = sequence * GST_SECOND;
+    frame.pair_pts = sequence * 33 * GST_MSECOND;
     frame.presentation_pts = sequence * GST_MSECOND;
     check(monitor->Admit(&frame).accepted, "Raw fixture frame was rejected");
     const guint8 bytes[]{0, 0, 0, 1, static_cast<guint8>(idr ? 0x65 : 0x41), 0x80};
@@ -165,6 +166,8 @@ int main(int argc, char** argv) {
   check(
       !events.empty() && events.back().kind == hm::preview::TransportEvent::Kind::kPacketized,
       "Held peer packet has no sender identity");
+  check(fixture.monitor->LastHandoffPairPts("program", 1) == GST_CLOCK_TIME_NONE,
+        "A held outgoing packet was treated as a completed scoreboard picture");
   auto event = events.back();
   hm::preview::PacketFrame receipt{event.frame, event.rtp_timestamp, event.ssrc};
   check(hm::preview::rtp_gate_begin_transition(fixture.gate, 2), "Could not close output in flight");
@@ -247,6 +250,8 @@ int main(int argc, char** argv) {
   check(
       !events.empty() && events.back().kind == hm::preview::TransportEvent::Kind::kPacketized,
       "Held reconnect packet has no sender identity");
+  check(fixture.monitor->LastHandoffPairPts("program", 1) == 6 * 33 * GST_MSECOND,
+        "A queued marker advanced the scoreboard past the connected peer's last handoff");
   event = events.back();
   receipt = {event.frame, event.rtp_timestamp, event.ssrc};
   check(fixture.request_ready(2, false) && fixture.request_ready(2, true), "Readiness requests blocked/rejected");
@@ -266,5 +271,7 @@ int main(int argc, char** argv) {
       fixture.delivered.size() == 3 && !fixture.encode(8, false) && fixture.encode(9, true) &&
           fixture.push(9) == GST_FLOW_OK && fixture.delivered.size() == 4,
       "A held pre-disconnect delta crossed the reopen before a fresh IDR");
+  check(fixture.monitor->LastHandoffPairPts("program", 1) == 9 * 33 * GST_MSECOND,
+        "Reconnected peer did not publish the decoded pair identity of its first IDR");
   return 0;
 }
