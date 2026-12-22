@@ -1,0 +1,245 @@
+#include "hstream/src/libs/scoreboard/Reading.h"
+
+#include <glib.h>
+#include <cmath>
+#include <fstream>
+#include <regex>
+
+#include <opencv2/imgproc.hpp>
+#include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/RuntimeConsole.h"
+#include "hstream/src/libs/program/ProgramGpu.h"
+#include "hstream/src/libs/scoreboard/ReadingKernel.h"
+#include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
+
+namespace hm::scoreboard {
+namespace {
+using Quad = std::array<std::array<float, 2>, 4>;
+absl::Status Gpu(cudaError_t error) {
+  return error == cudaSuccess ? absl::OkStatus() : absl::InternalError(cudaGetErrorString(error));
+}
+absl::Status CheckInterval(uint64_t ms) {
+  if (ms < 100 || ms > 60000)
+    return absl::InvalidArgumentError("Scoreboard sample_ms must be between 100 and 60000");
+  return absl::OkStatus();
+}
+absl::StatusOr<Plan> ReadingPlan(
+    const Quad& polygon,
+    Orientation flip,
+    const gpu::Image& image,
+    const ReadingLayout& layout) {
+  std::vector<cv::Point2f> source;
+  for (const auto& point : polygon) {
+    if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || point[0] < 0 || point[1] < 0 ||
+        point[0] > image.width - 1 || point[1] > image.height - 1)
+      return absl::InvalidArgumentError("Reading corners outside scoreboard source");
+    source.emplace_back(point[0], point[1]);
+  }
+  if (!cv::isContourConvex(source) || cv::contourArea(source) < 1)
+    return absl::InvalidArgumentError("Expected four convex scoreboard corners");
+  const auto destination = RectangleCorners(layout.width, layout.height, flip);
+  const auto inverse = cv::getPerspectiveTransform(destination, source);
+  Plan p{image.width, image.height, layout.width, layout.height, 0, 0, layout.width, layout.height, {}};
+  for (int i = 0; i < 9; ++i)
+    p.inverse[i] = inverse.at<double>(i / 3, i % 3);
+  if (!ValidatePlan(p))
+    return absl::InvalidArgumentError("Invalid scoreboard reading homography");
+  return p;
+}
+} // namespace
+
+absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& scoreboard) {
+  try {
+    const auto name = scoreboard["display"].as<std::string>();
+    const auto readings = scoreboard["readings"];
+    ReadingSettings result;
+    if (name == "real")
+      result.display = DisplayMode::kReal;
+    else if (name == "both")
+      result.display = DisplayMode::kBoth;
+    else if (name == "none")
+      result.display = DisplayMode::kNone;
+    else if (name == "generated")
+      result.display = DisplayMode::kGenerated;
+    else
+      return absl::InvalidArgumentError("Scoreboard display must be real, generated, both, or none");
+    result.sample_ms = readings["sample_ms"].as<uint64_t>();
+    auto interval = CheckInterval(result.sample_ms);
+    if (!interval.ok())
+      return interval;
+    const auto selection = readings["layout"];
+    if (!selection.IsDefined())
+      return absl::InvalidArgumentError("Missing scoreboard readings.layout");
+    if (selection.IsNull() || (selection.IsScalar() && selection.Scalar().empty())) {
+      if (result.display == DisplayMode::kGenerated || result.display == DisplayMode::kBoth)
+        return absl::InvalidArgumentError("A generated scoreboard requires rink.scoreboard.readings.layout");
+      return result;
+    }
+    const std::string selected = selection.as<std::string>();
+    std::filesystem::path path(selected);
+    // A desktop launch carries paths containing option separators as local URIs.
+    if (selected.rfind("file:", 0) == 0) {
+      gchar* host = nullptr;
+      gchar* filename = g_filename_from_uri(selected.c_str(), &host, nullptr);
+      const bool local = !host || g_ascii_strcasecmp(host, "localhost") == 0;
+      g_free(host);
+      if (filename)
+        path = filename;
+      g_free(filename);
+      if (!local || !path.is_absolute())
+        return absl::InvalidArgumentError("Expected a local absolute scoreboard layout URI");
+    }
+    if (!path.is_absolute()) {
+      static const std::regex bundled("[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}");
+      if (!std::regex_match(selected, bundled))
+        return absl::InvalidArgumentError("Use a bundled scoreboard layout name or absolute JSON path");
+      auto root = baseline_config::resolve_root();
+      if (!root.ok())
+        return root.status();
+      path = *root / "scoreboard-layouts" / (selected + ".json");
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec))
+      return absl::NotFoundError("Missing scoreboard layout file " + path.string());
+    std::ifstream in(path, std::ios::binary);
+    result.profile.resize(65537);
+    in.read(result.profile.data(), result.profile.size());
+    if (!in.eof())
+      return absl::InvalidArgumentError("Scoreboard profile unreadable or exceeds 64 KiB");
+    result.profile.resize(static_cast<size_t>(in.gcount()));
+    const auto layout = ReadingLayout::Parse(result.profile);
+    if (!layout.ok())
+      return layout.status();
+    return result;
+  } catch (const std::exception& e) {
+    return absl::InvalidArgumentError(std::string("Invalid scoreboard settings: ") + e.what());
+  }
+}
+struct Reader::Impl {
+  ReadingLayout layout;
+  uint64_t interval;
+  std::optional<uint64_t> next, previous;
+  std::optional<Observation> observation;
+  Quad polygon{};
+  Orientation flip{};
+  std::optional<Plan> plan;
+  int device{-1};
+  uchar4* board{nullptr};
+  ReadingCell* cells{nullptr};
+  int8_t* results{nullptr};
+  std::vector<int8_t> host;
+  bool uploaded{false};
+  // Every Observe drains all submitted work, on error as well as success.
+  ~Impl() {
+    if (!board)
+      return;
+    int former = -1;
+    if (cudaGetDevice(&former) != cudaSuccess || cudaSetDevice(device) != cudaSuccess)
+      return;
+    (void)gpu::FreeDeviceReady(board);
+    (void)cudaSetDevice(former);
+  }
+  absl::Status Prepare(cudaStream_t stream) {
+    int current;
+    auto error = cudaGetDevice(&current);
+    if (error != cudaSuccess)
+      return Gpu(error);
+    if (board && device != current)
+      return absl::FailedPreconditionError("Scoreboard reader changed GPU");
+    if (uploaded)
+      return absl::OkStatus();
+    device = current;
+    size_t pixels = size_t(layout.width) * layout.height, count = layout.cells.size();
+    if (!board)
+      error = cudaMallocAsync(
+          reinterpret_cast<void**>(&board),
+          pixels * sizeof(uchar4) + count * (sizeof(ReadingCell) + sizeof(int8_t)),
+          stream);
+    if (error != cudaSuccess)
+      return Gpu(error);
+    cells = reinterpret_cast<ReadingCell*>(board + pixels);
+    results = reinterpret_cast<int8_t*>(cells + count);
+    error = cudaMemcpyAsync(cells, layout.cells.data(), count * sizeof(ReadingCell), cudaMemcpyHostToDevice, stream);
+    uploaded = error == cudaSuccess;
+    return Gpu(error);
+  }
+};
+Reader::Reader(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+Reader::~Reader() = default;
+absl::StatusOr<std::unique_ptr<Reader>> Reader::Create(std::string_view profile, uint64_t sample_ms) {
+  auto status = CheckInterval(sample_ms);
+  if (!status.ok())
+    return status;
+  auto layout = ReadingLayout::Parse(std::string(profile));
+  if (!layout.ok())
+    return layout.status();
+  auto impl = std::make_unique<Impl>();
+  impl->layout = std::move(*layout);
+  impl->interval = sample_ms * 1000000;
+  impl->host.resize(impl->layout.cells.size());
+  return std::unique_ptr<Reader>(new Reader(std::move(impl)));
+}
+void Reader::Reset() {
+  impl_->plan.reset();
+  impl_->next.reset();
+  impl_->previous.reset();
+  impl_->observation.reset();
+}
+const Observation* Reader::latest() const {
+  return impl_->observation ? &*impl_->observation : nullptr;
+}
+absl::Status Reader::Observe(
+    const gpu::Image& image,
+    const Quad& polygon,
+    Orientation flip,
+    uint64_t time,
+    cudaStream_t stream) {
+  auto& p = *impl_;
+  if (time > INT64_MAX) {
+    Reset();
+    return absl::InvalidArgumentError("Scoreboard requires a valid game timestamp");
+  }
+  if (!p.plan || polygon != p.polygon || flip.horizontal != p.flip.horizontal || flip.vertical != p.flip.vertical ||
+      image.width != p.plan->source_width || image.height != p.plan->source_height ||
+      (p.previous && time < *p.previous)) {
+    Reset();
+    auto plan = ReadingPlan(polygon, flip, image, p.layout);
+    if (!plan.ok())
+      return plan.status();
+    p.plan = *plan;
+    p.polygon = polygon;
+    p.flip = flip;
+  }
+  p.previous = time;
+  if (p.next && time < *p.next)
+    return absl::OkStatus();
+  auto status = p.Prepare(stream);
+  if (status.ok())
+    status =
+        Gpu(playcropper::CompositeScoreboard(
+            image,
+            {p.board,
+             size_t(p.layout.width) * sizeof(uchar4),
+             p.layout.width,
+             p.layout.height,
+             gpu::PixelFormat::kRgba8},
+            *p.plan,
+            stream));
+  if (status.ok())
+    status =
+        Gpu(ClassifyCells(p.board, p.layout.width, p.layout.height, p.cells, p.layout.cells.size(), p.results, stream));
+  if (status.ok())
+    status = Gpu(cudaMemcpyAsync(p.host.data(), p.results, p.host.size(), cudaMemcpyDeviceToHost, stream));
+  auto complete = Gpu(cudaStreamSynchronize(stream));
+  if (!status.ok() || !complete.ok()) {
+    p.uploaded = false;
+    Reset();
+    return status.ok() ? complete : status;
+  }
+  const auto due = p.next.value_or(time);
+  p.next = due + ((time - due) / p.interval + 1) * p.interval;
+  p.observation = p.layout.Decode(time, p.host);
+  WriteRuntimeRecord(("HSTREAM_SCOREBOARD_READING " + p.observation->JsonLine()).c_str());
+  return absl::OkStatus();
+}
+} // namespace hm::scoreboard

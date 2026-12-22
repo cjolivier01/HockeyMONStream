@@ -274,3 +274,68 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = ["@gstreamer"],
 )
+
+cc_library(
+    name = "reading_cell",
+    hdrs = ["ReadingCell.h"],
+    include_prefix = INCLUDE_PREFIX,
+)
+
+cc_library(
+    name = "reading_fields",
+    srcs = ["ReadingFields.cpp"],
+    hdrs = ["ReadingFields.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":reading_cell", "//src/libs/runtime_worker:json", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_library(
+    name = "reading_kernel_headers",
+    hdrs = ["ReadingKernel.h"],
+    include_prefix = INCLUDE_PREFIX,
+    deps = [":reading_cell", "//src/libs/gpu:vector_types"],
+)
+
+gpu_library(
+    name = "reading_kernel",
+    srcs = ["ReadingKernel.cu"],
+    deps = [":reading_kernel_headers"],
+)
+
+cc_library(
+    name = "readings",
+    srcs = ["Reading.cpp"],
+    data = ["//configs:scoreboard_layouts"],
+    hdrs = ["Reading.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":plan",
+        ":reading_fields",
+        ":reading_kernel",
+        ":reading_kernel_headers",
+        ":rectangle",
+        "//src/libs/common:baseline_config",
+        "//src/libs/common:runtime_console",
+        "//src/libs/gpu:image",
+        "//src/libs/gpu:runtime",
+        "//src/libs/program:gpu",
+        "@glib",
+        "@opencv_linux//:opencv",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "reading_gpu_test",
+    srcs = ["ReadingGpuTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":readings", "//src/libs/gpu:runtime", "@opencv_linux//:opencv", "@yaml-cpp"],
+)
+
+cc_test(
+    name = "reading_fields_test",
+    srcs = ["ReadingFieldsTest.cpp"],
+    deps = [":readings", "//src/libs/runtime_worker:json", "@yaml-cpp"],
+)

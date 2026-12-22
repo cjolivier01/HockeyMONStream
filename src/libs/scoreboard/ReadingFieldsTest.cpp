@@ -1,0 +1,88 @@
+#include "hstream/src/libs/scoreboard/Reading.h"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+#include "hstream/src/libs/runtime_worker/Json.h"
+
+namespace {
+using hm::runtime_worker::Json;
+using hm::scoreboard::ReadingLayout;
+using hm::scoreboard::ResolveReadingSettings;
+void Check(bool condition, const char* message) {
+  if (!condition)
+    throw std::runtime_error(message);
+}
+const char* kLayout = R"({"schema":"hstream-scoreboard-layout-v1","name":"Test Arena","size":[60,40],"fields":{
+"home_score":{"number":{"digits":[[1,1,7,11],[10,1,7,11]]}},
+"away_penalty_2_clock":{"m:ss":{"digits":[[10,1,7,11],[20,1,7,11],[30,1,7,11]],"dots":[[18,2,1,2],[18,7,1,2]]}}
+}})";
+void CheckFields() {
+  auto layout = ReadingLayout::Parse(kLayout);
+  Check(layout.ok() && layout->cells.size() == 6, "Expected duplicate digit to share a sample");
+  const auto& home = layout->fields.at("home_score").front();
+  const auto& clock = layout->fields.at("away_penalty_2_clock").front();
+  std::vector<int8_t> digits(layout->cells.size(), hm::scoreboard::kBlank);
+  digits[home.digits[1]] = 0;
+  digits[clock.digits[1]] = 5;
+  digits[clock.digits[2]] = 9;
+  for (int i : clock.dots)
+    digits[i] = 1;
+  const auto record = Json::Parse(layout->Decode(75, digits).JsonLine());
+  const auto values = record.Get("fields");
+  Check(
+      record.Integer("time_ns", 75, 75) == 75 && values.Integer("home_score", 0, 0) == 0,
+      "Lost game time or visible zero");
+  Check(values.Get("away_penalty_2_clock").Integer("milliseconds", 59000, 59000) == 59000, "Wrong clock units");
+  digits[clock.digits[1]] = 6;
+  Check(!layout->Decode(0, digits).fields.at("away_penalty_2_clock"), "Accepted 0:69");
+  digits[home.digits[0]] = 1;
+  digits[home.digits[1]] = hm::scoreboard::kBlank;
+  Check(!layout->Decode(0, digits).fields.at("home_score"), "Accepted trailing blank");
+  auto doc = Json::Parse(kLayout);
+  doc.Set("name", false);
+  Check(!ReadingLayout::Parse(doc.Dump()).ok(), "Accepted a non-string layout name");
+  auto digits_outside = std::string(kLayout);
+  digits_outside.replace(digits_outside.find("[30,1,7,11]"), 11, "[55,1,7,11]");
+  Check(!ReadingLayout::Parse(digits_outside).ok(), "Accepted cell outside board");
+}
+void CheckSettings() {
+  auto config = YAML::Load("{display: real, readings: {sample_ms: 1000, layout: null}}");
+  auto options = ResolveReadingSettings(config);
+  Check(options.ok() && options->profile.empty(), "Default should leave reader off");
+  config["readings"]["layout"] = "";
+  Check(ResolveReadingSettings(config).ok(), "Cannot request disabled readings from the command line");
+  config["display"] = "generated";
+  Check(!ResolveReadingSettings(config).ok(), "Generated display without a calibrated layout");
+  auto pattern = (std::filesystem::temp_directory_path() / "scoreboard-fields-XXXXXX").string();
+  Check(mkdtemp(pattern.data()) != nullptr, "Cannot create private test directory");
+  const std::filesystem::path dir(pattern);
+  const auto path = dir / "arena,=layout.json";
+  std::ofstream(path) << kLayout;
+  config["readings"]["layout"] = "file://" + dir.string() + "/arena%2C%3Dlayout.json";
+  options = ResolveReadingSettings(config);
+  std::filesystem::remove_all(dir);
+  Check(
+      options.ok() && options->profile == kLayout && options->display == hm::scoreboard::DisplayMode::kGenerated,
+      "Encoded absolute draft path failed");
+  config["readings"]["layout"] = "file://another-host/path";
+  Check(!ResolveReadingSettings(config).ok(), "Accepted remote file URI");
+  config["display"] = "real";
+  config["readings"]["layout"] = YAML::Node();
+  config["readings"]["sample_ms"] = 0;
+  Check(!ResolveReadingSettings(config).ok(), "Accepted a zero sample interval");
+}
+} // namespace
+int main() {
+  try {
+    CheckFields();
+    CheckSettings();
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << "\n";
+    return 1;
+  }
+}
