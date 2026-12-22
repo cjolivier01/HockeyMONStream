@@ -166,16 +166,20 @@ def main(cli, finalizer, tool):
     backend = subprocess.check_output([cli, "--benchmark-backend"], text=True, timeout=60).strip()
     rate = recording_rate(tool, game_directory)
     end = lambda seconds: "--clip-end-time=" + str(Decimal(start) + Decimal(seconds))
+    # Program's archive and its 4K and mobile copies, and the stitched archive where the runner has one. The
+    # default AMD runner has none: its structural file names no scaling filter for it. There the clip case
+    # writes the three Program archives in the runner's own graph, without the telemetry that would select the
+    # shared one.
+    stitched = backend != "amd" or Path(cli).name.endswith("-streaming")
+    archives = "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE" + (
+        ",ENCODE_STITCHED_FILE" if stitched else "")
     with tempfile.TemporaryDirectory(prefix="clip-length-", dir=os.environ.get("TEST_TMPDIR")) as directory:
         work = Path(directory)
         cases = [
             # A time limit, with the telemetry: one sample for each frame of the archive.
             ("limit", "ENCODE_FILE", ["--time-limit=1"], "1", 1),
-            # A clip end of the same length gives the same frames, in every archive a run can write: Program's,
-            # its 4K and mobile copies and the stitched one. The default AMD runner has no stitched archive of
-            # its own: this run records, which selects the shared graph there.
-            ("clip", "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE", [end("1")],
-             "1", 1),
+            # A clip end of the same length gives the same frames, in every archive the runner can write.
+            ("clip", archives, [end("1")], "1", 1 if stitched else 0),
             # A length that ends between two frames, without the telemetry: on AMD the default runner's own graph.
             ("short_clip", "ENCODE_FILE", [end("0.25")], "0.25", 0),
             # A length of a whole number of frame periods holds that many frames, not one more.
