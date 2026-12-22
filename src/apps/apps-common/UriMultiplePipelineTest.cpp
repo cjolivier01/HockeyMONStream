@@ -2181,6 +2181,15 @@ int run_frame_limited_two_camera_mux(
               << ", expected=" << video_end << "\n";
     return 7;
   }
+  // The gate recorded that the audio reached the last pair's end. The recording goes on past the bound, so its
+  // audio did not end there by itself, and the bound read as delivered because of this record: an application
+  // waits for it before it retires the readers.
+  const GstClockTime gate_end = src_parent.sub_bins[0].uri_audio_gate_end;
+  if (!GST_CLOCK_TIME_IS_VALID(gate_end) || gate_end < paired_video_end) {
+    std::cerr << "The audio gate did not record the audio's end at the last pair: gate_end=" << gate_end
+              << ", paired_video_end=" << paired_video_end << "\n";
+    return 8;
+  }
   return 0;
 }
 
