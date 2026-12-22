@@ -2304,7 +2304,10 @@ which resumes the pending solve it finds; no shipped application file does that.
 control-point limit that neither the stamp nor the game's
 `stitching.control_point_limit` holds is then refused, and a frame count that neither
 the stamp nor the game's `stitching.calibration_frame_count` holds is read as the
-baseline's. A cleanup without an owner does not compare a value that neither holds,
+baseline's.
+That is so beside a promoted frame selection too: the count is not taken to be the
+size of the selection's plan.
+A cleanup without an owner does not compare a value that neither holds,
 and the user's Defaults do not contest one that is recorded. Both cleaners make
 these comparisons before they publish anything.
 The cleaner takes the artifact and
@@ -2326,6 +2329,13 @@ them against this cleaner and `pipeline_clean_only_test` against the NVIDIA
 one. `amd_clean_only_test` adds what only this cleaner has: a command line that
 is no valid cleanup, a stop while it waits for the artifact lock, the stage
 files it passes by, and its claim on the game.
+`pipeline_clean_only_test` runs as four shards. Its `main` takes the checks of
+that header by `TEST_SHARD_INDEX` and keeps its own cases, with the ordinary
+launches, in the first shard. Each process checks that the rule gives every check
+to exactly one shard, and prints the checks it ran.
+Bazel refuses `bazelisk run` for a test with shards: run this one with
+`bazelisk test`, or with `bazelisk run --test_sharding_strategy=disabled`, which
+runs all of it in one process.
 Camera discovery and synchronization emit the shared startup timing records on
 both backends.
 
