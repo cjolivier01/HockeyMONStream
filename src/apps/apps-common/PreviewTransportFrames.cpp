@@ -67,7 +67,7 @@ TransportFrames::Admission TransportFrames::Admit(const FrameIdentityMeta& frame
     frames_.clear();
     need_keyframe_ = true;
   }
-  frames_.push_back({frame.channel, frame.operation, frame.sequence, peer_, frame.source_pts, frame.presentation_pts});
+  frames_.push_back({frame.channel, frame.operation, frame.sequence, peer_, frame.source_pts, frame.presentation_pts, false, false, frame.pair_pts});
   sequence_ = frame.sequence;
   last_pts_ = frame.presentation_pts;
   return {true, need_keyframe_};

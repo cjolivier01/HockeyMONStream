@@ -41,15 +41,23 @@ GstFlowReturn forward(GstObject* parent, GstBuffer* buffer, GstBufferList* list)
       ready = state.ready && !state.transitioning;
     }
     if (ready) {
+      uint64_t marker = 0;
+      auto handed_off = [&](GstFlowReturn status) {
+        if (status == GST_FLOW_OK)
+          state.monitor->ConfirmHandoff(marker);
+        else
+          state.monitor->ProbeFailure();
+        return status;
+      };
       if (list) {
         list = gst_buffer_list_make_writable(list);
-        if (state.monitor->FilterRtp(list)) {
+        if (state.monitor->FilterRtp(list, &marker)) {
           auto* output = std::exchange(list, nullptr);
-          return gst_pad_push_list(self->src, output);
+          return handed_off(gst_pad_push_list(self->src, output));
         }
-      } else if (state.monitor->Rtp(buffer)) {
+      } else if (state.monitor->Rtp(buffer, &marker)) {
         auto* output = std::exchange(buffer, nullptr);
-        return gst_pad_push(self->src, output);
+        return handed_off(gst_pad_push(self->src, output));
       }
     }
   } catch (...) {

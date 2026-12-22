@@ -25,6 +25,7 @@ gboolean identity_init(GstMeta* base, gpointer, GstBuffer*) {
   meta->operation = 0;
   meta->sequence = 0;
   meta->source_pts = GST_CLOCK_TIME_NONE;
+  meta->pair_pts = GST_CLOCK_TIME_NONE;
   meta->presentation_pts = GST_CLOCK_TIME_NONE;
   return TRUE;
 }
@@ -46,6 +47,7 @@ gboolean identity_transform(GstBuffer* output, GstMeta* base, GstBuffer*, GQuark
   copy->operation = original->operation;
   copy->sequence = original->sequence;
   copy->source_pts = original->source_pts;
+  copy->pair_pts = original->pair_pts;
   copy->presentation_pts = original->presentation_pts;
   return TRUE;
 }
@@ -84,6 +86,7 @@ struct StreamState {
   }
   std::mutex flow;
   hm::preview::FrameAdmission admission;
+  hm::preview::PairTimestamp pair_timestamp;
   hm::preview::PresentationMapper mapper;
   std::function<void()> mapping_wake;
   std::shared_ptr<std::atomic<bool>> mapping_cancelled{std::make_shared<std::atomic<bool>>(false)};
@@ -279,6 +282,8 @@ GstFlowReturn route_chain(GstPad* pad, GstObject* parent, GstBuffer* original) n
     identity->operation = state->operation;
     identity->sequence = ++state->sequence;
     identity->source_pts = GST_BUFFER_PTS(original);
+    if (state->pair_timestamp)
+      identity->pair_pts = state->pair_timestamp(route->channel, original);
     identity->presentation_pts = pts;
     GST_BUFFER_PTS(output) = pts;
     GST_BUFFER_DTS(output) = GST_CLOCK_TIME_NONE;
@@ -523,12 +528,13 @@ void selected_stream_remove_route(GstElement* stream, GstPad* pad) {
   gst_element_remove_pad(stream, pad);
 }
 
-bool selected_stream_set_frame_admission(GstElement* stream, FrameAdmission admission) {
+bool selected_stream_set_frame_admission(GstElement* stream, FrameAdmission admission, PairTimestamp pair_timestamp) {
   auto* self = get_stream(stream);
   if (!self || !self->state)
     return false;
   std::lock_guard<std::mutex> lock(self->state->flow);
   self->state->admission = std::move(admission);
+  self->state->pair_timestamp = std::move(pair_timestamp);
   return true;
 }
 

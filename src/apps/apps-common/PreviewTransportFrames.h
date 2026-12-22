@@ -21,6 +21,7 @@ struct TransportFrame {
   GstClockTime source_pts, presentation_pts;
   bool encoded{false};
   bool keyframe{false};
+  GstClockTime pair_pts{GST_CLOCK_TIME_NONE};
 };
 struct PacketFrame : TransportFrame {
   std::uint32_t rtp_timestamp, ssrc;

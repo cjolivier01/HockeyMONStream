@@ -56,6 +56,26 @@ int main(int argc, char** argv) {
     passed &= expect(false, "Zero transport capacity was admitted");
   } catch (const std::invalid_argument&) {
   }
+  {
+    hm::preview::TransportMonitor gate(4, 8, 4);
+    passed &= expect(gate.Select("stitched", 1) && gate.SetPeer(1), "Cannot start queued preview");
+    auto frame = identity("stitched", 1, 1);
+    frame.pair_pts = 33 * GST_MSECOND;
+    passed &= expect(gate.Admit(&frame).accepted && encode(gate, 1, true), "Cannot queue preview picture");
+    auto* packet = rtp_buffer(1, true);
+    uint64_t marker = 0;
+    passed &= expect(gate.Rtp(packet, &marker) && marker == 1 &&
+                         gate.LastHandoffPairPts("stitched", 1) == GST_CLOCK_TIME_NONE,
+                     "Packet admission was mistaken for downstream handoff");
+    gst_buffer_unref(packet);
+    gate.ConfirmHandoff(marker);
+    passed &= expect(gate.LastHandoffPairPts("stitched", 1) == frame.pair_pts &&
+                         gate.LastHandoffPairPts("program", 1) == GST_CLOCK_TIME_NONE,
+                     "Wrong channel, pair PTS, or paced presentation timestamp");
+    gate.SetPeer(2);
+    gate.ConfirmHandoff(marker);
+    passed &= expect(gate.LastHandoffPairPts("stitched", 1) == GST_CLOCK_TIME_NONE, "Handoff survived a peer change");
+  }
   hm::preview::TransportMonitor monitor(1, 2, 4);
   passed &= expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Initial binding failed");
   auto frame = identity("program", 1, 1);

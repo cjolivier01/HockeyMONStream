@@ -12,13 +12,19 @@ TransportMonitor::TransportMonitor(std::size_t frames, std::size_t events, std::
     throw std::invalid_argument("Preview transport requires explicit nonzero frame/event capacities");
 }
 
+void TransportMonitor::ClearHistory() {
+  history_.Clear();
+  presented_.reset();
+  pending_handoff_sequence_ = 0;
+  pending_pair_pts_ = handed_off_pair_pts_ = GST_CLOCK_TIME_NONE;
+}
+
 bool TransportMonitor::SetPeer(std::uint64_t peer) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!frames_.SetPeer(peer))
     return false;
   events_.clear();
-  history_.Clear();
-  presented_.reset();
+  ClearHistory();
   return true;
 }
 
@@ -26,8 +32,7 @@ void TransportMonitor::Recover() {
   std::lock_guard<std::mutex> lock(mutex_);
   frames_.DiscardPending();
   events_.clear();
-  history_.Clear();
-  presented_.reset();
+  ClearHistory();
 }
 
 bool TransportMonitor::ResetMediaEpoch() {
@@ -36,8 +41,7 @@ bool TransportMonitor::ResetMediaEpoch() {
     return false;
   frames_.ResetMediaEpoch();
   events_.clear();
-  history_.Clear();
-  presented_.reset();
+  ClearHistory();
   return true;
 }
 
@@ -47,8 +51,7 @@ bool TransportMonitor::Select(const std::string& channel, std::uint64_t operatio
     return false;
   frames_.DiscardPending();
   events_.clear();
-  history_.Clear();
-  presented_.reset();
+  ClearHistory();
   channel_ = channel;
   operation_ = operation;
   return true;
@@ -77,8 +80,7 @@ void TransportMonitor::KeyframeRequest(bool accepted) {
 void TransportMonitor::ProbeFailure() noexcept {
   std::lock_guard<std::mutex> lock(mutex_);
   frames_.DiscardPending();
-  history_.Clear();
-  presented_.reset();
+  ClearHistory();
   events_.clear();
   ++counters_.probe_failures;
 }
@@ -113,7 +115,7 @@ bool TransportMonitor::Encoded(GstBuffer* buffer) {
   return true;
 }
 
-bool TransportMonitor::Rtp(GstBuffer* buffer) {
+bool TransportMonitor::Rtp(GstBuffer* buffer, uint64_t* marker_sequence) {
   std::lock_guard<std::mutex> lock(mutex_);
   GstRTPBuffer rtp = GST_RTP_BUFFER_INIT;
   TransportFrames::Packet packet;
@@ -135,6 +137,10 @@ bool TransportMonitor::Rtp(GstBuffer* buffer) {
   if (packet.completed) {
     ++counters_.packetized;
     history_.Record(*packet.completed);
+    if (marker_sequence) {
+      *marker_sequence = pending_handoff_sequence_ = packet.completed->sequence;
+      pending_pair_pts_ = packet.completed->pair_pts;
+    }
     Push({
         TransportEvent::Kind::kPacketized,
         *packet.completed,
@@ -145,18 +151,33 @@ bool TransportMonitor::Rtp(GstBuffer* buffer) {
   return true;
 }
 
-bool TransportMonitor::FilterRtp(GstBufferList* list) {
+bool TransportMonitor::FilterRtp(GstBufferList* list, uint64_t* marker_sequence) {
   if (!list || !gst_buffer_list_is_writable(list)) {
     ProbeFailure();
     return false;
   }
   for (guint index = 0; index < gst_buffer_list_length(list);) {
-    if (Rtp(gst_buffer_list_get(list, index)))
+    if (Rtp(gst_buffer_list_get(list, index), marker_sequence))
       ++index;
     else
       gst_buffer_list_remove(list, index, 1);
   }
   return gst_buffer_list_length(list) != 0;
+}
+
+void TransportMonitor::ConfirmHandoff(uint64_t marker_sequence) {
+  if (!marker_sequence)
+    return;
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (marker_sequence == pending_handoff_sequence_) {
+    handed_off_pair_pts_ = pending_pair_pts_;
+    pending_handoff_sequence_ = 0;
+  }
+}
+
+GstClockTime TransportMonitor::LastHandoffPairPts(const std::string& channel, uint64_t operation) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return channel == channel_ && operation == operation_ ? handed_off_pair_pts_ : GST_CLOCK_TIME_NONE;
 }
 
 std::vector<TransportEvent> TransportMonitor::TakeEvents() {

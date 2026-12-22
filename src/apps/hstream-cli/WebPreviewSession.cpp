@@ -323,7 +323,20 @@ absl::StatusOr<std::unique_ptr<WebPreviewSession>> WebPreviewSession::Prepare(
   if (!session->target_)
     return absl::FailedPreconditionError("Could not construct selectable preview: " + error);
   if (!session->target_->SetFrameAdmission(
-          [state = session->paint_](const char* channel, GstBuffer* frame) { return state->Admit(channel, frame); }))
+          [state = session->paint_](const char* channel, GstBuffer* frame) { return state->Admit(channel, frame); },
+          [](const char* channel, GstBuffer* frame) -> GstClockTime {
+            if (!g_str_equal(channel, "program") && !g_str_equal(channel, "stitched"))
+              return GST_CLOCK_TIME_NONE;
+            auto* batch = gst_buffer_get_nvds_batch_meta(frame);
+            if (batch && batch->frame_meta_list && batch->frame_meta_list->data) {
+              const auto pts = static_cast<NvDsFrameMeta*>(batch->frame_meta_list->data)->buf_pts;
+              if (GST_CLOCK_TIME_IS_VALID(pts))
+                return pts;
+            }
+            // Program is already demuxed. A pre-demux stitched batch can have
+            // an unrelated outer PTS, so it requires the pair's frame metadata.
+            return g_str_equal(channel, "program") ? GST_BUFFER_PTS(frame) : GST_CLOCK_TIME_NONE;
+          }))
     return absl::InternalError("Could not install exact rotation frame admission");
   // Establish the disconnected draining generation before any media enters.
   // Raw identities require a peer epoch even before the first browser arrives;
@@ -699,6 +712,13 @@ WebPreviewSession::~WebPreviewSession() {
 
 void WebPreviewSession::SetPlayerDrawingLayers(unsigned layers) {
   paint_->analytics_layers.store(layers, std::memory_order_release);
+}
+
+std::optional<GstClockTime> WebPreviewSession::PausedProgramPts() const {
+  const auto& channel = routes_.selected_channel();
+  if (stopped_ || !target_ || (channel != "program" && channel != "stitched"))
+    return std::nullopt;
+  return target_->PausedPairPts(channel, routes_.operation_generation());
 }
 
 std::string WebPreviewSession::selection() const {

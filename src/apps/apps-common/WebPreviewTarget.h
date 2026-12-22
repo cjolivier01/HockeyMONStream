@@ -62,7 +62,8 @@ class WebPreviewTarget {
   // Reset presentation clock bounds only with all routes closed and the
   // encoder/payloader stopped at READY, after retiring signaling.
   bool ResetMediaEpoch();
-  bool SetFrameAdmission(FrameAdmission admission);
+  bool SetFrameAdmission(FrameAdmission admission, PairTimestamp pair_timestamp = {});
+  std::optional<GstClockTime> PausedPairPts(const std::string& channel, uint64_t operation) const;
   bool SetPresentationMapper(PresentationMapper mapper, std::function<void()> wake);
   bool CancelRoutePresentation(GstPad* route, std::uint64_t operation);
   // Sole peer lifecycle entry points, called on the signaling owner. Do not

@@ -307,6 +307,14 @@ bool webrtc_endpoint_manage_readiness(GstElement* endpoint) {
   return true;
 }
 
+bool webrtc_endpoint_connected(GstElement* endpoint) {
+  auto* state = data(endpoint);
+  if (!state)
+    return false;
+  std::lock_guard<std::mutex> lock(state->mutex);
+  return state->peer && !state->transitioning && state->connected;
+}
+
 bool webrtc_endpoint_connection_snapshot(
     GstElement* endpoint,
     GstElement* peer,

@@ -324,8 +324,14 @@ WebPreviewTarget::~WebPreviewTarget() {
     gst_object_unref(bin_);
 }
 
-bool WebPreviewTarget::SetFrameAdmission(FrameAdmission admission) {
-  return selected_stream_set_frame_admission(selected_, std::move(admission));
+std::optional<GstClockTime> WebPreviewTarget::PausedPairPts(const std::string& channel, uint64_t operation) const {
+  if (!hstream::webrtc_endpoint_connected(endpoint_))
+    return std::nullopt;
+  return monitor_->LastHandoffPairPts(channel, operation);
+}
+
+bool WebPreviewTarget::SetFrameAdmission(FrameAdmission admission, PairTimestamp pair_timestamp) {
+  return selected_stream_set_frame_admission(selected_, std::move(admission), std::move(pair_timestamp));
 }
 
 bool WebPreviewTarget::SetPresentationMapper(PresentationMapper mapper, std::function<void()> wake) {
