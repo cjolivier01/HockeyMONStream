@@ -2370,7 +2370,10 @@ than cached startup; a private virtual X11 display and null ALSA device are
 sufficient for protocol qualification on a host whose software GL takes the
 preview's DMA-BUF pictures. rocky's does, with GStreamer 1.28.2 and Mesa 26.0.
 On ripper, with GStreamer 1.24.2 and Mesa 25.2, the preview's own pipeline ends
-as `not-negotiated` on such a display, and the check gets no picture. The
+as `not-negotiated` on such a display, and the check gets no picture. A
+headless compositor that renders on the card gives it one there: sway on its
+headless backend, with the GLES2 renderer on the AMD render node and Xwayland
+forced, whose X11 display the check is then given. The
 check plays to ALSA's `default` device. Where PipeWire is installed, its
 `alsa.conf.d` file makes itself `default` after anything an `ALSA_CONFIG_PATH`
 file that includes the system configuration says, and the check then needs a
@@ -2381,6 +2384,30 @@ null device stalls in GStreamer 1.24's DSD rate probe, including with a single
 `audiotestsrc` buffer. The telemetry-only check uses a PCM-only ALSA null
 device when `ALSA_CONFIG_PATH` is unset. An explicit audio configuration
 takes precedence.
+
+The same check runs against the shared graph.
+`HSTREAM_AMD_PROGRAM_RUNNER=streaming` in the desktop's environment reaches
+the CLI the desktop starts, which then runs the shared graph for that Play
+([how](#asking-the-standard-cli-for-the-shared-graph)). The check reads the
+same variable and expects what that runner answers. The Play and Rink layers
+are applied live, and the Rink layer loads the saved mask. The Stitched tab
+and the first camera's tab each present a native frame, where the default
+runner answers `unavailable`. The track observations are taken from the run's
+completion record, because the shared graph's frame record carries no count.
+Without the variable the check is the default runner's, as above.
+
+On December 22 the check passed against both runners on the RX 9060 XT, on
+the headless compositor above, and on the Radeon 780M, on a virtual display,
+each with five selections of outputs: the preview and its controls alone,
+both archives, the database alone, the database with both archives, and the
+database with Render off. A selection is answered `ready` by a picture newer
+than it, drawn after the pictures the runner already held. On the virtual
+display, where software GL draws about two pictures a second for either
+runner, Render on was answered after 6.3 s and ten frame records by the
+default runner, and after 10.5 s and nineteen by the shared graph, which
+holds more pairs; on the RX 9060 XT's accelerated display both answered
+within a third of a second. The check waits 30 s for such an answer, which is
+the desktop's own wait before it asks again.
 
 The native NVIDIA CLI's typed `set-tone-controls` transaction and
 `query-tone-controls` capability/readback are not implemented
@@ -3390,8 +3417,12 @@ runtime commands below describes: it answers every command the desktop
 sends, where the default runner answers most of them as commands it does not
 have. The NVIDIA CLI's typed `set-tone-controls` and `query-tone-controls`
 transaction, which the desktop does not use — its tone sliders are property
-commands — is still not implemented here. The desktop itself cannot yet start this runner for
-playback: it names an application YAML, which this entry point refuses. The cases that
+commands — is still not implemented here. The desktop cannot start this binary for
+playback: it names an application YAML, which this entry point refuses. It
+reaches the shared graph through the standard CLI, which takes that file: for
+a run that records telemetry, and for any run when
+`HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it
+([below](#asking-the-standard-cli-for-the-shared-graph)). The cases that
 qualify the previews launch the runner with the desktop's arguments and
 without that file.
 
@@ -3534,9 +3565,12 @@ The Stitched channel shows the whole panorama, where the desktop gave it a
 window. Its branch takes the picture the play tracker passes on, behind a tee,
 a queue of one and a batch demux, as the NVIDIA application's Stitched preview
 takes its picture there. The cropper reads the same picture, and neither
-writes to it or to its metadata. `FittedPreviewSize` fits the panorama inside
-the Program picture's size, in the panorama's shape and with even sides:
-3840x1012 for a 12348x3258 panorama beside a 3840x2160 Program picture. The
+writes to it or to its metadata. The panorama is shown in its own shape, as
+large as the desktop's budget for one preview allows
+(`hm::preview::NativePreviewSize` with `desktop_preview`, the low-memory
+budget on a card of 8 GiB or less) and with even sides: 7032x1900 for a
+12050x3258 panorama under the ordinary 512 MiB, and 1778x468 for a 12348x3258
+one under the low-memory 32 MiB. Program's size does not bound it. The
 branch's bridge averages the panorama down to that size on a P010 VA surface
 of its own. It draws the layers scaled to the whole panorama, and over them
 the brand mark and the mini-map, since the panorama carries neither. A second
@@ -3554,7 +3588,7 @@ packed RGB. A tee before the stitcher gives the pair of pictures to each
 channel's branch, which takes its camera's picture of the pair behind a queue
 of one and a batch demux. The stitcher reads the same pair, and neither writes
 to it or to its metadata. `VaProgramBridge::CreateCameraPreview` fits the
-picture inside the Program picture's size with `FittedPreviewSize`, on a VA
+picture inside the same preview budget, on a VA
 surface and a `VaProgramSink` of its own, in the channel's window. The
 picture has its camera's own size: the caps of the branch are the pair's, and
 name one size for two cameras that may differ. Nothing is
@@ -3736,6 +3770,47 @@ and again after a seek. The default runner's screen has no graph panel.
 
 Live input and alternate application YAMLs are outside this entry point. The
 default runner has the Program channel and the Players layer alone.
+
+### Asking the standard CLI for the shared graph
+
+`HSTREAM_AMD_PROGRAM_RUNNER` asks one launch of the ROCm CLI for a Program
+runner. `streaming` selects the shared graph. `default`, an empty value and
+no variable ask for nothing: the opt-in binary runs the shared graph, and the
+standard CLI runs it where the run records telemetry and the default runner
+otherwise. Any other value fails the start by the variable's name, in either
+binary, before the launch claims the game (`program/ProgramRunner`,
+`runner_test`, and the lifecycle case `runner_variable`). The desktop hands
+its environment to the CLI it starts, so one build serves both runners: the
+desktop's check above, and
+`//src/apps/hstream-cli:amd_program_lifecycle_streaming_test`, which is the
+lifecycle harness with `--request-streaming`. It is a switch for
+qualification. Which runner the standard CLI runs by default does not change.
+
+A launch the variable sends to the shared graph is the standard CLI's in
+everything else. It takes `-c`, as the desktop's launch needs, and without
+one reads `configs/ds_hockey_app_config.yaml`, where the opt-in binary refuses
+`-c` and reads `configs/amd_streaming_archive.yaml`. The two files sit under
+every other layer and give the shared graph different settings where no layer
+above names one:
+
+| Setting | `ds_hockey_app_config.yaml` | `amd_streaming_archive.yaml` |
+| --- | --- | --- |
+| `primary-gie.config-file` | `config_infer_yolov8_hockey.yaml`, FP32 | `config_infer_yolov8_hockey_fp16.yaml` |
+| `hmstitcher.num-output-buffers` | 2 | 1 |
+| `hmplaycropper.num-output-buffers` | 3 | 1 |
+| `sink5.interpolation-method`, the stitched archive's filter | none | `default` |
+| `sink6.bitrate`, the 4K copy where the cameras state no bitrate | 45 Mbit/s | none |
+| Archive file names where no layer above names one | `program_8k_output.mkv` and its like, each written with `.mp4` in place of its extension; `container: 2` is not read from this layer | `program_output.mp4` and its like |
+
+The stitched archive is the row that refuses a launch. Its filter is the
+sink's own and nothing assumes one, so `ENCODE_STITCHED_FILE` through the
+standard CLI ends with `The stitched archive needs a scaling filter:
+pipeline.sink5.interpolation-method` until a launch, the user or the game
+names one. That is the desktop's **Stitched archive** output today wherever
+the standard CLI runs the shared graph: with **DriveGPT database** checked,
+and under the variable. The lifecycle list holds both sides through the
+standard CLI: its stitched cases name the filter, and one launch without it
+is refused by that message before it plays a pair.
 
 ### Low-memory desktop preview budget
 
