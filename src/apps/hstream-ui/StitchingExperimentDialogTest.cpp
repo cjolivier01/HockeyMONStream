@@ -4171,6 +4171,78 @@ void exercise_blend_preview(const QString& game, const QString& root) {
       "Invalid blend values must be reported rather than clamped to another preview setting");
 }
 
+// Stop and Close ask a running preview to end on its standard input. The AMD application executes
+// a command when its line ends, where the NVIDIA one takes each byte, so this runner waits for the
+// line. A command it never gets leaves it running until the dialog's forced stop three seconds
+// later, which kills it before it can say how it ended.
+void exercise_line_command_stop(const QString& game, const QString& root) {
+  const QString started = root + "/line-runner-started";
+  const QString ended = root + "/line-runner-ended";
+  const QString runner = root + "/line-runner.sh";
+  write(
+      runner,
+      "#!/bin/sh\ncase \" $* \" in\n*' --enable-sinks=RENDER '*)\n"
+      ": > \"$HSTREAM_TEST_LINE_STARTED\"\n"
+      "if IFS= read -r command && [ \"$command\" = q ]; then : > \"$HSTREAM_TEST_LINE_ENDED\"; fi\n"
+      "exit 0;;\nesac\n"
+      "cp \"$HSTREAM_TEST_ARTIFACTS\"/* \"$HM_GAME_DIR/$2/_hockeymon/\"\n");
+  require(
+      QFile::setPermissions(runner, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner),
+      "Cannot prepare the line-command runner");
+  auto environment = QProcessEnvironment::systemEnvironment();
+  environment.insert("HM_OUTPUT_WORK_DIR", root + "/line-command-output");
+  environment.insert("HSTREAM_TEST_ARTIFACTS", root + "/synthetic-artifacts");
+  environment.insert("HSTREAM_TEST_LINE_STARTED", started);
+  environment.insert("HSTREAM_TEST_LINE_ENDED", ended);
+  StitchingExperimentDialog dialog(
+      game, runner, root, root + "/_hockeymon/config.yaml", environment, 100, 1, "00:00:00");
+  dialog.show();
+  add_options(dialog);
+  widget<QPushButton>(dialog, "startStitchExperimentBatchButton")->click();
+  auto* status = widget<QLabel>(dialog, "stitchExperimentStatus");
+  require(
+      wait_until([&] { return status->text().startsWith("Batch complete."); }, 10000), "Line-command batch stalled");
+  auto* table = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
+  require(
+      table->rowCount() == 1 && table->item(0, 5)->text() == "Ready",
+      "The line-command fixture must produce one ready candidate");
+  table->selectRow(0);
+  widget<QCheckBox>(dialog, "stitchExperimentLoop")->setChecked(false);
+  auto* play = widget<QPushButton>(dialog, "previewStitchExperimentButton");
+  auto* stop = widget<QPushButton>(dialog, "stopStitchExperimentPreviewButton");
+  const auto start_preview = [&] {
+    QFile::remove(started);
+    QFile::remove(ended);
+    play->click();
+    // The forced stop counts from the command, so send it to a runner that is already reading.
+    require(
+        wait_until([&] { return QFile::exists(started) && stop->isEnabled(); }, 10000),
+        "Line-command preview did not start");
+  };
+  start_preview();
+  stop->click();
+  require(
+      wait_until([&] { return play->isEnabled() && !stop->isEnabled(); }, 10000), "Line-command preview did not stop");
+  require(
+      QFile::exists(ended) && table->item(0, 5)->text() == "Ready",
+      "Stop must end a preview runner that takes its commands by the line, not leave it to the forced stop");
+
+  start_preview();
+  answer_close_guard(dialog, "stitchExperimentCloseDiscard", false);
+  require(wait_until([&] { return !dialog.isVisible(); }, 10000), "Closing during a line-command preview stalled");
+  require(
+      QFile::exists(ended),
+      "Close must end a preview runner that takes its commands by the line, not leave it to the forced stop");
+  const auto store = OpenStitchingExperimentStore(game.toStdString());
+  require(store.ok(), "Cannot open the line-command history");
+  const auto saved = LoadStitchingExperimentStore(*store);
+  require(
+      saved.ok() && saved->experiments.size() == 1 && saved->experiments.front().state == "complete" &&
+          saved->experiments.front().failure.empty() && saved->experiments.front().process_session_id == 0 &&
+          saved->experiments.front().process_token.empty(),
+      "Closing during a preview must keep the completed candidate and no process owner");
+}
+
 void exercise_completed_dependency_removal(const QString& game, const QString& root) {
   const auto store = OpenStitchingExperimentStore(game.toStdString());
   require(store.ok(), "Cannot open dependency-removal store");
@@ -4945,11 +5017,29 @@ void exercise(
                 },
                 120000),
             "Loop did not restart with a fresh owner");
+        // Stop a passage that is playing, as in the first pass. A runner that is still starting
+        // reads no command yet, and the forced stop is what ends it.
+        const auto restarted_at = log->toPlainText().size();
+        require(
+            wait_until([&] { return stop->isEnabled() && preview_presented(log_since(log, restarted_at)); }, 120000),
+            "The restarted passage presented no picture");
       }
+      // Stop asks the runner to end and kills it three seconds later. A runner that took the
+      // command lets its outputs finish and prints the record it ends every run with: "App run
+      // successful" from the NVIDIA application, HSTREAM_AMD_COMPLETE from the AMD one. A runner
+      // that was killed prints neither, and the dialog reads Ready all the same.
+      const auto stopped_at = log->toPlainText().size();
+      QElapsedTimer stopping;
+      stopping.start();
       stop->click();
       require(
           wait_until([&] { return play->isEnabled() && !stop->isEnabled(); }, 60000),
           "Preview did not stop");
+      const qint64 stopped_ms = stopping.elapsed();
+      require(
+          runner_completed(log_since(log, stopped_at)),
+          "Stop did not end the preview's runner: it printed no end record of its own after the command");
+      require(stopped_ms < 3000, "Stop ended the preview only after the dialog's forced stop");
       const auto saved = LoadStitchingExperimentStore(*store);
       require(
           saved.ok() &&
@@ -4957,7 +5047,8 @@ void exercise(
                 return candidate.process_session_id == 0 && candidate.process_token.empty();
               }),
           "Stop retained a preview owner");
-      std::cout << "Stopped " << (pass ? "restarted loop" : "first passage after selection change") << std::endl;
+      std::cout << "Stopped " << (pass ? "restarted loop" : "first passage after selection change") << " in "
+                << stopped_ms << " ms; the runner printed its end record" << std::endl;
     }
     answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
     require(wait_until([&] { return !dialog.isVisible(); }, 10000), "Keeping previews did not close the dialog");
@@ -5389,6 +5480,7 @@ int main(int argc, char** argv) {
         exercise_preview_and_promotion_failure(make_game("promotion"), fixture.path());
         exercise_completed_workflow_preview(make_game("workflow-preview"), fixture.path());
         exercise_blend_preview(make_game("blend-preview"), fixture.path());
+        exercise_line_command_stop(make_game("line-command-stop"), fixture.path());
         exercise_runner_records();
         std::cout << "Stitching experiment blend checks passed\n";
         return 0;
@@ -5466,6 +5558,7 @@ int main(int argc, char** argv) {
       exercise_completed_workflow_preview(make_game("workflow-preview"), fixture.path());
       exercise_workflow_frame_selection(make_game("workflow-selection"), fixture.path());
       exercise_blend_preview(make_game("blend-preview"), fixture.path());
+      exercise_line_command_stop(make_game("line-command-stop"), fixture.path());
       exercise_runner_records();
       exercise_completed_dependency_removal(make_game("completed-dependencies"), fixture.path());
       exercise_shared_queue_capacity(make_game("queue-capacity"), fixture.path());
