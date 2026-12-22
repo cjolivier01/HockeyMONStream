@@ -607,6 +607,27 @@ and does not add an encoder. Stop must publish a completed telemetry database an
 its native receipt before releasing the run. Calibration-only and experiment
 preview sessions remain excluded from telemetry capture.
 
+`HSTREAM_UI_E2E_LIVE_ROTATION=1` turns the Rotation control during such a Play,
+with the runner of either GPU backend. A private copy of a calibrated
+`HSTREAM_UI_E2E_GAME_ID` plays with DriveGPT capture, no video output and
+Render video off, so Qt's offscreen platform is enough. Once the position moves
+the case turns the control by two degrees and requires the control to be
+applied to the running graph (`apply=live`), the turned output's rink mask and
+half a second more of video. It then clicks Stop, asks for publication where
+the window offers it, and waits for the telemetry receipt or the window's
+refusal. It prints what the window made of the runner's records at each point:
+`LIVE_ROTATION <point> position-ns=N calibration-pending=0|1
+waiting-for-restart=0|1 progress-window=0|1` for `playing`, `applied`,
+`mask-made` and `playing-turned`, and `LIVE_ROTATION stopped control=N
+turned=0|1 publication-offered=0|1 drained=0|1 published=0|1`. `=0` is the
+same Play and Stop without the turn. At `master` the window takes a rotation's
+mask pass for a calibration found in the running pipeline and publishes
+nothing at that Stop, with either runner
+([Rotation during Play](amd-gpu.md#rotation-during-play)); the case reports
+that and does not fail for it.
+[https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692)
+changes the window and makes the case require the publication.
+
 A real saved-leveling follow-up can use `HSTREAM_UI_E2E_SAVED_LEVELING_POINTS`
 with an existing genuinely completed `HSTREAM_UI_E2E_GAME_ID`, a new artifact
 directory, and a YAML file containing two pairs of reviewed original-image

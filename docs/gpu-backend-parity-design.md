@@ -328,7 +328,7 @@ edit. The one-second run delivered 60 frames on each Radeon and 63 at the
 NVIDIA sink. Saving a fixed 150° horizontal field of view on that recording
 also produced identical projects, maps and a 2,047×1,114 panorama on all three
 GPUs. Exact clip lengths, other saved-view edits, diagnostic frame capture for
-Qt seek verification, live rotation and map assistance remain open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
+Qt seek verification and map assistance remain open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
 A game saved with a post-stitch rotation plays on AMD, Program and Stitched,
 through the shared graph, and a fresh game whose settings ask for a rotation
@@ -353,10 +353,20 @@ it down any more. A saved view edit that is still pending is left to the
 calibration's passes, which carry it out and make the mask for the launch's
 rotation (by the code; not run, the desktop stages such an edit). No mask is
 made for an angle NVIDIA's six digits do not hold: such a launch is refused by
-name. The rotation controls during Play are the next delivery.
+name.
 [Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
+
+The desktop's Rotation control turns the stitched output of a running AMD Play
+on the shared graph, through the authorization, commit and rollback it uses on
+NVIDIA. The Program stitcher runs in one pass there and makes the changed
+output's rink mask before a frame of it leaves; the runner checks the epoch
+against the game's settings, follows the outputs its stitcher is given, and
+keeps answering while the mask is made. The default runner has no rotation during
+Play: it refuses the command and the desktop puts the control back.
+[Rotation during Play on AMD](amd-gpu.md#rotation-during-play)
 [https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678)
 [https://github.com/cjolivier01/HockeyMONStream/pull/684](https://github.com/cjolivier01/HockeyMONStream/pull/684)
+[https://github.com/cjolivier01/HockeyMONStream/pull/694](https://github.com/cjolivier01/HockeyMONStream/pull/694)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
@@ -543,6 +553,37 @@ already had them.
   run stalled. The stall was the ALSA null device
   ([https://github.com/cjolivier01/HockeyMONStream/pull/669](https://github.com/cjolivier01/HockeyMONStream/pull/669)),
   so nothing waits on it.
+- **At `master` the NVIDIA launcher fails after a rotation during Play that
+  was not saved.** Its rule for a stale mask compares the launch's rotation
+  with `stitching.generated_field_mask_post_stitch_rotate_degrees` alone, and
+  the live rotation's transaction writes no record. After a rotation from 3 to
+  5 degrees during Play on the RTX 4090 the game holds the turned output's
+  mask beside a record of 3, and the NVIDIA launch at the game's own 3 finds
+  nothing stale, makes a mask pass, is refused its publication ("Cannot
+  replace a completed stitched-output generation outside a pending
+  calibration epoch"), waits five minutes for a restart and fails. AMD's
+  rotation during Play leaves the same settings, and the NVIDIA launch failed
+  the same way on a game the RX 9060 XT turned. The AMD launch reads the
+  rotation from the mask's own output name and makes the mask again.
+  [https://github.com/cjolivier01/HockeyMONStream/pull/688](https://github.com/cjolivier01/HockeyMONStream/pull/688)
+  gives the NVIDIA launcher that reading and ends the failure.
+  [Rotation during Play](amd-gpu.md#rotation-during-play)
+- **At `master` the desktop waits for a playback restart after a rotation
+  during Play, with either runner.** The stitcher announces the turned
+  output's mask pass with the records of a launch's calibration. The window
+  takes the first for a calibration found in a running pipeline, opens its
+  progress window, and after the last waits for
+  `stage=playback-restart status=complete`. No runner restarts for a
+  rotation, so playback goes on behind that window, and a Stop from there
+  offers no publication and publishes nothing ("Managed outputs not
+  published: pipeline did not complete successfully"). Run with the real
+  window on the RTX 4090 with the NVIDIA CLI and on both Radeons
+  (`HSTREAM_UI_E2E_LIVE_ROTATION=1`): the same lines from each, and the same
+  Play and Stop without the turn published its database on each. Not changed
+  with the rotation's AMD side: the window's handling of those records is a
+  change of its own,
+  [https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692).
+  [Rotation during Play](amd-gpu.md#rotation-during-play)
 - **Four lifecycle cases fail at `master` on an unrotated game.** With
   `hstream-cli-streaming` on the Radeon 780M at `ae015b6d8`,
   `preview_protocol`, `preview_realtime` and `preview_rink_map` stop where
@@ -1779,12 +1820,12 @@ survives, which differs between NativeTracker and NvDCF; see
 | Preview mini-map † | Missing in the default CLI. The opt-in streaming CLI draws it on its Program preview and on its Stitched preview | 8 |
 | Diagnostic drawing: the three switches of the shared cropper and play tracker † | Refused by the default CLI. The opt-in streaming CLI gives them to those elements, and its cropper draws the tracked players' boxes on the Program picture | 8 |
 | Five canonical drawing switches no native code reads: boundaries, all detections, trajectories, speed, ice mask | Refused when on | Not applicable until an element draws them |
-| Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. Live rotation's epoch and the scoreboard selector's two properties stay refused | 8 |
+| Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. The scoreboard selector's two properties stay refused | 8 |
 | Terminal progress UI and its options | Both AMD runners draw the NVIDIA application's screen under `--progress-ui`, with its options. The opt-in streaming CLI's graph panel shows its graph | 8 |
 | AMD package, installed runtime layout, installed `run.sh` | Missing | 8 |
 | Automatic calibration, stitching calibration mode, reframe, and their CLI options | Fresh Program and Stitched-only calibration work. Both AMD GPUs and the RTX 4090 produced identical maps for saved leveling and projection edits with the same Hugin tool. Standalone clean passed with and without an expected generation. Other saved-view edits remain open. | 9a |
 | Timed rink mask | The graph passed on both AMD GPUs. Normal CLI Play generated its timed mask and reached Program on the Radeon 780M. | 9b |
-| Live rotation | Missing | 9b: a changed output regenerates the mask |
+| Live rotation | Have, on the shared graph: the desktop's Rotation control turns a running Play through the NVIDIA transaction, and the stitcher makes the changed output's mask. Missing in the default CLI's own runner, which refuses the command | 9b |
 | Rink map editor's mask assistance | Missing | 9b |
 | Stitching experiments, player frame scan, match editor | Refused | 9c |
 | Interactive scoreboard selection and proposals | Missing | 9d |
