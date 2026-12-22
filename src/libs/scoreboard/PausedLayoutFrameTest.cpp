@@ -1,6 +1,7 @@
 #include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <filesystem>
 #include <fstream>
@@ -24,6 +25,37 @@ void Gpu(cudaError_t status) {
 Json Receipt(const fs::path& root) {
   std::ifstream input(root / "frame.json");
   return Json::Parse(std::string(std::istreambuf_iterator<char>(input), {}));
+}
+void CheckReadinessRecords(const fs::path& root) {
+  const auto records = root / "readiness.txt";
+  std::fflush(stdout);
+  FILE* capture = std::fopen(records.c_str(), "w");
+  Check(capture, "cannot capture readiness records");
+  const auto original = dup(STDOUT_FILENO);
+  Check(original >= 0 && dup2(fileno(capture), STDOUT_FILENO) >= 0, "cannot redirect readiness records");
+  std::fclose(capture);
+  auto frame = Frame::Create();
+  Frame::Announce(frame);
+  for (const auto reason : {Frame::Unavailable::kCameraUnavailable, Frame::Unavailable::kCameraWait,
+                            Frame::Unavailable::kCorners, Frame::Unavailable::kClock, Frame::Unavailable::kCapture}) {
+    frame->Reset("private camera file or address", reason);
+    frame->Reset("private diagnostic changed", reason);
+  }
+  Frame::Announce(frame);
+  frame->Reset();
+  std::fflush(stdout);
+  Check(dup2(original, STDOUT_FILENO) >= 0, "cannot restore stdout");
+  close(original);
+  std::ifstream input(records);
+  std::vector<std::string> actual;
+  for (std::string line; std::getline(input, line);)
+    if (!line.empty())
+      actual.push_back(line);
+  std::vector<std::string> expected;
+  for (const char* why : {"", " reason=camera-unavailable", " reason=camera-wait", " reason=corners", " reason=clock",
+                          " reason=capture", " reason=capture", ""})
+    expected.push_back(std::string("HSTREAM_SCOREBOARD_LAYOUT_READY source=none") + why);
+  Check(actual == expected, "availability transition, reannouncement or sanitized reason mismatch");
 }
 void Exercise(const fs::path& root, int width, int height) {
   auto owner = Frame::Create();
@@ -100,6 +132,7 @@ int main() {
     unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     Check(!Frame::Create(), "ordinary run enabled capture");
     setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", name, 1);
+    CheckReadinessRecords(name);
     Frame::Publish({}, 4);
     Check(Receipt(name).Text("generation") == "4" && Receipt(name).Has("error"), "no frame accepted");
     chmod(name, 0755);

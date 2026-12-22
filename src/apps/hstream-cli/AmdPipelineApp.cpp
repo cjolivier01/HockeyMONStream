@@ -1939,6 +1939,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                 "HSTREAM_SEEK status=ok generation=%" G_GUINT64_FORMAT " position_ns=%" G_GUINT64_FORMAT "\n",
                 generation,
                 playback_position);
+            if (layout_frame)
+              hm::scoreboard::PausedLayoutFrame::Announce(layout_frame);
             return true;
           },
           select_preview,
@@ -1970,6 +1972,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     control->SetPauseCapture(
         [&](uint64_t generation) { hm::scoreboard::PausedLayoutFrame::Publish(layout_frame, generation); });
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
+  if (layout_frame)
+    hm::scoreboard::PausedLayoutFrame::Announce(layout_frame);
   if (!args.preview_windows.empty()) {
     // Announce protocol availability before activation/first-frame responses.
     g_print("HSTREAM_PREVIEW_RUNTIME status=ready channel=%s generation=1\n", args.preview_active.c_str());
