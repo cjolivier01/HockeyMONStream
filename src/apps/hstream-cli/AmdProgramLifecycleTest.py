@@ -179,7 +179,7 @@ def recording_rate(game):
     return min(cameras)
 
 
-def run_until(args, enough):
+def run_until(args, enough, env=None):
     """Start a run and ask it to end once `enough(line)` holds for a line it printed.
 
     Returns its exit code, the lines it printed, and whether that line came. The line counts only if it is
@@ -191,7 +191,8 @@ def run_until(args, enough):
     and waited for.
     """
     process = subprocess.Popen(
-        args, env=clean_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        args, env=clean_environment() if env is None else env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT)
     try:
         descriptor = process.stdout.fileno()
         os.set_blocking(descriptor, False)
@@ -536,6 +537,33 @@ def scoreboard_case(cli, game, start, directory, case):
                           beside=beside if colour else None, below=below if colour else None)), flush=True)
 
 
+def runner_variable_case(cli, game, start, directory, case):
+    """`HSTREAM_AMD_PROGRAM_RUNNER` names a runner or is refused.
+
+    A launch whose variable is neither `default` nor `streaming` ends at once with the variable's name, before
+    it claims the game or plays a pair, whichever runner the CLI would have run. With `default` the launch runs
+    as it does without the variable.
+    """
+    args = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start,
+            "-t=0.1", "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"]
+    game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+    claim = game_root / game / "_hockeymon" / "game-operation.yaml"
+    played = {}
+    for value in ("shared", "default"):
+        env = clean_environment()
+        env["HSTREAM_AMD_PROGRAM_RUNNER"] = value
+        code, log, _ = run_until(args, lambda line: False, env)
+        played[value] = sum(1 for line in log if line.startswith("HSTREAM_AMD_FRAME "))
+        assert not claim.exists(), (case, value, "claim left")
+        if value == "shared":
+            refusal = "HSTREAM_AMD_PROGRAM_RUNNER is default or streaming"
+            assert code == 1 and any(refusal in line for line in log), (case, value, code, "".join(log)[-2000:])
+            assert not played[value], (case, "a refused launch played", played)
+        else:
+            assert code == 0 and played[value] > 0, (case, value, code, "".join(log)[-2000:])
+    print(json.dumps(dict(case=case, refused="shared", frames=played["default"])), flush=True)
+
+
 def recording_end(cli, game, start):
     """The synchronized end of the recording, from an unbounded run's first progress record."""
     code, log, reached = run_until(
@@ -568,11 +596,12 @@ def telemetry_run(database):
     return runs[0], samples, tracks, program, configurations
 
 
-def telemetry_case(cli, game, start, directory, case, streaming):
+def telemetry_case(cli, game, start, directory, case, application):
     """A run that is given a telemetry directory records the play tracker's database there.
 
     A run that completes closes a complete database: one sample for each pair, at that pair's time. A run that
-    is aborted leaves its database marked failed and publishes nothing.
+    is aborted leaves its database marked failed and publishes nothing. `application` is the structural file
+    the selected CLI reads when a launch names none.
     """
     path = directory / (case + ".mp4")
     recordings = directory / (case + "-recordings")
@@ -626,8 +655,7 @@ def telemetry_case(cli, game, start, directory, case, streaming):
     # else is the structural file's.
     read = launch["configuration-files"]
     assert set(read) == {"application", "play-tracker", "detector"} and len(set(read.values())) == 3, (case, read)
-    expected_application = "amd_streaming_archive.yaml" if streaming else "ds_hockey_app_config.yaml"
-    assert Path(read["application"]).name == expected_application, (case, read)
+    assert Path(read["application"]).name == application, (case, read)
     assert Path(read["detector"]).name == detector, (case, read)
     saved = yaml.safe_load((game_root / game / "_hockeymon" / "config.yaml").read_text())
     named = ((saved.get("pipeline") or {}).get("ds-playtracker") or {}).get("config-file")
@@ -757,17 +785,22 @@ def pause_and_resume(args):
                 process.wait()
 
 
-def stitched_case(cli, game, start, directory, case):
+def stitched_case(cli, game, start, directory, case, filter_options):
     """The stitched archive is the uncropped panorama, in its own shape, as the encoder takes it.
 
     It is written beside the Program archive, alone, and not at all when the run is aborted. A tone setting
     reaches it once, beside the Program archive or alone, and the Program archive alike.
+
+    The archive's scaling filter is its sink's own, and a sink without one is refused. `filter_options` is what
+    a launch must add to name one: nothing where the CLI's own structural file names it, as the opt-in
+    binary's does, and the option where it does not, as the standard CLI's does not. There the same launch
+    without the option is refused by the sink's name before it writes anything.
     """
     alone = case == "stitched_only"
     aborted = case == "stitched_abort"
     limit = Decimal("0.251")
 
-    def launch(name):
+    def launch(name, filtered=True):
         """A launch's arguments, and the two files they tell it to write."""
         program = directory / (name + "-program.mp4")
         stitched = directory / (name + "-stitched.mp4")
@@ -777,7 +810,15 @@ def stitched_case(cli, game, start, directory, case):
             "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
             "--options=video_out.output_video_path=" + str(program),
             "--options=pipeline.sink5.output-file=" + str(stitched),
-        ], program, stitched
+        ] + (filter_options if filtered else []), program, stitched
+
+    if filter_options and case == "stitched":
+        args, program, stitched = launch(case + "-unfiltered", filtered=False)
+        code, log, _ = run_until(args + ["-t=" + str(limit)], lambda line: False)
+        refusal = "The stitched archive needs a scaling filter: pipeline.sink5.interpolation-method"
+        assert code == 1 and any(refusal in line for line in log), (case, code, "".join(log)[-2000:])
+        assert not program.exists() and not stitched.exists(), (case, "a refused launch wrote an archive")
+        assert not any(line.startswith("HSTREAM_AMD_FRAME ") for line in log), (case, "a refused launch played")
 
     def run(name, extra):
         """One launch: its exit status, what it printed, and the two files it was told to write."""
@@ -1605,11 +1646,12 @@ def rink_map_panel(width, height, length, across):
     return panel, (left, top + header, left + rink_width, top + header + rink_height), scale
 
 
-def rink_map_case(cli, game, start, directory, case, streaming):
+def rink_map_case(cli, game, start, directory, case, streaming, filter_options):
     """The game's reviewed rink map is drawn in the corner of every archive, on every frame, and nowhere else.
 
     The game needs a rink map saved for its calibration. The same launch runs with the map switched off and on,
-    and each archive of the second is compared with its counterpart of the first.
+    and each archive of the second is compared with its counterpart of the first. `filter_options` names the
+    stitched archive's scaling filter where the CLI's own structural file does not, as in `stitched_case`.
     """
     import yaml  # Only the hardware suite reads a saved game.
     game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
@@ -1632,7 +1674,7 @@ def rink_map_case(cli, game, start, directory, case, streaming):
                 "--options=output.rink-map.size=compact,output.rink-map.position=upper-right"]
         if streaming:
             args += ["--options=pipeline.sink7.output-file=" + str(paths["program-mobile"]),
-                     "--options=pipeline.sink5.output-file=" + str(paths["stitched"])]
+                     "--options=pipeline.sink5.output-file=" + str(paths["stitched"])] + filter_options
         code, log, _ = run_until(args, lambda line: False)
         assert code == 0 and all(path.exists() for path in paths.values()), (name, code, "".join(log)[-2000:])
         assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (name, "claim left")
@@ -2613,8 +2655,23 @@ if __name__ == "__main__":
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
     with tempfile.TemporaryDirectory(prefix="amd-program-lifecycle-") as directory:
         # Pass review_sigint and review_sigterm for a disposable, unreviewed saved mask.
-        streaming = "--streaming" in sys.argv[2:]
-        requested = [arg for arg in sys.argv[2:] if arg != "--streaming"]
+        # --streaming: the CLI is the opt-in binary, which runs the shared graph for every launch and reads its
+        # own structural file. --request-streaming: the CLI is the standard one, asked for the shared graph by
+        # HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it. The cases and what they expect are the
+        # streaming runner's either way; the structural file is the one the CLI reads by itself.
+        modes = ("--streaming", "--request-streaming")
+        opt_in = "--streaming" in sys.argv[2:]
+        streaming = opt_in or "--request-streaming" in sys.argv[2:]
+        if streaming and not opt_in:
+            os.environ["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
+        else:
+            # Every other suite runs the runner its CLI selects by itself, whatever the caller's environment asks.
+            os.environ.pop("HSTREAM_AMD_PROGRAM_RUNNER", None)
+        application = "amd_streaming_archive.yaml" if opt_in else "ds_hockey_app_config.yaml"
+        # The opt-in binary's structural file names the stitched archive's scaling filter, and the standard
+        # CLI's does not: a launch of the standard CLI has to.
+        stitched_filter = [] if opt_in else ["--options=pipeline.sink5.interpolation-method=default"]
+        requested = [arg for arg in sys.argv[2:] if arg not in modes]
         if streaming and not requested:
             requested = ["queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit",
                          "paused_desktop_quit",
@@ -2627,19 +2684,22 @@ if __name__ == "__main__":
                          "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
                          "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing",
                          "player_drawing", "runtime_controls", "seek_camera", "detector_interval",
-                         "progress_screen"]
+                         "progress_screen", "runner_variable"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
             "archive_codecs", "rink_map", "preview_protocol", "preview_realtime", "telemetry", "telemetry_abort",
+            "runner_variable",
         ]:
-            if case.startswith("scoreboard_"):
+            if case == "runner_variable":
+                runner_variable_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case.startswith("scoreboard_"):
                 scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("telemetry"):
-                telemetry_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
+                telemetry_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, application)
             elif case.startswith("stitched"):
-                stitched_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+                stitched_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, stitched_filter)
             elif case == "rink_framing":
                 rink_framing_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "player_drawing":
@@ -2657,6 +2717,7 @@ if __name__ == "__main__":
             elif case.startswith("preview_"):
                 preview_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case == "rink_map":
-                rink_map_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
+                rink_map_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming,
+                              stitched_filter)
             else:
                 run_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
