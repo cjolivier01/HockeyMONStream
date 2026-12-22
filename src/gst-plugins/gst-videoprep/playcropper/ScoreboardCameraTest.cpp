@@ -120,6 +120,9 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
     return scoreboard_reader_->latest();
   }
 
+  std::pair<int, int> RealExtent() const {
+    return {scoreboard_->getWidth(), scoreboard_->getHeight()};
+  }
   explicit Cropper(cudaStream_t stream) : PlayCropperPriv(0, 1) {
     cuda_stream_ = stream;
     m_buffer_pool_config.max_buffers = 1;
@@ -130,6 +133,46 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
     Check(SetProperty({"scoreboard-scale", "1"}), "scale rejected");
   }
 };
+void CheckFullPanoramaInset(cudaStream_t stream) {
+  Surface source(320, 192), output(320, 192);
+  std::vector<unsigned char> red(320 * 192 * 4, 0);
+  for (size_t i = 0; i < red.size(); i += 4)
+    red[i] = red[i + 3] = 255;
+  source.Pixels(&red);
+  source.value->numFilled = 1;
+  Cropper cropper(stream);
+  cropper.ReadScore(hm::scoreboard::DisplayMode::kBoth);
+  Check(
+      cropper.SetProperty({"scoreboard-perspective-polygon", "0,0,319,0,319,191,0,191"}) &&
+          cropper.SetProperty({"scoreboard-projected-width", "320"}) &&
+          cropper.SetProperty({"scoreboard-projected-height", "192"}),
+      "Full-output scoreboard configuration rejected");
+  auto* batch = nvds_create_batch_meta(1);
+  auto* frame = nvds_acquire_frame_meta_from_pool(batch);
+  frame->batch_id = frame->source_id = frame->pad_index = 0;
+  frame->buf_pts = 0;
+  frame->frame_num = 0;
+  frame->num_surfaces_per_frame = 1;
+  frame->source_frame_width = 320;
+  frame->source_frame_height = 192;
+  nvds_add_frame_meta_to_batch(batch, frame);
+  const auto status = cropper.GenerateOutput(batch, source.value, output.value);
+  nvds_destroy_batch_meta(batch);
+  Check(status.ok(), status.ToString());
+  const auto [width, height] = cropper.RealExtent();
+  Check(width > 0 && height > 0 && width < 320 && height < 192, "Full panorama inset must shrink in Both mode");
+  const auto pixels = output.Pixels();
+  unsigned generated_pixels = 0;
+  for (int y = 0; y < 192; ++y)
+    for (int x = 0; x < 320; ++x) {
+      const size_t off = (y * 320 + x) * 4;
+      if (pixels[off] + 15 < pixels[off + 2]) {
+        Check(x >= width || y >= height, "Generated board covered the real full-size inset");
+        ++generated_pixels;
+      }
+    }
+  Check(generated_pixels > 30, "Fitted full-output inset lost the generated board");
+}
 std::string Encoded(const YAML::Node& node) {
   const auto text = YAML::Dump(node);
   auto* encoded = g_base64_encode(reinterpret_cast<const guchar*>(text.data()), text.size());
@@ -571,6 +614,7 @@ int main(int argc, char** argv) {
       Cuda(cudaStreamDestroy(stream));
       return 0;
     }
+    CheckFullPanoramaInset(stream);
     CheckLiveOverlay(argv[1], stream);
     CheckMixedOverlay(argv[1], 25, 50, false, stream);
     CheckMixedOverlay(argv[1], 30, 60, true, stream);
