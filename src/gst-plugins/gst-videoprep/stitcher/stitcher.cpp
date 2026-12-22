@@ -1,3 +1,6 @@
+#ifndef HSTREAM_USE_HIP
+#include "hstream/src/libs/scoreboard/SourceSegmentClock.h"
+#endif
 #include "hstream/src/gst-plugins/gst-videoprep/stitcher/stitcher.h"
 #include "hstream/src/libs/common/ForcePipelineEos.h"
 #include "hstream/src/libs/common/GameStorage.h"
@@ -3101,7 +3104,11 @@ absl::Status StitcherPriv::GenerateOutput(
           int(canvas->width()),
           int(canvas->height()),
           high_bit_depth_output_ ? gpu::PixelFormat::kBgr10A2 : gpu::PixelFormat::kRgba8};
-      layout_frame_->ObserveStitched(image, output_generation, reuse_frame_meta->buf_pts, cuda_stream_);
+      std::optional<uint64_t> segment_time;
+#ifndef HSTREAM_USE_HIP
+      segment_time = scoreboard::SourceSegmentGameTime(reuse_frame_meta);
+#endif
+      layout_frame_->ObserveStitched(image, output_generation, reuse_frame_meta->buf_pts, segment_time, cuda_stream_);
     }
 
     if (!stitching::add_stitched_output_generation_meta(

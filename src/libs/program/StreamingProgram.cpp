@@ -691,7 +691,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   if (crop)
     scoreboard::PausedLayoutFrame::SetRecordingOrigin(crop, origin);
   else
-    scoreboard::PausedLayoutFrame::ConfigureStitched(stitch, launch.configuration.values, origin);
+    scoreboard::PausedLayoutFrame::ConfigureStitched(stitch, launch.configuration.values, {origin});
   // The run's first pair, from which the cropper counts the scoreboard
   // camera's frames.
   const auto first_time = first->time;
@@ -1175,6 +1175,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       graph.get(), 0, r.runtime_property ? r.runtime_property : [](std::string_view, std::string_view) {
         return false;
       });
+  const auto publish_session = [&, capture = crop ? crop : stitch] {
+    g_print("%s", inspector.Session().c_str());
+    if (scoreboard::PausedLayoutFrame::Requested())
+      scoreboard::PausedLayoutFrame::Announce(scoreboard::PausedLayoutFrame::From(capture));
+  };
   // What a seek resets. A lambda of C++17 cannot capture a structured binding.
   GstElement* const seek_tracker = tracker;
   GstElement* const seek_camera = camera;
@@ -1281,7 +1286,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       scoreboard::PausedLayoutFrame::SetRecordingOrigin(crop, *next ? origin : GST_CLOCK_TIME_NONE);
     else
       scoreboard::PausedLayoutFrame::ConfigureStitched(
-          stitch, launch.configuration.values, *next ? origin : GST_CLOCK_TIME_NONE);
+          stitch, launch.configuration.values, {*next ? origin : GST_CLOCK_TIME_NONE});
     stands = reached;
     // The recorded track is read from the new first pair's time, by every
     // output that takes it: the Stitched preview and a camera's take none.
@@ -1319,7 +1324,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         "HSTREAM_SEEK status=ok generation=%" G_GUINT64_FORMAT " position_ns=%" G_GUINT64_FORMAT "\n",
         generation,
         reached);
-    g_print("%s", inspector.Session().c_str());
+    publish_session();
     if (r.topology)
       r.topology(pipeline::inspectPipelineGraph(graph.get()));
     return true;
@@ -1666,7 +1671,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     return publish_preview_ready();
   });
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
-  g_print("%s", inspector.Session().c_str());
+  publish_session();
   if (r.topology)
     r.topology(pipeline::inspectPipelineGraph(graph.get()));
   if (shown && r.overlays->selection().any())

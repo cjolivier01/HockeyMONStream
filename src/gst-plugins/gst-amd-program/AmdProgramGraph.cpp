@@ -594,12 +594,15 @@ void AmdProgramGraph::RetainLayoutFrame(
   const auto& panorama = *impl_->completed->panorama;
   int previous;
   if (hipGetDevice(&previous) != hipSuccess || hipSetDevice(panorama.device()) != hipSuccess)
-    return owner.Reset("The current scoreboard GPU is unavailable.");
+    return owner.Reset(
+        "The current scoreboard GPU is unavailable.", scoreboard::PausedLayoutFrame::Unavailable::kCapture);
   owner.Observe(camera ? *camera : panorama.image(), polygon, flip, limit, time, camera != nullptr, nullptr);
   // This graph retires its borrowed camera and panorama as soon as it finishes
   // the current pair. Fence its read before that ownership can end.
   if (hipStreamSynchronize(nullptr) != hipSuccess)
-    owner.Reset("Could not finish capturing the current scoreboard frame.");
+    owner.Reset(
+        "Could not finish capturing the current scoreboard frame.",
+        scoreboard::PausedLayoutFrame::Unavailable::kCapture);
   (void)hipSetDevice(previous);
 }
 absl::Status AmdProgramGraph::Reset() {

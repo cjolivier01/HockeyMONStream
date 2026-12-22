@@ -1679,6 +1679,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (geometry.ok() && *geometry &&
         ((**geometry).camera_region || (**geometry).generation == processor->generation()))
       layout_geometry = **geometry;
+    else
+      layout_frame->Reset(
+          "Select the scoreboard corners for this recording.",
+          hm::scoreboard::PausedLayoutFrame::Unavailable::kCorners);
   }
   for (const auto& name : args.sinks) {
     const auto kind = files.count(name)
@@ -1911,7 +1915,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             Status(source->Seek(start + position));
             pair = Take(source->Read());
             layout_camera_failed = false;
-            if (layout_frame)
+            if (layout_frame && layout_geometry)
               layout_frame->Reset();
             Status(processor->Reset());
             if (pair) {
@@ -2030,12 +2034,15 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         if (render_camera)
           throw;
         layout_camera_failed = true;
-        layout_frame->Reset(std::string(error.status.message()));
+        layout_frame->Reset(
+            std::string(error.status.message()), hm::scoreboard::PausedLayoutFrame::Unavailable::kCameraUnavailable);
       }
     }
     if (layout_frame && layout_geometry && !layout_camera_failed) {
       if (layout_geometry->camera_region && !scoreboard_image)
-        layout_frame->Reset("Waiting for a synchronized scoreboard camera frame.");
+        layout_frame->Reset(
+            "Waiting for a synchronized scoreboard camera frame.",
+            hm::scoreboard::PausedLayoutFrame::Unavailable::kCameraWait);
       else
         processor->RetainLayoutFrame(
             *layout_frame,

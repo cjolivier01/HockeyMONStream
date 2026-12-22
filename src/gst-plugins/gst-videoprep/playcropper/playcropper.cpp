@@ -337,7 +337,8 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
       return false;
     if (!scoreboard_selection_active_.load(std::memory_order_acquire)) {
       if (layout_frame_)
-        layout_frame_->Reset("Waiting for the new scoreboard selection.");
+        layout_frame_->Reset(
+            "Waiting for the new scoreboard selection.", scoreboard::PausedLayoutFrame::Unavailable::kCorners);
       scoreboard_reselect_requested_.store(true, std::memory_order_release);
     }
     return true;
@@ -938,7 +939,8 @@ absl::Status PlayCropperPriv::GenerateOutput(
       const auto status = RenderScoreboardCamera(outgoing_surface, frame_meta, cuda_stream_);
       if (!status.ok()) {
         layout_camera_failed_ = true;
-        layout_frame_->Reset(std::string(status.message()));
+        layout_frame_->Reset(
+            std::string(status.message()), scoreboard::PausedLayoutFrame::Unavailable::kCameraUnavailable);
       }
     }
     const uint32_t player_layers = live_player_layers_set_
@@ -1380,10 +1382,12 @@ absl::Status PlayCropperPriv::AppendScorebug(int width, int height) {
 
 void PlayCropperPriv::ObserveLayoutPanorama(surface::Surface input, const NvDsFrameMeta* frame) {
   if (scoreboard_perspective_polygion_.size() != 4 || scoreboard_selection_cancelled_)
-    return layout_frame_->Reset("Select the four scoreboard corners first.");
+    return layout_frame_->Reset(
+        "Select the four scoreboard corners first.", scoreboard::PausedLayoutFrame::Unavailable::kCorners);
   const auto time = ScoreboardGameTime(frame);
   if (!time.ok() || !GST_CLOCK_TIME_IS_VALID(*time))
-    return layout_frame_->Reset("Waiting for a current scoreboard timestamp.");
+    return layout_frame_->Reset(
+        "Waiting for a current scoreboard timestamp.", scoreboard::PausedLayoutFrame::Unavailable::kClock);
   scoreboard::PausedLayoutFrame::Polygon polygon;
   for (size_t i = 0; i < polygon.size(); ++i)
     polygon[i] = {scoreboard_perspective_polygion_[i].x, scoreboard_perspective_polygion_[i].y};
@@ -1399,7 +1403,8 @@ void PlayCropperPriv::ObserveLayoutPanorama(surface::Surface input, const NvDsFr
       image.format = gpu::PixelFormat::kGray8;
       break;
     default:
-      return layout_frame_->Reset("Unsupported stitched scoreboard pixel format.");
+      return layout_frame_->Reset(
+          "Unsupported stitched scoreboard pixel format.", scoreboard::PausedLayoutFrame::Unavailable::kCapture);
   }
   const auto game_time =
       scoreboard::PausedLayoutFrame::RecordingTime(scoreboard_camera_element_, frame->buf_pts, *time);

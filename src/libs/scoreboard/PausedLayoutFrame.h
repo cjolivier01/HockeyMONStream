@@ -32,7 +32,18 @@ class PausedLayoutFrame {
       uint64_t game_time,
       bool camera,
       cudaStream_t stream);
-  void Reset(std::string reason = "Waiting for a current scoreboard frame.");
+  enum class Unavailable { kTransient, kCameraUnavailable, kCorners, kClock, kCapture, kCameraWait };
+  void Reset(
+      std::string message = "Waiting for a current scoreboard frame.",
+      Unavailable reason = Unavailable::kTransient);
+  static void Announce(const std::shared_ptr<PausedLayoutFrame>& owner);
+  struct Timeline {
+    uint64_t rebased_origin_ns = 0;
+    uint64_t origin_frame = 0;
+    int fps_n = 0, fps_d = 0;
+    bool source_segment = false;
+    uint64_t Time(uint64_t pts, std::optional<uint64_t> segment_time = {}) const;
+  };
   // Associate with the specific cropper, not a process singleton: the two
   // sides live in different DSOs and a retired graph must not serve a new one.
   static void Attach(GstElement* element, const std::shared_ptr<PausedLayoutFrame>& owner);
@@ -43,8 +54,13 @@ class PausedLayoutFrame {
   // original time may include a fractional trim outside the nominal FPS grid.
   static void SetRecordingOrigin(GstElement* element, std::optional<uint64_t> value);
   static uint64_t RecordingTime(GstElement* element, uint64_t relative, uint64_t fallback);
-  static void ConfigureStitched(GstElement* stitcher, const YAML::Node& effective, uint64_t origin_ns);
-  void ObserveStitched(const gpu::Image& image, const std::string& generation, uint64_t pts, cudaStream_t stream);
+  static void ConfigureStitched(GstElement* stitcher, const YAML::Node& effective, Timeline timeline);
+  void ObserveStitched(
+      const gpu::Image& image,
+      const std::string& generation,
+      uint64_t pts,
+      std::optional<uint64_t> segment_time,
+      cudaStream_t stream);
   void SetFlushing(bool flushing);
   static void Publish(const std::shared_ptr<PausedLayoutFrame>& owner, uint64_t generation);
 

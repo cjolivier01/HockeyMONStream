@@ -83,13 +83,15 @@ struct PausedLayoutFrame::Impl {
     Orientation flip;
     std::string generation;
     int limit;
-    uint64_t origin;
+    Timeline timeline;
+    bool camera = false;
   };
   std::shared_ptr<const Stitched> stitched;
   std::mutex mutex;
   bool flushing = false;
   std::string reason = "Waiting for a current scoreboard frame.";
   const char* source = nullptr;
+  Unavailable unavailable = Unavailable::kTransient;
   std::optional<Plan> plan;
   Polygon polygon{};
   Orientation flip{};
@@ -114,15 +116,42 @@ struct PausedLayoutFrame::Impl {
       (void)cudaEventDestroy(complete);
     (void)cudaSetDevice(previous);
   }
-  void State(const char* next) {
-    if (source != next) {
+  void Announce() const {
+    const char* token = nullptr;
+    switch (unavailable) {
+      case Unavailable::kTransient:
+        break;
+      case Unavailable::kCorners:
+        token = "corners";
+        break;
+      case Unavailable::kClock:
+        token = "clock";
+        break;
+      case Unavailable::kCapture:
+        token = "capture";
+        break;
+      case Unavailable::kCameraUnavailable:
+        token = "camera-unavailable";
+        break;
+      case Unavailable::kCameraWait:
+        token = "camera-wait";
+        break;
+    }
+    std::string record = std::string("HSTREAM_SCOREBOARD_LAYOUT_READY source=") + (source ? source : "none");
+    if (!source && token)
+      record += std::string(" reason=") + token;
+    WriteRuntimeRecord(record.c_str());
+  }
+  void State(const char* next, Unavailable why = Unavailable::kTransient) {
+    if (source != next || unavailable != why) {
       source = next;
-      WriteRuntimeRecord((std::string("HSTREAM_SCOREBOARD_LAYOUT_READY source=") + (next ? next : "none")).c_str());
+      unavailable = why;
+      Announce();
     }
   }
-  void Fail(std::string message) {
+  void Fail(std::string message, Unavailable why) {
     reason = std::move(message);
-    State(nullptr);
+    State(nullptr, why);
   }
 };
 
@@ -158,18 +187,28 @@ Owner PausedLayoutFrame::From(GstElement* element) {
       &result);
   return result;
 }
-void PausedLayoutFrame::Reset(std::string reason) {
+void PausedLayoutFrame::Announce(const Owner& owner) {
+  if (!Requested())
+    return;
+  if (!owner) {
+    WriteRuntimeRecord("HSTREAM_SCOREBOARD_LAYOUT_READY source=none");
+    return;
+  }
+  std::lock_guard lock(owner->impl_->mutex);
+  owner->impl_->Announce();
+}
+void PausedLayoutFrame::Reset(std::string reason, Unavailable why) {
   std::lock_guard guard(impl_->mutex);
-  impl_->Fail(std::move(reason));
+  impl_->Fail(std::move(reason), why);
 }
 
 void PausedLayoutFrame::SetFlushing(bool value) {
   std::lock_guard lock(impl_->mutex);
   impl_->flushing = value;
-  impl_->Fail("Waiting for a current scoreboard frame.");
+  impl_->Fail("Waiting for a current scoreboard frame.", Unavailable::kTransient);
 }
 void PausedLayoutFrame::SetRecordingOrigin(GstElement* element, std::optional<uint64_t> value) {
-  if (element && Requested())
+  if (element)
     g_object_set_data_full(
         G_OBJECT(element),
         "hstream-layout-recording-origin",
@@ -193,7 +232,7 @@ uint64_t PausedLayoutFrame::RecordingTime(GstElement* element, uint64_t relative
   return relative <= UINT64_MAX - *origin ? *origin + relative : GST_CLOCK_TIME_NONE;
 }
 
-void PausedLayoutFrame::ConfigureStitched(GstElement* element, const YAML::Node& config, uint64_t origin) {
+void PausedLayoutFrame::ConfigureStitched(GstElement* element, const YAML::Node& config, Timeline timeline) {
   if (!element || !Requested())
     return;
   auto owner = From(element);
@@ -207,29 +246,46 @@ void PausedLayoutFrame::ConfigureStitched(GstElement* element, const YAML::Node&
     const auto rink = config["rink"];
     const auto board = rink["scoreboard"];
     const auto camera = board["camera"];
-    if (!camera["enabled"].as<bool>()) {
-      auto s = std::make_shared<Impl::Stitched>();
+    auto s = std::make_shared<Impl::Stitched>();
+    s->camera = camera["enabled"].as<bool>();
+    if (!s->camera) {
       s->generation = rink["stitched_output_generation"].as<std::string>();
       s->polygon = board["perspective_polygon"].as<Polygon>();
       s->limit = camera["preview_max_dimension"].as<int>();
       s->flip = {board["flip_horizontal"].as<bool>(), board["flip_vertical"].as<bool>()};
-      s->origin = origin;
-      next = std::move(s);
+      s->timeline = timeline;
     }
+    next = std::move(s);
   } catch (const YAML::Exception&) {
     // Geometry is optional for playback; a missing selection disables Manage.
   }
   std::atomic_store(&owner->impl_->stitched, std::move(next));
 }
+uint64_t PausedLayoutFrame::Timeline::Time(uint64_t pts, std::optional<uint64_t> segment_time) const {
+  if (!GST_CLOCK_TIME_IS_VALID(pts))
+    return GST_CLOCK_TIME_NONE;
+  if (source_segment && segment_time)
+    return *segment_time;
+  if (fps_n <= 0 || fps_d <= 0)
+    return source_segment || pts > UINT64_MAX - rebased_origin_ns ? GST_CLOCK_TIME_NONE : rebased_origin_ns + pts;
+  const auto unit = uint64_t(fps_d) * GST_SECOND;
+  const auto relative = gst_util_uint64_scale_round(pts, fps_n, unit);
+  return relative > UINT64_MAX - origin_frame ? GST_CLOCK_TIME_NONE
+                                              : gst_util_uint64_scale(relative + origin_frame, unit, fps_n);
+}
+
 void PausedLayoutFrame::ObserveStitched(
     const gpu::Image& image,
     const std::string& generation,
     uint64_t pts,
+    std::optional<uint64_t> segment_time,
     cudaStream_t stream) {
   auto s = std::atomic_load(&impl_->stitched);
-  if (!s || s->generation != generation || pts > INT64_MAX || s->origin > INT64_MAX - pts)
-    return Reset("Select the scoreboard corners for the current stitched output.");
-  Observe(image, s->polygon, s->flip, s->limit, s->origin + pts, false, stream);
+  if (s && s->camera)
+    return Reset("The stitched-only graph has no scoreboard camera source.", Unavailable::kCameraUnavailable);
+  if (!s || s->generation != generation)
+    return Reset("Select the scoreboard corners for the current stitched output.", Unavailable::kCorners);
+  Observe(image, s->polygon, s->flip, s->limit, s->timeline.Time(pts, segment_time), false, stream);
 }
 
 void PausedLayoutFrame::Observe(
@@ -246,12 +302,12 @@ void PausedLayoutFrame::Observe(
     return;
   try {
     if (game_time > INT64_MAX)
-      return p.Fail("Waiting for a recording timestamp.");
+      return p.Fail("Waiting for a recording timestamp.", Unavailable::kClock);
     if (!p.plan || p.polygon != polygon || p.flip.horizontal != flip.horizontal || p.flip.vertical != flip.vertical ||
         p.limit != limit || image.width != p.plan->source_width || image.height != p.plan->source_height) {
       auto plan = LayoutPlan(image, polygon, flip, limit);
       if (!plan.ok())
-        return p.Fail(std::string(plan.status().message()));
+        return p.Fail(std::string(plan.status().message()), Unavailable::kCorners);
       p.plan = *plan;
       p.polygon = polygon;
       p.flip = flip;
@@ -260,7 +316,7 @@ void PausedLayoutFrame::Observe(
     int device;
     cudaError_t status = cudaGetDevice(&device);
     if (status != cudaSuccess || (p.device >= 0 && device != p.device))
-      return p.Fail("The current scoreboard GPU is unavailable.");
+      return p.Fail("The current scoreboard GPU is unavailable.", Unavailable::kCapture);
     p.device = device;
     if (!p.complete)
       status = cudaEventCreateWithFlags(&p.complete, cudaEventDisableTiming);
@@ -287,11 +343,13 @@ void PausedLayoutFrame::Observe(
     if (status == cudaSuccess)
       status = cudaEventRecord(p.complete, stream);
     if (status != cudaSuccess)
-      return p.Fail(std::string("Cannot retain the current scoreboard frame: ") + cudaGetErrorString(status));
+      return p.Fail(
+          std::string("Cannot retain the current scoreboard frame: ") + cudaGetErrorString(status),
+          Unavailable::kCapture);
     p.time = game_time;
     p.State(camera ? "camera" : "stitched");
   } catch (const std::exception& e) {
-    p.Fail(e.what());
+    p.Fail(e.what(), Unavailable::kCapture);
   }
 }
 

@@ -166,11 +166,9 @@ absl::StatusOr<GstClockTime> PlayCropperPriv::ScoreboardGameTime(const NvDsFrame
   // Live camera running time is already relative to the game pipeline.
   if (!scoreboard_camera_fps_n_)
     return frame->buf_pts;
-  const auto unit = uint64_t(scoreboard_camera_fps_d_) * GST_SECOND;
-  const auto relative = gst_util_uint64_scale_round(frame->buf_pts, scoreboard_camera_fps_n_, unit);
-  if (relative > UINT64_MAX - scoreboard_camera_origin_frame_)
-    return absl::OutOfRangeError("Scoreboard game-frame clock overflow");
-  return gst_util_uint64_scale(relative + scoreboard_camera_origin_frame_, unit, scoreboard_camera_fps_n_);
+  const scoreboard::PausedLayoutFrame::Timeline timeline{
+      0, scoreboard_camera_origin_frame_, scoreboard_camera_fps_n_, scoreboard_camera_fps_d_, false};
+  return timeline.Time(frame->buf_pts);
 }
 
 absl::Status PlayCropperPriv::RenderScoreboardCamera(
@@ -195,8 +193,13 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
     if (!scoreboard_camera_fps_n_ && !scoreboard_source_segment_clock_)
       return absl::FailedPreconditionError("Recorded scoreboard has no game-frame timeline");
     HM_ASSIGN_OR_RETURN(game_time, ScoreboardGameTime(frame));
-    if (!GST_CLOCK_TIME_IS_VALID(game_time))
-      return absl::OkStatus(); // The raw file is still prerolling ahead of its initial seek.
+    game_time = scoreboard::PausedLayoutFrame::RecordingTime(scoreboard_camera_element_, frame->buf_pts, game_time);
+    if (!GST_CLOCK_TIME_IS_VALID(game_time)) {
+      if (layout_frame_)
+        layout_frame_->Reset(
+            "Waiting for a current scoreboard timestamp.", scoreboard::PausedLayoutFrame::Unavailable::kClock);
+      return absl::OkStatus();
+    }
   }
   if (game_time > INT64_MAX)
     return absl::OutOfRangeError("Scoreboard game time exceeds signed clock range");
@@ -205,7 +208,9 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
   const auto overlay_time = scoreboard_camera_config_->decoder.live ? frame->buf_pts : game_time;
   if (scoreboard_camera_config_->offset_ns > 0 && overlay_time < uint64_t(scoreboard_camera_config_->offset_ns)) {
     if (layout_frame_)
-      layout_frame_->Reset("The scoreboard camera has not reached its configured start.");
+      layout_frame_->Reset(
+          "The scoreboard camera has not reached its configured start.",
+          scoreboard::PausedLayoutFrame::Unavailable::kCameraWait);
     if (scoreboard_reader_)
       scoreboard_reader_->Reset();
     return absl::OkStatus();
@@ -232,7 +237,7 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
         scoreboard_camera_config_->decoder.region.polygon,
         scoreboard_flip_,
         layout_dimension_limit_,
-        scoreboard::PausedLayoutFrame::RecordingTime(scoreboard_camera_element_, frame->buf_pts, overlay_time),
+        overlay_time,
         true,
         stream);
   // Continue draining the bounded live queue while hidden. A later Show uses

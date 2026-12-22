@@ -7,12 +7,24 @@
 #include <gst/app/gstappsink.h>
 #include <gstnvdsmeta.h>
 
+#include <fstream>
 #include <memory>
+
+#include "hstream/src/libs/scoreboard/SourceSegmentClock.h"
 
 GST_DEBUG_CATEGORY(NVDS_APP);
 
 namespace hm {
 struct ConfiguratorTestAccess {
+  static void Stitched(Configurator& value) {
+    auto rink = value.config_["rink"];
+    rink["stitched_output_generation"] = "test-generation";
+    auto board = rink["scoreboard"];
+    board["perspective_polygon"] = YAML::Load("[[0,0],[15,0],[15,15],[0,15]]");
+    board["flip_horizontal"] = board["flip_vertical"] = false;
+    board["camera"]["preview_max_dimension"] = 2048;
+    Enable(value, false);
+  }
   static void Enable(Configurator& value, bool readings = true) {
     value.config_["rink"]["scoreboard"]["camera"]["enabled"] = false;
     value.scoreboard_readings_enabled_ = readings;
@@ -33,7 +45,8 @@ void Run(
     const std::filesystem::path& path,
     NvDsSourceType type,
     bool explicit_list,
-    GstClockTime target) {
+    GstClockTime target,
+    bool stitched_only = false) {
   auto pipeline = std::make_unique<NvDsPipeline>();
   auto config = std::make_unique<NvDsConfig>();
   auto& source = config->multi_source_config[0];
@@ -50,32 +63,62 @@ void Run(
   g_object_set(sink, "sync", FALSE, nullptr);
   gst_bin_add_many(GST_BIN(pipeline->pipeline), sources.bin, sink, nullptr);
   Check(gst_element_link(sources.bin, sink), "Cannot link mux to the sink");
-  auto* plugin = gst_element_factory_make("playcropper", nullptr);
+  auto* plugin = gst_element_factory_make(stitched_only ? "hmstitcher" : "playcropper", nullptr);
   Check(plugin, "Cannot create playcropper");
-  pipeline->common_elements.hmplaycropper_bin.playcropper = plugin;
+  if (stitched_only)
+    pipeline->hmstitcher_bin.elem_hmstitcher = plugin;
+  else
+    pipeline->common_elements.hmplaycropper_bin.playcropper = plugin;
   auto status = configurator.prepare_initial_pipeline_position(*pipeline, *config, target);
   Check(status.ok(), status.ToString());
-  gchar* properties = nullptr;
-  g_object_get(plugin, "plugin-private-config", &properties, nullptr);
-  const std::string values(properties);
-  g_free(properties);
-  const std::string key = "scoreboard-camera-timeline=";
-  const auto start = values.rfind(key);
-  Check(start != std::string::npos, "Missing cropper timeline");
-  const auto timeline = values.substr(start + key.size());
-  Check((timeline == "source-segment") == raw, "Wrong clock for the constructed URI source");
-  Check(clock.SetProperty({"scoreboard-camera-timeline", timeline}), "Cropper rejected configured timeline");
+  std::string timeline = "stitched-only";
+  if (!stitched_only) {
+    gchar* properties = nullptr;
+    g_object_get(plugin, "plugin-private-config", &properties, nullptr);
+    const std::string values(properties);
+    g_free(properties);
+    const std::string key = "scoreboard-camera-timeline=";
+    const auto start = values.rfind(key);
+    Check(start != std::string::npos, "Missing cropper timeline");
+    timeline = values.substr(start + key.size());
+    Check((timeline == "source-segment") == raw, "Wrong clock for the constructed URI source");
+    Check(clock.SetProperty({"scoreboard-camera-timeline", timeline}), "Cropper rejected configured timeline");
+  }
+  auto board = hm::scoreboard::PausedLayoutFrame::From(plugin);
+  Check(bool(board) == stitched_only, "Missing stitched-only frame owner");
+  // Supply a small device surface to the same capture path called by the
+  // stitcher, with the timestamps/meta from the actual seeked NVDEC source.
+  void* rgba = nullptr;
+  if (stitched_only) {
+    Check(cudaMallocAsync(&rgba, 16 * 16 * 4, nullptr) == cudaSuccess, "Cannot allocate test GPU surface");
+    Check(cudaMemsetAsync(rgba, 100, 16 * 16 * 4, nullptr) == cudaSuccess, "Cannot initialize GPU surface");
+  }
 
   auto read = [&](GstSample* sample) {
     Check(sample, "Timed out waiting for the muxed frame");
     auto* batch = gst_buffer_get_nvds_batch_meta(gst_sample_get_buffer(sample));
     Check(batch && batch->frame_meta_list, "Mux returned no frame metadata");
     const auto* frame = static_cast<NvDsFrameMeta*>(batch->frame_meta_list->data);
-    const auto time = clock.ScoreboardGameTime(frame);
-    Check(time.ok(), time.status().ToString());
     const auto pts = frame->buf_pts;
+    uint64_t game_time;
+    if (stitched_only) {
+      board->ObserveStitched(
+          {rgba, nullptr, 64, 0, 16, 16, hm::gpu::PixelFormat::kRgba8},
+          "test-generation",
+          pts,
+          hm::scoreboard::SourceSegmentGameTime(frame),
+          nullptr);
+      hm::scoreboard::PausedLayoutFrame::Publish(board, 23);
+      std::ifstream input(std::filesystem::path(std::getenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")) / "frame.json");
+      const auto receipt = YAML::Load(input);
+      game_time = receipt["time_ns"] ? receipt["time_ns"].as<uint64_t>() : GST_CLOCK_TIME_NONE;
+    } else {
+      const auto time = clock.ScoreboardGameTime(frame);
+      Check(time.ok(), time.status().ToString());
+      game_time = *time;
+    }
     gst_sample_unref(sample);
-    return std::pair<GstClockTime, GstClockTime>{pts, *time};
+    return std::pair<GstClockTime, GstClockTime>{pts, game_time};
   };
   GstPad* output = nullptr;
   GstEvent* segment = nullptr;
@@ -111,7 +154,9 @@ void Run(
     const auto [pts, time] = read(gst_app_sink_try_pull_sample(GST_APP_SINK(sink), 5 * GST_SECOND));
     if (!GST_CLOCK_TIME_IS_VALID(time))
       continue;
-    const GstClockTime expected = target + gst_util_uint64_scale(valid, GST_SECOND, 30);
+    const GstClockTime first_frame = gst_util_uint64_scale_ceil(target, 30, GST_SECOND);
+    const GstClockTime expected = raw ? target + gst_util_uint64_scale(valid, GST_SECOND, 30)
+                                      : gst_util_uint64_scale(first_frame + valid, GST_SECOND, 30);
     Check(
         time + 1 >= expected && time <= expected + 1,
         "Wrong game time " + std::to_string(time) + " for target " + std::to_string(target) + " frame " +
@@ -125,6 +170,10 @@ void Run(
   release_uri_playlist_generation_state(&sources);
   gst_object_unref(pipeline->pipeline);
   gst_object_unref(plugin);
+  if (rgba) {
+    Check(cudaFreeAsync(rgba, nullptr) == cudaSuccess, "Cannot release test surface");
+    Check(cudaStreamSynchronize(nullptr) == cudaSuccess, "Cannot retire test work");
+  }
   g_free(source.uri);
   g_free(source.uri_list);
 }
@@ -166,6 +215,11 @@ int main() {
     Run(config, clock, path, NV_DS_SOURCE_URI, true, GST_SECOND);
     Run(config, clock, path, NV_DS_SOURCE_URI_MULTIPLE, false, 2 * GST_SECOND);
     Run(config, clock, path, NV_DS_SOURCE_URI, false, 0);
+    g_setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", directory.path.c_str(), TRUE);
+    hm::ConfiguratorTestAccess::Stitched(config);
+    Run(config, clock, path, NV_DS_SOURCE_URI, false, 5 * GST_SECOND, true);
+    Run(config, clock, path, NV_DS_SOURCE_URI_MULTIPLE, false, 2 * GST_SECOND + GST_MSECOND, true);
+    g_unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

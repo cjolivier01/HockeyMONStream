@@ -51,6 +51,10 @@
 #define DEFAULT_X_WINDOW_WIDTH 1920
 #define DEFAULT_X_WINDOW_HEIGHT 1080
 
+namespace hm::scoreboard {
+class PausedLayoutFrame;
+}
+
 // Forward declarations for DeepStream types.
 typedef struct _AppCtx AppCtx;
 typedef struct _NvDsBatchMeta NvDsBatchMeta;
@@ -269,6 +273,8 @@ class PipelineApplication {
   void position_initial_sources_if_ready(AppCtx* app_ctx);
   bool dispatch_runtime_seek_recreation_completion();
   gboolean complete_runtime_seek_recreation(RuntimeSeekRecreationResult result);
+  std::shared_ptr<hm::scoreboard::PausedLayoutFrame> current_layout_frame(long stage) const;
+  void announce_inspector_session_locked();
   void publish_inspector_topology();
   void begin_pipeline_recreation();
   void end_pipeline_recreation(bool topology_changed = false);

@@ -9461,7 +9461,8 @@ absl::Status prepare_scoreboard_timeline(
     uint64_t start_time_ns,
     bool independent_camera,
     const std::optional<YAML::Node>& camera,
-    GstElement* cropper) {
+    GstElement* cropper,
+    scoreboard::PausedLayoutFrame::Timeline& frame_clock) {
   const bool live = pipeline.multi_src_bin.live_source;
   if (independent_camera && (!(*camera)["uri"].IsNull()) != live)
     return absl::InvalidArgumentError(
@@ -9485,6 +9486,7 @@ absl::Status prepare_scoreboard_timeline(
         return absl::FailedPreconditionError("Cannot install the scoreboard clock on the game camera source");
       ++raw_count;
     }
+    frame_clock.source_segment = raw_count > 0;
     std::string timeline;
     if (raw_count && raw_count == files.size()) {
       timeline = "source-segment";
@@ -9512,10 +9514,15 @@ absl::Status prepare_scoreboard_timeline(
         fps_d = static_cast<int>(divisor);
       }
       const auto frame = gst_util_uint64_scale_ceil(start_time_ns, fps_n, uint64_t(fps_d) * GST_SECOND);
+      frame_clock.origin_frame = frame;
+      frame_clock.fps_n = fps_n;
+      frame_clock.fps_d = fps_d;
       timeline = std::to_string(frame) + "," + std::to_string(fps_n) + "," + std::to_string(fps_d);
       if (raw_count)
         timeline += ",source-segment";
     }
+    if (!cropper)
+      return absl::OkStatus();
     GstState state = GST_STATE_NULL;
     gst_element_get_state(cropper, &state, nullptr, 0);
     if (state == GST_STATE_NULL) {
@@ -9544,20 +9551,24 @@ absl::Status Configurator::prepare_initial_pipeline_position(
   auto* cropper = pipeline.common_elements.hmplaycropper_bin.playcropper;
   // Calibration and source-only stages have no final scoreboard compositor.
   const bool independent_camera = camera && camera->IsMap() && (*camera)["enabled"].as<bool>();
-  if (!cropper)
-    scoreboard::PausedLayoutFrame::ConfigureStitched(pipeline.hmstitcher_bin.elem_hmstitcher, config_, start_time_ns);
+  auto* stitcher = pipeline.hmstitcher_bin.elem_hmstitcher;
   const bool layout_capture = scoreboard::PausedLayoutFrame::Requested();
   const bool clock_required = independent_camera || scoreboard_readings_enabled_;
-  if (cropper && (clock_required || layout_capture)) {
-    const auto clock = prepare_scoreboard_timeline(pipeline, config, start_time_ns, independent_camera, camera, cropper);
+  if ((cropper && clock_required) || (layout_capture && (cropper || stitcher))) {
+    scoreboard::PausedLayoutFrame::Timeline timeline;
+    const auto clock = prepare_scoreboard_timeline(
+        pipeline, config, start_time_ns, cropper && independent_camera, camera, cropper, timeline);
     if (!clock.ok()) {
-      if (clock_required)
+      if (cropper && clock_required)
         return clock;
+      timeline = {GST_CLOCK_TIME_NONE};
       g_printerr("Scoreboard layout capture has no recording clock: %s\n", clock.ToString().c_str());
     }
     // A launch that only wants an editor frame still plays when its source
     // cannot supply a recording clock. Never label those frames with guessed PTS.
-    if (layout_capture)
+    if (!cropper)
+      scoreboard::PausedLayoutFrame::ConfigureStitched(stitcher, config_, timeline);
+    else if (layout_capture)
       scoreboard::PausedLayoutFrame::SetRecordingOrigin(
           cropper, clock.ok() ? std::nullopt : std::optional<uint64_t>(GST_CLOCK_TIME_NONE));
   }

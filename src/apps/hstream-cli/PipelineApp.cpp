@@ -7355,20 +7355,8 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       process_pause_active_ = true;
       hm::scoreboard::CameraClock::SetPaused(true);
       set_uri_playlist_process_paused(TRUE);
-      if (hm::scoreboard::PausedLayoutFrame::Requested()) {
-        std::shared_ptr<hm::scoreboard::PausedLayoutFrame> frame;
-        if (stage != stage_app_contexts_.end()) {
-          for (const auto& context : stage->second) {
-            frame = hm::scoreboard::PausedLayoutFrame::From(
-                context->pipeline.common_elements.hmplaycropper_bin.playcropper);
-            if (!frame)
-              frame = hm::scoreboard::PausedLayoutFrame::From(context->pipeline.hmstitcher_bin.elem_hmstitcher);
-            if (frame)
-              break;
-          }
-        }
-        hm::scoreboard::PausedLayoutFrame::Publish(frame, generation);
-      }
+      if (hm::scoreboard::PausedLayoutFrame::Requested())
+        hm::scoreboard::PausedLayoutFrame::Publish(current_layout_frame(current_stage_), generation);
       // The UI may stop all threads as soon as it reads this acknowledgment.
       g_print("HSTREAM_PROCESS_PAUSE status=prepared generation=%" G_GUINT64_FORMAT "\n", generation);
       std::fflush(stdout);
@@ -9948,15 +9936,32 @@ gboolean PipelineApplication::recreate_pipeline_thread_func(gpointer arg) {
   return recreated;
 }
 
+std::shared_ptr<hm::scoreboard::PausedLayoutFrame> PipelineApplication::current_layout_frame(long stage) const {
+  const auto contexts = stage_app_contexts_.find(stage);
+  if (contexts != stage_app_contexts_.end()) {
+    for (const auto& context : contexts->second) {
+      auto owner =
+          hm::scoreboard::PausedLayoutFrame::From(context->pipeline.common_elements.hmplaycropper_bin.playcropper);
+      if (!owner)
+        owner = hm::scoreboard::PausedLayoutFrame::From(context->pipeline.hmstitcher_bin.elem_hmstitcher);
+      if (owner)
+        return owner;
+    }
+  }
+  return {};
+}
+
+void PipelineApplication::announce_inspector_session_locked() {
+  emit_pipeline_inspector_session(current_stage_, ++inspector_topology_generation_);
+  if (hm::scoreboard::PausedLayoutFrame::Requested())
+    hm::scoreboard::PausedLayoutFrame::Announce(current_layout_frame(current_stage_));
+}
+
 void PipelineApplication::publish_inspector_topology() {
-  long published_stage = 0;
-  uint64_t published_generation = 0;
   {
     std::lock_guard<std::mutex> pipeline_lock(pipeline_access_mu_);
-    published_stage = current_stage_;
-    published_generation = ++inspector_topology_generation_;
+    announce_inspector_session_locked();
   }
-  emit_pipeline_inspector_session(published_stage, published_generation);
   publish_web_preview_capability();
 }
 
@@ -9971,18 +9976,14 @@ void PipelineApplication::begin_pipeline_recreation() {
 }
 
 void PipelineApplication::end_pipeline_recreation(bool topology_changed) {
-  std::optional<std::pair<long, uint64_t>> published_session;
   {
     std::lock_guard<std::mutex> pipeline_lock(pipeline_access_mu_);
-    if (topology_changed) {
-      published_session = std::make_pair(current_stage_, ++inspector_topology_generation_);
-    }
     pipeline_recreation_active_.store(false, std::memory_order_release);
+    if (topology_changed)
+      announce_inspector_session_locked();
   }
-  if (published_session.has_value()) {
-    emit_pipeline_inspector_session(published_session->first, published_session->second);
+  if (topology_changed)
     publish_web_preview_capability();
-  }
 }
 
 gboolean PipelineApplication::recreate_pipeline_impl(

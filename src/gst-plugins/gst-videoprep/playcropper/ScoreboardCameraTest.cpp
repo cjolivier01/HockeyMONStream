@@ -110,6 +110,11 @@ class Surface {
 
 class Cropper : public hm::playcropper::PlayCropperPriv {
  public:
+  void SetRecordingOrigin(GstElement* element, uint64_t time) {
+    scoreboard_camera_element_ = element;
+    hm::scoreboard::PausedLayoutFrame::SetRecordingOrigin(element, time);
+  }
+
   void ReadScore(hm::scoreboard::DisplayMode mode = hm::scoreboard::DisplayMode::kReal) {
     const std::string profile = R"({"schema":"hstream-scoreboard-layout-v1","name":"test","size":[128,64],
         "fields":{"home_score":{"number":{"digits":[[88,8,24,44]]}}}})";
@@ -523,6 +528,7 @@ void CheckMixedOverlay(
     input.Pixels(&background, 1);
     hm::stitcher::StitcherPriv stitcher(0, 2);
     Check(hm::stitcher::StitcherOutputFailureTestPeer::Prepare(stitcher, stream, 320, 192), "Stitcher setup failed");
+    std::unique_ptr<GstElement, decltype(&gst_object_unref)> clock_element(gst_pipeline_new(nullptr), gst_object_unref);
     Cropper cropper(stream);
     cropper.ReadScore();
     Check(cropper.SetProperty({"scoreboard-camera", Encoded(prepared)}), "Camera property rejected");
@@ -546,6 +552,13 @@ void CheckMixedOverlay(
             cropper.SetProperty(
                 {"scoreboard-camera-timeline", std::to_string(origin) + "," + std::to_string(game_fps) + ",1"}),
             "Game seek timeline rejected");
+        // The shared AMD source rebases actual first-pair time, which can
+        // fall between nominal game frames. A faster scoreboard distinguishes
+        // the selected camera frame by its pixels.
+        const bool fractional = scoreboard_fps == 120 && game_fps == 60;
+        const auto phase = fractional ? 3 * GST_SECOND / (4 * game_fps) : 0;
+        if (fractional)
+          cropper.SetRecordingOrigin(clock_element.get(), gst_util_uint64_scale(origin, GST_SECOND, game_fps) + phase);
         Check(!cropper.Latest(), "Seek must clear the previous scoreboard observation");
         for (unsigned i = 0; i < game_fps - origin - std::max(0, offset_frames); ++i) {
           auto* batch = nvds_create_batch_meta(2);
@@ -576,7 +589,7 @@ void CheckMixedOverlay(
           expected.Pixels(&background);
           const int source_frame = int(origin + i) + offset_frames;
           const auto* reading = cropper.Latest();
-          const auto game_time = gst_util_uint64_scale(origin + i, GST_SECOND, game_fps);
+          const auto game_time = gst_util_uint64_scale(origin + i, GST_SECOND, game_fps) + phase;
           if (source_frame < 0)
             Check(!reading, "Negative camera offset must leave the reading empty");
           else
@@ -592,11 +605,12 @@ void CheckMixedOverlay(
             hm::surface::Surface view(&expected.value->surfaceList[0]);
 #endif
             if (source_frame >= 0)
-              Cuda(hm::playcropper::CompositeScoreboard(
-                  *reference[source_frame * scoreboard_fps / game_fps],
-                  {view.dataptr(), view.pitch(), 320, 192, hm::gpu::PixelFormat::kRgba8},
-                  plan,
-                  stream));
+              Cuda(
+                  hm::playcropper::CompositeScoreboard(
+                      *reference[source_frame * scoreboard_fps / game_fps + (fractional ? 1 : 0)],
+                      {view.dataptr(), view.pitch(), 320, 192, hm::gpu::PixelFormat::kRgba8},
+                      plan,
+                      stream));
             Cuda(cudaStreamSynchronize(stream));
           } // Release the Jetson EGL write mapping before Pixels() acquires its read mapping.
           const auto actual = output.Pixels(), wanted = expected.Pixels();

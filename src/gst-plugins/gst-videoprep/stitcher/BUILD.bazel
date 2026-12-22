@@ -71,7 +71,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = ["//src/libs/gpu:runtime", "//src/libs/scoreboard:paused_layout_frame"] + select({
         "//:use_hip": STITCHER_DEPS + ["//src/libs/gpu:resample"],
-        "//conditions:default": cuda_dependencies("stitcher", STITCHER_DEPS + ["@hm-cupano//src/cuda:cuda_blend_cuda_lib"]),
+        "//conditions:default": cuda_dependencies("stitcher", STITCHER_DEPS + ["//src/libs/scoreboard:source_segment_clock", "@hm-cupano//src/cuda:cuda_blend_cuda_lib"]),
     }),
 )
 
