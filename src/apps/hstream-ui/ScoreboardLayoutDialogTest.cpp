@@ -128,6 +128,22 @@ int main(int argc, char** argv) {
     QApplication::sendEvent(canvas, &press);
     QApplication::sendEvent(canvas, &release);
     waitFor(editor, "home penalty 2 player    8");
+    field->setCurrentText("away_penalty_1_clock");
+    QApplication::sendEvent(canvas, &press);
+    QApplication::sendEvent(canvas, &release);
+    field->setCurrentText("away_penalty_2_clock");
+    waitFor(editor, "home penalty 2 player    8");
+    auto* status = widget<QLabel>(editor, "layoutStatus");
+    const QString expected = "Away penalty 1 clock (m:ss) has 1 of 3 Digit boxes and 0 of 2 Lit separator boxes. "
+                             "Use Digit for each numeral, left to right. Use Lit separator for the upper and lower colon dots.";
+    check(status->text() == expected, status->text());
+    widget<QPushButton>(editor, "layoutSave")->click();
+    check(editor.result() != QDialog::Accepted && status->text() == expected &&
+              field->currentText() == "away_penalty_2_clock", "Save lost the failing clock or changed the draft");
+    field->setCurrentText("away_penalty_1_clock");
+    widget<QPushButton>(editor, "layoutRemoveField")->click();
+    waitFor(editor, "home penalty 2 player    8");
+    check(status->text().isEmpty(), "Repaired draft still shows a clock error");
     widget<QComboBox>(editor, "layoutFrames")->setCurrentIndex(1);
     waitFor(editor, "home penalty 2 player    —");
     widget<QCheckBox>(editor, "layoutRinkDefault")->click();

@@ -49,6 +49,40 @@ void CheckFields() {
   digits_outside.replace(digits_outside.find("[30,1,7,11]"), 11, "[55,1,7,11]");
   Check(!ReadingLayout::Parse(digits_outside).ok(), "Accepted cell outside board");
 }
+void CheckClockErrors() {
+  auto check = [&](const char* pattern, const char* boxes, std::initializer_list<const char*> details) {
+    auto doc = Json::Parse(kLayout);
+    Json formats;
+    formats.Set(pattern, Json::Parse(boxes));
+    auto fields = doc.Get("fields");
+    fields.Set("away_penalty_1_clock", formats);
+    doc.Set("fields", fields);
+    auto layout = ReadingLayout::Parse(doc.Dump());
+    const std::string message(layout.status().message());
+    Check(
+        !layout.ok() && message.find(std::string("Away penalty 1 clock (") + pattern + ")") == 0,
+        "Missing failing field and clock format");
+    for (const auto* text : details)
+      Check(message.find(text) != std::string::npos, "Clock diagnostic lost box counts or instructions");
+  };
+  check(
+      "m:ss",
+      R"({"digits":[[1,1,7,11]],"dots":[]})",
+      {"1 of 3 Digit boxes", "0 of 2 Lit separator boxes", "upper and lower colon dots"});
+  check("mm:ss", R"({"dots":[[1,1,1,1]]})", {"0 of 4 Digit boxes", "1 of 2 Lit separator boxes"});
+  check(
+      "s.t",
+      R"({"digits":[],"dots":[[1,1,1,1],[2,1,1,1],[3,1,1,1]]})",
+      {"0 of 2 Digit boxes", "3 of 1 Lit separator boxes", "decimal point", "Remove the extra boxes"});
+  check(
+      "ss.t",
+      R"({"implicit_decimal":true,"digits":[],"dots":[[1,1,1,1]]})",
+      {"0 of 3 Digit boxes", "1 of 0 Lit separator boxes", "Leave Lit separator empty"});
+  check(
+      "s.t",
+      R"({"implicit_decimal":true,"digits":[[1,1,7,11],[10,1,7,11]],"dark_dots":[[1,1,1,1]]})",
+      {"1 of 2 Dark separator boxes", "0 Blank digit boxes", "both unlit colon dots"});
+}
 void CheckSettings() {
   auto config = YAML::Load("{rink: {scoreboard: {display: real, readings: {sample_ms: 1000, layout: null}}}}");
   auto board = config["rink"]["scoreboard"];
@@ -99,6 +133,7 @@ void CheckSettings() {
 int main() {
   try {
     CheckFields();
+    CheckClockErrors();
     CheckSettings();
     return 0;
   } catch (const std::exception& error) {

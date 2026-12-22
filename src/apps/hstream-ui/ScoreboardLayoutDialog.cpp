@@ -213,6 +213,12 @@ struct ScoreboardLayoutDialog::Editor {
   BoardCanvas* canvas;
   QLabel *status, *instructions, *rinkAssignment;
   QPlainTextEdit* readings;
+  QString validationWarning;
+  void showValidation(const QString& warning) {
+    if (!warning.isEmpty() || status->text() == validationWarning)
+      status->setText(warning);
+    validationWarning = warning;
+  }
   QSpinBox* coords[4];
   QTimer debounce;
   QProcess* preview{};
@@ -435,7 +441,7 @@ void ScoreboardLayoutDialog::Editor::build() {
   panel->addLayout(positions);
   removeCell = button("Remove box", ActionIcon::Remove, "layoutRemoveCell");
   removeFormat = button("Remove format", ActionIcon::Remove);
-  removeField = button("Remove field", ActionIcon::Remove);
+  removeField = button("Remove field", ActionIcon::Remove, "layoutRemoveField");
   auto* removals = new QHBoxLayout;
   removals->addWidget(removeCell);
   removals->addWidget(removeFormat);
@@ -881,6 +887,8 @@ void ScoreboardLayoutDialog::Editor::loadGameFrame() {
 void ScoreboardLayoutDialog::Editor::schedulePreview() {
   stopPreview();
   readings->clear();
+  if (fields.isEmpty())
+    showValidation({});
   if (frameBytes.isEmpty() || fields.isEmpty())
     return;
   readings->setPlainText("Reading…");
@@ -903,12 +911,12 @@ void ScoreboardLayoutDialog::Editor::recognize() {
       if (parsed.ok())
         patterns[fmt.key()] = fmt.value();
       else if (validation.isEmpty())
-        validation = it.key() + " " + fmt.key() + ": " + QString::fromStdString(std::string(parsed.status().message()));
+        validation = QString::fromStdString(std::string(parsed.status().message()));
     }
     if (!patterns.isEmpty())
       complete[it.key()] = patterns;
   }
-  status->setText(validation);
+  showValidation(validation);
   if (complete.isEmpty()) {
     readings->clear();
     return;
@@ -1035,7 +1043,7 @@ void ScoreboardLayoutDialog::Editor::publish() {
     auto parsed =
         hm::scoreboard::ReadingLayout::Parse(QJsonDocument(value).toJson(QJsonDocument::Compact).toStdString());
     if (!parsed.ok()) {
-      status->setText(QString::fromStdString(parsed.status().ToString()));
+      showValidation(QString::fromStdString(std::string(parsed.status().message())));
       return;
     }
     request["profile"] = value;

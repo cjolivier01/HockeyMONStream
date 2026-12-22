@@ -1,6 +1,7 @@
 #include "hstream/src/libs/scoreboard/ReadingFields.h"
 
 #include <algorithm>
+#include <cctype>
 #include <regex>
 #include <set>
 #include <stdexcept>
@@ -33,8 +34,7 @@ std::vector<int> Integers(const Json& array, size_t count, int low, int high) {
   }
   return result;
 }
-std::vector<int> Cells(const Json& array, size_t limit, bool dot, ReadingLayout* layout) {
-  auto items = array.Items();
+std::vector<int> Cells(const std::vector<Json>& items, size_t limit, bool dot, ReadingLayout* layout) {
   Require(items.size() <= limit, "Too many cells in display");
   std::vector<int> indices;
   for (const auto& item : items) {
@@ -58,14 +58,47 @@ std::vector<int> Cells(const Json& array, size_t limit, bool dot, ReadingLayout*
   }
   return indices;
 }
-ReadingFormat Format(const Json& value, const std::string& pattern, bool clock, ReadingLayout* layout) {
+absl::StatusOr<ReadingFormat> Format(
+    const Json& value,
+    const std::string& pattern,
+    bool clock,
+    const std::string& label,
+    ReadingLayout* layout) {
   ReadingFormat format;
   format.pattern = pattern;
   const auto allowed = clock ? std::set<std::string>{"digits", "dots", "dark_dots", "blank_digits", "implicit_decimal"}
                              : std::set<std::string>{"digits"};
   const auto keys = Keys(value);
   Require(std::includes(allowed.begin(), allowed.end(), keys.begin(), keys.end()), "Unknown display property");
-  format.digits = Cells(value.Get("digits"), clock ? 4 : 3, false, layout);
+  auto boxes = [&](const char* role) { return value.Has(role) ? value.Get(role).Items() : std::vector<Json>{}; };
+  const auto digits = boxes("digits");
+  const auto dots = boxes("dots");
+  bool implicit = false;
+  if (clock) {
+    const bool minutes = pattern == "m:ss" || pattern == "mm:ss";
+    Require(minutes || pattern == "s.t" || pattern == "ss.t", "Unknown clock format");
+    if (value.Has("implicit_decimal")) {
+      Require(!minutes, "An implicit decimal is only valid for a tenths display");
+      implicit = value.Boolean("implicit_decimal");
+    }
+    const size_t expected_digits = pattern.size() - 1;
+    const size_t expected_dots = minutes ? 2 : (implicit ? 0 : 1);
+    if (digits.size() != expected_digits || dots.size() != expected_dots) {
+      std::string message = label + " has " + std::to_string(digits.size()) + " of " + std::to_string(expected_digits) +
+          " Digit boxes and " + std::to_string(dots.size()) + " of " + std::to_string(expected_dots) +
+          " Lit separator boxes. Use Digit for each numeral, left to right. ";
+      if (minutes)
+        message += "Use Lit separator for the upper and lower colon dots.";
+      else if (implicit)
+        message += "Leave Lit separator empty for an implicit decimal.";
+      else
+        message += "Use Lit separator for the decimal point.";
+      if (digits.size() > expected_digits || dots.size() > expected_dots)
+        message += " Remove the extra boxes.";
+      return absl::InvalidArgumentError(message);
+    }
+  }
+  format.digits = Cells(digits, clock ? 4 : 3, false, layout);
   Require(!format.digits.empty(), "Display has no digits");
   int previous = -1;
   for (const int index : format.digits) {
@@ -77,33 +110,20 @@ ReadingFormat Format(const Json& value, const std::string& pattern, bool clock, 
     Require(pattern == "number", "Expected numeric scoreboard display");
     return format;
   }
-  const bool minutes = pattern == "m:ss" || pattern == "mm:ss";
-  Require(minutes || pattern == "s.t" || pattern == "ss.t", "Unknown clock format");
-  bool implicit = false;
-  if (value.Has("implicit_decimal")) {
-    Require(!minutes, "An implicit decimal is only valid for a tenths display");
-    implicit = value.Boolean("implicit_decimal");
-  }
-  if (value.Has("dots"))
-    format.dots = Cells(value.Get("dots"), 2, true, layout);
-  Require(
-      format.digits.size() == pattern.size() - 1 &&
-          format.dots.size() ==
-              (implicit      ? 0u
-                   : minutes ? 2u
-                             : 1u),
-      "Wrong number of clock cells");
-  if (value.Has("dark_dots"))
-    format.dark_dots = Cells(value.Get("dark_dots"), 2, true, layout);
+  const auto dark = boxes("dark_dots");
+  const auto blank = boxes("blank_digits");
+  if (implicit && (dark.size() != 2 || blank.empty()))
+    return absl::InvalidArgumentError(
+        label + " has " + std::to_string(dark.size()) + " of 2 Dark separator boxes and " +
+        std::to_string(blank.size()) +
+        " Blank digit boxes. Map both unlit colon dots as Dark separator and at least one unused digit as Blank digit.");
+  format.dots = Cells(dots, 2, true, layout);
+  format.dark_dots = Cells(dark, 2, true, layout);
   std::set<int> distinct(format.dots.begin(), format.dots.end());
   distinct.insert(format.dark_dots.begin(), format.dark_dots.end());
   Require(distinct.size() == format.dots.size() + format.dark_dots.size(), "Duplicate clock separator cell");
-  if (value.Has("blank_digits"))
-    format.blank_digits = Cells(value.Get("blank_digits"), 4, false, layout);
+  format.blank_digits = Cells(blank, 4, false, layout);
   if (implicit) {
-    Require(
-        format.dark_dots.size() == 2 && !format.blank_digits.empty(),
-        "Implicit decimal requires two dark colon dots and a blank spare digit");
     for (int blank : format.blank_digits)
       Require(
           std::find(format.digits.begin(), format.digits.end(), blank) == format.digits.end(),
@@ -176,8 +196,20 @@ absl::StatusOr<ReadingLayout> ReadingLayout::Parse(const std::string& text) {
       const auto formats = fields.Get(name.c_str());
       const auto patterns = formats.Keys();
       Require(!patterns.empty() && patterns.size() <= 4, "Invalid scoreboard display formats");
-      for (const auto& pattern : patterns)
-        layout.fields[name].push_back(Format(formats.Get(pattern.c_str()), pattern, Clock(name), &layout));
+      auto field_label = name;
+      std::replace(field_label.begin(), field_label.end(), '_', ' ');
+      field_label.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(field_label.front())));
+      for (const auto& pattern : patterns) {
+        const auto label = field_label + " (" + pattern + ")";
+        try {
+          auto format = Format(formats.Get(pattern.c_str()), pattern, Clock(name), label, &layout);
+          if (!format.ok())
+            return format.status();
+          layout.fields[name].push_back(std::move(*format));
+        } catch (const std::exception& error) {
+          return absl::InvalidArgumentError(label + ": " + error.what());
+        }
+      }
     }
     return layout;
   } catch (const std::exception& error) {
