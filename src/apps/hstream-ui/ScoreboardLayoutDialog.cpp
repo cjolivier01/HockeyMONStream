@@ -5,6 +5,7 @@
 #include "hstream/src/libs/scoreboard/ReadingFields.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/PreviewDialogWindow.h"
+#include "src/apps/hstream-ui/ScoreboardBoxCanvas.h"
 
 #include <QtCore/QBuffer>
 #include <QtCore/QCoreApplication>
@@ -18,8 +19,8 @@
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
 #include <QtGui/QImageReader>
-#include <QtGui/QMouseEvent>
-#include <QtGui/QPainter>
+#include <QtGui/QShortcut>
+#include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QFileDialog>
@@ -82,106 +83,6 @@ QRect rectangle(const QJsonValue& cell) {
   return {v.at(0).toInt(), v.at(1).toInt(), v.at(2).toInt(), v.at(3).toInt()};
 }
 
-class BoardCanvas final : public QWidget {
- public:
-  BoardCanvas() {
-    setObjectName("scoreboardLayoutCanvas");
-    setMinimumSize(240, 160);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    setAccessibleName("Rectified scoreboard cell editor");
-  }
-  QImage board;
-  QSize reference;
-  QJsonObject fields;
-  QString field, format, role;
-  int cell = -1;
-  bool editable = false;
-  std::function<void(QRect)> commit;
-  QRectF area() const {
-    if (reference.isEmpty())
-      return {};
-    QSizeF size(reference);
-    size.scale(rect().adjusted(8, 8, -8, -8).size(), Qt::KeepAspectRatio);
-    return QRectF(QPointF((width() - size.width()) / 2, (height() - size.height()) / 2), size);
-  }
-  QPoint imagePoint(QPointF pos) const {
-    const auto target = area();
-    return {
-        std::clamp(
-            int(std::floor((pos.x() - target.left()) * reference.width() / target.width())), 0, reference.width() - 1),
-        std::clamp(
-            int(std::floor((pos.y() - target.top()) * reference.height() / target.height())),
-            0,
-            reference.height() - 1)};
-  }
-  void paintEvent(QPaintEvent*) override {
-    QPainter p(this);
-    p.fillRect(rect(), QColor(29, 32, 37));
-    if (board.isNull() || reference.isEmpty()) {
-      p.setPen(Qt::white);
-      p.drawText(
-          rect().adjusted(12, 12, -12, -12),
-          Qt::AlignCenter | Qt::TextWordWrap,
-          "No scoreboard frame to display.");
-      return;
-    }
-    const auto target = area();
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.drawImage(target, board);
-    p.translate(target.topLeft());
-    p.scale(target.width() / reference.width(), target.height() / reference.height());
-    const auto draw = [&](QRect r, QColor color, int width) {
-      QPen pen(color);
-      pen.setWidth(width);
-      pen.setCosmetic(true);
-      p.setPen(pen);
-      p.drawRect(QRectF(r));
-    };
-    const auto selected = fields[field].toObject()[format].toObject();
-    for (auto f = fields.begin(); f != fields.end(); ++f) {
-      const auto formats = f.value().toObject();
-      for (auto variant = formats.begin(); variant != formats.end(); ++variant) {
-        const auto roles = variant.value().toObject();
-        for (auto r = roles.begin(); r != roles.end(); ++r) {
-          for (const auto v : r.value().toArray())
-            draw(rectangle(v), QColor(130, 185, 200, 130), 1);
-        }
-      }
-    }
-    for (auto r = selected.begin(); r != selected.end(); ++r) {
-      const auto list = r.value().toArray();
-      for (int i = 0; i < list.size(); ++i)
-        draw(rectangle(list[i]), r.key() == role && i == cell ? QColor("#ffce49") : QColor("#5de7cb"), 2);
-    }
-    if (dragging_)
-      draw(QRect(anchor_, moving_).normalized(), Qt::yellow, 2);
-  }
-  void mousePressEvent(QMouseEvent* e) override {
-    if (e->button() == Qt::LeftButton && editable && !board.isNull() && area().contains(e->position())) {
-      dragging_ = true;
-      anchor_ = moving_ = imagePoint(e->position());
-      update();
-    }
-  }
-  void mouseMoveEvent(QMouseEvent* e) override {
-    if (dragging_) {
-      moving_ = imagePoint(e->position());
-      update();
-    }
-  }
-  void mouseReleaseEvent(QMouseEvent* e) override {
-    if (dragging_ && e->button() == Qt::LeftButton) {
-      dragging_ = false;
-      const auto box = QRect(anchor_, imagePoint(e->position())).normalized();
-      commit(box);
-      update();
-    }
-  }
-
- private:
-  bool dragging_ = false;
-  QPoint anchor_, moving_;
-};
 } // namespace
 
 QString scoreboardLayoutTool(const QString& development_root) {
@@ -249,7 +150,7 @@ struct ScoreboardLayoutDialog::Editor {
   QLineEdit *name, *time;
   QCheckBox *useForRink, *implicitDecimal;
   QPushButton *save, *clone, *load, *removeCell, *removeFormat, *removeField, *clearRink;
-  BoardCanvas* canvas;
+  ScoreboardBoxCanvas* canvas;
   QLabel *status, *instructions, *rinkAssignment;
   QPlainTextEdit* readings;
   QString validationWarning;
@@ -379,11 +280,12 @@ struct ScoreboardLayoutDialog::Editor {
   void select(const QString& selected);
   void create(bool copy);
   void display();
-  void formats();
-  void roles();
-  void cellList(int selected = -1);
+  void selectBox(const ScoreboardBoxId& id);
+  void formats(const ScoreboardBoxId& desired = {});
+  void roles(const ScoreboardBoxId& desired = {});
+  void cellList(int selected = 0);
   void selectCell();
-  void storeRect(QRect box);
+  void storeRect(QRect box, bool append = false);
   void updateGroup(QJsonArray values);
   void schedulePreview();
   void recognize();
@@ -450,8 +352,7 @@ void ScoreboardLayoutDialog::Editor::build() {
   auto* maximize = new PreviewDialogWindowSizeButton(dialog);
   maximize->setObjectName("layoutMaximize");
   pictureLayout->addWidget(maximize, 0, Qt::AlignRight);
-  canvas = new BoardCanvas;
-  canvas->setToolTip("Drag to draw the selected box. Choose New box to add another.");
+  canvas = new ScoreboardBoxCanvas;
   pictureLayout->addWidget(canvas, 1);
   auto* pane = new QWidget;
   auto* panel = new QVBoxLayout(pane);
@@ -548,7 +449,9 @@ void ScoreboardLayoutDialog::Editor::build() {
   footer->addWidget(save);
   footer->addWidget(close);
   outer->addLayout(footer);
-  canvas->commit = [this](QRect box) { storeRect(box); };
+  canvas->select = [this](const ScoreboardBoxId& id) { selectBox(id); };
+  canvas->commit = [this](QRect box, bool append) { storeRect(box, append); };
+  canvas->remove = [this] { removeCell->click(); };
   debounce.setSingleShot(true);
   debounce.setInterval(180);
   QObject::connect(&debounce, &QTimer::timeout, dialog, [this] { recognize(); });
@@ -605,11 +508,20 @@ void ScoreboardLayoutDialog::Editor::build() {
     if (!loading)
       selectCell();
   });
+  for (auto* picker : {format, role, cell}) {
+    auto* shortcut = new QShortcut(QKeySequence(Qt::Key_Delete), picker);
+    shortcut->setContext(Qt::WidgetShortcut);
+    QObject::connect(shortcut, &QShortcut::activated, dialog, [this] {
+      if (!QApplication::activePopupWidget())
+        removeCell->click();
+    });
+  }
   QObject::connect(removeCell, &QPushButton::clicked, dialog, [this] {
     auto boxes = cells();
-    boxes.removeAt(cell->currentData().toInt());
+    const auto index = cell->currentData().toInt();
+    boxes.removeAt(index);
     updateGroup(boxes);
-    cellList();
+    cellList(std::min(index, int(boxes.size()) - 1));
   });
   QObject::connect(removeField, &QPushButton::clicked, dialog, [this] {
     fields.remove(fieldName());
@@ -685,6 +597,7 @@ void ScoreboardLayoutDialog::Editor::select(const QString& selected) {
 void ScoreboardLayoutDialog::Editor::create(bool copy) {
   if (!copy && !discard())
     return;
+  const auto copied = canvas->selection();
   key.clear();
   frozen = false;
   profiles->setCurrentIndex(-1);
@@ -697,6 +610,8 @@ void ScoreboardLayoutDialog::Editor::create(bool copy) {
     name->setText(name->text() + " copy");
   dirty = true;
   display();
+  if (copy && copied.index >= 0)
+    selectBox(copied);
   name->selectAll();
   name->setFocus();
 }
@@ -724,14 +639,21 @@ void ScoreboardLayoutDialog::Editor::display() {
   save->setEnabled(catalogueReady);
   save->setText(frozen ? "Select layout" : "Save and select");
   instructions->setText(
-      frozen ? "Clone this layout to edit its boxes."
-             : "Draw each full digit from left to right. Select an existing box to redraw it.");
+      frozen ? "Click a box to inspect it. Clone this layout to edit its boxes."
+             : "Drag a box to move it or a handle to resize it. Drag empty space to add a box, or Shift-drag to overlap. "
+               "Click again to cycle overlapping boxes. Delete removes the selected box.");
   status->clear();
   loading = false;
   formats();
   schedulePreview();
 }
-void ScoreboardLayoutDialog::Editor::formats() {
+void ScoreboardLayoutDialog::Editor::selectBox(const ScoreboardBoxId& id) {
+  loading = true;
+  field->setCurrentText(id.field);
+  loading = false;
+  formats(id);
+}
+void ScoreboardLayoutDialog::Editor::formats(const ScoreboardBoxId& desired) {
   loading = true;
   format->clear();
   const QStringList patterns =
@@ -742,10 +664,12 @@ void ScoreboardLayoutDialog::Editor::formats() {
       format->setCurrentText(p);
       break;
     }
+  if (patterns.contains(desired.format))
+    format->setCurrentText(desired.format);
   loading = false;
-  roles();
+  roles(desired);
 }
-void ScoreboardLayoutDialog::Editor::roles() {
+void ScoreboardLayoutDialog::Editor::roles(const ScoreboardBoxId& desired) {
   loading = true;
   role->clear();
   const bool tenths = format->currentText() == "s.t" || format->currentText() == "ss.t";
@@ -759,8 +683,18 @@ void ScoreboardLayoutDialog::Editor::roles() {
     role->addItem("Dark separator", "dark_dots");
     role->addItem("Blank digit", "blank_digits");
   }
+  int chosen = role->findData(desired.role);
+  if (chosen < 0) {
+    for (int i = 0; i < role->count(); ++i) {
+      if (!group()[role->itemData(i).toString()].toArray().isEmpty()) {
+        chosen = i;
+        break;
+      }
+    }
+  }
+  role->setCurrentIndex(std::max(0, chosen));
   loading = false;
-  cellList();
+  cellList(desired.index < 0 ? 0 : desired.index);
 }
 void ScoreboardLayoutDialog::Editor::cellList(int selected) {
   loading = true;
@@ -795,12 +729,15 @@ void ScoreboardLayoutDialog::Editor::selectCell() {
   removeFormat->setEnabled(!frozen && variants().contains(format->currentText()));
   removeField->setEnabled(!frozen && fields.contains(fieldName()));
   canvas->reference = reference;
-  canvas->fields = fields;
-  canvas->field = fieldName();
-  canvas->format = format->currentText();
-  canvas->role = role->currentData().toString();
-  canvas->cell = i;
-  canvas->update();
+  QString title;
+  if (exists) {
+    QString readable = fieldName();
+    readable.replace('_', ' ');
+    if (!readable.isEmpty())
+      readable[0] = readable[0].toUpper();
+    title = QString("%1 · %2 · %3 %4").arg(readable, format->currentText(), role->currentText()).arg(i + 1);
+  }
+  canvas->setBoxes(fields, {fieldName(), format->currentText(), role->currentData().toString(), i}, title);
   loading = false;
 }
 void ScoreboardLayoutDialog::Editor::updateGroup(QJsonArray values) {
@@ -821,7 +758,7 @@ void ScoreboardLayoutDialog::Editor::updateGroup(QJsonArray values) {
   dirty = true;
   schedulePreview();
 }
-void ScoreboardLayoutDialog::Editor::storeRect(QRect rect) {
+void ScoreboardLayoutDialog::Editor::storeRect(QRect rect, bool append) {
   if (frozen || reference.isEmpty())
     return;
   static const QRegularExpression valid(
@@ -837,13 +774,13 @@ void ScoreboardLayoutDialog::Editor::storeRect(QRect rect) {
   }
   const QJsonArray box{rect.x(), rect.y(), rect.width(), rect.height()};
   auto boxes = cells();
-  const int i = cell->currentData().toInt();
+  const int i = append ? -1 : cell->currentData().toInt();
   if (i < 0)
     boxes.append(box);
   else
     boxes.replace(i, box);
   updateGroup(boxes);
-  cellList(i < 0 ? -1 : i);
+  cellList(i < 0 ? int(boxes.size()) - 1 : i);
 }
 
 void ScoreboardLayoutDialog::Editor::loadFiles() {
@@ -864,6 +801,7 @@ void ScoreboardLayoutDialog::addBoardImages(const QStringList& files) {
   editor_->showFrame();
 }
 void ScoreboardLayoutDialog::Editor::showFrame() {
+  canvas->cancelGesture();
   ++frameSelection;
   stopPreview();
   frameBytes.clear();

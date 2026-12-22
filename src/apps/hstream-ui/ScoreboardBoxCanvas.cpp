@@ -1,0 +1,286 @@
+#include "ScoreboardBoxCanvas.h"
+
+#include <QtCore/QJsonArray>
+#include <QtGui/QKeyEvent>
+#include <QtGui/QMouseEvent>
+#include <QtGui/QPainter>
+
+#include <algorithm>
+#include <cmath>
+
+ScoreboardBoxCanvas::ScoreboardBoxCanvas() {
+  setObjectName("scoreboardLayoutCanvas");
+  setMinimumSize(240, 160);
+  setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+  setAccessibleName("Rectified scoreboard cell editor");
+  setFocusPolicy(Qt::StrongFocus);
+  setMouseTracking(true);
+  setToolTip(
+      tr("Click a box to select it. Drag it to move, or drag a handle to resize. "
+         "Drag empty space to add a box. Shift-drag to add an overlapping box. Delete removes the selection."));
+}
+
+void ScoreboardBoxCanvas::setBoxes(const QJsonObject& fields, ScoreboardBoxId id, QString label) {
+  cancelGesture();
+  selected_ = std::move(id);
+  label_ = std::move(label);
+  setAccessibleDescription(label_);
+  boxes_.clear();
+  for (auto f = fields.begin(); f != fields.end(); ++f) {
+    const auto formats = f.value().toObject();
+    for (auto v = formats.begin(); v != formats.end(); ++v) {
+      const auto roles = v.value().toObject();
+      for (auto r = roles.begin(); r != roles.end(); ++r) {
+        const auto cells = r.value().toArray();
+        for (int i = 0; i < cells.size(); ++i) {
+          const auto a = cells[i].toArray();
+          if (a.size() == 4)
+            boxes_.push_back(
+                {{f.key(), v.key(), r.key(), i}, {a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt()}});
+        }
+      }
+    }
+  }
+  update();
+}
+void ScoreboardBoxCanvas::cancelGesture() {
+  gesture_.reset();
+  last_hits_.clear();
+  update();
+}
+QRectF ScoreboardBoxCanvas::area() const {
+  if (reference.isEmpty())
+    return {};
+  QSizeF size(reference);
+  size.scale(rect().adjusted(8, 8, -8, -8).size(), Qt::KeepAspectRatio);
+  return {QPointF((width() - size.width()) / 2, (height() - size.height()) / 2), size};
+}
+QPoint ScoreboardBoxCanvas::boardPixel(QPointF pos) const {
+  const auto a = area();
+  return {
+      int(std::floor((pos.x() - a.left()) * reference.width() / a.width())),
+      int(std::floor((pos.y() - a.top()) * reference.height() / a.height()))};
+}
+QRectF ScoreboardBoxCanvas::screenRect(QRect r) const {
+  const auto a = area();
+  const qreal sx = a.width() / reference.width(), sy = a.height() / reference.height();
+  return {a.x() + r.x() * sx, a.y() + r.y() * sy, r.width() * sx, r.height() * sy};
+}
+QRect ScoreboardBoxCanvas::selectedRect() const {
+  for (const auto& box : boxes_)
+    if (box.id == selected_)
+      return box.rect;
+  return {};
+}
+std::vector<ScoreboardBoxCanvas::Handle> ScoreboardBoxCanvas::handles(QRect box) const {
+  if (!editable || box.isEmpty())
+    return {};
+  const auto r = screenRect(box);
+  // Offset tiny-box handles so that even a single LED pixel has a move target.
+  const auto corners =
+      r.adjusted(r.width() < 16 ? -6 : 0, r.height() < 16 ? -6 : 0, r.width() < 16 ? 6 : 0, r.height() < 16 ? 6 : 0);
+  using namespace Qt;
+  std::vector<Handle> out{
+      {LeftEdge | TopEdge, corners.topLeft()},
+      {RightEdge | TopEdge, corners.topRight()},
+      {LeftEdge | BottomEdge, corners.bottomLeft()},
+      {RightEdge | BottomEdge, corners.bottomRight()}};
+  if (r.width() >= 20) {
+    out.push_back({TopEdge, {r.center().x(), corners.top()}});
+    out.push_back({BottomEdge, {r.center().x(), corners.bottom()}});
+  }
+  if (r.height() >= 20) {
+    out.push_back({LeftEdge, {corners.left(), r.center().y()}});
+    out.push_back({RightEdge, {corners.right(), r.center().y()}});
+  }
+  return out;
+}
+Qt::Edges ScoreboardBoxCanvas::handleAt(QPointF pos) const {
+  for (const auto& h : handles(selectedRect()))
+    if (std::abs(h.center.x() - pos.x()) <= 4.5 && std::abs(h.center.y() - pos.y()) <= 4.5)
+      return h.edges;
+  return {};
+}
+std::vector<ScoreboardBoxId> ScoreboardBoxCanvas::hitsAt(QPointF pos) const {
+  std::vector<ScoreboardBoxId> hits;
+  const auto pixel = boardPixel(pos);
+  for (const auto& box : boxes_)
+    if (box.rect.contains(pixel))
+      hits.push_back(box.id);
+  return hits;
+}
+void ScoreboardBoxCanvas::paintEvent(QPaintEvent*) {
+  QPainter p(this);
+  p.fillRect(rect(), QColor(29, 32, 37));
+  if (board.isNull() || reference.isEmpty()) {
+    p.setPen(Qt::white);
+    p.drawText(
+        rect().adjusted(8, 8, -8, -8), Qt::AlignCenter | Qt::TextWordWrap, tr("No scoreboard frame to display."));
+    return;
+  }
+  const auto a = area();
+  p.setRenderHint(QPainter::SmoothPixmapTransform);
+  p.drawImage(a, board);
+  const auto draw = [&](QRect r, QColor color, int stroke) {
+    p.setPen(QPen(color, stroke));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(screenRect(r));
+  };
+  QRect current = selectedRect();
+  for (const auto& b : boxes_) {
+    if (b.id == selected_)
+      continue;
+    const bool group = b.id.field == selected_.field && b.id.format == selected_.format;
+    draw(b.rect, group ? QColor("#5de7cb") : QColor(130, 185, 200, 160), group ? 2 : 1);
+  }
+  if (gesture_ && gesture_->moved && gesture_->action != Action::Draw)
+    current = gesture_->preview;
+  if (!current.isEmpty()) {
+    draw(current, QColor("#ffce49"), 2);
+    for (const auto& h : handles(current)) {
+      p.setPen(QColor("#202020"));
+      p.setBrush(QColor("#ffce49"));
+      p.drawRect(QRectF(h.center.x() - 2.5, h.center.y() - 2.5, 5, 5));
+    }
+    const auto r = screenRect(current);
+    const int labelWidth = std::min(width(), p.fontMetrics().horizontalAdvance(label_) + 16);
+    const int labelHeight = p.fontMetrics().height() + 6;
+    const int y = r.top() >= labelHeight + 9 ? int(r.top()) - labelHeight - 8 : int(r.bottom()) + 8;
+    const QRect tag(
+        std::clamp(int(r.left()), 0, std::max(0, width() - labelWidth)),
+        std::clamp(y, 0, std::max(0, height() - labelHeight)),
+        labelWidth,
+        labelHeight);
+    p.fillRect(tag, QColor(20, 26, 32, 235));
+    p.setPen(QColor("#ffe398"));
+    p.drawText(
+        tag.adjusted(6, 0, -6, 0),
+        Qt::AlignVCenter,
+        p.fontMetrics().elidedText(label_, Qt::ElideRight, labelWidth - 12));
+  }
+  if (editable && gesture_ && gesture_->moved && gesture_->action == Action::Draw)
+    draw(gesture_->preview, Qt::yellow, 2);
+}
+void ScoreboardBoxCanvas::mousePressEvent(QMouseEvent* e) {
+  if (e->button() != Qt::LeftButton || board.isNull() || reference.isEmpty())
+    return;
+  setFocus(Qt::MouseFocusReason);
+  const auto pos = e->position();
+  const bool forceDraw = editable && e->modifiers().testFlag(Qt::ShiftModifier);
+  const auto edges = forceDraw ? Qt::Edges{} : handleAt(pos);
+  if (!edges && !area().contains(pos))
+    return;
+  const auto hits = forceDraw ? std::vector<ScoreboardBoxId>{} : hitsAt(pos);
+  if (!edges && !hits.empty() && std::find(hits.begin(), hits.end(), selected_) == hits.end())
+    select(hits.front());
+  const auto box = selectedRect();
+  const auto action = edges ? Action::Resize : hits.empty() ? Action::Draw : Action::Move;
+  gesture_ = Gesture{action, pos, boardPixel(pos), box, box, edges, hits};
+  e->accept();
+}
+void ScoreboardBoxCanvas::previewAt(QPointF pos) {
+  auto& g = *gesture_;
+  if (!g.moved && std::hypot(pos.x() - g.press.x(), pos.y() - g.press.y()) < 3)
+    return;
+  g.moved = true;
+  if (!editable)
+    return;
+  const auto pixel = boardPixel(pos);
+  const auto delta = pixel - g.anchor;
+  auto r = g.original;
+  const int xmax = reference.width() - 1, ymax = reference.height() - 1;
+  if (g.action == Action::Draw) {
+    const auto constrain = [&](QPoint p) { return QPoint(std::clamp(p.x(), 0, xmax), std::clamp(p.y(), 0, ymax)); };
+    const auto start = constrain(g.anchor), end = constrain(pixel);
+    r = QRect(
+        QPoint{std::min(start.x(), end.x()), std::min(start.y(), end.y())},
+        QPoint{std::max(start.x(), end.x()), std::max(start.y(), end.y())});
+  } else if (g.action == Action::Move) {
+    r.moveTo(
+        std::clamp(r.x() + delta.x(), 0, reference.width() - r.width()),
+        std::clamp(r.y() + delta.y(), 0, reference.height() - r.height()));
+  } else {
+    if (g.edges.testFlag(Qt::LeftEdge))
+      r.setLeft(std::clamp(r.left() + delta.x(), 0, r.right()));
+    if (g.edges.testFlag(Qt::RightEdge))
+      r.setRight(std::clamp(r.right() + delta.x(), r.left(), xmax));
+    if (g.edges.testFlag(Qt::TopEdge))
+      r.setTop(std::clamp(r.top() + delta.y(), 0, r.bottom()));
+    if (g.edges.testFlag(Qt::BottomEdge))
+      r.setBottom(std::clamp(r.bottom() + delta.y(), r.top(), ymax));
+  }
+  g.preview = r;
+  update();
+}
+void ScoreboardBoxCanvas::mouseMoveEvent(QMouseEvent* e) {
+  if (gesture_)
+    previewAt(e->position());
+  else
+    updateCursor(e->position());
+}
+void ScoreboardBoxCanvas::mouseReleaseEvent(QMouseEvent* e) {
+  if (e->button() != Qt::LeftButton || !gesture_)
+    return;
+  previewAt(e->position());
+  const auto g = *gesture_;
+  gesture_.reset();
+  if (g.moved) {
+    last_hits_.clear();
+    if (editable && (g.action == Action::Draw || g.preview != g.original))
+      commit(g.preview, g.action == Action::Draw);
+  } else if (!g.hits.empty()) {
+    if (last_hits_ == g.hits && (last_click_ - g.press).manhattanLength() <= 3) {
+      const auto it = std::find(g.hits.begin(), g.hits.end(), selected_);
+      const auto next = it == g.hits.end() || std::next(it) == g.hits.end() ? g.hits.begin() : std::next(it);
+      select(*next);
+    }
+    last_hits_ = g.hits;
+    last_click_ = g.press;
+  } else
+    last_hits_.clear();
+  updateCursor(e->position());
+  update();
+}
+void ScoreboardBoxCanvas::updateCursor(QPointF pos) {
+  if (board.isNull() || reference.isEmpty()) {
+    unsetCursor();
+    return;
+  }
+  const auto e = handleAt(pos);
+  if (e == (Qt::TopEdge | Qt::LeftEdge) || e == (Qt::BottomEdge | Qt::RightEdge))
+    setCursor(Qt::SizeFDiagCursor);
+  else if (e == (Qt::BottomEdge | Qt::LeftEdge) || e == (Qt::TopEdge | Qt::RightEdge))
+    setCursor(Qt::SizeBDiagCursor);
+  else if (e.testFlag(Qt::LeftEdge) || e.testFlag(Qt::RightEdge))
+    setCursor(Qt::SizeHorCursor);
+  else if (e)
+    setCursor(Qt::SizeVerCursor);
+  else if (!hitsAt(pos).empty())
+    setCursor(editable ? Qt::SizeAllCursor : Qt::PointingHandCursor);
+  else
+    setCursor(editable && area().contains(pos) ? Qt::CrossCursor : Qt::ArrowCursor);
+}
+void ScoreboardBoxCanvas::keyPressEvent(QKeyEvent* e) {
+  if (e->key() == Qt::Key_Escape && gesture_) {
+    cancelGesture();
+    e->accept();
+    return;
+  }
+  if (e->key() == Qt::Key_Delete && editable && selected_.index >= 0) {
+    cancelGesture();
+    remove();
+    e->accept();
+    return;
+  }
+  QWidget::keyPressEvent(e);
+}
+void ScoreboardBoxCanvas::focusOutEvent(QFocusEvent* e) {
+  cancelGesture();
+  QWidget::focusOutEvent(e);
+}
+bool ScoreboardBoxCanvas::event(QEvent* e) {
+  if ((gesture_ && e->type() == QEvent::UngrabMouse) || e->type() == QEvent::Hide ||
+      e->type() == QEvent::WindowDeactivate || e->type() == QEvent::Resize)
+    cancelGesture();
+  return QWidget::event(e);
+}

@@ -90,10 +90,16 @@ leaves the game's calibration files intact. A stopped independent camera
 uses its saved preview time for recordings or captures its current live frame.
 Import upright board images to check other scores, lit penalties, or tenths.
 
-Select a field, its display format and the role of the box. Draw boxes around
-whole digit cells from left to right. Clocks can have boxes for lit dots, dark
-dots and digits that must be blank. Drag or adjust a box and check the reading
-against the image. An unfamiliar reflection or partially lit digit can give an
+Click a box on the preview to see its field, format, box type and number.
+The selectors follow your click. Selecting a field or box in the controls
+also highlights it on the board. Click again to cycle through overlapping boxes.
+Clone a bundled layout to edit it. Drag a box to move it, drag a handle to resize
+it, or use the coordinate controls. Delete removes the selected box.
+
+To map a new digit, choose its field, format and box type, then drag in an empty
+part of the preview. Shift-drag to draw over an existing box. Map whole digits
+from left to right. Clocks can also have boxes for lit dots, dark dots and digits
+that must be blank. Check the reading against the image. An unfamiliar reflection or partially lit digit can give an
 unknown value. Select red LED illumination on boards with white reflections
 across red digits. A board that omits the decimal point can use an implicit
 decimal when both colon dots are dark and a spare digit is blank.

@@ -5,6 +5,7 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
+#include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
 #include <QtTest/QTest>
@@ -17,6 +18,7 @@
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QScrollBar>
+#include <QtWidgets/QSpinBox>
 #include <QtWidgets/QToolButton>
 
 #include <iostream>
@@ -68,6 +70,109 @@ QPoint canvasPoint(QWidget* canvas, QPoint p) {
   return {
       qRound((canvas->width() - scaled.width()) / 2 + (p.x() + .5) * scaled.width() / 110),
       qRound((canvas->height() - scaled.height()) / 2 + (p.y() + .5) * scaled.height() / 58)};
+}
+void mouse(QWidget* canvas, QEvent::Type event, QPoint pos, Qt::KeyboardModifiers modifiers = {}) {
+  const auto button = event == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+  const auto buttons = event == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+  QMouseEvent input(event, pos, canvas->mapToGlobal(pos), button, buttons, modifiers);
+  QApplication::sendEvent(canvas, &input);
+}
+void drag(QWidget* canvas, QPoint start, QPoint end, Qt::KeyboardModifiers modifiers = {}) {
+  mouse(canvas, QEvent::MouseButtonPress, start, modifiers);
+  mouse(canvas, QEvent::MouseMove, end, modifiers);
+  mouse(canvas, QEvent::MouseButtonRelease, end, modifiers);
+}
+void key(QWidget* target, Qt::Key code) {
+  QKeyEvent press(QEvent::KeyPress, code, Qt::NoModifier);
+  QApplication::sendEvent(target, &press);
+  QKeyEvent release(QEvent::KeyRelease, code, Qt::NoModifier);
+  QApplication::sendEvent(target, &release);
+}
+void checkInteractiveEditing(const QString& helper, const QString& installed, const QString& image) {
+  ScoreboardLayoutDialog editor(helper, installed, "managed:home-arena", {}, {}, {});
+  editor.addBoardImages({image});
+  editor.show();
+  editor.activateWindow();
+  QTest::qWait(20);
+  auto* canvas = widget<QWidget>(editor, "scoreboardLayoutCanvas");
+  auto* field = widget<QComboBox>(editor, "layoutField");
+  auto* cell = widget<QComboBox>(editor, "layoutCell");
+  const auto coords = [&] {
+    QList<int> result;
+    for (const auto* label : {"X", "Y", "Width", "Height"})
+      for (auto* spin : editor.findChildren<QSpinBox*>())
+        if (spin->accessibleName() == label)
+          result.push_back(spin->value());
+    return result;
+  };
+  const auto point = [&](int x, int y) { return canvasPoint(canvas, {x, y}); };
+  const auto click = [&](int x, int y) { drag(canvas, point(x, y), point(x, y)); };
+  const QString original = "Home penalty 2 player · number · Digit 1";
+  check(
+      canvas->accessibleDescription() == original && coords() == QList<int>{5, 5, 24, 44},
+      "Opening a layout did not select its existing box");
+  widget<QPushButton>(editor, "layoutClone")->click();
+  check(canvas->accessibleDescription() == original, "Clone lost the selected box");
+  auto* name = widget<QLineEdit>(editor, "layoutName");
+  name->setText("Canvas edits");
+  field->setCurrentText("away_score");
+  drag(canvas, point(5, 5), point(28, 48), Qt::ShiftModifier);
+  check(
+      canvas->accessibleDescription() == "Away score · number · Digit 1" && cell->currentData().toInt() == 0,
+      "The newly drawn box was not selected");
+  click(15, 20);
+  click(15, 20);
+  check(
+      field->currentText() == "home_penalty_2_player" && canvas->accessibleDescription() == original,
+      "Clicking overlapping boxes did not cycle the field selector");
+  drag(canvas, point(15, 20), point(50, 25));
+  check(coords() == QList<int>{40, 10, 24, 44}, "Dragging a selected box did not move it");
+  // The bottom-right handle sits at the boundary just beyond the last pixel.
+  const QPoint handle = (point(63, 53) + point(64, 54)) / 2;
+  const QPoint resized = handle + point(60, 50) - point(63, 53);
+  drag(canvas, handle, resized);
+  check(coords() == QList<int>{40, 10, 21, 41}, "Dragging the corner did not resize both axes");
+  mouse(canvas, QEvent::MouseButtonPress, point(50, 25));
+  mouse(canvas, QEvent::MouseMove, point(70, 25));
+  key(canvas, Qt::Key_Escape);
+  mouse(canvas, QEvent::MouseButtonRelease, point(70, 25));
+  check(
+      coords() == QList<int>{40, 10, 21, 41} && editor.isVisible(),
+      "Escape committed a pending gesture or closed the editor");
+  drag(canvas, point(2, 1), point(8, 2));
+  check(
+      cell->currentData().toInt() == 1 && canvas->accessibleDescription().endsWith("Digit 2"),
+      "Empty drag failed to append");
+  cell->setCurrentIndex(cell->findData(0));
+  check(
+      canvas->accessibleDescription() == original && coords() == QList<int>{40, 10, 21, 41},
+      "Box dropdown did not restore the right preview selection");
+  name->setFocus();
+  name->setCursorPosition(0);
+  key(name, Qt::Key_Delete);
+  check(name->text() == "anvas edits" && cell->count() == 3, "Text editing deleted a box");
+  name->setText("Canvas edits");
+  click(5, 1);
+  key(canvas, Qt::Key_Delete);
+  check(cell->count() == 2 && canvas->accessibleDescription() == original, "Delete removed the wrong digit");
+  field->setCurrentText("away_score");
+  check(
+      canvas->accessibleDescription() == "Away score · number · Digit 1" && coords() == QList<int>{5, 5, 24, 44},
+      "Changing fields did not select the corresponding box");
+  cell->setFocus();
+  key(cell, Qt::Key_Delete);
+  check(
+      cell->count() == 1 && cell->currentData().toInt() == -1 && canvas->accessibleDescription().isEmpty(),
+      "Delete from the Box picker did not remove the selected box");
+  widget<QPushButton>(editor, "layoutSave")->click();
+  check(editor.result() == QDialog::Accepted, widget<QLabel>(editor, "layoutStatus")->text());
+  ScoreboardLayoutDialog saved(helper, installed, editor.selection(), {}, {}, {});
+  auto* savedCell = widget<QComboBox>(saved, "layoutCell");
+  check(savedCell->currentText().contains("(40, 10)   21 × 41"), "A moved and resized box did not survive save");
+  ScoreboardLayoutDialog source(helper, installed, "managed:home-arena", {}, {}, {});
+  check(
+      widget<QComboBox>(source, "layoutCell")->currentText().contains("(5, 5)   24 × 44"),
+      "Editing the clone altered its source");
 }
 } // namespace
 int main(int argc, char** argv) {
@@ -130,8 +235,7 @@ int main(int argc, char** argv) {
     QApplication::sendEvent(canvas, &release);
     waitFor(editor, "home penalty 2 player    8");
     field->setCurrentText("away_penalty_1_clock");
-    QApplication::sendEvent(canvas, &press);
-    QApplication::sendEvent(canvas, &release);
+    drag(canvas, pressAt, releaseAt, Qt::ShiftModifier);
     field->setCurrentText("away_penalty_2_clock");
     waitFor(editor, "home penalty 2 player    8");
     auto* status = widget<QLabel>(editor, "layoutStatus");
@@ -251,6 +355,7 @@ int main(int argc, char** argv) {
     check(
         names.result() == QDialog::Accepted && names.selection() == "managed:home-arena-copy",
         "Clearing the rink default prevented saving the retained draft");
+    checkInteractiveEditing(helper, installed, lit);
     if (!qEnvironmentVariableIsEmpty("HSTREAM_SCOREBOARD_EDITOR_FRAME")) {
       ScoreboardLayoutDialog capture(helper, installed, "dublin-iceland", "tv-dublin", {}, {});
       capture.show();

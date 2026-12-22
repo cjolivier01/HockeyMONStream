@@ -58,6 +58,8 @@ filegroup(
         "BackendPreview.h",
         "CalibrationImage.cpp",
         "CalibrationImage.h",
+        "ScoreboardBoxCanvas.cpp",
+        "ScoreboardBoxCanvas.h",
         "ScoreboardLayoutDialog.cpp",
         "ScoreboardLayoutDialog.h",
         "StitchingStillPreview.cpp",
@@ -2213,7 +2215,7 @@ sh_test(
 
 cc_library(
     name = "scoreboard_layout_dialog",
-    srcs = ["ScoreboardLayoutDialog.cpp"],
+    srcs = ["ScoreboardBoxCanvas.cpp", "ScoreboardBoxCanvas.h", "ScoreboardLayoutDialog.cpp"],
     hdrs = ["ScoreboardLayoutDialog.h"],
     data = ["//scripts:scoreboard_layout_tool", "//configs:scoreboard_layouts"],
     copts = COMMON_COPTS,
