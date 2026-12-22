@@ -22,6 +22,7 @@ struct Reader {
   AVPacket* packet{av_packet_alloc()};
   AVFrame* frame{av_frame_alloc()};
   AVFrame* rgba{av_frame_alloc()};
+  AVFrame* covering_frame{};
   SwsContext* scaler{};
   Clock::time_point deadline;
   const std::function<bool()>& cancelled;
@@ -35,6 +36,7 @@ struct Reader {
   }
   ~Reader() {
     sws_freeContext(scaler);
+    av_frame_free(&covering_frame);
     av_frame_free(&rgba);
     av_frame_free(&frame);
     av_packet_free(&packet);
@@ -183,6 +185,7 @@ absl::StatusOr<VideoStill> ReadVideoStill(
   int result = avcodec_parameters_to_context(reader.decoder, parameters);
   if (result < 0)
     return reader.Error("Cannot configure camera preview", result);
+  reader.decoder->pkt_timebase = stream->time_base;
   reader.decoder->thread_count = 1;
   reader.decoder->max_pixels = maximum_source_pixels;
   if ((result = avcodec_open2(reader.decoder, codec, nullptr)) < 0)
@@ -218,7 +221,12 @@ absl::StatusOr<VideoStill> ReadVideoStill(
         return reader.Error("Cannot decode camera preview", result);
       continue;
     }
-    if (result < 0)
+    // Prefer the first PTS at or after the request. Inside the last displayed
+    // frame there is no later PTS, so use its pixels after a clean decoder EOF.
+    const bool use_last = result == AVERROR_EOF && reader.covering_frame && reader.covering_frame->buf[0];
+    if (use_last)
+      av_frame_move_ref(reader.frame, reader.covering_frame);
+    else if (result < 0)
       return reader.Error("No camera frame at the selected preview time", result);
     auto* frame = reader.frame;
     const auto pts = frame->best_effort_timestamp;
@@ -231,7 +239,23 @@ absl::StatusOr<VideoStill> ReadVideoStill(
     }
     if (pts == AV_NOPTS_VALUE)
       return absl::DataLossError("Camera preview has no presentation timestamp");
-    if (!live && pts < target) {
+    if (!live && !use_last && pts < target) {
+      if (reader.covering_frame)
+        av_frame_unref(reader.covering_frame);
+#if LIBAVUTIL_VERSION_MAJOR >= 58
+      const int64_t duration = frame->duration;
+#else
+      const int64_t duration = frame->pkt_duration;
+#endif
+      if (pts >= origin && (origin >= 0 || pts <= INT64_MAX + origin) && duration > 0 &&
+          pts - origin <= INT64_MAX - duration &&
+          av_compare_ts(pts - origin + duration, stream->time_base, time_ns, AVRational{1, 1000000000}) > 0) {
+        if (!reader.covering_frame)
+          reader.covering_frame = av_frame_alloc();
+        if (!reader.covering_frame)
+          return absl::ResourceExhaustedError("Cannot retain the final camera preview frame");
+        av_frame_move_ref(reader.covering_frame, frame);
+      }
       av_frame_unref(frame);
       continue;
     }
