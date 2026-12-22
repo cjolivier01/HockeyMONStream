@@ -402,6 +402,10 @@ void Test(const fs::path& executable, const fs::path& baseline) {
   Check(
       hm::cli_test::CheckUnrecordedSampling(game, launcher),
       "A cleanup without an owner compares only what a pending solve records, and one with an owner both values");
+  Check(
+      hm::cli_test::CheckUnrecordedCountBesideSelection(game, launcher),
+      "A cleanup that owns a solve whose stamp records no frame count must hold the launch to the baseline's, beside"
+      " a frame selection too");
   // The cases that were this test's own run in both CLI tests now.
   Check(
       hm::cli_test::CheckReferenceCleanups(game, launcher),

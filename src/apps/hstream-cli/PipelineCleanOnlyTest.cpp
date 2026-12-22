@@ -206,6 +206,7 @@ int main(int argc, char** argv) {
   if (!shared("clean-not-a-map", hm::cli_test::CheckConfigurationMustBeMap) ||
       !shared("clean-pending-sampling", hm::cli_test::CheckPendingSampling) ||
       !shared("clean-unrecorded-sampling", hm::cli_test::CheckUnrecordedSampling) ||
+      !shared("clean-unrecorded-count-selection", hm::cli_test::CheckUnrecordedCountBesideSelection) ||
       !shared("clean-fresh-sampling", hm::cli_test::CheckFreshSampling) ||
       !shared("clean-no-settings", hm::cli_test::CheckNoSettingsCreated) ||
       !shared("clean-baseline-count", hm::cli_test::CheckBaselineFrameCount) ||
