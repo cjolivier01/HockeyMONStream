@@ -1383,7 +1383,8 @@ absl::Status PlayCropperPriv::RenderScoreboard(
     auto time = ScoreboardGameTime(frame_meta);
     if (!time.ok())
       return time.status();
-    HM_RETURN_IF_ERROR(scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, *time, stream));
+    if (GST_CLOCK_TIME_IS_VALID(*time))
+      HM_RETURN_IF_ERROR(scoreboard_reader_->Observe(image, polygon, scoreboard_flip_, *time, stream));
   }
   if (!ShowRealScoreboard())
     return absl::OkStatus();

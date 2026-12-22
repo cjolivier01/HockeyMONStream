@@ -102,7 +102,7 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   absl::Status StartScoreboardCamera(int64_t game_start);
   absl::Status RenderScoreboardCamera(surface::Surface output, const NvDsFrameMeta* frame, cudaStream_t stream);
   void CancelScoreboardCamera();
-  absl::StatusOr<uint64_t> ScoreboardGameTime(const NvDsFrameMeta* frame) const;
+  absl::StatusOr<GstClockTime> ScoreboardGameTime(const NvDsFrameMeta* frame) const;
   bool ShowRealScoreboard() const;
   absl::Status AppendScorebug(int width, int height);
   std::unique_ptr<scoreboard::Reader> scoreboard_reader_;
@@ -119,6 +119,7 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   scoreboard::Position scoreboard_plan_position_{};
   scoreboard::Position scoreboard_frame_position_{};
   uint64_t scoreboard_camera_origin_frame_{0}, scoreboard_camera_epoch_{0};
+  bool scoreboard_source_segment_clock_{false};
   int scoreboard_camera_fps_n_{0}, scoreboard_camera_fps_d_{0};
   GstElement* scoreboard_camera_element_{nullptr};
   bool show_scoreboard_{false};

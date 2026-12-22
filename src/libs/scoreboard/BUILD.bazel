@@ -339,3 +339,13 @@ cc_test(
     srcs = ["ReadingFieldsTest.cpp"],
     deps = [":readings", "//src/libs/runtime_worker:json", "@yaml-cpp"],
 )
+
+cc_library(
+    name = "source_segment_clock",
+    srcs = ["SourceSegmentClock.cpp"],
+    hdrs = ["SourceSegmentClock.h"],
+    include_prefix = INCLUDE_PREFIX,
+    target_compatible_with = NVIDIA_ONLY,
+    visibility = ["//visibility:public"],
+    deps = ["//src/libs/dsbase:deepstream", "@gstreamer"],
+)

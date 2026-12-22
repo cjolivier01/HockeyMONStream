@@ -42,6 +42,7 @@ cc_library(
             "//src/libs/gpu/vaapi:va_output_pool",
         ],
         "//conditions:default": cuda_dependencies("playcropper", [
+            "//src/libs/scoreboard:source_segment_clock",
             "//src/libs/common:game_storage",
             "//src/libs/common:person_roles",
             ":play_cropper_cuda_lib",

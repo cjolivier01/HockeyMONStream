@@ -4,6 +4,8 @@
 
 #ifdef HSTREAM_USE_HIP
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
+#else
+#include "hstream/src/libs/scoreboard/SourceSegmentClock.h"
 #endif
 
 #include <cmath>
@@ -58,13 +60,24 @@ absl::Status PlayCropperPriv::ConfigureScoreboardCamera(const std::string& encod
   }
 }
 absl::Status PlayCropperPriv::SetScoreboardCameraTimeline(const std::string& value) {
-  std::istringstream input(value);
-  int64_t origin;
-  int numerator, denominator;
-  char first, second;
-  if (!(input >> origin >> first >> numerator >> second >> denominator) || first != ',' || second != ',' ||
-      !(input >> std::ws).eof() || origin < 0 || numerator <= 0 || denominator <= 0)
-    return absl::InvalidArgumentError("Scoreboard timeline requires an origin frame and rational rate");
+  const bool raw_only = value == "source-segment";
+  int64_t origin = 0;
+  int numerator = 0, denominator = 0;
+  bool segment_clock = raw_only;
+  if (!raw_only) {
+    std::istringstream input(value);
+    char first, second;
+    if (!(input >> origin >> first >> numerator >> second >> denominator) || first != ',' || second != ',' ||
+        origin < 0 || numerator <= 0 || denominator <= 0)
+      return absl::InvalidArgumentError("Scoreboard timeline requires an origin frame and rational rate");
+    if (!(input >> std::ws).eof()) {
+      std::string suffix;
+      std::getline(input, suffix);
+      if (suffix != ",source-segment")
+        return absl::InvalidArgumentError("Unknown scoreboard timeline format");
+      segment_clock = true;
+    }
+  }
   CancelScoreboardCamera();
   {
     std::lock_guard<std::mutex> lock(scoreboard_camera_mutex_);
@@ -73,6 +86,7 @@ absl::Status PlayCropperPriv::SetScoreboardCameraTimeline(const std::string& val
   scoreboard_camera_stopping_.store(false, std::memory_order_release);
   if (scoreboard_reader_)
     scoreboard_reader_->Reset();
+  scoreboard_source_segment_clock_ = segment_clock;
   scoreboard_camera_origin_frame_ = origin;
   scoreboard_camera_fps_n_ = numerator;
   scoreboard_camera_fps_d_ = denominator;
@@ -92,6 +106,8 @@ bool PlayCropperPriv::HandleEvent(GstEvent* event) {
     scoreboard_camera_stopping_.store(true, std::memory_order_release);
     CancelScoreboardCamera();
   }
+  if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP && scoreboard_source_segment_clock_)
+    scoreboard_camera_stopping_.store(false, std::memory_order_release);
   if (GST_EVENT_TYPE(event) == GST_EVENT_CUSTOM_DOWNSTREAM_OOB) {
     const auto* structure = gst_event_get_structure(event);
     if (structure && gst_structure_has_name(structure, "hstream-scoreboard-timeline")) {
@@ -127,9 +143,17 @@ absl::Status PlayCropperPriv::StartScoreboardCamera(int64_t game_start) {
     session->Cancel();
   return config.decoder.live ? session->WaitReady() : absl::OkStatus();
 }
-absl::StatusOr<uint64_t> PlayCropperPriv::ScoreboardGameTime(const NvDsFrameMeta* frame) const {
+absl::StatusOr<GstClockTime> PlayCropperPriv::ScoreboardGameTime(const NvDsFrameMeta* frame) const {
   if (!frame || !GST_CLOCK_TIME_IS_VALID(frame->buf_pts))
     return absl::DataLossError("Scoreboard readings require a valid game timestamp");
+#ifndef HSTREAM_USE_HIP
+  if (scoreboard_source_segment_clock_) {
+    if (const auto stamp = scoreboard::SourceSegmentGameTime(frame))
+      return *stamp;
+    if (!scoreboard_camera_fps_n_)
+      return absl::DataLossError("Plain file frame lost its scoreboard game clock");
+  }
+#endif
   // Live camera running time is already relative to the game pipeline.
   if (!scoreboard_camera_fps_n_)
     return frame->buf_pts;
@@ -159,9 +183,11 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
       return absl::FailedPreconditionError("Live scoreboard and game must share the system clock");
     game_time = base + frame->buf_pts;
   } else {
-    if (!scoreboard_camera_fps_n_)
+    if (!scoreboard_camera_fps_n_ && !scoreboard_source_segment_clock_)
       return absl::FailedPreconditionError("Recorded scoreboard has no game-frame timeline");
     HM_ASSIGN_OR_RETURN(game_time, ScoreboardGameTime(frame));
+    if (!GST_CLOCK_TIME_IS_VALID(game_time))
+      return absl::OkStatus(); // The raw file is still prerolling ahead of its initial seek.
   }
   if (game_time > INT64_MAX)
     return absl::OutOfRangeError("Scoreboard game time exceeds signed clock range");

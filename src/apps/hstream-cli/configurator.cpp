@@ -13,6 +13,7 @@
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/recording/Database.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
+#include "hstream/src/libs/scoreboard/SourceSegmentClock.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
@@ -9434,6 +9435,24 @@ absl::Status Configurator::apply_config_options(const std::map<std::string, std:
   }
 }
 
+namespace {
+std::vector<NvDsSrcBin*> recorded_camera_bins(NvDsPipeline& pipeline) {
+  std::vector<NvDsSrcBin*> files;
+  for (auto& bin : pipeline.multi_src_bin.sub_bins) {
+    if (bin.bin && bin.config &&
+        (bin.config->type == NV_DS_SOURCE_URI || bin.config->type == NV_DS_SOURCE_URI_MULTIPLE))
+      files.push_back(&bin);
+  }
+  return files;
+}
+
+uint64_t camera_trim(const NvDsConfig& config, size_t count, size_t index) {
+  if (count != 2)
+    return 0;
+  return index == 0 ? config.hmsticher_config.left_frame_offset_ns : config.hmsticher_config.right_frame_offset_ns;
+}
+} // namespace
+
 absl::Status Configurator::prepare_initial_pipeline_position(
     NvDsPipeline& pipeline,
     const NvDsConfig& config,
@@ -9452,30 +9471,51 @@ absl::Status Configurator::prepare_initial_pipeline_position(
       gst_pipeline_use_clock(GST_PIPELINE(pipeline.pipeline), clock);
       gst_object_unref(clock);
     } else if (!live) {
-      const auto& source = config.multi_source_config[0];
-      int fps_n = source.camera_fps_n, fps_d = source.camera_fps_d;
-      if (fps_n <= 0 || fps_d <= 0) {
-        // A single prerecorded panorama has no stitching preparation pass.
-        // Inspect its original track before NULL -> READY, when decoded caps
-        // are not available yet. Never use the scoreboard's own frame rate.
-        const std::string playlist = source.uri_list ? source.uri_list : source.uri ? source.uri : "";
-        const auto uri = playlist.substr(0, playlist.find(';'));
-        gchar* filename = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
-        if (!filename)
-          return absl::FailedPreconditionError("Recorded scoreboard requires a local game-camera clock");
-        const std::filesystem::path path(filename);
-        g_free(filename);
-        auto format = stitching::ReadCameraTrackFormat(path);
-        if (!format.ok())
-          return format.status();
-        fps_n = format->fps_n;
-        const auto divisor = int64_t(format->fps_d) * std::max(source.frame_decimation, 1);
-        if (divisor > INT_MAX)
-          return absl::OutOfRangeError("Recorded game-camera clock denominator overflows");
-        fps_d = static_cast<int>(divisor);
+      const auto files = recorded_camera_bins(pipeline);
+      size_t raw_count = 0;
+      for (size_t index = 0; index < files.size(); ++index) {
+        auto* bin = files[index];
+        // A plain URI with an explicit uri-list also uses the playlist rebasing path.
+        if (bin->uri_list && bin->num_uri_list)
+          continue;
+        const uint64_t trim = camera_trim(config, files.size(), index);
+        if (start_time_ns >= GST_CLOCK_TIME_NONE - trim)
+          return absl::OutOfRangeError("Recorded scoreboard seek time overflows");
+        if (!scoreboard::InstallSourceSegmentClock(bin->bin, trim, start_time_ns + trim))
+          return absl::FailedPreconditionError("Cannot install the scoreboard clock on the game camera source");
+        ++raw_count;
       }
-      const auto frame = gst_util_uint64_scale_ceil(start_time_ns, fps_n, uint64_t(fps_d) * GST_SECOND);
-      const auto timeline = std::to_string(frame) + "," + std::to_string(fps_n) + "," + std::to_string(fps_d);
+      std::string timeline;
+      if (raw_count && raw_count == files.size()) {
+        timeline = "source-segment";
+      } else {
+        const auto& source = config.multi_source_config[0];
+        int fps_n = source.camera_fps_n, fps_d = source.camera_fps_d;
+        if (fps_n <= 0 || fps_d <= 0) {
+          // A single prerecorded panorama has no stitching preparation pass.
+          // Inspect its original track before NULL -> READY, when decoded caps
+          // are not available yet. Never use the scoreboard's own frame rate.
+          const std::string playlist = source.uri_list ? source.uri_list : source.uri ? source.uri : "";
+          const auto uri = playlist.substr(0, playlist.find(';'));
+          gchar* filename = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
+          if (!filename)
+            return absl::FailedPreconditionError("Recorded scoreboard requires a local game-camera clock");
+          const std::filesystem::path path(filename);
+          g_free(filename);
+          auto format = stitching::ReadCameraTrackFormat(path);
+          if (!format.ok())
+            return format.status();
+          fps_n = format->fps_n;
+          const auto divisor = int64_t(format->fps_d) * std::max(source.frame_decimation, 1);
+          if (divisor > INT_MAX)
+            return absl::OutOfRangeError("Recorded game-camera clock denominator overflows");
+          fps_d = static_cast<int>(divisor);
+        }
+        const auto frame = gst_util_uint64_scale_ceil(start_time_ns, fps_n, uint64_t(fps_d) * GST_SECOND);
+        timeline = std::to_string(frame) + "," + std::to_string(fps_n) + "," + std::to_string(fps_d);
+        if (raw_count)
+          timeline += ",source-segment";
+      }
       GstState state = GST_STATE_NULL;
       gst_element_get_state(cropper, &state, nullptr, 0);
       if (state == GST_STATE_NULL) {
@@ -9601,6 +9641,11 @@ absl::Status Configurator::post_config_pipeline(
     return absl::InternalError("Failed while waiting for pipeline to PAUSED before seeking");
   }
   if (state != GST_STATE_PAUSED) {
+    const auto camera = get_node(config_, "rink.scoreboard.camera");
+    const bool needs_scoreboard_clock = pipeline.common_elements.hmplaycropper_bin.playcropper &&
+        (scoreboard_readings_enabled_ || (camera && camera->IsMap() && (*camera)["enabled"].as<bool>()));
+    if (needs_scoreboard_clock && !pipeline.multi_src_bin.live_source)
+      return absl::DeadlineExceededError("Game cameras did not preroll for the requested scoreboard clock position");
     std::cerr << "Warning: pipeline did not reach PAUSED within " << (kPauseWaitTimeout / GST_SECOND) << "s"
               << " (state=" << gstStateToString(state) << ", pending=" << gstStateToString(pending)
               << "). Skipping initial seeks." << std::endl;
@@ -9608,30 +9653,14 @@ absl::Status Configurator::post_config_pipeline(
   }
   save_dot_file(pipeline.pipeline, GST_DEBUG_GRAPH_SHOW_ALL, "pipeline_paused");
 
-  std::vector<GstElement*> src_bins;
-  src_bins.reserve(MAX_SOURCE_BINS);
-  for (size_t i = 0; i < pipeline.multi_src_bin.num_bins; ++i) {
-    NvDsSrcBin& source = pipeline.multi_src_bin.sub_bins[i];
-    if (source.bin && source.config &&
-        (source.config->type == NV_DS_SOURCE_URI || source.config->type == NV_DS_SOURCE_URI_MULTIPLE)) {
-      src_bins.push_back(source.bin);
-    }
-  }
-  if (src_bins.size() == 2) {
-    const guint64 offsets[2] = {
-        config.hmsticher_config.left_frame_offset_ns, config.hmsticher_config.right_frame_offset_ns};
-    for (size_t source_index = 0; source_index < 2; ++source_index) {
-      if ((start_time_ns || offsets[source_index]) &&
-          !seek_element(src_bins[source_index], start_time_ns + offsets[source_index])) {
-        return absl::InternalError("Failed to seek a camera source to its requested initial position");
-      }
-    }
-  } else if (start_time_ns) {
-    for (GstElement* source : src_bins) {
-      if (!seek_element(source, start_time_ns)) {
-        return absl::InternalError("Failed to seek video source to the requested start time");
-      }
-    }
+  const auto cameras = recorded_camera_bins(pipeline);
+  for (size_t index = 0; index < cameras.size(); ++index) {
+    auto* camera = cameras[index];
+    const auto trim = camera_trim(config, cameras.size(), index);
+    if (!start_time_ns && !trim)
+      continue;
+    if (!seek_element(camera->bin, start_time_ns + trim))
+      return absl::InternalError("Failed to seek a camera source to its requested initial position");
   }
 
   bool has_standalone_file_audio = false;
