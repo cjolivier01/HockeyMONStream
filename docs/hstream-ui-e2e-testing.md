@@ -622,6 +622,38 @@ Pin `HM_CONFIG_ROOT` to the exact product configuration and include all tracked
 configs when freezing a Bazel-shaped runtime; a test binary alone can otherwise
 resolve installed configuration.
 
+`HSTREAM_UI_E2E_VIEW_EDIT=<plan.yaml>` makes one saved-view edit on a completed
+game and plays it, with the real runner of either GPU backend
+(`SavedViewEditE2E.h`). The plan names the edit, and the case makes it through
+the Stitched controls an operator uses: the projection, its parameters, Fit
+panorama to camera coverage and the fixed field of view, Auto projection canvas,
+Auto crop, Adjust crop (Auto, Full canvas, or Manual with four trims), Max
+stitched width, the rink, its pitch and roll, Reset to rink defaults, Level rink
+(posts, the three angles typed, the dialog's own Preview, Use angles), the ice
+mask frame and Reset Controls. A control that is disabled or not shown fails the
+case. It then presses Save Preset, selects the plan's run mode with no archive,
+no DriveGPT database and Render video unchecked unless the plan says `render:
+true`, presses Play, lets `play_ms` of the recording go by once any calibration
+the run needed has completed, and presses Stop. `stop_at` names a text of the
+run's log at which the case presses Stop calibration instead, and
+`expect_status: pending` starts from a saved request, for the Play after a
+stopped or failed one. The header lists the plan's keys.
+
+The case needs `HSTREAM_UI_E2E_GAME_ID`, a private `HM_GAME_DIR` and a new
+`HSTREAM_UI_E2E_ARTIFACT_DIR`, where it writes the game's configuration before
+the edit, after Save and after Play, the window's run log and `result.json`: what
+each control held after the edit, whether Save staged an edited view of the saved
+alignment (`reframe`), saved without one (`saved`) or was refused with the
+window's reason in `save_log`, how the run ended
+(`played`, `calibration-failed`, `stopped-in-calibration`, `not-started`), the
+files the game held after Save and every dialog the window opened that the plan
+did not ask for. A stop the window then logs as a failed calibration ends as
+`stop-reported-as-failure`: the runner reported its operator's Stop as a failure. It runs with `QT_QPA_PLATFORM=offscreen`, where the runner gets
+a fake sink and no host needs a display. It does not judge the calibration:
+compare the game's projects, maps, seam and panorama before and after. A saved
+view that is kept reuses the alignment only while the game's solve settings are
+the saved ones, so the case changes nothing else before Save.
+
 ### Saved-map readiness and Play ownership
 
 An optional saved-map readiness check can hold the calibration artifact lock even

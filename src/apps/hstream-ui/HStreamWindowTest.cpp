@@ -26,6 +26,7 @@
 #include "src/apps/hstream-ui/RinkFramingControls.h"
 #include "src/apps/hstream-ui/RinkLevelingDialog.h"
 #include "src/apps/hstream-ui/RinkMaskPaintDialog.h"
+#include "src/apps/hstream-ui/SavedViewEditE2E.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
 
 #include <QtTest/qtest_widgets.h>
@@ -11499,6 +11500,81 @@ bool test_leveled_crop_rotation(HStreamWindow* window) {
   return ok;
 }
 
+bool run_saved_view_edit_e2e(HStreamWindow* window, const QString& game_id);
+
+// The opt-in saved-view edit case (SavedViewEditE2E.h) on the loaded completed game, against the fake
+// runner: the plan's pitch goes in through the Rink tab's spin, Save Preset stages an edited view of the
+// saved alignment, and Play ends as played once the runner has reported its calibration and its progress.
+// A second plan names no edit, as the Play after a stopped calibration does, and starts from the completed
+// record the first one's run left.
+bool test_saved_view_edit_case(HStreamWindow* window) {
+  QTemporaryDir evidence;
+  // The case chooses the run it plays. The checks that follow get the window's choices back.
+  auto* mode = require_child<QComboBox>(window, "runModeCombo");
+  auto* tabs = require_child<QTabWidget>(window, "previewTabs");
+  if (!evidence.isValid() || !mode || !tabs)
+    return false;
+  const int chosen_mode = mode->currentIndex(), chosen_tab = tabs->currentIndex();
+  std::vector<std::pair<QCheckBox*, bool>> toggles;
+  for (auto* toggle : window->findChildren<QCheckBox*>())
+    if (toggle->objectName().startsWith("outputToggle_") || toggle->objectName() == "drivegptCsvCheck" ||
+        toggle->objectName() == "renderVideoCheck")
+      toggles.emplace_back(toggle, toggle->isChecked());
+  // Runs one plan and returns what the case wrote; `ran` is the case's own answer.
+  const auto run = [&](const QString& name, const QByteArray& text, bool* ran) {
+    const QDir written(evidence.filePath(name));
+    QFile plan(evidence.filePath(name + ".yaml"));
+    if (!plan.open(QIODevice::WriteOnly) || plan.write(text) != text.size())
+      return QJsonObject();
+    plan.close();
+    qputenv("HSTREAM_UI_E2E_VIEW_EDIT", QFile::encodeName(plan.fileName()));
+    qputenv("HSTREAM_UI_E2E_ARTIFACT_DIR", QFile::encodeName(written.path()));
+    qputenv("HSTREAM_UI_TEST_COMPLETE_CALIBRATION", "1");
+    *ran = run_saved_view_edit_e2e(window, window->gameIdText());
+    for (const char* variable :
+         {"HSTREAM_UI_E2E_VIEW_EDIT", "HSTREAM_UI_E2E_ARTIFACT_DIR", "HSTREAM_UI_TEST_COMPLETE_CALIBRATION"})
+      qunsetenv(variable);
+    QFile report(written.filePath("result.json"));
+    return report.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(report.readAll()).object() : QJsonObject();
+  };
+  bool ran = false, ran_without_edit = false;
+  const auto result = run("case", "name: unit\nedit: {pitch: -34}\nplay: stitch-calibration\nplay_ms: 1000\n", &ran);
+  const auto without_edit = run("no-edit", "name: unit-no-edit\nsave: false\nplay: none\n", &ran_without_edit);
+  mode->setCurrentIndex(chosen_mode);
+  tabs->setCurrentIndex(chosen_tab);
+  for (const auto& [toggle, checked] : toggles)
+    toggle->setChecked(checked);
+  const QDir written(evidence.filePath("case"));
+  YAML::Node staged;
+  try {
+    staged = YAML::LoadFile(written.filePath("config-after-save.yaml").toStdString());
+  } catch (const std::exception&) {
+  }
+  YAML::Node intent, angles;
+  lookup_yaml_path(staged, {"hstream_ui", "stitching_calibration", "reframe"}, &intent);
+  lookup_yaml_path(staged, {"stitching", "projection_framing", "rotation_degrees"}, &angles);
+  bool passed = expect(
+      ran && result["edited"].toBool() && result["save"].toString() == "reframe" &&
+          result["play"].toString() == "played" && result["status_after_save"].toString() == "pending" &&
+          result["controls"].toObject()["rinkPitchSpin"].toDouble() == -34 &&
+          result["unexpected_dialogs"].toArray().isEmpty() && intent.IsMap() && angles.IsSequence() &&
+          angles.size() == 3 && angles[1].as<double>() == -34 && QFileInfo(written.filePath("window.log")).size() > 0 &&
+          QFileInfo::exists(written.filePath("config-before.yaml")) &&
+          QFileInfo::exists(written.filePath("config-after-play.yaml")),
+      "The saved-view edit case must edit through the control, save an edited view, play it and write its evidence");
+  passed =
+      expect(
+          ran_without_edit && without_edit["edited"].toBool() && without_edit["save"].toString() == "not-requested" &&
+              without_edit["play"].toString() == "not-requested" &&
+              without_edit["status_before"].toString() == "complete",
+          "The saved-view edit case must take a plan that names no edit") &&
+      passed;
+  if (!passed)
+    std::cerr << QJsonDocument(result).toJson().toStdString() << QJsonDocument(without_edit).toJson().toStdString()
+              << window->logText().right(3000).toStdString() << '\n';
+  return passed;
+}
+
 bool test_projection_parameter_persistence(HStreamWindow* window) {
   auto* game_id = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
@@ -12271,6 +12347,12 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
       }
     }
   }
+  fs::remove_all(crop_state);
+  fs::copy(selection_state, crop_state, fs::copy_options::recursive);
+  HStreamWindowTestAccess::reloadSavedControls(window);
+  // The opt-in case leaves a played edit behind; the checks below start from the completed solve again.
+  if (!test_saved_view_edit_case(window))
+    return false;
   fs::remove_all(crop_state);
   fs::copy(selection_state, crop_state, fs::copy_options::recursive);
   HStreamWindowTestAccess::reloadSavedControls(window);
@@ -21006,6 +21088,21 @@ bool run_saved_leveling_e2e(HStreamWindow* window, const QString& game_id) {
   return expect(passed, "Genuine saved leveling must regenerate, stop, and reopen with the reviewed angles");
 }
 
+// Opt-in: one saved-view edit from a plan, Save Preset and Play (SavedViewEditE2E.h).
+bool run_saved_view_edit_e2e(HStreamWindow* window, const QString& game_id) {
+  return saved_view_edit_e2e::Run(
+      window,
+      game_id,
+      {[](QAbstractButton* button) { activate(button); },
+       [window](QAbstractButton* start) { return play(window, start); },
+       [window](QWidget* widget) { return reveal_fresh_control(window, widget); },
+       [window] {
+         return HStreamWindowTestAccess::freshCalibrationIdentity(window)["operation_token"].toString().isEmpty();
+       },
+       [window] { return HStreamWindowTestAccess::playbackPositionNs(window); },
+       [window] { return HStreamWindowTestAccess::pipelineRetired(window); }});
+}
+
 int e2e_playback_timeout_ms() {
   const int configured = qEnvironmentVariableIntValue("HSTREAM_UI_E2E_TIMEOUT_MS");
   return configured > 0 ? configured : 120000;
@@ -25481,6 +25578,8 @@ int main(int argc, char** argv) {
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_PROGRAM"))
       return run_amd_program_preview_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
 #endif
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_VIEW_EDIT"))
+      return run_saved_view_edit_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_SAVED_LEVELING_POINTS"))
       return run_saved_leveling_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_CALIBRATION_COMPLETION_ONLY"))
