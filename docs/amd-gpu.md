@@ -2893,7 +2893,7 @@ both camera threads waited for a pool buffer while the source bin was being
 stopped. `gst_videoprep_submit_input_buffer` now releases an input that is
 turned down, as `GstBaseTransform` expects of the function it hands the buffer
 to. NVIDIA builds compile the same line. `videoprep_element_test` fails its
-algorithm, pushes one more input and requires its release.
+algorithm, hands the element one more input and requires its release.
 With the release the failing run ends with an error on the RX 9060 XT host,
 as it does on the Radeon 780M host (GStreamer 1.28.2, where it also ended
 before); the editor reports it, and the next **Use rink mask** prepares the

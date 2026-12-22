@@ -457,8 +457,8 @@ preserves the input GPU memory and timestamp across in-place processing, and
 a READY restart creates a fresh worker. The stopped algorithm remains
 available for the CLI's post-NULL telemetry commit until a new run starts
 or the element is destroyed. Its destructor runs before the DSO is closed.
-A second case fails the worker, pushes one more input and requires the
-element to have released it.
+A second case fails the worker, hands the element's sink pad one more input
+and requires the element to have released it when the call returns.
 
 **Graceful stop** drains. Sources stop admitting new pairs and send EOS.
 Everything already admitted flows through; nothing is flushed and nothing is
