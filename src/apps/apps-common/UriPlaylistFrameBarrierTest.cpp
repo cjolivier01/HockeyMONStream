@@ -636,6 +636,22 @@ bool frame_limit_parks_cameras_after_the_last_pair() {
     std::cerr << "The bound read as delivered before its audio reached the last pair's end\n";
     return false;
   }
+  // Audio that ended by itself has nothing more to deliver: the bound does not wait for it.
+  const auto audio_ended = [&](gboolean ended) {
+    g_mutex_lock(&parent->uri_playlist_barrier_mutex);
+    fixture.source(0)->uri_audio_eos_seen = ended;
+    g_mutex_unlock(&parent->uri_playlist_barrier_mutex);
+  };
+  audio_ended(TRUE);
+  if (uri_playlist_frame_limit_state(parent) != URI_PLAYLIST_FRAMES_DELIVERED) {
+    std::cerr << "The bound waited for audio that had ended before the last pair's end\n";
+    return false;
+  }
+  audio_ended(FALSE);
+  if (uri_playlist_frame_limit_state(parent) != URI_PLAYLIST_FRAMES_PENDING) {
+    std::cerr << "The bound read as delivered with its audio neither ended nor at the last pair's end\n";
+    return false;
+  }
   audio_left_gate(2 * GST_SECOND);
   guint64 bound = 0;
   if (uri_playlist_frame_limit_state(parent, &bound) != URI_PLAYLIST_FRAMES_DELIVERED || bound != 2) {
