@@ -44,6 +44,31 @@ camera:
     Check(!check().ok(), "Single source with neither a snapshot nor a recording was eligible");
     hm::media::test::Chapter(game / "first.mp4", "red", "0");
     Check(check().ok(), "A single recorded source can provide a frame without a saved PNG");
+    auto select_recording = [&](const char* name) {
+      config["game"]["videos"]["left"] = name;
+      Write(config_path, config);
+      return check();
+    };
+    hm::media::test::Ffmpeg({"-i", (game / "first.mp4").string(), "-c", "copy", (game / "first.mkv").string()});
+    Check(select_recording("first.mkv").ok(), "A supported Matroska recording must provide a layout frame");
+    board["camera"]["preview_max_source_pixels"] = 4096;
+    Check(!check().ok(), "The pixel limit must also apply to a Matroska recording");
+    board["camera"]["preview_max_source_pixels"] = 1048576;
+    // One 128x64 black keyframe. Remuxing the AV1 bitstream also works on
+    // installations without a software AV1 encoder.
+    constexpr uint8_t frame[] = {0x12, 0x00, 0x0a, 0x0a, 0x00, 0x00, 0x00, 0x03, 0x2f, 0xff, 0xcd,
+                                 0xaf, 0x98, 0x04, 0x32, 0x0f, 0x10, 0x00, 0xa0, 0x00, 0x00, 0x01,
+                                 0x40, 0x00, 0x00, 0x00, 0x0a, 0x05, 0x77, 0x64, 0x17};
+    std::ofstream(game / "frame.obu", std::ios::binary).write(reinterpret_cast<const char*>(frame), sizeof(frame));
+    hm::media::test::Ffmpeg(
+        {"-f", "obu", "-i", (game / "frame.obu").string(), "-c", "copy", (game / "av1.mp4").string()});
+    const auto av1 = select_recording("av1.mp4");
+    Check(
+        !av1.ok() && av1.message().find("H.264 or HEVC") != std::string::npos,
+        "An unsupported AV1 source must keep the editor disabled with a codec reason");
+    hm::media::test::Ffmpeg(
+        {"-display_rotation", "45", "-i", (game / "first.mp4").string(), "-c", "copy", (game / "tilted.mp4").string()});
+    Check(!select_recording("tilted.mp4").ok(), "An unsupported display matrix must keep the editor disabled");
     config["game"]["videos"]["left"] = YAML::Load("[rtsp://localhost/ice]");
     Write(config_path, config);
     Check(check().ok(), "Checking a configured live source should not require connecting to it");

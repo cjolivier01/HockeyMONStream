@@ -21,6 +21,17 @@ struct VideoStillRegion {
 // Resolves a crop against the actual coded stream on the same connection as its frame.
 using VideoStillCrop = std::function<absl::StatusOr<VideoStillRegion>(int, int, DisplayTransform)>;
 
+struct VideoStillSize {
+  int width, height;
+};
+// Inspect a local recording off the UI thread, returning its displayed size
+// after the same stream, codec, pixel-budget and display checks as a cropped still.
+absl::StatusOr<VideoStillSize> ProbeVideoStill(
+    const std::string& file,
+    int64_t maximum_source_pixels,
+    int64_t timeout_ns,
+    const std::function<bool()>& cancelled);
+
 // One explicitly requested UI still, never a playback path. Software decoding
 // keeps this independent of the Program GPU; only the bounded proxy is returned.
 // The caller runs this off the UI/HTTP thread and owns cancellation/publication.

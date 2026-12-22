@@ -2,7 +2,7 @@
 
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/StatusMacros.h"
-#include "hstream/src/libs/media/Mp4VideoTrack.h"
+#include "hstream/src/libs/media/VideoStill.h"
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
 #include "hstream/src/libs/scoreboard/CameraRegion.h"
 #include "hstream/src/libs/scoreboard/LayoutFrameSource.h"
@@ -121,22 +121,16 @@ absl::Status CheckLayoutFrameEligibility(
         HM_RETURN_IF_ERROR(CheckLive(canvas.single_source));
       } else {
         const auto path = game / canvas.single_source;
-        if (!std::filesystem::is_regular_file(path, error) || std::filesystem::file_size(path, error) == 0 || error)
-          return absl::FailedPreconditionError("Choose or restore the game's original recording");
-        // Ordinary local MP4s carry their presentation size in the header.
-        // Other supported containers and live sources establish it at capture.
-        if (path.extension() == ".mp4" || path.extension() == ".MP4" || path.extension() == ".m4v") {
-          auto header = media::ReadMp4VideoTrack(path, ms * 1000000, cancelled);
-          if (header.ok()) {
-            if (int64_t(header->width) * header->height > max_pixels)
-              return absl::FailedPreconditionError(
-                  "Choose a game recording within the scoreboard camera preview limit");
-            width = header->displayWidth();
-            height = header->displayHeight();
-          } else if (absl::IsCancelled(header.status())) {
-            return header.status();
-          }
+        const auto size = media::ProbeVideoStill(path.string(), max_pixels, ms * 1000000, cancelled);
+        if (!size.ok()) {
+          if (absl::IsCancelled(size.status()))
+            return size.status();
+          return absl::Status(
+              size.status().code(),
+              "Choose or restore a supported game recording. " + std::string(size.status().message()));
         }
+        width = size->width;
+        height = size->height;
       }
     }
     auto selection = SelectedLayoutPolygon(canvas.configured_selection, board, width, height);

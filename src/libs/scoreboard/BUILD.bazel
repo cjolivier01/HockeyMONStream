@@ -391,7 +391,7 @@ cc_library(
         ":map_frame",
         "//src/libs/common:game_storage",
         "//src/libs/common:status_macros",
-        "//src/libs/media:mp4_video_track",
+        "//src/libs/media:video_still",
         "//src/libs/stitching:calibration_image_limits",
         "//src/libs/stitching:stitching_core",
         "@glib",

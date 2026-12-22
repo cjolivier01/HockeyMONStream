@@ -57,7 +57,94 @@ struct Reader {
     return absl::DataLossError(std::string(operation) + ": " + message);
   }
 };
+absl::StatusOr<int> OpenVideoStream(
+    Reader& reader,
+    const std::string& source,
+    bool live,
+    int64_t maximum_source_pixels,
+    bool header_only) {
+  std::error_code error;
+  if (live ? (source.rfind("rtsp://", 0) != 0 && source.rfind("rtsps://", 0) != 0)
+           : !std::filesystem::is_regular_file(source, error))
+    return absl::InvalidArgumentError("Camera preview requires a recording or RTSP feed");
+  if (!reader.format || !reader.packet || !reader.frame || !reader.rgba)
+    return absl::ResourceExhaustedError("Cannot allocate camera preview reader");
+  auto status = reader.Check();
+  if (!status.ok())
+    return status;
+  AVDictionary* options = nullptr;
+  if (live)
+    av_dict_set(&options, "rtsp_transport", "tcp", 0);
+  else if (header_only)
+    av_dict_set(&options, "protocol_whitelist", "file", 0);
+  int result = avformat_open_input(&reader.format, source.c_str(), nullptr, &options);
+  av_dict_free(&options);
+  if (result < 0)
+    return reader.Error("Cannot open camera preview", result);
+  // MP4 and Matroska normally identify their video track in the container
+  // header. When there is one known video, selection needs no sample data.
+  // Ambiguous or headerless muxes use the same bounded discovery as capture.
+  const auto streams = reader.format->streams;
+  int index = header_only ? av_find_best_stream(reader.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0) : -1;
+  const bool complete = index >= 0 && !(reader.format->ctx_flags & AVFMTCTX_NOHEADER) &&
+      streams[index]->codecpar->width > 0 && streams[index]->codecpar->height > 0 &&
+      streams[index]->codecpar->codec_id != AV_CODEC_ID_NONE &&
+      std::count_if(streams, streams + reader.format->nb_streams, [](const AVStream* s) {
+        return s->codecpar->codec_type == AVMEDIA_TYPE_VIDEO || s->codecpar->codec_type == AVMEDIA_TYPE_UNKNOWN;
+      }) == 1;
+  if (!complete) {
+    // Stream inspection can itself open a decoder. Apply the same allocation
+    // and thread bounds there as to the explicit still decoder below.
+    std::vector<AVDictionary*> probe_options(reader.format->nb_streams, nullptr);
+    for (auto& probe : probe_options) {
+      av_dict_set_int(&probe, "max_pixels", maximum_source_pixels, 0);
+      av_dict_set(&probe, "threads", "1", 0);
+      if (header_only)
+        av_dict_set(&probe, "skip_frame", "all", 0);
+    }
+    result = avformat_find_stream_info(reader.format, probe_options.data());
+    for (auto& probe : probe_options)
+      av_dict_free(&probe);
+    if (result < 0)
+      return reader.Error("Cannot inspect camera preview", result);
+    index = av_find_best_stream(reader.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+  }
+  if (index < 0)
+    return reader.Error("Camera preview has no video", index);
+  auto* stream = reader.format->streams[index];
+  const auto* parameters = stream->codecpar;
+  if ((parameters->codec_id != AV_CODEC_ID_H264 && parameters->codec_id != AV_CODEC_ID_HEVC) || parameters->width < 2 ||
+      parameters->height < 2 || int64_t(parameters->width) * parameters->height > maximum_source_pixels)
+    return absl::InvalidArgumentError("Camera preview requires bounded H.264 or HEVC video");
+  status = reader.Check();
+  if (!status.ok())
+    return status;
+  return index;
+}
 } // namespace
+
+absl::StatusOr<VideoStillSize> ProbeVideoStill(
+    const std::string& file,
+    int64_t maximum_source_pixels,
+    int64_t timeout_ns,
+    const std::function<bool()>& cancelled) {
+  if (timeout_ns <= 0 || maximum_source_pixels < 4 || maximum_source_pixels > INT_MAX / 4)
+    return absl::InvalidArgumentError("Invalid camera preview bounds");
+  Reader reader(timeout_ns, cancelled);
+  const auto index = OpenVideoStream(reader, file, false, maximum_source_pixels, true);
+  if (!index.ok())
+    return index.status();
+  const auto* stream = reader.format->streams[*index];
+  if (!avcodec_find_decoder(stream->codecpar->codec_id))
+    return absl::UnavailableError("Camera preview decoder unavailable");
+  const auto display = StreamDisplayTransform(*stream);
+  if (!display.ok())
+    return display.status();
+  const auto* parameters = stream->codecpar;
+  return display->transpose ? VideoStillSize{parameters->height, parameters->width}
+                            : VideoStillSize{parameters->width, parameters->height};
+}
+
 absl::StatusOr<VideoStill> ReadVideoStill(
     const std::string& source,
     bool live,
@@ -71,43 +158,13 @@ absl::StatusOr<VideoStill> ReadVideoStill(
   if (time_ns < 0 || timeout_ns <= 0 || maximum_dimension < 2 || maximum_dimension > 8192 ||
       maximum_source_pixels < 4 || maximum_source_pixels > INT_MAX / 4)
     return absl::InvalidArgumentError("Invalid camera preview bounds");
-  std::error_code error;
-  if (live ? (source.rfind("rtsp://", 0) != 0 && source.rfind("rtsps://", 0) != 0)
-           : !std::filesystem::is_regular_file(source, error))
-    return absl::InvalidArgumentError("Camera preview requires a recording or RTSP feed");
   Reader reader(timeout_ns, cancelled);
-  if (!reader.format || !reader.packet || !reader.frame || !reader.rgba)
-    return absl::ResourceExhaustedError("Cannot allocate camera preview reader");
-  auto status = reader.Check();
-  if (!status.ok())
-    return status;
-  AVDictionary* options = nullptr;
-  if (live)
-    av_dict_set(&options, "rtsp_transport", "tcp", 0);
-  int result = avformat_open_input(&reader.format, source.c_str(), nullptr, &options);
-  av_dict_free(&options);
-  if (result < 0)
-    return reader.Error("Cannot open camera preview", result);
-  // Stream inspection can itself open a decoder. Apply the same allocation
-  // and thread bounds there as to the explicit still decoder below.
-  std::vector<AVDictionary*> probe_options(reader.format->nb_streams, nullptr);
-  for (auto& probe : probe_options) {
-    av_dict_set_int(&probe, "max_pixels", maximum_source_pixels, 0);
-    av_dict_set(&probe, "threads", "1", 0);
-  }
-  result = avformat_find_stream_info(reader.format, probe_options.data());
-  for (auto& probe : probe_options)
-    av_dict_free(&probe);
-  if (result < 0)
-    return reader.Error("Cannot inspect camera preview", result);
-  const int index = av_find_best_stream(reader.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
-  if (index < 0)
-    return reader.Error("Camera preview has no video", index);
+  const auto opened = OpenVideoStream(reader, source, live, maximum_source_pixels, false);
+  if (!opened.ok())
+    return opened.status();
+  const int index = *opened;
   auto* stream = reader.format->streams[index];
   const auto* parameters = stream->codecpar;
-  if ((parameters->codec_id != AV_CODEC_ID_H264 && parameters->codec_id != AV_CODEC_ID_HEVC) || parameters->width < 2 ||
-      parameters->height < 2 || int64_t(parameters->width) * parameters->height > maximum_source_pixels)
-    return absl::InvalidArgumentError("Camera preview requires bounded H.264 or HEVC video");
   if (select_crop) {
     if (region)
       return absl::InvalidArgumentError("Choose one camera crop");
@@ -123,7 +180,7 @@ absl::StatusOr<VideoStill> ReadVideoStill(
   reader.decoder = avcodec_alloc_context3(codec);
   if (!codec || !reader.decoder)
     return absl::UnavailableError("Camera preview decoder unavailable");
-  result = avcodec_parameters_to_context(reader.decoder, parameters);
+  int result = avcodec_parameters_to_context(reader.decoder, parameters);
   if (result < 0)
     return reader.Error("Cannot configure camera preview", result);
   reader.decoder->thread_count = 1;
@@ -139,7 +196,7 @@ absl::StatusOr<VideoStill> ReadVideoStill(
     return reader.Error("Cannot seek camera preview", result);
   bool draining = false;
   for (;;) {
-    status = reader.Check();
+    auto status = reader.Check();
     if (!status.ok())
       return status;
     result = avcodec_receive_frame(reader.decoder, reader.frame);
