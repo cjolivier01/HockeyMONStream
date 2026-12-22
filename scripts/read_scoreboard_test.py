@@ -100,6 +100,36 @@ class ScoreboardTest(unittest.TestCase):
         draw(board, SPEC["fields"]["home_score"]["number"]["digits"][0], SYMBOLS[2])
         self.assertIsNone(read_fields(board, self.layout)["home_score"])
 
+    def test_clock_mapping_diagnostics(self):
+        numeral = "Use Digit for each numeral, left to right. "
+        colon = "Use Lit separator for the upper and lower colon dots."
+        decimal = "Use Lit separator for the decimal point."
+        implicit = "Leave Lit separator empty for an implicit decimal."
+        field = "away_penalty_1_clock"
+        for pattern, spec, expected in (
+            ("m:ss", {"digits": CELLS[:1]}, "has 1 of 3 Digit boxes and 0 of 2 Lit separator boxes. " + numeral + colon),
+            ("mm:ss", {}, "has 0 of 4 Digit boxes and 0 of 2 Lit separator boxes. " + numeral + colon),
+            ("s.t", {"digits": [], "dots": DOTS}, "has 0 of 2 Digit boxes and 2 of 1 Lit separator boxes. " + numeral + decimal + " Remove the extra boxes."),
+            ("ss.t", {"digits": CELLS + CELLS[:1]}, "has 5 of 3 Digit boxes and 0 of 1 Lit separator boxes. " + numeral + decimal + " Remove the extra boxes."),
+            ("ss.t", {"implicit_decimal": True, "digits": CELLS[:3], "dots": DOTS[:1]},
+             "has 3 of 3 Digit boxes and 1 of 0 Lit separator boxes. " + numeral + implicit + " Remove the extra boxes."),
+            ("ss.t", {"implicit_decimal": True, "digits": CELLS[:3], "dark_dots": DOTS[:1]},
+             "has 1 of 2 Dark separator boxes and 0 Blank digit boxes. Map both unlit colon dots as Dark separator and at least one unused digit as Blank digit."),
+        ):
+            with self.subTest(pattern=pattern, spec=spec), self.assertRaises(ValueError) as error:
+                validate_profile({**SPEC, "fields": {field: {pattern: spec}}})
+            self.assertEqual(str(error.exception), f"Away penalty 1 clock ({pattern}) {expected}")
+
+        for spec, message in (
+            ({"digits": list(reversed(CELLS[:3])), "dots": DOTS}, "Digits must be ordered left to right"),
+            ({"digits": CELLS[:3], "dots": [DOTS[0], DOTS[0]]}, "Duplicate clock separator cell"),
+            ({"digits": CELLS[:3], "dots": None}, "Expected a list of boxes for each box type"),
+            ({"digits": [CELLS[0][:3], *CELLS[1:3]], "dots": DOTS}, "Cell must be [x, y, width, height] in layout pixels"),
+        ):
+            with self.subTest(spec=spec), self.assertRaises(ValueError) as error:
+                validate_profile({**SPEC, "fields": {field: {"m:ss": spec}}})
+            self.assertEqual(str(error.exception), "Away penalty 1 clock (m:ss): " + message)
+
     def test_red_clock_with_implicit_decimal(self):
         profile = deepcopy(SPEC)
         profile["illumination"] = "red"

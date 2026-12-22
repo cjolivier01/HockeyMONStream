@@ -16,12 +16,12 @@ def size_pair(value):
     return tuple(value)
 
 
-def rectangle(value, size):
+def rectangle(value, size, label):
     if not isinstance(value, list) or len(value) != 4 or any(type(n) is not int for n in value):
-        raise ValueError("cell must be [x, y, width, height] in layout pixels")
+        raise ValueError(f"{label}: Cell must be [x, y, width, height] in layout pixels")
     x, y, w, h = value
     if min(x, y) < 0 or min(w, h) < 1 or max(w, h) > 512 or x + w > size[0] or y + h > size[1]:
-        raise ValueError(f"cell outside layout: {value}")
+        raise ValueError(f"{label}: Cell outside layout: {value}")
     return tuple(value)
 
 
@@ -39,44 +39,69 @@ CLOCK_CELLS = {"m:ss": (3, 2), "mm:ss": (4, 2), "s.t": (2, 1), "ss.t": (3, 1)}
 
 def parse_display(field, pattern, spec, size):
     clock = field.endswith("_clock")
+    label = f"{field.replace('_', ' ').capitalize()} ({pattern})"
     allowed = {"digits", "dots", "dark_dots", "blank_digits", "implicit_decimal"} if clock else {"digits"}
-    if not isinstance(spec, dict) or "digits" not in spec or set(spec) - allowed:
-        raise ValueError(f"invalid cells for {field} format {pattern}")
-    boxes = spec["digits"]
-    if not isinstance(boxes, list) or not 1 <= len(boxes) <= (4 if clock else 3):
-        raise ValueError(f"invalid digit count for {field}")
-    digits = tuple(rectangle(c, size) for c in boxes)
-    if any(w < 3 or h < 5 for _, _, w, h in digits):
-        raise ValueError(f"digit cells too small for {field}")
-    if any(a[0] + a[2] / 2 >= b[0] + b[2] / 2 for a, b in pairwise(digits)):
-        raise ValueError(f"digits must run left to right for {field}")
-    dots, dark = spec.get("dots", []), spec.get("dark_dots", [])
-    if not isinstance(dots, list) or not isinstance(dark, list) or len(dark) > 2:
-        raise ValueError(f"invalid separator dots for {field}")
+    if not isinstance(spec, dict) or set(spec) - allowed:
+        raise ValueError(f"{label}: Invalid display properties")
+    if clock and pattern not in CLOCK_CELLS:
+        raise ValueError(f"{label}: Unknown clock format")
+    if not clock and pattern != "number":
+        raise ValueError(f"{label}: Expected numeric scoreboard display")
+
+    boxes, dots = spec.get("digits", []), spec.get("dots", [])
+    dark, blank = spec.get("dark_dots", []), spec.get("blank_digits", [])
+    if not all(isinstance(value, list) for value in (boxes, dots, dark, blank)):
+        raise ValueError(f"{label}: Expected a list of boxes for each box type")
     implicit = spec.get("implicit_decimal", False)
     if type(implicit) is not bool or ("implicit_decimal" in spec and pattern not in ("s.t", "ss.t")):
-        raise ValueError("An implicit decimal is only valid for a tenths display")
-    if implicit and (dots or len(dark) != 2):
-        raise ValueError("An implicit decimal requires two dark colon cells and no lit dots")
-    expected_dots = 1 if implicit else len(dots)
-    if clock and CLOCK_CELLS.get(pattern) != (len(digits), expected_dots):
-        raise ValueError(f"invalid clock cells for {field} format {pattern}")
-    if not clock and pattern != "number":
-        raise ValueError(f"expected number format for {field}")
-    dots = tuple(rectangle(c, size) for c in dots)
-    dark = tuple(rectangle(c, size) for c in dark)
+        raise ValueError(f"{label}: An implicit decimal is only valid for a tenths display")
+
+    if clock:
+        digit_count, dot_count = CLOCK_CELLS[pattern]
+        if implicit:
+            dot_count = 0
+        if len(boxes) != digit_count or len(dots) != dot_count:
+            message = (
+                f"{label} has {len(boxes)} of {digit_count} Digit boxes and {len(dots)} of {dot_count} Lit separator boxes. "
+                "Use Digit for each numeral, left to right. "
+            )
+            if implicit:
+                message += "Leave Lit separator empty for an implicit decimal."
+            elif ":" in pattern:
+                message += "Use Lit separator for the upper and lower colon dots."
+            else:
+                message += "Use Lit separator for the decimal point."
+            if len(boxes) > digit_count or len(dots) > dot_count:
+                message += " Remove the extra boxes."
+            raise ValueError(message)
+    elif not boxes:
+        raise ValueError(f"{label}: Display has no digits")
+    elif len(boxes) > 3:
+        raise ValueError(f"{label}: Too many cells in display")
+
+    digits = tuple(rectangle(c, size, label) for c in boxes)
+    if any(w < 3 or h < 5 for _, _, w, h in digits):
+        raise ValueError(f"{label}: Digit cells too small")
+    if any(a[0] + a[2] / 2 >= b[0] + b[2] / 2 for a, b in pairwise(digits)):
+        raise ValueError(f"{label}: Digits must be ordered left to right")
+    if implicit and (len(dark) != 2 or not blank):
+        raise ValueError(
+            f"{label} has {len(dark)} of 2 Dark separator boxes and {len(blank)} Blank digit boxes. "
+            "Map both unlit colon dots as Dark separator and at least one unused digit as Blank digit."
+        )
+    if len(dark) > 2 or len(blank) > 4:
+        raise ValueError(f"{label}: Too many cells in display")
+    dots = tuple(rectangle(c, size, label) for c in dots)
+    dark = tuple(rectangle(c, size, label) for c in dark)
     if any(w * h > 4096 for _, _, w, h in dots + dark):
-        raise ValueError(f"separator area exceeds 4096 pixels for {field}")
+        raise ValueError(f"{label}: Separator area exceeds 4096 pixels")
     if len(set(dots + dark)) != len(dots) + len(dark):
-        raise ValueError(f"duplicate separator cells for {field}")
-    blank = spec.get("blank_digits", [])
-    if not isinstance(blank, list) or len(blank) > 4:
-        raise ValueError(f"invalid blank cells for {field}")
-    blank = tuple(rectangle(c, size) for c in blank)
+        raise ValueError(f"{label}: Duplicate clock separator cell")
+    blank = tuple(rectangle(c, size, label) for c in blank)
     if any(w < 3 or h < 5 for _, _, w, h in blank):
-        raise ValueError(f"blank digit cells too small for {field}")
-    if implicit and (not blank or set(blank).intersection(digits)):
-        raise ValueError("An implicit decimal requires a separate blank digit")
+        raise ValueError(f"{label}: Blank digit cells too small")
+    if implicit and set(blank).intersection(digits):
+        raise ValueError(f"{label}: Implicit decimal requires a separate blank digit")
     return Display(pattern, digits, dots, dark, blank)
 
 
