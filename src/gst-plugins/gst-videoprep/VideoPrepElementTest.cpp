@@ -127,7 +127,7 @@ void RunRefusal(const char* module) {
   gst_caps_unref(caps);
   g_assert_cmpint(gst_element_set_state(graph, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
   // The fixture fails on anything but one in-place GPU surface, and this header describes none.
-  const auto push = [&](std::atomic<int>* released, GstClockTime pts) {
+  const auto invalid = [](std::atomic<int>* released, GstClockTime pts) {
     const NvBufSurface none{};
     GstBuffer* input = gst_buffer_new_allocate(nullptr, sizeof(none), nullptr);
     gst_buffer_fill(input, 0, &none, sizeof(none));
@@ -137,22 +137,34 @@ void RunRefusal(const char* module) {
         GST_MINI_OBJECT_CAST(input),
         [](gpointer count, GstMiniObject*) { ++*static_cast<std::atomic<int>*>(count); },
         released);
-    g_assert_cmpint(gst_app_src_push_buffer(GST_APP_SRC(source), input), ==, GST_FLOW_OK);
+    return input;
   };
   std::atomic<int> failed{0}, late{0};
-  push(&failed, GST_SECOND);
+  g_assert_cmpint(gst_app_src_push_buffer(GST_APP_SRC(source), invalid(&failed, GST_SECOND)), ==, GST_FLOW_OK);
+  // The element reports the failure itself. The source may report one of its own beside it, when
+  // the worker failed before the first buffer's flow was read.
   auto* bus = gst_element_get_bus(graph);
-  auto* error = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, GST_MESSAGE_ERROR);
-  g_assert_nonnull(error);
-  g_assert_true(GST_MESSAGE_SRC(error) == GST_OBJECT(prep));
-  gst_message_unref(error);
+  bool reported = false;
+  for (const gint64 until = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+       !reported && g_get_monotonic_time() < until;) {
+    if (auto* error = gst_bus_timed_pop_filtered(bus, 100 * GST_MSECOND, GST_MESSAGE_ERROR)) {
+      reported = GST_MESSAGE_SRC(error) == GST_OBJECT(prep);
+      gst_message_unref(error);
+    }
+  }
+  g_assert_true(reported);
   gst_object_unref(bus);
-  push(&late, 2 * GST_SECOND);
+  // The next input goes to the element's own pad, so that it arrives whether or not the source
+  // has stopped. The element refuses it, and the reference it was given is gone when it returns.
+  GstPad* input_pad = gst_element_get_static_pad(prep, "sink");
+  g_assert_cmpint(gst_pad_chain(input_pad, invalid(&late, 2 * GST_SECOND)), ==, GST_FLOW_ERROR);
+  gst_object_unref(input_pad);
+  g_assert_cmpint(late, ==, 1);
+  // The input that failed is the worker's to release.
   const gint64 deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
-  while ((failed == 0 || late == 0) && g_get_monotonic_time() < deadline)
+  while (failed == 0 && g_get_monotonic_time() < deadline)
     g_usleep(1000);
   g_assert_cmpint(failed, ==, 1);
-  g_assert_cmpint(late, ==, 1);
   g_assert_cmpint(gst_element_set_state(graph, GST_STATE_NULL), !=, GST_STATE_CHANGE_FAILURE);
   gst_object_unref(graph);
 }
