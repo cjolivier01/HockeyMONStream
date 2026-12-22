@@ -1,5 +1,6 @@
 #include "hstream/src/libs/scoreboard/ScoreboardMapFrame.h"
 
+#include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
@@ -31,6 +32,9 @@ absl::StatusOr<std::array<Camera, 2>> Cameras(
     const LayoutFrameSources* authorized) {
   std::array<Camera, 2> result;
   try {
+    auto offsets = get_node(config, "game.stitching.frame_offsets");
+    if (!offsets || !offsets->IsMap())
+      offsets = get_node(config, "stitching.frame_offsets");
     for (int i = 0; i < 2; ++i) {
       const std::string role = i ? "right" : "left";
       const auto list = config["game"]["videos"][role];
@@ -50,14 +54,13 @@ absl::StatusOr<std::array<Camera, 2>> Cameras(
       }
       for (const auto& file : camera.files) {
         std::error_code error;
-        if (!fs::is_regular_file(file, error))
+        if (!fs::is_regular_file(file, error) || fs::file_size(file, error) == 0 || error)
           return absl::FailedPreconditionError(
               "Restore the " + role + " game recording to generate a scoreboard frame.");
       }
-      const auto offsets = config["game"]["stitching"]["frame_offsets"];
-      if (!offsets.IsMap() || !offsets[role].IsScalar())
+      if (!offsets || !offsets->IsMap() || !(*offsets)[role].IsScalar())
         return absl::FailedPreconditionError("Run stitching calibration to synchronize the two cameras.");
-      camera.frame_offset = offsets[role].as<double>();
+      camera.frame_offset = (*offsets)[role].as<double>();
       if (!std::isfinite(camera.frame_offset) || camera.frame_offset < 0)
         return absl::FailedPreconditionError("Run stitching calibration to update the camera offsets.");
     }
