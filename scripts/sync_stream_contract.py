@@ -1570,6 +1570,11 @@ def generate(root, *, native_revision=None, include_revision=True):
         "calibration_stages": calibration_stages(root),
         "highlight_defaults": {"base_name": highlight_base_name},
         "scoreboard_camera_defaults": baseline["rink"]["scoreboard"]["camera"],
+        "scoreboard_rink_mask_defaults": {
+            "selection": baseline["stitching"]["rink_mask_frame_time_default"],
+            "limits": baseline["stitching"]["rink_mask_input"],
+            "rink_selections": {key: rink["rink_mask_frame_time"] for key, rink in baseline["stitching"]["rink_configs"].items() if rink.get("rink_mask_frame_time") is not None},
+        },
         "stitching_experiments": baseline["hstream_ui"]["stitching_experiments"],
         "workflow_defaults": {
             key: baseline["workflow"][key]
