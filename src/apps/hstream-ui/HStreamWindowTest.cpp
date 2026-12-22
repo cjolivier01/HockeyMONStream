@@ -21091,6 +21091,48 @@ bool verify_amd_telemetry_play(
   return true;
 }
 
+// The Rotation control during an AMD Play on the shared graph, which a run that records telemetry is. The
+// desktop authorizes the rotation, the runner takes the stitcher's epoch and says so, the desktop commits,
+// the changed output's rink mask is made, and the run goes on. HSTREAM_UI_E2E_AMD_ROTATE=1 asks for it.
+bool rotate_amd_program(HStreamWindow* window) {
+  auto* rotate = require_child<QSlider>(window, "cameraSlider_Stitch_Rotate_Degrees");
+  if (!rotate || !expect(rotate->isEnabled(), "The Rotation control must be enabled during AMD Play"))
+    return false;
+  const auto output = [&] { return window->completeLogText(); };
+  const auto stopped = [&] { return window->pipelineStateText() == "STOPPED"; };
+  const int turned = rotate->value() + (rotate->value() + 2 <= rotate->maximum() ? 2 : -2);
+  const QString applied = QString("camera control Stitch_Rotate_Degrees=%1 apply=").arg(turned);
+  const int masks = output().count("HSTREAM_CALIBRATION stage=rink-mask status=complete");
+  rotate->setValue(turned);
+  if (!expect(
+          QTest::qWaitFor(
+              [&] {
+                return window->logText().contains(applied + "live") || window->logText().contains(applied + "failed") ||
+                    stopped();
+              },
+              60000) &&
+              window->logText().contains(applied + "live") && !stopped(),
+          "AMD Play must apply the Rotation control to the running graph"))
+    return false;
+  if (!expect(
+          QTest::qWaitFor(
+              [&] {
+                return output().count("HSTREAM_CALIBRATION stage=rink-mask status=complete") > masks || stopped();
+              },
+              120000) &&
+              !stopped(),
+          "AMD Play must make the turned output's rink mask"))
+    return false;
+  const int frames = output().count("HSTREAM_AMD_FRAME ");
+  if (!expect(
+          QTest::qWaitFor([&] { return output().count("HSTREAM_AMD_FRAME ") > frames + 10 || stopped(); }, 60000) &&
+              !stopped(),
+          "AMD Play must go on at the turned rotation"))
+    return false;
+  std::cout << "AMD_UI_ROTATED control=" << turned << '\n';
+  return true;
+}
+
 // Opt-in hardware qualification. Use a private copy of a calibrated game:
 // ordinary desktop controls save next-run choices into that game's config.
 bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) {
@@ -21200,6 +21242,8 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
                 frame_count() > frames_at_cancel && !window->completeLogText().contains("pipeline stop requested"),
             "Canceling Stop must keep checked Play processing frames"))
       return false;
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_ROTATE") && !rotate_amd_program(window))
+      return false;
   } else if (!exercise_amd_program_preview_controls(window, render, tabs, surface)) {
     return false;
   }
@@ -21238,6 +21282,22 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
             window->completeLogText().contains("All outputs published; run working files removed."),
             "Managed publication did not remove owned working files"))
       return false;
+  }
+  // After a rotation during Play the desktop takes the stitcher's mask pass for a calibration found in a running
+  // pipeline: it opens its progress window and waits for a playback restart. Neither backend's runner restarts
+  // for a rotation, so the desktop publishes nothing at the Stop that follows. That is the desktop's own
+  // behaviour, with either runner (docs/gpu-backend-parity-design.md, "Seen along the way"), so the rotation's
+  // check ends with the drained Stop and says what the desktop did.
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_ROTATE")) {
+    QString path, error;
+    const auto declined = [&] { return window->completeLogText().contains("Managed outputs not published"); };
+    const auto published = [&] { return receipt && completed_managed_telemetry_receipt(*receipt, &path, &error); };
+    QTest::qWaitFor([&] { return declined() || published(); }, 60000);
+    std::cout << "AMD_UI_ROTATED_STOP calibration-window="
+              << window->completeLogText().contains(
+                     "running pipeline discovered stitching calibration at stage rink-mask")
+              << " published=" << (!declined() && published()) << '\n';
+    return true;
   }
   return !receipt || verify_amd_telemetry_play(window, *receipt, game_id);
 }

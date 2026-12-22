@@ -897,6 +897,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   if (args.clip_end)
     Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, limit.value_or(0)));
   ClaimPipelineGame(launch.game, owned_game, owned_token);
+  // What a desktop that ended in the middle of a rotation left in the game.
+  if (Take(hm::program::ReconcileAbandonedLiveRotation(launch.game, launch.saved_game)))
+    launch =
+        Take(hm::program::LoadProgramLaunchConfig(args.game, application, args.options, args.settings_overlay, stages));
   const bool managed = !hm::publication::EnvironmentManifest().empty();
   // Other supervisors also set the parent PID. Desktop Play supplies its
   // overlay selection even with Render off or no preview layers selected.
@@ -1035,8 +1039,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              },
              [](std::string_view element, std::string_view property) {
                return hm::pipeline::is_allowlisted_runtime_property(element, property) &&
-                   property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon" &&
-                   property != "scoreboard-reselect";
+                   property != "scoreboard-perspective-polygon" && property != "scoreboard-reselect";
              }}));
     if (args.clip_end)
       g_print("HSTREAM_CLIP_RESULT reason=%s\n", completed.reason);
@@ -1585,7 +1588,13 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       seeking.camera_start_ns[camera] =
           Take(hm::program::CameraStartNs(launch.frame_offsets[camera], info.fps_n, info.fps_d));
     }
-    const auto seed_camera = [&seeking](uint64_t position, const std::function<bool(const std::string&)>& apply) {
+    // A recording fits the stitched output the run is on at the seek, which a
+    // rotation during the run has changed from the launch's.
+    const auto seed_camera = [&seeking](
+                                 uint64_t position,
+                                 const std::string& output_generation,
+                                 const std::function<bool(const std::string&)>& apply) {
+      seeking.output_generation = output_generation;
       const auto began = std::chrono::steady_clock::now();
       std::vector<hm::program::PassedRecording> passed;
       const auto found = hm::program::SeedFromRecording(seeking, position, apply, &passed);
@@ -1680,14 +1689,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              &overlay_state,
              drawing,
              // What a running graph may be told by name: the list the NVIDIA
-             // application keeps, less three properties this runner has no
-             // owner for yet. The stitched output's epoch belongs to live
-             // rotation, and the scoreboard's corners and their selection to
-             // the interactive selector.
+             // application keeps, less two properties this runner has no
+             // owner for yet. The scoreboard's corners and their selection
+             // belong to the interactive selector. The stitched output's
+             // epoch, which is the desktop's rotation control, the runner
+             // checks against the game before it sets it.
              [](std::string_view element, std::string_view property) {
                return hm::pipeline::is_allowlisted_runtime_property(element, property) &&
-                   property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon" &&
-                   property != "scoreboard-reselect";
+                   property != "scoreboard-perspective-polygon" && property != "scoreboard-reselect";
              },
              seed_camera,
              // The screen's graph panel shows the runner's graph, read when it

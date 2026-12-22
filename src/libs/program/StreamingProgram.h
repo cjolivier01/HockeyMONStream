@@ -171,10 +171,12 @@ struct StreamingProgramRequest {
   std::function<bool(std::string_view, std::string_view)> runtime_property;
   // At a seek, gives the play tracker the camera a recording of the game
   // holds for the new place. It is called with that place on the game's
-  // clock and with what hands a recorded state to the play tracker, which
-  // says whether the play tracker took it. It reports what it found. Without
-  // it, or where it finds nothing, the camera stays where the run left it.
-  std::function<void(uint64_t, const std::function<bool(const std::string&)>&)> seed_camera;
+  // clock, with the generation of the stitched output the run is on, which a
+  // live rotation changes, and with what hands a recorded state to the play
+  // tracker, which says whether the play tracker took it. It reports what it
+  // found. Without it, or where it finds nothing, the camera stays where the
+  // run left it.
+  std::function<void(uint64_t, const std::string&, const std::function<bool(const std::string&)>&)> seed_camera;
   // Given the graph's elements and links once the graph plays, and again
   // after a seek has replaced the cameras' elements. For a terminal screen
   // that shows the graph.

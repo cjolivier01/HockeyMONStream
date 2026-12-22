@@ -12,6 +12,7 @@
 #include "hstream/src/libs/dsbase/SdkEnumCode.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
+#include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
 namespace hm::program {
 namespace {
@@ -54,9 +55,11 @@ struct VaProgramBridge::Impl {
   // lives on the worker with the stream.
   bool players_layer = false, play_layer = false;
   std::optional<playcropper::VaPreviewLayers> layers;
-  // The Rink layer's mask and its drawer, which lives on the worker too.
+  // The Rink layer's mask and its drawer, which lives on the worker too, and
+  // the stitched output the mask is of.
   std::shared_ptr<const gpu_preview::RinkMaskImage> rink_image;
   std::optional<playcropper::VaPreviewRinkMask> rink_tint;
+  std::string rink_generation, rink_authorization;
   bool rink_layer = false;
   // A Stitched or source preview converts nothing while it is hidden, nor a
   // picture older than its selection: `visible_from` is the selection's first
@@ -166,7 +169,10 @@ struct VaProgramBridge::Impl {
     std::function<absl::Status(const playcropper::YuvOutput&)> under;
     if (layers_frame && (rink_layer || players_layer || play_layer))
       under = [&](const playcropper::YuvOutput& picture) -> absl::Status {
-        if (rink_layer) {
+        // The mask is one stitched output's. A frame of another, which a live
+        // rotation puts next to it, is not tinted with it.
+        const auto* output = rink_layer ? stitching::find_stitched_output_generation_meta(layers_frame) : nullptr;
+        if (output && output->generation() == rink_generation && output->authorization_id() == rink_authorization) {
           const auto tinted = rink_tint->Draw(picture, layers_frame, stream->value, panorama);
           if (!tinted.ok())
             return tinted;
@@ -768,7 +774,9 @@ absl::Status VaProgramBridge::SetPreviewLayers(
     bool players,
     bool play,
     std::shared_ptr<const gpu_preview::RinkMaskImage> rink,
-    std::string rink_record) {
+    std::string rink_record,
+    std::string rink_generation,
+    std::string rink_authorization) {
   return impl_->Control([&] {
     if (impl_->config.kind != VaProgramSinkKind::kPreview)
       return absl::FailedPreconditionError("The diagnostic layers are drawn on a preview");
@@ -786,6 +794,8 @@ absl::Status VaProgramBridge::SetPreviewLayers(
       impl_->rink_tint.emplace(impl_->rink_image, rink_record);
     }
     impl_->rink_layer = rink != nullptr;
+    impl_->rink_generation = std::move(rink_generation);
+    impl_->rink_authorization = std::move(rink_authorization);
     return absl::OkStatus();
   });
 }

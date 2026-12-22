@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -20,6 +21,7 @@
 #include <thread>
 
 #include "absl/cleanup/cleanup.h"
+#include "absl/strings/str_cat.h"
 #include "hstream/src/apps/apps-common/EncoderDimensionFit.h"
 #include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/apps/apps-common/PreviewRouteOwner.h"
@@ -29,6 +31,8 @@
 #include "hstream/src/gst-plugins/gst-telemetry-replay/TelemetryReplayElement.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
+#include "hstream/src/libs/program/LiveRotationEpoch.h"
+#include "hstream/src/libs/program/OutputEpochs.h"
 #include "hstream/src/libs/program/PipelineInspector.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
@@ -42,7 +46,10 @@
 #include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
 
 namespace hm::program {
 namespace {
@@ -75,8 +82,19 @@ GstElement* Add(GstElement* graph, GstElement* element, const char* name) {
   return element;
 }
 struct Observations {
-  // Every frame carries the pinned calibration, applied rotation and canvas.
+  // Every frame carries the pinned calibration, the rotation applied to it and
+  // the canvas. This is the output the run is launched on.
   std::string generation;
+  // That output, and each one a live rotation gives the stitcher after it,
+  // with what became of the pairs the cameras were given. Read and written
+  // with the mutex held. `produced` is each output the stitcher has put out a
+  // frame of, in order.
+  std::optional<OutputEpochs> epochs;
+  std::vector<OutputEpoch> produced;
+  // Set where the run ends with a live rotation still pending: the pairs that
+  // waited behind the mask are not played, and their frames stop at the
+  // stitcher's source pad.
+  bool abandon = false;
   std::mutex mutex;
   std::condition_variable changed;
   uint64_t frames = 0, tracks = 0, progress_generation = 0;
@@ -102,22 +120,91 @@ struct Observations {
     self.changed.notify_all();
     return GST_PAD_PROBE_OK;
   }
-  static GstPadProbeReturn OnTracks(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
-    auto& self = *static_cast<Observations*>(data);
-    auto* batch = gst_buffer_get_nvds_batch_meta(GST_PAD_PROBE_INFO_BUFFER(info));
-    auto* frame = batch && batch->num_frames_in_batch == 1 && batch->frame_meta_list
+  // The output a buffer's one frame names, if it names one.
+  static std::optional<OutputEpoch> Named(GstBuffer* buffer, NvDsFrameMeta** frame = nullptr) {
+    auto* batch = gst_buffer_get_nvds_batch_meta(buffer);
+    auto* only = batch && batch->num_frames_in_batch == 1 && batch->frame_meta_list
         ? static_cast<NvDsFrameMeta*>(batch->frame_meta_list->data)
         : nullptr;
-    const auto* epoch = frame ? stitching::find_stitched_output_generation_meta(frame) : nullptr;
-    if (!epoch || epoch->generation() != self.generation) {
-      auto* element = gst_pad_get_parent_element(pad);
-      GST_ELEMENT_ERROR(
-          element, STREAM, FAILED, ("The stitched frame belongs to a different output generation"), (nullptr));
-      gst_object_unref(element);
-      return GST_PAD_PROBE_DROP;
+    if (frame)
+      *frame = only;
+    const auto* epoch = only ? stitching::find_stitched_output_generation_meta(only) : nullptr;
+    if (!epoch)
+      return std::nullopt;
+    return OutputEpoch{epoch->generation(), epoch->authorization_id()};
+  }
+  static GstPadProbeReturn Fail(GstPad* pad, const absl::Status& status) {
+    auto* element = gst_pad_get_parent_element(pad);
+    GST_ELEMENT_ERROR(element, STREAM, FAILED, ("%s", std::string(status.message()).c_str()), (nullptr));
+    gst_object_unref(element);
+    return GST_PAD_PROBE_DROP;
+  }
+  // A batch of the cameras reaches the stitcher.
+  static GstPadProbeReturn OnEntered(GstPad*, GstPadProbeInfo*, gpointer data) {
+    auto& self = *static_cast<Observations*>(data);
+    std::lock_guard lock(self.mutex);
+    self.epochs->Entered();
+    return GST_PAD_PROBE_OK;
+  }
+  // A frame leaves the stitcher. It is of the output the run is on, or of one
+  // a live rotation has given the stitcher since: `epochs` says which pairs it
+  // can be of, and counts the pairs before it that put out no frame.
+  static GstPadProbeReturn OnStitched(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<Observations*>(data);
+    NvDsFrameMeta* frame = nullptr;
+    const auto named = Named(GST_PAD_PROBE_INFO_BUFFER(info), &frame);
+    absl::Status status = named
+        ? absl::OkStatus()
+        : absl::FailedPreconditionError("The stitched frame belongs to a different output generation");
+    uint64_t passed = 0;
+    if (status.ok()) {
+      std::lock_guard lock(self.mutex);
+      if (self.abandon)
+        return GST_PAD_PROBE_DROP;
+      // The pair's time is the frame's own. The buffer's is the mux's count.
+      const auto stitched = self.epochs->Stitched(frame->buf_pts, *named);
+      status = stitched.status();
+      if (stitched.ok()) {
+        passed = *stitched;
+        if (self.produced.empty() || !(self.produced.back() == *named))
+          self.produced.push_back(*named);
+      }
     }
+    if (!status.ok())
+      return Fail(pad, status);
+    // The stitcher dropped the pairs before this one, which it does under a
+    // superseded publication. The tracker takes sequential frames only, so its
+    // stream is ended and started again ahead of this frame, in the stream's
+    // own order, as it is at a seek. Object ids go on counting.
+    if (passed &&
+        (!gst_pad_push_event(pad, gst_nvevent_new_pad_deleted(0)) ||
+         !gst_pad_push_event(pad, gst_nvevent_new_pad_added(0))))
+      return Fail(pad, absl::InternalError("The tracker's stream could not be started again after dropped pairs"));
+    self.changed.notify_all();
+    return GST_PAD_PROBE_OK;
+  }
+  static GstPadProbeReturn OnTracks(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<Observations*>(data);
+    NvDsFrameMeta* frame = nullptr;
+    const auto named = Named(GST_PAD_PROBE_INFO_BUFFER(info), &frame);
+    bool produced = false;
+    if (named) {
+      // The frame is the one that left the stitcher, or the Program path's
+      // copy of it: of an output the stitcher has put out.
+      std::lock_guard lock(self.mutex);
+      produced = std::find(self.produced.begin(), self.produced.end(), *named) != self.produced.end();
+    }
+    if (!produced)
+      return Fail(pad, absl::FailedPreconditionError("The stitched frame belongs to a different output generation"));
     self.tracks += frame->num_obj_meta;
     return GST_PAD_PROBE_OK;
+  }
+  // Attached to a stitcher before the graph starts.
+  void Watch(GstElement* stitch) {
+    Pad in(gst_element_get_static_pad(stitch, "sink"), gst_object_unref);
+    Pad out(gst_element_get_static_pad(stitch, "src"), gst_object_unref);
+    gst_pad_add_probe(in.get(), GST_PAD_PROBE_TYPE_BUFFER, OnEntered, this, nullptr);
+    gst_pad_add_probe(out.get(), GST_PAD_PROBE_TYPE_BUFFER, OnStitched, this, nullptr);
   }
 };
 // Adds entries, each led by a semicolon, to an element's private settings
@@ -201,6 +288,15 @@ GstElement* AttachCameraPreviews(GstElement* graph, GstElement* stitch, const St
   return cameras;
 }
 
+// The bounds of the frame a game keeps for a rink mask of a selected recording
+// time, from the configuration. None where the mask's time is `auto`: that
+// mask is made from the frame being stitched.
+std::optional<stitching::RinkMaskInputLimits> KeptMaskFrame(const ProgramLaunchConfig& launch) {
+  if (Take(stitching::read_rink_mask_frame_time(launch.configuration.values)) == "auto")
+    return std::nullopt;
+  return Take(stitching::ReadRinkMaskInputLimits(launch.configuration.values));
+}
+
 void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest& r, double rotation) {
   const auto& launch = r.launch;
   const auto& amd = launch.amd;
@@ -214,13 +310,29 @@ void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest
   // sources, since it did not read their depth to make it.
   g_print("HSTREAM_HIGH_BIT_DEPTH mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0\n");
   std::ostringstream stitch_properties;
-  stitch_properties << "one-pass-mode=0;high-bit-depth=1;fused-rgb10-remap=1;blend-mode=" << launch.blend.mode
+  // Program's stitcher runs as the NVIDIA application's does: in one pass,
+  // making the rink mask of an output that has none. With the saved maps and
+  // the saved mask that solves nothing and makes nothing. It is what lets a
+  // live rotation, which gives the stitcher another output while it plays,
+  // have that output's mask made before a frame of it leaves the stitcher.
+  // Stitched playback binds no mask to its picture, and its stitcher makes none.
+  stitch_properties << "one-pass-mode=" << !r.stitching_only
+                    << ";high-bit-depth=1;fused-rgb10-remap=1;blend-mode=" << launch.blend.mode
                     << ";blend-feather-fraction=" << launch.blend.feather_fraction
                     << ";max-output-width=" << r.calibration.max_output_width
                     << ";use-cuda-pano-n=" << launch.use_cuda_pano_n
                     << ";compact-workspace=" << amd.compact_stitch_workspace;
   if (r.calibration.restart)
     stitch_properties << ExpectedHuginGenerationProperty(r.calibration.restart->hugin_generation);
+  if (!r.stitching_only) {
+    stitch_properties << ";calibrate-field-mask=1";
+    // A mask of a selected recording time is made again from the frame the
+    // game kept at that time, within these bounds, as the NVIDIA configurator
+    // gives them.
+    if (const auto kept = KeptMaskFrame(launch))
+      stitch_properties << ";rink-mask-input-max-raw-bytes=" << kept->max_raw_bytes
+                        << ";rink-mask-input-max-file-bytes=" << kept->max_file_bytes;
+  }
   // The stitcher turns the panorama by this angle after stitching, and names
   // the angle in each frame's output generation. Everything after it reads
   // that name: the saved rink mask, the scoreboard's corners and the rink map
@@ -277,6 +389,7 @@ ProgramElements AddStitchedPlaybackElements(
   ProgramElements result{};
   result.stitch = Add(graph, gst_element_factory_make("hmstitcher", "hmstitcher0"), "hmstitcher");
   ConfigurePlaybackStitcher(result.stitch, r, rotation);
+  observed.Watch(result.stitch);
   g_object_set(result.stitch, "high-bit-depth-output", TRUE, nullptr);
   result.cameras = AttachCameraPreviews(graph, result.stitch, r);
   const bool discard = r.outputs.front().kind == VaProgramSinkKind::kDiscard;
@@ -370,6 +483,7 @@ ProgramElements AddProgramElements(
     if (!output.panorama && output.camera < 0)
       handoffs.push_back(Add(graph, NewProgramHandoffSink(8 + amd.reader_queue_frames), "Program handoff"));
   ConfigurePlaybackStitcher(stitch, r, rotation);
+  observed.Watch(stitch);
   const auto stage = cfg["pipeline"];
   // With rink framing the play tracker also reads the game's reviewed rink
   // map from the game's directory, which it is given here.
@@ -613,6 +727,13 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   std::pair<int, int> canvas; // The stitcher's panorama.
   // The rotation of the stitched output, for Program as for Stitched playback.
   const double rotation = Take(ResolveCalibrationRotation(launch.configuration));
+  // A one-pass stitcher would carry out a saved view edit that is still
+  // pending. Such a game takes the calibration's way in, before Program.
+  Require(
+      r.stitching_only || !stitching::HasStitchingReframeIntent(launch.saved_game),
+      "The saved view edit requires calibration before loading stitch maps");
+  // What a live rotation is checked against: the maps this run loaded.
+  LiveRotationRun rotated;
   {
     auto artifacts = Take(stitching::lock_stitching_artifacts_for_load(launch.game.string(), r.calibration.max_output_width));
     Require(
@@ -623,7 +744,20 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     observed.generation = Take(stitching::stitched_output_generation_id(
         artifacts.generation_id, rotation, artifacts.canvas_size.width, artifacts.canvas_size.height));
     canvas = {int(artifacts.canvas_size.width), int(artifacts.canvas_size.height)};
+    rotated.game = launch.game;
+    rotated.hugin_generation = artifacts.generation_id;
+    rotated.width = static_cast<uint32_t>(artifacts.canvas_size.width);
+    rotated.height = static_cast<uint32_t>(artifacts.canvas_size.height);
+    rotated.makes_mask = !r.stitching_only;
+    // The stitcher reads a kept frame in the encoding of the precision it
+    // stitches in, which here is always the high one.
+    if (rotated.makes_mask && KeptMaskFrame(launch))
+      rotated.kept_frame_format = "half4-bits";
+    // A recording that is replayed is of the output the run is launched on.
+    if (launch.telemetry_replay)
+      rotated.fixed_output = observed.generation;
   }
+  observed.epochs.emplace(OutputEpoch{observed.generation, {}});
   if (r.calibration.restart && !r.stitching_only) {
     // Telemetry can announce its database during caps negotiation. Refuse a replaced mask before the graph
     // starts, and check the same fingerprint on the pixels the field-mask element adopts at its first frame.
@@ -970,6 +1104,14 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   absl::Status pipeline_status;
   auto& mutex = observed.mutex;
   auto& changed = observed.changed;
+  // The output the stitcher last put out a frame of, and whether another one
+  // it has been given since has yet to reach a frame.
+  const auto output_now = [&](bool* pending = nullptr) {
+    std::lock_guard lock(mutex);
+    if (pending)
+      *pending = observed.epochs->pending();
+    return observed.epochs->current();
+  };
   auto* bus = gst_element_get_bus(graph.get());
   // The bus has one reader at a time. A seek reads it itself while it
   // replaces the sources: it reserves the bus, and the monitor, which goes on
@@ -1039,18 +1181,34 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // output to take it. An output has taken a pair when its bridge has handed
   // the picture and the pair's audio to the output's own pipeline; an
   // archive's muxer may still hold the last picture. Read with the mutex held.
-  const auto settled = [&] {
-    return observed.frames == submitted && (!observed.program_end || observed.ended == submitted);
+  // A pair the stitcher dropped reaches no output. It drops pairs only while
+  // the publication of a changed output's mask is superseded.
+  const auto taken = [&](uint64_t pairs) {
+    return observed.frames == pairs && (!observed.program_end || observed.ended == pairs);
   };
+  const auto settled = [&] { return taken(submitted - observed.epochs->dropped()); };
+  // A live rotation is pending from the moment the stitcher is given another
+  // output until it puts out a frame of it. In between its worker can be
+  // making that output's rink mask, for seconds where the model runs on the
+  // CPU, and the pairs behind it wait for that, which no deadline of the run
+  // bounds. The run is then as quiet as it gets once every frame the stitcher
+  // has put out has been taken. Read with the mutex held.
+  const auto quiet = [&] { return observed.epochs->pending() ? taken(observed.epochs->stitched()) : settled(); };
   // A pause is acknowledged when the run has settled, each output's own
   // pipeline is paused, and the scoreboard camera's deadlines stand still. No
   // operation of the run is waiting then, so the process can be stopped for
-  // any length of time without a deadline running out under it.
+  // any length of time without a deadline running out under it. While a live
+  // rotation is pending the pairs behind the mask cannot settle, and the run
+  // is paused once it is quiet. The stitcher's worker goes on making the mask.
+  // A frame it puts out before the resume waits for the outputs: a paused
+  // output takes none, and waits for none. Stitched playback makes no mask.
+  // Where it drops its panorama, a pair that was on its way to the stitcher
+  // when the pause was asked for is counted as its frame comes.
   bool paused = false;
   const auto set_paused = [&](bool value) -> absl::Status {
     if (value) {
       std::unique_lock lock(mutex);
-      if (!changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || settled(); }))
+      if (!changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || quiet(); }))
         return absl::DeadlineExceededError("Timed out waiting for the Program outputs before a pause");
       if (!pipeline_status.ok())
         return pipeline_status;
@@ -1144,7 +1302,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // the video time of the runs before the current one, and the video time of
   // the current one: from its first pair to the end of the last pair the
   // source was given, on the recording's clock.
-  uint64_t earlier_frames = 0;
+  uint64_t earlier_frames = 0, earlier_dropped = 0;
   GstClockTime earlier_video = 0, covered = 0;
   // Where the run stands, from its start, on the recording's clock: the end
   // of the last pair the source was given, or the place a seek answered. A
@@ -1180,6 +1338,13 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         : launch.telemetry_replay                              ? "historical-telemetry"
         : !relative && static_cast<uint64_t>(amount) > horizon ? "position-out-of-range"
                                                                : nullptr;
+    // A seek flushes the graph, and the stitcher's worker may be making the
+    // mask of a changed output: asked again once that output plays, it moves.
+    if (!refused) {
+      std::lock_guard lock(mutex);
+      if (observed.epochs->pending())
+        refused = "rotation-pending";
+    }
     if (refused) {
       g_print("HSTREAM_SEEK status=failed generation=%" G_GUINT64_FORMAT " reason=%s\n", generation, refused);
       return false;
@@ -1213,6 +1378,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       earlier_frames += observed.frames;
       earlier_video += covered;
       observed.frames = observed.ended = observed.discarded = submitted = 0;
+      earlier_dropped += observed.epochs->dropped();
+      observed.epochs->Sought();
       covered = 0;
       std::fill(accepted.begin(), accepted.end(), 0);
       bus_reserved = true;
@@ -1284,7 +1451,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     // time, as the NVIDIA application seeds it: the event reaches the play
     // tracker before any pair of the new place does.
     if (r.seed_camera && *next)
-      r.seed_camera((*next)->time, [&](const std::string& checkpoint) {
+      r.seed_camera((*next)->time, output_now().generation, [&](const std::string& checkpoint) {
         return bool(gst_element_send_event(
             seek_camera,
             gst_event_new_custom(
@@ -1327,23 +1494,26 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // bit is set, as the NVIDIA application sets it for its Play layer.
   //
   // The Rink layer tints the ice with the saved field mask of the stitched
-  // output this run produces. The mask is read once, when the layer is first
-  // asked for, under the calibration's locks and against that output's
-  // generation, as the NVIDIA preview reads it. A mask that cannot be read is
-  // said once, in the NVIDIA preview's record, and the layer then draws
-  // nothing.
+  // output the run is on. The mask is read once for each output, when the
+  // layer is asked for while that output plays, under the calibration's locks
+  // and against that output's generation, as the NVIDIA preview reads it. A
+  // mask that cannot be read is said once, in the NVIDIA preview's record,
+  // and the layer then draws nothing. A preview tints only the frames of the
+  // output its mask was read for.
   std::shared_ptr<const gpu_preview::RinkMaskImage> rink_mask;
   std::string rink_mask_file;
-  bool rink_mask_tried = false;
-  const auto load_rink_mask = [&] {
-    if (rink_mask_tried)
+  std::optional<OutputEpoch> rink_mask_of;
+  bool rink_wanted = false;
+  const auto load_rink_mask = [&](const OutputEpoch& output) {
+    if (rink_mask_of && *rink_mask_of == output)
       return;
-    rink_mask_tried = true;
+    rink_mask_of = output;
+    rink_mask.reset();
     std::string file = (launch.game / "_hockeymon" / "rink_mask_0.png").string();
     gpu_preview::RinkMaskLoadResult loaded;
     const auto status = stitching::visit_current_field_mask(
         launch.game.string(),
-        observed.generation,
+        output.generation,
         r.calibration.invalidation_id.value_or(""),
         [&](const std::string& path) {
           file = path;
@@ -1416,9 +1586,19 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       flags = play ? flags | 2u : flags & ~2u;
       g_object_set(play_tracker, "preview-overlay-flags", flags, nullptr);
     }
-    if (rink)
-      load_rink_mask();
+    rink_wanted = rink;
+    if (rink) {
+      // While a live rotation is pending the saved mask is about to be
+      // replaced, and the stitcher's worker can hold the calibration's locks
+      // for as long as it takes to make the next one. The layer takes the
+      // mask of the changed output once that output plays.
+      bool pending = false;
+      const auto output = output_now(&pending);
+      if (!pending)
+        load_rink_mask(output);
+    }
     const auto mask = rink ? rink_mask : nullptr;
+    const auto of = rink_mask_of.value_or(OutputEpoch{});
     // Each preview says that it has the mask when it has put it on its
     // device, which is at the first picture it tints, or that its device
     // could not take it. This is how both records begin.
@@ -1426,8 +1606,22 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       return mask ? "HSTREAM_PREVIEW_OVERLAY channel=" + std::string(channel) + " rink-mask=" + rink_mask_file
                   : std::string();
     };
-    const auto status = shown->SetPreviewLayers(players, play, mask, record(main_channel));
-    return status.ok() && stitched ? stitched->SetPreviewLayers(players, play, mask, record("stitched")) : status;
+    const auto status =
+        shown->SetPreviewLayers(players, play, mask, record(main_channel), of.generation, of.authorization);
+    return status.ok() && stitched
+        ? stitched->SetPreviewLayers(players, play, mask, record("stitched"), of.generation, of.authorization)
+        : status;
+  };
+  // After a live rotation the Rink layer takes the changed output's mask.
+  const auto follow_rink_mask = [&]() -> absl::Status {
+    if (!rink_wanted || !shown)
+      return absl::OkStatus();
+    bool pending = false;
+    const auto output = output_now(&pending);
+    if (pending || (rink_mask_of && *rink_mask_of == output))
+      return absl::OkStatus();
+    const auto& layers = r.overlays->selection();
+    return set_layers(layers.players, layers.play, layers.rink);
   };
   const auto select_preview = [&](const std::string& channel, uint64_t generation) -> absl::Status {
     if (!desktop) {
@@ -1511,6 +1705,48 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       gst_element_set_state(graph.get(), GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE
           ? absl::InternalError("Program graph failed to enter PLAYING")
           : absl::OkStatus());
+  // The desktop's rotation control during a run: the stitcher's epoch, which
+  // names the authorization the desktop wrote into the game. It is the last
+  // assignment of its command, so that nothing after it can fail and have it
+  // put back when a frame may already carry it. It is checked against the
+  // game before anything is set (`AdmitLiveRotation`), and a refusal changes
+  // nothing: the desktop then takes its authorization back.
+  const auto admit_rotation =
+      [&](const std::vector<PropertyAssignment>& assignments, bool* admitted, std::string* record) -> absl::Status {
+    for (size_t index = 0; index < assignments.size(); ++index) {
+      const auto& assignment = assignments[index];
+      if (assignment.element != "hmstitcher0" || assignment.property != "stitched-output-epoch" ||
+          !r.runtime_property(assignment.element, assignment.property))
+        continue;
+      const auto refuse = [&](absl::StatusCode code, std::string_view reason) {
+        return absl::Status(code, absl::StrCat(assignment.element, " ", assignment.property, ": ", reason));
+      };
+      if (index + 1 != assignments.size())
+        return refuse(absl::StatusCode::kFailedPrecondition, "the stitched output's epoch is the last of its command");
+      if (paused)
+        return refuse(
+            absl::StatusCode::kFailedPrecondition, "the stitched output is not turned while the run is paused");
+      const auto began = std::chrono::steady_clock::now();
+      const auto rotation = AdmitLiveRotation(rotated, assignment.value);
+      if (!rotation.ok())
+        return refuse(rotation.status().code(), rotation.status().message());
+      std::lock_guard lock(mutex);
+      *admitted = observed.epochs->Admit(rotation->epoch);
+      char degrees[32];
+      *std::to_chars(degrees, degrees + sizeof(degrees) - 1, rotation->degrees).ptr = 0;
+      // What the check took is said for qualification: the desktop gives a
+      // command three seconds, and the check reads the game under its locks.
+      *record = absl::StrCat(
+          "HSTREAM_AMD_ROTATION status=admitted degrees=",
+          degrees,
+          " authorization=",
+          rotation->epoch.authorization.empty() ? "none" : rotation->epoch.authorization,
+          " checked-ms=",
+          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count(),
+          "\n");
+    }
+    return absl::OkStatus();
+  };
   auto control = Take(
       ProgramRuntimeControl::Create(
           STDIN_FILENO,
@@ -1599,9 +1835,24 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                  for (const auto& tone : kToneControls)
                    if (assignment.property == tone.property)
                      assignment.element = "hmstitcher0";
-             const auto status = !assignments.ok() ? assignments.status()
-                 : !r.runtime_property             ? absl::UnimplementedError("this run takes no runtime properties")
-                                                   : ApplyRuntimeProperties(graph.get(), routed, r.runtime_property);
+             auto status = !assignments.ok() ? assignments.status()
+                 : !r.runtime_property       ? absl::UnimplementedError("this run takes no runtime properties")
+                                             : absl::OkStatus();
+             // A live rotation gives the stitcher another output. The runner
+             // knows that output before a frame of it can leave the stitcher,
+             // and forgets it again where the stitcher was not given it.
+             bool admitted = false;
+             std::string rotation_record;
+             if (status.ok())
+               status = admit_rotation(routed, &admitted, &rotation_record);
+             if (status.ok())
+               status = ApplyRuntimeProperties(graph.get(), routed, r.runtime_property);
+             if (!status.ok() && admitted) {
+               std::lock_guard lock(mutex);
+               observed.epochs->Retract();
+             }
+             if (status.ok() && !rotation_record.empty())
+               g_print("%s", rotation_record.c_str());
              // The desktop anchors both of these at the start of a line, so
              // they are framed as the `HSTREAM_` records are. Their text is
              // what it reads, and is not changed.
@@ -1688,6 +1939,20 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       reason = "interrupted";
       break;
     }
+    Check(follow_rink_mask());
+    // While a live rotation is pending the stitcher's worker can stand still
+    // for seconds, and a pair pushed into cameras that are full behind it
+    // would hold this loop for as long: a pause would go unanswered, and the
+    // desktop stops a run that does not answer. A pair is given only while
+    // the cameras have room for it, which they have while fewer pairs than
+    // their queue holds are on their way to the stitcher.
+    {
+      std::unique_lock lock(mutex);
+      if (observed.epochs->pending() && observed.epochs->waiting() >= amd.reader_queue_frames) {
+        changed.wait_for(lock, std::chrono::nanoseconds(amd.cancellation_poll_ns), [&] { return eos; });
+        continue;
+      }
+    }
     gpu::StereoPairTiming timing{};
     // A seek may have moved the run, to the recording's end among other
     // places. Leave both camera pads active until the mux has delivered its
@@ -1701,9 +1966,17 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       reason = "end-boundary";
       break;
     }
-    auto next = source->PushNext(&timing);
+    // The stitcher can put out this pair's frame before the push returns.
     {
       std::lock_guard lock(mutex);
+      observed.epochs->Submitted(next_pair->time - origin);
+    }
+    auto next = source->PushNext(&timing);
+    const bool given = next.ok() && *next;
+    {
+      std::lock_guard lock(mutex);
+      if (!given)
+        observed.epochs->Withdraw();
       Check(pipeline_status);
     }
     if (!Take(std::move(next)))
@@ -1732,19 +2005,29 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // the graph is driven to its end, so no accepted pair is lost.
   if (paused)
     Check(set_paused(false));
+  // A live rotation that is still pending ends with the run. The stitcher's
+  // worker finishes the mask it is making and publishes it, and the stream's
+  // end follows. The pairs that waited behind the mask are not played: the
+  // cameras' end reaches the outputs ahead of them, so their frames stop at
+  // the stitcher's source pad, before the tracker and the recording see them,
+  // and are counted as dropped.
   {
     std::unique_lock lock(mutex);
     Require(
-        changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || settled(); }),
+        changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || quiet(); }),
         "Timed out waiting for final stereo pair (" + std::to_string(observed.frames) + "/" +
             std::to_string(submitted) + ")");
     Check(pipeline_status);
+    observed.abandon = observed.epochs->pending();
   }
   // The last pictures may be the ones a waiting selection was to show.
   Check(publish_preview_ready());
   Check(source->End());
   {
     std::unique_lock lock(mutex);
+    // The stream's end waits behind the mask a pending rotation is making,
+    // which has no deadline. The drain's own counts from there.
+    changed.wait(lock, [&] { return eos || !observed.epochs->pending(); });
     Require(
         changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos; }),
         "Timed out draining streaming Program graph");
@@ -1768,10 +2051,20 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
           static_cast<guint64>(draws.pictures),
           static_cast<guint64>(draws.cleared));
     }
-  Require(observed.frames == submitted, "Streaming Program frame count changed before publication");
+  // The stream has ended: a pair that put out no frame was dropped by the
+  // stitcher, which drops pairs only under a superseded live rotation.
+  {
+    std::lock_guard lock(mutex);
+    observed.epochs->Ended();
+    Require(
+        observed.frames + observed.epochs->dropped() == submitted,
+        "Streaming Program frame count changed before publication");
+    if (const auto dropped = earlier_dropped + observed.epochs->dropped())
+      g_print("HSTREAM_AMD_ROTATION status=dropped pairs=%" G_GUINT64_FORMAT "\n", static_cast<guint64>(dropped));
+  }
   // Every output has ended. The caller checks what they wrote before the run
   // is declared complete.
-  const auto frames = earlier_frames + submitted;
+  const auto frames = earlier_frames + observed.frames;
   if (r.verify)
     Check(r.verify(frames));
   if (!r.telemetry)
