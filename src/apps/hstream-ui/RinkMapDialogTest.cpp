@@ -529,6 +529,10 @@ int main(int argc, char** argv) {
         "    trap 'sleep 1.5; echo released > \"$here/released\"; exit 143' TERM\n"
         "    echo 'HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface'\n"
         "    while :; do sleep 0.05; done ;;\n"
+        "  stop-slow)\n"
+        "    trap 'sleep 3; echo released > \"$here/released\"; exit 143' TERM\n"
+        "    echo 'HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface'\n"
+        "    while :; do sleep 0.05; done ;;\n"
         "  fail)\n"
         "    echo 'HSTREAM_CALIBRATION stage=calibration status=failed message=NOT_FOUND: no rink model'\n"
         "    echo 'hstream-cli: NOT_FOUND: no rink model' >&2\n"
@@ -542,6 +546,24 @@ int main(int argc, char** argv) {
     environment.insert("HSTREAM_UI_PREVIEW_OVERLAYS", "players");
     environment.insert("HSTREAM_JOB_MANIFEST", run.filePath("manifest.json"));
     const QString application = run.filePath("ds_hockey_app_config.yaml");
+    // The time a stopped run gets is the baseline's, read when the preparation is made. Two more
+    // preparations are made here, before any editor works, each under a baseline of its own: one
+    // that gives a second, and one that names no time.
+    const auto under_baseline = [&](const QByteArray& baseline) {
+      QTemporaryDir root;
+      ok &= root.isValid() && write(root.filePath("baseline.yaml"), baseline);
+      const bool was_set = qEnvironmentVariableIsSet("HM_CONFIG_ROOT");
+      const QByteArray saved = qgetenv("HM_CONFIG_ROOT");
+      qputenv("HM_CONFIG_ROOT", root.path().toLocal8Bit());
+      const auto preparation = RinkMaskPreparer(runner, run.path(), application, game.path(), environment);
+      if (was_set)
+        qputenv("HM_CONFIG_ROOT", saved);
+      else
+        qunsetenv("HM_CONFIG_ROOT");
+      return preparation;
+    };
+    const auto one_second = under_baseline("workflow:\n  shutdown_timeout_seconds: 1\n");
+    const auto no_time = under_baseline("workflow:\n  poll_interval_ms: 1000\n");
     RinkMapDialog mask(
         game.path(), nullptr, RinkMaskPreparer(runner, run.path(), application, game.path(), environment));
     mask.show();
@@ -603,8 +625,9 @@ int main(int argc, char** argv) {
     ok &= expect(
         status->text() == "Stopping rink analysis…",
         qPrintable("The editor says that it is stopping while the mask run ends: " + status->text()));
+    const bool stopped = idle(mask);
     ok &= expect(
-        idle(mask) && status->text() == "Stopped. Previous marks are retained." && !mask.isWindowModified() &&
+        stopped && status->text() == "Stopped. Previous marks are retained." && !mask.isWindowModified() &&
             table->rowCount() == 0,
         qPrintable("Stopping the mask run keeps the marks and leaves the editor usable: " + status->text()));
     // Killed half a second after it was asked, the run could not have said so.
@@ -615,8 +638,9 @@ int main(int argc, char** argv) {
 
     ok &= write(run.filePath("mode"), "fail");
     suggest->click();
+    const bool failed = idle(mask);
     ok &= expect(
-        idle(mask) && status->text().contains("Rink mask preparation failed") &&
+        failed && status->text().contains("Rink mask preparation failed") &&
             status->text().contains("hstream-cli: NOT_FOUND: no rink model") && table->rowCount() == 0 &&
             !mask.isWindowModified(),
         qPrintable("A failed mask run is reported with what the runner said: " + status->text()));
@@ -624,10 +648,57 @@ int main(int argc, char** argv) {
     // A run that ends well without a mask this calibration accepts is no receipt.
     ok &= write(run.filePath("mode"), "complete");
     suggest->click();
+    const bool unpublished = idle(mask);
     ok &= expect(
-        idle(mask) && !status->text().contains("added unchecked") && !status->text().contains("Rink map fitted") &&
+        unpublished && !status->text().contains("added unchecked") && !status->text().contains("Rink map fitted") &&
             table->rowCount() == 0 && !mask.isWindowModified(),
         qPrintable("A mask run that published no valid mask adds no suggestion: " + status->text()));
+
+    {
+      // Under the baseline that gives one second, a run that needs three to stop is killed after
+      // that second. Left alone it would have written `released` three seconds after the Stop.
+      RinkMapDialog impatient(game.path(), nullptr, one_second);
+      impatient.show();
+      ok &= expect(idle(impatient), "Mask run fixture opens under a baseline of one second");
+      ok &= write(run.filePath("mode"), "stop-slow");
+      QFile::remove(run.filePath("released"));
+      impatient.findChild<QPushButton*>("suggestRinkMaskButton")->click();
+      QProgressDialog* running = nullptr;
+      const bool started = waitUntil([&] {
+        running = impatient.findChild<QProgressDialog*>("rinkMapMaskProgress");
+        return running && running->labelText() == "Looking for the ice surface";
+      });
+      QElapsedTimer killing;
+      killing.start();
+      if (started)
+        running->findChild<QPushButton*>()->click();
+      const bool ended = started && idle(impatient);
+      const qint64 waited = killing.elapsed();
+      if (const qint64 left = 4000 - killing.elapsed(); left > 0)
+        QTest::qWait(int(left));
+      ok &= expect(
+          ended && waited >= 1000 && waited < 3000 && !QFile::exists(run.filePath("released")) &&
+              impatient.findChild<QLabel*>("rinkMapStatus")->text() == "Stopped. Previous marks are retained.",
+          qPrintable(QString(
+                         "A stopped mask run gets the baseline's time: with one second, a run that needs three is "
+                         "killed (waited %1 ms, the run %2)")
+                         .arg(waited)
+                         .arg(QFile::exists(run.filePath("released")) ? "ended by itself" : "was killed")));
+    }
+    {
+      // A baseline that names no time starts no mask run: there is no time to fall back on.
+      RinkMapDialog untimed(game.path(), nullptr, no_time);
+      untimed.show();
+      ok &= expect(idle(untimed), "Mask run fixture opens under a baseline without a stop time");
+      ok &= write(run.filePath("mode"), "complete");
+      QFile::remove(run.filePath("arguments"));
+      untimed.findChild<QPushButton*>("suggestRinkMaskButton")->click();
+      const bool ended = idle(untimed);
+      const QString said = untimed.findChild<QLabel*>("rinkMapStatus")->text();
+      ok &= expect(
+          ended && said.contains("workflow.shutdown_timeout_seconds") && !QFile::exists(run.filePath("arguments")),
+          qPrintable("Without the baseline's stop time no mask run is started: " + said));
+    }
   }
   rink::RinkMapDocument document;
   document.generation = snapshot->generation;
