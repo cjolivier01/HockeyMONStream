@@ -475,6 +475,13 @@ PixelSample sample_pixels(const QImage& image) {
       static_cast<double>(nonblack) / static_cast<double>(sample.width() * sample.height())};
 }
 
+// The record a runner ends every run with, in either runner's words: "App run successful" from the
+// NVIDIA application, the number of frames its outputs took from the AMD one.
+bool runner_completed(const QString& output) {
+  static const QRegularExpression amd("HSTREAM_AMD_COMPLETE frames=[1-9]");
+  return output.contains("App run successful") || amd.match(output).hasMatch();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -994,8 +1001,9 @@ int main(int argc, char** argv) {
         }
         // A runner can present its first picture and then be re-armed for this window, which presents
         // again under the next renderer generation: the current generation is the last one reported.
+        // The AMD runner begins the message with a capital and adds the picture's size.
         static const QRegularExpression ready_record(
-            "HSTREAM_PREVIEW channel=stitched status=ready generation=(\\d+) message=first GPU frame presented");
+            "HSTREAM_PREVIEW channel=stitched status=ready generation=(\\d+) message=[Ff]irst GPU frame presented");
         QRegularExpressionMatch ready;
         for (auto records = ready_record.globalMatch(preview_output); records.hasNext();)
           ready = records.next();
@@ -1158,6 +1166,17 @@ int main(int argc, char** argv) {
         require(
             stopped.process_session_id == 0 && stopped.process_token.empty() && stopped.state == "complete",
             "Ordinary Stop did not retire native preview ownership");
+        // Stop asks the runner to end and kills it three seconds later. A runner that took the command
+        // lets its outputs finish and prints its end record. One that was killed prints none, and the
+        // dialog retires the preview all the same.
+        QFile stopped_log(QString::fromStdString((manual_workspace / "runner.log").string()));
+        require(
+            stopped_log.open(QIODevice::ReadOnly) && stopped_log.seek(preview_log_offset + preview_log_read),
+            "Cannot read the stopped preview's output");
+        const QString ending = QString::fromUtf8(stopped_log.read(1024 * 1024));
+        preview_output += ending;
+        require(runner_completed(ending), "Ordinary Stop did not end the preview's runner: no end record of its own");
+        report["ordinary_stop_runner_ended"] = true;
         require(
             image_sha256(source_workspace / "_hockeymon/config.yaml") == source_config_sha,
             "Preview changed its original source");
