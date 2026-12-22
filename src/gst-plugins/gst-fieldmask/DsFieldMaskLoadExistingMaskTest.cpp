@@ -449,6 +449,120 @@ int main() {
     return 21;
   }
 
+  // A live rotation, as playback's saved-mask reader sees it. The stitcher
+  // publishes the changed output's mask under the authorization it was given,
+  // which retires that authorization, and only then puts out a frame of that
+  // output: the frame carries an authorization the game no longer names.
+  {
+    const fs::path config_path = tmpdir / "_hockeymon/config.yaml";
+    const auto owner = hm::stitching::current_live_stitched_output_owner_process();
+    const auto turned = hm::stitching::stitched_output_generation_id(*hugin_generation, 5.0, 64, 64);
+    const auto back = hm::stitching::stitched_output_generation_id(*hugin_generation, 0.0, 64, 64);
+    hm::stitching::FieldMaskSelection launch_mask{"auto", {}};
+    if (!owner.ok() || !turned.ok() || !back.ok() ||
+        !hm::stitching::is_field_mask_configured_for_validated_generation(
+            tmpdir.string(), initial_output_generation, *hugin_generation, {}, &launch_mask) ||
+        launch_mask.fingerprint.empty()) {
+      std::cerr << "Cannot prepare the live rotation fixture\n";
+      return 33;
+    }
+    const auto authorize = [&](const std::string& generation, const std::string& authorization) {
+      auto locked = hm::stitching::GameConfigTransactionLock::Acquire(tmpdir);
+      if (!locked.ok())
+        std::abort();
+      auto config = YAML::LoadFile(config_path.string());
+      config["rink"]["stitched_output_pending_generation"] = generation;
+      config["rink"]["stitched_output_pending_authorization_id"] = authorization;
+      config["rink"]["stitched_output_pending_owner_process"] = *owner;
+      std::ofstream(config_path) << config << '\n';
+    };
+    NvDsBatchMeta* live_batch = nvds_create_batch_meta(12);
+    const auto frame_of = [&](const std::string& generation, const std::string& authorization) {
+      NvDsFrameMeta* frame = nvds_acquire_frame_meta_from_pool(live_batch);
+      frame->base_meta.batch_meta = live_batch;
+      nvds_add_frame_meta_to_batch(live_batch, frame);
+      frame->source_frame_width = frame->pipeline_width = 64;
+      frame->source_frame_height = frame->pipeline_height = 64;
+      if (!hm::stitching::add_stitched_output_generation_meta(frame, generation, authorization, {}, *hugin_generation))
+        std::abort();
+      return frame;
+    };
+    const auto context = [&](const std::string& fingerprint) {
+      DsFieldMaskInitParams selected = required_params;
+      selected.expected_mask_fingerprint = fingerprint;
+      return std::unique_ptr<DsFieldMaskCtx, decltype(&DsFieldMaskCtxDeinit)>(
+          DsFieldMaskCtxInit(&selected), DsFieldMaskCtxDeinit);
+    };
+
+    // The run starts on the mask its launch selected, and on no other.
+    const auto playing = context(launch_mask.fingerprint);
+    const auto launch_frame = DsFieldMaskProcessSavedFrame(frame_of(initial_output_generation, {}), playing.get());
+    const auto another_mask =
+        DsFieldMaskProcessSavedFrame(frame_of(initial_output_generation, {}), context("another-mask").get());
+    if (!launch_frame.ok() || !absl::IsAborted(another_mask)) {
+      std::cerr << "Playback must start on the mask its launch selected: " << launch_frame << ", " << another_mask
+                << '\n';
+      return 34;
+    }
+
+    cv::Mat turned_mask(64, 64, CV_8UC1, cv::Scalar(0));
+    turned_mask(cv::Rect(4, 8, 40, 30)).setTo(255);
+    hm::stitching::RinkProfile turned_profile = profile;
+    turned_profile.masks = {turned_mask};
+    authorize(*turned, "turn");
+    const auto published = hm::stitching::save_rink_profile_with_stitched_image(
+        tmpdir.string(), turned_profile, cv::Mat(64, 64, CV_8UC3, cv::Scalar(0, 0, 0)), {}, *turned, "turn");
+    const auto retired = YAML::LoadFile(config_path.string());
+    if (!published.ok() || retired["rink"]["stitched_output_pending_authorization_id"].IsDefined()) {
+      std::cerr << "Cannot publish the changed output's mask under its authorization: " << published << '\n';
+      return 35;
+    }
+
+    // The running context takes the changed output's mask, which is not the
+    // file its launch selected, and names the frame's epoch on what it attaches.
+    NvDsFrameMeta* turned_frame = frame_of(*turned, "turn");
+    const auto changed = DsFieldMaskProcessSavedFrame(turned_frame, playing.get());
+    bool attached = changed.ok();
+#ifdef HAS_NVDS_CUSTOMUSERMETA
+    const auto* turned_payload =
+        hm::fieldmask::FieldMaskPayload::get_payload<hm::fieldmask::FieldMaskPayload>(turned_frame);
+    attached = attached && turned_payload && turned_payload->revision() == *turned + ":turn" &&
+        cv::norm(turned_payload->mask(), turned_mask, cv::NORM_INF) == 0;
+#endif
+    if (!attached) {
+      std::cerr << "A frame of a published live rotation must get that output's mask: " << changed << '\n';
+      return 36;
+    }
+    // A context's first load is still held to the mask its launch selected.
+    const auto restarted =
+        DsFieldMaskProcessSavedFrame(frame_of(*turned, "turn"), context(launch_mask.fingerprint).get());
+    if (!absl::IsAborted(restarted)) {
+      std::cerr << "A first load must compare the selected mask's fingerprint: " << restarted << '\n';
+      return 37;
+    }
+    // The old output's frames precede the new one's. One that came after has no mask.
+    const auto late = DsFieldMaskProcessSavedFrame(frame_of(initial_output_generation, {}), playing.get());
+    if (!absl::IsFailedPrecondition(late)) {
+      std::cerr << "A frame of the output the run left was given the changed output's mask: " << late << '\n';
+      return 38;
+    }
+
+    // The next change is authorized while the frames of this one are on their
+    // way. Their mask is the saved one still. Ordinary playback, which carries
+    // no authorization, reads none while a change is pending, and the pending
+    // output has no mask before its publication.
+    authorize(*back, "turn-back");
+    const auto in_flight = DsFieldMaskProcessSavedFrame(frame_of(*turned, "turn"), context({}).get());
+    const auto ordinary = DsFieldMaskProcessSavedFrame(frame_of(*turned, {}), context({}).get());
+    const auto unpublished = DsFieldMaskProcessSavedFrame(frame_of(*back, "turn-back"), context({}).get());
+    nvds_destroy_batch_meta(live_batch);
+    if (!in_flight.ok() || !absl::IsAborted(ordinary) || !absl::IsFailedPrecondition(unpublished)) {
+      std::cerr << "While another rotation is pending: a published epoch's frame " << in_flight
+                << ", ordinary playback " << ordinary << ", the pending output " << unpublished << '\n';
+      return 39;
+    }
+  }
+
   {
     std::ofstream config(tmpdir / "_hockeymon/config.yaml");
     config << "stitching:\n"

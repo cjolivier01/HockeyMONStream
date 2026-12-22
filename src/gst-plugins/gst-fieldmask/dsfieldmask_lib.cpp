@@ -315,16 +315,24 @@ absl::Status DsFieldMaskProcessSavedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* 
     const fs::path path(ctx->initParams.detection_mask_file);
     if (path.filename() != "rink_mask_0.png" || path.parent_path().filename() != "_hockeymon")
       return absl::InvalidArgumentError("Saved rink pruning requires the game-private rink_mask_0.png");
+    const std::string game = path.parent_path().parent_path().string();
+    // The fingerprint names the mask a restart from calibration selected,
+    // which is the first this context loads. A live rotation's is another file.
+    const std::string fingerprint =
+        ctx->detection_u8_mask.empty() ? ctx->initParams.expected_mask_fingerprint : std::string();
+    // A frame without a live authorization is ordinary playback, and reads no
+    // mask while an authorization is pending. A frame that carries one left the
+    // stitcher after that authorization published the frame's own mask, and the
+    // publication retired it: the mask saved for the frame's generation is the
+    // frame's, whatever is pending by now.
     cv::Mat mask;
     HM_ASSIGN_OR_RETURN(
         mask,
-        hm::stitching::load_authorized_field_mask_for_loaded_generation(
-            path.parent_path().parent_path().string(),
-            id->generation(),
-            id->hugin_generation(),
-            ctx->calibration_invalidation_id,
-            id->authorization_id(),
-            ctx->initParams.expected_mask_fingerprint));
+        id->authorization_id().empty()
+            ? hm::stitching::load_authorized_field_mask_for_loaded_generation(
+                  game, id->generation(), id->hugin_generation(), ctx->calibration_invalidation_id, {}, fingerprint)
+            : hm::stitching::load_field_mask_for_loaded_generation(
+                  game, id->generation(), id->hugin_generation(), ctx->calibration_invalidation_id, fingerprint));
     if (mask.empty() || mask.type() != CV_8UC1 || cv::countNonZero(mask) == 0)
       return absl::FailedPreconditionError("Saved rink mask must contain ice pixels");
     if (frame->source_frame_width != static_cast<guint>(mask.cols) ||
