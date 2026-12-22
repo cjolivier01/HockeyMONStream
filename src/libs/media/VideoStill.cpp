@@ -60,7 +60,8 @@ absl::StatusOr<VideoStill> ReadVideoStill(
     int maximum_dimension,
     int64_t maximum_source_pixels,
     int64_t timeout_ns,
-    const std::function<bool()>& cancelled) {
+    const std::function<bool()>& cancelled,
+    std::optional<VideoStillRegion> region) {
   if (time_ns < 0 || timeout_ns <= 0 || maximum_dimension < 2 || maximum_dimension > 8192 ||
       maximum_source_pixels < 4 || maximum_source_pixels > INT_MAX / 4)
     return absl::InvalidArgumentError("Invalid camera preview bounds");
@@ -147,6 +148,13 @@ absl::StatusOr<VideoStill> ReadVideoStill(
       return reader.Error("No camera frame at the selected preview time", result);
     auto* frame = reader.frame;
     const auto pts = frame->best_effort_timestamp;
+    // RTP can start on a partial GOP before the demuxer has a usable time.
+    // Select the first timestamped live frame. The normal read deadline also
+    // bounds streams that never deliver one.
+    if (live && (pts == AV_NOPTS_VALUE || pts < origin)) {
+      av_frame_unref(frame);
+      continue;
+    }
     if (pts == AV_NOPTS_VALUE)
       return absl::DataLossError("Camera preview has no presentation timestamp");
     if (!live && pts < target) {
@@ -157,7 +165,21 @@ absl::StatusOr<VideoStill> ReadVideoStill(
       return absl::DataLossError("Camera dimensions changed during preview");
     if (pts < origin || (origin < 0 && pts > INT64_MAX + origin))
       return absl::OutOfRangeError("Camera preview timestamp overflow");
+    if (region) {
+      if (region->width < 2 || region->height < 2 || region->left < 0 || region->top < 0 ||
+          region->left > frame->width - region->width || region->top > frame->height - region->height ||
+          region->left % 2 || region->top % 2)
+        return absl::InvalidArgumentError("Camera preview crop does not fit the decoded source");
+      frame->crop_left = region->left;
+      frame->crop_top = region->top;
+      frame->crop_right = frame->width - region->left - region->width;
+      frame->crop_bottom = frame->height - region->top - region->height;
+      if ((result = av_frame_apply_cropping(frame, AV_FRAME_CROP_UNALIGNED)) < 0)
+        return reader.Error("Cannot crop the decoded scoreboard frame", result);
+    }
     const int longest = std::max(frame->width, frame->height);
+    if (region)
+      maximum_dimension = longest;
     const int width = std::max(1, int(int64_t(frame->width) * std::min(longest, maximum_dimension) / longest));
     const int height = std::max(1, int(int64_t(frame->height) * std::min(longest, maximum_dimension) / longest));
     reader.scaler = sws_getContext(
@@ -174,8 +196,8 @@ absl::StatusOr<VideoStill> ReadVideoStill(
     if (!reader.scaler)
       return absl::UnavailableError("Cannot scale camera preview");
     VideoStill output{
-        frame->width,
-        frame->height,
+        parameters->width,
+        parameters->height,
         width,
         height,
         av_rescale_q(pts - origin, stream->time_base, AVRational{1, 1000000000}),

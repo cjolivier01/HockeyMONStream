@@ -349,3 +349,27 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = ["//src/libs/dsbase:deepstream", "@gstreamer"],
 )
+
+cc_library(
+    name = "layout_frame",
+    srcs = ["LayoutFrame.cpp"],
+    hdrs = ["LayoutFrame.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":camera_region",
+        ":rectangle",
+        "//src/libs/common:status_macros",
+        "//src/libs/media:mp4_video_track",
+        "//src/libs/media:video_still",
+        "//src/libs/stitching:stitching_core",
+        "@opencv_linux//:opencv",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "layout_frame_test",
+    srcs = ["LayoutFrameTest.cpp"],
+    deps = [":layout_frame", "//src/libs/media:test_mp4", "@gstreamer", "@opencv_linux//:opencv"],
+)

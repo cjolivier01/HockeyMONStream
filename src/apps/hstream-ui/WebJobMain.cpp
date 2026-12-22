@@ -11,6 +11,7 @@
 #include "hstream/src/libs/playtracker_replay/ReplaySession.h"
 #include "hstream/src/libs/recording/Database.h"
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
+#include "hstream/src/libs/scoreboard/LayoutFrame.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -1443,6 +1444,46 @@ QJsonObject run_saved_calibration(const Request& request, QJsonArray& artifacts)
   return result;
 }
 
+std::vector<std::unique_ptr<PinnedArchive>> pin_scoreboard_media(const Request& request) {
+  std::vector<std::unique_ptr<PinnedArchive>> pins;
+  const auto media = request.runtime.value("scoreboard_media").toArray();
+  require(
+      !media.isEmpty() && media.size() <= 128 && media.size() == request.authorized_media.size(),
+      "Incomplete scoreboard preview media");
+  QSet<QString> admitted;
+  for (const auto& item : media) {
+    require(item.isObject(), "Invalid scoreboard preview media");
+    const auto value = item.toObject();
+    const auto path = RequiredString(value, "path", 4096);
+    require(request.authorized_media.contains(path), "Scoreboard source was not admitted");
+    require(!admitted.contains(path), "Duplicate scoreboard preview source");
+    admitted.insert(path);
+    Request bound = request;
+    bound.authorized_media = QJsonArray{path};
+    bound.runtime = QJsonObject{{"scoreboard_source", value}};
+    auto pin = std::make_unique<PinnedArchive>(bound, "scoreboard_source");
+    pins.push_back(std::move(pin));
+  }
+  return pins;
+}
+
+void publish_scoreboard_image(
+    const Request& request,
+    const hm::media::VideoStill& still,
+    const char* name,
+    QJsonArray& artifacts) {
+  require(!interrupted, "Scoreboard preview cancelled");
+  const auto path = request.root / name;
+  require(!fs::exists(path) && !fs::is_symlink(path), "Scoreboard preview already exists");
+  QImage image(still.rgba.data(), still.width, still.height, still.width * 4, QImage::Format_RGBA8888);
+  QSaveFile output(qs(path));
+  require(output.open(QIODevice::WriteOnly), "Cannot create scoreboard preview");
+  require(
+      image.save(&output, "PNG") && output.flush() && ::fsync(output.handle()) == 0 && output.commit(),
+      "Cannot publish scoreboard preview");
+  artifacts.append(Artifact(request, path, "image"));
+}
+
 QJsonObject scoreboard_camera_preview(const Request& request, QJsonArray& artifacts) {
   require(
       request.payload.size() == 2 && request.payload.contains("uri") && request.payload.contains("preview_time"),
@@ -1463,30 +1504,14 @@ QJsonObject scoreboard_camera_preview(const Request& request, QJsonArray& artifa
     source = RequiredString(request.payload, "uri", 4096).toStdString();
     local = 0;
   } else {
-    const auto media = request.runtime.value("scoreboard_media").toArray();
-    require(
-        !media.isEmpty() && media.size() <= 128 && media.size() == request.authorized_media.size(),
-        "Incomplete scoreboard preview media");
-    QSet<QString> admitted;
-    for (const auto& item : media) {
-      require(item.isObject(), "Invalid scoreboard preview media");
-      const auto value = item.toObject();
-      const auto path = RequiredString(value, "path", 4096);
-      require(request.authorized_media.contains(path), "Scoreboard source was not admitted");
-      require(!admitted.contains(path), "Duplicate scoreboard preview source");
-      admitted.insert(path);
-      Request bound = request;
-      bound.authorized_media = QJsonArray{path};
-      bound.runtime = QJsonObject{{"scoreboard_source", value}};
-      auto pin = std::make_unique<PinnedArchive>(bound, "scoreboard_source");
-      if (source.empty()) {
-        const auto track = take(hm::media::ReadMp4VideoTrack(pin->path(), timeout, [] { return interrupted != 0; }));
-        if (local < track.duration_ns)
-          source = pin->path().string();
-        else
-          local -= track.duration_ns;
+    pins = pin_scoreboard_media(request);
+    for (const auto& pin : pins) {
+      const auto track = take(hm::media::ReadMp4VideoTrack(pin->path(), timeout, [] { return interrupted != 0; }));
+      if (local < track.duration_ns) {
+        source = pin->path().string();
+        break;
       }
-      pins.push_back(std::move(pin));
+      local -= track.duration_ns;
     }
     require(!source.empty(), "Preview time exceeds the scoreboard recording");
   }
@@ -1501,16 +1526,7 @@ QJsonObject scoreboard_camera_preview(const Request& request, QJsonArray& artifa
           [] { return interrupted != 0; }));
   for (const auto& pin : pins)
     pin->Verify();
-  require(!interrupted, "Scoreboard preview cancelled");
-  const auto path = request.root / "scoreboard-camera.png";
-  require(!fs::exists(path) && !fs::is_symlink(path), "Scoreboard preview already exists");
-  QImage image(still.rgba.data(), still.width, still.height, still.width * 4, QImage::Format_RGBA8888);
-  QSaveFile output(qs(path));
-  require(output.open(QIODevice::WriteOnly), "Cannot create scoreboard preview");
-  require(
-      image.save(&output, "PNG") && output.flush() && ::fsync(output.handle()) == 0 && output.commit(),
-      "Cannot publish scoreboard preview");
-  artifacts.append(Artifact(request, path, "image"));
+  publish_scoreboard_image(request, still, "scoreboard-camera.png", artifacts);
   return {
       {"version", 1},
       {"preview", "scoreboard-camera.png"},
@@ -1521,9 +1537,71 @@ QJsonObject scoreboard_camera_preview(const Request& request, QJsonArray& artifa
       {"time_ns", QString::number(still.time_ns)}};
 }
 
+QJsonObject scoreboard_layout_frame(const Request& request, QJsonArray& artifacts) {
+  const auto& payload = request.payload;
+  require(
+      payload.value("flip_horizontal").isBool() && payload.value("flip_vertical").isBool(),
+      "Missing scoreboard orientation");
+  auto board = take(hm::baseline_config::load()).values["rink"]["scoreboard"];
+  board["flip_horizontal"] = payload.value("flip_horizontal").toBool();
+  board["flip_vertical"] = payload.value("flip_vertical").toBool();
+  auto camera = board["camera"];
+  const bool independent = payload.contains("uri");
+  camera["enabled"] = independent;
+  int64_t time = 0;
+  std::vector<std::unique_ptr<PinnedArchive>> pins;
+  if (independent) {
+    require(
+        payload.size() == 6 && payload.value("source_dimensions").isArray() && payload.value("polygon").isArray(),
+        "Invalid scoreboard layout camera request");
+    time = take(hm::scoreboard::ParseCameraStartOffset(RequiredString(payload, "preview_time").toStdString()));
+    require(time >= 0, "Preview time must be nonnegative");
+    camera["source_dimensions"] =
+        YAML::Load(QJsonDocument(payload.value("source_dimensions").toArray()).toJson().toStdString());
+    camera["polygon"] = YAML::Load(QJsonDocument(payload.value("polygon").toArray()).toJson().toStdString());
+    camera["files"] = YAML::Node(YAML::NodeType::Sequence);
+    if (payload.value("uri").isNull()) {
+      require(request.runtime.size() == 1 && request.runtime.contains("scoreboard_media"), "Missing scoreboard media");
+      pins = pin_scoreboard_media(request);
+      for (const auto& pin : pins)
+        camera["files"].push_back(pin->path().string());
+      camera["uri"] = YAML::Node(YAML::NodeType::Null);
+    } else {
+      const bool no_media = request.runtime.isEmpty() ||
+          (request.runtime.size() == 1 && request.runtime.value("scoreboard_media").isArray() &&
+           request.runtime.value("scoreboard_media").toArray().isEmpty());
+      require(request.authorized_media.isEmpty() && no_media, "Live scoreboard cannot use recordings");
+      camera["uri"] = RequiredString(payload, "uri", 4096).toStdString();
+      time = 0;
+    }
+  } else {
+    require(
+        payload.size() == 2 && request.authorized_media.isEmpty() && request.runtime.isEmpty(),
+        "Unexpected stitched scoreboard input");
+    const auto state = Contained(request.game, "_hockeymon");
+    require(state == request.game / "_hockeymon" && fs::is_directory(state), "Missing private staged scoreboard state");
+    for (const auto& entry : fs::directory_iterator(state))
+      require(!entry.is_symlink(), "Staged scoreboard calibration contains a symbolic link");
+    require(fs::is_regular_file(state / "config.yaml"), "Missing staged scoreboard configuration");
+  }
+  auto still = take(hm::scoreboard::ReadLayoutFrame(request.game, board, time, [] { return interrupted != 0; }));
+  for (const auto& pin : pins)
+    pin->Verify();
+  constexpr char name[] = "scoreboard-layout-frame.png";
+  publish_scoreboard_image(request, still, name, artifacts);
+  return {
+      {"version", 1},
+      {"preview", name},
+      {"width", still.width},
+      {"height", still.height},
+      {"time_ns", QString::number(still.time_ns)}};
+}
+
 QJsonObject execute(const Request& request, QJsonArray& artifacts) {
   if (request.operation == "source-camera-preview")
     return source_camera_preview(request);
+  if (request.operation == "scoreboard-layout-frame")
+    return scoreboard_layout_frame(request, artifacts);
   if (request.operation == "scoreboard-camera-preview")
     return scoreboard_camera_preview(request, artifacts);
   if (request.operation == "calibration-failure-diagnose")

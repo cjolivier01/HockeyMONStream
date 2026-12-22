@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -8,6 +9,10 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+
+namespace cv {
+class Mat;
+}
 
 namespace YAML {
 class Node;
@@ -35,13 +40,16 @@ class ScoreboardSelector {
     int height{0};
     std::string png_bytes;
     CanvasGeneration generation;
+    std::optional<Polygon> configured_selection;
   };
 
   // The immutable bytes and identity are captured together under native locks.
   static absl::StatusOr<CanvasSnapshot> OpenCanvas(
       const std::filesystem::path& game_dir,
       bool allow_single_source = false,
-      const std::function<bool()>& is_cancelled = {});
+      const std::function<bool()>& is_cancelled = {},
+      std::optional<uint64_t> maximum_pixels = std::nullopt,
+      cv::Mat* decoded_color = nullptr);
 
   // Compare source ownership independently from stitched artifacts.
   static absl::StatusOr<bool> SameSingleSource(

@@ -1,0 +1,181 @@
+#include "hstream/src/libs/scoreboard/LayoutFrame.h"
+
+#include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/media/Mp4VideoTrack.h"
+#include "hstream/src/libs/scoreboard/CameraRegion.h"
+#include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
+#include "hstream/src/libs/stitching/ScoreboardSelector.h"
+
+#include <opencv2/imgproc.hpp>
+#include <cmath>
+
+namespace hm::scoreboard {
+namespace {
+using Polygon = std::array<std::array<float, 2>, 4>;
+using Selector = stitching::ScoreboardSelector;
+using Cancel = std::function<bool()>;
+
+absl::StatusOr<Polygon> PolygonFromYaml(const YAML::Node& node) {
+  Polygon polygon;
+  if (!node.IsSequence() || node.size() != polygon.size())
+    return absl::FailedPreconditionError("Select the four scoreboard corners first");
+  for (size_t i = 0; i < polygon.size(); ++i) {
+    if (!node[i].IsSequence() || node[i].size() != 2)
+      return absl::InvalidArgumentError("A scoreboard corner needs two coordinates");
+    polygon[i] = {node[i][0].as<float>(), node[i][1].as<float>()};
+  }
+  return polygon;
+}
+
+absl::StatusOr<media::VideoStill> Rectify(
+    const cv::Mat& rgba,
+    const Polygon& polygon,
+    Orientation flip,
+    int limit,
+    int64_t time,
+    const Cancel& cancelled) {
+  std::array<cv::Point2f, 4> points;
+  for (size_t i = 0; i < points.size(); ++i)
+    points[i] = {polygon[i][0], polygon[i][1]};
+  // The same average opposing edge lengths as the Program perspective plan.
+  const double w = 1 + (cv::norm(points[0] - points[1]) + cv::norm(points[2] - points[3])) / 2;
+  const double h = 1 + (cv::norm(points[1] - points[2]) + cv::norm(points[3] - points[0])) / 2;
+  const double scale = std::min(1.0, limit / std::max(w, h));
+  const int width = std::max(2, static_cast<int>(std::lround(w * scale)));
+  const int height = std::max(2, static_cast<int>(std::lround(h * scale)));
+  const auto rectangle = RectangleCorners(width, height, flip);
+  media::VideoStill output{int(std::lround(w)), int(std::lround(h)), width, height, time, {}};
+  output.rgba.resize(size_t(width) * height * 4);
+  cv::Mat image(height, width, CV_8UC4, output.rgba.data());
+  cv::warpPerspective(rgba, image, cv::getPerspectiveTransform(points, rectangle), image.size(), cv::INTER_LINEAR);
+  if (cancelled && cancelled())
+    return absl::CancelledError("Scoreboard layout frame cancelled");
+  return output;
+}
+
+absl::StatusOr<media::VideoStill> CameraFrame(
+    const std::filesystem::path& game,
+    const YAML::Node& camera,
+    int64_t time,
+    int limit,
+    int64_t max_pixels,
+    Orientation flip,
+    const Cancel& cancelled) {
+  const auto dimensions = camera["source_dimensions"];
+  if (!dimensions.IsSequence() || dimensions.size() != 2)
+    return absl::FailedPreconditionError("Select the camera scoreboard corners first");
+  const int width = dimensions[0].as<int>(), height = dimensions[1].as<int>();
+  Polygon polygon;
+  HM_ASSIGN_OR_RETURN(polygon, PolygonFromYaml(camera["polygon"]));
+  CameraRegion region;
+  HM_ASSIGN_OR_RETURN(region, MakeCameraRegion(polygon, width, height, 2));
+  const int64_t ms = camera["operation_timeout_ms"].as<int64_t>();
+  if (ms <= 0 || ms > INT64_MAX / 1000000)
+    return absl::InvalidArgumentError("Invalid camera preview timeout");
+  const int64_t timeout = ms * 1000000;
+  const auto uri = camera["uri"];
+  const auto files = camera["files"];
+  if (!uri.IsDefined() || !files.IsSequence() || (uri.IsNull() && !files.size()) || (!uri.IsNull() && files.size()))
+    return absl::InvalidArgumentError("Choose one live or recorded scoreboard camera");
+  const bool live = !uri.IsNull();
+  std::string source;
+  int64_t chapter_start = 0;
+  if (live) {
+    if (time)
+      return absl::InvalidArgumentError("A live scoreboard camera cannot seek");
+    source = uri.as<std::string>();
+  } else {
+    for (const auto& file : files) {
+      const auto path = game / file.as<std::string>();
+      media::Mp4VideoTrack track;
+      HM_ASSIGN_OR_RETURN(track, media::ReadMp4VideoTrack(path, timeout, cancelled));
+      if (track.width != width || track.height != height)
+        return absl::FailedPreconditionError("Scoreboard camera dimensions changed; select its corners again");
+      if (track.duration_ns <= 0 || chapter_start > INT64_MAX - track.duration_ns)
+        return absl::OutOfRangeError("Scoreboard recording duration overflow");
+      if (time - chapter_start < track.duration_ns) {
+        source = path.string();
+        break;
+      }
+      chapter_start += track.duration_ns;
+    }
+    if (source.empty())
+      return absl::OutOfRangeError("Time exceeds the scoreboard recording");
+  }
+  media::VideoStill frame;
+  HM_ASSIGN_OR_RETURN(
+      frame,
+      media::ReadVideoStill(
+          source,
+          live,
+          time - chapter_start,
+          limit,
+          max_pixels,
+          timeout,
+          cancelled,
+          media::VideoStillRegion{region.left, region.top, region.width, region.height}));
+  if (frame.source_width != width || frame.source_height != height || frame.width != region.width ||
+      frame.height != region.height)
+    return absl::FailedPreconditionError("Scoreboard camera dimensions changed; select its corners again");
+  if (frame.time_ns < 0 || frame.time_ns > INT64_MAX - chapter_start)
+    return absl::OutOfRangeError("Scoreboard frame time overflow");
+  return Rectify(
+      cv::Mat(frame.height, frame.width, CV_8UC4, frame.rgba.data()),
+      region.polygon,
+      flip,
+      limit,
+      chapter_start + frame.time_ns,
+      cancelled);
+}
+} // namespace
+
+absl::StatusOr<media::VideoStill> ReadLayoutFrame(
+    const std::filesystem::path& game,
+    const YAML::Node& scoreboard,
+    int64_t time,
+    const Cancel& cancelled) {
+  try {
+    if (game.empty() || time < 0)
+      return absl::InvalidArgumentError("Choose a game and a nonnegative scoreboard camera time");
+    if (cancelled && cancelled())
+      return absl::CancelledError("Scoreboard layout frame cancelled");
+    const auto camera = scoreboard["camera"];
+    const int limit = camera["preview_max_dimension"].as<int>();
+    const int64_t max_pixels = camera["preview_max_source_pixels"].as<int64_t>();
+    if (limit < 2 || limit > 8192 || max_pixels < 4 || max_pixels > INT_MAX / 4)
+      return absl::InvalidArgumentError("Invalid scoreboard preview image bounds");
+    const Orientation flip{scoreboard["flip_horizontal"].as<bool>(), scoreboard["flip_vertical"].as<bool>()};
+    if (camera["enabled"].as<bool>())
+      return CameraFrame(game, camera, time, limit, max_pixels, flip, cancelled);
+
+    cv::Mat full;
+    Selector::CanvasSnapshot canvas;
+    HM_ASSIGN_OR_RETURN(canvas, Selector::OpenCanvas(game, true, cancelled, max_pixels, &full));
+    if (!canvas.configured_selection || Selector::IsDisabled(*canvas.configured_selection))
+      return absl::FailedPreconditionError("Select the scoreboard corners in this game's panorama first");
+    Selector::Polygon selection;
+    HM_ASSIGN_OR_RETURN(
+        selection, Selector::ValidateAndOrder(*canvas.configured_selection, canvas.width, canvas.height));
+    Polygon polygon;
+    for (size_t i = 0; i < polygon.size(); ++i)
+      polygon[i] = {static_cast<float>(selection[i].x), static_cast<float>(selection[i].y)};
+    if (const auto supplied = scoreboard["perspective_polygon"]; supplied && !supplied.IsNull()) {
+      Polygon effective;
+      HM_ASSIGN_OR_RETURN(effective, PolygonFromYaml(supplied));
+      if (effective != polygon)
+        return absl::AbortedError("Scoreboard corners changed; reopen the layout editor");
+    }
+    CameraRegion region;
+    HM_ASSIGN_OR_RETURN(region, MakeCameraRegion(polygon, canvas.width, canvas.height, 1));
+    cv::Mat rgba;
+    cv::cvtColor(full(cv::Rect(region.left, region.top, region.width, region.height)), rgba, cv::COLOR_BGR2RGBA);
+    return Rectify(rgba, region.polygon, flip, limit, 0, cancelled);
+  } catch (const YAML::Exception& e) {
+    return absl::InvalidArgumentError(e.what());
+  } catch (const cv::Exception& e) {
+    return absl::DataLossError(e.what());
+  } catch (const std::bad_alloc&) {
+    return absl::ResourceExhaustedError("Cannot allocate the scoreboard layout frame");
+  }
+}
+} // namespace hm::scoreboard

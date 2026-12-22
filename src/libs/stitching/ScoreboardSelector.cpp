@@ -756,7 +756,9 @@ absl::Status ScoreboardSelector::Save(
 absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::OpenCanvas(
     const fs::path& game_dir,
     bool allow_single_source,
-    const std::function<bool()>& is_cancelled) {
+    const std::function<bool()>& is_cancelled,
+    std::optional<uint64_t> maximum_pixels,
+    cv::Mat* decoded_color) {
   auto hugin_lock =
       acquire_scoreboard_lock([&](bool wait) { return HuginProject::RecoverAndLock(game_dir, wait); }, is_cancelled);
   if (!hugin_lock.ok())
@@ -807,13 +809,15 @@ absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::OpenCanva
   HM_ASSIGN_OR_RETURN(snapshot_bytes, read_opened_snapshot_file(&snapshot));
   std::pair<size_t, size_t> header_dimensions;
   HM_ASSIGN_OR_RETURN(header_dimensions, png_snapshot_dimensions(snapshot_bytes));
+  if (maximum_pixels && header_dimensions.first > *maximum_pixels / header_dimensions.second)
+    return absl::ResourceExhaustedError("Panorama exceeds the scoreboard preview pixel limit");
   if (!output_generation_value.empty())
     HM_RETURN_IF_ERROR(validate_stitched_output_generation_dimensions(
         output_generation_value, header_dimensions.first, header_dimensions.second));
   const cv::Mat encoded(1, static_cast<int>(snapshot_bytes.size()), CV_8U, snapshot_bytes.data());
   cv::Mat dimensions;
   try {
-    dimensions = cv::imdecode(encoded, cv::IMREAD_GRAYSCALE);
+    dimensions = cv::imdecode(encoded, decoded_color ? cv::IMREAD_COLOR : cv::IMREAD_GRAYSCALE);
   } catch (const cv::Exception& exception) {
     return absl::FailedPreconditionError("Unable to decode stitched snapshot: " + std::string(exception.what()));
   } catch (const std::bad_alloc&) {
@@ -826,7 +830,10 @@ absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::OpenCanva
     return absl::FailedPreconditionError("Decoded stitched snapshot dimensions do not match its PNG header");
   }
 
-  return CanvasSnapshot{dimensions.cols, dimensions.rows, std::move(snapshot_bytes), canvas_generation};
+  if (decoded_color)
+    *decoded_color = dimensions;
+  return CanvasSnapshot{dimensions.cols, dimensions.rows, std::move(snapshot_bytes), canvas_generation,
+                        ReadConfiguredSelection(config)};
 }
 
 absl::Status ScoreboardSelector::Run(
