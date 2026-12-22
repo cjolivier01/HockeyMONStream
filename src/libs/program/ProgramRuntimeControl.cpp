@@ -152,6 +152,8 @@ absl::Status ProgramRuntimeControl::Command(const std::string& line) {
           return status;
         generation_ = generation;
         paused_ = prepare;
+        if (prepare && capture_)
+          capture_(generation);
         callbacks_.emit(
             "HSTREAM_PROCESS_PAUSE status=" + std::string(prepare ? "prepared" : "resumed") +
             " generation=" + std::to_string(generation) + "\n");

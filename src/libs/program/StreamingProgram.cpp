@@ -40,6 +40,7 @@
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
 #include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
@@ -395,8 +396,12 @@ ProgramElements AddProgramElements(
     g_object_get(camera, "preview-overlay-flags", &flags, nullptr);
     g_object_set(camera, "preview-overlay-flags", flags | 1u, nullptr);
   }
-  const auto scoreboard =
-      Take(ResolveScoreboardCropperProperties(launch.configuration, launch.game, out.width, out.height));
+  const auto scoreboard = Take(ResolveScoreboardCropperProperties(
+      launch.configuration,
+      launch.game,
+      out.width,
+      out.height,
+      scoreboard::PausedLayoutFrame::Requested() ? observed.generation : ""));
   // Saved corners are coordinates in one stitched output: the one this run
   // produces, which every frame is checked against.
   Require(
@@ -407,6 +412,9 @@ ProgramElements AddProgramElements(
                   << ";shadow-lift=0;shadow-lift-black-point=0;exposure=0"
                   << CameraAngles(out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right)
                   << scoreboard.text << DrawingProperties(r.drawing).cropper;
+  if (scoreboard::PausedLayoutFrame::Requested())
+    crop_properties << ";scoreboard-layout-preview-size="
+                    << cfg["rink"]["scoreboard"]["camera"]["preview_max_dimension"].as<int>();
   g_object_set(
       crop,
       "plugin-type",
@@ -538,7 +546,7 @@ ProgramElements AddProgramElements(
       colour,
       tracked,
       cameras,
-      scoreboard.camera || scoreboard.panoramic_readings,
+      scoreboard.camera || scoreboard.panoramic_readings || scoreboard::PausedLayoutFrame::Requested(),
       std::move(handoffs)};
 }
 
@@ -680,6 +688,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // The time of the first pair since the last seek. An output counts its
   // pictures' time from that pair.
   auto origin = first->time;
+  if (crop)
+    scoreboard::PausedLayoutFrame::SetRecordingOrigin(crop, origin);
+  else
+    scoreboard::PausedLayoutFrame::ConfigureStitched(stitch, launch.configuration.values, origin);
   // The run's first pair, from which the cropper counts the scoreboard
   // camera's frames.
   const auto first_time = first->time;
@@ -1265,6 +1277,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       // which is the recording's end, the run stands at its horizon.
       reached = *next ? (*next)->time - r.start : horizon;
     }
+    if (crop)
+      scoreboard::PausedLayoutFrame::SetRecordingOrigin(crop, *next ? origin : GST_CLOCK_TIME_NONE);
+    else
+      scoreboard::PausedLayoutFrame::ConfigureStitched(
+          stitch, launch.configuration.values, *next ? origin : GST_CLOCK_TIME_NONE);
     stands = reached;
     // The recorded track is read from the new first pair's time, by every
     // output that takes it: the Stitched preview and a camera's take none.
@@ -1634,6 +1651,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // While the run is paused no picture comes, and nothing else looks at an
   // output's own pipeline: an encoder can reject a packet it was handed
   // before the pause. Its failure ends the wait for a command, and the run.
+  if (scoreboard::PausedLayoutFrame::Requested())
+    control->SetPauseCapture([capture = crop ? crop : stitch](uint64_t generation) {
+      scoreboard::PausedLayoutFrame::Publish(scoreboard::PausedLayoutFrame::From(capture), generation);
+    });
   control->SetIdle([&]() -> absl::Status {
     for (auto* bridge : bridges) {
       const auto status = bridge->Poll();

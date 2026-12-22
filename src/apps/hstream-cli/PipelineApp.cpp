@@ -1,7 +1,7 @@
-#include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "OutputRinkMap.h"
 #include "PreviewQueueTask.h"
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
+#include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/OutputLabel.h"
@@ -15,6 +15,7 @@
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 #include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
@@ -7330,7 +7331,7 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       if (stage != stage_app_contexts_.end()) {
         for (const auto& context : stage->second) {
           const auto owner = hm::gst::PacedPlayback::Find(context->pipeline.pipeline);
-          if (!owner)
+          if (!owner && !hm::scoreboard::PausedLayoutFrame::Requested())
             continue;
           GstState state = GST_STATE_NULL;
           gst_element_get_state(context->pipeline.pipeline, &state, nullptr, 0);
@@ -7354,6 +7355,20 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       process_pause_active_ = true;
       hm::scoreboard::CameraClock::SetPaused(true);
       set_uri_playlist_process_paused(TRUE);
+      if (hm::scoreboard::PausedLayoutFrame::Requested()) {
+        std::shared_ptr<hm::scoreboard::PausedLayoutFrame> frame;
+        if (stage != stage_app_contexts_.end()) {
+          for (const auto& context : stage->second) {
+            frame = hm::scoreboard::PausedLayoutFrame::From(
+                context->pipeline.common_elements.hmplaycropper_bin.playcropper);
+            if (!frame)
+              frame = hm::scoreboard::PausedLayoutFrame::From(context->pipeline.hmstitcher_bin.elem_hmstitcher);
+            if (frame)
+              break;
+          }
+        }
+        hm::scoreboard::PausedLayoutFrame::Publish(frame, generation);
+      }
       // The UI may stop all threads as soon as it reads this acknowledgment.
       g_print("HSTREAM_PROCESS_PAUSE status=prepared generation=%" G_GUINT64_FORMAT "\n", generation);
       std::fflush(stdout);

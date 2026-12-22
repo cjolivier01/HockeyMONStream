@@ -17,7 +17,7 @@ cc_library(
     hdrs = ["AmdProgramGraph.h"],
     include_prefix = "hstream/src/gst-plugins/gst-amd-program",
     target_compatible_with = AMD_ONLY,
-    deps = ["//src/libs/scoreboard:readings", "//src/gst-plugins/gst-rink-map:overlay", ":elements", "//src/libs/program:amd_video_stages", "//src/libs/program:amd_program_types",
+    deps = ["//src/libs/scoreboard:paused_layout_frame", "//src/libs/scoreboard:readings", "//src/gst-plugins/gst-rink-map:overlay", ":elements", "//src/libs/program:amd_video_stages", "//src/libs/program:amd_program_types",
             "@mesa_interop"],
 )
 

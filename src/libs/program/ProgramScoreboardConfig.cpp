@@ -92,13 +92,14 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     int output_width,
     int output_height,
     ScoreboardSizes sizes,
-    const scoreboard::ReadingSettings* readings) {
+    const scoreboard::ReadingSettings* readings,
+    bool layout_capture) {
   try {
     using Mode = scoreboard::DisplayMode;
     const bool visible = Flag(CropSetting(config, {}, "show-scoreboard"));
     const bool real = visible && (!readings || readings->display == Mode::kReal || readings->display == Mode::kBoth);
     const bool recognize = readings && !readings->profile.empty();
-    if (!real && !recognize)
+    if (!real && !recognize && !layout_capture)
       return std::nullopt;
     if (output_width < 2 || output_height < 2)
       return absl::InvalidArgumentError("Scoreboard requires positive output dimensions");

@@ -1,0 +1,349 @@
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <mutex>
+#include <optional>
+
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include "absl/cleanup/cleanup.h"
+#include "hstream/src/libs/common/RuntimeConsole.h"
+#include "hstream/src/libs/program/ProgramGpu.h"
+#include "hstream/src/libs/runtime_worker/Json.h"
+#include "hstream/src/libs/scoreboard/CameraRegion.h"
+#include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
+
+namespace hm::scoreboard {
+namespace {
+constexpr char kDirectory[] = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR";
+constexpr char kProperty[] = "hstream-paused-scoreboard-layout-frame-v1";
+using Owner = std::shared_ptr<PausedLayoutFrame>;
+using Polygon = PausedLayoutFrame::Polygon;
+
+absl::StatusOr<Plan> LayoutPlan(const gpu::Image& source, const Polygon& quad, Orientation flip, int limit) {
+  if (limit < 2 || limit > 8192)
+    return absl::InvalidArgumentError("Check the scoreboard preview dimension limit.");
+  auto region = MakeCameraRegion(quad, source.width, source.height, 1);
+  if (!region.ok())
+    return region.status();
+  std::array<cv::Point2f, 4> corners;
+  for (size_t i = 0; i < 4; ++i)
+    corners[i] = {quad[i][0], quad[i][1]};
+  const auto w = 1 + (cv::norm(corners[0] - corners[1]) + cv::norm(corners[2] - corners[3])) / 2;
+  const auto h = 1 + (cv::norm(corners[1] - corners[2]) + cv::norm(corners[3] - corners[0])) / 2;
+  const auto scale = std::min(1., std::min(limit, kMaximumLayoutDimension) / std::max(w, h));
+  const int width = std::max(2, int(std::lround(w * scale))), height = std::max(2, int(std::lround(h * scale)));
+  const auto inverse = cv::getPerspectiveTransform(RectangleCorners(width, height, flip), corners);
+  Plan plan{source.width, source.height, width, height, 0, 0, width, height, {}};
+  for (int i = 0; i < 9; ++i)
+    plan.inverse[i] = static_cast<float>(inverse.at<double>(i / 3, i % 3));
+  if (!ValidatePlan(plan))
+    return absl::InvalidArgumentError("Check the scoreboard corners in the current stitched frame.");
+  return plan;
+}
+
+// All temporary and final names are relative to the opened, owner-only run
+// directory. A failed write cannot expose a partially encoded PNG or receipt.
+bool Replace(int dir, const char* name, const void* bytes, size_t size) {
+  const std::string temporary = std::string(".") + name + ".tmp";
+  int fd = openat(dir, temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (fd < 0)
+    return false;
+  const auto cleanup = absl::MakeCleanup([&] {
+    if (fd >= 0)
+      close(fd);
+    unlinkat(dir, temporary.c_str(), 0);
+  });
+  const auto* next = static_cast<const uint8_t*>(bytes);
+  while (size) {
+    const auto written = write(fd, next, size);
+    if (written <= 0) {
+      if (written < 0 && errno == EINTR)
+        continue;
+      return false;
+    }
+    next += written;
+    size -= written;
+  }
+  const int closed = close(fd);
+  fd = -1;
+  return !closed && renameat(dir, temporary.c_str(), dir, name) == 0;
+}
+} // namespace
+
+struct PausedLayoutFrame::Impl {
+  struct Stitched {
+    Polygon polygon;
+    Orientation flip;
+    std::string generation;
+    int limit;
+    uint64_t origin;
+  };
+  std::shared_ptr<const Stitched> stitched;
+  std::mutex mutex;
+  bool flushing = false;
+  std::string reason = "Waiting for a current scoreboard frame.";
+  const char* source = nullptr;
+  std::optional<Plan> plan;
+  Polygon polygon{};
+  Orientation flip{};
+  int limit = 0, device = -1;
+  uint64_t time = 0;
+  void* pixels = nullptr;
+  size_t capacity = 0;
+  // All GPU work uses the producer stream. Observe is called before its
+  // ordinary frame-completion fence. The event also orders pause readback.
+  cudaEvent_t complete = nullptr;
+  ~Impl() {
+    if (device < 0)
+      return;
+    int previous;
+    if (cudaGetDevice(&previous) != cudaSuccess || cudaSetDevice(device) != cudaSuccess)
+      return;
+    if (complete)
+      (void)cudaEventSynchronize(complete);
+    if (pixels)
+      (void)gpu::FreeDeviceReady(pixels);
+    if (complete)
+      (void)cudaEventDestroy(complete);
+    (void)cudaSetDevice(previous);
+  }
+  void State(const char* next) {
+    if (source != next) {
+      source = next;
+      WriteRuntimeRecord((std::string("HSTREAM_SCOREBOARD_LAYOUT_READY source=") + (next ? next : "none")).c_str());
+    }
+  }
+  void Fail(std::string message) {
+    reason = std::move(message);
+    State(nullptr);
+  }
+};
+
+PausedLayoutFrame::PausedLayoutFrame() : impl_(std::make_unique<Impl>()) {}
+PausedLayoutFrame::~PausedLayoutFrame() {
+  impl_->State(nullptr);
+}
+bool PausedLayoutFrame::Requested() {
+  const char* dir = std::getenv(kDirectory);
+  return dir && dir[0] == '/';
+}
+Owner PausedLayoutFrame::Create() {
+  return Requested() ? Owner(new PausedLayoutFrame()) : nullptr;
+}
+void PausedLayoutFrame::Attach(GstElement* element, const Owner& frame) {
+  if (element)
+    g_object_set_data_full(G_OBJECT(element), kProperty, frame ? new Owner(frame) : nullptr, [](gpointer p) {
+      delete static_cast<Owner*>(p);
+    });
+}
+Owner PausedLayoutFrame::From(GstElement* element) {
+  if (!element)
+    return {};
+  Owner result;
+  g_object_dup_data(
+      G_OBJECT(element),
+      kProperty,
+      [](gpointer data, gpointer user) -> gpointer {
+        if (data)
+          *static_cast<Owner*>(user) = *static_cast<Owner*>(data);
+        return nullptr;
+      },
+      &result);
+  return result;
+}
+void PausedLayoutFrame::Reset(std::string reason) {
+  std::lock_guard guard(impl_->mutex);
+  impl_->Fail(std::move(reason));
+}
+
+void PausedLayoutFrame::SetFlushing(bool value) {
+  std::lock_guard lock(impl_->mutex);
+  impl_->flushing = value;
+  impl_->Fail("Waiting for a current scoreboard frame.");
+}
+void PausedLayoutFrame::SetRecordingOrigin(GstElement* element, uint64_t value) {
+  if (element && Requested())
+    g_object_set_data_full(
+        G_OBJECT(element), "hstream-layout-recording-origin", new uint64_t(value), [](gpointer data) {
+          delete static_cast<uint64_t*>(data);
+        });
+}
+uint64_t PausedLayoutFrame::RecordingTime(GstElement* element, uint64_t relative, uint64_t fallback) {
+  uint64_t origin = GST_CLOCK_TIME_NONE;
+  if (element)
+    g_object_dup_data(
+        G_OBJECT(element),
+        "hstream-layout-recording-origin",
+        [](gpointer data, gpointer user) -> gpointer {
+          if (data)
+            *static_cast<uint64_t*>(user) = *static_cast<uint64_t*>(data);
+          return nullptr;
+        },
+        &origin);
+  if (!GST_CLOCK_TIME_IS_VALID(origin))
+    return fallback;
+  return relative <= UINT64_MAX - origin ? origin + relative : GST_CLOCK_TIME_NONE;
+}
+
+void PausedLayoutFrame::ConfigureStitched(GstElement* element, const YAML::Node& config, uint64_t origin) {
+  if (!element || !Requested())
+    return;
+  auto owner = From(element);
+  if (!owner) {
+    owner = Create();
+    Attach(element, owner);
+  }
+  owner->Reset();
+  std::shared_ptr<const Impl::Stitched> next;
+  try {
+    const auto rink = config["rink"];
+    const auto board = rink["scoreboard"];
+    const auto camera = board["camera"];
+    if (!camera["enabled"].as<bool>()) {
+      auto s = std::make_shared<Impl::Stitched>();
+      s->generation = rink["stitched_output_generation"].as<std::string>();
+      s->polygon = board["perspective_polygon"].as<Polygon>();
+      s->limit = camera["preview_max_dimension"].as<int>();
+      s->flip = {board["flip_horizontal"].as<bool>(), board["flip_vertical"].as<bool>()};
+      s->origin = origin;
+      next = std::move(s);
+    }
+  } catch (const YAML::Exception&) {
+    // Geometry is optional for playback; a missing selection disables Manage.
+  }
+  std::atomic_store(&owner->impl_->stitched, std::move(next));
+}
+void PausedLayoutFrame::ObserveStitched(
+    const gpu::Image& image,
+    const std::string& generation,
+    uint64_t pts,
+    cudaStream_t stream) {
+  auto s = std::atomic_load(&impl_->stitched);
+  if (!s || s->generation != generation || pts > INT64_MAX || s->origin > INT64_MAX - pts)
+    return Reset("Select the scoreboard corners for the current stitched output.");
+  Observe(image, s->polygon, s->flip, s->limit, s->origin + pts, false, stream);
+}
+
+void PausedLayoutFrame::Observe(
+    const gpu::Image& image,
+    const Polygon& polygon,
+    Orientation flip,
+    int limit,
+    uint64_t game_time,
+    bool camera,
+    cudaStream_t stream) {
+  auto& p = *impl_;
+  std::lock_guard lock(p.mutex);
+  if (p.flushing)
+    return;
+  try {
+    if (game_time > INT64_MAX)
+      return p.Fail("Waiting for a recording timestamp.");
+    if (!p.plan || p.polygon != polygon || p.flip.horizontal != flip.horizontal || p.flip.vertical != flip.vertical ||
+        p.limit != limit || image.width != p.plan->source_width || image.height != p.plan->source_height) {
+      auto plan = LayoutPlan(image, polygon, flip, limit);
+      if (!plan.ok())
+        return p.Fail(std::string(plan.status().message()));
+      p.plan = *plan;
+      p.polygon = polygon;
+      p.flip = flip;
+      p.limit = limit;
+    }
+    int device;
+    cudaError_t status = cudaGetDevice(&device);
+    if (status != cudaSuccess || (p.device >= 0 && device != p.device))
+      return p.Fail("The current scoreboard GPU is unavailable.");
+    p.device = device;
+    if (!p.complete)
+      status = cudaEventCreateWithFlags(&p.complete, cudaEventDisableTiming);
+    const size_t bytes = size_t(p.plan->width) * p.plan->height * 4;
+    if (status == cudaSuccess && p.capacity < bytes) {
+      if (p.pixels) {
+        status = cudaFreeAsync(p.pixels, stream);
+        if (status == cudaSuccess) {
+          p.pixels = nullptr;
+          p.capacity = 0;
+        }
+      }
+      if (status == cudaSuccess)
+        status = cudaMallocAsync(&p.pixels, bytes, stream);
+      if (status == cudaSuccess)
+        p.capacity = bytes;
+    }
+    if (status == cudaSuccess)
+      status = playcropper::CompositeScoreboard(
+          image,
+          {p.pixels, size_t(p.plan->width) * 4, p.plan->width, p.plan->height, gpu::PixelFormat::kRgba8},
+          *p.plan,
+          stream);
+    if (status == cudaSuccess)
+      status = cudaEventRecord(p.complete, stream);
+    if (status != cudaSuccess)
+      return p.Fail(std::string("Cannot retain the current scoreboard frame: ") + cudaGetErrorString(status));
+    p.time = game_time;
+    p.State(camera ? "camera" : "stitched");
+  } catch (const std::exception& e) {
+    p.Fail(e.what());
+  }
+}
+
+void PausedLayoutFrame::Publish(const Owner& owner, uint64_t generation) {
+  if (!Requested() || !generation)
+    return;
+  const int directory = open(std::getenv(kDirectory), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (directory < 0)
+    return;
+  const auto close_dir = absl::MakeCleanup([&] { close(directory); });
+  struct stat st{};
+  if (fstat(directory, &st) || st.st_uid != geteuid() || (st.st_mode & 077))
+    return;
+  runtime_worker::Json receipt;
+  receipt.Set("version", int64_t(1));
+  receipt.Set("generation", std::to_string(generation));
+  try {
+    if (!owner)
+      throw std::runtime_error("This run has no current calibrated scoreboard frame.");
+    auto& p = *owner->impl_;
+    cv::Mat rgba;
+    uint64_t time = 0;
+    std::string source;
+    {
+      std::lock_guard lock(p.mutex);
+      if (!p.source)
+        throw std::runtime_error(p.reason);
+      int previous;
+      if (cudaGetDevice(&previous) != cudaSuccess || cudaSetDevice(p.device) != cudaSuccess)
+        throw std::runtime_error("The paused scoreboard GPU is unavailable.");
+      const auto restore = absl::MakeCleanup([&] { (void)cudaSetDevice(previous); });
+      rgba.create(p.plan->height, p.plan->width, CV_8UC4);
+      // Media and its producer have settled at the pause barrier. Never
+      // wait on a new frame or an outstanding GPU operation in the controller.
+      if (cudaEventQuery(p.complete) != cudaSuccess ||
+          cudaMemcpy(rgba.data, p.pixels, rgba.total() * 4, cudaMemcpyDeviceToHost) != cudaSuccess)
+        throw std::runtime_error("Cannot read the paused scoreboard frame.");
+      time = p.time;
+      source = p.source;
+    }
+    cv::cvtColor(rgba, rgba, cv::COLOR_RGBA2BGRA);
+    std::vector<uint8_t> png;
+    if (!cv::imencode(".png", rgba, png) || !Replace(directory, "frame.png", png.data(), png.size()))
+      throw std::runtime_error("Cannot save the paused scoreboard frame.");
+    receipt.Set("width", int64_t(rgba.cols));
+    receipt.Set("height", int64_t(rgba.rows));
+    receipt.Set("time_ns", std::to_string(time));
+    receipt.Set("source", source);
+  } catch (const std::exception& e) {
+    receipt.Set("error", e.what());
+  }
+  const auto json = receipt.Dump();
+  if (!Replace(directory, "frame.json", json.data(), json.size()))
+    g_printerr("Could not publish paused scoreboard layout receipt\n");
+}
+} // namespace hm::scoreboard

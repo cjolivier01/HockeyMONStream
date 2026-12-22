@@ -65,6 +65,9 @@ class ProgramRuntimeControl {
   // What the run goes on doing while it is paused: called each time the wait
   // for a command has passed one poll period without one. An error ends the
   // wait, and is Service's.
+  void SetPauseCapture(std::function<void(uint64_t)> capture) {
+    capture_ = std::move(capture);
+  }
   void SetIdle(std::function<absl::Status()> idle) {
     idle_ = std::move(idle);
   }
@@ -76,6 +79,7 @@ class ProgramRuntimeControl {
   size_t maximum_;
   Callbacks callbacks_;
   std::function<absl::Status()> idle_;
+  std::function<void(uint64_t)> capture_;
   std::string line_;
   uint64_t generation_{0};
   uint64_t seek_generation_{0};

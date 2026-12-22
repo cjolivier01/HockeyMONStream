@@ -12,6 +12,7 @@
 #include "hstream/src/libs/program/ScoreboardReadingProperty.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/scoreboard/SourceSegmentClock.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
@@ -6227,6 +6228,9 @@ absl::Status Configurator::apply_scoreboard_perspective(YAML::Node& pipeline) {
     return readings.status();
   scoreboard_readings_enabled_ = !readings->profile.empty();
   auto private_properties = pipeline["hmplaycropper"]["private-properties"];
+  if (scoreboard::PausedLayoutFrame::Requested())
+    pipeline["hmplaycropper"]["private-properties"]["scoreboard-layout-preview-size"] =
+        (*camera)["preview_max_dimension"].as<int>();
   if (scoreboard_readings_enabled_ || readings->display != scoreboard::DisplayMode::kReal)
     pipeline["hmplaycropper"]["private-properties"]["scoreboard-readings"] = program::EncodeReadingProperty(*readings);
   else if (private_properties.IsMap())
@@ -9461,7 +9465,9 @@ absl::Status Configurator::prepare_initial_pipeline_position(
   auto* cropper = pipeline.common_elements.hmplaycropper_bin.playcropper;
   // Calibration and source-only stages have no final scoreboard compositor.
   const bool independent_camera = camera && camera->IsMap() && (*camera)["enabled"].as<bool>();
-  if (cropper && (independent_camera || scoreboard_readings_enabled_)) {
+  if (!cropper)
+    scoreboard::PausedLayoutFrame::ConfigureStitched(pipeline.hmstitcher_bin.elem_hmstitcher, config_, start_time_ns);
+  if (cropper && (independent_camera || scoreboard_readings_enabled_ || scoreboard::PausedLayoutFrame::Requested())) {
     const bool live = pipeline.multi_src_bin.live_source;
     if (independent_camera && (!(*camera)["uri"].IsNull()) != live)
       return absl::InvalidArgumentError(

@@ -213,6 +213,7 @@ absl::Status PlayCropperPriv::PreCapsInit(DSCustom_CreateParams* params) {
   g_object_get(G_OBJECT(params->m_element), "output-width", &output_width, "output-height", &output_height, NULL);
   runtime_output_size_ = !(output_width && output_height);
   scoreboard_camera_element_ = GST_ELEMENT(params->m_element);
+  scoreboard::PausedLayoutFrame::Attach(scoreboard_camera_element_, layout_frame_);
   HM_RETURN_IF_ERROR(Super::PreCapsInit(params));
   if (scoreboard_camera_config_ && scoreboard_camera_config_->decoder.live)
     HM_RETURN_IF_ERROR(StartScoreboardCamera(0));
@@ -334,12 +335,17 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
       return false;
     if (prop.value != "1")
       return false;
-    if (!scoreboard_selection_active_.load(std::memory_order_acquire))
+    if (!scoreboard_selection_active_.load(std::memory_order_acquire)) {
+      if (layout_frame_)
+        layout_frame_->Reset("Waiting for the new scoreboard selection.");
       scoreboard_reselect_requested_.store(true, std::memory_order_release);
+    }
     return true;
   }
   // The selector runs with mu_process_ held. Cancellation must not wait for it.
   if (prop.key == "cancel-pending-work") {
+    if (layout_frame_)
+      layout_frame_->Reset();
     scoreboard_selection_cancelled_.store(true, std::memory_order_release);
     CancelScoreboardCamera();
     return true;
@@ -373,6 +379,9 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
     if (!status.ok())
       g_printerr("Scoreboard camera configuration failed: %s\n", status.ToString().c_str());
     return status.ok();
+  } else if (key == "scoreboard-layout-preview-size") {
+    layout_dimension_limit_ = std::atoi(prop.value.c_str());
+    return true;
   } else if (key == "scoreboard-camera-timeline") {
     const auto status = SetScoreboardCameraTimeline(prop.value);
     if (!status.ok())
@@ -497,6 +506,8 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
 }
 
 bool PlayCropperPriv::SetScoreboardPerspectiveValue(std::string_view value) {
+  if (layout_frame_)
+    layout_frame_->Reset("Waiting for a frame with the selected scoreboard corners.");
   std::vector<std::string> points = absl::StrSplit(value, ',');
   if (points.size() != 8)
     return false;
@@ -635,6 +646,11 @@ void PlayCropperPriv::Shutdown() {
   cudaSetDevice(m_gpuId);
   if (cuda_stream_)
     cudaStreamSynchronize(cuda_stream_);
+  if (layout_frame_) {
+    layout_frame_->Reset();
+    scoreboard::PausedLayoutFrame::Attach(scoreboard_camera_element_, {});
+    scoreboard_camera_element_ = nullptr;
+  }
   scoreboard_camera_images_.clear();
   {
     std::lock_guard<std::mutex> lock(scoreboard_camera_mutex_);
@@ -906,10 +922,24 @@ absl::Status PlayCropperPriv::GenerateOutput(
     scoreboard_frame_position_ = scoreboard_position_.load(std::memory_order_relaxed);
     if (scoreboard_reselect_requested_.exchange(false, std::memory_order_acq_rel) && !scoreboard_camera_config_)
       HM_RETURN_IF_ERROR(EnsureScoreboardPerspectiveConfigured(incoming_surface, frame_meta, true));
+    if (layout_frame_ && !scoreboard_camera_config_) {
+      completion_fence.MarkSubmitted();
+      ObserveLayoutPanorama(incoming_surface, frame_meta);
+    }
     if (ShowRealScoreboard() || scoreboard_reader_ ||
         (scoreboard_camera_config_ && scoreboard_camera_config_->decoder.live)) {
       completion_fence.MarkSubmitted();
       HM_RETURN_IF_ERROR(RenderScoreboard(incoming_surface, outgoing_surface, frame_meta, cuda_stream_));
+    } else if (layout_frame_ && scoreboard_camera_config_ && !layout_camera_failed_) {
+      // The recorded camera may be hidden and its reader disabled. Select its
+      // synchronized frame once for the layout; a failed optional input must
+      // not end Program playback or retry a failing decoder on every frame.
+      completion_fence.MarkSubmitted();
+      const auto status = RenderScoreboardCamera(outgoing_surface, frame_meta, cuda_stream_);
+      if (!status.ok()) {
+        layout_camera_failed_ = true;
+        layout_frame_->Reset(std::string(status.message()));
+      }
     }
     const uint32_t player_layers = live_player_layers_set_
         ? live_player_layers_
@@ -1346,6 +1376,34 @@ absl::Status PlayCropperPriv::AppendScorebug(int width, int height) {
     return absl::FailedPreconditionError(
         "Cannot fit the generated scoreboard. Reduce scoreboard scale or select generated only");
   return absl::OkStatus();
+}
+
+void PlayCropperPriv::ObserveLayoutPanorama(surface::Surface input, const NvDsFrameMeta* frame) {
+  if (scoreboard_perspective_polygion_.size() != 4 || scoreboard_selection_cancelled_)
+    return layout_frame_->Reset("Select the four scoreboard corners first.");
+  const auto time = ScoreboardGameTime(frame);
+  if (!time.ok() || !GST_CLOCK_TIME_IS_VALID(*time))
+    return layout_frame_->Reset("Waiting for a current scoreboard timestamp.");
+  scoreboard::PausedLayoutFrame::Polygon polygon;
+  for (size_t i = 0; i < polygon.size(); ++i)
+    polygon[i] = {scoreboard_perspective_polygion_[i].x, scoreboard_perspective_polygion_[i].y};
+  gpu::Image image{input.dataptr(), nullptr, input.pitch(), 0, int(input.width()), int(input.height())};
+  switch (input->colorFormat) {
+    case NVBUF_COLOR_FORMAT_RGBA:
+      image.format = gpu::PixelFormat::kRgba8;
+      break;
+    case NVBUF_COLOR_FORMAT_RGB:
+      image.format = gpu::PixelFormat::kRgb8;
+      break;
+    case NVBUF_COLOR_FORMAT_GRAY8:
+      image.format = gpu::PixelFormat::kGray8;
+      break;
+    default:
+      return layout_frame_->Reset("Unsupported stitched scoreboard pixel format.");
+  }
+  const auto game_time =
+      scoreboard::PausedLayoutFrame::RecordingTime(scoreboard_camera_element_, frame->buf_pts, *time);
+  layout_frame_->Observe(image, polygon, scoreboard_flip_, layout_dimension_limit_, game_time, false, cuda_stream_);
 }
 
 absl::Status PlayCropperPriv::RenderScoreboard(

@@ -261,6 +261,8 @@ void StitcherPriv::update_live_output_epoch(
 
 void StitcherPriv::Shutdown() {
   Super::Shutdown();
+  if (layout_frame_)
+    layout_frame_->Reset();
   {
     std::lock_guard<std::mutex> lock(eos_mu_);
     eos_snapshot_by_surface_.clear();
@@ -297,10 +299,14 @@ bool StitcherPriv::HandleEvent(GstEvent* event) {
   if (!event) {
     return true;
   }
+  if (layout_frame_ && GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_START)
+    layout_frame_->SetFlushing(true);
   if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP) {
     // Wait for old work to retire before accepting the replacement decoders'
     // sequence zero. Calibration and the GPU workspace remain valid.
     const bool handled = Super::HandleEvent(event);
+    if (layout_frame_)
+      layout_frame_->SetFlushing(false);
     last_stitched_frame_num_.reset();
     std::lock_guard<std::mutex> lock(eos_mu_);
     eos_source_ids_.clear();
@@ -919,6 +925,7 @@ absl::Status StitcherPriv::reload_stitcher_with_artifact_lock() {
 absl::Status StitcherPriv::PreCapsInit(DSCustom_CreateParams* params) {
   caps_initialized_ = true;
   owner_element_ = params && params->m_element ? GST_ELEMENT(params->m_element) : nullptr;
+  layout_frame_ = scoreboard::PausedLayoutFrame::From(owner_element_);
   if (params->config_file) {
     config_file_ = params->config_file;
   }
@@ -3083,6 +3090,18 @@ absl::Status StitcherPriv::GenerateOutput(
     if (!stitcher_rgb10_fp16_ && !live_surface_rotated) {
       HM_RETURN_IF_ERROR(apply_post_stitch_rotation(
           logical_output_surface, canvas->width(), canvas->height(), applied_post_stitch_rotation));
+    }
+
+    if (layout_frame_) {
+      gpu::Image image{
+          logical_output_surface.dataptr(),
+          nullptr,
+          logical_output_surface.pitch(),
+          0,
+          int(canvas->width()),
+          int(canvas->height()),
+          high_bit_depth_output_ ? gpu::PixelFormat::kBgr10A2 : gpu::PixelFormat::kRgba8};
+      layout_frame_->ObserveStitched(image, output_generation, reuse_frame_meta->buf_pts, cuda_stream_);
     }
 
     if (!stitching::add_stitched_output_generation_meta(

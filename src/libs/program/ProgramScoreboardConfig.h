@@ -38,7 +38,8 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     int output_width,
     int output_height,
     ScoreboardSizes sizes = ScoreboardSizes::kAmdRenderer,
-    const scoreboard::ReadingSettings* readings = nullptr);
+    const scoreboard::ReadingSettings* readings = nullptr,
+    bool layout_capture = false);
 // Reparameterize the existing homography over the fitted rectangle, preserving
 // all four source corners when the generated board needs part of the output.
 absl::Status FitCombinedScoreboardPlan(scoreboard::Plan& plan, scoreboard::Position position, double scale);

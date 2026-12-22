@@ -10,6 +10,7 @@
 #include "hstream/src/libs/draw_display/PlayerOverlays.h"
 #include "hstream/src/libs/program/FrameGeometry.h"
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 #include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/scoreboard/Scoreboard.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlan.h"
@@ -105,6 +106,10 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   absl::StatusOr<GstClockTime> ScoreboardGameTime(const NvDsFrameMeta* frame) const;
   bool ShowRealScoreboard() const;
   absl::Status AppendScorebug(int width, int height);
+  const std::shared_ptr<scoreboard::PausedLayoutFrame> layout_frame_ = scoreboard::PausedLayoutFrame::Create();
+  int layout_dimension_limit_ = 0;
+  bool layout_camera_failed_ = false;
+  void ObserveLayoutPanorama(surface::Surface image, const NvDsFrameMeta* frame);
   std::unique_ptr<scoreboard::Reader> scoreboard_reader_;
   scoreboard::DisplayMode scoreboard_display_{scoreboard::DisplayMode::kReal}; // Legacy plugin clients.
 

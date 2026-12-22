@@ -2,6 +2,7 @@
 
 #include "absl/status/statusor.h"
 #include "hstream/src/libs/common/Status.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 
 #include "cupano/cuda/cudaTypes.h"
 #include "cupano/pano/blendMode.h"
@@ -249,6 +250,7 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   hm::stitching::RinkMaskFrameProvenance mask_frame_;
   std::optional<hm::stitching::RinkMaskInputLimits> mask_input_limits_;
   GstElement* owner_element_{nullptr};
+  std::shared_ptr<scoreboard::PausedLayoutFrame> layout_frame_;
   std::mutex process_mu_;
   size_t process_pass_{0};
   bool configure_only_{false};

@@ -49,6 +49,7 @@ absl::Status PlayCropperPriv::ConfigureScoreboardCamera(const std::string& encod
       scoreboard_camera_session_.reset();
     }
     scoreboard_camera_config_ = std::move(*config);
+    layout_camera_failed_ = false;
     if (scoreboard_reader_)
       scoreboard_reader_->Reset();
     scoreboard_camera_enabled_.store(scoreboard_camera_config_.has_value(), std::memory_order_release);
@@ -60,6 +61,9 @@ absl::Status PlayCropperPriv::ConfigureScoreboardCamera(const std::string& encod
   }
 }
 absl::Status PlayCropperPriv::SetScoreboardCameraTimeline(const std::string& value) {
+  if (layout_frame_)
+    layout_frame_->Reset();
+  layout_camera_failed_ = false;
   const bool raw_only = value == "source-segment";
   int64_t origin = 0;
   int numerator = 0, denominator = 0;
@@ -103,6 +107,8 @@ void PlayCropperPriv::CancelScoreboardCamera() {
 }
 bool PlayCropperPriv::HandleEvent(GstEvent* event) {
   if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_START) {
+    if (layout_frame_)
+      layout_frame_->SetFlushing(true);
     scoreboard_camera_stopping_.store(true, std::memory_order_release);
     CancelScoreboardCamera();
   }
@@ -115,7 +121,10 @@ bool PlayCropperPriv::HandleEvent(GstEvent* event) {
       return value && SetProperty({"scoreboard-camera-timeline", value});
     }
   }
-  return Super::HandleEvent(event);
+  const bool handled = Super::HandleEvent(event);
+  if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP && layout_frame_)
+    layout_frame_->SetFlushing(false);
+  return handled;
 }
 absl::Status PlayCropperPriv::StartScoreboardCamera(int64_t game_start) {
   auto config = *scoreboard_camera_config_;
@@ -195,6 +204,8 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
   // until source time zero. This is the only permitted missing-frame interval.
   const auto overlay_time = scoreboard_camera_config_->decoder.live ? frame->buf_pts : game_time;
   if (scoreboard_camera_config_->offset_ns > 0 && overlay_time < uint64_t(scoreboard_camera_config_->offset_ns)) {
+    if (layout_frame_)
+      layout_frame_->Reset("The scoreboard camera has not reached its configured start.");
     if (scoreboard_reader_)
       scoreboard_reader_->Reset();
     return absl::OkStatus();
@@ -211,6 +222,15 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
   }
   std::shared_ptr<const gpu::Image> image;
   HM_ASSIGN_OR_RETURN(image, session->Select(game_time));
+  if (layout_frame_)
+    layout_frame_->Observe(
+        *image,
+        scoreboard_camera_config_->decoder.region.polygon,
+        scoreboard_flip_,
+        layout_dimension_limit_,
+        scoreboard::PausedLayoutFrame::RecordingTime(scoreboard_camera_element_, frame->buf_pts, overlay_time),
+        true,
+        stream);
   // Continue draining the bounded live queue while hidden. A later Show uses
   // the same camera clock and cannot start a connection behind the game frame.
   if (scoreboard_reader_ && !scoreboard_selection_cancelled_)

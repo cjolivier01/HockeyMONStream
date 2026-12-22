@@ -352,6 +352,26 @@ cc_library(
 )
 
 cc_library(
+    name = "paused_layout_frame",
+    srcs = ["PausedLayoutFrame.cpp"],
+    hdrs = ["PausedLayoutFrame.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":camera_region", ":plan", ":rectangle", "//src/libs/common:runtime_console",
+        "//src/libs/gpu:runtime", "//src/libs/program:gpu", "//src/libs/runtime_worker:json",
+        "@com_google_absl//absl/cleanup", "@gstreamer", "@opencv_linux//:opencv", "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "paused_layout_frame_test",
+    srcs = ["PausedLayoutFrameTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":paused_layout_frame", "//src/libs/runtime_worker:json", "@opencv_linux//:opencv"],
+)
+
+cc_library(
     name = "layout_frame",
     srcs = ["LayoutFrame.cpp", "LayoutFrameSource.cpp"],
     hdrs = ["LayoutFrame.h", "LayoutFrameSource.h"],

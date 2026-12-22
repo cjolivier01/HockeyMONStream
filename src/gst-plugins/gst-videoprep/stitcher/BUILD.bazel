@@ -69,7 +69,7 @@ cc_library(
     ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = ["//src/libs/gpu:runtime"] + select({
+    deps = ["//src/libs/gpu:runtime", "//src/libs/scoreboard:paused_layout_frame"] + select({
         "//:use_hip": STITCHER_DEPS + ["//src/libs/gpu:resample"],
         "//conditions:default": cuda_dependencies("stitcher", STITCHER_DEPS + ["@hm-cupano//src/cuda:cuda_blend_cuda_lib"]),
     }),

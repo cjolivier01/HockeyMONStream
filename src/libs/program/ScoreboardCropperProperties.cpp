@@ -15,17 +15,26 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     const config::ProgramConfiguration& config,
     const std::filesystem::path& game,
     int output_width,
-    int output_height) {
+    int output_height,
+    const std::string& layout_generation) {
   const auto readings = scoreboard::ResolveReadingSettings(config.values);
   if (!readings.ok())
     return readings.status();
   std::string property;
   if (!readings->profile.empty() || readings->display != scoreboard::DisplayMode::kReal)
     property = ";scoreboard-readings=" + EncodeReadingProperty(*readings);
-  const auto scoreboard =
+  auto scoreboard =
       ResolveProgramScoreboardConfig(config, output_width, output_height, ScoreboardSizes::kSharedCropper, &*readings);
   if (!scoreboard.ok())
     return scoreboard.status();
+  // A hidden overlay still has a layout. Failure to resolve that optional
+  // capture must not prevent a run which does not draw or recognize a board.
+  if (!*scoreboard && !layout_generation.empty()) {
+    const auto capture = ResolveProgramScoreboardConfig(
+        config, output_width, output_height, ScoreboardSizes::kSharedCropper, &*readings, true);
+    if (capture.ok() && *capture && ((**capture).camera_region || (**capture).generation == layout_generation))
+      scoreboard = capture;
+  }
   if (!*scoreboard)
     return ScoreboardCropperProperties{";show-scoreboard=0" + property, false, {}};
   const auto& settings = **scoreboard;

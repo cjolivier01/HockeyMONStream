@@ -27,7 +27,8 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     const config::ProgramConfiguration& config,
     const std::filesystem::path& game,
     int output_width,
-    int output_height);
+    int output_height,
+    const std::string& layout_generation = {});
 
 // The cropper's `scoreboard-camera-timeline` entry, led by a semicolon: the
 // first picture's frame number on the game's clock, and that clock's rate.

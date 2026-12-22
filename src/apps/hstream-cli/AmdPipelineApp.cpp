@@ -1663,7 +1663,23 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   std::unique_ptr<hm::scoreboard::Reader> scoreboard_reader;
   if (!reading_settings.profile.empty())
     scoreboard_reader = Take(hm::scoreboard::Reader::Create(reading_settings.profile, reading_settings.sample_ms));
-  std::optional<hm::program::ProgramScoreboardConfig> reading_geometry;
+  std::optional<hm::program::ProgramScoreboardConfig> reading_geometry, layout_geometry;
+  auto layout_frame = hm::scoreboard::PausedLayoutFrame::Create();
+  bool layout_camera_failed = false;
+  const int layout_limit =
+      layout_frame ? launch.configuration.values["rink"]["scoreboard"]["camera"]["preview_max_dimension"].as<int>() : 0;
+  if (layout_frame) {
+    const auto geometry = hm::program::ResolveProgramScoreboardConfig(
+        launch.configuration,
+        GST_VIDEO_INFO_WIDTH(&output_info),
+        GST_VIDEO_INFO_HEIGHT(&output_info),
+        hm::program::ScoreboardSizes::kAmdRenderer,
+        &reading_settings,
+        true);
+    if (geometry.ok() && *geometry &&
+        ((**geometry).camera_region || (**geometry).generation == processor->generation()))
+      layout_geometry = **geometry;
+  }
   for (const auto& name : args.sinks) {
     const auto kind = files.count(name)
         ? (archives.at(name).hevc ? hm::program::VaProgramSinkKind::kHevcMp4 : hm::program::VaProgramSinkKind::kH264Mp4)
@@ -1894,6 +1910,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             pair.reset();
             Status(source->Seek(start + position));
             pair = Take(source->Read());
+            layout_camera_failed = false;
+            if (layout_frame)
+              layout_frame->Reset();
             Status(processor->Reset());
             if (pair) {
               first = pair->time;
@@ -1943,6 +1962,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           },
           [] { Stop(SIGINT); },
       }));
+  if (layout_frame)
+    control->SetPauseCapture(
+        [&](uint64_t generation) { hm::scoreboard::PausedLayoutFrame::Publish(layout_frame, generation); });
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   if (!args.preview_windows.empty()) {
     // Announce protocol availability before activation/first-frame responses.
@@ -1974,6 +1996,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
   // A queued startup seek may land exactly at EOS and leave no input pair.
   const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
+  const bool render_camera = reading_geometry ||
+        std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
+          return output.second.scoreboard.has_value();
+        });
   while (pair) {
     if (replay_end && pair->time >= *replay_end) {
       clip_reason = "end-boundary";
@@ -1992,15 +2018,32 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     const bool scoreboard_delayed = scoreboard_camera_config && scoreboard_camera_config->offset_ns > 0 &&
         pair->time < uint64_t(scoreboard_camera_config->offset_ns);
     if (scoreboard_camera_config && !scoreboard_delayed &&
-        (reading_geometry || std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
-           return output.second.scoreboard.has_value();
-         }))) {
-      if (!scoreboard_camera) {
-        scoreboard_camera_config->epoch = ++scoreboard_epoch;
-        scoreboard_camera_config->game_start_ns = pair->time;
-        scoreboard_camera = Take(hm::scoreboard::CameraSession::Start(*scoreboard_camera_config));
+        (render_camera || (layout_geometry && !layout_camera_failed))) {
+      try {
+        if (!scoreboard_camera) {
+          scoreboard_camera_config->epoch = ++scoreboard_epoch;
+          scoreboard_camera_config->game_start_ns = pair->time;
+          scoreboard_camera = Take(hm::scoreboard::CameraSession::Start(*scoreboard_camera_config));
+        }
+        scoreboard_image = Take(scoreboard_camera->Select(pair->time, [] { return DrainRequested(); }));
+      } catch (const Failure& error) {
+        if (render_camera)
+          throw;
+        layout_camera_failed = true;
+        layout_frame->Reset(std::string(error.status.message()));
       }
-      scoreboard_image = Take(scoreboard_camera->Select(pair->time, [] { return DrainRequested(); }));
+    }
+    if (layout_frame && layout_geometry && !layout_camera_failed) {
+      if (layout_geometry->camera_region && !scoreboard_image)
+        layout_frame->Reset("Waiting for a synchronized scoreboard camera frame.");
+      else
+        processor->RetainLayoutFrame(
+            *layout_frame,
+            scoreboard_image.get(),
+            layout_geometry->polygon,
+            layout_geometry->flip,
+            layout_limit,
+            pair->time);
     }
     if (reading_geometry) {
       if (scoreboard_delayed)

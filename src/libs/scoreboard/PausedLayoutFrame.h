@@ -1,0 +1,55 @@
+#pragma once
+
+#include <gst/gst.h>
+#include <yaml-cpp/yaml.h>
+
+#include <array>
+#include <memory>
+#include <string>
+
+#include "hstream/src/libs/gpu/Image.h"
+#include "hstream/src/libs/gpu/Runtime.h"
+#include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
+
+namespace hm::scoreboard {
+
+// An explicitly opted-in run keeps one bounded board rectangle on its GPU.
+// The source and its mapping may be borrowed for just this frame. Only a
+// pause reads pixels to the host, after the output graphs have settled.
+class PausedLayoutFrame {
+ public:
+  using Polygon = std::array<std::array<float, 2>, 4>;
+  static bool Requested();
+  static std::shared_ptr<PausedLayoutFrame> Create();
+  ~PausedLayoutFrame();
+
+  void Observe(
+      const gpu::Image& source,
+      const Polygon& polygon,
+      Orientation flip,
+      int dimension_limit,
+      uint64_t game_time,
+      bool camera,
+      cudaStream_t stream);
+  void Reset(std::string reason = "Waiting for a current scoreboard frame.");
+  // Associate with the specific cropper, not a process singleton: the two
+  // sides live in different DSOs and a retired graph must not serve a new one.
+  static void Attach(GstElement* element, const std::shared_ptr<PausedLayoutFrame>& owner);
+  static std::shared_ptr<PausedLayoutFrame> From(GstElement* element);
+  // Stitched-only playback has no Program cropper. Its stitcher reports the
+  // post-rotation buffer directly, using the pair clock of its current seek.
+  // The VA stereo source rebases the exact first camera pair to zero. Its
+  // original time may include a fractional trim outside the nominal FPS grid.
+  static void SetRecordingOrigin(GstElement* element, uint64_t value);
+  static uint64_t RecordingTime(GstElement* element, uint64_t relative, uint64_t fallback);
+  static void ConfigureStitched(GstElement* stitcher, const YAML::Node& effective, uint64_t origin_ns);
+  void ObserveStitched(const gpu::Image& image, const std::string& generation, uint64_t pts, cudaStream_t stream);
+  void SetFlushing(bool flushing);
+  static void Publish(const std::shared_ptr<PausedLayoutFrame>& owner, uint64_t generation);
+
+ private:
+  struct Impl;
+  PausedLayoutFrame();
+  std::unique_ptr<Impl> impl_;
+};
+} // namespace hm::scoreboard

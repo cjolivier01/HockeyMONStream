@@ -582,6 +582,26 @@ absl::Status AmdProgramGraph::ReadScoreboard(
   status = hipSetDevice(previous);
   return status == hipSuccess ? observed : absl::InternalError(hipGetErrorString(status));
 }
+void AmdProgramGraph::RetainLayoutFrame(
+    scoreboard::PausedLayoutFrame& owner,
+    const gpu::Image* camera,
+    const scoreboard::PausedLayoutFrame::Polygon& polygon,
+    scoreboard::Orientation flip,
+    int limit,
+    uint64_t time) {
+  if (impl_->failed || !impl_->completed || !impl_->completed->panorama)
+    return owner.Reset();
+  const auto& panorama = *impl_->completed->panorama;
+  int previous;
+  if (hipGetDevice(&previous) != hipSuccess || hipSetDevice(panorama.device()) != hipSuccess)
+    return owner.Reset("The current scoreboard GPU is unavailable.");
+  owner.Observe(camera ? *camera : panorama.image(), polygon, flip, limit, time, camera != nullptr, nullptr);
+  // This graph retires its borrowed camera and panorama as soon as it finishes
+  // the current pair. Fence its read before that ownership can end.
+  if (hipStreamSynchronize(nullptr) != hipSuccess)
+    owner.Reset("Could not finish capturing the current scoreboard frame.");
+  (void)hipSetDevice(previous);
+}
 absl::Status AmdProgramGraph::Reset() {
   auto& impl = *impl_;
   if (impl.failed)
