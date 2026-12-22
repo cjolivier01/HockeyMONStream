@@ -72,6 +72,14 @@ when you close it. The frame comes from the full-resolution game image, so
 you can open Manage from either preview tab. A separate scoreboard camera
 supplies its synchronized frame when it is the game's scoreboard source.
 
+For a desktop Program or Stitched preview, the editor matches the board to
+the frame the native renderer drew. For a connected browser preview, it
+matches the latest complete picture handed to that route's WebRTC transport.
+Without either preview, it uses the current processed frame. The runtime
+retains up to 16 rectified boards on the GPU within 64 MiB and reads one
+board back when playback pauses. If a displayed frame is already outside
+that history, the editor reports it and releases its pause.
+
 With playback stopped, the editor uses the frame chosen for rink-mask
 calibration. If the game has no such frame, the **Start** playback time selects
 the frame from the original recordings. A calibrated pair uses its camera
