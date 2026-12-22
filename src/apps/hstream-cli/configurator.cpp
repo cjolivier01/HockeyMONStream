@@ -9550,8 +9550,11 @@ absl::Status Configurator::prepare_initial_pipeline_position(
   const bool clock_required = independent_camera || scoreboard_readings_enabled_;
   if (cropper && (clock_required || layout_capture)) {
     const auto clock = prepare_scoreboard_timeline(pipeline, config, start_time_ns, independent_camera, camera, cropper);
-    if (!clock.ok() && clock_required)
-      return clock;
+    if (!clock.ok()) {
+      if (clock_required)
+        return clock;
+      g_printerr("Scoreboard layout capture has no recording clock: %s\n", clock.ToString().c_str());
+    }
     // A launch that only wants an editor frame still plays when its source
     // cannot supply a recording clock. Never label those frames with guessed PTS.
     if (layout_capture)

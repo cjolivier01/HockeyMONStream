@@ -10535,16 +10535,6 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   const guint post_create_delay_ms = test_delay_ms("HM_TEST_RUNTIME_SEEK_POST_CREATE_DELAY_MS");
   if (post_create_delay_ms > 0)
     g_usleep(static_cast<gulong>(post_create_delay_ms) * 1000);
-  const auto positioned = app->configurator().prepare_initial_pipeline_position(
-      app->pipeline, app->config, initial_pipeline_position_ns(app));
-  if (!positioned.ok()) {
-    g_printerr("Source seek positioning failed: %s\n", positioned.ToString().c_str());
-    return FALSE;
-  }
-  if (!arm_uri_playlist_initial_seeks(&sources, /*hold_for_publication=*/true)) {
-    g_printerr("Could not arm the replacement playlist chapter seeks\n");
-    return FALSE;
-  }
   for (const auto& link : links) {
     if (link.audio_source >= 0) {
       auto& source = sources.sub_bins[link.audio_source];
@@ -10575,6 +10565,19 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
       g_printerr("Source seek flush was rejected by link %s\n", link.name.c_str());
       return FALSE;
     }
+  }
+  // FLUSH_START rejects non-flush events on the retained cropper. Install
+  // the replacement scoreboard clock after all links have received FLUSH_STOP,
+  // while the replacement sources are still NULL and cannot emit a frame.
+  const auto positioned = app->configurator().prepare_initial_pipeline_position(
+      app->pipeline, app->config, initial_pipeline_position_ns(app));
+  if (!positioned.ok()) {
+    g_printerr("Source seek positioning failed: %s\n", positioned.ToString().c_str());
+    return FALSE;
+  }
+  if (!arm_uri_playlist_initial_seeks(&sources, /*hold_for_publication=*/true)) {
+    g_printerr("Could not arm the replacement playlist chapter seeks\n");
+    return FALSE;
   }
   if (app->config.primary_gie_config.enable && app->config.primary_gie_config.plugin_type == NV_DS_GIE_PLUGIN_INFER &&
       !hm::ArmAsyncInferenceSeekRecovery(app->pipeline.common_elements.primary_gie_bin.primary_gie))
