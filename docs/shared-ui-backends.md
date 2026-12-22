@@ -22,13 +22,13 @@ the saved value. Untouched null and fractional settings keep their configuration
 semantics. Save job script first saves the preset; exported jobs resolve
 rotation from that saved configuration, including inherited fractional values.
 The browser stages the same edit in its private calibration copy before launch.
-AMD Program plays that override when it is the rotation the game's rink mask
-was saved for, through the shared graph, and refuses another: it does not yet
-invalidate the mask and the scoreboard geometry at startup as the NVIDIA
-launcher does. A rotation saved with Save Preset is not that case: the desktop
-invalidates them itself, and the next AMD Play makes the mask again. A hardware
-test holds that with the same edit made by hand; the desktop itself was not run
-on a rotated game. [Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
+AMD Program plays that override through the shared graph. Where it is not the
+rotation the game's rink mask was saved for, the AMD launch invalidates the mask
+and the scoreboard geometry at startup as the NVIDIA launcher does, and makes
+the mask again with the alignment kept. A rotation saved with Save Preset plays
+the same way, the desktop having invalidated them itself. A hardware test holds
+that with the same edit made by hand; the desktop itself was not run on a
+rotated game. [Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
 Initial Program envelopes include source ownership resolved by the Python
 adapter before Qt opens, bound to the same game, arguments and working directory.
 Qt checks it before calibration cleanup or crop admission. A single-source CLI
