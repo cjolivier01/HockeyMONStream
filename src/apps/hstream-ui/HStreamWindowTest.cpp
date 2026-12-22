@@ -21029,8 +21029,9 @@ bool exercise_amd_program_preview_controls(
   const auto ready = [&] { return surface->property("previewRendererState").toString() == "ready"; };
   // A selection is answered ready by a picture newer than it, drawn after the pictures the runner already held.
   // Software GL on a virtual display draws about two a second, and the shared graph holds more of them than the
-  // default runner. The desktop itself waits this long for a first frame before it asks again.
-  constexpr int first_frame_ms = 30000;
+  // default runner: its answer took 10.5 s there, the default runner's 6.3 s. The shared graph gets the 30 s
+  // the desktop itself waits for a first frame before it asks again; the default runner keeps its 10 s.
+  const int first_frame_ms = streaming ? 30000 : 10000;
   auto* boxes = require_child<QCheckBox>(window, "showPlayerTrackingCheck");
   if (!boxes)
     return false;
