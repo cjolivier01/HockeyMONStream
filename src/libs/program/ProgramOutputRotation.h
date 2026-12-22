@@ -52,9 +52,12 @@ bool NvidiaNamesRotation(double rotation);
 // a launch of an older record's angle, and without a record a rotated NVIDIA
 // launch drops the mask and makes its own.
 // This is a second write, after the mask's own publication. A launch stopped
-// between the two leaves the mask with the old record or none, which errs
-// the same way: the NVIDIA launcher makes the mask again. AMD does not repair
-// it later, because a launch that makes no mask writes no record.
+// between the two leaves the mask with the old record or none. An NVIDIA
+// launch at the mask's rotation then makes the mask again. One at the old
+// record's angle, or an unrotated one where there is no record and the game's
+// own setting is unrotated, finds nothing stale and fails in the mask's
+// publication (docs/amd-gpu.md, "Saved post-stitch rotation"). AMD does not
+// repair it later, because a launch that makes no mask writes no record.
 absl::Status RecordMaskRotation(const std::filesystem::path& game, const std::string& owner, double rotation);
 
 } // namespace hm::program
