@@ -1,5 +1,6 @@
 // The run configuration a telemetry recording stores.
 #include <unistd.h>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -206,7 +207,8 @@ int main(int argc, char** argv) {
     // itself, through a link, and the launch names the file the link leads to.
     // That is one file: the list holds it once, under the launch's path, with
     // the launch's text. A file of the same name elsewhere is another file,
-    // and stays.
+    // and stays. So does a link of another name to the launch's file: a
+    // configuration that names the link is looked up under the link's name.
     namespace fs = std::filesystem;
     const auto root = fs::temp_directory_path() / ("run-configuration-test-" + std::to_string(::getpid()));
     fs::remove_all(root);
@@ -215,9 +217,13 @@ int main(int argc, char** argv) {
     fs::create_directory_symlink(root / "real", root / "linked");
     for (const auto& file : {root / "real" / "detector.yaml", root / "elsewhere" / "detector.yaml"})
       std::ofstream(file) << "on disk";
+    fs::create_symlink(root / "real" / "detector.yaml", root / "real" / "current.yaml");
     YAML::Node linked(YAML::NodeType::Sequence);
     for (const auto& file :
-         {root / "linked" / "detector.yaml", root / "real" / "detector.yaml", root / "elsewhere" / "detector.yaml"}) {
+         {root / "linked" / "detector.yaml",
+          root / "real" / "detector.yaml",
+          root / "elsewhere" / "detector.yaml",
+          root / "real" / "current.yaml"}) {
       YAML::Node listed_file;
       listed_file["path"] = file.string();
       listed_file["status"] = "captured";
@@ -228,14 +234,17 @@ int main(int argc, char** argv) {
     std::vector<std::string> paths;
     for (const auto& candidate : linked)
       paths.push_back(candidate["path"].as<std::string>());
-    const bool once = paths ==
-        std::vector<std::string>{
-            (root / "real" / "detector.yaml").string(), (root / "elsewhere" / "detector.yaml").string()};
+    const bool once = paths.size() >= 2 && paths[0] == (root / "real" / "detector.yaml").string() &&
+        paths[1] == (root / "elsewhere" / "detector.yaml").string() &&
+        std::count(paths.begin(), paths.end(), (root / "linked" / "detector.yaml").string()) == 0;
     const bool parsed = once && linked[0]["contents"].as<std::string>() == "as parsed" &&
         linked[1]["contents"].as<std::string>() == "on disk";
+    const bool other_name = paths.size() == 3 && paths[2] == (root / "real" / "current.yaml").string() &&
+        linked[2]["contents"].as<std::string>() == "on disk";
     fs::remove_all(root);
     Check(once, "A file the list also held through a link is not listed once, under the launch's path");
     Check(parsed, "The file listed once does not hold the launch's text, or another file's text changed");
+    Check(other_name, "A link of another name to the launch's file is not kept as it was listed");
     std::cout << "program run configuration: ok\n";
     return 0;
   } catch (const std::exception& error) {

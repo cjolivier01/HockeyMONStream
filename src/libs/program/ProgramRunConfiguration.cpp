@@ -81,11 +81,15 @@ void UseLaunchTexts(
     // The same file under another spelling is one file. A structural file in a
     // runfiles tree names its neighbours through links, while the launch names
     // what the links lead to, and a reader that looks a configuration up by
-    // its file name refuses two entries as ambiguous.
+    // its file name refuses two entries as ambiguous. Only an entry of the
+    // launch file's own name goes: one of another name that leads to the same
+    // file is what a reader finds under that name, and stays.
+    const auto name = std::filesystem::path(path).filename();
     YAML::Node kept(YAML::NodeType::Sequence);
     for (const auto& entry : referenced_files) {
       std::error_code missing;
       if (entry["path"] && entry["path"].as<std::string>() != path &&
+          std::filesystem::path(entry["path"].as<std::string>()).filename() == name &&
           std::filesystem::equivalent(entry["path"].as<std::string>(), path, missing))
         continue;
       kept.push_back(entry);
