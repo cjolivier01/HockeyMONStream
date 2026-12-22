@@ -50,8 +50,9 @@ scripts/read_scoreboard.py board.png --whole-board --layout configs/scoreboard-l
 
 Each line has schema `hstream-scoreboard-reading-v1`, the layout name,
 `time_ns` and a `fields` object. For example, a game clock reading of 7:43
-has the value `{"display":"7:43","milliseconds":463000}`. The City National
-layout also reads final-minute tenths, including a displayed `0.0`.
+has the value `{"display":"7:43","milliseconds":463000}`. Both supplied layouts read
+final-minute tenths. The Eagles recording shows `43.9` and `22.6`; City
+National also shows an elapsed clock as `0.0`.
 
 Scores, period, shots and penalty player numbers are integers. Penalty clocks
 use the same representation as the game clock. For example,
@@ -94,7 +95,7 @@ recognizer.
    and the small `dots` rectangles that must be lit. The first digit of a
    two-digit minutes or seconds group may be blank. For a switching display,
    use `dark_dots` and `blank_digits` to tell the formats apart when they
-   share positions. See the two alternatives in `city-national.json`.
+   share positions. Both supplied layouts include examples.
 5. Run `--inspect` **with** the layout. The PNG contains the clean board, an
    annotated copy with the sampled cells, and a field legend. Verify a running
    and stopped clock, both teams, and populated and dark penalty rows.

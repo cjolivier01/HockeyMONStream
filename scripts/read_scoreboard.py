@@ -54,6 +54,8 @@ def geometry_points(data, size):
 
 class Board:
     def __init__(self, size, geometry, layout):
+        if min(size) < 2:
+            raise ValueError("board input must span at least two pixels on each axis")
         self.source_size = size
         points = geometry_points(geometry, size)
         if layout:
@@ -63,12 +65,30 @@ class Board:
             extent = (lengths[:2] + lengths[2:]) / 2 + 1
             self.size = tuple(max(2, round(float(n))) for n in extent * min(1, 4096 / max(extent)))
         destination = geometry_points(None, self.size)
-        self.transform = cv2.getPerspectiveTransform(points, destination)
+        # OpenCV's perspective sampler uses signed 16-bit source coordinates.
+        # Most panorama boards occupy a small ROI even on a 65535-pixel canvas.
+        left, top = np.floor(points.min(axis=0)).astype(int)
+        right, bottom = np.ceil(points.max(axis=0)).astype(int) + 1
+        self.roi = np.s_[top:bottom, left:right]
+        local = points - np.float32([left, top])
+        extent = np.array([right - left, bottom - top])
+        reduced = np.minimum(extent, 32766)
+        self.reduced_size = None
+        if (reduced != extent).any():
+            self.reduced_size = tuple(map(int, reduced))
+            # cv::resize maps pixel centers, including along an unchanged axis.
+            local = (local + 0.5) * (reduced / extent) - 0.5
+        self.transform = cv2.getPerspectiveTransform(np.float32(local), destination)
 
     def rectify(self, frame):
         if (frame.shape[1], frame.shape[0]) != self.source_size:
             raise ValueError("source dimensions changed during the recording")
-        return cv2.warpPerspective(frame, self.transform, self.size, flags=cv2.INTER_LINEAR)
+        roi = frame[self.roi]
+        if self.reduced_size:
+            roi = cv2.resize(roi, self.reduced_size, interpolation=cv2.INTER_AREA)
+        return cv2.warpPerspective(
+            roi, self.transform, self.size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE
+        )
 
 
 def due_frames(frames, interval_ms, expected_size):

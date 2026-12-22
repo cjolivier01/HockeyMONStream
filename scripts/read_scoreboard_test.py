@@ -145,6 +145,42 @@ class ScoreboardTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Board((640, 480), {"size": SIZE, "corners": []}, self.layout)
 
+    def test_eagles_shifted_shots_and_final_minute(self):
+        layout = Layout.parse(json.loads((ROOT.parent / "configs/scoreboard-layouts/eagles.json").read_text()))
+
+        def paint(board, x, y, width, height, number):
+            tile = np.zeros((44, 24, 3), np.uint8)
+            draw(tile, (0, 0, 24, 44), SYMBOLS[number])
+            board[y : y + height, x : x + width] = cv2.resize(tile, (width, height))
+
+        for digits, expected in (((4, 3, 9), "43.9"), ((2, 2, 6), "22.6")):
+            board = np.zeros((271, 729, 3), np.uint8)
+            for x, number in zip((300, 335, 376), digits, strict=True):
+                paint(board, x, 22, 32, 60, number)
+            board[68:74, 370:375] = 230
+            # One zero shifted left as in the first twenty seconds of the export.
+            paint(board, 435, 166, 17, 34, 0)
+            fields = read_fields(cv2.GaussianBlur(board, (5, 5), 1.2), layout)
+            self.assertEqual(fields["away_shots"], 0)
+            self.assertEqual(fields["game_clock"]["display"], expected)
+            # A genuine tens digit still counts at this position.
+            paint(board, 417, 166, 17, 34, 1)
+            self.assertEqual(read_fields(board, layout)["away_shots"], 10)
+
+    def test_large_selector_canvas_and_full_width_board(self):
+        picture = board_image()
+        canvas = np.zeros((120, 40000, 3), np.uint8)
+        canvas[:, -300:] = picture
+        geometry = {"size": [40000, 120], "corners": [[39700, 0], [39999, 0], [39999, 119], [39700, 119]]}
+        region = Board((40000, 120), geometry, self.layout)
+        np.testing.assert_array_equal(region.rectify(canvas), picture)
+        full_board = cv2.resize(picture, (40000, 120))
+        fields = read_fields(Board((40000, 120), None, self.layout).rectify(full_board), self.layout)
+        self.assertEqual(fields["home_score"], 12)
+        self.assertEqual(fields["game_clock"]["display"], "9:43")
+        with self.assertRaises(ValueError):
+            Board((1, 120), None, self.layout)
+
     def test_fractional_pts_gaps_and_bad_frames(self):
         def frame(pts):
             return SimpleNamespace(pts=pts, time_base=Fraction(1001, 30000), width=300, height=120, is_corrupt=False)
