@@ -369,6 +369,7 @@ class HStreamWindow : public QMainWindow {
   void updateScoreboardRinkLayout();
   void manageScoreboardLayouts();
   void checkScoreboardLayoutAvailability(bool selectionChanged = false);
+  void applyScoreboardLayoutAvailability(const absl::Status& status);
   QString scoreboardReadingError() const;
   void loadScoreboardControls(const YAML::Node& config);
   void updateScoreboardControls();

@@ -17997,12 +17997,19 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
       checkScoreboardLayoutAvailability();
       return;
     }
-    scoreboard_layout_reason_ = QString::fromStdString(std::string(checked->message()));
-    scoreboard_layout_probe_due_ = absl::IsUnavailable(*checked) || absl::IsAborted(*checked);
-    updateScoreboardControls();
+    applyScoreboardLayoutAvailability(*checked);
   });
   connect(worker, &QThread::finished, worker, &QObject::deleteLater);
   worker->start();
+}
+
+void HStreamWindow::applyScoreboardLayoutAvailability(const absl::Status& status) {
+  scoreboard_layout_reason_ = QString::fromStdString(std::string(status.message()));
+  // A held calibration lock needs another poll when its owner releases it.
+  // A generation mismatch persists until the inputs change. The watcher,
+  // game selection and hover each request a fresh check independently.
+  scoreboard_layout_probe_due_ = absl::IsUnavailable(status);
+  updateScoreboardControls();
 }
 
 void HStreamWindow::manageScoreboardLayouts() {
@@ -18260,9 +18267,10 @@ void HStreamWindow::configureScoreboardCamera() {
         else {
           config["rink"]["scoreboard"]["camera"] = dialog.selection();
           status = publish_yaml_config(path, config);
-          if (status.ok())
+          if (status.ok()) {
             scoreboard_camera_config_ = YAML::Clone(dialog.selection());
             checkScoreboardLayoutAvailability(true);
+          }
         }
       } catch (const std::exception& error) {
         status = absl::InternalError(error.what());

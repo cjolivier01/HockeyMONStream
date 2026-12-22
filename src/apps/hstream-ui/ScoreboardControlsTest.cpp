@@ -4,6 +4,7 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
+#include <QtGui/QEnterEvent>
 #include <QtGui/QHelpEvent>
 #include <QtGui/QImage>
 #include <QtGui/QWheelEvent>
@@ -29,6 +30,10 @@ struct HStreamWindowTestAccess {
   }
   static void reset(HStreamWindow& window) {
     window.resetDefaultsToBaseline();
+  }
+  static bool layoutProbeDueAfter(HStreamWindow& window, const absl::Status& status) {
+    window.applyScoreboardLayoutAvailability(status);
+    return window.scoreboard_layout_probe_due_;
   }
   static bool scaleDisabledDuringPlayback(HStreamWindow& window) {
     QProcess process;
@@ -99,6 +104,17 @@ int main(int argc, char** argv) {
     auto* manage = Find<QPushButton>(window, "scoreboardManageLayouts");
     game->setCurrentIndex(game->findText("two"));
     Check(QTest::qWaitFor([&] { return manage->isEnabled(); }), "Saved scoreboard frame did not enable Manage");
+    Check(
+        HStreamWindowTestAccess::layoutProbeDueAfter(window, absl::UnavailableError("Calibration is busy")),
+        "An unavailable calibration lock should be polled again");
+    Check(
+        !HStreamWindowTestAccess::layoutProbeDueAfter(window, absl::AbortedError("Saved canvas dimensions changed")) &&
+            !manage->isEnabled() && manage->toolTip().contains("dimensions changed"),
+        "A mismatched generation should show its reason and wait for a change before reading the maps again");
+    const auto center = manage->rect().center();
+    QEnterEvent enter(center, manage->mapTo(&window, center), manage->mapToGlobal(center));
+    QApplication::sendEvent(manage, &enter);
+    Check(QTest::qWaitFor([&] { return manage->isEnabled(); }), "Hover must recheck a previously mismatched frame");
     Check(scale->value() == 1, "Fresh game must read baseline scale 1");
     game->setCurrentIndex(game->findText("one"));
     Check(!manage->isEnabled(), "A new game inherited the previous game's ready state");
