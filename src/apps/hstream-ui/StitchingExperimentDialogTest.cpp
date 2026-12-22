@@ -1,4 +1,5 @@
 #include "src/apps/hstream-ui/StitchingExperimentDialog.h"
+#include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/CalibrationFrameView.h"
 #include "src/apps/hstream-ui/MatchEditorDialog.h"
@@ -4035,6 +4036,18 @@ void exercise_preview_and_promotion_failure(const QString& game, const QString& 
   reopened.reject();
 }
 
+// A ROCm desktop starts the same launches, and its runner is the AMD application. That parser must
+// take every option of them: one it does not know ends a candidate before it claims its game.
+hm::program::AmdPipelineOptions amd_launch(const QString& arguments) {
+  std::vector<std::string> words{"hstream-cli"};
+  for (const auto& word : arguments.split(' ', Qt::SkipEmptyParts))
+    words.push_back(word.toStdString());
+  const auto parsed = hm::program::ParseAmdPipelineOptions(words, /*help=*/false);
+  if (!parsed.ok())
+    throw std::runtime_error("The AMD runner refuses a launch of the dialog: " + parsed.status().ToString());
+  return *parsed;
+}
+
 // Seam blend is a render-time choice, so the dialog offers it as a preview control rather than a
 // matrix axis: switching it replays the selected candidate against the calibration it already has.
 void exercise_blend_preview(const QString& game, const QString& root) {
@@ -4116,6 +4129,21 @@ void exercise_blend_preview(const QString& game, const QString& root) {
   require(
       alpha_args.contains("--options=stitching.blend_mode=alpha,stitching.blend_feather_fraction=0.3"),
       "Alpha must carry both the mode and its width");
+
+  // The fixture's paths hold no space, so each launch splits back into its arguments.
+  require(!root.contains(' '), "The launch fixture needs paths without spaces");
+  const auto solve = amd_launch(read(captured + ".calibration"));
+  require(
+      solve.calibration_only && solve.sinks == std::set<std::string>{"FAKE"} && solve.expected_invalidation &&
+          solve.saved_stitch_time && solve.limit == uint64_t{1000000000} && !solve.realtime &&
+          solve.preview_windows.empty(),
+      "The AMD runner must read a candidate solve as an owned stitching-only run of one second into a fake sink");
+  const auto replay = amd_launch(alpha_args);
+  require(
+      replay.calibration_only && replay.sinks == std::set<std::string>{"RENDER"} && replay.realtime &&
+          replay.preview_windows.count("stitched") == 1 && replay.preview_active == "stitched" && replay.start &&
+          replay.limit && !replay.expected_invalidation,
+      "The AMD runner must read a candidate preview as paced stitching-only playback in the Stitched window");
 
   answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
   require(wait_until([&] { return !dialog.isVisible(); }, 5000), "Blend dialog did not close");
@@ -4592,6 +4620,21 @@ QImage inspect_finished_candidate(StitchingExperimentDialog& dialog, int row, bo
   return image;
 }
 
+// The real modes read two facts from the runner's output, which each backend's runner states in
+// its own words. The NVIDIA application ends a run with "App run successful"; the AMD application
+// ends one with the number of frames every output took.
+bool runner_completed(const QString& output) {
+  static const QRegularExpression amd("HSTREAM_AMD_COMPLETE frames=[1-9]");
+  return output.contains("App run successful") || amd.match(output).hasMatch();
+}
+
+// The Stitched channel's first picture. The message begins with a capital on AMD.
+bool preview_presented(const QString& output) {
+  static const QRegularExpression ready(
+      "HSTREAM_PREVIEW channel=stitched status=ready generation=\\d+ message=[Ff]irst GPU frame presented");
+  return ready.match(output).hasMatch();
+}
+
 void exercise(
     const QString& game,
     const QString& runner,
@@ -4737,9 +4780,7 @@ void exercise(
       require(play->isEnabled(), "Cannot start the next preview");
       play->click();
       require(
-          wait_until(
-              [&] { return stop->isEnabled() && log->toPlainText().mid(offset).contains("message=first GPU frame presented"); },
-              120000),
+          wait_until([&] { return stop->isEnabled() && preview_presented(log->toPlainText().mid(offset)); }, 120000),
           "No GPU preview presentation");
       const auto first = token(row);
       require(!first.empty(), "Preview lacks a process owner");
@@ -4808,7 +4849,7 @@ void exercise(
               [&] {
                 // One bounded display capture per passage is test evidence only; the
                 // production preview never reads video surfaces back to the CPU.
-                if (!captured && log->toPlainText().mid(log_offset).contains("message=first GPU frame presented") &&
+                if (!captured && preview_presented(log->toPlainText().mid(log_offset)) &&
                     QGuiApplication::primaryScreen()) {
                   if (!first_presented.isValid())
                     first_presented.start();
@@ -4839,8 +4880,7 @@ void exercise(
       // Five-second passages can finish before the default five-second PERF
       // timer. The renderer's acknowledgement proves GPU presentation in that case.
       require(
-          (processed_frames || passage_log.contains("message=first GPU frame presented")) &&
-              passage_log.contains("App run successful"),
+          (processed_frames || preview_presented(passage_log)) && runner_completed(passage_log),
           "Preview did not present frames");
     }
     require(read(game + "/_hockeymon/config.yaml") == original_config, "Preview changed source config");
@@ -4946,8 +4986,7 @@ void exercise(
         wait_until([&] { return program.state() == QProcess::NotRunning; }, 180000), "Main Program startup timed out");
     program_output += QString::fromLocal8Bit(program.readAllStandardOutput());
     require(
-        program.exitStatus() == QProcess::NormalExit && program.exitCode() == 0 &&
-            program_output.contains("App run successful") &&
+        program.exitStatus() == QProcess::NormalExit && program.exitCode() == 0 && runner_completed(program_output) &&
             QRegularExpression("\\bfps(?:_avg)?=[1-9][0-9]*(?:\\.[0-9]+)?").match(program_output).hasMatch(),
         "Main Program must process video after promotion");
     require(
