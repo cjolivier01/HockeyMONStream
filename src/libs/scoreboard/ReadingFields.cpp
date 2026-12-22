@@ -61,8 +61,8 @@ std::vector<int> Cells(const Json& array, size_t limit, bool dot, ReadingLayout*
 ReadingFormat Format(const Json& value, const std::string& pattern, bool clock, ReadingLayout* layout) {
   ReadingFormat format;
   format.pattern = pattern;
-  const auto allowed =
-      clock ? std::set<std::string>{"digits", "dots", "dark_dots", "blank_digits"} : std::set<std::string>{"digits"};
+  const auto allowed = clock ? std::set<std::string>{"digits", "dots", "dark_dots", "blank_digits", "implicit_decimal"}
+                             : std::set<std::string>{"digits"};
   const auto keys = Keys(value);
   Require(std::includes(allowed.begin(), allowed.end(), keys.begin(), keys.end()), "Unknown display property");
   format.digits = Cells(value.Get("digits"), clock ? 4 : 3, false, layout);
@@ -79,9 +79,19 @@ ReadingFormat Format(const Json& value, const std::string& pattern, bool clock, 
   }
   const bool minutes = pattern == "m:ss" || pattern == "mm:ss";
   Require(minutes || pattern == "s.t" || pattern == "ss.t", "Unknown clock format");
-  format.dots = Cells(value.Get("dots"), 2, true, layout);
+  bool implicit = false;
+  if (value.Has("implicit_decimal")) {
+    Require(!minutes, "An implicit decimal is only valid for a tenths display");
+    implicit = value.Boolean("implicit_decimal");
+  }
+  if (value.Has("dots"))
+    format.dots = Cells(value.Get("dots"), 2, true, layout);
   Require(
-      format.digits.size() == pattern.size() - 1 && format.dots.size() == (minutes ? 2u : 1u),
+      format.digits.size() == pattern.size() - 1 &&
+          format.dots.size() ==
+              (implicit      ? 0u
+                   : minutes ? 2u
+                             : 1u),
       "Wrong number of clock cells");
   if (value.Has("dark_dots"))
     format.dark_dots = Cells(value.Get("dark_dots"), 2, true, layout);
@@ -90,6 +100,15 @@ ReadingFormat Format(const Json& value, const std::string& pattern, bool clock, 
   Require(distinct.size() == format.dots.size() + format.dark_dots.size(), "Duplicate clock separator cell");
   if (value.Has("blank_digits"))
     format.blank_digits = Cells(value.Get("blank_digits"), 4, false, layout);
+  if (implicit) {
+    Require(
+        format.dark_dots.size() == 2 && !format.blank_digits.empty(),
+        "Implicit decimal requires two dark colon dots and a blank spare digit");
+    for (int blank : format.blank_digits)
+      Require(
+          std::find(format.digits.begin(), format.digits.end(), blank) == format.digits.end(),
+          "Implicit decimal requires a separate blank digit");
+  }
   return format;
 }
 std::optional<std::string> Read(const ReadingFormat& format, const std::vector<int8_t>& cells) {
@@ -132,11 +151,16 @@ absl::StatusOr<ReadingLayout> ReadingLayout::Parse(const std::string& text) {
   try {
     Require(text.size() <= 65536, "Scoreboard profile exceeds 64 KiB");
     const auto doc = Json::Parse(text);
+    auto keys = Keys(doc);
+    const bool red_only = keys.erase("illumination");
+    if (red_only)
+      Require(doc.Text("illumination") == "red", "Unknown scoreboard illumination");
     Require(
-        Keys(doc) == std::set<std::string>{"schema", "name", "size", "fields"} &&
+        keys == std::set<std::string>{"schema", "name", "size", "fields"} &&
             doc.Text("schema") == "hstream-scoreboard-layout-v1",
         "Unknown scoreboard layout schema");
     ReadingLayout layout;
+    layout.red_only = red_only;
     layout.name = doc.Text("name");
     Require(!layout.name.empty() && layout.name.size() <= 128, "Invalid scoreboard layout name");
     const auto size = Integers(doc.Get("size"), 2, 2, 4096);

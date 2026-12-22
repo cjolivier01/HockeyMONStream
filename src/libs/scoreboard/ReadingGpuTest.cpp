@@ -99,6 +99,19 @@ void Synthetic() {
     auto fields = test.reader->latest()->fields;
     Check(fields["home_score"] == std::to_string(i) && fields["game_clock"] == "8.0", "Wrong numeral or clock tenths");
   }
+  const std::string red_profile =
+      R"({"schema":"hstream-scoreboard-layout-v1","name":"red clock","illumination":"red","size":[110,58],)"
+      R"("fields":{"game_clock":{"s.t":{"implicit_decimal":true,"digits":[[44,5,24,44],[80,5,24,44]],)"
+      R"("dark_dots":[[72,12,4,4],[72,39,4,4]],"blank_digits":[[5,5,24,44]]}}}})";
+  Fixture red(red_profile);
+  board(cv::Rect(0, 0, 34, 58)).setTo(cv::Scalar::all(200));
+  red.Set(board);
+  red.Observe(quad, 0);
+  Check(red.reader->latest()->fields.at("game_clock") == "8.0", "White reflection suppressed a red clock");
+  board(cv::Rect(72, 12, 4, 4)).setTo(cv::Scalar(0, 0, 240));
+  red.Set(board);
+  red.Observe(quad, 100000000);
+  Check(!red.reader->latest()->fields.at("game_clock"), "Lit colon allowed an implicit decimal");
   board.setTo(cv::Scalar::all(0));
   test.Set(board);
   test.Observe(quad, 950000000);

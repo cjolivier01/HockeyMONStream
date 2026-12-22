@@ -16,7 +16,7 @@ The usual scoreboard position, scale and Show Scoreboard settings still apply.
 At large scales the generated graphic fits within both the picture and the
 GPU drawing budget, including room for penalty rows.
 
-The bundled layouts are `eagles` and `city-national`. The game configuration
+The bundled layouts are `eagles`, `city-national` and `dublin-iceland`. The game configuration
 can select one for recorded or live playback. For example, in
 `_hockeymon/config.yaml`:
 
@@ -29,7 +29,7 @@ rink:
       sample_ms: 100
 ```
 
-The defaults preserve the real inset and leave recognition off. A layout can
+By default, Program shows the real inset and uses the selected rink’s layout. Without a rink assignment, readings are off. Choose **Readings off** to explicitly disable them for a game. A layout can
 also be an absolute path to a custom JSON file on the processing host. The
 web workspace can select installed layouts. Use the saved scoreboard corners
 for the chosen source. The selector finds the board's outline, and the layout
@@ -51,6 +51,39 @@ classifier on the GPU. Only one byte per calibrated digit or separator is
 copied back on a sampled frame. The same CUDA/HIP code supplies all Program
 outputs. NVIDIA supports live and recorded games. AMD Program currently
 accepts recorded game sources on both of its processing paths.
+
+## Manage layouts
+
+Choose **Manage scoreboard layouts…** beside **Arena layout** in the desktop or
+browser Program controls. Create a named layout or clone a bundled one. Bundled
+layouts are read-only. A saved personal layout can be opened and edited again.
+
+Load a frame from the game’s selected scoreboard, or import one or more upright
+board images. Switch between frames to see different scores, a lit penalty or a
+clock in the final minute. A stitched game supplies its saved calibration image.
+An independent recorded camera can seek to a time on its own recording. A live
+scoreboard camera can capture a current frame.
+
+Select a field, its display format and the role of the box. Draw boxes around
+whole digit cells from left to right. Clocks can have boxes for lit dots, dark
+dots and digits that must be blank. Drag or adjust a box and check the reading
+against the image. An unfamiliar reflection or partially lit digit can give an
+unknown value. Select red LED illumination on boards with white reflections
+across red digits. A board that omits the decimal point can use an implicit
+decimal when both colon dots are dark and a spare digit is blank.
+
+Save the layout to reuse it across games. **Use as this rink’s default** assigns
+it to the selected rink. Several rinks can point at the same layout. Use the
+rink default in a game to follow that assignment, or select another layout in
+the game to override it. The rink ID is `stitching.rink_config`. The shipped
+`rink.scoreboard.readings.layout` is `"@rink"`. A JSON null turns readings off,
+and a `managed:<id>` selects a personal layout.
+
+The desktop library lives in `~/.config/hstream-ui/scoreboard-layouts.json`.
+The web library belongs to the signed-in account. A submitted job captures its
+layout data so later edits can apply to the next game without changing an
+already submitted run. Moving a camera changes the four corners in that game’s
+calibration. The layout keeps its boxes in upright board coordinates.
 
 ## Inspect an image or read a finished recording
 
@@ -101,7 +134,7 @@ scripts/read_scoreboard.py board.png --whole-board --layout configs/scoreboard-l
 
 Each line has schema `hstream-scoreboard-reading-v1`, the layout name,
 `time_ns` and a `fields` object. For example, a game clock reading of 7:43
-has the value `{"display":"7:43","milliseconds":463000}`. Both supplied layouts read
+has the value `{"display":"7:43","milliseconds":463000}`. All three supplied layouts read
 final-minute tenths. The Eagles recording shows `43.9` and `22.6`. City
 National also displays `0.0` at zero.
 
@@ -125,8 +158,7 @@ failure describe only that prefix.
 
 ## Set up another board
 
-The two supplied layouts describe specific physical boards. Both read home
-and away scores and shots, period, game clock, and two penalty rows per side.
+Eagles and City National read home and away scores and shots, period, game clock, and two penalty rows per side. Dublin Iceland reads scores, period, game clock and a home penalty clock.
 Use the printed labels to assign teams. A broadcast graphic with a proportional
 font, a dot-matrix text display or a period indicator lamp needs a different
 recognizer.
@@ -146,7 +178,7 @@ recognizer.
    and the small `dots` rectangles that must be lit. The first digit of a
    two-digit minutes or seconds group may be blank. For a switching display,
    use `dark_dots` and `blank_digits` to tell the formats apart when they
-   share positions. Both supplied layouts include examples.
+   share positions. The bundled layouts include examples. Dublin Iceland uses `illumination: "red"` and its seconds format sets `implicit_decimal: true`, with two dark colon dots and a blank spare digit.
 5. Run `--inspect` **with** the layout. The PNG contains the clean board, an
    annotated copy with the sampled cells, and a field legend. Verify a running
    and stopped clock, both teams, and populated and dark penalty rows.
@@ -200,3 +232,32 @@ there. Its individually extracted frames remain usable for reading the board.
 
 Run `python3 scripts/read_scoreboard_test.py` for generated digit, clock,
 perspective, file-decode and timestamp regressions.
+
+
+### Dublin Iceland and GSE footage
+
+The selector located the board in both `tv-14-1-p1` and `gse-16a`. In Dublin
+the proposed outline scored 0.994 and covered 76% intersection over union
+with the saved corners. Its top-right and bottom edges cut into the board.
+At the calibration frame, the proposal read only the away score. The saved
+corners read home 9, away 0, period 3 and 0.0. Use the editable corners to
+check that all digits fit before mapping a layout.
+
+Four Dublin Program frames were set aside while fitting the layout. All 16
+visible scores, periods and game clocks matched independent visual readings.
+
+| Video time | Home | Away | Period | Game clock |
+| --- | ---: | ---: | ---: | ---: |
+| 2:00 | 0 | 0 | 1 | 14:37 |
+| 10:00 | 1 | 0 | 1 | 8:51 |
+| 18:00 | 2 | 0 | 1 | 3:13 |
+| 30:00 | 3 | 0 | 2 | 13:23 |
+
+At 24:00 a calibration frame read 13.6 and a home penalty at 0:34.
+Other lit penalty clocks returned null, including the frame at 40:30. Shots
+and penalty player numbers are absent from this layout.
+
+In the 8K GSE stitched recording the locator scored 0.996. At 2:00, 10:00,
+18:00, 30:00 and 41:40 elapsed, the board showed 8:15, 8:23, 8:31, 8:43 and
+8:54. Only those time-of-day digits were lit on the sampled frames. The game
+has no saved layout for that board and no game-clock value was inferred.

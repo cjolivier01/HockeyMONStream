@@ -313,6 +313,7 @@ cc_library(
     deps = [
         ":plan",
         ":reading_fields",
+        "//src/libs/runtime_worker:json",
         ":reading_kernel",
         ":reading_kernel_headers",
         ":rectangle",

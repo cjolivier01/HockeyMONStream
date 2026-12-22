@@ -6222,7 +6222,7 @@ absl::Status Configurator::apply_scoreboard_perspective(YAML::Node& pipeline) {
   const auto camera = get_node(config_, "rink.scoreboard.camera");
   if (!camera || !camera->IsMap() || !(*camera)["enabled"].IsScalar())
     return absl::InvalidArgumentError("Effective baseline is missing rink.scoreboard.camera.enabled");
-  const auto readings = scoreboard::ResolveReadingSettings(config_["rink"]["scoreboard"]);
+  const auto readings = scoreboard::ResolveReadingSettings(config_);
   if (!readings.ok())
     return readings.status();
   scoreboard_readings_enabled_ = !readings->profile.empty();

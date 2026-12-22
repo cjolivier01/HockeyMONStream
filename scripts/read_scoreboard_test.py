@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the file reader with independently drawn digits and lossless video."""
 
+import base64
+from copy import deepcopy
 import json
 import os
 import subprocess
@@ -16,6 +18,7 @@ import cv2
 import numpy as np
 from read_scoreboard import Board, due_frames, geometry_points
 from scoreboard_digits import Layout, read_fields
+from scoreboard_layout_catalog import catalog_revision, empty_catalog, save_layout, validate_profile
 
 ROOT = (
     Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"] / "scripts"
@@ -96,6 +99,56 @@ class ScoreboardTest(unittest.TestCase):
         board[:55, 150:220] = 10
         draw(board, SPEC["fields"]["home_score"]["number"]["digits"][0], SYMBOLS[2])
         self.assertIsNone(read_fields(board, self.layout)["home_score"])
+
+    def test_red_clock_with_implicit_decimal(self):
+        profile = deepcopy(SPEC)
+        profile["illumination"] = "red"
+        fmt = profile["fields"]["game_clock"]["ss.t"]
+        fmt.update(implicit_decimal=True, dots=[], dark_dots=DOTS)
+        layout = validate_profile(profile)
+        board = board_image("136 ", [])
+        # A white reflection over an otherwise dark part of the board.
+        draw(board, CELLS[3], SYMBOLS[1], color=(215, 215, 215))
+        self.assertEqual(read_fields(board, layout)["game_clock"]["display"], "13.6")
+        x, y, w, h = DOTS[0]
+        board[y : y + h, x : x + w] = (5, 15, 230)
+        self.assertIsNone(read_fields(board, layout)["game_clock"])
+        fmt["dark_dots"] = DOTS[:1]
+        with self.assertRaises(ValueError):
+            validate_profile(profile)
+        fmt.update(dark_dots=DOTS, blank_digits=[CELLS[0]])
+        with self.assertRaises(ValueError):
+            validate_profile(profile)
+
+    def test_private_catalog_save_conflict_and_preview(self):
+        initial = empty_catalog()
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, HOME=directory)
+            tool = str(ROOT / "scoreboard_layout_tool.py")
+
+            def run(command, request):
+                return subprocess.run(
+                    [sys.executable, tool, command], env=env, input=json.dumps(request), text=True, capture_output=True
+                )
+
+            revision = catalog_revision(initial)
+            request = dict(revision=revision, id="north-board", profile=SPEC, rink="rink-a")
+            first = run("save", request)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertNotEqual(run("save", request).returncode, 0)
+            saved = json.loads(run("catalog", {}).stdout)
+            self.assertEqual(saved["catalog"]["rinks"]["rink-a"], "managed:north-board")
+            second = save_layout(saved["catalog"], revision=saved["revision"], id="north-board", rink="rink-b")
+            self.assertEqual(second["rinks"]["rink-a"], second["rinks"]["rink-b"])
+            for invalid in ("@rink", "../../unsafe", "managed:absent"):
+                with self.assertRaises(ValueError):
+                    save_layout(
+                        second, revision=catalog_revision(second), id="north-board", rink="rink-c", rink_layout=invalid
+                    )
+            image = cv2.imencode(".png", board_image())[1].tobytes()
+            preview = run("preview", dict(profile=SPEC, image=base64.b64encode(image).decode()))
+            self.assertEqual(preview.returncode, 0, preview.stderr)
+            self.assertEqual(json.loads(preview.stdout)["fields"]["home_score"], 12)
 
     def test_clocks_and_independent_penalties(self):
         fields = read_fields(board_image(), self.layout)

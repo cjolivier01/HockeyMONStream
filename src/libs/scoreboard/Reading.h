@@ -17,7 +17,7 @@ struct ReadingSettings {
   std::string profile;
   uint64_t sample_ms;
 };
-absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& scoreboard);
+absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config);
 
 class Reader {
  public:

@@ -1182,7 +1182,9 @@ install -m 0755 "${TOPDIR}/scripts/hstream-workflow" "${STAGING}${INSTALL_PREFIX
 install -m 0644 "${TOPDIR}/scripts/restart_workflow_controllers.py" "${STAGING}${INSTALL_PREFIX}/scripts/"
 install -m 0755 "${TOPDIR}/scripts/install_workflow_services.py" "${STAGING}${INSTALL_PREFIX}/scripts/install_workflow_services.py"
 install -m 0755 "${TOPDIR}/scripts/read_scoreboard.py" "${STAGING}${INSTALL_PREFIX}/scripts/"
-install -m 0644 "${TOPDIR}/scripts/scoreboard_digits.py" "${STAGING}${INSTALL_PREFIX}/scripts/"
+install -m 0755 "${TOPDIR}/scripts/scoreboard_layout_tool.py" "${STAGING}${INSTALL_PREFIX}/scripts/"
+ln -s "${INSTALL_PREFIX}/scripts/scoreboard_layout_tool.py" "${STAGING}/usr/bin/hstream-scoreboard-layout"
+install -m 0644 "${TOPDIR}/scripts/scoreboard_layout_catalog.py" "${TOPDIR}/scripts/scoreboard_layout_preview.py" "${TOPDIR}/scripts/scoreboard_digits.py" "${STAGING}${INSTALL_PREFIX}/scripts/"
 ln -s "${INSTALL_PREFIX}/scripts/read_scoreboard.py" "${STAGING}/usr/bin/hstream-read-scoreboard"
 ln -s "${INSTALL_PREFIX}/scripts/hstream-workflow" "${STAGING}/usr/bin/hstream-workflow"
 ln -s "${INSTALL_PREFIX}/bin/hstream-experiment-task" "${STAGING}/usr/bin/hstream-experiment-task"
@@ -1541,10 +1543,10 @@ Depends: ${SHLIB_DEPENDS},
  perl,
  poppler-utils,
  python3,
- python3-pil,
+ python3-pil, python3-numpy, python3-opencv,
  gstreamer1.0-plugins-bad,
  gstreamer1.0-nice${RUNTIME_TOOL_DEPENDS}
-Suggests: python3-av, python3-numpy, python3-opencv
+Suggests: python3-av
 Description: ${PACKAGE_DESCRIPTION}
  ${PACKAGE_CONTENTS}, private shared libraries,
  GStreamer plugins, configs, native ONNX Runtime, and non-engine pretrained
@@ -1563,6 +1565,9 @@ unexpected_python_file="$(find "${STAGING}${INSTALL_PREFIX}" -type f \
   \( -name '*.py' -o -name '*.pyc' -o -name '*.pyo' \) \
   ! -path "${STAGING}${INSTALL_PREFIX}/scripts/hstream_instat_generate_team_only_reports.py" \
   ! -path "${STAGING}${INSTALL_PREFIX}/scripts/read_scoreboard.py" \
+  ! -path "${STAGING}${INSTALL_PREFIX}/scripts/scoreboard_layout_tool.py" \
+  ! -path "${STAGING}${INSTALL_PREFIX}/scripts/scoreboard_layout_catalog.py" \
+  ! -path "${STAGING}${INSTALL_PREFIX}/scripts/scoreboard_layout_preview.py" \
   ! -path "${STAGING}${INSTALL_PREFIX}/scripts/scoreboard_digits.py" \
   ! -path "${STAGING}${INSTALL_PREFIX}/scripts/prepare_recording_int8.py" \
   ! -path "${STAGING}${INSTALL_PREFIX}/scripts/quantize_detector_onnx.py" \

@@ -9,6 +9,7 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/program/ProgramGpu.h"
+#include "hstream/src/libs/runtime_worker/Json.h"
 #include "hstream/src/libs/scoreboard/ReadingKernel.h"
 #include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
 
@@ -48,8 +49,9 @@ absl::StatusOr<Plan> ReadingPlan(
 }
 } // namespace
 
-absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& scoreboard) {
+absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config) {
   try {
+    const auto scoreboard = config["rink"]["scoreboard"];
     const auto name = scoreboard["display"].as<std::string>();
     const auto readings = scoreboard["readings"];
     ReadingSettings result;
@@ -70,12 +72,49 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& scorebo
     const auto selection = readings["layout"];
     if (!selection.IsDefined())
       return absl::InvalidArgumentError("Missing scoreboard readings.layout");
-    if (selection.IsNull() || (selection.IsScalar() && selection.Scalar().empty())) {
+    std::string selected = selection.IsNull() ? "" : selection.as<std::string>();
+    if (selected == "@rink" || selected.rfind("managed:", 0) == 0) {
+      const auto contents = readings["catalog"];
+      if (!contents.IsDefined() || contents.IsNull()) {
+        if (selected != "@rink")
+          return absl::NotFoundError("The selected scoreboard layout is missing from your catalog");
+        selected.clear();
+      } else {
+        if (!contents.IsScalar() || contents.Scalar().size() > 512 * 1024)
+          return absl::InvalidArgumentError("Scoreboard layout catalog must be JSON of at most 512 KiB");
+        const auto catalog = runtime_worker::Json::Parse(contents.Scalar());
+        catalog.Integer("version", 1, 1);
+        if (selected == "@rink") {
+          const auto stitching = config["stitching"];
+          const auto rink =
+              stitching.IsDefined() && stitching.IsMap() ? stitching["rink_config"].as<std::string>("") : std::string{};
+          const auto rinks = catalog.Get("rinks");
+          selected = !rink.empty() && rinks.Has(rink.c_str()) ? rinks.Text(rink.c_str()) : "";
+          static const std::regex named("(managed:[a-z0-9]+(-[a-z0-9]+)*|[a-zA-Z0-9][a-zA-Z0-9_-]{0,80})");
+          if (selected.size() > 88 || (!selected.empty() && !std::regex_match(selected, named)))
+            return absl::InvalidArgumentError("A rink scoreboard default must reference a named layout");
+        }
+        if (selected.rfind("managed:", 0) == 0) {
+          const auto id = selected.substr(8);
+          static const std::regex slug("[a-z0-9]+(-[a-z0-9]+)*");
+          if (id.size() > 80 || !std::regex_match(id, slug))
+            return absl::InvalidArgumentError("Invalid managed scoreboard layout ID");
+          const auto profiles = catalog.Get("layouts");
+          if (!profiles.Has(id.c_str()))
+            return absl::NotFoundError("Missing managed scoreboard layout " + id);
+          result.profile = profiles.Get(id.c_str()).Dump();
+          const auto layout = ReadingLayout::Parse(result.profile);
+          if (!layout.ok())
+            return layout.status();
+          return result;
+        }
+      }
+    }
+    if (selected.empty()) {
       if (result.display == DisplayMode::kGenerated || result.display == DisplayMode::kBoth)
         return absl::InvalidArgumentError("A generated scoreboard requires rink.scoreboard.readings.layout");
       return result;
     }
-    const std::string selected = selection.as<std::string>();
     std::filesystem::path path(selected);
     // A desktop launch carries paths containing option separators as local URIs.
     if (selected.rfind("file:", 0) == 0) {
@@ -226,8 +265,15 @@ absl::Status Reader::Observe(
             *p.plan,
             stream));
   if (status.ok())
-    status =
-        Gpu(ClassifyCells(p.board, p.layout.width, p.layout.height, p.cells, p.layout.cells.size(), p.results, stream));
+    status = Gpu(ClassifyCells(
+        p.board,
+        p.layout.red_only,
+        p.layout.width,
+        p.layout.height,
+        p.cells,
+        p.layout.cells.size(),
+        p.results,
+        stream));
   if (status.ok())
     status = Gpu(cudaMemcpyAsync(p.host.data(), p.results, p.host.size(), cudaMemcpyDeviceToHost, stream));
   auto complete = Gpu(cudaStreamSynchronize(stream));

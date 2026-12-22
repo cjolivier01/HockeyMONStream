@@ -50,29 +50,49 @@ void CheckFields() {
   Check(!ReadingLayout::Parse(digits_outside).ok(), "Accepted cell outside board");
 }
 void CheckSettings() {
-  auto config = YAML::Load("{display: real, readings: {sample_ms: 1000, layout: null}}");
+  auto config = YAML::Load("{rink: {scoreboard: {display: real, readings: {sample_ms: 1000, layout: null}}}}");
+  auto board = config["rink"]["scoreboard"];
   auto options = ResolveReadingSettings(config);
   Check(options.ok() && options->profile.empty(), "Default should leave reader off");
-  config["readings"]["layout"] = "";
+  board["readings"]["layout"] = "";
   Check(ResolveReadingSettings(config).ok(), "Cannot request disabled readings from the command line");
-  config["display"] = "generated";
+  board["display"] = "generated";
   Check(!ResolveReadingSettings(config).ok(), "Generated display without a calibrated layout");
   auto pattern = (std::filesystem::temp_directory_path() / "scoreboard-fields-XXXXXX").string();
   Check(mkdtemp(pattern.data()) != nullptr, "Cannot create private test directory");
   const std::filesystem::path dir(pattern);
   const auto path = dir / "arena,=layout.json";
   std::ofstream(path) << kLayout;
-  config["readings"]["layout"] = "file://" + dir.string() + "/arena%2C%3Dlayout.json";
+  board["readings"]["layout"] = "file://" + dir.string() + "/arena%2C%3Dlayout.json";
   options = ResolveReadingSettings(config);
   std::filesystem::remove_all(dir);
   Check(
       options.ok() && options->profile == kLayout && options->display == hm::scoreboard::DisplayMode::kGenerated,
       "Encoded absolute draft path failed");
-  config["readings"]["layout"] = "file://another-host/path";
+  board["readings"]["layout"] = "file://another-host/path";
   Check(!ResolveReadingSettings(config).ok(), "Accepted remote file URI");
-  config["display"] = "real";
-  config["readings"]["layout"] = YAML::Node();
-  config["readings"]["sample_ms"] = 0;
+  board["display"] = "real";
+  board["readings"]["layout"] = YAML::Node();
+  Json catalog, profiles, rinks;
+  catalog.Set("version", int64_t{1});
+  profiles.Set("north", Json::Parse(kLayout));
+  rinks.Set("oak-rink", "managed:north");
+  catalog.Set("rinks", rinks);
+  catalog.Set("layouts", profiles);
+  board["readings"]["catalog"] = catalog.Dump();
+  board["readings"]["layout"] = "@rink";
+  Check(ResolveReadingSettings(config)->profile.empty(), "Inherited a layout without a rink");
+  config["stitching"]["rink_config"] = "oak-rink";
+  Check(!ResolveReadingSettings(config)->profile.empty(), "Lost the rink layout");
+  board["readings"]["layout"] = YAML::Node();
+  Check(ResolveReadingSettings(config)->profile.empty(), "Explicit off did not override the rink");
+  config["stitching"]["rink_config"] = "another-rink";
+  board["readings"]["layout"] = "managed:north";
+  Check(!ResolveReadingSettings(config)->profile.empty(), "Lost the explicit game layout");
+  board["readings"]["layout"] = "managed:missing";
+  Check(!ResolveReadingSettings(config).ok(), "Accepted a missing named layout");
+  board["readings"]["layout"] = YAML::Node();
+  board["readings"]["sample_ms"] = 0;
   Check(!ResolveReadingSettings(config).ok(), "Accepted a zero sample interval");
 }
 } // namespace

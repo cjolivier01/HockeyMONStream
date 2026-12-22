@@ -280,15 +280,33 @@ __global__ void classify_kernel(const uchar4* board, int w, int h, const Reading
     output[blockIdx.x] = digit;
   }
 }
+// Applied only on sampled frames of a board calibrated for red LEDs.
+__global__ void isolate_red(uchar4* board, int count) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i < count) {
+    const auto rgb = board[i];
+    const int excess = max(0, int(rgb.x) - max(int(rgb.y), int(rgb.z)));
+    const int red = min(int(rgb.x), 4 * excess);
+    board[i] = make_uchar4(red, red, red, 255);
+  }
+}
 } // namespace
 cudaError_t ClassifyCells(
-    const uchar4* board,
+    uchar4* board,
+    bool red_only,
     int width,
     int height,
     const ReadingCell* cells,
     int count,
     int8_t* result,
     cudaStream_t stream) {
+  if (red_only) {
+    const int pixels = width * height;
+    isolate_red<<<(pixels + 255) / 256, 256, 0, stream>>>(board, pixels);
+    const auto status = cudaGetLastError();
+    if (status != cudaSuccess)
+      return status;
+  }
   classify_kernel<<<count, kThreads, 0, stream>>>(board, width, height, cells, result);
   return cudaGetLastError();
 }

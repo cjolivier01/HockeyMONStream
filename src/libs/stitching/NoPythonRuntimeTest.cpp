@@ -91,8 +91,8 @@ int main(int argc, char** argv) {
             // These package dependencies support the offline InStat and scoreboard
             // tools shipped alongside native playback and calibration.
             if (ends_with(path, "scripts/make_deb.sh") &&
-                (trimmed(line) == "python3," || trimmed(line) == "python3-pil," ||
-                 trimmed(line) == "Suggests: python3-av, python3-numpy, python3-opencv"))
+                (trimmed(line) == "python3," || trimmed(line) == "python3-pil, python3-numpy, python3-opencv," ||
+                 trimmed(line) == "Suggests: python3-av"))
               continue;
           }
           std::cerr << "FAIL: production runtime source " << argv[i] << ':' << line_number

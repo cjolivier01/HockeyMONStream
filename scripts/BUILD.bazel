@@ -177,6 +177,18 @@ py_test(
     main = "configurator_guard_test.py",
 )
 
+filegroup(
+    name = "scoreboard_layout_tool",
+    srcs = [
+        "scoreboard_layout_tool.py",
+        "scoreboard_layout_catalog.py",
+        "scoreboard_layout_preview.py",
+        "scoreboard_digits.py",
+        "//configs:scoreboard_layouts",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 # Exercises the optional offline reader with system NumPy, OpenCV and PyAV.
 sh_test(
     name = "read_scoreboard_test",
@@ -184,7 +196,7 @@ sh_test(
     srcs = ["read_scoreboard_test.py"],
     data = [
         "read_scoreboard.py",
-        "scoreboard_digits.py",
+        ":scoreboard_layout_tool",
         "//configs:scoreboard_layouts",
     ],
     tags = ["manual"],

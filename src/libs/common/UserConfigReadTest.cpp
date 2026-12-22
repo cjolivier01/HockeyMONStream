@@ -23,7 +23,11 @@ int main() {
   ok &= first.ok() && first->values["runtime"]["gpu_memory_profile"].as<std::string>() == "low";
   fs::create_directories(defaults.parent_path());
   std::ofstream(defaults) << "runtime: {gpu_memory_profile: standard}\n";
+  const auto library = defaults.parent_path() / "scoreboard-layouts.json";
+  const std::string original = R"({"version":1,"layouts":{},"rinks":{"oak":"eagles"}})";
+  std::ofstream(library) << original;
   const auto active = hm::user_config::load_snapshot();
+  ok &= active.ok() && active->values["rink"]["scoreboard"]["readings"]["catalog"].as<std::string>() == original;
   ok &= active.ok() && active->values["runtime"]["gpu_memory_profile"].as<std::string>() == "standard" &&
       active->values["paths"]["game_root"].as<std::string>() == "/legacy-games";
   std::ofstream(defaults) << "{}\n";
@@ -38,6 +42,7 @@ int main() {
   envelope["values"] = active->values;
   std::ofstream(frozen) << envelope;
   ::setenv("HSTREAM_USER_CONFIG_SNAPSHOT", frozen.c_str(), 1);
+  std::ofstream(library) << R"({"version":1,"layouts":{},"rinks":{}})";
   const auto frozen_read = hm::user_config::load_snapshot();
   const auto frozen_create = hm::user_config::load_snapshot_or_create();
   const auto frozen_defaults = hm::user_config::load_defaults();

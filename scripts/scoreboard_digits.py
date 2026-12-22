@@ -1,8 +1,9 @@
 """Read calibrated, illuminated seven-segment displays from a rectified BGR image."""
 
-import re
-from dataclasses import dataclass
-from itertools import pairwise
+if __package__:
+    from .scoreboard_layout_catalog import Layout, size_pair
+else:
+    from scoreboard_layout_catalog import Layout, size_pair
 
 import cv2
 import numpy as np
@@ -26,7 +27,6 @@ GLYPHS = {
         )
     )
 }
-FIELD = re.compile(r"(?:game_clock|period|(?:home|away)_(?:score|shots|penalty_[1-9][0-9]?_(?:player|clock)))")
 # Fixed sample windows in a 32 x 48 cell, centered along each bar and
 # separated from joints where light from the adjacent segment can bleed in.
 WINDOWS = (
@@ -38,86 +38,6 @@ WINDOWS = (
     (0, 11, 13, 18),
     (10, 18, 22, 30),
 )
-
-
-def size_pair(value):
-    if not isinstance(value, list) or len(value) != 2 or any(type(n) is not int or n < 2 for n in value):
-        raise ValueError("size must be [width, height] in pixels (both at least 2)")
-    return tuple(value)
-
-
-def rectangle(value, size):
-    if not isinstance(value, list) or len(value) != 4 or any(type(n) is not int for n in value):
-        raise ValueError("cell must be [x, y, width, height] in layout pixels")
-    x, y, w, h = value
-    if min(x, y) < 0 or min(w, h) < 1 or x + w > size[0] or y + h > size[1]:
-        raise ValueError(f"cell outside layout: {value}")
-    return tuple(value)
-
-
-@dataclass(frozen=True)
-class Display:
-    pattern: str
-    digits: tuple
-    dots: tuple
-    dark_dots: tuple
-    blank_digits: tuple
-
-
-CLOCK_CELLS = {"m:ss": (3, 2), "mm:ss": (4, 2), "s.t": (2, 1), "ss.t": (3, 1)}
-
-
-def parse_display(field, pattern, spec, size):
-    clock = field.endswith("_clock")
-    allowed = {"digits", "dots", "dark_dots", "blank_digits"} if clock else {"digits"}
-    if not isinstance(spec, dict) or "digits" not in spec or set(spec) - allowed:
-        raise ValueError(f"invalid cells for {field} format {pattern}")
-    boxes = spec["digits"]
-    if not isinstance(boxes, list) or not 1 <= len(boxes) <= (4 if clock else 3):
-        raise ValueError(f"invalid digit count for {field}")
-    digits = tuple(rectangle(c, size) for c in boxes)
-    if any(w < 3 or h < 5 for _, _, w, h in digits):
-        raise ValueError(f"digit cells too small for {field}")
-    if any(a[0] + a[2] / 2 >= b[0] + b[2] / 2 for a, b in pairwise(digits)):
-        raise ValueError(f"digits must run left to right for {field}")
-    dots, dark = spec.get("dots", []), spec.get("dark_dots", [])
-    if not isinstance(dots, list) or not isinstance(dark, list) or len(dark) > 2:
-        raise ValueError(f"invalid separator dots for {field}")
-    if clock and CLOCK_CELLS.get(pattern) != (len(digits), len(dots)):
-        raise ValueError(f"invalid clock cells for {field} format {pattern}")
-    if not clock and pattern != "number":
-        raise ValueError(f"expected number format for {field}")
-    dots = tuple(rectangle(c, size) for c in dots)
-    dark = tuple(rectangle(c, size) for c in dark)
-    if len(set(dots + dark)) != len(dots) + len(dark):
-        raise ValueError(f"duplicate separator cells for {field}")
-    blank = spec.get("blank_digits", [])
-    if not isinstance(blank, list) or len(blank) > 4:
-        raise ValueError(f"invalid blank cells for {field}")
-    return Display(pattern, digits, dots, dark, tuple(rectangle(c, size) for c in blank))
-
-
-@dataclass(frozen=True)
-class Layout:
-    name: str
-    size: tuple
-    fields: dict
-
-    @classmethod
-    def parse(cls, data):
-        if not isinstance(data, dict) or set(data) != {"schema", "name", "size", "fields"}:
-            raise ValueError("expected layout schema, name, size and fields")
-        if data["schema"] != "hstream-scoreboard-layout-v1" or not isinstance(data["name"], str) or not data["name"]:
-            raise ValueError("unsupported or unnamed scoreboard layout")
-        size = size_pair(data["size"])
-        if max(size) > 4096 or not isinstance(data["fields"], dict) or not 1 <= len(data["fields"]) <= 64:
-            raise ValueError("layout exceeds image or field limits")
-        fields = {}
-        for name, formats in data["fields"].items():
-            if not FIELD.fullmatch(name) or not isinstance(formats, dict) or not formats:
-                raise ValueError(f"unexpected field or missing formats: {name}")
-            fields[name] = [parse_display(name, pattern, spec, size) for pattern, spec in formats.items()]
-        return cls(data["name"], size, fields)
 
 
 def crop(image, rect):
@@ -247,6 +167,13 @@ def read_display(image, display):
 
 
 def read_fields(image, layout):
+    if layout.red_only:
+        # The rink glass reflects white light across this board's red segments.
+        blue, green, red = cv2.split(image)
+        excess = cv2.subtract(red, cv2.max(blue, green))
+        # Keep the LED brightness once red clearly dominates the other channels.
+        signal = cv2.min(red, cv2.addWeighted(excess, 4, excess, 0, 0))
+        image = cv2.cvtColor(signal, cv2.COLOR_GRAY2BGR)
     fields = {}
     for name, formats in layout.fields.items():
         readings = [reading for fmt in formats if (reading := read_display(image, fmt)) is not None]

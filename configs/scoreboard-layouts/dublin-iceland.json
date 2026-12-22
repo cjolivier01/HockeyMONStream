@@ -1,0 +1,13 @@
+{
+  "schema": "hstream-scoreboard-layout-v1",
+  "name": "Dublin Iceland",
+  "size": [576, 134],
+  "illumination": "red",
+  "fields": {
+    "away_score": {"number":{"digits":[[150,45,37,55]]}},
+    "home_score": {"number":{"digits":[[425,44,37,56]]}},
+    "period": {"number":{"digits":[[326,81,28,40]]}},
+    "game_clock": {"mm:ss":{"digits":[[205,13,34,53],[241,13,34,53],[289,13,34,53],[327,14,34,53]],"dots":[[280,28,5,5],[281,48,3,4]]},"ss.t":{"digits":[[205,13,34,53],[241,13,34,53],[289,13,34,53]],"dots":[],"implicit_decimal":true,"dark_dots":[[280,28,5,5],[281,48,3,4]],"blank_digits":[[327,14,34,53]]}},
+    "home_penalty_1_clock": {"m:ss":{"digits":[[477,14,24,39],[511,20,23,47],[537,16,26,41]],"dots":[[504,25,6,6],[504,42,6,6]]}}
+  }
+}

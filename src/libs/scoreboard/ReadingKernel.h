@@ -5,7 +5,8 @@
 namespace hm::scoreboard {
 struct ReadingCell;
 cudaError_t ClassifyCells(
-    const uchar4* board,
+    uchar4* board,
+    bool red_only,
     int width,
     int height,
     const ReadingCell* cells,

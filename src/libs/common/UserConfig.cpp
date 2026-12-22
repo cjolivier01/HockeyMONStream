@@ -368,6 +368,42 @@ YAML::Node overlay_defaults(const YAML::Node& lower, const YAML::Node& upper) {
 } // namespace
 
 namespace {
+// Capture the named layout catalog with the user layer. A managed worker
+// receives these bytes in its immutable snapshot, including rink assignments.
+absl::StatusOr<Snapshot> with_scoreboard_catalog(Snapshot snapshot, const fs::path& path) {
+  const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) {
+    if (errno == ENOENT)
+      return snapshot;
+    return absl::InvalidArgumentError(absl::StrCat("Cannot open scoreboard layout catalog: ", std::strerror(errno)));
+  }
+  struct Close {
+    int fd;
+    ~Close() {
+      ::close(fd);
+    }
+  } close{fd};
+  struct stat info{};
+  if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0 || info.st_size > 512 * 1024)
+    return absl::InvalidArgumentError("Expected a regular scoreboard catalog file of at most 512 KiB");
+  std::string contents(info.st_size, '\0');
+  size_t used = 0;
+  while (used < contents.size()) {
+    const auto count = ::read(fd, contents.data() + used, contents.size() - used);
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0)
+      return absl::DataLossError("Incomplete scoreboard layout catalog");
+    used += count;
+  }
+  try {
+    snapshot.values["rink"]["scoreboard"]["readings"]["catalog"] = contents;
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError(absl::StrCat("Invalid scoreboard user configuration: ", error.what()));
+  }
+  return snapshot;
+}
+
 absl::StatusOr<Snapshot> load_snapshot_impl(bool create) {
   auto frozen = frozen_snapshot();
   if (!frozen.ok())
@@ -383,8 +419,12 @@ absl::StatusOr<Snapshot> load_snapshot_impl(bool create) {
   const auto active = active_file_path();
   if (!active.ok())
     return active.status();
+  const auto path = defaults_path();
+  if (!path.ok())
+    return path.status();
+  const auto catalog = path->parent_path() / "scoreboard-layouts.json";
   if (*active == *legacy)
-    return Snapshot{*preferences, *legacy};
+    return with_scoreboard_catalog(Snapshot{*preferences, *legacy}, catalog);
   auto defaults = load_defaults();
   if (!defaults.ok())
     return defaults.status();
@@ -395,7 +435,7 @@ absl::StatusOr<Snapshot> load_snapshot_impl(bool create) {
     YAML::Node paths(YAML::NodeType::Map);
     if ((*preferences)[kPathsKey])
       paths[kPathsKey] = YAML::Clone((*preferences)[kPathsKey]);
-    return Snapshot{overlay_defaults(paths, *defaults), *active};
+    return with_scoreboard_catalog(Snapshot{overlay_defaults(paths, *defaults), *active}, catalog);
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError(absl::StrCat("Invalid UI defaults overlay: ", error.what()));
   }

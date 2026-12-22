@@ -16,7 +16,7 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     const std::filesystem::path& game,
     int output_width,
     int output_height) {
-  const auto readings = scoreboard::ResolveReadingSettings(config.values["rink"]["scoreboard"]);
+  const auto readings = scoreboard::ResolveReadingSettings(config.values);
   if (!readings.ok())
     return readings.status();
   std::string property;
