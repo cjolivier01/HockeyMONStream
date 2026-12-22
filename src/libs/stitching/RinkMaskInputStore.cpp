@@ -498,6 +498,39 @@ absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
   return inspect(game, id, limits, stop, &size);
 }
 
+absl::StatusOr<bool> RinkMaskInputFilesAvailable(const fs::path& game, const std::string& id) {
+  if (!valid_id(id))
+    return absl::InvalidArgumentError("Invalid rink-mask input reference");
+  PinnedDirectory state;
+  HM_ASSIGN_OR_RETURN(state, PinnedDirectory::Open(hm::game_storage::StateDirectory(game), "rink-mask input game"));
+  std::optional<PinnedDirectory> store, bundle;
+  HM_ASSIGN_OR_RETURN(store, state.OpenChild("rink-mask-input", "rink-mask input store"));
+  if (!store)
+    return false;
+  HM_ASSIGN_OR_RETURN(bundle, store->OpenChild(id, "rink-mask input bundle"));
+  if (!bundle)
+    return false;
+  bool available = true;
+  for (const char* name : {"manifest.yaml", "input.tiff"}) {
+    struct stat info{};
+    if (fstatat(bundle->descriptor(), name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno != ENOENT)
+        return io_error("Cannot inspect retained rink-mask input");
+      available = false;
+    } else if (!S_ISREG(info.st_mode) || info.st_size <= 0) {
+      return absl::DataLossError("A retained rink-mask component is not a nonempty regular file");
+    }
+  }
+  if (available) {
+    std::string marker;
+    HM_ASSIGN_OR_RETURN(
+        marker, read_bounded_regular_file_no_follow(bundle->path() / kOwnedMarker, 128, "rink-mask input owner"));
+    if (marker != kOwnedContents)
+      return absl::FailedPreconditionError("Invalid retained rink-mask input owner");
+  }
+  return available;
+}
+
 absl::StatusOr<RinkMaskInput> InspectRinkMaskInput(
     const fs::path& game,
     const std::string& id,

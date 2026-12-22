@@ -44,6 +44,14 @@ camera:
     Check(!check().ok(), "Single source with neither a snapshot nor a recording was eligible");
     hm::media::test::Chapter(game / "first.mp4", "red", "0");
     Check(check().ok(), "A single recorded source can provide a frame without a saved PNG");
+    config["rink"]["mask_frame"]["input_id"] = std::string(64, 'c');
+    config["rink"]["mask_frame"]["recording_time_ns"] = 1000000000;
+    Write(config_path, config);
+    Check(
+        CheckLayoutFrameEligibility(game, board, {}, 40000000).ok() &&
+            !CheckLayoutFrameEligibility(game, board, {}, 1000000000).ok(),
+        "An archived mask must check availability at the chosen playback start");
+    config["rink"].remove("mask_frame");
     auto select_recording = [&](const char* name) {
       config["game"]["videos"]["left"] = name;
       Write(config_path, config);

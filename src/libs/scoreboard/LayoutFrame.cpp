@@ -323,6 +323,7 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
       if (current.generation.hugin_generation != source.generation.hugin_generation ||
           current.generation.stitched_output_generation != source.generation.stitched_output_generation ||
           current.generation.snapshot_identity != source.generation.snapshot_identity ||
+          current.retained_input != source.retained_input || current.mask_time_ns != source.mask_time_ns ||
           current.single_source != source.single_source || YAML::Dump(current.config) != YAML::Dump(source.config))
         return absl::AbortedError("Scoreboard geometry or source changed during frame capture");
       return absl::OkStatus();

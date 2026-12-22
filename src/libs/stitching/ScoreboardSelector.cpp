@@ -4,6 +4,7 @@
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 #include "hstream/src/libs/stitching/ScoreboardCornerOrder.h"
 #include "hstream/src/libs/stitching/ScoreboardProposal.h"
 
@@ -880,7 +881,18 @@ absl::StatusOr<ScoreboardSelector::CanvasInspection> inspect_canvas(
     const auto frame = rink && rink.IsMap() ? rink["mask_frame"] : YAML::Node();
     if (frame && !frame.IsNull() && !frame.IsMap())
       return absl::InvalidArgumentError("The saved rink mask has invalid provenance");
-    if (frame && frame.IsMap() && frame["recording_time_ns"]) {
+    const bool adopted = frame && frame.IsMap() && frame["input_id"];
+    bool archived = false;
+    if (adopted) {
+      const auto id = frame["input_id"].as<std::string>();
+      bool present;
+      HM_ASSIGN_OR_RETURN(present, RinkMaskInputFilesAvailable(game_dir, id));
+      if (present)
+        result.retained_input = id;
+      else
+        archived = true;
+    }
+    if (!archived && frame && frame.IsMap() && frame["recording_time_ns"]) {
       result.mask_time_ns = frame["recording_time_ns"].as<int64_t>();
       if (*result.mask_time_ns < 0 || !frame["selection"] || !frame["selection"].IsScalar() || !frame["sources"] ||
           !frame["sources"].IsSequence() || frame["sources"].size() != 2)
@@ -890,14 +902,13 @@ absl::StatusOr<ScoreboardSelector::CanvasInspection> inspect_canvas(
       if (selection != frame["selection"].as<std::string>())
         return absl::FailedPreconditionError("Run rink mask calibration for the selected recording time");
     }
-    if (frame && frame.IsMap() && frame["input_id"]) {
-      result.retained_input = frame["input_id"].as<std::string>();
-      if (result.retained_input.empty() || !result.mask_time_ns || result.generation.hugin_generation.empty())
+    if (!result.retained_input.empty()) {
+      if (!result.mask_time_ns || result.generation.hugin_generation.empty())
         return absl::FailedPreconditionError("The retained rink-mask frame has incomplete calibration provenance");
     }
     const auto count = rink && rink.IsMap() ? rink["ice_contours_mask_count"] : YAML::Node();
     allow_snapshot = false;
-    if (result.retained_input.empty() && count && count.IsScalar() && count.as<int>() > 0) {
+    if (!adopted && count && count.IsScalar() && count.as<int>() > 0) {
       auto mask = open_snapshot_file(state / "rink_mask_0.png");
       if (mask.ok()) {
         HM_ASSIGN_OR_RETURN(legacy_mask_dimensions, layout_png_dimensions(*mask));

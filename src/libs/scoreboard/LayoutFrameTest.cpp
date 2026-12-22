@@ -251,6 +251,18 @@ void CheckRecording(const std::filesystem::path& game, YAML::Node board) {
   Check(
       at_start.ok() && at_start->time_ns == moved->time_ns && at_start->rgba == moved->rgba,
       "Single Program did not choose its configured start in the second chapter: " + at_start.status().ToString());
+  // Archiving a mask bundle preserves its id in the game config. Neither the old mask
+  // time nor the unrelated selector PNG may replace the operator's playback start.
+  single["rink"]["mask_frame"] = YAML::Load("{selection: '00:00:00.440', recording_time_ns: 440000000}");
+  single["rink"]["mask_frame"]["input_id"] = std::string(64, 'c');
+  std::ofstream(state / "config.yaml") << single;
+  const auto archived = ReadLayoutFrame(game, program, 0, {}, nullptr, {}, &origin);
+  Check(
+      archived.ok() && archived->time_ns == moved->time_ns && archived->rgba == moved->rgba &&
+          origin == hm::scoreboard::LayoutFrameOrigin::kPlaybackStart,
+      "An archived mask must allow the recorded start from the second chapter");
+  single["rink"].remove("mask_frame");
+  std::ofstream(state / "config.yaml") << single;
   auto overridden = ReadLayoutFrame(game, program, 0, {}, nullptr, 0);
   Check(overridden.ok() && overridden->rgba == first->rgba, "Unsaved zero start must override the saved time");
   Check(!ReadLayoutFrame(game, program, 0, {}, nullptr, 2000000000).ok(), "Single Program start beyond EOF admitted");

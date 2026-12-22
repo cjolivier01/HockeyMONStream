@@ -475,11 +475,28 @@ int main() {
     write(cfg);
     std::ofstream(state / "s.png") << "unrelated selector PNG";
     std::ofstream(state / "panorama.tif") << "alignment output";
+    const auto bundle = state / "rink-mask-input" / input;
+    std::filesystem::create_directories(bundle);
+    std::ofstream(bundle / ".rink-mask-input") << "hstream-rink-mask-input-v1\n";
+    std::ofstream(bundle / "manifest.yaml") << "manifest fixture for presence inspection";
+    std::ofstream(bundle / "input.tiff") << "payload fixture for presence inspection";
     const auto idle = Selector::InspectCanvas(directory, {}, true);
     ok &= expect(
         idle.ok() && idle->generation.snapshot_identity.empty() && !idle->panorama_tiff &&
             idle->retained_input == input && idle->mask_time_ns == 2000000000 && idle->hugin_fingerprint.size() == 64,
         "an adopted mask input must take precedence over both calibration stills");
+    for (const char* component : {"input.tiff", "manifest.yaml"}) {
+      std::filesystem::rename(bundle / component, bundle / "archived");
+      const auto missing = Selector::InspectCanvas(directory, {}, true);
+      ok &= expect(
+          missing.ok() && missing->retained_input.empty() && !missing->mask_time_ns &&
+              missing->generation.snapshot_identity.empty() && !missing->panorama_tiff,
+          "a missing retained component must select playback start over other calibration stills");
+      std::filesystem::create_symlink(bundle / "archived", bundle / component);
+      ok &= expect(!Selector::InspectCanvas(directory, {}, true).ok(), "a linked component was treated as archived");
+      std::filesystem::remove(bundle / component);
+      std::filesystem::rename(bundle / "archived", bundle / component);
+    }
     frame.remove("input_id");
     write(cfg);
     const auto legacy_timed = Selector::InspectCanvas(directory, {}, true);

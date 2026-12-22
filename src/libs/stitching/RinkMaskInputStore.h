@@ -74,6 +74,10 @@ absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
     const RinkMaskInputReadRows& read_rows,
     const std::function<bool()>& is_cancelled = {});
 
+// A private copy can retain the adopted id after archiving its large input.
+// Inspect component types without following links. Only genuine absence permits a different preview source.
+absl::StatusOr<bool> RinkMaskInputFilesAvailable(const std::filesystem::path& game_directory, const std::string& id);
+
 // Manifest and encoded bytes are validated before any consumer sees pixels.
 // Absence returns NotFound; corrupt or stale evidence must never be substituted
 // by a playback frame. Hugin identity/frame selection are checked by callers.
