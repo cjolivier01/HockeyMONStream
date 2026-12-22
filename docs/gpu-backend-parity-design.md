@@ -1747,7 +1747,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Timed rink mask | The graph passed on both AMD GPUs. Normal CLI Play generated its timed mask and reached Program on the Radeon 780M. | 9b |
 | Live rotation | Missing | 9b: a changed output regenerates the mask |
 | Rink map editor's mask assistance | Missing | 9b |
-| Stitching experiments, player frame scan, match editor | Refused | 9c |
+| Stitching experiments, player frame scan, match editor | The desktop's candidates calibrate in their private games through the AMD CLI, replay in the dialog's Stitched preview and promote. The player frame scan is refused: the AMD CLI has none of its options, so a Players row fails at its scan. Match editing has no AMD hardware check | 9c |
 | Interactive scoreboard selection and proposals | Missing | 9d |
 | Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. DINOv2-S/14 has standalone team results on both GPUs. Streaming team assignment is open. |
 | Appearance tracking | Refused | 10. DINOv2-S/14 has hockey retrieval measurements. Reassociation through occlusions is open. |

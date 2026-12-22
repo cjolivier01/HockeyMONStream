@@ -456,6 +456,9 @@ return the preview to black without replacing its native window.
 It also checks one scan across control-point variants, same-count selection inheritance, per-row baseline/Players
 inspection, dependency removal, the full queue bound, bootstrap failure and cancellation, and the Close confirmation. Backend tests distinguish invalid reports from unavailable coverage and preserve selection
 provenance through promotion.
+Its seam-blend case also gives the solve and the preview launches it captured to the AMD application's option
+parser, in every build: a ROCm desktop starts the same launches, and an option that parser does not take would end
+a candidate before it claims its game.
 
 `//src/apps/hstream-ui:match_editor_dialog_test` checks 16-bit image loading, unmodified coordinates on selection,
 numeric and dragged endpoint edits, complete two-camera additions, deletion, undo/redo and reset across pairs.
@@ -481,6 +484,17 @@ frame capture or feature matching. It saves the runner log and attempts one boun
 display capture per passage. Desktop captures may be black under Xwayland even when the OpenGL framebuffer contains
 video; the existing `@capture-preview-frame stitched /path/to/frame.png` runner command can verify the presented
 frame directly. These one-shot diagnostic readbacks are not part of steady-state production playback.
+
+The same modes run against a ROCm build, whose runner is the AMD CLI. Build `//src/apps/hstream-cli:hstream-cli`
+and the dialog test with `--config=opt --config=rocm`, and pass a directory that holds that build's `bazel-bin` and
+the checkout's `configs` where the command above passes the checkout. The modes read either runner's records: a
+run that completed is NVIDIA's `App run successful` or AMD's `HSTREAM_AMD_COMPLETE frames=N`, and the Stitched
+channel's first picture is `HSTREAM_PREVIEW channel=stitched status=ready ... message=first GPU frame presented`,
+which the AMD runner writes with a capital F. `--gpu-smoke`, `--gpu-browse` and `--gpu-preview-recovery` pass on
+AMD. `--gpu-player-smoke` does not yet: the AMD CLI has no player scan, and the Players row fails at
+`--stitching-player-scan-output`. On a host whose virtual X11 display takes none of the AMD preview's pictures,
+`HSTREAM_AMD_PREVIEW_OFFSCREEN=1` makes the runner draw into no window and keeps the preview's records and pace.
+See `docs/amd-gpu.md`, "Stitching Experiments candidates".
 
 For the paired candidate browsing check use `--gpu-browse` with the same three arguments, a fresh game copy,
 `HSTREAM_TEST_STITCHING_CONTROL_POINTS=1500,1800`, `HSTREAM_TEST_HEADLESS=1` and `QT_QPA_PLATFORM=offscreen`.

@@ -2239,6 +2239,62 @@ VA runtime and MIGraphX core itself. It does not stage
 DeepStream plugins/libraries and uses a separate GStreamer registry. Installed
 runtime packaging remains pending.
 
+### Stitching Experiments candidates
+
+The ROCm desktop's **Stitching experiments…** dialog is the NVIDIA desktop's.
+None of it is compiled out, and its runner is the AMD CLI. It starts the same
+two launches in both builds:
+
+- A candidate's solve is `hstream-cli --stitching-calibration-only
+  --enable-sinks=FAKE -t=1` on the candidate's private game, with the
+  candidate's owner (`--clean-expected-invalidation-id` and
+  `HSTREAM_CALIBRATION_INVALIDATION_ID`) and its reference
+  (`--stitch-frame-time`). The AMD CLI resumes the pending generation the
+  dialog staged, cleans from the control points and runs the calibration graph
+  of [AMD stitching calibration graph](#amd-stitching-calibration-graph), then
+  plays one second into the fake sink.
+- A candidate's moving comparison is the same mode with `RENDER`,
+  `--render-realtime` and the dialog's window as the Stitched channel
+  (`--ui-preview-windows=stitched:XID --ui-preview-active=stitched`). The
+  completed alignment is reused: the launch matches and renders nothing.
+
+Promotion, the experiment store, frame inspection and the saved still are CPU
+code in the desktop. `stitching_experiment_dialog_test` parses the solve and
+the preview it captured from the dialog with the AMD option parser
+(`AmdPipelineOptions`), in every build that has the test, and fails on an
+option that parser does not know or reads differently.
+
+A game that `hstream-cli` calibrated by itself, on either backend, has no
+`stitching.control_point_resolution` of its own: the worker writes one into
+the game only where it differs from the game's, and a desktop save always
+writes it. The dialog's row for the main calibration failed on such a game
+(`Unable to inspect the main calibration: invalid node`), which left the
+editor disabled. It now reports the size the generation claim records.
+
+The dialog test's real modes read either runner's records. A run that
+completed says `App run successful` on NVIDIA and `HSTREAM_AMD_COMPLETE
+frames=N` here, and the Stitched channel's first picture is `HSTREAM_PREVIEW
+channel=stitched status=ready ... message=First GPU frame presented`, where
+NVIDIA writes the message in lower case. `docs/stitching-experiments.md` has
+the commands.
+
+What is still refused or unchecked on AMD:
+
+- **The player frame scan.** The AMD CLI has none of
+  `--stitching-player-scan-*` and no `--stitching-materialize-selected-frames`.
+  With **Prefer player-rich frames** checked, which is the dialog's default
+  for more than one frame, the ordinary baseline row completes with its ice
+  mask and the Players row fails at its scan with the runner's own words,
+  `INVALID_ARGUMENT: Unknown option --stitching-player-scan-output=...`.
+  Uncheck it, or solve from one frame, to queue ordinary candidates only.
+- **Match editing** has no AMD hardware check: `stitching_match_editor_e2e`
+  is NVIDIA-only. The editor and its storage are CPU code the ROCm desktop
+  builds, and an edited set is solved as one more candidate.
+- **The distributed workflow.** `hstream-experiment-task` still refuses
+  every GPU stage on a ROCm profile, as the paragraph on distributed
+  Stitching Experiments above says. The dialog's own local batch does not go
+  through that task.
+
 ### Desktop Program preview
 
 This section describes the default ROCm CLI. The opt-in streaming runner's
