@@ -122,6 +122,12 @@ def run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bou
         return counts, recorded
     except BaseException:
         print(run.stdout[-6000:], file=sys.stderr)
+        # The finalizer names the runner's own log, which is gone with the working directory after the test.
+        for line in run.stdout.splitlines():
+            log = Path(line.split("log: ", 1)[1].strip()) if line.startswith("Encoding job; log: ") else None
+            if log and log.is_file():
+                print("--- the end of %s ---" % log, file=sys.stderr)
+                print(log.read_text(errors="replace")[-6000:], file=sys.stderr)
         raise
     finally:
         for name in added:
