@@ -106,7 +106,7 @@ cc_library(
 cc_test(
     name = "clip_frames_test",
     srcs = ["ClipFramesTest.cpp"],
-    deps = [":clip_frames"],
+    deps = [":clip_frames", "//src/libs/common:utils_base"],
 )
 
 # What a published MP4 holds, for the clip length tests of both GPU backends.

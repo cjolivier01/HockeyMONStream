@@ -189,11 +189,17 @@ def main(cli, finalizer, tool):
         for case, sinks, bound, length, telemetry in cases:
             counts[case] = run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bound, length,
                                     telemetry, work)
+        # The same from a start in milliseconds. The runners' parser truncates, and reads such a start a
+        # nanosecond short for about three in ten: the clip's length must not gain that nanosecond and a frame.
+        moved = str(Decimal(start) + Decimal("0.077"))
+        counts["whole_periods_moved"] = run_case(
+            cli, finalizer, tool, game_directory, moved, rate, "whole_periods_moved", "ENCODE_FILE",
+            ["--clip-end-time=" + str(Decimal(moved) + Decimal("1.001"))], "1.001", 0, work)
         # A limit and a clip end of one length hold the same number of frames.
         assert set(counts["limit"][0].values()) == set(counts["clip"][0].values()), counts
         # A run that delivered its clip's frames says that it reached the boundary.
         clip_reason(cli, game_directory, start, [end("0.25")], work)
-        print(json.dumps(dict(backend=backend, runner=Path(cli).name, rate=str(rate), cases=len(cases) + 1)),
+        print(json.dumps(dict(backend=backend, runner=Path(cli).name, rate=str(rate), cases=len(cases) + 2)),
               flush=True)
     return 0
 

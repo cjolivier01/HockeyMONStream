@@ -1633,8 +1633,10 @@ absl::Status PipelineApplication::configureInstances(
           if (!std::isfinite(seconds) || seconds < 0 ||
               static_cast<long double>(seconds) * GST_SECOND > std::numeric_limits<int64_t>::max())
             return absl::InvalidArgumentError("playback.start_seconds must fit nonnegative nanoseconds");
-          if (!explicit_start_time_)
+          if (!explicit_start_time_) {
             start_time_ns_ = static_cast<uint64_t>(static_cast<long double>(seconds) * GST_SECOND);
+            start_time_text_ = playback["start_seconds"].Scalar();
+          }
           stage_playback_start_resolved = true;
           if (current_stage_ >= 0) {
             const bool paced_default = playback["realtime"].as<bool>();
@@ -4474,6 +4476,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
 
   if (start_time) {
     explicit_start_time_ = true;
+    start_time_text_ = start_time;
     const auto parsed_start_time = parse_time_option("--start-time", start_time);
     g_free(start_time);
     if (!parsed_start_time.ok()) {
@@ -4484,6 +4487,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
     start_time_ns_ = *parsed_start_time;
   }
   if (clip_end_time) {
+    clip_end_time_text_ = clip_end_time;
     const auto parsed_clip_end_time = parse_time_option("--clip-end-time", clip_end_time);
     g_free(clip_end_time);
     if (!parsed_clip_end_time.ok()) {
@@ -9853,11 +9857,11 @@ void PipelineApplication::observe_processed_output(
     if (time_limit_seconds_ <= 0)
       return;
     const uint64_t limit_ns = clip_end_time_ns_ > start_time_ns_
-        ? clip_end_time_ns_ - start_time_ns_
+        ? clip_length_ns()
         : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
     record_timed_run_progress(processed_ns);
     if (processed_ns != GST_CLOCK_TIME_NONE && processed_ns >= limit_ns) {
-      if (clip_end_time_ns_ > start_time_ns_ && processed_ns >= clip_end_time_ns_ - start_time_ns_) {
+      if (clip_end_time_ns_ > start_time_ns_ && processed_ns >= clip_length_ns()) {
         clip_end_boundary_reached_.store(true, std::memory_order_release);
       }
       request_timed_run_stop();

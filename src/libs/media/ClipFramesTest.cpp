@@ -1,5 +1,7 @@
 #include "hstream/src/libs/media/ClipFrames.h"
 
+#include "hstream/src/libs/common/utils.h"
+
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -72,6 +74,43 @@ int main() {
       }
     }
     Check(!ClipFramePlace(kSecond, 0, 1) && !ClipFramePlace(UINT64_MAX, 2000000000, 1), "an unusable place");
+
+    // A clip's length comes from the text of its two times. hhmmss_to_nanoseconds is what both runners' option
+    // parsers call: it truncates, so 60.077 comes out a nanosecond short and the clip a nanosecond long, which
+    // for sixty frame periods would be a sixty-first frame.
+    using hm::media::ClipLengthNanoseconds;
+    using hm::media::ClockTextNanoseconds;
+    Check(
+        ClockTextNanoseconds("60.077") == 60077000000ULL && ClockTextNanoseconds("61.078") == 61078000000ULL &&
+            ClockTextNanoseconds("01:02.5") == 62500000000ULL && ClockTextNanoseconds("1:00:00") == 3600 * kSecond &&
+            ClockTextNanoseconds("0.1234567899") == 123456789ULL && ClockTextNanoseconds("60") == 60 * kSecond,
+        "a time's text read in integers");
+    Check(
+        !ClockTextNanoseconds("") && !ClockTextNanoseconds("6e1") && !ClockTextNanoseconds("60.") &&
+            !ClockTextNanoseconds(".5") && !ClockTextNanoseconds("-1") && !ClockTextNanoseconds("1:2:3:4") &&
+            !ClockTextNanoseconds("1:") && !ClockTextNanoseconds("60s"),
+        "text that is not a time read as one");
+    const uint64_t start = hm::hhmmss_to_nanoseconds("60.077"), end = hm::hhmmss_to_nanoseconds("61.078");
+    Check(ClipLengthNanoseconds("60.077", start, "61.078", end) == 1001000000ULL, "sixty periods from their text");
+    Check(
+        ClipFrameCount(ClipLengthNanoseconds("60.077", start, "61.078", end), 60000, 1001) == 60,
+        "a clip of sixty periods from a start in milliseconds is 60 frames");
+    for (const char* text : {"60", "60.001", "60.077", "60.123", "61.5", "00:01:00.077", "3599.999"}) {
+      const uint64_t from = hm::hhmmss_to_nanoseconds(text);
+      // The clip's end, written out: the start and 1.001 s.
+      const uint64_t exact = *ClockTextNanoseconds(text) + 1001000000ULL;
+      const std::string whole = std::to_string(exact / kSecond), part = std::to_string(exact % kSecond);
+      const std::string to = whole + "." + std::string(9 - part.size(), '0') + part;
+      Check(
+          ClipFrameCount(ClipLengthNanoseconds(text, from, to, hm::hhmmss_to_nanoseconds(to)), 60000, 1001) == 60,
+          std::string("sixty periods from ") + text + " are 60 frames");
+    }
+    // Text that does not read, or that is not what the run's times came from, leaves the times' difference.
+    Check(
+        ClipLengthNanoseconds("6e1", 60 * kSecond, "61", 61 * kSecond) == kSecond &&
+            ClipLengthNanoseconds("59", 60 * kSecond, "61", 61 * kSecond) == kSecond &&
+            ClipLengthNanoseconds("", 60 * kSecond, "61", 61 * kSecond) == kSecond,
+        "times without their text keep their difference");
   } catch (const std::exception& error) {
     std::cerr << error.what() << "\n";
     return 1;

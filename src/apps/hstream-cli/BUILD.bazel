@@ -991,7 +991,7 @@ cc_library(
 cc_test(
     name = "amd_pipeline_options_test",
     srcs = ["AmdPipelineOptionsTest.cpp"],
-    deps = [":amd_pipeline_options"],
+    deps = [":amd_pipeline_options", "//src/libs/media:clip_frames"],
 )
 
 # The terminal progress screen as the AMD application feeds it. The screen's

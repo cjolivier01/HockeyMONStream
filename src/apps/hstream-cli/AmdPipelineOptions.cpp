@@ -336,10 +336,13 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
           result.preview_active == "none" || result.preview_windows.count(result.preview_active),
           "Initial preview channel must have a window");
     }
-    if (raw.start)
+    if (raw.start) {
       result.start = Time(raw.start);
+      result.start_text = raw.start;
+    }
     if (raw.clip_end) {
       result.clip_end = Time(raw.clip_end);
+      result.clip_end_text = raw.clip_end;
       Require(*result.clip_end > 0, "--clip-end-time must be positive");
     }
     if (raw.limit) {

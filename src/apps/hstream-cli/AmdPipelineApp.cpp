@@ -433,6 +433,14 @@ hm::pano::BlendSettings StitchBlend(const hm::program::ProgramLaunchConfig& laun
 // Measures synchronized camera pairs through the saved stitcher and, for the
 // detection benchmark, through the selected detector as Program runs it: on
 // every stitched frame, with nothing consuming the detections.
+// A clip's length: its end less the run's start, from the text both were written in where that reads exactly
+// (media/ClipFrames.h). The start is the option's, or else the saved Playback start.
+uint64_t ClipLength(const hm::program::AmdPipelineOptions& args, uint64_t start, const YAML::Node& saved_start) {
+  const std::string text =
+      args.start ? args.start_text : saved_start.IsScalar() ? saved_start.Scalar() : std::string();
+  return hm::media::ClipLengthNanoseconds(text, start, args.clip_end_text, *args.clip_end);
+}
+
 void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
   const bool detection = args.benchmark_detection;
   Require(
@@ -529,7 +537,10 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
       // As many pairs as Program delivers for the same limit or clip end.
       const auto& rate = pair->cameras[0].info;
       const auto count =
-          hm::media::ClipFrameCount(args.clip_end ? *args.clip_end - start : *args.limit, rate.fps_n, rate.fps_d);
+          hm::media::ClipFrameCount(
+              args.clip_end ? ClipLength(args, start, cfg["playback"]["start_seconds"]) : *args.limit,
+              rate.fps_n,
+              rate.fps_d);
       Require(count.has_value() && *count, "The benchmark's duration has no frame count at the cameras' rate");
       frame_limit = *count;
     }
@@ -799,6 +810,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const auto limit = args.limit;
   if (args.clip_end)
     Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, limit.value_or(0)));
+  // The clip's end as the runners count to it: the start and the clip's exact length.
+  const auto clip_end = args.clip_end
+      ? std::optional<uint64_t>(
+            start + ClipLength(args, start, launch.configuration.values["playback"]["start_seconds"]))
+      : std::nullopt;
   ClaimPipelineGame(launch.game, owned_game, owned_token);
   const bool managed = !hm::publication::EnvironmentManifest().empty();
   // Other supervisors also set the parent PID. Desktop Play supplies its
@@ -886,7 +902,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              calibration,
              start,
              limit,
-             args.clip_end,
+             clip_end,
              render,
              args.realtime || output_config.realtime,
              LowMemory(launch),
@@ -1552,7 +1568,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              audio_source_offset,
              start,
              limit,
-             args.clip_end,
+             clip_end,
              AbortRequested,
              DrainRequested,
              [] { Stop(SIGINT); },
@@ -1736,7 +1752,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   };
   // Zero where the run has no such bound.
   const uint64_t limit_frames = !args.clip_end && limit ? bounded_frames(*limit) : 0;
-  const uint64_t clip_frames = args.clip_end ? bounded_frames(*args.clip_end - start) : 0;
+  const uint64_t clip_frames = clip_end ? bounded_frames(*clip_end - start) : 0;
   const auto clip_origin = first;
   const auto clip_place = [&](GstClockTime time) {
     const auto place = hm::media::ClipFramePlace(time - clip_origin, output_info.fps_n, output_info.fps_d);

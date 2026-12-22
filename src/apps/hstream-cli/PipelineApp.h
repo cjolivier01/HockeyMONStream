@@ -134,6 +134,8 @@ class PipelineApplication {
   void bound_playback_frames(HmApp* app);
   // Every bounded graph of the current stage has delivered its last pair.
   bool bounded_playback_delivered();
+  // The length of a run with a clip end.
+  uint64_t clip_length_ns() const;
   uint64_t playback_horizon_ns(AppCtx* app_ctx) const;
   uint64_t observed_playback_position_ns(guint index);
   hm::PlaybackProgressMetrics collect_progress_metrics(AppCtx* app_ctx);
@@ -381,6 +383,8 @@ class PipelineApplication {
   // Stop conditions
   gint time_limit_seconds_{0};
   uint64_t clip_end_time_ns_{0};
+  // The start and the clip end as they were written, for the clip's exact length.
+  std::string start_time_text_, clip_end_time_text_;
   std::atomic<bool> clip_end_boundary_reached_{false};
   gboolean quit_;
   gboolean dump_pipeline_dot_;

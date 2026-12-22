@@ -18,6 +18,8 @@ struct AmdPipelineOptions {
   std::vector<std::string> options;
   std::set<std::string> sinks;
   std::optional<uint64_t> start, limit, clip_end;
+  // The start and the clip end as they were written, for the clip's exact length.
+  std::string start_text, clip_end_text;
   bool realtime;
   bool calibration_only = false, calibration_with_mask = false, force_reconfigure = false;
   std::optional<double> show_scale;

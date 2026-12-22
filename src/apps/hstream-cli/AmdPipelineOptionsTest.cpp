@@ -1,5 +1,7 @@
 #include "AmdPipelineOptions.h"
 
+#include "hstream/src/libs/media/ClipFrames.h"
+
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -113,6 +115,18 @@ int main() {
     }
     result = parse({"--clip-end-time=01:02.5"});
     Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
+    // The parser truncates, so this start is a nanosecond short and the difference of the two times a nanosecond
+    // long. The clip is sixty frame periods at 60000/1001 and holds sixty frames, not sixty-one.
+    result = parse({"--start-time=60.077", "--clip-end-time=61.078"});
+    Check(
+        result.ok() && result->start && result->clip_end && result->start_text == "60.077" &&
+            result->clip_end_text == "61.078" &&
+            hm::media::ClipFrameCount(
+                hm::media::ClipLengthNanoseconds(
+                    result->start_text, *result->start, result->clip_end_text, *result->clip_end),
+                60000,
+                1001) == 60,
+        "A clip of whole frame periods gained a frame from the parse of its start");
     result = parse({"--settings-overlay", "ordered,inputs=2.yaml"});
     Check(result.ok() && result->settings_overlay == "ordered,inputs=2.yaml", "Overlay filename was split");
     result = parse({"--start-time=01:02.5", "-c", "app.yaml", "--options=a=1", "-o", "b=2"});
