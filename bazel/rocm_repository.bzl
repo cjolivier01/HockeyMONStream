@@ -37,6 +37,23 @@ def _quote(value):
     escaped = value.replace("\\", "\\\\").replace("\"", "\\\"")
     return "\"" + escaped.replace("\n", "\\n").replace("\r", "\\r") + "\""
 
+# The trees of the SDK's include directory that hold HIP's headers. :runtime
+# declares them, and the compiler wrapper names a directory that holds these
+# and nothing else of the SDK's.
+_HIP_HEADER_TREES = ["hip", "hiprand"]
+
+# What the wrapper does before it runs the compiler: find that directory beside
+# its own file, through whatever links it was run by, and refuse to compile
+# without it. A copy of the wrapper has no such directory beside it, and would
+# otherwise compile with the compiler's own search order alone.
+_WRAPPER_HEADERS = """\
+headers=$(dirname "$(readlink -f "$0")")/hip_headers
+if [ ! -d "$headers" ]; then
+  echo "$0: HIP's headers are not at $headers. Run the wrapper the repository rule wrote, or a link to it." >&2
+  exit 1
+fi
+"""
+
 def _sdk_linkopts(directory):
     lib = directory.replace("'", "'\\''")
     return ["'-Wl,-rpath-link," + lib + "'", "'-Wl,-rpath," + lib + "'"]
@@ -121,14 +138,31 @@ def _impl(ctx):
             any([c not in "0123456789abcdef" for c in target[3:].elems()])):
             fail("Invalid HSTREAM_AMDGPU_TARGETS architecture: " + target)
     targets = sorted({target: True for target in targets}.keys())
+
+    # HIP's headers by themselves, for the wrapper below. Clang searches the
+    # SDK's include directory after the system's (-idirafter). A kernel whose
+    # rule names no SDK directory, as the genrules of the pinned hm-cupano and
+    # jetson-utils do not, therefore includes the HIP headers of a distribution
+    # package in /usr/include (Ubuntu's libamdhip64-dev) where there is one.
+    # The rest of the SDK's include directory keeps the place Clang gives it.
+    for tree in _HIP_HEADER_TREES:
+        ctx.symlink(root + "/include/" + tree, "hip_headers/" + tree)
+
     # Record target and SDK identity in the action's tool input. Depending on
     # hipcc's implicit device detection would incorrectly reuse cached objects
     # after a GPU change. Cross-machine builds can supply explicit architectures.
+    #
+    # The wrapper finds the headers from its own place and not by a path written
+    # here: its text is then the same in every output base, and a disk cache
+    # goes on serving one checkout what another compiled through it. Their
+    # directory follows the caller's arguments, and so the -isystem directories
+    # among them.
     ctx.file(
         "hipcc-wrapper",
         "#!/bin/sh\n" + "\n".join(["# " + line for line in version.stdout.splitlines()]) +
-        "\nexport HIP_PLATFORM=amd\nexec '" + root.replace("'", "'\\''") + "/bin/hipcc' " +
-        " ".join(["--offload-arch=" + target for target in targets]) + ' "$@"\n',
+        "\nexport HIP_PLATFORM=amd\n" + _WRAPPER_HEADERS +
+        "exec '" + root.replace("'", "'\\''") + "/bin/hipcc' " +
+        " ".join(["--offload-arch=" + target for target in targets]) + ' "$@" -isystem "$headers"\n',
         executable = True,
     )
     for directory in ["include", "lib", "bin", "llvm", "amdgcn"]:
@@ -143,14 +177,14 @@ alias(name = "rocm_sdk_core", actual = ":runtime")
 alias(name = "hip_runtime", actual = ":runtime")
 cc_library(
     name = "runtime",
-    hdrs = glob(["include/hip/**", "include/hiprand/**"]),
+    hdrs = glob(%r),
     includes = ["include"],
     defines = ["__HIP_PLATFORM_AMD__", "HSTREAM_USE_HIP"],
     linkopts = %r,
     deps = [":amdhip64"],
 )
 cc_import(name = "amdhip64", shared_library = "lib/libamdhip64.so")
-""" % (_sdk_linkopts(root + "/lib"),)
+""" % (["include/" + tree + "/**" for tree in _HIP_HEADER_TREES], _sdk_linkopts(root + "/lib"))
     ctx.file("BUILD.bazel", _RULES_LOAD + migraphx.prologue + common + migraphx.targets)
 
 rocm_repository = repository_rule(

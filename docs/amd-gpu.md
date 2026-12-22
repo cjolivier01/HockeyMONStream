@@ -410,6 +410,30 @@ in the build inputs. Deployments must supply the compatible ROCm runtime and
 its loader configuration. Cross-compiling AMD targets with the Jetson toolchain
 is not supported.
 
+HStream's kernels and those of the pinned `hm-cupano` and `jetson-utils` are
+compiled through `@hstream_rocm//:hipcc-wrapper`. The wrapper ends its command
+with `-isystem` of `hip_headers`, a directory beside it in that repository that
+holds the SDK's `hip` and `hiprand` header trees and nothing else of the SDK's
+include directory. Those are the trees `@hstream_rocm//:runtime` declares, and
+HStream's kernels are given them by depending on it. The genrules that compile
+the pinned kernels name no SDK directory. Left to itself, Clang searches the
+SDK's include directory after `/usr/include`, so a host that also has a
+distribution's HIP headers there, such as Ubuntu's `libamdhip64-dev`, would
+compile the pinned kernels against that package and not against the SDK. That
+build would still succeed while the compiler accepts those headers, as ROCm
+6.4.1's does with HIP 5.7's. With a compiler that does not, as TheRock 10.4's
+with the same headers, it would stop on undeclared `__ocml_*` and
+`__AMDGCN_WAVEFRONT_SIZE` identifiers. The rest of the SDK's include directory
+keeps the place Clang gives it, after the system's: TheRock bundles other
+libraries' headers there, `nlohmann` among them, and an SDK installed under
+`/usr` has `/usr/include` itself as that directory.
+
+The wrapper finds `hip_headers` from its own location, through the links a
+sandbox and the execution root reach it by, so its text is the same in every
+output base and a `--disk_cache` shared between checkouts goes on serving the
+pinned kernels' objects. Run as a copy with no such directory beside it, it
+stops with an error and does not compile.
+
 `--config=rocm` adds a `rocm` suffix to the Bazel output directory:
 `bazel-out/k8-opt-rocm` with `--config=opt` on x86_64, `k8-dbg-rocm` with
 `--config=debug`. A CUDA build in the same checkout keeps `bazel-out/k8-opt`.
