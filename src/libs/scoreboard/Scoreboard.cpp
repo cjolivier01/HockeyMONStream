@@ -187,10 +187,21 @@ absl::Status Scoreboard<T_pixel>::forward_prod(
     bool rewarp,
     cudaStream_t stream,
     Position position) {
+  return forward_prod_at(
+      source_surface, dest_surface, rewarp, stream, HorizontalOffset(position, dest_surface.width(), destWidth_));
+}
+
+template <typename T_pixel>
+absl::Status Scoreboard<T_pixel>::forward_prod_at(
+    const surface::Surface source_surface,
+    const surface::Surface dest_surface,
+    bool rewarp,
+    cudaStream_t stream,
+    int left) {
   absl::MutexLock lk(&mu_);
   if (size_t(bboxSrc_.x) + bboxSrc_.width > source_surface.width() ||
-      size_t(bboxSrc_.y) + bboxSrc_.height > source_surface.height() || size_t(destWidth_) > dest_surface.width() ||
-      size_t(destHeight_) > dest_surface.height())
+      size_t(bboxSrc_.y) + bboxSrc_.height > source_surface.height() || left < 0 ||
+      size_t(left) + destWidth_ > dest_surface.width() || size_t(destHeight_) > dest_surface.height())
     return absl::InvalidArgumentError("Scoreboard exceeds source or destination dimensions");
   if (!warped_image_) {
     rewarp = true;
@@ -266,7 +277,7 @@ absl::Status Scoreboard<T_pixel>::forward_prod(
       dest_surface.width(),
       dest_surface.height(),
       dest_surface.pitch(),
-      /*x=*/HorizontalOffset(position, dest_surface.width(), destWidth_),
+      /*x=*/left,
       /*y=*/0,
       stream);
   if (cuErr != cudaSuccess) {

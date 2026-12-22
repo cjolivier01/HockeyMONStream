@@ -10,7 +10,10 @@ period, shots on goal, the game clock and each team's penalty numbers and clocks
 In the Program scoreboard controls, select the arena layout and the display
 for the next Play. **Real board** shows the perspective-corrected camera image.
 **Generated graphic** draws a broadcast graphic with the scores, clock, period, shots
-and penalties. **Real board and graphic** shows them together. **Hide scoreboard** keeps the ice
+and penalties. **Real board and graphic** places them side by side with their top
+edges aligned. The position control anchors the pair. The real board sits on
+the right at upper right and on the left at upper left or upper center.
+Both boards scale down together when space is tight. **Hide scoreboard** keeps the ice
 clear. A selected layout continues producing readings with the artwork hidden.
 The usual scoreboard position, scale and Show Scoreboard settings still apply.
 At large scales the generated graphic fits within both the picture and the

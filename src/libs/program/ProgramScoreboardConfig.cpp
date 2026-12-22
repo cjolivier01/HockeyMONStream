@@ -204,12 +204,14 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
   }
 }
 absl::Status FitCombinedScoreboardPlan(scoreboard::Plan& plan, scoreboard::Position position, double scale) {
-  const auto [width, height] =
-      draw_display::FitScorebugInset(plan.output_width, plan.output_height, position, scale, plan.width, plan.height);
+  const auto pair =
+      draw_display::FitScoreboardPair(plan.output_width, plan.output_height, position, scale, plan.width, plan.height);
+  if (!pair)
+    return absl::InvalidArgumentError("Program output is too small for both scoreboards");
+  plan.left = pair->real_left;
+  const int width = pair->real_width, height = pair->real_height;
   if (width == plan.width && height == plan.height)
     return absl::OkStatus();
-  if (width < 2 || height < 2)
-    return absl::InvalidArgumentError("Program output is too small for both scoreboards");
   const double sx = double(plan.width - 1) / (width - 1), sy = double(plan.height - 1) / (height - 1);
   for (int row = 0; row < 3; ++row) {
     plan.inverse[3 * row] *= sx;
@@ -217,7 +219,6 @@ absl::Status FitCombinedScoreboardPlan(scoreboard::Plan& plan, scoreboard::Posit
   }
   plan.width = width;
   plan.height = height;
-  plan.left = scoreboard::HorizontalOffset(position, plan.output_width, width);
   return scoreboard::ValidatePlan(plan) ? absl::OkStatus()
                                         : absl::InvalidArgumentError("Invalid fitted scoreboard transform");
 }

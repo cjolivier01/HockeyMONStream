@@ -1388,7 +1388,10 @@ absl::Status PlayCropperPriv::RenderScoreboard(
   }
   if (!ShowRealScoreboard())
     return absl::OkStatus();
-  if (scoreboard_display_ == scoreboard::DisplayMode::kBoth && scoreboard_plan_position_ != scoreboard_frame_position_)
+  if (scoreboard_display_ == scoreboard::DisplayMode::kBoth &&
+      (!scoreboard_pair_plan_ || scoreboard_plan_position_ != scoreboard_frame_position_ ||
+       scoreboard_pair_plan_->output_width != int(out_surface.width()) ||
+       scoreboard_pair_plan_->output_height != int(out_surface.height())))
     scoreboard_.reset();
   if (!scoreboard_ && !scoreboard_perspective_polygion_.empty()) {
     const auto resolve_dimension = [](const std::string& value, float fallback, guint extent) -> absl::StatusOr<int> {
@@ -1452,6 +1455,7 @@ absl::Status PlayCropperPriv::RenderScoreboard(
         HM_RETURN_IF_ERROR(program::FitCombinedScoreboardPlan(*plan, scoreboard_frame_position_, scoreboard_scale_));
         width = plan->width;
         height = plan->height;
+        scoreboard_pair_plan_ = *plan;
         scoreboard_plan_position_ = scoreboard_frame_position_;
       }
       scoreboard_ = std::make_unique<hm::scoreboard::Scoreboard<uchar4>>(
@@ -1468,8 +1472,10 @@ absl::Status PlayCropperPriv::RenderScoreboard(
   }
   if (scoreboard_) {
     const bool rewarp = frame_count_ % scoreboard_warp_interval_ == 0;
-    HM_RETURN_IF_ERROR(
-        scoreboard_->forward_prod(in_surface, out_surface, rewarp, cuda_stream_, scoreboard_frame_position_));
+    const int left = scoreboard_display_ == scoreboard::DisplayMode::kBoth
+        ? scoreboard_pair_plan_->left
+        : scoreboard::HorizontalOffset(scoreboard_frame_position_, out_surface.width(), scoreboard_->getWidth());
+    HM_RETURN_IF_ERROR(scoreboard_->forward_prod_at(in_surface, out_surface, rewarp, cuda_stream_, left));
   }
   return absl::OkStatus();
 }

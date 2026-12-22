@@ -513,10 +513,10 @@ def scoreboard_reading_case(cli, game, start, directory):
         # The real inset begins at the output corner. The generated panel has its own top margin.
         real, _ = colour_share(path, (8, 8, 0, 0), (32, 16, 160), 22)
         assert (real > 0.95) == (mode in ("real", "both")), (mode, real)
-        # With both selected, the panel starts below the real inset.
+        # The pair starts at the top edge, with the panel beside the 10% real inset.
         zoom = max(.74, min(width / 1920, height / 1080))
-        left = int(120 * zoom)
-        top = int(20 * zoom) + (width // 20 if mode == "both" else 0)
+        left = int(120 * zoom) + (width // 10 if mode == "both" else 0)
+        top = int(20 * zoom)
         navy, _ = colour_share(path, (8, 4, left, top), (12, 23, 41), 25)
         assert (navy > 0.75) == (mode in ("generated", "both")), (mode, navy)
 

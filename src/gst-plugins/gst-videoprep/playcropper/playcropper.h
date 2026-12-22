@@ -116,6 +116,7 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   std::vector<std::shared_ptr<const gpu::Image>> scoreboard_camera_images_;
   std::optional<scoreboard::Plan> scoreboard_camera_plan_;
   scoreboard::Position scoreboard_camera_plan_position_{};
+  std::optional<scoreboard::Plan> scoreboard_pair_plan_;
   scoreboard::Position scoreboard_plan_position_{};
   scoreboard::Position scoreboard_frame_position_{};
   uint64_t scoreboard_camera_origin_frame_{0}, scoreboard_camera_epoch_{0};

@@ -101,80 +101,68 @@ struct Rect {
   float x, y, w, h;
 };
 
-// Choose between the strip below the real inset and the space beside it.
-// With equally legible placements, keep both boards against the same edge.
-Rect Place(float board_w, float board_h, int w, int h, Position anchor, double scale, int real_w, int real_h) {
-  // The compositor bins the filled plate into 16-pixel tiles. Size against
-  // the largest penalty panel so a new penalty cannot overflow that table
-  // mid-game. Leave space for partially covered edge tiles and the watermark.
+double PreferredZoom(float board_w, float board_h, int w, int h, double scale) {
+  // Reserve compositor tiles for the largest penalty panel and the watermark.
   constexpr double tile_pixels = analytics::kTileSize * analytics::kTileSize;
   const double max_zoom = std::sqrt(.75 * analytics::kMaximumActiveTiles * tile_pixels / (kFullWidth * kFullHeight));
-  const float desired =
-      std::min<double>({w / board_w, h / board_h, max_zoom, std::max(.74, std::min(w / 1920., h / 1080.)) * scale});
+  return std::min<double>({w / board_w, h / board_h, max_zoom, std::max(.74, std::min(w / 1920., h / 1080.)) * scale});
+}
+
+Rect PlaceGraphic(float board_w, float board_h, int w, int h, Position anchor, double scale) {
+  const float desired = PreferredZoom(board_w, board_h, w, h, scale);
   const float margin = std::min(14.F * desired, std::min(w, h) * .02F);
-  const auto anchored = [anchor](float available) {
-    return anchor == Position::kUpperCenter ? available * .5F : anchor == Position::kUpperRight ? available : 0.F;
-  };
-  Rect best{};
-  float best_scale = 0;
-  const auto consider = [&](float x, float y, float free_w, float free_h) {
-    const float zoom = std::min({desired, (free_w - 2 * margin) / board_w, (free_h - 2 * margin) / board_h});
-    if (zoom > best_scale) {
-      best_scale = zoom;
-      const float width = zoom * board_w;
-      best = {x + margin + anchored(free_w - 2 * margin - width), y + margin, width, zoom * board_h};
-    }
-  };
-  consider(0, static_cast<float>(real_h), w, h - real_h);
-  if (real_w > 0) {
-    const int left = scoreboard::HorizontalOffset(anchor, w, real_w);
-    consider(0, 0, left, h);
-    consider(left + real_w, 0, w - left - real_w, h);
+  const float zoom = std::min({desired, (w - 2 * margin) / board_w, (h - 2 * margin) / board_h});
+  const float width = zoom * board_w, available = w - 2 * margin - width;
+  const float left = anchor == Position::kUpperCenter ? available / 2 : anchor == Position::kUpperRight ? available : 0;
+  return {margin + left, margin, width, zoom * board_h};
+}
+
+enum class InsetSize { kRequested, kFitted };
+
+std::optional<ScoreboardPair> PlacePair(
+    int width,
+    int height,
+    Position position,
+    double scale,
+    int real_width,
+    int real_height,
+    InsetSize input) {
+  if (real_width < 2 || real_width > width || real_height < 2 || real_height > height || !std::isfinite(scale) ||
+      scale <= 0 ||
+      (position != Position::kUpperLeft && position != Position::kUpperCenter && position != Position::kUpperRight))
+    return std::nullopt;
+  const double zoom = PreferredZoom(kFullWidth, kFullHeight, width, height, scale);
+  const int gap = std::max(1, int(std::lround(std::min(14 * zoom, .02 * std::min(width, height)))));
+  const int available = width - gap;
+  if (available < 4)
+    return std::nullopt;
+  const int graphic_target = std::max(2, int(std::floor(kFullWidth * zoom)));
+  const int64_t wanted = int64_t(real_width) + graphic_target;
+  if (input == InsetSize::kRequested && wanted > available) {
+    // Shrink both boards proportionally. Keep at least two pixels on each
+    // side so the camera's perspective transform still has distinct corners.
+    const int fitted = std::clamp(int(int64_t(real_width) * available / wanted), 2, available - 2);
+    real_height = std::max(2, int((int64_t(real_height) * fitted + real_width / 2) / real_width));
+    real_width = fitted;
   }
-  // Preserve the requested size or the best fit on a small output. In Both
-  // mode refuse a sliver that cannot support even seven-pixel penalty type.
-  // A thumbnail cannot support seven-pixel type even without an inset. Scale
-  // its minimum to the program picture, leaving room for both boards. Using
-  // the full panel footprint makes this bound independent of the fields read.
-  const float minimum =
-      std::min({.5F, desired, .8F * (w - 2 * margin) / kFullWidth, .8F * (h - 2 * margin) / kFullHeight});
-  return best_scale + .00001F < minimum ? Rect{} : best;
+  const int graphic_width = std::min(graphic_target, available - real_width);
+  if (graphic_width < 2)
+    return std::nullopt;
+  const int start = scoreboard::HorizontalOffset(position, width, real_width + gap + graphic_width);
+  if (position == Position::kUpperRight)
+    return ScoreboardPair{start + graphic_width + gap, real_width, real_height, start, graphic_width};
+  return ScoreboardPair{start, real_width, real_height, start + real_width + gap, graphic_width};
 }
 } // namespace
 
-std::pair<int, int> FitScorebugInset(
+std::optional<ScoreboardPair> FitScoreboardPair(
     int width,
     int height,
     Position position,
     double scale,
     int real_width,
     int real_height) {
-  if (real_width < 2 || real_width > width || real_height < 2 || real_height > height || !std::isfinite(scale) ||
-      scale <= 0 ||
-      (position != Position::kUpperLeft && position != Position::kUpperCenter && position != Position::kUpperRight))
-    return {};
-  const int major = std::max(real_width, real_height);
-  const auto dimensions = [&](int extent) {
-    return std::pair<int, int>{
-        (int64_t(real_width) * extent + major / 2) / major, (int64_t(real_height) * extent + major / 2) / major};
-  };
-  const auto fits = [&](int extent) {
-    const auto [w, h] = dimensions(extent);
-    return Place(kFullWidth, kFullHeight, width, height, position, scale, w, h).w > 0;
-  };
-  if (fits(major))
-    return {real_width, real_height};
-  // Each smaller inset frees at least as much space in every candidate strip.
-  int low = 0, high = major;
-  while (high - low > 1) {
-    const int middle = low + (high - low) / 2;
-    if (fits(middle))
-      low = middle;
-    else
-      high = middle;
-  }
-  const auto result = dimensions(low);
-  return std::min(result.first, result.second) >= 2 ? result : std::pair<int, int>{};
+  return PlacePair(width, height, position, scale, real_width, real_height, InsetSize::kRequested);
 }
 
 bool AppendScorebug(
@@ -197,13 +185,24 @@ bool AppendScorebug(
   const int teams = (!scores[0].empty() || !shots[0].empty()) + (!scores[1].empty() || !shots[1].empty());
   const bool timer = !clock.empty() || !period.empty();
   const auto penalties = ReadPenalties(observation);
-  const float board_w = penalties.configured ? kFullWidth : (teams ? kTeamsWidth : 0) + (timer ? kClockWidth : 0);
-  if (!board_w)
+  if (!teams && !timer && !penalties.configured)
     return true;
+  // Paint the entire reserved width in Both mode, even for a clock-only layout.
+  // Its visible edges and the real board stay anchored as penalties light up.
+  const float board_w =
+      (real_width || penalties.configured) ? kFullWidth : (teams ? kTeamsWidth : 0) + (timer ? kClockWidth : 0);
   const float team_w = teams ? board_w - (timer ? kClockWidth : 0) : 0;
   const float core_h = std::max(teams * kRowHeight, timer ? kCoreHeight : 0.F);
   const float board_h = core_h + penalties.Lines() * kPenaltyHeight;
-  const Rect bounds = Place(board_w, board_h, width, height, position, scale, real_width, real_height);
+  Rect bounds;
+  if (real_width) {
+    const auto pair = PlacePair(width, height, position, scale, real_width, real_height, InsetSize::kFitted);
+    if (!pair)
+      return false;
+    bounds = {float(pair->graphic_left), 0, float(pair->graphic_width), pair->graphic_width * board_h / board_w};
+  } else {
+    bounds = PlaceGraphic(board_w, board_h, width, height, position, scale);
+  }
   const float zoom = bounds.w / board_w;
   if (zoom <= 0)
     return false;

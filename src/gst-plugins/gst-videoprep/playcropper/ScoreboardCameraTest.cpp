@@ -135,43 +135,71 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
 };
 void CheckFullPanoramaInset(cudaStream_t stream) {
   Surface source(320, 192), output(320, 192);
-  std::vector<unsigned char> red(320 * 192 * 4, 0);
-  for (size_t i = 0; i < red.size(); i += 4)
-    red[i] = red[i + 3] = 255;
-  source.Pixels(&red);
+  // Keep the original red board away from the top edge so the two overlays
+  // can be located independently in the rendered pixels.
+  std::vector<unsigned char> arena(320 * 192 * 4, 120);
+  for (int y = 0; y < 192; ++y) {
+    for (int x = 0; x < 320; ++x) {
+      const int i = (y * 320 + x) * 4;
+      arena[i + 3] = 255;
+      if (y >= 110 && x >= 10 && x <= 134) {
+        arena[i] = 255;
+        arena[i + 1] = arena[i + 2] = 0;
+      }
+    }
+  }
+  source.Pixels(&arena);
   source.value->numFilled = 1;
   Cropper cropper(stream);
   cropper.ReadScore(hm::scoreboard::DisplayMode::kBoth);
-  Check(
-      cropper.SetProperty({"scoreboard-perspective-polygon", "0,0,319,0,319,191,0,191"}) &&
-          cropper.SetProperty({"scoreboard-projected-width", "320"}) &&
-          cropper.SetProperty({"scoreboard-projected-height", "192"}),
-      "Full-output scoreboard configuration rejected");
-  auto* batch = nvds_create_batch_meta(1);
-  auto* frame = nvds_acquire_frame_meta_from_pool(batch);
-  frame->batch_id = frame->source_id = frame->pad_index = 0;
-  frame->buf_pts = 0;
-  frame->frame_num = 0;
-  frame->num_surfaces_per_frame = 1;
-  frame->source_frame_width = 320;
-  frame->source_frame_height = 192;
-  nvds_add_frame_meta_to_batch(batch, frame);
-  const auto status = cropper.GenerateOutput(batch, source.value, output.value);
-  nvds_destroy_batch_meta(batch);
-  Check(status.ok(), status.ToString());
-  const auto [width, height] = cropper.RealExtent();
-  Check(width > 0 && height > 0 && width < 320 && height < 192, "Full panorama inset must shrink in Both mode");
-  const auto pixels = output.Pixels();
-  unsigned generated_pixels = 0;
-  for (int y = 0; y < 192; ++y)
-    for (int x = 0; x < 320; ++x) {
-      const size_t off = (y * 320 + x) * 4;
-      if (pixels[off] + 15 < pixels[off + 2]) {
-        Check(x >= width || y >= height, "Generated board covered the real full-size inset");
-        ++generated_pixels;
+  Check(cropper.SetProperty({"scoreboard-perspective-polygon", "12,112,132,112,132,184,12,184"}), "Polygon rejected");
+  unsigned index = 0;
+  for (const bool full : {true, false}) {
+    Check(
+        cropper.SetProperty({"scoreboard-projected-width", full ? "320" : "48"}) &&
+            cropper.SetProperty({"scoreboard-projected-height", full ? "192" : "29"}),
+        "Inset dimensions rejected");
+    for (const std::string anchor : {"upper-left", "upper-center", "upper-right", "upper-right"}) {
+      Check(cropper.SetProperty({"scoreboard-position", anchor}), "Position rejected");
+      auto* batch = nvds_create_batch_meta(1);
+      auto* frame = nvds_acquire_frame_meta_from_pool(batch);
+      frame->batch_id = frame->source_id = frame->pad_index = 0;
+      frame->buf_pts = index * 100 * GST_MSECOND;
+      frame->frame_num = index++;
+      frame->num_surfaces_per_frame = 1;
+      frame->source_frame_width = 320;
+      frame->source_frame_height = 192;
+      nvds_add_frame_meta_to_batch(batch, frame);
+      const auto status = cropper.GenerateOutput(batch, source.value, output.value);
+      nvds_destroy_batch_meta(batch);
+      Check(status.ok(), status.ToString());
+      const auto [width, height] = cropper.RealExtent();
+      Check(width > 1 && width < 320 && height > 1 && height < 192, "Both mode failed to size the real inset");
+      const auto pixels = output.Pixels();
+      int real_left = 320, real_end = 0, graphic_left = 320, graphic_end = 0;
+      for (int x = 0; x < 320; ++x) {
+        const int i = x * 4;
+        if (pixels[i] > 200 && pixels[i + 2] < 30) {
+          real_left = std::min(real_left, x);
+          real_end = x + 1;
+        } else if (pixels[i + 2] > pixels[i] + 12) {
+          graphic_left = std::min(graphic_left, x);
+          graphic_end = x + 1;
+        }
       }
+      Check(
+          real_end - real_left == width && graphic_end > graphic_left,
+          "Real and generated boards must share the top row");
+      const int gap = anchor == "upper-right" ? real_left - graphic_end : graphic_left - real_end;
+      Check(gap >= 1 && gap <= 7, "Wrong gap between rendered boards");
+      if (anchor == "upper-right")
+        Check(real_end == 320, "Pair lost right anchor");
+      else if (anchor == "upper-center")
+        Check(std::abs(real_left + graphic_end - 320) <= 1, "Rendered pair lost center anchor");
+      else
+        Check(real_left == 0, "Pair lost left anchor");
     }
-  Check(generated_pixels > 30, "Fitted full-output inset lost the generated board");
+  }
 }
 std::string Encoded(const YAML::Node& node) {
   const auto text = YAML::Dump(node);
@@ -422,9 +450,9 @@ void CheckLiveOverlay(const std::filesystem::path& baseline, cudaStream_t stream
           Check(
               red_overlay == (!initially_visible && index >= 12),
               "Live overlay visibility changed output incorrectly at frame " + std::to_string(index));
-          // A clear patch in the generated HOME row. Both puts it below
-          // the 80x40 real inset; hiding the boards restores the grey panorama.
-          const size_t panel_pixel = ((initially_visible ? 12 : 52) * 320 + 85) * 4;
+          // Sample the HOME row next to the real camera and at its usual
+          // indented position for the standalone graphic.
+          const size_t panel_pixel = (12 * 320 + (initially_visible ? 85 : 175)) * 4;
           const bool navy = pixels[panel_pixel] + 15 < pixels[panel_pixel + 2];
           Check(navy == (initially_visible || index >= 12), "Generated scoreboard missing or drawn while hidden");
           nvds_destroy_batch_meta(batch);
