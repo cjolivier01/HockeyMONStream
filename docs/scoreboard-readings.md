@@ -77,9 +77,11 @@ the frame the native renderer drew. In a connected browser preview, Manage freez
 the frame the browser reported displaying. The runtime verifies the peer, route
 and frame sequence before looking up its board. Without either preview, it
 uses the current processed frame. The runtime
-retains up to 16 rectified boards on the GPU within 64 MiB and reads one
-board back when capturing a paused picture. If a displayed frame is already outside
-that history, the editor reports it and releases its pause.
+retains up to 16 rectified boards for local playback, or up to 128 for a
+browser preview to accommodate encoding and receiver delay. Both histories
+are limited to 64 MiB. A 639 × 320 browser board fits 82 frames, about 1.37
+seconds at 60 fps. Only the selected board is read back for each capture.
+If a displayed frame has expired, the editor reports it and releases its pause.
 
 With playback stopped, the editor uses the frame chosen for rink-mask
 calibration. If the game has no such frame, the **Start** playback time selects
