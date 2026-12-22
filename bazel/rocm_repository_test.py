@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the generated @hstream_rocm BUILD file and compiler wrapper against unified and split SDKs.
+"""Check the generated @hstream_rocm BUILD file against unified and split SDKs, and the generated compiler wrapper.
 
 The rule is Python-compatible Starlark and runs here directly against an isolated
 repository context; the hipcc stub and the generated wrapper execute for real.

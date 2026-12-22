@@ -140,11 +140,12 @@ def _impl(ctx):
     targets = sorted({target: True for target in targets}.keys())
 
     # HIP's headers by themselves, for the wrapper below. Clang searches the
-    # SDK's include directory after the system's (-idirafter). A kernel whose
-    # rule names no SDK directory, as the genrules of the pinned hm-cupano and
-    # jetson-utils do not, therefore includes the HIP headers of a distribution
-    # package in /usr/include (Ubuntu's libamdhip64-dev) where there is one.
-    # The rest of the SDK's include directory keeps the place Clang gives it.
+    # SDK's include directory after the system's (-idirafter). Without these, a
+    # kernel whose rule names no SDK directory, as the genrules of the pinned
+    # hm-cupano and jetson-utils do not, would include the HIP headers of a
+    # distribution package in /usr/include (Ubuntu's libamdhip64-dev) where
+    # there is one. The rest of the SDK's include directory keeps the place
+    # Clang gives it.
     for tree in _HIP_HEADER_TREES:
         ctx.symlink(root + "/include/" + tree, "hip_headers/" + tree)
 

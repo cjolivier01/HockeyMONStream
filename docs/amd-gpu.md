@@ -406,9 +406,13 @@ bazelisk build --config=opt --config=rocm \
 Unsupported architectures fail in the compiler. HIP compilation uses the local
 SDK and its sibling tools/device libraries; it is not a remote hermetic
 toolchain. SDK headers, compiler version, and selected architectures participate
-in the build inputs. Deployments must supply the compatible ROCm runtime and
-its loader configuration. Cross-compiling AMD targets with the Jetson toolchain
-is not supported.
+in the build inputs of HStream's own kernels: the HIP headers as declared files,
+the other two in the text of the compiler wrapper. The genrules that compile
+the pinned `hm-cupano` and `jetson-utils` kernels take that wrapper alone from
+the SDK's repository; the SDK's headers are not among their inputs.
+Deployments must supply the compatible ROCm runtime and its loader
+configuration. Cross-compiling AMD targets with the Jetson toolchain is not
+supported.
 
 HStream's kernels and those of the pinned `hm-cupano` and `jetson-utils` are
 compiled through `@hstream_rocm//:hipcc-wrapper`. The wrapper ends its command
