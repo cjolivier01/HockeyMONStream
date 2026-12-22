@@ -101,8 +101,9 @@ It resolves the boundary against the explicit start or saved Playback start
 into a length, and delivers what a time limit of that length delivers: the
 pairs whose time from the run's first pair is less than the length, and no
 pair after them. Both AMD runners and the NVIDIA runner count them with
-`media/ClipFrames.h`, so a clip holds the same number of frames on each.
-[Which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds)
+`media/ClipFrames.h`, so a clip holds the same number of frames on each. The
+rule is under
+[which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds).
 A bounded run reports `HSTREAM_CLIP_RESULT` with `end-boundary`, `source-eos`
 or `interrupted`. If both limits are present, `--time-limit` must cover the
 requested clip. Sources that end earlier drain the available audio and video.
@@ -1506,8 +1507,9 @@ maps, seam, panorama and both input stills matched byte for byte and kept
 their hashes through a second Stitched playback. Each Radeon played 60 frames
 in one second. The NVIDIA sink rendered 62 and dropped zero. Other saved-view
 edits still need qualification. The two counts differ because the NVIDIA
-runner then let the pairs in its graph follow the one that reached the limit;
-a bounded run now holds the same frames on both backends
+runner then let the pairs in its graph follow the one that reached the limit.
+The sink counts were not taken again. The archives of a bounded run now hold
+the same frames on both backends
 ([which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds)).
 
 ## Shared Program configuration

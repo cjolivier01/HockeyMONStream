@@ -147,7 +147,8 @@ in each of three. Before, both AMD runners gave
 a clip end the first pair at or past it as well, which for most starts is
 one frame more than a time limit of its length. The NVIDIA runner
 gave either of them the pair that reached the length and every pair its graph
-then held: 73 frames and 1.218 s of audio for one second. Its archives of a
+then held: 70 to 73 frames for one second, a count that moved from run to
+run. Its archives of a
 bounded run are shorter than they were by those pairs, and no longer lose
 the last picture the cropper rendered.
 [https://github.com/cjolivier01/HockeyMONStream/pull/683](https://github.com/cjolivier01/HockeyMONStream/pull/683)
@@ -367,32 +368,35 @@ already had them.
   is 1.0627 frames, the AMD runners' first pair is left frame 3598 with right
   frame 3597, and the NVIDIA runner's targets of 60.017729161 s and 60 s give
   left 3597 with right 3596: the same pairing, one frame earlier. A bounded
-  run holds the same number of frames on both. A run to the end of a
-  recording has one more pair on NVIDIA, and by that arithmetic the NVIDIA
-  pairing moves by a frame for the starts whose fraction of a frame is 0.9373
-  or more on this recording, which was not measured. Cameras of two rates
-  start alike on both: the first pair at or after the start, each camera
-  from the frame that contains its trim.
+  run holds the same number of frames on both. The rest is read from the two
+  sources' code and was not measured: a run to the end of a recording has one
+  more pair on NVIDIA, the NVIDIA pairing moves by a frame for the starts
+  whose fraction of a frame is 0.9373 or more on this recording, and cameras
+  of two rates start alike on both, the first pair at or after the start,
+  each camera from the frame that contains its trim.
 - **On NVIDIA a camera's end can pass the last picture.** When a camera ends
   the mux sends a per-source end (`nv-stream-eos`) ahead of EOS. The video
   stages (`hmstitcher`, `vpplaytracker`, `playcropper`) wait for their worker
   before they hand EOS on, and hand this event on at once. The batch demux
   ends its source pad when the event arrives and refuses the picture that
-  follows. A one-second run at `master` showed it: the cropper rendered 74
-  pictures and the archive held 73, and with the cameras bounded to 60 pairs
-  it rendered 60 and the Program and stitched archives held 59. In the
-  GStreamer log of that run the last picture reaches the stitcher, the event
-  passes it there and reaches the demux 15 ms before the picture does. A
-  bounded run now retires its cameras only after every picture has reached
-  the outputs, so it loses none. The end of a recording and a Stop still
-  can. Keeping that event behind the pictures queued in a video stage, as
+  follows. With the cameras bounded to 60 pairs and nothing else changed, the
+  cropper rendered 60 pictures and the Program and stitched archives held 59;
+  at `master` the cropper's count was one more than the archive's as well, in
+  a listing that was not kept. In a GStreamer debug log of such a run, also
+  not kept, the last picture reaches the stitcher, the event passes it there
+  and reaches the demux 15 ms before the picture does. A bounded run now
+  retires its cameras only after every picture has reached the outputs, so it
+  loses none. The end of a recording and a Stop still can, and more than one:
+  a run to the end of the recording rendered 34 pictures and archived 29, at
+  `master` and with the bound. Keeping that event behind the pictures queued in a video stage, as
   EOS is kept, would close it for them too.
 - **A timed NVIDIA run whose detector engine takes more than a minute to
   build ends with nothing and exits 0.** The no-progress watchdog of a timed
   run is armed before the models are prepared, so the first check after a
   78-second TensorRT build stopped the run: "Timed run saw no video-time
   progress for 60 wall-clock seconds", a 336-byte Matroska file and "App run
-  successful". The next start, with the engine cached, ran.
+  successful". The next start, with the engine cached, ran. That run's log
+  was not kept; the Jetson Orin did the same after a ten-minute build.
 - **The NVIDIA runner's published MP4 carries the working file's clock.** Its
   working container is Matroska, whose tick is a millisecond, and the
   finalizer's stream copy keeps those times: 60 frames of a 60000/1001
@@ -402,7 +406,14 @@ already had them.
   at its first frame.** At `master`, `--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE`
   on the Orin ends with `cudaGraphicsEGLRegisterImage failed: invalid
   argument` from `hmstitcher`, exit 13 and two empty files, on the reference
-  recording and its saved calibration. Program's archive alone is written.
+    recording and its saved calibration. Program's archive alone is written.
+- **A first NVIDIA start with an automatic mask and the full Program archive
+  fails when playback restarts.** Seen in the review of the clip length
+  change, at `master` and with it: a game without saved state,
+  `stitching.rink_mask_frame_time=auto` and `ENCODE_FILE` calibrates, makes
+  its mask, and then stops with "Call to S_FMT failed for YM12 @ 16507x5322",
+  `playback-restart status=failed` and exit 13. With the 4K copy as the only
+  archive the same start plays.
 - **The default AMD runner's preview holds the run to the display.** With the
   screen blanked in a Wayland session, frames came about once a second. The
   streaming runner's side previews do not wait for a surface; its Program
@@ -1606,7 +1617,10 @@ runner gives this one:
 - A run is bounded by a length. `--time-limit=T` is the length `T`.
   `--clip-end-time=B` is the length `B` less the run's start, which is
   `--start-time` or else the saved Playback start; with both options the clip
-  end decides, and the limit only has to cover it.
+  end decides, and the limit only has to cover it. The length of a clip is
+  read from the text of its two times, so it is exact: the parser the
+  runners use for the times themselves can lose a nanosecond of either. On
+  NVIDIA `--time-limit` takes whole seconds; the AMD runners take fractions.
 - A bounded run delivers the frames whose time, counted from its first frame,
   is less than its length, and no frame after them. That is the first
   `ceil(length × rate)` frames, where the rate is the one the camera pairs
@@ -1617,8 +1631,11 @@ runner gives this one:
 - Every output of the run holds those frames and no other: the Program, 4K,
   mobile and stitched archives, and one telemetry sample for each. The audio
   ends with the last frame.
-- A recording that ends first ends the run with every pair up to the end of
-  its shorter camera.
+- A recording that ends first ends the run. The AMD runners deliver every
+  pair up to the end of its shorter camera. The NVIDIA runner loses the
+  pictures its graph holds when the cameras end: a run to the end of the
+  recording rendered 34 pictures and archived 29
+  ([Seen along the way](#seen-along-the-way)).
 - `HSTREAM_CLIP_RESULT`, which a run with a clip end prints, says
   `end-boundary` when the run delivered that many frames, `source-eos` when
   the recording ended first and `interrupted` when it was stopped.
@@ -1627,19 +1644,23 @@ The AMD runners stop reading camera pairs at that count. A seek, which only
 a run that writes nothing takes, leaves a time limit counting the pairs
 delivered before and after it, and makes a clip end a place: the run ends
 before the pair that lies that many frames or more after its first pair. The
-NVIDIA runner bounds its source instead, because its graph holds a dozen
-pairs between the cameras and the encoders: the exact-pair barrier of
+NVIDIA runner bounds its source instead, because its graph holds pairs
+between the cameras and the encoders, 2 to 13 over the count in the runs
+measured: the exact-pair barrier of
 `deepstream_source_bin.cpp` commits no pair past the count, parks each camera
 there, and clips the audio at the last pair's end. The application retires
 the readers once both frames of the last pair are in the mux, the audio has
 reached their end, and every picture of the run has arrived at the outputs.
 It waits for the last of those because a camera's end, sent while a picture
 is still in the graph, can pass that picture and cost it
-([Seen along the way](#seen-along-the-way)). That holds for a graph that
+([Seen along the way](#seen-along-the-way)). A bounded run whose bound never
+reads as delivered is ended by the timed run's 60-second no-progress
+watchdog, with exit 0 and no result of its own. That holds for a graph that
 plays the run from its first pair. A graph that still calibrates or makes its
-rink mask before it plays, a single camera or panorama, cameras that are not
-paired exactly or that no stitcher joins, and a graph a seek rebuilt keep the
-earlier stop: the application asks for it when the pair that reaches the
+rink mask before it plays keeps the earlier stop, and the graph that
+replaces it is bounded. Cameras that are not paired exactly, which is
+anything but two recorded playlists, cameras that no stitcher joins, and a
+graph a seek rebuilt keep the earlier stop too: the application asks for it when the pair that reaches the
 length arrives at the outputs, and that pair and the pairs then in the graph
 follow it to the encoders.
 
@@ -1887,7 +1908,7 @@ separate options.
 | --- | --- |
 | `version`, `version-all`, `dump-pipeline-dot`, `gpu-id` | 7 |
 | `settings-overlay`, which applies a bounded YAML overlay | 7, available in the shipped AMD runner |
-| `clip-end-time`, which stops at an absolute source time | 7, available in the shipped AMD runner |
+| `clip-end-time`, a source time whose distance from the start is the run's length | 7, available in the shipped AMD runner |
 | `input-uri` | 7 for a single panorama; 11 for a live source |
 | `stitch-rotate-degrees` | 7, when it equals the saved rotation; a different value drops the rink mask and the scoreboard polygon and needs 9b and 9d |
 | `show-stitching`, `show-playtracker`, `show-scaled`, `ui-preview-realtime`, `source-render-window-ids` | 8 |
