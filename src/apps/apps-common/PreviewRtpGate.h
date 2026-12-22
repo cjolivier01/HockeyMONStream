@@ -21,6 +21,9 @@ bool rtp_gate_finish_transition(GstElement* gate, std::uint64_t peer, const std:
 // renews IDR recovery and calls control(true) before reopening this gate. The
 // control must be nonblocking and reject stale peer/connection revisions.
 bool rtp_gate_set_ready(GstElement* gate, std::uint64_t peer, bool ready, std::function<bool(bool)> control);
+// Once the pipeline is PAUSED, hold later RTP markers through resume. Return
+// the exact native pair for the last completed handoff to the current route.
+GstClockTime rtp_gate_pause_handoff(GstElement* gate, const std::string& channel, uint64_t operation);
 bool rtp_gate_is_ready(GstElement* gate, std::uint64_t peer);
 // After parent NULL, retire requests and join the bounded readiness worker.
 void rtp_gate_stop(GstElement* gate);

@@ -327,7 +327,7 @@ WebPreviewTarget::~WebPreviewTarget() {
 std::optional<GstClockTime> WebPreviewTarget::PausedPairPts(const std::string& channel, uint64_t operation) const {
   if (!hstream::webrtc_endpoint_connected(endpoint_))
     return std::nullopt;
-  return monitor_->LastHandoffPairPts(channel, operation);
+  return rtp_gate_pause_handoff(rtp_gate_, channel, operation);
 }
 
 bool WebPreviewTarget::SetFrameAdmission(FrameAdmission admission, PairTimestamp pair_timestamp) {

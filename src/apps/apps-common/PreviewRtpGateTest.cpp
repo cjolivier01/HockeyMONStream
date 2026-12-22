@@ -273,5 +273,15 @@ int main(int argc, char** argv) {
       "A held pre-disconnect delta crossed the reopen before a fresh IDR");
   check(fixture.monitor->LastHandoffPairPts("program", 1) == 9 * 33 * GST_MSECOND,
         "Reconnected peer did not publish the decoded pair identity of its first IDR");
+  check(gst_element_set_state(fixture.gate, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
+            hm::preview::rtp_gate_pause_handoff(fixture.gate, "program", 1) == 9 * 33 * GST_MSECOND,
+        "Pause did not select the peer's last completed marker");
+  check(fixture.encode(10, false) && fixture.push(10) == GST_FLOW_OK && fixture.delivered.size() == 4 &&
+            fixture.monitor->LastHandoffPairPts("program", 1) == 9 * 33 * GST_MSECOND,
+        "Late queued preroll advanced the paused preview");
+  check(gst_element_set_state(fixture.gate, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE &&
+            !fixture.encode(11, false) && fixture.encode(12, true) && fixture.push(12) == GST_FLOW_OK &&
+            fixture.monitor->LastHandoffPairPts("program", 1) == 12 * 33 * GST_MSECOND,
+        "Resume failed to recover the peer after skipping a reference picture");
   return 0;
 }
