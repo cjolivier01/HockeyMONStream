@@ -969,6 +969,38 @@ def generate(root, *, native_revision=None, include_revision=True):
         qt_control_id="scoreboardScaleSpin", qt_stage="program", qt_tab="Runtime"
     )
 
+    for key, member, identifier, label in (
+        (
+            "rink.scoreboard.display",
+            "scoreboard_display_combo_",
+            "scoreboardDisplayCombo",
+            "Scoreboard (next play)",
+        ),
+        (
+            "rink.scoreboard.readings.layout",
+            "scoreboard_layout_combo_",
+            "scoreboardLayoutCombo",
+            "Arena layout",
+        ),
+    ):
+        choices = {
+            value: text
+            for text, value in re.findall(
+                rf'{member}->addItem\("([^"]+)", "([^"]*)"\)', mini_map_source
+            )
+        }
+        if not choices:
+            raise ValueError(f"Missing native choices for {identifier}")
+        add(key, "Program scoreboard", choices=list(choices), label=label)
+        fields[-1].update(
+            qt_control_id=identifier,
+            qt_stage="program",
+            qt_tab="Runtime",
+            choice_labels=choices,
+        )
+        if key.endswith(".layout"):
+            fields[-1]["type"] = "scoreboard_layout"
+
     for key, label, identifier in (
         ("flip_horizontal", "Flip horizontally", "scoreboardFlipHorizontal"),
         ("flip_vertical", "Flip vertically", "scoreboardFlipVertical"),
@@ -1665,16 +1697,26 @@ def generate(root, *, native_revision=None, include_revision=True):
     }
 
 
+def sync_scoreboard_kernel(root, destination, *, check):
+    sources = [root / "scripts" / name for name in (
+        "scoreboard_digits.py", "scoreboard_layout_catalog.py", "scoreboard_layout_preview.py",
+    )]
+    sources.extend(sorted((root / "configs/scoreboard-layouts").glob("*.json")))
+    sync_kernel_files(sources, destination, check=check)
+
+
 def sync_workflow_kernel(root, destination, *, check):
-    for name in ("schema.py", "graph.py"):
-        expected = (root / "scripts/hstream_workflow" / name).read_bytes()
-        target = destination / name
+    sources = [root / "scripts/hstream_workflow" / name for name in ("schema.py", "graph.py")]
+    sync_kernel_files(sources, destination, check=check)
+
+
+def sync_kernel_files(sources, destination, *, check):
+    for source in sources:
+        expected = source.read_bytes()
+        target = destination / source.name
         if check:
             if not target.is_file() or target.read_bytes() != expected:
-                raise SystemExit(
-                    "Native workflow kernel changed. Regenerate and review "
-                    + str(target)
-                )
+                raise SystemExit("Native source changed. Regenerate and review " + str(target))
         else:
             destination.mkdir(parents=True, exist_ok=True)
             target.write_bytes(expected)
@@ -1702,6 +1744,9 @@ def main():
         Path(__file__).resolve().parents[1] / "django_app/stream/native_contract.json"
     )
     if args.output is None:
+        sync_scoreboard_kernel(
+            args.hstream_root, destination.parent / "scoreboard_kernel", check=args.check
+        )
         sync_workflow_kernel(
             args.hstream_root, destination.parent / "workflow_kernel", check=args.check
         )
