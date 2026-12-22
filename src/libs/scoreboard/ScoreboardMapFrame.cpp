@@ -111,14 +111,14 @@ absl::StatusOr<std::array<CameraMap, 2>> ReadMaps(
   for (int i = 0; i < 2; ++i) {
     auto& map = maps[i];
     map.display_oriented = provenance->display_oriented;
+    const auto& dims = provenance->source_sizes->at(i);
+    map.source = {dims[0], dims[1]};
     const auto& p = placements[i];
     const cv::Point origin(static_cast<int>(p.position.x), static_cast<int>(p.position.y));
     const cv::Rect part = area & cv::Rect(origin, p.size);
     if (part.empty())
       continue;
     map.placed = part - area.tl();
-    const auto dims = provenance->source_sizes->at(i);
-    map.source = {dims[0], dims[1]};
     const std::string prefix = i ? "mapping_0001_" : "mapping_0000_";
     auto load = [&](const char* suffix, cv::Mat& plane) {
       const auto rect = part - origin;
@@ -204,6 +204,22 @@ absl::StatusOr<std::array<Source, 2>> FirstAlignedPair(
   return pair;
 }
 
+absl::Status CheckMappedTrack(
+    const media::Mp4VideoTrack& track,
+    cv::Size calibrated,
+    bool display_oriented,
+    int64_t max_pixels) {
+  if (!display_oriented && track.display.nvFlipMethod() != 0)
+    return absl::FailedPreconditionError(
+        "Camera display orientation changed. Restart stitching calibration from input.");
+  if (track.width < 2 || track.height < 2 || track.displayWidth() != calibrated.width ||
+      track.displayHeight() != calibrated.height)
+    return absl::FailedPreconditionError("The recording dimensions changed. Select the calibrated game recordings.");
+  if (int64_t(track.width) * track.height > max_pixels)
+    return absl::ResourceExhaustedError("Choose game recordings within the scoreboard camera preview pixel limit.");
+  return absl::OkStatus();
+}
+
 absl::Status FillView(
     const CameraMap& map,
     const Source& src,
@@ -213,12 +229,7 @@ absl::Status FillView(
     int64_t max_pixels,
     int64_t timeout,
     const Cancel& cancel) {
-  if (!map.display_oriented && src.track.display.nvFlipMethod() != 0)
-    return absl::FailedPreconditionError(
-        "Camera display orientation changed. Restart stitching calibration from input.");
   const auto display = src.track.display.corrected(correction);
-  if (src.track.displayWidth() != map.source.width || src.track.displayHeight() != map.source.height)
-    return absl::FailedPreconditionError("The selected recording dimensions differ from the calibrated camera.");
   cv::Mat coordinates(map.placed.size(), CV_32SC2, cv::Scalar(-1, -1));
   int left = src.track.width, top = src.track.height, right = -1, bottom = -1;
   for (int y = 0; y < map.y.rows; ++y) {
@@ -273,13 +284,41 @@ absl::Status FillView(
   }
   return absl::OkStatus();
 }
+absl::Status VerifyPair(const std::array<Source, 2>& pair) {
+  for (const auto& source : pair) {
+    HM_RETURN_IF_ERROR(source.recording.Verify());
+    for (const auto& chapter : source.earlier_chapters)
+      HM_RETURN_IF_ERROR(chapter.Verify());
+  }
+  return absl::OkStatus();
+}
 } // namespace
 
 absl::Status CheckMappedLayoutSources(
     const fs::path& game,
-    const YAML::Node& config,
+    const stitching::ScoreboardSelector::CanvasInspection& canvas,
+    int64_t max_pixels,
+    int64_t timeout,
+    const Cancel& cancel,
     const LayoutFrameSources* authorized) {
-  return Cameras(game, config, authorized).status();
+  if (!canvas.source_sizes)
+    return absl::FailedPreconditionError("Run stitching calibration to record the source camera dimensions.");
+  std::array<Camera, 2> cameras;
+  HM_ASSIGN_OR_RETURN(cameras, Cameras(game, canvas.config, authorized));
+  auto pair = FirstAlignedPair(cameras, timeout, cancel);
+  if (!pair.ok()) {
+    if (absl::IsCancelled(pair.status()))
+      return pair.status();
+    return absl::Status(
+        pair.status().code(),
+        "Check the selected game recordings and their synchronization offsets. " +
+            std::string(pair.status().message()));
+  }
+  for (size_t i = 0; i < pair->size(); ++i) {
+    const auto& size = canvas.source_sizes->at(i);
+    HM_RETURN_IF_ERROR(CheckMappedTrack(pair->at(i).track, {size[0], size[1]}, canvas.display_oriented, max_pixels));
+  }
+  return VerifyPair(*pair);
 }
 
 absl::StatusOr<cv::Mat> ReadMappedLayoutCrop(
@@ -310,6 +349,8 @@ absl::StatusOr<cv::Mat> ReadMappedLayoutCrop(
   cv::Mat result(region.size(), CV_8UC4, cv::Scalar(0, 0, 0, 255)), filled(region.size(), CV_8UC1, cv::Scalar(0));
   std::array<Source, 2> pair;
   HM_ASSIGN_OR_RETURN(pair, FirstAlignedPair(cameras, timeout, cancel));
+  for (size_t i = 0; i < pair.size(); ++i)
+    HM_RETURN_IF_ERROR(CheckMappedTrack(pair[i].track, maps[i].source, maps[i].display_oriented, max_pixels));
   for (int i : {first, 1 - first}) {
     if (!maps[i].valid || cv::countNonZero(filled(maps[i].placed)) == maps[i].placed.area())
       continue;
@@ -317,11 +358,7 @@ absl::StatusOr<cv::Mat> ReadMappedLayoutCrop(
     HM_ASSIGN_OR_RETURN(correction, stitching::SourceFrameFlip(flips, game, cameras[i].names));
     HM_RETURN_IF_ERROR(FillView(maps[i], pair[i], correction, result, filled, max_pixels, timeout, cancel));
   }
-  for (const auto& source : pair) {
-    HM_RETURN_IF_ERROR(source.recording.Verify());
-    for (const auto& chapter : source.earlier_chapters)
-      HM_RETURN_IF_ERROR(chapter.Verify());
-  }
+  HM_RETURN_IF_ERROR(VerifyPair(pair));
   return result;
 }
 } // namespace hm::scoreboard

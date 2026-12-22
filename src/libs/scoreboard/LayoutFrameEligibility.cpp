@@ -146,9 +146,7 @@ absl::Status CheckLayoutFrameEligibility(
             ? tiff
             : absl::FailedPreconditionError("Restore the calibrated panorama or run stitching calibration again");
       }
-      if (!canvas.has_source_sizes)
-        return absl::FailedPreconditionError("Run stitching calibration to record the source camera dimensions");
-      return CheckMappedLayoutSources(game, canvas.config);
+      return CheckMappedLayoutSources(game, canvas, max_pixels, ms * 1000000, cancelled);
     }
     return absl::OkStatus();
   } catch (const YAML::Exception& e) {

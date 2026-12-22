@@ -11,6 +11,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/stitching/InputLens.h"
 
 #include <yaml-cpp/yaml.h>
 
@@ -46,7 +47,8 @@ class ScoreboardSelector {
     int width{0}, height{0};
     double rotation{0};
     float origin_x{0}, origin_y{0};
-    bool has_source_sizes{false};
+    std::optional<StitchSourceSizes> source_sizes;
+    bool display_oriented{false};
     std::string single_source; // First recording or live URI in the only populated game playlist.
     // Bound to the inspected generation. Available for a calibrated pair
     // whose scoreboard PNG is missing and whose panorama TIFF is retained.

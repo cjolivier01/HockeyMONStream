@@ -896,7 +896,10 @@ absl::StatusOr<ScoreboardSelector::CanvasInspection> inspect_canvas(
       auto provenance = HuginProject::ReadCanvasProvenanceLocked(game_dir);
       if (!provenance.ok())
         return provenance.status();
-      result.has_source_sizes = provenance->has_value() && (**provenance).source_sizes.has_value();
+      if (*provenance) {
+        result.source_sizes = (**provenance).source_sizes;
+        result.display_oriented = (**provenance).display_oriented;
+      }
     }
   }
   if (dimensions.first > INT_MAX || dimensions.second > INT_MAX)

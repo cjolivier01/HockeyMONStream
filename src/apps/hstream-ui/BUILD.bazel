@@ -2258,6 +2258,7 @@ cc_test(
         "//src/libs/media:test_mp4",
         "//src/libs/media:video_still",
         "//src/libs/scoreboard:layout_frame",
+        "//src/libs/scoreboard:layout_frame_eligibility",
         "//src/libs/stitching:stitching_core",
         "@opencv_linux//:opencv",
         "@qt//:qt_core",

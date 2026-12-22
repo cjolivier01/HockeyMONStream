@@ -1,6 +1,7 @@
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/media/VideoStill.h"
 #include "hstream/src/libs/scoreboard/LayoutFrame.h"
+#include "hstream/src/libs/scoreboard/LayoutFrameEligibility.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 
@@ -39,20 +40,20 @@ QJsonObject Media(const fs::path& path) {
            {"ctime_ns", ns(s.st_ctim)}}}};
 }
 
-void Placement(const fs::path& path, int x) {
+void PositionedTiff(const fs::path& path, int x, int width, int channels) {
   std::unique_ptr<TIFF, decltype(&TIFFClose)> t(TIFFOpen(path.c_str(), "w"), &TIFFClose);
   Check(bool(t), "Cannot write mapping placement");
-  TIFFSetField(t.get(), TIFFTAG_IMAGEWIDTH, 64);
+  TIFFSetField(t.get(), TIFFTAG_IMAGEWIDTH, width);
   TIFFSetField(t.get(), TIFFTAG_IMAGELENGTH, 32);
-  TIFFSetField(t.get(), TIFFTAG_SAMPLESPERPIXEL, 1);
+  TIFFSetField(t.get(), TIFFTAG_SAMPLESPERPIXEL, channels);
   TIFFSetField(t.get(), TIFFTAG_BITSPERSAMPLE, 8);
-  TIFFSetField(t.get(), TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISBLACK);
+  TIFFSetField(t.get(), TIFFTAG_PHOTOMETRIC, channels == 1 ? PHOTOMETRIC_MINISBLACK : PHOTOMETRIC_RGB);
   TIFFSetField(t.get(), TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
   TIFFSetField(t.get(), TIFFTAG_XRESOLUTION, 1.f);
   TIFFSetField(t.get(), TIFFTAG_YRESOLUTION, 1.f);
   TIFFSetField(t.get(), TIFFTAG_XPOSITION, float(x));
   TIFFSetField(t.get(), TIFFTAG_YPOSITION, 7.f);
-  std::array<uint8_t, 64> row{};
+  std::vector<uint8_t> row(width * channels);
   for (int y = 0; y < 32; ++y)
     Check(TIFFWriteScanline(t.get(), row.data(), y) >= 0, "Cannot write placement row");
 }
@@ -64,7 +65,7 @@ YAML::Node Calibration(const fs::path& game) {
     std::ofstream(state / name) << name << '\n';
   for (int camera = 0; camera < 2; ++camera) {
     const auto prefix = camera ? "mapping_0001" : "mapping_0000";
-    Placement(state / (std::string(prefix) + ".tif"), 11 + 48 * camera);
+    PositionedTiff(state / (std::string(prefix) + ".tif"), 11 + 48 * camera, 64, 1);
     cv::Mat xs(32, 64, CV_16UC1), ys(32, 64, CV_16UC1);
     for (int y = 0; y < 32; ++y)
       for (int x = 0; x < 64; ++x) {
@@ -140,6 +141,63 @@ void Recording(const fs::path& path, const std::string& size, int phase) {
   const auto scene =
       "nullsrc=s=" + size + ":r=25:d=0.4,geq=lum='40+mod(2*X+Y+41*N+" + std::to_string(phase) + ",150)':cb=128:cr=128";
   Ffmpeg({"-f", "lavfi", "-i", scene, "-c:v", "libx264", "-bf", "0", "-qp", "0", path.string()});
+}
+
+void CheckReadiness(
+    const fs::path& game,
+    YAML::Node cfg,
+    YAML::Node settings,
+    const fs::path& left,
+    const fs::path& right) {
+  const auto state = game / "_hockeymon";
+  auto videos = cfg["game"]["videos"];
+  videos["left"][0] = left.string();
+  videos["right"][0] = right.string();
+  const auto check = [&] {
+    std::ofstream(state / "config.yaml") << cfg;
+    return hm::scoreboard::CheckLayoutFrameEligibility(game, settings);
+  };
+  const auto ready = [&] {
+    const auto status = check();
+    Check(status.ok(), status.ToString());
+  };
+  ready();
+  const auto corrupt = game / "corrupt.mp4";
+  std::ofstream(corrupt) << "Wrong recording header";
+  videos["right"][0] = corrupt.string();
+  Check(check().message().find("Check the selected game recordings") != std::string::npos, "Invalid header admitted");
+
+  const auto rotated = game / "rotated.mp4";
+  videos["right"][0] = rotated.string();
+  Ffmpeg({"-display_rotation", "180", "-i", right.string(), "-c", "copy", rotated.string()});
+  ready();
+  Ffmpeg({"-y", "-display_rotation", "90", "-i", right.string(), "-c", "copy", rotated.string()});
+  Check(absl::IsFailedPrecondition(check()), "Rotated recording with different display dimensions admitted");
+  const auto wrong_rate = game / "24fps.mp4";
+  Ffmpeg({"-f", "lavfi", "-i", "color=size=80x64:rate=24:duration=0.4", "-c:v", "libx264", wrong_rate.string()});
+  videos["right"][0] = wrong_rate.string();
+  Check(absl::IsInvalidArgument(check()), "Incompatible calibrated camera clocks admitted");
+
+  videos["right"][0] = right.string();
+  cfg["game"]["stitching"]["frame_offsets"]["right"] = 10;
+  Check(absl::IsOutOfRange(check()), "Synchronization beyond the last frame admitted");
+  videos["right"].push_back(left.string());
+  Check(absl::IsFailedPrecondition(check()), "Wrong dimensions in the selected second chapter admitted");
+  videos["right"][1] = right.string();
+  ready();
+  settings["camera"]["preview_max_source_pixels"] = 4800;
+  Check(absl::IsResourceExhausted(check()), "Selected calibrated recording exceeds source pixel limit");
+
+  // A saved, generation-matched panorama remains usable after its originals have been archived.
+  videos["left"][0] = "archived-left.mp4";
+  videos["right"][0] = "archived-right.mp4";
+  videos["right"][1] = "archived-second.mp4";
+  Check(cv::imwrite((state / "s.png").string(), cv::Mat::zeros(32, 112, CV_8UC3)), "Cannot write panorama PNG");
+  ready();
+  fs::remove(state / "s.png");
+  PositionedTiff(state / "panorama.tif", 11, 112, 3);
+  ready();
+  fs::remove(state / "panorama.tif");
 }
 
 cv::Mat Run(
@@ -225,6 +283,7 @@ int main(int argc, char** argv) {
     hm::scoreboard::LayoutFrameProgramInputs inputs;
     inputs.sources = {{"left", {left.string()}}, {"right", {right.string()}}};
     auto settings = YAML::LoadFile(baseline.string())["rink"]["scoreboard"];
+    CheckReadiness(game, YAML::Clone(cfg), YAML::Clone(settings), left, right);
     auto read = [&] {
       std::ofstream(game / "_hockeymon/config.yaml") << cfg;
       return hm::scoreboard::ReadLayoutFrame(game, settings, 0, {}, &inputs);
