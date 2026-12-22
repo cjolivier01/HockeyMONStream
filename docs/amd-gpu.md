@@ -1597,17 +1597,25 @@ twelfth, so the camera's first clusters differ: the RTX 4090 frames the left
 group and both Radeons hold the widest window. On the unrotated copy the two
 backends start within 4 pixels of each other.
 
+The record was also followed across the two backends. On a game NVIDIA
+calibrated at 3 degrees, with its mask dropped the way the desktop drops it and
+the record line removed, the RX 9060 XT made the mask again with the alignment
+kept and wrote the record. The mask matches the one NVIDIA made at IoU 0.9979,
+against 0.9982 for an unrotated control. The NVIDIA launcher then played the
+game without a mask pass and left its settings byte for byte; with the record
+line removed from its own game it makes the mask again.
+
 The lifecycle harness ran on the rotated copy on both GPUs. With the standard
 CLI the limit, quit, three-archive, saved-scoreboard, rink-framing, seek,
 runtime-control, telemetry and rink-map cases pass, and with
 `hstream-cli-streaming` the stitched archive's cases as well. `player_drawing`
-fails there on a rule of the case: a large foreground figure is tracked for one
-frame at the picture's right edge, 36 pixels from another skater's box, and the
-case then finds a few of its 8-pixel squares changed inside that box. It
-excuses what is drawn inside a box only when another box comes within one
-square of it. Every box up to that frame is where the recording says. The
-preview cases fail on the size they expect of the Stitched preview, as they do
-on an unrotated game.
+fails there on a rule of the case. From the tenth frame a figure the camera
+excludes is tracked at the picture's right edge, 37 pixels from another
+skater's box. Its `IGNORED` label is kept inside the picture, so it starts over
+that skater's box, and the case excuses what is drawn inside a box only when
+another box comes within one 8-pixel square of it. Every box is where the
+recording says. The preview cases fail on the size they expect of the Stitched
+preview, as they do on an unrotated game.
 
 ## Shared Program configuration
 
