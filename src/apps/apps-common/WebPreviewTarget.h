@@ -63,11 +63,7 @@ class WebPreviewTarget {
   // encoder/payloader stopped at READY, after retiring signaling.
   bool ResetMediaEpoch();
   bool SetFrameAdmission(FrameAdmission admission, PairTimestamp pair_timestamp = {});
-  struct PausedPresentation {
-    bool required = false;
-    std::optional<PacketFrame> frame;
-  };
-  PausedPresentation PausedFrame(const std::string& channel, uint64_t operation, std::optional<uint64_t> sequence)
+  std::optional<PacketFrame> PausedFrame(const std::string& channel, uint64_t operation, std::optional<uint64_t> sequence)
       const;
   bool SetPresentationMapper(PresentationMapper mapper, std::function<void()> wake);
   bool CancelRoutePresentation(GstPad* route, std::uint64_t operation);

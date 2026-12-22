@@ -324,13 +324,16 @@ WebPreviewTarget::~WebPreviewTarget() {
     gst_object_unref(bin_);
 }
 
-WebPreviewTarget::PausedPresentation WebPreviewTarget::PausedFrame(
+std::optional<PacketFrame> WebPreviewTarget::PausedFrame(
     const std::string& channel,
     uint64_t operation,
     std::optional<uint64_t> sequence) const {
   if (!hstream::webrtc_endpoint_connected(endpoint_))
     return {};
-  return {true, rtp_gate_pause_presented(rtp_gate_, channel, operation, sequence)};
+  // Freeze outgoing packets for both a generic pause and an exact receiver
+  // capture. Only an editor that named its own frame may consume a receipt.
+  auto frame = rtp_gate_pause_presented(rtp_gate_, channel, operation, sequence);
+  return sequence ? frame : std::nullopt;
 }
 
 bool WebPreviewTarget::SetFrameAdmission(FrameAdmission admission, PairTimestamp pair_timestamp) {

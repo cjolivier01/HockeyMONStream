@@ -75,8 +75,8 @@ supplies its synchronized frame when it is the game's scoreboard source.
 For a desktop Program or Stitched preview, the editor matches the board to
 the frame the native renderer drew. In a connected browser preview, Manage freezes the video element and requests
 the frame the browser reported displaying. The runtime verifies the peer, route
-and frame sequence before looking up its board. Without either preview, it
-uses the current processed frame. The runtime
+and frame sequence before looking up its board. An editor with no visible
+preview uses the current processed frame, including when another tab is watching. The runtime
 retains up to 16 rectified boards for local playback, or up to 128 for a
 browser preview to accommodate encoding and receiver delay. Both histories
 are limited to 64 MiB. A 639 × 320 browser board fits 82 frames, about 1.37

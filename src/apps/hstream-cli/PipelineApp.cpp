@@ -9988,14 +9988,11 @@ bool PipelineApplication::publish_paused_layout_frame(uint64_t generation, std::
     if (!pipeline_recreation_active_.load(std::memory_order_acquire)) {
       owner = current_layout_frame(current_stage_);
       if (web_preview_) {
-        const auto selection =
+        const auto frame =
             web_preview_->PausedProgramFrame(request ? std::optional(request->sequence) : std::nullopt);
-        if (selection.frame) {
-          const auto& f = *selection.frame;
-          presented = f.pair_pts;
-          receiver = Capture::ReceiverFrame{f.channel, f.peer, f.operation, f.sequence};
-        } else if (selection.required) {
-          presented = GST_CLOCK_TIME_NONE;
+        if (frame) {
+          presented = frame->pair_pts;
+          receiver = Capture::ReceiverFrame{frame->channel, frame->peer, frame->operation, frame->sequence};
         }
       } else if (!request && !ui_preview_window_ids_.empty()) {
         const auto& channel = preview_routes_.selected_channel();

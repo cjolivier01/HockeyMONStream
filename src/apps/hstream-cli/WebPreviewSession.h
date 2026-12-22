@@ -63,9 +63,9 @@ class WebPreviewSession {
     return routes_.session();
   }
   std::string selection() const;
-  // A connected game view requires a validated receiver presentation.
-  // With a sequence, retrieve that accepted picture even if another was shown later.
-  WebPreviewTarget::PausedPresentation PausedProgramFrame(std::optional<uint64_t> sequence = {}) const;
+  // Fence outgoing packets on pause. A browser that supplies a sequence can
+  // retrieve its verified picture even if the receiver later displayed another.
+  std::optional<PacketFrame> PausedProgramFrame(std::optional<uint64_t> sequence = {}) const;
   uint64_t operation() const {
     return routes_.operation_generation();
   }

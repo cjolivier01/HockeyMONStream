@@ -717,7 +717,7 @@ void WebPreviewSession::SetPlayerDrawingLayers(unsigned layers) {
   paint_->analytics_layers.store(layers, std::memory_order_release);
 }
 
-WebPreviewTarget::PausedPresentation WebPreviewSession::PausedProgramFrame(std::optional<uint64_t> sequence) const {
+std::optional<PacketFrame> WebPreviewSession::PausedProgramFrame(std::optional<uint64_t> sequence) const {
   const auto& channel = routes_.selected_channel();
   if (stopped_ || !target_ || (channel != "program" && channel != "stitched"))
     return {};

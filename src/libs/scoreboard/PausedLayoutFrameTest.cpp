@@ -170,6 +170,17 @@ void QueuedDisplay(const fs::path& root) {
           receiver_png.at<cv::Vec4b>(7, 12)[0] == rendered - 1 && Receipt(root).Dump() == receipt.Dump() &&
           cv::imread((root / "frame.png").string(), cv::IMREAD_UNCHANGED).at<cv::Vec4b>(7, 12)[0] == rendered,
       "receiver capture returned another frame or changed the original pause");
+  // The same producer/receiver queue also serves another tab that has no
+  // visible preview. Its generic snapshot uses current processed pixels.
+  Check(Frame::Publish(f.owner, 126), "could not capture the current headless board");
+  const auto generic = Receipt(root);
+  const auto current = cv::imread((root / "frame.png").string(), cv::IMREAD_UNCHANGED);
+  Check(
+      !generic.Has("receiver_frame") && !current.empty() && current.at<cv::Vec4b>(7, 12)[0] == f.produced &&
+          generic.Text("time_ns") ==
+              std::to_string(90 * GST_SECOND + gst_util_uint64_scale(f.produced, GST_SECOND, 30)) &&
+          Receipt(root, "presented.json").Dump() == exact.Dump(),
+      "generic pause inherited a connected receiver's older board");
   Frame::Publish(f.owner, 126, GST_CLOCK_TIME_NONE);
   Check(Receipt(root).Has("error"), "unavailable rendered PTS silently selected newest");
   gst_element_set_state(graph, GST_STATE_NULL);
