@@ -3,6 +3,8 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <string_view>
 
 #include "absl/strings/numbers.h"
@@ -74,6 +76,9 @@ absl::Status ValidateSavedOutputRotation(const YAML::Node& saved_game, double ro
   const auto saved = SavedOutputRotation(saved_game);
   if (!saved || *saved == rotation)
     return absl::OkStatus();
+  // The desktop's Save Preset drops the mask when the saved rotation changes. Where the launch's angle is
+  // the game's saved setting already, it finds no change, so that way out is not offered.
+  const bool own = Angle(saved_game, "stitching.post_stitch_rotate_degrees").value_or(0) == rotation;
   return absl::FailedPreconditionError(
       absl::StrCat(
           "This launch's stitched output is rotated by ",
@@ -82,8 +87,9 @@ absl::Status ValidateSavedOutputRotation(const YAML::Node& saved_game, double ro
           Degrees(*saved),
           ". AMD does not yet make the mask again at such a launch: play it at ",
           Degrees(*saved),
-          " degrees, save the new rotation in the desktop (Save Preset) and play, or calibrate the game again "
-          "with --force-reconfigure"));
+          own ? " degrees, or calibrate the game again with --force-reconfigure (Clean Stitching in the desktop)"
+              : " degrees, save the new rotation in the desktop (Save Preset) and play, or calibrate the game "
+                "again with --force-reconfigure"));
 }
 
 bool MaskRotationRecordIsStale(const YAML::Node& saved_game, double rotation) {
@@ -97,6 +103,16 @@ bool MaskRotationRecordIsStale(const YAML::Node& saved_game, double rotation) {
     return true;
   const auto own = Angle(saved_game, "stitching.post_stitch_rotate_degrees");
   return own && std::abs(*own) > kSameAngle;
+}
+
+bool NvidiaNamesRotation(double rotation) {
+  // `deepstream_dsfieldmask.cpp`: the stitcher bin's `gfloat`, written into the private settings by a stream
+  // at its default precision, which the element reads back as a number.
+  std::ostringstream text;
+  text.imbue(std::locale::classic());
+  text << static_cast<float>(rotation);
+  double named = 0;
+  return absl::SimpleAtod(text.str(), &named) && named == rotation;
 }
 
 absl::Status RecordMaskRotation(const std::filesystem::path& game, const std::string& owner, double rotation) {
@@ -115,12 +131,22 @@ absl::Status RecordMaskRotation(const std::filesystem::path& game, const std::st
     // none, or one of another rotation, is left as it is: the record must not
     // run ahead of the mask.
     const auto made = SavedOutputRotation(current);
-    if (!made || *made != rotation || !MaskRotationRecordIsStale(current, rotation))
+    if (!made || *made != rotation)
+      return absl::OkStatus();
+    // Where NVIDIA names this output, its launcher must keep the mask: the record is written if that launcher
+    // would find the mask stale. Where it cannot, no record may describe this mask. One that says this angle
+    // makes that launcher keep a mask it cannot load, and one that says another makes it keep this mask at a
+    // launch of that other angle. Without a record a rotated NVIDIA launch makes its own mask.
+    const bool named = NvidiaNamesRotation(rotation);
+    if (named ? !MaskRotationRecordIsStale(current, rotation) : !has_node(current, kRecord, true))
       return absl::OkStatus();
     status = stitching::validate_no_pending_live_stitched_output_authorization_file_locked(path);
     if (!status.ok())
       return status;
-    current["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = rotation;
+    if (named)
+      current["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = rotation;
+    else
+      current["stitching"].remove("generated_field_mask_post_stitch_rotate_degrees");
     return stitching::publish_game_config(game, YAML::Dump(current) + "\n");
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Cannot record the rink mask's rotation: ") + error.what());

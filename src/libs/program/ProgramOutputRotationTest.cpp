@@ -14,6 +14,7 @@
 
 namespace {
 using hm::program::MaskRotationRecordIsStale;
+using hm::program::NvidiaNamesRotation;
 using hm::program::RecordMaskRotation;
 using hm::program::SavedOutputRotation;
 using hm::program::ValidateSavedOutputRotation;
@@ -66,6 +67,20 @@ int main() {
           Saved(7, "hstream-stitched-output-v1\nhugin-bytes:3\nabcpost-stitch-rotate-degrees:45\noutput-size:1x1\n"));
       Check(read == 7., "The rotation was read out of the Hugin generation's own text");
     }
+    // The stitching library reads the same field for a caller that knows the Hugin generation. The two
+    // readers give the same angle for every name that library writes.
+    for (const auto* hugin : {"maps\n", "hstream-stitch-generation-v2\ntoken=4f\n", "post-stitch-rotate-degrees:9\n"})
+      for (const double angle : {0., 3., -2.5, 2.4999999, 12.345678, 359.75})
+        for (const bool sized : {false, true}) {
+          const auto name = sized ? hm::stitching::stitched_output_generation_id(hugin, angle, 12050, 3258)
+                                  : hm::stitching::stitched_output_generation_id(hugin, angle);
+          YAML::Node saved;
+          saved["rink"]["stitched_output_generation"] = name.value();
+          const auto shared = hm::stitching::stitched_output_generation_rotation(*name, hugin);
+          Check(
+              shared.ok() && SavedOutputRotation(saved) == *shared && *shared == angle,
+              "The two readers of an output's rotation differ: " + *name);
+        }
     for (const auto* unreadable :
          {"{}",
           "rink: {}",
@@ -116,6 +131,32 @@ int main() {
               close.message().find("saved for one rotated by 1.234568.") != std::string::npos,
           "Two close rotations are not told apart: " + close.ToString());
     }
+
+    {
+      // Saving the rotation in the desktop is a way out only where that is a change: Save Preset compares
+      // the saved setting with the control. Where the launch's angle is the game's saved setting already,
+      // the refusal names the other two ways.
+      const auto offers = [](const YAML::Node& saved, double launched, bool save) {
+        const auto message = std::string(ValidateSavedOutputRotation(saved, launched).message());
+        return (message.find("Save Preset") != std::string::npos) == save &&
+            (message.find("Clean Stitching") != std::string::npos) == !save &&
+            message.find("--force-reconfigure") != std::string::npos;
+      };
+      auto settings = Saved(4);
+      settings["stitching"]["post_stitch_rotate_degrees"] = 2.5;
+      Check(offers(settings, 2.5, false), "A launch at the game's own saved rotation was told to save it");
+      Check(offers(settings, 1.5, true), "A launch at an unsaved rotation was not told to save it");
+      // A game whose settings name no rotation has saved none.
+      Check(offers(Saved(3), 0, false) && offers(Saved(3), 4, true), "A game without a saved rotation");
+      settings["stitching"]["post_stitch_rotate_degrees"] = YAML::Node(YAML::NodeType::Null);
+      Check(offers(settings, 0, false) && offers(settings, 2.5, true), "A game whose saved rotation is null");
+    }
+
+    // The angle NVIDIA's stitcher is given: a float printed by a stream, six significant digits.
+    for (const double named : {0., 3., -1.5, 2.5, 1.1, 0.1, 12.3457, 359.99, 0.001235, 1e-7, -179.75})
+      Check(NvidiaNamesRotation(named), "NVIDIA was said not to name " + std::to_string(named));
+    for (const double other : {2.4999999, 12.345678, 1.2345678, 0.00123457891, 123456.789, 3.0000005})
+      Check(!NvidiaNamesRotation(other), "NVIDIA was said to name " + std::to_string(other));
 
     // The NVIDIA launcher's comparison. With a record, the launch is compared with it.
     const auto recorded = [](const char* text) { return YAML::Load(text); };
@@ -174,7 +215,11 @@ int main() {
     auto before = text();
     Check(RecordMaskRotation(game.path, "solve", 3).ok() && text() == before, "The record was written twice");
     // A mask of another rotation than the one named is not described: the record must not run ahead of it.
+    // The mask's rotation is compared exactly, not with the launcher's tolerance.
     Check(RecordMaskRotation(game.path, "solve", 5).ok() && text() == before, "A record ran ahead of its mask");
+    Check(
+        RecordMaskRotation(game.path, "solve", 3 + 5e-7).ok() && text() == before,
+        "A mask of nearly this rotation was taken for this one");
     // Another calibration's game is not written to.
     Check(
         !RecordMaskRotation(game.path, "another", 3).ok() && text() == before,
@@ -195,6 +240,65 @@ int main() {
     publish(maskless);
     before = text();
     Check(RecordMaskRotation(game.path, "solve", 3).ok() && text() == before, "A game without a mask got a record");
+    // An output NVIDIA cannot name: its launcher must not keep the mask. No record is written, and the one
+    // the game has is removed, whether it says this angle or another one.
+    publish(Saved(12.345678));
+    before = text();
+    Check(
+        RecordMaskRotation(game.path, "solve", 12.345678).ok() && text() == before,
+        "A record was written for an output NVIDIA cannot name");
+    Check(MaskRotationRecordIsStale(YAML::LoadFile(config.string()), 12.345678), "NVIDIA would keep that mask");
+    auto unnamed = Saved(12.345678);
+    unnamed["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = 12.345678;
+    unnamed["stitching"]["blend_mode"] = "laplacian";
+    publish(unnamed);
+    status = RecordMaskRotation(game.path, "solve", 12.345678);
+    Check(
+        status.ok() && !record().IsDefined() &&
+            YAML::LoadFile(config.string())["stitching"]["blend_mode"].as<std::string>() == "laplacian" &&
+            MaskRotationRecordIsStale(YAML::LoadFile(config.string()), 12.345678),
+        "A record that makes NVIDIA keep a mask it cannot load was left: " + status.ToString());
+    // A record of another angle would make that launcher keep this mask at a launch of that angle.
+    unnamed["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = 3;
+    publish(unnamed);
+    status = RecordMaskRotation(game.path, "solve", 12.345678);
+    Check(
+        status.ok() && !record().IsDefined() &&
+            YAML::LoadFile(config.string())["stitching"]["blend_mode"].as<std::string>() == "laplacian" &&
+            MaskRotationRecordIsStale(YAML::LoadFile(config.string()), 3),
+        "A record of another rotation was left beside a mask NVIDIA cannot name: " + status.ToString());
+    // A null record is none, to that launcher too: nothing is written for it.
+    unnamed["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = YAML::Node();
+    publish(unnamed);
+    before = text();
+    Check(RecordMaskRotation(game.path, "solve", 12.345678).ok() && text() == before, "A null record was rewritten");
+    // The angle next to it that NVIDIA does name is recorded like any other.
+    publish(Saved(12.3457));
+    Check(
+        RecordMaskRotation(game.path, "solve", 12.3457).ok() && record().as<double>() == 12.3457,
+        "A rotation NVIDIA names was not recorded");
+    {
+      // A live rotation in progress owns the settings: nothing is written under it. One whose process is
+      // gone holds nothing.
+      const auto owner = hm::stitching::current_live_stitched_output_owner_process();
+      Check(owner.ok(), owner.status().ToString());
+      auto live = Saved(3);
+      live["rink"]["stitched_output_pending_generation"] = Saved(5)["rink"]["stitched_output_generation"];
+      live["rink"]["stitched_output_pending_authorization_id"] = "authorization";
+      live["rink"]["stitched_output_pending_owner_process"] = *owner;
+      publish(live);
+      before = text();
+      status = RecordMaskRotation(game.path, "solve", 3);
+      Check(
+          absl::IsAborted(status) && text() == before,
+          "A record was written under a live rotation's authorization: " + status.ToString());
+      live["rink"]["stitched_output_pending_owner_process"] = "999999999:1";
+      publish(live);
+      status = RecordMaskRotation(game.path, "solve", 3);
+      Check(
+          status.ok() && record().as<double>() == 3,
+          "An abandoned authorization held the record: " + status.ToString());
+    }
     for (const auto& [owner, angle] :
          {std::pair<std::string, double>{"", 3.}, std::pair<std::string, double>{"solve", std::nan("")}})
       Check(!RecordMaskRotation(game.path, owner, angle).ok(), "A record without a calibration or an angle");
