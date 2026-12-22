@@ -195,11 +195,27 @@ def main(cli, finalizer, tool):
         counts["whole_periods_moved"] = run_case(
             cli, finalizer, tool, game_directory, moved, rate, "whole_periods_moved", "ENCODE_FILE",
             ["--clip-end-time=" + str(Decimal(moved) + Decimal("1.001"))], "1.001", 0, work)
+        extra = 2
+        if backend == "nvidia":
+            # A game with no saved state and an automatic mask. The first graph calibrates and makes the mask,
+            # and the graph that replaces it plays the bounded run: its archive holds the run's frames, not the
+            # pairs that graph held when the limit came. The archive is the 4K copy, because the encoder
+            # refuses the full Program picture of a first calibration.
+            fresh = work / "fresh" / game
+            (fresh / "_hockeymon").mkdir(parents=True)
+            for chapter in sorted(game_directory.iterdir()):
+                if chapter.suffix.lower() == ".mp4" and not chapter.name.startswith(game + "-"):
+                    (fresh / chapter.name).symlink_to(chapter.resolve())
+            counts["owed_mask"] = run_case(
+                cli, finalizer, tool, fresh, start, rate, "owed_mask", "ENCODE_PROGRAM_4K_FILE",
+                ["--time-limit=1", "--options=stitching.rink_mask_frame_time=auto",
+                 "--options=pipeline.hmplaycropper.show-scoreboard=0"], "1", 0, work)
+            extra = 3
         # A limit and a clip end of one length hold the same number of frames.
         assert set(counts["limit"][0].values()) == set(counts["clip"][0].values()), counts
         # A run that delivered its clip's frames says that it reached the boundary.
         clip_reason(cli, game_directory, start, [end("0.25")], work)
-        print(json.dumps(dict(backend=backend, runner=Path(cli).name, rate=str(rate), cases=len(cases) + 2)),
+        print(json.dumps(dict(backend=backend, runner=Path(cli).name, rate=str(rate), cases=len(cases) + extra)),
               flush=True)
     return 0
 
