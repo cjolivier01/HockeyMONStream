@@ -274,6 +274,10 @@ class PipelineApplication {
   bool dispatch_runtime_seek_recreation_completion();
   gboolean complete_runtime_seek_recreation(RuntimeSeekRecreationResult result);
   std::shared_ptr<hm::scoreboard::PausedLayoutFrame> current_layout_frame(long stage) const;
+  struct ReceiverRequest {
+    uint64_t peer, operation, sequence;
+  };
+  bool publish_paused_layout_frame(uint64_t generation, std::optional<ReceiverRequest> request = {});
   void announce_inspector_session_locked();
   void publish_inspector_topology();
   void begin_pipeline_recreation();

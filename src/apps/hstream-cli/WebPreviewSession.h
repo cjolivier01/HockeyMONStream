@@ -63,9 +63,9 @@ class WebPreviewSession {
     return routes_.session();
   }
   std::string selection() const;
-  // No connected game view, or the exact native pair PTS last handed to the
-  // connected route. An active route without a completed picture returns NONE.
-  std::optional<GstClockTime> PausedProgramPts() const;
+  // A connected game view requires a validated receiver presentation.
+  // With a sequence, retrieve that accepted picture even if another was shown later.
+  WebPreviewTarget::PausedPresentation PausedProgramFrame(std::optional<uint64_t> sequence = {}) const;
   uint64_t operation() const {
     return routes_.operation_generation();
   }

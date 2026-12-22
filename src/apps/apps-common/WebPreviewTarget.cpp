@@ -324,10 +324,13 @@ WebPreviewTarget::~WebPreviewTarget() {
     gst_object_unref(bin_);
 }
 
-std::optional<GstClockTime> WebPreviewTarget::PausedPairPts(const std::string& channel, uint64_t operation) const {
+WebPreviewTarget::PausedPresentation WebPreviewTarget::PausedFrame(
+    const std::string& channel,
+    uint64_t operation,
+    std::optional<uint64_t> sequence) const {
   if (!hstream::webrtc_endpoint_connected(endpoint_))
-    return std::nullopt;
-  return rtp_gate_pause_handoff(rtp_gate_, channel, operation);
+    return {};
+  return {true, rtp_gate_pause_presented(rtp_gate_, channel, operation, sequence)};
 }
 
 bool WebPreviewTarget::SetFrameAdmission(FrameAdmission admission, PairTimestamp pair_timestamp) {

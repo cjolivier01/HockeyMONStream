@@ -714,11 +714,11 @@ void WebPreviewSession::SetPlayerDrawingLayers(unsigned layers) {
   paint_->analytics_layers.store(layers, std::memory_order_release);
 }
 
-std::optional<GstClockTime> WebPreviewSession::PausedProgramPts() const {
+WebPreviewTarget::PausedPresentation WebPreviewSession::PausedProgramFrame(std::optional<uint64_t> sequence) const {
   const auto& channel = routes_.selected_channel();
   if (stopped_ || !target_ || (channel != "program" && channel != "stitched"))
-    return std::nullopt;
-  return target_->PausedPairPts(channel, routes_.operation_generation());
+    return {};
+  return target_->PausedFrame(channel, routes_.operation_generation(), sequence);
 }
 
 std::string WebPreviewSession::selection() const {

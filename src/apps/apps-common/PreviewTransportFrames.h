@@ -54,6 +54,7 @@ class TransportFrames {
   struct Packet {
     bool accepted{false};
     std::optional<PacketFrame> completed;
+    bool lost_reference{false};
   };
   Packet Rtp(GstClockTime pts, std::uint32_t timestamp, std::uint32_t ssrc, bool marker);
   std::size_t pending() const;

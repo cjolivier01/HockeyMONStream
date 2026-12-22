@@ -25,8 +25,8 @@ void Gpu(cudaError_t status) {
   if (status != cudaSuccess)
     throw std::runtime_error(cudaGetErrorString(status));
 }
-Json Receipt(const fs::path& root) {
-  std::ifstream input(root / "frame.json");
+Json Receipt(const fs::path& root, const char* name = "frame.json") {
+  std::ifstream input(root / name);
   return Json::Parse(std::string(std::istreambuf_iterator<char>(input), {}));
 }
 void CheckReadinessRecords(const fs::path& root) {
@@ -158,6 +158,18 @@ void QueuedDisplay(const fs::path& root) {
       "paused PNG/time must match the rendered handoff despite queued producer and preroll frames");
   std::cout << "queued display: rendered=" << rendered << " preroll=" << f.preroll << " produced=" << f.produced
             << "\n";
+  const Frame::ReceiverFrame receiver{"program", 19, 4, 7002};
+  const auto earlier = gst_util_uint64_scale(rendered - 1, GST_SECOND, 30);
+  Check(Frame::Publish(f.owner, 125, earlier, receiver, Frame::Artifact::kReceiverRequest), "exact capture failed");
+  const auto exact = Receipt(root, "presented.json");
+  const auto identity = exact.Get("receiver_frame");
+  const auto receiver_png = cv::imread((root / "presented.png").string(), cv::IMREAD_UNCHANGED);
+  Check(
+      exact.Text("generation") == "125" && identity.Text("peer") == "19" && identity.Text("operation") == "4" &&
+          identity.Text("sequence") == "7002" && identity.Text("channel") == "program" && !receiver_png.empty() &&
+          receiver_png.at<cv::Vec4b>(7, 12)[0] == rendered - 1 && Receipt(root).Dump() == receipt.Dump() &&
+          cv::imread((root / "frame.png").string(), cv::IMREAD_UNCHANGED).at<cv::Vec4b>(7, 12)[0] == rendered,
+      "receiver capture returned another frame or changed the original pause");
   Frame::Publish(f.owner, 126, GST_CLOCK_TIME_NONE);
   Check(Receipt(root).Has("error"), "unavailable rendered PTS silently selected newest");
   gst_element_set_state(graph, GST_STATE_NULL);

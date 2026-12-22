@@ -166,8 +166,9 @@ int main(int argc, char** argv) {
   check(
       !events.empty() && events.back().kind == hm::preview::TransportEvent::Kind::kPacketized,
       "Held peer packet has no sender identity");
-  check(fixture.monitor->LastHandoffPairPts("program", 1) == GST_CLOCK_TIME_NONE,
-        "A held outgoing packet was treated as a completed scoreboard picture");
+  check(
+      !fixture.monitor->ReceiverFrame("program", 1),
+      "A held outgoing packet was treated as a completed scoreboard picture");
   auto event = events.back();
   hm::preview::PacketFrame receipt{event.frame, event.rtp_timestamp, event.ssrc};
   check(hm::preview::rtp_gate_begin_transition(fixture.gate, 2), "Could not close output in flight");
@@ -250,8 +251,9 @@ int main(int argc, char** argv) {
   check(
       !events.empty() && events.back().kind == hm::preview::TransportEvent::Kind::kPacketized,
       "Held reconnect packet has no sender identity");
-  check(fixture.monitor->LastHandoffPairPts("program", 1) == 6 * 33 * GST_MSECOND,
-        "A queued marker advanced the scoreboard past the connected peer's last handoff");
+  check(
+      !fixture.monitor->ReceiverFrame("program", 1),
+      "A queued marker advanced the scoreboard past the connected peer's last handoff");
   event = events.back();
   receipt = {event.frame, event.rtp_timestamp, event.ssrc};
   check(fixture.request_ready(2, false) && fixture.request_ready(2, true), "Readiness requests blocked/rejected");
@@ -271,17 +273,36 @@ int main(int argc, char** argv) {
       fixture.delivered.size() == 3 && !fixture.encode(8, false) && fixture.encode(9, true) &&
           fixture.push(9) == GST_FLOW_OK && fixture.delivered.size() == 4,
       "A held pre-disconnect delta crossed the reopen before a fresh IDR");
-  check(fixture.monitor->LastHandoffPairPts("program", 1) == 9 * 33 * GST_MSECOND,
-        "Reconnected peer did not publish the decoded pair identity of its first IDR");
-  check(gst_element_set_state(fixture.gate, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
-            hm::preview::rtp_gate_pause_handoff(fixture.gate, "program", 1) == 9 * 33 * GST_MSECOND,
-        "Pause did not select the peer's last completed marker");
-  check(fixture.encode(10, false) && fixture.push(10) == GST_FLOW_OK && fixture.delivered.size() == 4 &&
-            fixture.monitor->LastHandoffPairPts("program", 1) == 9 * 33 * GST_MSECOND,
-        "Late queued preroll advanced the paused preview");
-  check(gst_element_set_state(fixture.gate, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE &&
-            !fixture.encode(11, false) && fixture.encode(12, true) && fixture.push(12) == GST_FLOW_OK &&
-            fixture.monitor->LastHandoffPairPts("program", 1) == 12 * 33 * GST_MSECOND,
-        "Resume failed to recover the peer after skipping a reference picture");
+  check(!fixture.monitor->ReceiverFrame("program", 1), "Unacknowledged reconnect frame was selected");
+  events = fixture.monitor->TakeEvents();
+  event = events.back();
+  receipt = {event.frame, event.rtp_timestamp, event.ssrc};
+  check(fixture.monitor->Presented(receipt).has_value(), "The receiver could not report its displayed frame");
+  check(
+      fixture.encode(10, false) && fixture.push(10) == GST_FLOW_OK && fixture.delivered.size() == 5,
+      "A sender picture did not pass the endpoint");
+  check(gst_element_set_state(fixture.gate, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE, "Cannot pause gate");
+  const auto held = hm::preview::rtp_gate_pause_presented(fixture.gate, "program", 1);
+  check(
+      held && held->sequence == 9 && held->pair_pts == 9 * 33 * GST_MSECOND,
+      "Pause selected the unpresented final marker");
+  check(
+      fixture.encode(11, false) && fixture.push(11) == GST_FLOW_OK && fixture.delivered.size() == 5 &&
+          !hm::preview::rtp_gate_pause_presented(fixture.gate, "program", 1, 11),
+      "A late marker was admitted while paused");
+  events = fixture.monitor->TakeEvents();
+  for (const auto& shown : events) {
+    if (shown.kind == hm::preview::TransportEvent::Kind::kPacketized && shown.frame.sequence == 10)
+      check(
+          fixture.monitor->Presented({shown.frame, shown.rtp_timestamp, shown.ssrc}).has_value(),
+          "Late frozen-browser presentation was refused");
+  }
+  const auto later = hm::preview::rtp_gate_pause_presented(fixture.gate, "program", 1, 10);
+  check(later && later->pair_pts == 10 * 33 * GST_MSECOND, "Exact frozen browser picture was unavailable");
+  check(
+      gst_element_set_state(fixture.gate, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE &&
+          !fixture.encode(12, false) && fixture.encode(13, true) && fixture.push(13) == GST_FLOW_OK &&
+          !fixture.monitor->ReceiverFrame("program", 1, 9),
+      "Resume failed to recover or retained a preceding receiver identity");
   return 0;
 }

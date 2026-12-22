@@ -7309,6 +7309,24 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
   constexpr absl::string_view kSeekRelativeCommand = "seek-relative";
   constexpr absl::string_view kSeekCommand = "seek";
   hm::diagnostics::Breadcrumb("runtime-command", trimmed_line.substr(0, trimmed_line.find_first_of(" \t")));
+  if (trimmed_line.rfind("scoreboard-presented ", 0) == 0) {
+    std::istringstream input(trimmed_line);
+    std::string command, token;
+    input >> command;
+    std::array<guint64, 4> ids{};
+    for (auto& id : ids)
+      if (!(input >> token) || !parse_uint64_strict(token, &id) || !id)
+        return false;
+    if (input >> token)
+      return false;
+    const bool ready = publish_paused_layout_frame(ids[0], ReceiverRequest{ids[1], ids[2], ids[3]});
+    hm::WriteRuntimeRecord(TO_STRING(
+                               "HSTREAM_SCOREBOARD_PRESENTED status="
+                               << (ready ? "ready" : "failed") << " generation=" << ids[0] << " peer=" << ids[1]
+                               << " operation=" << ids[2] << " sequence=" << ids[3])
+                               .c_str());
+    return ready;
+  }
   const bool prepare_process_pause = trimmed_line.rfind("process-pause ", 0) == 0;
   const bool resume_process_pause = trimmed_line.rfind("process-resume ", 0) == 0;
   if (prepare_process_pause || resume_process_pause) {
@@ -7356,27 +7374,8 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       process_pause_active_ = true;
       hm::scoreboard::CameraClock::SetPaused(true);
       set_uri_playlist_process_paused(TRUE);
-      if (hm::scoreboard::PausedLayoutFrame::Requested()) {
-        std::optional<GstClockTime> presented;
-        std::shared_ptr<hm::scoreboard::PausedLayoutFrame> owner;
-        {
-          std::lock_guard lock(pipeline_access_mu_);
-          if (!pipeline_recreation_active_.load(std::memory_order_acquire)) {
-            owner = current_layout_frame(current_stage_);
-            const auto& channel = preview_routes_.selected_channel();
-            if (web_preview_) {
-              presented = web_preview_->PausedProgramPts();
-            } else if (!ui_preview_window_ids_.empty() && (channel == "program" || channel == "stitched")) {
-              presented = GST_CLOCK_TIME_NONE;
-              const auto route = ui_preview_channels_.find(channel);
-              if (route != ui_preview_channels_.end())
-                presented =
-                    hm::gpu_preview::hold_presented_frame(route->second.sink, preview_routes_.operation_generation());
-            }
-          }
-        }
-        hm::scoreboard::PausedLayoutFrame::Publish(owner, generation, presented);
-      }
+      if (hm::scoreboard::PausedLayoutFrame::Requested())
+        publish_paused_layout_frame(generation);
       // The UI may stop all threads as soon as it reads this acknowledgment.
       g_print("HSTREAM_PROCESS_PAUSE status=prepared generation=%" G_GUINT64_FORMAT "\n", generation);
       std::fflush(stdout);
@@ -9975,6 +9974,50 @@ std::shared_ptr<hm::scoreboard::PausedLayoutFrame> PipelineApplication::current_
     }
   }
   return {};
+}
+
+bool PipelineApplication::publish_paused_layout_frame(uint64_t generation, std::optional<ReceiverRequest> request) {
+  using Capture = hm::scoreboard::PausedLayoutFrame;
+  if (!Capture::Requested() || !process_pause_active_ || generation != process_pause_generation_)
+    return false;
+  std::shared_ptr<Capture> owner;
+  std::optional<GstClockTime> presented;
+  std::optional<Capture::ReceiverFrame> receiver;
+  {
+    std::lock_guard lock(pipeline_access_mu_);
+    if (!pipeline_recreation_active_.load(std::memory_order_acquire)) {
+      owner = current_layout_frame(current_stage_);
+      if (web_preview_) {
+        const auto selection =
+            web_preview_->PausedProgramFrame(request ? std::optional(request->sequence) : std::nullopt);
+        if (selection.frame) {
+          const auto& f = *selection.frame;
+          presented = f.pair_pts;
+          receiver = Capture::ReceiverFrame{f.channel, f.peer, f.operation, f.sequence};
+        } else if (selection.required) {
+          presented = GST_CLOCK_TIME_NONE;
+        }
+      } else if (!request && !ui_preview_window_ids_.empty()) {
+        const auto& channel = preview_routes_.selected_channel();
+        if (channel == "program" || channel == "stitched") {
+          const auto route = ui_preview_channels_.find(channel);
+          presented = route == ui_preview_channels_.end()
+              ? GST_CLOCK_TIME_NONE
+              : hm::gpu_preview::hold_presented_frame(route->second.sink, preview_routes_.operation_generation());
+        }
+      }
+    }
+  }
+  if (request &&
+      (!receiver || receiver->peer != request->peer || receiver->operation != request->operation ||
+       receiver->sequence != request->sequence))
+    return false;
+  return Capture::Publish(
+      owner,
+      generation,
+      presented,
+      receiver,
+      request ? Capture::Artifact::kReceiverRequest : Capture::Artifact::kInitial);
 }
 
 void PipelineApplication::announce_inspector_session_locked() {

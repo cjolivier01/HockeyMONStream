@@ -229,10 +229,14 @@ bool rtp_gate_set_ready(GstElement* element, std::uint64_t peer, bool ready, std
     gst_element_call_async(element, reconcile_ready, nullptr, nullptr);
   return true;
 }
-GstClockTime rtp_gate_pause_handoff(GstElement* element, const std::string& channel, uint64_t operation) {
-  auto* self = get(element);
+std::optional<PacketFrame> rtp_gate_pause_presented(
+    GstElement* gate,
+    const std::string& channel,
+    uint64_t operation,
+    std::optional<uint64_t> sequence) {
+  auto* self = get(gate);
   if (!self)
-    return GST_CLOCK_TIME_NONE;
+    return {};
   auto& state = *self->state;
   uint64_t peer;
   {
@@ -245,11 +249,11 @@ GstClockTime rtp_gate_pause_handoff(GstElement* element, const std::string& chan
   // to finish. A stalled or replaced peer cannot supply an exact frame.
   std::unique_lock<std::timed_mutex> flow(state.flow, std::defer_lock);
   if (!flow.try_lock_for(std::chrono::milliseconds(250)))
-    return GST_CLOCK_TIME_NONE;
+    return {};
   std::lock_guard<std::mutex> lock(state.state);
   if (state.peer != peer || !state.ready || state.transitioning || state.stopping)
-    return GST_CLOCK_TIME_NONE;
-  return state.monitor->LastHandoffPairPts(channel, operation);
+    return {};
+  return state.monitor->ReceiverFrame(channel, operation, sequence);
 }
 
 bool rtp_gate_is_ready(GstElement* element, std::uint64_t peer) {

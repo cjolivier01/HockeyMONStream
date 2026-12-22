@@ -65,10 +65,19 @@ class PausedLayoutFrame {
   void SetFlushing(bool flushing);
   // No presentation route selects the newest processed frame. An active route
   // must identify the exact picture it drew (NONE is an unavailable receipt).
-  static void Publish(
+  struct ReceiverFrame {
+    std::string channel;
+    uint64_t peer, operation, sequence;
+  };
+  // Explicit receiver requests publish presented.{png,json}, leaving the
+  // original pause intact for desktop or disconnected callers.
+  enum class Artifact { kInitial, kReceiverRequest };
+  static bool Publish(
       const std::shared_ptr<PausedLayoutFrame>& owner,
       uint64_t generation,
-      std::optional<GstClockTime> presented = {});
+      std::optional<GstClockTime> presented = {},
+      std::optional<ReceiverFrame> receiver = {},
+      Artifact artifact = Artifact::kInitial);
 
  private:
   struct Impl;

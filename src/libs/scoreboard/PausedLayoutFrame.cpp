@@ -378,16 +378,27 @@ void PausedLayoutFrame::Observe(
   }
 }
 
-void PausedLayoutFrame::Publish(const Owner& owner, uint64_t generation, std::optional<GstClockTime> presented) {
+bool PausedLayoutFrame::Publish(
+    const Owner& owner,
+    uint64_t generation,
+    std::optional<GstClockTime> presented,
+    std::optional<ReceiverFrame> receiver,
+    Artifact artifact) {
   if (!Requested() || !generation)
-    return;
+    return false;
   const int directory = open(std::getenv(kDirectory), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
   if (directory < 0)
-    return;
+    return false;
   const auto close_dir = absl::MakeCleanup([&] { close(directory); });
   struct stat st{};
   if (fstat(directory, &st) || st.st_uid != geteuid() || (st.st_mode & 077))
-    return;
+    return false;
+  const bool requested = artifact == Artifact::kReceiverRequest;
+  if ((requested && !receiver) ||
+      (receiver &&
+       (!presented || !GST_CLOCK_TIME_IS_VALID(*presented) || !receiver->peer || !receiver->operation ||
+        !receiver->sequence || (receiver->channel != "program" && receiver->channel != "stitched"))))
+    return false;
   runtime_worker::Json receipt;
   receipt.Set("version", int64_t(1));
   receipt.Set("generation", std::to_string(generation));
@@ -439,17 +450,29 @@ void PausedLayoutFrame::Publish(const Owner& owner, uint64_t generation, std::op
     }
     cv::cvtColor(rgba, rgba, cv::COLOR_RGBA2BGRA);
     std::vector<uint8_t> png;
-    if (!cv::imencode(".png", rgba, png) || !Replace(directory, "frame.png", png.data(), png.size()))
+    if (!cv::imencode(".png", rgba, png) ||
+        !Replace(directory, requested ? "presented.png" : "frame.png", png.data(), png.size()))
       throw std::runtime_error("Cannot save the paused scoreboard frame.");
     receipt.Set("width", int64_t(rgba.cols));
     receipt.Set("height", int64_t(rgba.rows));
     receipt.Set("time_ns", std::to_string(time));
     receipt.Set("source", source);
+    if (receiver) {
+      runtime_worker::Json identity;
+      identity.Set("channel", receiver->channel);
+      identity.Set("peer", std::to_string(receiver->peer));
+      identity.Set("operation", std::to_string(receiver->operation));
+      identity.Set("sequence", std::to_string(receiver->sequence));
+      receipt.Set("receiver_frame", identity);
+    }
   } catch (const std::exception& e) {
     receipt.Set("error", e.what());
   }
   const auto json = receipt.Dump();
-  if (!Replace(directory, "frame.json", json.data(), json.size()))
+  if (!Replace(directory, requested ? "presented.json" : "frame.json", json.data(), json.size())) {
     g_printerr("Could not publish paused scoreboard layout receipt\n");
+    return false;
+  }
+  return !receipt.Has("error");
 }
 } // namespace hm::scoreboard
