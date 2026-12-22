@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -330,15 +330,18 @@ Qt seek verification, live rotation and map assistance remain open. [AMD validat
 
 Stitching Experiments' candidates run in a ROCm desktop. On both Radeons the
 dialog solved two candidates in their private games through the AMD CLI,
-replayed each for five seconds at the recording's pace, promoted one, and
+replayed five seconds of each with pacing on (about 28 frames a second on
+the 780M and 49 on the RX 9060 XT, of the recording's 59.94), promoted one, and
 Program then played 300 frames on the promoted maps without matching again.
 Its preview-ownership, browse and cancel-and-retry checks passed on both, the
 previews in the dialog's own window on the 780M and offscreen on the RX 9060
 XT host. With the same Hugin binaries the two Radeons produced the same stills,
 projects, maps, seam and panorama for both candidates, byte for byte; the RTX
 4090's source starts one pair earlier, so its solve matches other stills. A
-game the CLI had calibrated alone left the dialog's
-editor disabled on either backend, which is fixed. The player frame scan,
+game the AMD CLI had calibrated by itself left the dialog's editor disabled in
+either build of the desktop, which is fixed. So is Stop of a candidate's
+preview: the dialog wrote its command without the newline the AMD runner
+waits for, and the runner was killed three seconds later. The player frame scan,
 which the AMD CLI refuses at its options, and a hardware check of match
 editing remain open.
 [Stitching Experiments candidates](amd-gpu.md#stitching-experiments-candidates)
@@ -385,7 +388,9 @@ already had them.
   that the process group had stopped, and kept the candidate as `Process group
   still active; workspace retained`. No game stayed claimed. The AMD runner
   stops within the three seconds, and its candidates solve when the batch is
-  started again.
+  started again. Of four later runs on that GPU two ended the same way; in
+  the other two the runner printed the line once and exited with status 0
+  inside the three seconds, and the row read Cancelled.
 - **The ROCm desktop sets `GST_GL_WINDOW` once its application object
   exists**, because Qt's `-platform` option decides the window system. Qt's
   threads and the diagnostics writer run by then, and with glibc before 2.41

@@ -2256,7 +2256,8 @@ two launches in both builds:
 - A candidate's moving comparison is the same mode with `RENDER`,
   `--render-realtime` and the dialog's window as the Stitched channel
   (`--ui-preview-windows=stitched:XID --ui-preview-active=stitched`). The
-  completed alignment is reused: the launch matches and renders nothing.
+  completed alignment is reused: the launch runs no matching and no map
+  render.
 
 Promotion, the experiment store, frame inspection and the saved still are CPU
 code in the desktop. `stitching_experiment_dialog_test` parses the solve and
@@ -2264,12 +2265,14 @@ the preview it captured from the dialog with the AMD option parser
 (`AmdPipelineOptions`), in every build that has the test, and fails on an
 option that parser does not know or reads differently.
 
-A game that `hstream-cli` calibrated by itself, on either backend, has no
-`stitching.control_point_resolution` of its own: the worker writes one into
-the game only where it differs from the game's, and a desktop save always
-writes it. The dialog's row for the main calibration failed on such a game
+A game the AMD CLI calibrated by itself holds a completed calibration whose
+generation claim records the feature size, and no
+`stitching.control_point_resolution` of its own. The dialog's row for the
+main calibration failed on such a game in either build of the desktop
 (`Unable to inspect the main calibration: invalid node`), which left the
-editor disabled. It now reports the size the generation claim records.
+editor disabled. It now reports the size the claim records. The NVIDIA CLI by
+itself records no completed calibration, so a game it calibrated has no Main
+row and never met the failure.
 
 The dialog test's real modes read either runner's records. A run that
 completed says `App run successful` on NVIDIA and `HSTREAM_AMD_COMPLETE
@@ -2280,8 +2283,9 @@ the commands.
 
 On the Radeon 780M and the RX 9060 XT the test's `--gpu-smoke` mode solved two
 one-frame candidates of a two-chapter recording in their private games (60
-frames each into the fake sink), replayed each for five seconds at the
-recording's pace (300 frames), promoted one, and then played five seconds of
+frames each into the fake sink), replayed five seconds of each with pacing on
+(300 frames), promoted one, after which each of the game's 13 stitching
+artifacts was the selected candidate's file, and then played five seconds of
 Program on the promoted maps without capturing or matching again: 300 frames,
 with 7,054 and 7,065 track observations. The game had been calibrated
 by the AMD CLI alone, with a 2,048-pixel canvas limit. On the 780M the two
@@ -2291,21 +2295,30 @@ preview's pictures (the preview's source ends as `not-negotiated`, as the
 desktop check there does), so its previews ran with
 `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, at 1588×512.
 An unattended run also needs a null ALSA device that suits the host's
-GStreamer, as [Graceful Program Stop](#graceful-program-stop) describes:
+GStreamer, as [Desktop Program preview](#desktop-program-preview) describes:
 with the bare `null` device the preview on the RX 9060 XT host never showed a
 picture.
 
 `--gpu-preview-recovery`, `--gpu-browse` and `--gpu-cancel` passed on both
 GPUs. A second candidate selected during a preview did not replace the
 running one, Stop cleared the candidate's process owner, and a looped passage
-restarted under a new owner. A finished candidate's saved panorama, its
+restarted under a new owner. Stop and Close end a preview with the runner's
+`q` command, which the dialog writes with its newline: the AMD runner
+executes a command when its line ends. A passage stopped while it played
+ended with the runner's own `HSTREAM_AMD_COMPLETE`, 0.34 and 0.35 s after
+Stop on the 780M and 0.86 and 0.59 s after it on the RX 9060 XT. Without the
+newline the picture went on for the dialog's three seconds and the runner was
+then killed. A finished candidate's saved panorama, its
 captured pair and its runner log opened while the next candidate solved, and
 Edit matches became available once the batch was idle. Cancel batch during
 the first solve ended the AMD runner with `CANCELLED: Stitching calibration
 cancelled` and exit status 130; nothing stayed claimed, and both candidates
 solved when the batch was started again. The NVIDIA runner on an RTX 4090
-was still alive after the dialog's three seconds, was killed, and its
-candidate was kept as `Process group still active; workspace retained`.
+was still alive after the dialog's three seconds in four of six runs, was
+killed, and its candidate was kept as `Process group still active; workspace
+retained`; in the other two it ended in time. `--gpu-cancel` fails on the
+retained row, and `--gpu-cancel-accept-retained` accepts it once no game
+stays claimed.
 
 With the same Hugin 2023.0.0 binaries and libraries, the two Radeons produced
 the same bytes for both candidates: both stills, both projects with their
@@ -2316,11 +2329,17 @@ in both cameras, so the solve matches other stills. The 100-point candidate
 has 100 control points on all three GPUs, the 150-point candidate 147 on the
 RTX 4090 and 150 on the Radeons. The panorama line is the same (2047×619,
 207°). The cameras' pitch differs by at most 0.08° and their yaw by at most
-0.73°; their roll differs by up to 6.9°, and moves by 8° between the RTX
-4090's own two candidates.
+0.73°; their roll is zero in all six projects.
 
 What is still refused or unchecked on AMD:
 
+- **The moving comparison is slower than the recording.** Pacing keeps a
+  passage from running ahead of the recording, and neither GPU keeps up with
+  it: five seconds of the 59.94-frame recording played at about 28 frames a
+  second on the 780M, in its window (11 s), and at about 49 on the RX 9060
+  XT, offscreen (6.3 s).
+- **Closing the dialog during a preview** is held by the dialog test's CPU
+  case alone; no real mode closes during a passage.
 - **The player frame scan.** The AMD CLI has none of
   `--stitching-player-scan-*` and no `--stitching-materialize-selected-frames`.
   With **Prefer player-rich frames** checked, which is the dialog's default

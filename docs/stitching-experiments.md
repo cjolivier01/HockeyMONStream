@@ -496,6 +496,14 @@ which the AMD runner writes with a capital F. `--gpu-smoke`, `--gpu-browse`, `--
 `HSTREAM_AMD_PREVIEW_OFFSCREEN=1` makes the runner draw into no window and keeps the preview's records and pace.
 See `docs/amd-gpu.md`, "Stitching Experiments candidates".
 
+A passage counts as presented when its runner printed the Stitched channel's first-picture record and its own end
+record. A frame rate in a progress record does not count: the AMD runner prints one for every frame its outputs
+take, whether or not a window showed it. After promotion the mode compares each stitching artifact the game then
+holds, the generation identity apart, with the selected candidate's file. The dialog's log keeps its last 4,000
+lines, and a mode that reads the text since a passage began stops with a message of its own once the log is at
+that limit. The AMD runner prints about four lines a frame, so two solves and two five-second previews use about
+3,600 of them and a third previewed candidate would not fit.
+
 For the paired candidate browsing check use `--gpu-browse` with the same three arguments, a fresh game copy,
 `HSTREAM_TEST_STITCHING_CONTROL_POINTS=1500,1800`, `HSTREAM_TEST_HEADLESS=1` and `QT_QPA_PLATFORM=offscreen`.
 Set `HSTREAM_TEST_SCREENSHOT_DIR` to an existing private directory to keep the two widget captures. The test opens
@@ -507,18 +515,23 @@ For preview ownership use `--gpu-preview-recovery` with the three `--gpu-smoke` 
 a fresh game copy and `HSTREAM_TEST_STITCHING_CONTROL_POINTS=1500,1600`. After both solves, the test selects
 the second candidate during the first preview. Play must stay disabled and the original process must retain
 ownership. After Stop, it plays the other row with a five-second loop, waits for a different process token
-and stops the new passage. Both stops must clear candidate process ownership. Closing the dialog must also
+and that passage's first picture, and stops the new passage. Both stops must clear candidate process ownership.
+Each Stop must also end the runner by its command: after it the runner prints its own end record
+(`App run successful`, or `HSTREAM_AMD_COMPLETE` from the AMD runner), in less than the three seconds after
+which the dialog kills a runner. A runner that is still starting reads no command yet, and a Stop then is ended by
+that forced stop; the dialog test's CPU fixture holds that path and this mode does not. Closing the dialog must also
 release the game operation and leave the main configuration unchanged.
 
 For a cancelled solve use `--gpu-cancel` with the same three arguments and a fresh game copy; it needs no display
 (`QT_QPA_PLATFORM=offscreen`). The test starts two candidates and presses **Cancel batch** once the first runner
-has begun its solve. The queued row must read Cancelled and the saved configuration must be unchanged. Where the
-runner stops within the dialog's three seconds, the running row reads Cancelled too; the test then requires that
-no candidate keeps a process owner and that neither the selected game nor a private game stays claimed, presses
-**Start batch** again and requires both cancelled candidates to solve. The AMD runner ends that way, with exit
-status 130. A runner that outlives the three seconds is killed, and where the dialog cannot confirm that its
-process group stopped the row reads `Process group still active; workspace retained`; the test reports that and
-ends. The NVIDIA runner ended that way on an RTX 4090.
+has begun its solve. Both rows must read Cancelled and the saved configuration must be unchanged; the test then
+requires that no candidate keeps a process owner and that neither the selected game nor a private game stays
+claimed, presses **Start batch** again and requires both cancelled candidates to solve. The AMD runner ends that
+way, with exit status 130. A runner that outlives the dialog's three seconds is killed, and where the dialog
+cannot confirm that its process group stopped the row reads `Process group still active; workspace retained`.
+`--gpu-cancel` fails on that outcome and names `--gpu-cancel-accept-retained`, which accepts it and then requires
+that no game stays claimed and that the saved configuration is unchanged. The NVIDIA runner on an RTX 4090 ended
+either way from one run to the next.
 
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.
