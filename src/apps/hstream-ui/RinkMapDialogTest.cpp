@@ -1,6 +1,7 @@
 #include "src/apps/hstream-ui/RinkMapDialog.h"
 #include <QtCore/QFileInfo>
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
+#include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/RinkLevelingDialog.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
@@ -11,12 +12,14 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <set>
 
 #include <QtTest/qtest_widgets.h>
 #include <QtTest/qtestmouse.h>
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QWheelEvent>
@@ -101,8 +104,10 @@ cv::Point2d sourcePoint(cv::Point2d rink_point) {
 int main(int argc, char** argv) {
   QApplication app(argc, argv);
   install_button_icon_style();
-  if (argc == 6 && QString(argv[1]) == "--prepare-mask") {
+  if ((argc == 6 || argc == 7) && QString(argv[1]) == "--prepare-mask") {
     const QString game = QString::fromLocal8Bit(argv[2]);
+    // A seventh argument stops the preparation once its progress shows that text.
+    const QString stop_at = argc == 7 ? QString::fromLocal8Bit(argv[6]) : QString();
     RinkMapDialog dialog(
         game,
         nullptr,
@@ -116,15 +121,40 @@ int main(int argc, char** argv) {
     if (!idle(dialog))
       return 1;
     dialog.findChild<QPushButton*>("suggestRinkMaskButton")->click();
-    if (!idle(dialog, 300000))
+    // What the operator is shown while the mask is prepared, as it changes.
+    const auto* running = dialog.findChild<QPushButton*>("stopRinkMapButton");
+    QString shown;
+    bool stopped = false;
+    QElapsedTimer waited, stopping;
+    waited.start();
+    while (running->isEnabled() && waited.elapsed() < 300000) {
+      QTest::qWait(20);
+      auto* progress = dialog.findChild<QProgressDialog*>("rinkMapMaskProgress");
+      if (!progress || progress->labelText() == shown)
+        continue;
+      shown = progress->labelText();
+      std::cout << "progress: " << shown.toStdString() << std::endl;
+      if (argc == 7 && !stopped && shown.contains(stop_at)) {
+        stopped = true;
+        stopping.start();
+        progress->findChild<QPushButton*>()->click();
+      }
+    }
+    if (running->isEnabled())
       return 1;
-    std::cout << dialog.findChild<QLabel*>("rinkMapStatus")->text().toStdString() << '\n';
+    if (stopped)
+      std::cout << "stopped in " << stopping.elapsed() << " ms" << std::endl;
+    const QString status = dialog.findChild<QLabel*>("rinkMapStatus")->text();
+    std::cout << status.toStdString() << '\n';
     const auto* table = dialog.findChild<QTableWidget*>("rinkMapObservationsTable");
     bool found = false;
     for (int row = 0; row < table->rowCount(); ++row)
       found |= table->item(row, 2)->text().contains("mask");
     QTest::qWait(100);
-    return found && dialog.grab().save(QString::fromLocal8Bit(argv[5])) ? 0 : 1;
+    const bool saved = dialog.grab().save(QString::fromLocal8Bit(argv[5]));
+    if (argc == 7)
+      return stopped && !found && status == "Stopped. Previous marks are retained." && saved ? 0 : 1;
+    return found && saved ? 0 : 1;
   }
   if ((argc == 4 || argc == 5) && QString(argv[1]) == "--inspect-conflict") {
     RinkMapDialog dialog(QString::fromLocal8Bit(argv[2]));
@@ -475,6 +505,129 @@ int main(int argc, char** argv) {
         idle(mask) && !mask.isWindowModified() &&
             mask.findChild<QTableWidget*>("rinkMapObservationsTable")->rowCount() == 0,
         "Cancelling mask preparation retains the original evidence and leaves the editor responsive");
+  }
+  {
+    // The preparation the desktop gives the editor, with a stand-in for hstream-cli that writes
+    // down how it was started and then does what `mode` says. A run that is asked to stop takes
+    // a second and a half to give back what it holds, as a run that has claimed the game does.
+    QTemporaryDir run;
+    ok &= run.isValid();
+    const auto recorded = [&](const char* name) {
+      QFile file(run.filePath(name));
+      return file.open(QIODevice::ReadOnly) ? QString::fromLocal8Bit(file.readAll()) : QString("<unreadable>");
+    };
+    const QString runner = run.filePath("hstream-cli");
+    ok &= write(
+        runner,
+        "#!/bin/sh\n"
+        "here=${0%/*}\n"
+        "printf '%s\\n' \"$@\" > \"$here/arguments\"\n"
+        "pwd > \"$here/directory\"\n"
+        "env > \"$here/environment\"\n"
+        "case \"$(cat \"$here/mode\")\" in\n"
+        "  stop)\n"
+        "    trap 'sleep 1.5; echo released > \"$here/released\"; exit 143' TERM\n"
+        "    echo 'HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface'\n"
+        "    while :; do sleep 0.05; done ;;\n"
+        "  fail)\n"
+        "    echo 'HSTREAM_CALIBRATION stage=calibration status=failed message=NOT_FOUND: no rink model'\n"
+        "    echo 'hstream-cli: NOT_FOUND: no rink model' >&2\n"
+        "    exit 1 ;;\n"
+        "  *) echo 'HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration complete' ;;\n"
+        "esac\n");
+    ok &= QFile::setPermissions(runner, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    auto environment = QProcessEnvironment::systemEnvironment();
+    // What a desktop that is playing or calibrating has in its own environment.
+    environment.insert("HSTREAM_CALIBRATION_INVALIDATION_ID", "another-solve");
+    environment.insert("HSTREAM_UI_PREVIEW_OVERLAYS", "players");
+    environment.insert("HSTREAM_JOB_MANIFEST", run.filePath("manifest.json"));
+    const QString application = run.filePath("ds_hockey_app_config.yaml");
+    RinkMapDialog mask(
+        game.path(), nullptr, RinkMaskPreparer(runner, run.path(), application, game.path(), environment));
+    mask.show();
+    ok &= expect(idle(mask), "Mask run fixture opens");
+    auto* suggest = mask.findChild<QPushButton*>("suggestRinkMaskButton");
+    auto* status = mask.findChild<QLabel*>("rinkMapStatus");
+    auto* table = mask.findChild<QTableWidget*>("rinkMapObservationsTable");
+
+    ok &= write(run.filePath("mode"), "stop");
+    suggest->click();
+    QProgressDialog* progress = nullptr;
+    ok &= expect(
+        waitUntil([&] {
+          progress = mask.findChild<QProgressDialog*>("rinkMapMaskProgress");
+          return progress && progress->labelText() == "Looking for the ice surface";
+        }),
+        "The editor shows the progress the mask run reports");
+    const QStringList arguments = recorded("arguments").split('\n', Qt::SkipEmptyParts);
+    const QString name = QFileInfo(game.path()).fileName();
+    ok &= expect(
+        arguments ==
+            QStringList{
+                "-g",
+                name,
+                "-c",
+                application,
+                "--enable-sources=URI-MULTIPLE",
+                "--enable-sinks=FAKE",
+                "--stitching-calibration-only",
+                "--stitching-calibration-with-ice-mask",
+                "--time-limit=1"},
+        qPrintable("The mask run is a calibration-only run with the ice mask into FAKE: " + arguments.join(' ')));
+    // The ROCm runner reads that command line as the same run. Its parser takes no GPU.
+    std::vector<std::string> command{"hstream-cli"};
+    for (const auto& argument : arguments)
+      command.push_back(argument.toStdString());
+    const auto amd = hm::program::ParseAmdPipelineOptions(command, /*help=*/false);
+    ok &= expect(
+        amd.ok() && amd->game == name.toStdString() && amd->calibration_only && amd->calibration_with_mask &&
+            !amd->force_reconfigure && amd->clean == hm::program::AmdCleanMode::kNone &&
+            amd->sinks == std::set<std::string>{"FAKE"} && amd->limit == uint64_t(1000000000) && !amd->start &&
+            amd->applications == std::vector<std::string>{application.toStdString()} && !amd->window &&
+            amd->preview_windows.empty() && !amd->expected_invalidation && !amd->saved_stitch_time,
+        amd.ok() ? "The ROCm runner reads the editor's command line as another run"
+                 : qPrintable(
+                       "The ROCm runner refuses the editor's command line: " +
+                       QString::fromStdString(std::string(amd.status().message()))));
+    const QStringList started = recorded("environment").split('\n', Qt::SkipEmptyParts);
+    ok &= expect(
+        QDir(recorded("directory").trimmed()) == QDir(run.path()) &&
+            started.contains("HM_GAME_DIR=" + QFileInfo(game.path()).absolutePath()) &&
+            started.filter(QRegularExpression("^(HSTREAM_CALIBRATION_|HSTREAM_UI_PREVIEW_|HSTREAM_JOB_MANIFEST=)"))
+                .isEmpty(),
+        "The mask run starts in the runner's directory, on this game's root, without the desktop's own run");
+    QElapsedTimer stopping;
+    stopping.start();
+    progress->findChild<QPushButton*>()->click();
+    // The run is waited for, and that can take seconds: the editor says what it is doing.
+    ok &= expect(
+        status->text() == "Stopping rink analysis…",
+        qPrintable("The editor says that it is stopping while the mask run ends: " + status->text()));
+    ok &= expect(
+        idle(mask) && status->text() == "Stopped. Previous marks are retained." && !mask.isWindowModified() &&
+            table->rowCount() == 0,
+        qPrintable("Stopping the mask run keeps the marks and leaves the editor usable: " + status->text()));
+    // Killed half a second after it was asked, the run could not have said so.
+    ok &= expect(
+        recorded("released").trimmed() == "released" && stopping.elapsed() >= 1500 && stopping.elapsed() < 20000,
+        qPrintable(
+            QString("A stopped mask run ends by itself and gives back what it holds (%1 ms)").arg(stopping.elapsed())));
+
+    ok &= write(run.filePath("mode"), "fail");
+    suggest->click();
+    ok &= expect(
+        idle(mask) && status->text().contains("Rink mask preparation failed") &&
+            status->text().contains("hstream-cli: NOT_FOUND: no rink model") && table->rowCount() == 0 &&
+            !mask.isWindowModified(),
+        qPrintable("A failed mask run is reported with what the runner said: " + status->text()));
+
+    // A run that ends well without a mask this calibration accepts is no receipt.
+    ok &= write(run.filePath("mode"), "complete");
+    suggest->click();
+    ok &= expect(
+        idle(mask) && !status->text().contains("added unchecked") && !status->text().contains("Rink map fitted") &&
+            table->rowCount() == 0 && !mask.isWindowModified(),
+        qPrintable("A mask run that published no valid mask adds no suggestion: " + status->text()));
   }
   rink::RinkMapDocument document;
   document.generation = snapshot->generation;

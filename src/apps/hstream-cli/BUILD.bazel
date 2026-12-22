@@ -984,6 +984,8 @@ cc_library(
     name = "amd_pipeline_options",
     srcs = ["AmdPipelineOptions.cpp"],
     hdrs = ["AmdPipelineOptions.h"],
+    # The desktop's rink map test reads the command line its mask run starts through this parser.
+    visibility = ["//src/apps/hstream-ui:__pkg__"],
     deps = ["//src/libs/common:output_label", "//src/libs/common:utils_base", "@gstreamer", "@com_google_absl//absl/status:statusor"],
 )
 cc_test(

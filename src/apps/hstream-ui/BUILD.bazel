@@ -2002,7 +2002,7 @@ cc_test(
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":action_icons", ":rink_map_dialog", ":rink_leveling_dialog", ":scoreboard_selection_dialog", "@qt//:qt_test", "@qt//:qt_widgets"],
+    deps = [":action_icons", ":rink_map_dialog", ":rink_leveling_dialog", ":scoreboard_selection_dialog", "//src/apps/hstream-cli:amd_pipeline_options", "@qt//:qt_test", "@qt//:qt_widgets"],
 )
 
 cc_binary(
