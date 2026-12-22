@@ -118,6 +118,12 @@ three-view search directly, including when the game already has saved corners:
 bazel-bin/src/libs/stitching/scoreboard_proposal_test MODEL.onnx GAME/_hockeymon/s.png cuda selector
 ```
 
+## Reading the selected display
+
+The [scoreboard reader](scoreboard-readings.md) turns a recorded Program overlay
+or rectified still into timestamped scores, clocks, period, shots and penalty
+slots using a calibrated arena layout.
+
 ## Output scale
 
 Program's **Scale (next play)** control, beside Select scoreboard and Position,

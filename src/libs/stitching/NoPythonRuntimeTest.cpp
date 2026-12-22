@@ -88,10 +88,11 @@ int main(int argc, char** argv) {
               ui_binary_python = true;
               continue;
             }
-            // These package dependencies support the separate offline InStat
-            // report tool, not native playback or runtime calibration.
+            // These package dependencies support the offline InStat and scoreboard
+            // tools shipped alongside native playback and calibration.
             if (ends_with(path, "scripts/make_deb.sh") &&
-                (trimmed(line) == "python3," || trimmed(line) == "python3-pil,"))
+                (trimmed(line) == "python3," || trimmed(line) == "python3-pil," ||
+                 trimmed(line) == "Suggests: python3-av, python3-numpy, python3-opencv"))
               continue;
           }
           std::cerr << "FAIL: production runtime source " << argv[i] << ':' << line_number
