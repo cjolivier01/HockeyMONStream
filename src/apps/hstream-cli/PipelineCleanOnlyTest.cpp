@@ -1,8 +1,12 @@
 #include <algorithm>
+#include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -18,11 +22,60 @@
 
 namespace fs = std::filesystem;
 
+namespace {
+// The part of this test that one process runs. Bazel starts a test that has a shard_count that
+// many times and names each process's part in TEST_SHARD_INDEX and TEST_TOTAL_SHARDS; without
+// them the process is the whole test. main's own cases are unit 0 and the shared checks follow in
+// the order of their list. A unit is the shard's whose index is the remainder of the unit's
+// number by the number of shards.
+struct Shard {
+  size_t index = 0, total = 1;
+  bool Runs(size_t unit) const {
+    return unit % total == index;
+  }
+};
+
+// The shard the environment names, or nothing where its two variables do not name one.
+std::optional<Shard> ShardOfThisProcess() {
+  const char* const index = std::getenv("TEST_SHARD_INDEX");
+  const char* const total = std::getenv("TEST_TOTAL_SHARDS");
+  if (!index && !total)
+    return Shard{};
+  const auto number = [](const char* text, size_t& value) {
+    if (!text)
+      return false;
+    const char* const end = text + std::strlen(text);
+    const auto parsed = std::from_chars(text, end, value);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
+  };
+  Shard shard;
+  if (!number(index, shard.index) || !number(total, shard.total) || shard.index >= shard.total)
+    return std::nullopt;
+  return shard;
+}
+} // namespace
+
 int main(int argc, char** argv) {
   if (argc != 4) {
     std::cerr << "FAIL: expected hstream-cli, calibration config, and baseline config paths\n";
     return 1;
   }
+  const auto shard = ShardOfThisProcess();
+  if (!shard) {
+    std::cerr << "FAIL: TEST_SHARD_INDEX and TEST_TOTAL_SHARDS do not name a shard of this test\n";
+    return 1;
+  }
+  // Bazel takes a test for one that ignores its shard unless it touches this file.
+  if (const char* const status = std::getenv("TEST_SHARD_STATUS_FILE"))
+    std::ofstream(status, std::ios::app);
+  // A line as each part of the test starts and one when all of them have passed, with the time so
+  // far: which parts this process ran, and how long each took.
+  const auto started = std::chrono::steady_clock::now();
+  const auto note = [&](const std::string& part) {
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    std::cerr << "pipeline_clean_only_test: " << part << " at "
+              << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << " ms\n";
+  };
   std::string pattern = (fs::temp_directory_path() / "hstream-clean-only-test-XXXXXX").string();
   if (::mkdtemp(pattern.data()) == nullptr) {
     std::cerr << "FAIL: unable to create clean-only test directory\n";
@@ -106,6 +159,108 @@ int main(int argc, char** argv) {
   fs::create_directories(root / "home");
   fs::create_directories(root / "config-root");
   fs::copy_file(argv[3], root / "config-root" / "baseline.yaml");
+
+  // The cases both launchers have to decide alike. Each has a game of its own, so they can run in
+  // any order and in any shard.
+  using Check = std::function<bool(const fs::path&, const hm::cli_test::Launcher&)>;
+  const auto shared = [&](const char* game_id, const Check& check) {
+    return check(root / "games" / game_id, [&, game_id](const std::vector<const char*>& flags) {
+      // A case that names an application of its own runs with that one alone.
+      const bool own_application =
+          std::any_of(flags.begin(), flags.end(), [](const char* flag) { return std::string_view(flag) == "-c"; });
+      // A shared case sets the worker's guard variable in this process; the launch gets it.
+      return run_clean(
+          game_id,
+          flags,
+          std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"),
+          nullptr,
+          /*append_calibration_config=*/!own_application);
+    });
+  };
+  // What a cleanup prints: the launch's standard output goes to a file for these.
+  const hm::cli_test::Reporter report = [&](const std::vector<std::string>& flags, bool& ok) {
+    std::vector<const char*> raw;
+    for (const auto& flag : flags)
+      raw.push_back(flag.c_str());
+    output_capture = root / "report.stdout";
+    ok = run_clean("clean-report", raw, nullptr);
+    std::ifstream input(output_capture);
+    output_capture.clear();
+    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  };
+  const std::vector<std::pair<const char*, Check>> checks{
+      {"clean-reframe", hm::cli_test::CheckGuardedReframeCleanup},
+      {"clean-not-a-map", hm::cli_test::CheckConfigurationMustBeMap},
+      {"clean-pending-sampling", hm::cli_test::CheckPendingSampling},
+      {"clean-unrecorded-sampling", hm::cli_test::CheckUnrecordedSampling},
+      {"clean-unrecorded-count-selection", hm::cli_test::CheckUnrecordedCountBesideSelection},
+      {"clean-fresh-sampling", hm::cli_test::CheckFreshSampling},
+      {"clean-no-settings", hm::cli_test::CheckNoSettingsCreated},
+      {"clean-baseline-count", hm::cli_test::CheckBaselineFrameCount},
+      {"clean-inherited-reference", hm::cli_test::CheckInheritedReference},
+      {"clean-empty-variables", hm::cli_test::CheckEmptyWorkerVariables},
+      {"clean-worker-guard", hm::cli_test::CheckWorkerGuard},
+      {"clean-live-authorization", hm::cli_test::CheckLiveAuthorization},
+      {"clean-interrupted-edit", hm::cli_test::CheckInterruptedEdit},
+      {"clean-unreadable-reference", hm::cli_test::CheckUnreadableReference},
+      {"clean-finished-guard", hm::cli_test::CheckGuardOnFinishedCalibration},
+      {"clean-reserved-reference-edit", hm::cli_test::CheckReservedReferenceEdit},
+      {"clean-malformed-sampling", hm::cli_test::CheckMalformedSampling},
+      {"clean-stamp-options", hm::cli_test::CheckStampOptions},
+      {"clean-reserved-start", hm::cli_test::CheckReservedPlaybackStart},
+      {"clean-stage-owner", hm::cli_test::CheckStageOwnsCleanup},
+      {"clean-stamp-kept", hm::cli_test::CheckStampKept},
+      {"clean-flag-values", hm::cli_test::CheckFlagValues},
+      {"clean-reference-cleanups", hm::cli_test::CheckReferenceCleanups},
+      {"clean-launch-sampling", hm::cli_test::CheckLaunchSampling},
+      {"clean-start-spellings", hm::cli_test::CheckReservedStartSpellings},
+      {"clean-unreserved-reference", hm::cli_test::CheckUnreservedReference},
+      {"clean-view-edit-reference", hm::cli_test::CheckViewEditReference},
+      {"clean-active-finished", hm::cli_test::CheckActiveStitcherOnFinished},
+      {"clean-report",
+       [&](const fs::path& game, const hm::cli_test::Launcher& launcher) {
+         return hm::cli_test::CheckCleanupReport(game, launcher, report);
+       }},
+      {"clean-selected", hm::cli_test::CheckSelectedCleanup},
+  };
+  // Whatever rule picks them, main's own cases and each check are one shard's and no other's.
+  for (size_t unit = 0; unit <= checks.size(); ++unit) {
+    size_t owners = 0;
+    for (Shard other{0, shard->total}; other.index < other.total; ++other.index)
+      owners += other.Runs(unit);
+    if (owners != 1) {
+      std::cerr << "FAIL: " << owners << " of " << shard->total << " shards run unit " << unit << " of this test\n";
+      fs::remove_all(root);
+      return 1;
+    }
+  }
+  // This shard's share of the checks, in the order of the list.
+  const auto run_checks = [&] {
+    for (size_t at = 0; at < checks.size(); ++at) {
+      if (!shard->Runs(at + 1))
+        continue;
+      note(checks[at].first);
+      if (!shared(checks[at].first, checks[at].second)) {
+        std::cerr << "FAIL: the NVIDIA cleaner decided a shared cleanup case differently: " << checks[at].first << '\n';
+        return false;
+      }
+    }
+    return true;
+  };
+  // main's own cases, which reuse two games in turn, are the first shard's. Another shard runs its
+  // checks alone, and prepares no model either.
+  if (!shard->Runs(0)) {
+    const bool decided_alike = run_checks();
+    const bool no_asset_download = !fs::exists(root / "home" / ".hstream" / "models");
+    fs::remove_all(root);
+    if (!no_asset_download)
+      std::cerr << "FAIL: a clean-only mode downloaded a pretrained model\n";
+    if (!decided_alike || !no_asset_download)
+      return 1;
+    note("passed");
+    return 0;
+  }
+  note("own cases");
   fs::create_directories(full_game / "_hockeymon");
   std::ofstream(full_game / "_hockeymon/seam_file.png") << "generated artifact\n";
   output_capture = root / "full-clean.stdout";
@@ -181,81 +336,11 @@ int main(int argc, char** argv) {
       (std::istreambuf_iterator<char>(partial_config_input)), std::istreambuf_iterator<char>());
   const bool synchronization_preserved = partial_config.find("frame_offsets") != std::string::npos;
 
-  if (!hm::cli_test::CheckGuardedReframeCleanup(
-          root / "games/clean-reframe",
-          [&](const std::vector<const char*>& flags) { return run_clean("clean-reframe", flags, nullptr); })) {
-    std::cerr << "FAIL: only the current cleanup generation can cancel a pending view edit\n";
+  if (!run_checks()) {
     fs::remove_all(root);
     return 1;
   }
-  // The cases both launchers have to decide alike, each on a game of its own.
-  const auto shared = [&](const char* game_id, bool (*check)(const fs::path&, const hm::cli_test::Launcher&)) {
-    return check(root / "games" / game_id, [&, game_id](const std::vector<const char*>& flags) {
-      // A case that names an application of its own runs with that one alone.
-      const bool own_application =
-          std::any_of(flags.begin(), flags.end(), [](const char* flag) { return std::string_view(flag) == "-c"; });
-      // A shared case sets the worker's guard variable in this process; the launch gets it.
-      return run_clean(
-          game_id,
-          flags,
-          std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"),
-          nullptr,
-          /*append_calibration_config=*/!own_application);
-    });
-  };
-  if (!shared("clean-not-a-map", hm::cli_test::CheckConfigurationMustBeMap) ||
-      !shared("clean-pending-sampling", hm::cli_test::CheckPendingSampling) ||
-      !shared("clean-unrecorded-sampling", hm::cli_test::CheckUnrecordedSampling) ||
-      !shared("clean-unrecorded-count-selection", hm::cli_test::CheckUnrecordedCountBesideSelection) ||
-      !shared("clean-fresh-sampling", hm::cli_test::CheckFreshSampling) ||
-      !shared("clean-no-settings", hm::cli_test::CheckNoSettingsCreated) ||
-      !shared("clean-baseline-count", hm::cli_test::CheckBaselineFrameCount) ||
-      !shared("clean-inherited-reference", hm::cli_test::CheckInheritedReference) ||
-      !shared("clean-empty-variables", hm::cli_test::CheckEmptyWorkerVariables) ||
-      !shared("clean-worker-guard", hm::cli_test::CheckWorkerGuard) ||
-      !shared("clean-live-authorization", hm::cli_test::CheckLiveAuthorization) ||
-      !shared("clean-interrupted-edit", hm::cli_test::CheckInterruptedEdit) ||
-      !shared("clean-unreadable-reference", hm::cli_test::CheckUnreadableReference) ||
-      !shared("clean-finished-guard", hm::cli_test::CheckGuardOnFinishedCalibration) ||
-      !shared("clean-reserved-reference-edit", hm::cli_test::CheckReservedReferenceEdit) ||
-      !shared("clean-malformed-sampling", hm::cli_test::CheckMalformedSampling) ||
-      !shared("clean-stamp-options", hm::cli_test::CheckStampOptions) ||
-      !shared("clean-reserved-start", hm::cli_test::CheckReservedPlaybackStart) ||
-      !shared("clean-stage-owner", hm::cli_test::CheckStageOwnsCleanup) ||
-      !shared("clean-stamp-kept", hm::cli_test::CheckStampKept) ||
-      !shared("clean-flag-values", hm::cli_test::CheckFlagValues) ||
-      !shared("clean-reference-cleanups", hm::cli_test::CheckReferenceCleanups) ||
-      !shared("clean-launch-sampling", hm::cli_test::CheckLaunchSampling) ||
-      !shared("clean-start-spellings", hm::cli_test::CheckReservedStartSpellings) ||
-      !shared("clean-unreserved-reference", hm::cli_test::CheckUnreservedReference) ||
-      !shared("clean-view-edit-reference", hm::cli_test::CheckViewEditReference) ||
-      !shared("clean-active-finished", hm::cli_test::CheckActiveStitcherOnFinished)) {
-    std::cerr << "FAIL: the NVIDIA cleaner decided a shared cleanup case differently\n";
-    fs::remove_all(root);
-    return 1;
-  }
-  // What a cleanup prints: the launch's standard output goes to a file for these.
-  const hm::cli_test::Reporter report = [&](const std::vector<std::string>& flags, bool& ok) {
-    std::vector<const char*> raw;
-    for (const auto& flag : flags)
-      raw.push_back(flag.c_str());
-    output_capture = root / "report.stdout";
-    ok = run_clean("clean-report", raw, nullptr);
-    std::ifstream input(output_capture);
-    output_capture.clear();
-    return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-  };
-  if (!hm::cli_test::CheckCleanupReport(
-          root / "games/clean-report",
-          [&](const std::vector<const char*>& flags) { return run_clean("clean-report", flags, nullptr); },
-          report)) {
-    std::cerr << "FAIL: the NVIDIA cleaner did not report its cleanup as the shared case says\n";
-    fs::remove_all(root);
-    return 1;
-  }
-  const bool selection_replaced = hm::cli_test::CheckSelectedCleanup(
-      root / "games/clean-selected",
-      [&](const std::vector<const char*>& flags) { return run_clean("clean-selected", flags, nullptr); });
+  note("own cases, continued");
   // A cleanup that names no game is refused, and its reference edit has no game to write into:
   // the games' root gets no state of its own.
   if (run_clean(nullptr, {"--clean", "--stitch-frame-time=00:00:02"}, nullptr) || last_exit_code != 3 ||
@@ -521,7 +606,7 @@ int main(int argc, char** argv) {
   const bool no_asset_download = !fs::exists(root / "home" / ".hstream" / "models");
   fs::remove_all(root);
   if (!full_clean_ok || !default_config_from_executable || !partial_clean_ok || !synchronization_preserved ||
-      !selection_replaced || !combined_clean_ok || !mismatched_runtime_token_rejected || !incomplete_context_skipped ||
+      !combined_clean_ok || !mismatched_runtime_token_rejected || !incomplete_context_skipped ||
       !incomplete_subconfig_skipped || !configure_only_clean_ok || !one_pass_clean_ok || !malformed_camera_ignored ||
       !missing_tracker_ignored || !no_asset_download) {
     std::cerr << "FAIL: clean-only modes must respect dependency boundaries without downloading pretrained models\n";
@@ -540,5 +625,6 @@ int main(int argc, char** argv) {
               << refused_output;
     return 1;
   }
+  note("passed");
   return 0;
 }
