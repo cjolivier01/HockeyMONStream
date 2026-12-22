@@ -976,6 +976,15 @@ cc_library(
     ],
 )
 
+# The small saved calibration the stitcher's tests load, for the tests of other packages.
+cc_library(
+    name = "saved_stitcher_test_game",
+    testonly = True,
+    hdrs = ["SavedStitcherTestGame.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["//src/libs/stitching:homography_maps", "@opencv_linux//:opencv"],
+)
+
 cc_test(
     name = "amd_calibration_graph_test",
     srcs = ["AmdCalibrationGraphTest.cpp"],

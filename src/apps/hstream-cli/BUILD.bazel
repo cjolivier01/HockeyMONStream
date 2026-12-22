@@ -223,6 +223,39 @@ HSTREAM_CLI_BACKEND_SRCS = select({
     "//conditions:default": HSTREAM_CLI_SRCS,
 })
 
+# The player frame scan of Stitching Experiments, as both applications run it: the gate, the
+# observer, the report and the detector identities. The NVIDIA application compiles these
+# sources itself, among HSTREAM_CLI_SRCS. The AMD application and the scan's own test take
+# them from here.
+PLAYER_FRAME_SCAN_SRCS = ["PlayerFrameScan.cpp", "PlayerFrameDetectorIdentity.cpp", "OnnxExternalData.cpp"]
+PLAYER_FRAME_SCAN_HDRS = [
+    "PlayerFrameScan.h", "PlayerFrameScanMask.h", "PlayerFrameScanTiming.h",
+    "PlayerFrameDetectorIdentity.h", "OnnxExternalData.h",
+]
+
+cc_library(
+    name = "player_frame_scan",
+    srcs = PLAYER_FRAME_SCAN_SRCS,
+    hdrs = PLAYER_FRAME_SCAN_HDRS,
+    linkopts = ["-lcrypto", "-ldl"],
+    deps = [
+        "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
+        "//src/libs/common:status_macros",
+        "//src/libs/common:stitching_frame_pair_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:hugin_project",
+        "//src/libs/stitching:player_frame_overlap",
+        "//src/libs/stitching:player_frame_selection",
+        "//src/libs/stitching:stitched_output_generation_meta",
+        "//src/libs/stitching:stitching_core",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@gstreamer",
+        "@yaml-cpp",
+    ],
+)
+
 filegroup(
     name = "runtime_sources",
     srcs = HSTREAM_CLI_BACKEND_SRCS + select({
@@ -901,6 +934,25 @@ cc_test(
     ],
     deps = [
         "@yaml-cpp",
+    ],
+)
+
+# The scan as both applications run it, on stand-ins for the detector and the rink filter.
+cc_test(
+    name = "player_frame_scan_test",
+    srcs = ["PlayerFrameScanTest.cpp"],
+    deps = [
+        ":player_frame_scan",
+        "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
+        "//src/libs/common:stitching_frame_pair_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/program:saved_stitcher_test_game",
+        "//src/libs/stitching:hugin_project",
+        "//src/libs/stitching:player_frame_selection",
+        "//src/libs/stitching:stitched_output_generation_meta",
+        "//src/libs/stitching:stitching_core",
+        "@gstreamer",
+        "@opencv_linux//:opencv",
     ],
 )
 
