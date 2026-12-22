@@ -80,6 +80,15 @@ int main() {
         Check(
             !parse({std::string("--stitch-rotate-degrees=") + unread}).ok(),
             "A rotation that is no finite number was accepted");
+      // A benchmark measures the default runner's stitch stage, which does not rotate, so it takes no
+      // rotation: one it accepted would be measured as if it were not there.
+      for (const auto* benchmark : {"--benchmark-stitching", "--benchmark-detection"}) {
+        Check(parse({benchmark, "-t", "5"}).ok(), "A benchmark without a rotation was refused");
+        for (const auto* angle : {"3", "0"})
+          Check(
+              !parse({benchmark, "-t", "5", std::string("--stitch-rotate-degrees=") + angle}).ok(),
+              "A benchmark took a rotation it does not apply");
+      }
     }
     {
       // A cleanup opens no sink and takes every application stage; Play takes one of each.

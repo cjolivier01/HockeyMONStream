@@ -265,6 +265,10 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     Require(
         !(raw.calibration_only || raw.force_reconfigure) || !(raw.benchmark_stitching || raw.benchmark_detection),
         "Benchmarks require a saved calibration");
+    // A benchmark measures the default runner's stitch stage, which does not rotate.
+    Require(
+        !raw.rotation || !(raw.benchmark_stitching || raw.benchmark_detection),
+        "Benchmarks measure the unrotated stitch and take no --stitch-rotate-degrees");
     if (raw.show_scale != -1) {
       Require(
           std::isfinite(raw.show_scale) && raw.show_scale >= 0 && raw.calibration_only,
