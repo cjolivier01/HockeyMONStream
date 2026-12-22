@@ -67,9 +67,11 @@ if __name__ == "__main__":
     lifecycle = harness()
     # `native_preview_size` is what says how large a preview's picture must be. It needs no clip. These are the
     # sizes the streaming runner gave Program's picture, two panoramas and a camera's picture under the budget
-    # the preview cases name, on an RX 9060 XT; a picture the budget has room for keeps its own size.
+    # the preview cases name, on an RX 9060 XT; a picture the budget has room for keeps its own size, and one
+    # wider than a side may be is fitted to the side. `preview_resolution_test` holds the C++ rule, of which the
+    # function is a copy, to the same six pairs: change one list and the other.
     for picture, shown in (((3840, 2160), (1192, 670)), ((12348, 3258), (1778, 468)), ((12050, 3258), (1736, 468)),
-                           ((7680, 4320), (1192, 670)), ((640, 360), (640, 360))):
+                           ((7680, 4320), (1192, 670)), ((640, 360), (640, 360)), ((32768, 8), (16384, 4))):
         assert lifecycle.native_preview_size(picture) == shown, (picture, lifecycle.native_preview_size(picture), shown)
     # The clips are made with ffmpeg's own sources and x264. A host that cannot make them says which it lacks.
     missing = capabilities()
