@@ -1538,7 +1538,18 @@ QJsonObject scoreboard_camera_preview(const Request& request, QJsonArray& artifa
 }
 
 QJsonObject scoreboard_layout_frame(const Request& request, QJsonArray& artifacts) {
-  const auto& payload = request.payload;
+  auto payload = request.payload;
+  std::optional<int64_t> playback_start;
+  if (payload.contains("playback_start_ns")) {
+    require(!payload.contains("uri"), "Independent scoreboard time must come from the camera request");
+    const auto text = RequiredString(payload, "playback_start_ns", 19).toStdString();
+    int64_t start = 0;
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), start);
+    require(parsed.ec == std::errc() && parsed.ptr == text.data() + text.size() && start >= 0,
+            "Invalid scoreboard playback start");
+    playback_start = start;
+    payload.remove("playback_start_ns");
+  }
   require(
       payload.value("flip_horizontal").isBool() && payload.value("flip_vertical").isBool(),
       "Missing scoreboard orientation");
@@ -1633,7 +1644,7 @@ QJsonObject scoreboard_layout_frame(const Request& request, QJsonArray& artifact
     require(fs::is_regular_file(state / "config.yaml"), "Missing staged scoreboard configuration");
   }
   auto still = take(
-      hm::scoreboard::ReadLayoutFrame(request.game, board, time, [] { return interrupted != 0; }, &program_inputs));
+      hm::scoreboard::ReadLayoutFrame(request.game, board, time, [] { return interrupted != 0; }, &program_inputs, playback_start));
   for (const auto& pin : pins)
     pin->Verify();
   constexpr char name[] = "scoreboard-layout-frame.png";
