@@ -191,7 +191,11 @@ absl::StatusOr<VideoStill> ReadVideoStill(
   if (result < 0)
     return reader.Error("Cannot configure camera preview", result);
   reader.decoder->pkt_timebase = stream->time_base;
-  reader.decoder->thread_count = 1;
+  // An 8K HEVC seek can span a full second of frames between the previous
+  // keyframe and the requested timestamp. Bound decoder parallelism rather
+  // than letting FFmpeg allocate a frame worker per host CPU. A live source
+  // or first-frame request needs no frame-thread queue.
+  reader.decoder->thread_count = !live && time_ns > 0 ? 4 : 1;
   reader.decoder->max_pixels = maximum_source_pixels;
   if ((result = avcodec_open2(reader.decoder, codec, nullptr)) < 0)
     return reader.Error("Cannot open camera preview decoder", result);
