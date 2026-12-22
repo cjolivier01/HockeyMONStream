@@ -1,5 +1,7 @@
 #include "hstream/src/libs/media/VideoStill.h"
 
+#include "hstream/src/libs/media/DisplayMatrix.h"
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -7,6 +9,7 @@ extern "C" {
 }
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <vector>
 
@@ -18,6 +21,7 @@ struct Reader {
   AVCodecContext* decoder{};
   AVPacket* packet{av_packet_alloc()};
   AVFrame* frame{av_frame_alloc()};
+  AVFrame* rgba{av_frame_alloc()};
   SwsContext* scaler{};
   Clock::time_point deadline;
   const std::function<bool()>& cancelled;
@@ -31,6 +35,7 @@ struct Reader {
   }
   ~Reader() {
     sws_freeContext(scaler);
+    av_frame_free(&rgba);
     av_frame_free(&frame);
     av_packet_free(&packet);
     avcodec_free_context(&decoder);
@@ -61,7 +66,8 @@ absl::StatusOr<VideoStill> ReadVideoStill(
     int64_t maximum_source_pixels,
     int64_t timeout_ns,
     const std::function<bool()>& cancelled,
-    std::optional<VideoStillRegion> region) {
+    std::optional<VideoStillRegion> region,
+    const VideoStillCrop& select_crop) {
   if (time_ns < 0 || timeout_ns <= 0 || maximum_dimension < 2 || maximum_dimension > 8192 ||
       maximum_source_pixels < 4 || maximum_source_pixels > INT_MAX / 4)
     return absl::InvalidArgumentError("Invalid camera preview bounds");
@@ -70,7 +76,7 @@ absl::StatusOr<VideoStill> ReadVideoStill(
            : !std::filesystem::is_regular_file(source, error))
     return absl::InvalidArgumentError("Camera preview requires a recording or RTSP feed");
   Reader reader(timeout_ns, cancelled);
-  if (!reader.format || !reader.packet || !reader.frame)
+  if (!reader.format || !reader.packet || !reader.frame || !reader.rgba)
     return absl::ResourceExhaustedError("Cannot allocate camera preview reader");
   auto status = reader.Check();
   if (!status.ok())
@@ -102,6 +108,17 @@ absl::StatusOr<VideoStill> ReadVideoStill(
   if ((parameters->codec_id != AV_CODEC_ID_H264 && parameters->codec_id != AV_CODEC_ID_HEVC) || parameters->width < 2 ||
       parameters->height < 2 || int64_t(parameters->width) * parameters->height > maximum_source_pixels)
     return absl::InvalidArgumentError("Camera preview requires bounded H.264 or HEVC video");
+  if (select_crop) {
+    if (region)
+      return absl::InvalidArgumentError("Choose one camera crop");
+    const auto display = StreamDisplayTransform(*stream);
+    if (!display.ok())
+      return display.status();
+    const auto crop = select_crop(parameters->width, parameters->height, *display);
+    if (!crop.ok())
+      return crop.status();
+    region = *crop;
+  }
   const auto* codec = avcodec_find_decoder(parameters->codec_id);
   reader.decoder = avcodec_alloc_context3(codec);
   if (!codec || !reader.decoder)
@@ -202,11 +219,21 @@ absl::StatusOr<VideoStill> ReadVideoStill(
         height,
         av_rescale_q(pts - origin, stream->time_base, AVRational{1, 1000000000}),
         {}};
-    output.rgba.resize(size_t(width) * height * 4);
-    uint8_t* planes[]{output.rgba.data(), nullptr, nullptr, nullptr};
-    int strides[]{width * 4, 0, 0, 0};
-    if (sws_scale(reader.scaler, frame->data, frame->linesize, 0, frame->height, planes, strides) != height)
+    // FFmpeg provides both the row alignment and tail padding required by its
+    // optimized conversion kernels. The editor consumes packed RGBA rows.
+    AVFrame* rgba = reader.rgba;
+    rgba->format = AV_PIX_FMT_RGBA;
+    rgba->width = width;
+    rgba->height = height;
+    if (av_frame_get_buffer(rgba, 0) < 0)
+      return absl::ResourceExhaustedError("Cannot allocate the camera preview conversion frame");
+    if (sws_scale(reader.scaler, frame->data, frame->linesize, 0, frame->height, rgba->data, rgba->linesize) != height)
       return absl::DataLossError("Incomplete camera preview conversion");
+    const size_t row_bytes = size_t(width) * 4;
+    output.rgba.resize(row_bytes * height);
+    for (int y = 0; y < height; ++y) {
+      std::memcpy(output.rgba.data() + y * row_bytes, rgba->data[0] + size_t(y) * rgba->linesize[0], row_bytes);
+    }
     status = reader.Check();
     if (!status.ok())
       return status;

@@ -1347,7 +1347,7 @@ std::atomic<uint64_t> fingerprint_passes{0};
 
 absl::StatusOr<StitchArtifactFingerprint> stitch_artifact_fingerprint_impl(
     const fs::path& game_dir,
-    bool retain_descriptors) {
+    bool retain_descriptors, const std::function<bool()>& cancelled = {}) {
   fingerprint_passes.fetch_add(1, std::memory_order_relaxed);
   StitchArtifactFingerprint result;
   EVP_MD_CTX* context = EVP_MD_CTX_new();
@@ -1424,6 +1424,8 @@ absl::StatusOr<StitchArtifactFingerprint> stitch_artifact_fingerprint_impl(
     std::vector<unsigned char> buffer(1024 * 1024);
     uint64_t offset = 0;
     while (offset < static_cast<uint64_t>(before.st_size)) {
+      if (cancelled && cancelled())
+        return absl::CancelledError("Stitching calibration check cancelled");
       const size_t requested =
           static_cast<size_t>(std::min<uint64_t>(buffer.size(), static_cast<uint64_t>(before.st_size) - offset));
       const ssize_t count = ::pread(descriptor, buffer.data(), requested, static_cast<off_t>(offset));
@@ -1474,8 +1476,8 @@ absl::StatusOr<StitchArtifactFingerprint> stitch_artifact_fingerprint_impl(
   return result;
 }
 
-absl::StatusOr<std::string> stitch_artifact_fingerprint(const fs::path& game_dir) {
-  auto fingerprint = stitch_artifact_fingerprint_impl(game_dir, /*retain_descriptors=*/false);
+absl::StatusOr<std::string> stitch_artifact_fingerprint(const fs::path& game_dir, const std::function<bool()>& cancelled = {}) {
+  auto fingerprint = stitch_artifact_fingerprint_impl(game_dir, /*retain_descriptors=*/false, cancelled);
   if (!fingerprint.ok())
     return fingerprint.status();
   return std::move(fingerprint->value);
@@ -2461,7 +2463,8 @@ absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> try_lock_canvas_co
   return lock;
 }
 
-absl::StatusOr<std::string> stitch_artifact_generation_id_locked(const fs::path& game) {
+namespace {
+absl::StatusOr<std::string> resolve_generation_locked(const fs::path& game, bool publish, const std::function<bool()>& cancelled = {}) {
   const fs::path game_dir = hm::game_storage::StateDirectory(game);
   const bool unreliable_filesystem = stitch_filesystem_has_unreliable_metadata(game_dir);
   auto identity = read_stitch_generation_artifact(game_dir / kStitchGenerationArtifact);
@@ -2470,7 +2473,7 @@ absl::StatusOr<std::string> stitch_artifact_generation_id_locked(const fs::path&
       auto bindings = stitch_artifact_stat_id(game_dir, StitchStatIdentityFormat::kBinding);
       if (!bindings.ok())
         return bindings.status();
-      auto fingerprint = stitch_artifact_fingerprint(game_dir);
+      auto fingerprint = stitch_artifact_fingerprint(game_dir, cancelled);
       if (!fingerprint.ok())
         return fingerprint.status();
       auto verified_bindings = stitch_artifact_stat_id(game_dir, StitchStatIdentityFormat::kBinding);
@@ -2479,6 +2482,8 @@ absl::StatusOr<std::string> stitch_artifact_generation_id_locked(const fs::path&
       if (*verified_bindings != *bindings)
         return absl::AbortedError("Hugin artifacts changed while adopting their generation identity");
       const std::string logical_id = content_scoped_stitch_generation_id(*fingerprint);
+      if (!publish)
+        return logical_id;
       auto status = publish_stitch_file_atomically(
           game_dir / kStitchGenerationArtifact,
           serialize_stitch_generation_identity(logical_id, *bindings, *fingerprint));
@@ -2515,7 +2520,7 @@ absl::StatusOr<std::string> stitch_artifact_generation_id_locked(const fs::path&
     recorded_fingerprint = std::move(parsed->fingerprint);
   }
 
-  auto fingerprint = stitch_artifact_fingerprint(game_dir);
+  auto fingerprint = stitch_artifact_fingerprint(game_dir, cancelled);
   if (!fingerprint.ok())
     return fingerprint.status();
   auto verified_bindings = stitch_artifact_stat_id(game_dir, StitchStatIdentityFormat::kBinding);
@@ -2524,18 +2529,30 @@ absl::StatusOr<std::string> stitch_artifact_generation_id_locked(const fs::path&
   if (*verified_bindings != *bindings)
     return absl::AbortedError("Hugin artifacts changed while resolving their generation identity");
   if (!recorded_fingerprint.empty() && recorded_fingerprint != *fingerprint) {
+    if (!publish)
+      return absl::AbortedError("Stitching artifact contents changed after calibration");
     auto replacement_logical_id = random_stitch_logical_generation_id();
     if (!replacement_logical_id.ok())
       return replacement_logical_id.status();
     logical_id = std::move(*replacement_logical_id);
   }
-  if (bindings_match && recorded_fingerprint == *fingerprint)
+  if (!publish || (bindings_match && recorded_fingerprint == *fingerprint))
     return logical_id;
   auto status = publish_stitch_file_atomically(
       game_dir / kStitchGenerationArtifact, serialize_stitch_generation_identity(logical_id, *bindings, *fingerprint));
   if (!status.ok())
     return status;
   return logical_id;
+}
+
+} // namespace
+
+absl::StatusOr<std::string> stitch_artifact_generation_id_locked(const fs::path& game) {
+  return resolve_generation_locked(game, true);
+}
+
+absl::StatusOr<std::string> inspect_stitch_artifact_generation_id_locked(const fs::path& game, const std::function<bool()>& cancelled) {
+  return resolve_generation_locked(game, false, cancelled);
 }
 
 absl::StatusOr<StitchArtifactContentIdentity> stitch_artifact_content_identity_locked(

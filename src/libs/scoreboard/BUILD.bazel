@@ -353,13 +353,14 @@ cc_library(
 
 cc_library(
     name = "layout_frame",
-    srcs = ["LayoutFrame.cpp"],
-    hdrs = ["LayoutFrame.h"],
-    linkopts = ["-lpng"],
+    srcs = ["LayoutFrame.cpp", "LayoutFrameSource.cpp"],
+    hdrs = ["LayoutFrame.h", "LayoutFrameSource.h"],
+    linkopts = ["-lpng", "-ltiff"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
         ":camera_region",
+        ":map_frame",
         ":rectangle",
         "//src/libs/common:status_macros",
         "//src/libs/media:mp4_video_track",
@@ -375,4 +376,51 @@ cc_test(
     name = "layout_frame_test",
     srcs = ["LayoutFrameTest.cpp"],
     deps = [":layout_frame", "//src/libs/media:test_mp4", "@gstreamer", "@opencv_linux//:opencv"],
+)
+
+cc_library(
+    name = "layout_frame_eligibility",
+    srcs = ["LayoutFrameEligibility.cpp"],
+    hdrs = ["LayoutFrameEligibility.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":camera_config",
+        ":camera_region",
+        ":layout_frame",
+        ":map_frame",
+        "//src/libs/common:game_storage",
+        "//src/libs/common:status_macros",
+        "//src/libs/media:mp4_video_track",
+        "//src/libs/stitching:calibration_image_limits",
+        "//src/libs/stitching:stitching_core",
+        "@glib",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "layout_frame_eligibility_test",
+    srcs = ["LayoutFrameEligibilityTest.cpp"],
+    deps = [":layout_frame_eligibility", "//src/libs/media:test_mp4", "@opencv_linux//:opencv"],
+)
+
+cc_library(
+    name = "map_frame",
+    srcs = ["ScoreboardMapFrame.cpp"],
+    hdrs = ["ScoreboardMapFrame.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/common:game_storage",
+        "//src/libs/common:status_macros",
+        "//src/libs/media:mp4_video_track",
+        "//src/libs/media:stereo_frame_plan",
+        "//src/libs/media:video_still",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:remap_tiff",
+        "//src/libs/stitching:stitching_core",
+        "@opencv_linux//:opencv",
+        "@yaml-cpp",
+    ],
 )

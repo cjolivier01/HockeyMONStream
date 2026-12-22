@@ -1550,6 +1550,7 @@ QJsonObject scoreboard_layout_frame(const Request& request, QJsonArray& artifact
   camera["enabled"] = independent;
   int64_t time = 0;
   std::vector<std::unique_ptr<PinnedArchive>> pins;
+  hm::scoreboard::LayoutFrameProgramInputs program_inputs;
   if (independent) {
     require(
         payload.size() == 6 && payload.value("source_dimensions").isArray() && payload.value("polygon").isArray(),
@@ -1575,16 +1576,64 @@ QJsonObject scoreboard_layout_frame(const Request& request, QJsonArray& artifact
       time = 0;
     }
   } else {
-    require(
-        payload.size() == 2 && request.authorized_media.isEmpty() && request.runtime.isEmpty(),
-        "Unexpected stitched scoreboard input");
+    if (payload.contains("program_uri")) {
+      const auto dimensions = payload.value("program_dimensions").toArray();
+      require(payload.size() == (payload.contains("program_dimensions") ? 4 : 3), "Invalid single Program input");
+      if (payload.contains("program_dimensions") && !payload.value("program_dimensions").isNull()) {
+        require(dimensions.size() == 2, "Invalid single Program canvas size");
+        program_inputs.single_width = dimensions.at(0).toInt();
+        program_inputs.single_height = dimensions.at(1).toInt();
+        require(
+            program_inputs.single_width >= 2 && program_inputs.single_height >= 2,
+            "Invalid single Program canvas size");
+      }
+      auto& single = program_inputs.sources["single"];
+      if (payload.value("program_uri").isNull()) {
+        require(
+            request.runtime.size() == 1 && request.runtime.contains("scoreboard_media"),
+            "Missing single Program recording");
+        pins = pin_scoreboard_media(request);
+        for (const auto& pin : pins)
+          single.push_back(pin->path().string());
+      } else {
+        require(
+            request.runtime.isEmpty() && request.authorized_media.isEmpty(), "Live Program cannot use recording paths");
+        const auto uri = RequiredString(payload, "program_uri", 4096);
+        require(uri.startsWith("rtsp://") || uri.startsWith("rtsps://"), "Program preview requires RTSP");
+        single.push_back(uri.toStdString());
+      }
+    } else if (request.runtime.contains("program_media")) {
+      const auto groups = request.runtime.value("program_media").toObject();
+      require(payload.size() == 2 && request.runtime.size() == 1 && groups.size() == 2, "Invalid paired Program input");
+      QJsonArray all;
+      for (const auto* name : {"left", "right"}) {
+        const auto group = groups.value(name).toArray();
+        require(!group.isEmpty(), "Missing paired Program source");
+        for (const auto& item : group)
+          all.append(item);
+      }
+      Request flattened = request;
+      flattened.runtime = QJsonObject{{"scoreboard_media", all}};
+      pins = pin_scoreboard_media(flattened);
+      size_t index = 0;
+      for (const auto* name : {"left", "right"}) {
+        auto& sources = program_inputs.sources[name];
+        for (int i = 0; i < groups.value(name).toArray().size(); ++i)
+          sources.push_back(pins.at(index++)->path().string());
+      }
+    } else {
+      require(
+          payload.size() == 2 && request.authorized_media.isEmpty() && request.runtime.isEmpty(),
+          "Unexpected stitched scoreboard input");
+    }
     const auto state = Contained(request.game, "_hockeymon");
     require(state == request.game / "_hockeymon" && fs::is_directory(state), "Missing private staged scoreboard state");
     for (const auto& entry : fs::directory_iterator(state))
       require(!entry.is_symlink(), "Staged scoreboard calibration contains a symbolic link");
     require(fs::is_regular_file(state / "config.yaml"), "Missing staged scoreboard configuration");
   }
-  auto still = take(hm::scoreboard::ReadLayoutFrame(request.game, board, time, [] { return interrupted != 0; }));
+  auto still = take(
+      hm::scoreboard::ReadLayoutFrame(request.game, board, time, [] { return interrupted != 0; }, &program_inputs));
   for (const auto& pin : pins)
     pin->Verify();
   constexpr char name[] = "scoreboard-layout-frame.png";

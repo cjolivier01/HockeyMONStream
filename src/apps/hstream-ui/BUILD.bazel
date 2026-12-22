@@ -1157,6 +1157,7 @@ cc_library(
         "@yaml-cpp",
         ":scoreboard_camera_dialog",
         ":scoreboard_layout_dialog",
+        "//src/libs/scoreboard:layout_frame_eligibility",
     ] + select({
         "//:use_hip": [],
         "//conditions:default": [":camera_experiment_dialog", ":highlights_dialog"],
@@ -2123,6 +2124,7 @@ cc_test(
     deps = [
         ":hstream_window",
         ":value_control_wheel",
+        "@qt//:qt_test",
         "@qt//:qt_widgets",
         "@yaml-cpp",
     ],
@@ -2236,4 +2238,28 @@ cc_test(
     env_inherit = ["PATH"],
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [":scoreboard_layout_dialog", ":value_control_wheel", "@qt//:qt_widgets", "@qt//:qt_test"],
+)
+
+cc_test(
+    name = "web_scoreboard_map_test",
+    srcs = ["WebScoreboardMapTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"] + select({
+        "//:use_hip": [],
+        "//conditions:default": ["$(location :hstream-web-job)"],
+    }),
+    data = ["//configs:baseline.yaml"] + select({
+        "//:use_hip": [],
+        "//conditions:default": [":hstream-web-job"],
+    }),
+    copts = COMMON_COPTS,
+    linkopts = ["-ltiff"],
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        "//src/libs/media:test_mp4",
+        "//src/libs/media:video_still",
+        "//src/libs/scoreboard:layout_frame",
+        "//src/libs/stitching:stitching_core",
+        "@opencv_linux//:opencv",
+        "@qt//:qt_core",
+    ],
 )

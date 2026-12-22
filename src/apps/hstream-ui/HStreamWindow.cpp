@@ -15,6 +15,7 @@
 #include "hstream/src/libs/program/RotationControls.h"
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
+#include "hstream/src/libs/scoreboard/LayoutFrameEligibility.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -71,6 +72,7 @@
 #include <QtCore/QEventLoop>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QFileSystemWatcher>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -4096,6 +4098,13 @@ YAML::Node merge_yaml_maps(const YAML::Node& input_base, const YAML::Node& input
   return result;
 }
 
+YAML::Node scoreboard_layout_config(const QString& game, const YAML::Node& baseline) {
+  const auto path = QDir(game).filePath("_hockeymon/config.yaml");
+  if (!QFileInfo::exists(path))
+    return YAML::Clone(baseline["rink"]["scoreboard"]);
+  return merge_yaml_maps(baseline, YAML::LoadFile(path.toStdString()))["rink"]["scoreboard"];
+}
+
 // Remove equal leaves and empty maps, preserving explicit nulls and sequences.
 YAML::Node preset_difference(const YAML::Node& values, const YAML::Node& baseline) {
   YAML::Node result(YAML::NodeType::Map);
@@ -5064,7 +5073,11 @@ HStreamWindow::HStreamWindow(QWidget* parent, const hm::ui::BackendOptions& back
   auto* admission_poll = new QTimer(this);
   admission_poll->setObjectName("gameOperationPoll");
   admission_poll->setInterval(baseline_config_["workflow"]["poll_interval_ms"].as<int>());
-  connect(admission_poll, &QTimer::timeout, this, [this] { updateRunControls(); });
+  connect(admission_poll, &QTimer::timeout, this, [this] {
+    updateRunControls();
+    if (scoreboard_layout_probe_due_)
+      checkScoreboardLayoutAvailability();
+  });
   admission_poll->start();
 
   connect(preview_tabs_, &QTabWidget::currentChanged, this, [this](int) {
@@ -5493,6 +5506,10 @@ void HStreamWindow::loadBaselineDefaults() {
 }
 
 HStreamWindow::~HStreamWindow() {
+  if (scoreboard_layout_probe_) {
+    scoreboard_layout_probe_->requestInterruption();
+    scoreboard_layout_probe_->wait();
+  }
   detachProgramMonitor();
   stopSourceCamera();
   // The durable record remains authoritative if closing cannot prove shutdown.
@@ -5549,6 +5566,12 @@ HStreamWindow::~HStreamWindow() {
 }
 
 bool HStreamWindow::eventFilter(QObject* watched, QEvent* event) {
+  // A network filesystem can miss local watch notifications. Recheck when the
+  // operator approaches the button or returns to this window.
+  if (scoreboard_manage_layouts_ &&
+      ((watched == scoreboard_manage_layouts_ && event->type() == QEvent::Enter) ||
+       (watched == this && event->type() == QEvent::WindowActivate)))
+    checkScoreboardLayoutAvailability();
   if (watched == start_button_) {
     const auto type = event->type();
     if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick || type == QEvent::MouseButtonRelease) {
@@ -7402,6 +7425,9 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   scoreboard_layout_path_->setMaximumWidth(330);
   scoreboard_manage_layouts_ = new QPushButton(action_icon(ActionIcon::Prepare), "Manage scoreboard layouts…");
   scoreboard_manage_layouts_->setObjectName("scoreboardManageLayouts");
+  scoreboard_layout_watcher_ = new QFileSystemWatcher(this);
+  connect(scoreboard_layout_watcher_, &QFileSystemWatcher::directoryChanged, this,
+          [this] { checkScoreboardLayoutAvailability(true); });
   connect(scoreboard_manage_layouts_, &QPushButton::clicked, this, &HStreamWindow::manageScoreboardLayouts);
   readings_row->addWidget(scoreboard_manage_layouts_);
   readings_row->addWidget(scoreboard_layout_path_);
@@ -17914,15 +17940,77 @@ void HStreamWindow::refreshScoreboardLayoutCatalog(const QString& selected) {
   updateScoreboardRinkLayout();
 }
 
+void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
+  if (!scoreboard_manage_layouts_)
+    return;
+  const QString game = !editing_defaults_ && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty()
+      ? gameDirectory(game_id_edit_->text().trimmed())
+      : QString();
+  // Local recording and calibration publications replace files atomically. Watch
+  // both directories so a newly created _hockeymon directory is picked up too.
+  if (game != scoreboard_layout_game_ || selectionChanged) {
+    QStringList paths;
+    if (!game.isEmpty()) {
+      paths << game;
+      const auto state = QDir(game).filePath("_hockeymon");
+      if (QFileInfo(state).isDir())
+        paths << state;
+    }
+    const auto previous = scoreboard_layout_watcher_->directories();
+    for (const auto& path : previous)
+      if (!paths.contains(path))
+        scoreboard_layout_watcher_->removePath(path);
+    for (const auto& path : paths)
+      if (!previous.contains(path))
+        scoreboard_layout_watcher_->addPath(path);
+    scoreboard_layout_probe_due_ = !game.isEmpty();
+    ++scoreboard_layout_revision_;
+    scoreboard_layout_game_ = game;
+    scoreboard_layout_reason_ = "Checking the game’s scoreboard frame…";
+    if (scoreboard_layout_probe_)
+      scoreboard_layout_probe_->requestInterruption();
+    updateScoreboardControls();
+  }
+  if (game.isEmpty() || scoreboard_layout_probe_ || scoreboard_layout_game_busy_ || !scoreboard_layout_combo_->isEnabled())
+    return;
+  // The game can live on network storage. Check its calibration off the UI thread
+  // and discard the result if the operator switches games or changes the camera.
+  YAML::Node baseline;
+  baseline["rink"]["scoreboard"] = YAML::Clone(baseline_config_["rink"]["scoreboard"]);
+  const auto revision = scoreboard_layout_revision_;
+  auto checked = std::make_shared<absl::Status>();
+  scoreboard_layout_probe_due_ = false;
+  auto* worker = QThread::create([game, baseline, checked] {
+    try {
+      const auto board = scoreboard_layout_config(game, baseline);
+      *checked = hm::scoreboard::CheckLayoutFrameEligibility(game.toStdString(), board, [] {
+        return QThread::currentThread()->isInterruptionRequested();
+      });
+    } catch (const std::exception& error) {
+      *checked = absl::InvalidArgumentError(std::string("Check the game configuration: ") + error.what());
+    }
+  });
+  scoreboard_layout_probe_ = worker;
+  connect(worker, &QThread::finished, this, [this, revision, checked] {
+    scoreboard_layout_probe_ = nullptr;
+    if (revision != scoreboard_layout_revision_) {
+      checkScoreboardLayoutAvailability();
+      return;
+    }
+    scoreboard_layout_reason_ = QString::fromStdString(std::string(checked->message()));
+    scoreboard_layout_probe_due_ = absl::IsUnavailable(*checked) || absl::IsAborted(*checked);
+    updateScoreboardControls();
+  });
+  connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+  worker->start();
+}
+
 void HStreamWindow::manageScoreboardLayouts() {
   const auto game = !editing_defaults_ && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty()
       ? gameDirectory(game_id_edit_->text().trimmed())
       : QString();
   try {
-    const auto configPath = QDir(game).filePath("_hockeymon/config.yaml");
-    const auto config = !game.isEmpty() && QFileInfo::exists(configPath) ? YAML::LoadFile(configPath.toStdString())
-                                                                         : YAML::Node(YAML::NodeType::Map);
-    auto board = merge_yaml_maps(baseline_config_, config)["rink"]["scoreboard"];
+    auto board = scoreboard_layout_config(game, baseline_config_);
     for (const auto& flip : scoreboard_flips_)
       board[flip.key] = flip.check->isChecked();
     const auto rink = rink_configuration_combo_ ? rink_configuration_combo_->currentData().toString() : QString();
@@ -18053,6 +18141,7 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   }
   scoreboard_layout_path_->setText(custom ? saved_scoreboard_layout_ : QString{});
   scoreboard_controls_status_->clear();
+  checkScoreboardLayoutAvailability(true);
   updateScoreboardControls();
 }
 
@@ -18072,7 +18161,18 @@ void HStreamWindow::updateScoreboardControls() {
   scoreboard_scale_spin_->setEnabled(editable);
   scoreboard_display_combo_->setEnabled(editable && !backend_.isHockeyMon());
   scoreboard_layout_combo_->setEnabled(editable && !backend_.isHockeyMon());
-  scoreboard_manage_layouts_->setEnabled(scoreboard_layout_combo_->isEnabled());
+  QString reason = scoreboard_layout_reason_;
+  if (editing_defaults_ || !game_id_edit_ || game_id_edit_->text().trimmed().isEmpty())
+    reason = "Select a game to manage its scoreboard layouts.";
+  else if (!editable || scoreboard_layout_game_busy_)
+    reason = "Finish or stop the current operation before managing scoreboard layouts.";
+  else if (backend_.isHockeyMon())
+    reason = "Choose the HStream backend to manage scoreboard layouts.";
+  else if (scoreboard_layout_game_ != gameDirectory(game_id_edit_->text().trimmed()))
+    reason = "Checking the game’s scoreboard frame…";
+  scoreboard_manage_layouts_->setEnabled(reason.isEmpty());
+  scoreboard_manage_layouts_->setToolTip(reason.isEmpty() ? "Open the layout editor with this game’s scoreboard frame." : reason);
+  scoreboard_manage_layouts_->setAccessibleDescription(scoreboard_manage_layouts_->toolTip());
   scoreboard_layout_path_->setVisible(scoreboard_layout_combo_->currentData() == "custom");
   scoreboard_layout_path_->setEnabled(scoreboard_layout_combo_->isEnabled());
   if (scoreboard_camera_button_)
@@ -18162,6 +18262,7 @@ void HStreamWindow::configureScoreboardCamera() {
           status = publish_yaml_config(path, config);
           if (status.ok())
             scoreboard_camera_config_ = YAML::Clone(dialog.selection());
+            checkScoreboardLayoutAvailability(true);
         }
       } catch (const std::exception& error) {
         status = absl::InternalError(error.what());
@@ -20133,6 +20234,7 @@ void HStreamWindow::updateRunControls() {
 
   if (backend_mode_)
     backend_mode_->setText(hockeyMonProgram() ? "Backend: hm-cli (Python)" : "Backend: hstream-cli");
+  scoreboard_layout_game_busy_ = external_operation || remote || !operation_token_.empty();
   updateScoreboardControls();
   updateStitchingStillPreview();
   const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;

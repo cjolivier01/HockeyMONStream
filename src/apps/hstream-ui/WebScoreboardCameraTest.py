@@ -80,7 +80,8 @@ with tempfile.TemporaryDirectory() as temporary:
             assert result.returncode != 0, name
             assert not (run / "scoreboard-camera.png").exists(), name
 
-    for name in ["camera-layout", "stitched-layout", "layout-unauthorized", "layout-stale", "layout-escape"]:
+    for name in ["camera-layout", "stitched-layout", "layout-unauthorized", "layout-stale", "layout-escape",
+                 "generated-single", "single-no-receipt", "single-unadmitted", "single-changed-geometry"]:
         run = root / name
         state = run / "game/_hockeymon"
         state.mkdir(parents=True)
@@ -88,7 +89,18 @@ with tempfile.TemporaryDirectory() as temporary:
         runtime = {}
         media = []
         corners = [[24, 12], [87, 12], [87, 43], [24, 43]]
-        if name in {"stitched-layout", "layout-escape"}:
+        if name.startswith("single-") or name == "generated-single":
+            # The staged config may retain original desktop path names. Only pinned media may be decoded.
+            saved = {"game": {"videos": {"single": str(source) if name == "single-unadmitted" else "/absent/desktop.mp4"}},
+                     "rink": {"scoreboard": {"perspective_polygon": corners}}}
+            (state / "config.yaml").write_text(json.dumps(saved))
+            if name != "single-unadmitted":
+                payload["program_uri"] = None
+                if name != "single-no-receipt":
+                    payload["program_dimensions"] = [400 if name == "single-changed-geometry" else 384, 216]
+                runtime["scoreboard_media"] = [{"path": str(source), "identity": identity}]
+                media = [str(source)]
+        elif name in {"stitched-layout", "layout-escape"}:
             saved = {"game": {"videos": {"single": "game.mp4"}},
                      "rink": {"scoreboard": {"perspective_polygon": corners}}}
             (state / "config.yaml").write_text(json.dumps(saved))
@@ -110,7 +122,7 @@ with tempfile.TemporaryDirectory() as temporary:
         result = subprocess.run([str(binary), "--request", str(path)], check=False, capture_output=True, text=True,
                                 timeout=20, env={**os.environ, "HM_CONFIG_ROOT": str(baseline.parent)})
         image = run / "scoreboard-layout-frame.png"
-        if name in {"camera-layout", "stitched-layout"}:
+        if name in {"camera-layout", "stitched-layout", "generated-single", "single-no-receipt"}:
             assert result.returncode == 0, result.stderr
             data = json.loads((run / "operation-data.json").read_text())
             assert data == {"version": 1, "preview": image.name, "width": 64, "height": 32,

@@ -1,6 +1,6 @@
 #include "hstream/src/libs/stitching/PlayerFrameOverlap.h"
 
-#include <tiffio.h>
+#include "hstream/src/libs/stitching/RemapTiff.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,91 +13,12 @@
 
 namespace hm::stitching {
 namespace {
-constexpr uint64_t kMaximumPixels = 256ULL * 1024 * 1024;
-constexpr int kMaximumDimension = 65536;
 constexpr uint16_t kUnmapped = 65535;
-using Tiff = std::unique_ptr<TIFF, decltype(&TIFFClose)>;
-
-struct Placement {
-  cv::Point2d position;
-  cv::Size size;
-};
-
 absl::Status invalid(const std::string& message) {
   return absl::FailedPreconditionError("Player overlap: " + message);
 }
-
-absl::Status validate_size(cv::Size size) {
-  if (size.width <= 0 || size.height <= 0 || size.width > kMaximumDimension || size.height > kMaximumDimension ||
-      static_cast<uint64_t>(size.width) * size.height > kMaximumPixels)
-    return invalid("mapping dimensions exceed bounds");
-  return absl::OkStatus();
-}
-
-absl::StatusOr<cv::Size> tiff_size(TIFF* tiff) {
-  uint32_t width = 0, height = 0;
-  if (!TIFFGetField(tiff, TIFFTAG_IMAGEWIDTH, &width) || !TIFFGetField(tiff, TIFFTAG_IMAGELENGTH, &height) ||
-      width > kMaximumDimension || height > kMaximumDimension)
-    return invalid("missing or oversized TIFF dimensions");
-  cv::Size size(static_cast<int>(width), static_cast<int>(height));
-  const auto status = validate_size(size);
-  if (!status.ok())
-    return status;
-  return size;
-}
-
-absl::StatusOr<Placement> read_placement(const std::filesystem::path& path) {
-  Tiff tiff(TIFFOpen(path.c_str(), "r"), &TIFFClose);
-  if (!tiff)
-    return invalid("cannot open placement TIFF " + path.string());
-  auto size = tiff_size(tiff.get());
-  if (!size.ok())
-    return size.status();
-  float x = 0, y = 0, rx = 0, ry = 0;
-  if (!TIFFGetField(tiff.get(), TIFFTAG_XPOSITION, &x) || !TIFFGetField(tiff.get(), TIFFTAG_YPOSITION, &y) ||
-      !TIFFGetField(tiff.get(), TIFFTAG_XRESOLUTION, &rx) || !TIFFGetField(tiff.get(), TIFFTAG_YRESOLUTION, &ry) ||
-      !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(rx) || !std::isfinite(ry) || rx <= 0 || ry <= 0)
-    return invalid("invalid placement TIFF offsets/resolution");
-  // The production placement reader multiplies these TIFF float tags as floats.
-  const float px = x * rx, py = y * ry;
-  if (!std::isfinite(px) || !std::isfinite(py) || std::abs(px) > 4.0 * kMaximumDimension ||
-      std::abs(py) > 4.0 * kMaximumDimension)
-    return invalid("placement offset exceeds bounds");
-  return Placement{{px, py}, *size};
-}
-
-absl::StatusOr<cv::Size> normalize_placements(std::array<Placement, 2>* placements) {
-  // Production keeps TIFF positions, normalized offsets and extent arithmetic
-  // in float. Widening before subtracting/adding can put an integer boundary
-  // just below its validated size (13009.999877 instead of 13010 on real maps).
-  const float min_x = std::min(
-      static_cast<float>((*placements)[0].position.x), static_cast<float>((*placements)[1].position.x));
-  const float min_y = std::min(
-      static_cast<float>((*placements)[0].position.y), static_cast<float>((*placements)[1].position.y));
-  float width = 0, height = 0;
-  for (auto& placement : *placements) {
-    auto status = validate_size(placement.size);
-    if (!status.ok())
-      return status;
-    placement.position.x = static_cast<float>(placement.position.x) - min_x;
-    placement.position.y = static_cast<float>(placement.position.y) - min_y;
-    if (!std::isfinite(placement.position.x) || !std::isfinite(placement.position.y))
-      return invalid("nonfinite mapping placement");
-    width = std::max(width, static_cast<float>(placement.position.x) + placement.size.width);
-    height = std::max(height, static_cast<float>(placement.position.y) + placement.size.height);
-  }
-  if (width < 1 || height < 1 || width > kMaximumDimension || height > kMaximumDimension)
-    return invalid("placed mapping canvas exceeds bounds");
-  // Match ControlMasks::canvas_width/height and ConfigureStitching's truncation.
-  const cv::Size size(static_cast<int>(width), static_cast<int>(height));
-  const auto status = validate_size(size);
-  if (!status.ok())
-    return status;
-  return size;
-}
-
 absl::StatusOr<cv::Size> mask_size(cv::Size canvas, size_t maximum) {
-  auto status = validate_size(canvas);
+  auto status = ValidateRemapSize(canvas);
   if (!status.ok())
     return status;
   if (maximum == 0 || maximum > 2048)
@@ -113,7 +34,7 @@ absl::StatusOr<cv::Size> mask_size(cv::Size canvas, size_t maximum) {
 // disappear as they can with nearest-neighbor mask resizing.
 class ValidityReducer {
  public:
-  ValidityReducer(Placement placement, cv::Size native, cv::Size reduced)
+  ValidityReducer(RemapPlacement placement, cv::Size native, cv::Size reduced)
       : placement_(placement), native_(native), mask_(reduced, CV_8UC1, cv::Scalar(255)) {
     for (int y = 0; y < mask_.rows; ++y) {
       auto* row = mask_.ptr<uint8_t>(y);
@@ -148,7 +69,7 @@ class ValidityReducer {
   }
 
  private:
-  Placement placement_;
+  RemapPlacement placement_;
   cv::Size native_;
   cv::Mat mask_;
 };
@@ -158,56 +79,11 @@ absl::Status read_remap_validity(
     cv::Size expected,
     int source_dimension,
     ValidityReducer* reducer) {
-  Tiff tiff(TIFFOpen(path.c_str(), "r"), &TIFFClose);
-  if (!tiff)
-    return invalid("cannot open remap TIFF " + path.string());
-  auto size = tiff_size(tiff.get());
-  if (!size.ok())
-    return size.status();
-  uint16_t samples = 0, bits = 0, format = 0, orientation = 0, planar = 0;
-  TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_SAMPLESPERPIXEL, &samples);
-  TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_BITSPERSAMPLE, &bits);
-  TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_SAMPLEFORMAT, &format);
-  TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_ORIENTATION, &orientation);
-  TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_PLANARCONFIG, &planar);
-  if (*size != expected || samples != 1 || bits != 16 || format != SAMPLEFORMAT_UINT ||
-      orientation != ORIENTATION_TOPLEFT || planar != PLANARCONFIG_CONTIG)
-    return invalid("remap TIFF format/size differs from placement");
-  const auto inspect = [&](const uint16_t* values, int count, int x, int y) {
-    for (int i = 0; i < count; ++i) {
+  return VisitRemapTiff(path, expected, cv::Rect({}, expected), [&](const uint16_t* values, int count, int x, int y) {
+    for (int i = 0; i < count; ++i)
       if (values[i] == kUnmapped || values[i] >= source_dimension)
         reducer->invalid_pixel(x + i, y);
-    }
-  };
-  if (TIFFIsTiled(tiff.get())) {
-    uint32_t width = 0, height = 0;
-    TIFFGetField(tiff.get(), TIFFTAG_TILEWIDTH, &width);
-    TIFFGetField(tiff.get(), TIFFTAG_TILELENGTH, &height);
-    const auto bytes = TIFFTileSize(tiff.get());
-    if (!width || !height || width > kMaximumDimension || height > kMaximumDimension || bytes <= 0 ||
-        static_cast<uint64_t>(bytes) > 16 * 1024 * 1024 || static_cast<uint64_t>(bytes) != width * uint64_t(height) * 2)
-      return invalid("remap tile exceeds bounded reader capacity");
-    std::vector<uint16_t> tile(static_cast<size_t>(bytes) / 2);
-    for (uint32_t y = 0; y < static_cast<uint32_t>(expected.height); y += height) {
-      for (uint32_t x = 0; x < static_cast<uint32_t>(expected.width); x += width) {
-        if (TIFFReadTile(tiff.get(), tile.data(), x, y, 0, 0) < bytes)
-          return invalid("cannot decode complete remap tile");
-        for (uint32_t yy = 0; yy < std::min(height, expected.height - y); ++yy)
-          inspect(tile.data() + yy * width, std::min(width, expected.width - x), x, y + yy);
-      }
-    }
-  } else {
-    const auto bytes = TIFFScanlineSize(tiff.get());
-    if (bytes != expected.width * 2)
-      return invalid("invalid remap scanline size");
-    std::vector<uint16_t> row(expected.width);
-    for (int y = 0; y < expected.height; ++y) {
-      if (TIFFReadScanline(tiff.get(), row.data(), static_cast<uint32_t>(y), 0) < 0)
-        return invalid("cannot decode remap scanline");
-      inspect(row.data(), expected.width, 0, y);
-    }
-  }
-  return absl::OkStatus();
+  });
 }
 
 absl::StatusOr<cv::Mat> rotate_validity(const cv::Mat& mask, cv::Size canvas, double rotation) {
@@ -261,14 +137,14 @@ absl::StatusOr<PlayerFrameOverlap> BuildPlayerFrameOverlap(
   auto status = validate_sources({maps[0].source_size, maps[1].source_size});
   if (!status.ok())
     return status;
-  std::array<Placement, 2> placements;
+  std::array<RemapPlacement, 2> placements;
   for (size_t camera = 0; camera < 2; ++camera) {
     if (maps[camera].x.empty() || maps[camera].x.type() != CV_16UC1 || maps[camera].y.type() != CV_16UC1 ||
         maps[camera].x.size() != maps[camera].y.size())
       return invalid("invalid X/Y remap planes");
     placements[camera] = {maps[camera].placement, maps[camera].x.size()};
   }
-  auto native = normalize_placements(&placements);
+  auto native = NormalizeRemapPlacements(&placements);
   if (!native.ok())
     return native.status();
   auto reduced = mask_size(effective_canvas, maximum_mask_dimension);
@@ -313,14 +189,14 @@ absl::StatusOr<PlayerFrameOverlap> LoadPlayerFrameOverlap(
   if (!artifacts->artifact_lock || !artifacts->load_snapshot || !artifacts->content_validated)
     return invalid("analysis requires preexisting validated calibration artifacts");
   const auto& directory = artifacts->load_snapshot->directory();
-  std::array<Placement, 2> placements;
+  std::array<RemapPlacement, 2> placements;
   for (size_t camera = 0; camera < 2; ++camera) {
-    auto placement = read_placement(directory / (camera == 0 ? "mapping_0000.tif" : "mapping_0001.tif"));
+    auto placement = ReadRemapPlacement(directory / (camera == 0 ? "mapping_0000.tif" : "mapping_0001.tif"));
     if (!placement.ok())
       return placement.status();
     placements[camera] = *placement;
   }
-  auto native = normalize_placements(&placements);
+  auto native = NormalizeRemapPlacements(&placements);
   if (!native.ok())
     return native.status();
   if (artifacts->canvas_size.width != static_cast<size_t>(native->width) ||

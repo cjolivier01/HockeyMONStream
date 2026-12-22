@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -309,7 +310,8 @@ absl::StatusOr<std::string> current_stitched_output_generation_id(const std::str
 absl::StatusOr<std::string> current_stitched_output_generation_id_locked(
     const std::string& game_dir,
     const YAML::Node& config,
-    const std::string& hugin_generation);
+    const std::string& hugin_generation,
+    std::pair<float, float>* canvas_origin = nullptr);
 
 // Validates that a completion event describes the current Hugin artifacts and
 // calibration owner without requiring a downstream rink mask. The rotation in
@@ -335,6 +337,8 @@ absl::Status validate_stitched_output_generation_hugin(
 absl::StatusOr<double> stitched_output_generation_rotation(
     const std::string& output_generation,
     const std::string& expected_hugin_generation);
+
+absl::StatusOr<std::pair<size_t, size_t>> stitched_output_generation_dimensions(const std::string& output_generation);
 
 absl::Status validate_stitched_output_generation_dimensions(
     const std::string& output_generation,

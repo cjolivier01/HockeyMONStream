@@ -1327,7 +1327,9 @@ ScaledCanvas scale_canvas_to_max_output_width(
   return ScaledCanvas{.size = size_for_scale(selected_scale), .scale = selected_scale};
 }
 
-absl::StatusOr<CanvasSize> get_mapping_canvas_size(const fs::path& game_dir) {
+absl::StatusOr<CanvasSize> get_mapping_canvas_size(
+    const fs::path& game_dir,
+    std::pair<float, float>* origin = nullptr) {
   const fs::path mapping0_path = hm::game_storage::StateDirectory(game_dir) / "mapping_0000.tif";
   const fs::path mapping1_path = hm::game_storage::StateDirectory(game_dir) / "mapping_0001.tif";
   if (!fs::exists(mapping0_path) || !fs::exists(mapping1_path)) {
@@ -1339,7 +1341,8 @@ absl::StatusOr<CanvasSize> get_mapping_canvas_size(const fs::path& game_dir) {
   TiffPlacement p1;
   HM_ASSIGN_OR_RETURN(p0, read_tiff_placement(mapping0_path));
   HM_ASSIGN_OR_RETURN(p1, read_tiff_placement(mapping1_path));
-
+  if (origin)
+    *origin = {std::min(p0.x_px, p1.x_px), std::min(p0.y_px, p1.y_px)};
   return normalize_and_measure_canvas(&p0, &p1);
 }
 
@@ -5276,17 +5279,23 @@ absl::StatusOr<double> stitched_output_generation_rotation(
   return rotation;
 }
 
+absl::StatusOr<std::pair<size_t, size_t>> stitched_output_generation_dimensions(const std::string& output_generation) {
+  std::optional<CanvasSize> expected_size;
+  HM_ASSIGN_OR_RETURN(expected_size, stitched_output_size_from_generation(output_generation));
+  if (!expected_size.has_value())
+    return absl::FailedPreconditionError("Stitched-output generation is missing output dimensions");
+  return std::make_pair(expected_size->width, expected_size->height);
+}
+
 absl::Status validate_stitched_output_generation_dimensions(
     const std::string& output_generation,
     size_t width,
     size_t height) {
   if (output_generation.empty() || width == 0 || height == 0)
     return absl::InvalidArgumentError("A stitched-output generation and positive image dimensions are required");
-  std::optional<CanvasSize> expected_size;
-  HM_ASSIGN_OR_RETURN(expected_size, stitched_output_size_from_generation(output_generation));
-  if (!expected_size.has_value())
-    return absl::FailedPreconditionError("Stitched-output generation is missing output dimensions");
-  if (expected_size->width != width || expected_size->height != height) {
+  std::pair<size_t, size_t> expected;
+  HM_ASSIGN_OR_RETURN(expected, stitched_output_generation_dimensions(output_generation));
+  if (expected.first != width || expected.second != height) {
     return absl::AbortedError("Image dimensions do not match the stitched-output generation");
   }
   return absl::OkStatus();
@@ -5295,11 +5304,12 @@ absl::Status validate_stitched_output_generation_dimensions(
 absl::StatusOr<std::string> current_stitched_output_generation_id_locked(
     const std::string& game_dir,
     const YAML::Node& config,
-    const std::string& hugin_generation) {
+    const std::string& hugin_generation,
+    std::pair<float, float>* canvas_origin) {
   if (game_dir.empty() || hugin_generation.empty())
     return absl::InvalidArgumentError("A game directory and Hugin generation are required");
   CanvasSize output_size;
-  HM_ASSIGN_OR_RETURN(output_size, get_mapping_canvas_size(fs::path(game_dir)));
+  HM_ASSIGN_OR_RETURN(output_size, get_mapping_canvas_size(fs::path(game_dir), canvas_origin));
   std::optional<double> persisted_rotation_marker;
   HM_ASSIGN_OR_RETURN(persisted_rotation_marker, stitched_output_persisted_rotation_marker(config));
   if (persisted_rotation_marker.has_value()) {

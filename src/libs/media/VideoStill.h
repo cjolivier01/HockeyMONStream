@@ -1,5 +1,7 @@
 #pragma once
 
+#include "hstream/src/libs/media/DisplayTransform.h"
+
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -16,6 +18,9 @@ struct VideoStill {
 struct VideoStillRegion {
   int left, top, width, height;
 };
+// Resolves a crop against the actual coded stream on the same connection as its frame.
+using VideoStillCrop = std::function<absl::StatusOr<VideoStillRegion>(int, int, DisplayTransform)>;
+
 // One explicitly requested UI still, never a playback path. Software decoding
 // keeps this independent of the Program GPU; only the bounded proxy is returned.
 // The caller runs this off the UI/HTTP thread and owns cancellation/publication.
@@ -29,5 +34,6 @@ absl::StatusOr<VideoStill> ReadVideoStill(
     const std::function<bool()>& cancelled,
     // Crop original decoded samples before RGB conversion. A requested region
     // is returned at native coordinates so a later perspective warp can sample it.
-    std::optional<VideoStillRegion> region = std::nullopt);
+    std::optional<VideoStillRegion> region = std::nullopt,
+    const VideoStillCrop& select_crop = {});
 } // namespace hm::media

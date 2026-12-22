@@ -166,8 +166,21 @@ int main(int argc, char** argv) {
     ScoreboardLayoutDialog stale(helper, installed, "@rink", "sharks-ice", {}, {});
     check(widget<QLineEdit>(clone, "layoutName")->text() == "Home arena", "Rink did not open its effective layout");
     clone.show();
-    widget<QPushButton>(clone, "layoutGameFrame")->click();
     waitFor(clone, "home penalty 2 player    8");
+    check(widget<QComboBox>(clone, "layoutFrames")->count() == 1, "Opening must capture exactly one calibration frame");
+    ScoreboardLayoutDialog importing(helper, installed, "@rink", "sharks-ice", game, board);
+    importing.addBoardImages({blank});
+    importing.show();
+    waitFor(importing, "home penalty 2 player    —");
+    auto* importedFrames = widget<QComboBox>(importing, "layoutFrames");
+    QElapsedTimer wait;
+    wait.start();
+    while (importedFrames->count() < 2 && wait.elapsed() < 10000)
+      QTest::qWait(10);
+    check(
+        importedFrames->count() == 2 && importedFrames->currentText() == "empty.png",
+        "The automatic calibration frame replaced the user's image");
+    importing.close();
     check(
         gameConfig.open(QIODevice::ReadOnly) && gameConfig.readAll() == geometry,
         "Layout editor changed camera geometry");

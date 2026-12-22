@@ -1,0 +1,315 @@
+#include "hstream/src/libs/scoreboard/ScoreboardMapFrame.h"
+
+#include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/media/Mp4VideoTrack.h"
+#include "hstream/src/libs/media/StereoFramePlan.h"
+#include "hstream/src/libs/media/VideoStill.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/RemapTiff.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace hm::scoreboard {
+namespace fs = std::filesystem;
+namespace {
+using Cancel = std::function<bool()>;
+using Project = stitching::HuginProject;
+
+struct Camera {
+  std::vector<std::string> names, files;
+  double frame_offset;
+};
+
+absl::StatusOr<std::array<Camera, 2>> Cameras(
+    const fs::path& game,
+    const YAML::Node& config,
+    const LayoutFrameSources* authorized) {
+  std::array<Camera, 2> result;
+  try {
+    for (int i = 0; i < 2; ++i) {
+      const std::string role = i ? "right" : "left";
+      const auto list = config["game"]["videos"][role];
+      if (!list.IsSequence() || !list.size())
+        return absl::FailedPreconditionError(
+            "Select the left and right game recordings to generate a scoreboard frame.");
+      auto& camera = result[i];
+      camera.names = list.as<std::vector<std::string>>();
+      if (authorized) {
+        const auto pins = authorized->find(role);
+        if (pins == authorized->end() || pins->second.size() != camera.names.size())
+          return absl::FailedPreconditionError("The selected recording chapters changed. Select the game again.");
+        camera.files = pins->second;
+      } else {
+        for (const auto& file : camera.names)
+          camera.files.push_back((game / file).string());
+      }
+      for (const auto& file : camera.files) {
+        std::error_code error;
+        if (!fs::is_regular_file(file, error))
+          return absl::FailedPreconditionError(
+              "Restore the " + role + " game recording to generate a scoreboard frame.");
+      }
+      const auto offsets = config["game"]["stitching"]["frame_offsets"];
+      if (!offsets.IsMap() || !offsets[role].IsScalar())
+        return absl::FailedPreconditionError("Run stitching calibration to synchronize the two cameras.");
+      camera.frame_offset = offsets[role].as<double>();
+      if (!std::isfinite(camera.frame_offset) || camera.frame_offset < 0)
+        return absl::FailedPreconditionError("Run stitching calibration to update the camera offsets.");
+    }
+  } catch (const YAML::Exception&) {
+    return absl::FailedPreconditionError("Select both game recordings and run stitching calibration.");
+  }
+  return result;
+}
+
+struct CameraMap {
+  cv::Rect placed; // Relative to the requested rectangle.
+  cv::Size source;
+  cv::Mat x, y;
+  int valid = 0;
+  bool display_oriented = false;
+};
+
+absl::StatusOr<std::array<CameraMap, 2>> ReadMaps(
+    const fs::path& game,
+    const std::string& generation,
+    cv::Rect area,
+    const Cancel& cancel) {
+  auto lock = stitching::try_lock_canvas_constraint_snapshot(game);
+  if (!lock.ok())
+    return lock.status();
+  if (!*lock)
+    return absl::UnavailableError("Wait for stitching calibration to finish.");
+  std::string current;
+  HM_ASSIGN_OR_RETURN(current, stitching::inspect_stitch_artifact_generation_id_locked(game, cancel));
+  if (current != generation)
+    return absl::AbortedError("Stitching calibration changed. Reopen the scoreboard layouts.");
+  std::optional<Project::CanvasProvenance> provenance;
+  HM_ASSIGN_OR_RETURN(provenance, Project::ReadCanvasProvenanceLocked(game));
+  if (!provenance || !provenance->source_sizes)
+    return absl::FailedPreconditionError("Run stitching calibration to record the source camera dimensions.");
+  auto dir = game_storage::StateDirectory(game);
+  std::array<stitching::RemapPlacement, 2> placements;
+  for (int i = 0; i < 2; ++i) {
+    HM_ASSIGN_OR_RETURN(
+        placements[i], stitching::ReadRemapPlacement(dir / (i ? "mapping_0001.tif" : "mapping_0000.tif")));
+  }
+  cv::Size canvas;
+  HM_ASSIGN_OR_RETURN(canvas, stitching::NormalizeRemapPlacements(&placements));
+  if (area.empty() || (area & cv::Rect({}, canvas)) != area)
+    return absl::InvalidArgumentError("The scoreboard rectangle is outside the calibrated stitching maps.");
+  std::array<CameraMap, 2> maps;
+  for (int i = 0; i < 2; ++i) {
+    auto& map = maps[i];
+    map.display_oriented = provenance->display_oriented;
+    const auto& p = placements[i];
+    const cv::Point origin(static_cast<int>(p.position.x), static_cast<int>(p.position.y));
+    const cv::Rect part = area & cv::Rect(origin, p.size);
+    if (part.empty())
+      continue;
+    map.placed = part - area.tl();
+    const auto dims = provenance->source_sizes->at(i);
+    map.source = {dims[0], dims[1]};
+    const std::string prefix = i ? "mapping_0001_" : "mapping_0000_";
+    auto load = [&](const char* suffix, cv::Mat& plane) {
+      const auto rect = part - origin;
+      plane.create(rect.size(), CV_16UC1);
+      return stitching::VisitRemapTiff(
+          dir / (prefix + suffix),
+          p.size,
+          rect,
+          [&](const uint16_t* row, int n, int x, int y) {
+            std::memcpy(plane.ptr<uint16_t>(y - rect.y) + x - rect.x, row, n * sizeof(*row));
+          },
+          cancel);
+    };
+    HM_RETURN_IF_ERROR(load("x.tif", map.x));
+    HM_RETURN_IF_ERROR(load("y.tif", map.y));
+    for (int y = 0; y < map.y.rows; ++y) {
+      const auto* xs = map.x.ptr<uint16_t>(y);
+      const auto* ys = map.y.ptr<uint16_t>(y);
+      for (int x = 0; x < map.x.cols; ++x)
+        map.valid +=
+            xs[x] < map.source.width && ys[x] < map.source.height && xs[x] != UINT16_MAX && ys[x] != UINT16_MAX;
+    }
+  }
+  return maps;
+}
+
+struct Source {
+  std::string file;
+  media::Mp4VideoTrack track;
+  int64_t time;
+};
+
+// Apply the same start-frame rounding as Program, including mixed-rate inputs.
+// Locate the chosen native frame on its own ordered chapter timeline.
+absl::StatusOr<std::array<Source, 2>> FirstAlignedPair(
+    const std::array<Camera, 2>& cameras,
+    int64_t timeout,
+    const Cancel& cancel) {
+  std::array<Source, 2> pair;
+  for (size_t i = 0; i < pair.size(); ++i) {
+    pair[i].file = cameras[i].files.front();
+    HM_ASSIGN_OR_RETURN(pair[i].track, media::ReadMp4VideoTrack(pair[i].file, timeout, cancel));
+  }
+  const auto& left = pair[0].track;
+  const auto& right = pair[1].track;
+  media::StereoFrameRates rates;
+  HM_ASSIGN_OR_RETURN(rates, media::ResolveStereoFrameRates(left.fps_n, left.fps_d, right.fps_n, right.fps_d));
+  std::array<uint64_t, 2> indices;
+  if (rates.step[0] == rates.step[1]) {
+    media::StereoFramePlan plan;
+    HM_ASSIGN_OR_RETURN(
+        plan, media::PlanStereoFrames(0, cameras[0].frame_offset, cameras[1].frame_offset, rates.fps_n, rates.fps_d));
+    indices = {plan.left_frame, plan.right_frame};
+  } else {
+    for (size_t i = 0; i < indices.size(); ++i) {
+      if (cameras[i].frame_offset >= double(INT64_MAX))
+        return absl::OutOfRangeError("Camera frame offset exceeds the recording timeline");
+      indices[i] = static_cast<uint64_t>(cameras[i].frame_offset);
+    }
+  }
+  for (size_t i = 0; i < pair.size(); ++i) {
+    auto& source = pair[i];
+    const int fps_n = source.track.fps_n, fps_d = source.track.fps_d;
+    for (size_t chapter = 0;;) {
+      if (!source.track.constant_rate || int64_t(source.track.fps_n) * fps_d != int64_t(fps_n) * source.track.fps_d)
+        return absl::FailedPreconditionError(
+            "The game recording changed frame rate. Check the selected camera chapters.");
+      if (indices[i] < source.track.frames)
+        break;
+      indices[i] -= source.track.frames;
+      if (++chapter == cameras[i].files.size())
+        return absl::OutOfRangeError("The camera synchronization offset exceeds the selected recording.");
+      source.file = cameras[i].files[chapter];
+      HM_ASSIGN_OR_RETURN(source.track, media::ReadMp4VideoTrack(source.file, timeout, cancel));
+    }
+    const __int128 ns = static_cast<__int128>(indices[i]) * fps_d * 1000000000 / fps_n;
+    if (ns > INT64_MAX)
+      return absl::OutOfRangeError("Camera frame offset exceeds the recording clock");
+    source.time = static_cast<int64_t>(ns);
+  }
+  return pair;
+}
+
+absl::Status FillView(
+    const CameraMap& map,
+    const Source& src,
+    media::FrameFlip correction,
+    cv::Mat& result,
+    cv::Mat& filled,
+    int64_t max_pixels,
+    int64_t timeout,
+    const Cancel& cancel) {
+  if (!map.display_oriented && src.track.display.nvFlipMethod() != 0)
+    return absl::FailedPreconditionError(
+        "Camera display orientation changed. Restart stitching calibration from input.");
+  const auto display = src.track.display.corrected(correction);
+  if (src.track.displayWidth() != map.source.width || src.track.displayHeight() != map.source.height)
+    return absl::FailedPreconditionError("The selected recording dimensions differ from the calibrated camera.");
+  cv::Mat coordinates(map.placed.size(), CV_32SC2, cv::Scalar(-1, -1));
+  int left = src.track.width, top = src.track.height, right = -1, bottom = -1;
+  for (int y = 0; y < map.y.rows; ++y) {
+    if (cancel && cancel())
+      return absl::CancelledError("Scoreboard frame generation cancelled");
+    auto* coords = coordinates.ptr<cv::Vec2i>(y);
+    const auto* occupied = filled.ptr<uint8_t>(y + map.placed.y) + map.placed.x;
+    for (int x = 0; x < map.x.cols; ++x) {
+      int u = map.x.at<uint16_t>(y, x), v = map.y.at<uint16_t>(y, x);
+      if (occupied[x] || u == UINT16_MAX || v == UINT16_MAX || u >= map.source.width || v >= map.source.height)
+        continue;
+      if (display.flip.horizontal)
+        u = map.source.width - 1 - u;
+      if (display.flip.vertical)
+        v = map.source.height - 1 - v;
+      if (display.transpose)
+        std::swap(u, v);
+      coords[x] = {u, v};
+      left = std::min(left, u);
+      top = std::min(top, v);
+      right = std::max(right, u);
+      bottom = std::max(bottom, v);
+    }
+  }
+  if (right < left)
+    return absl::OkStatus();
+  // The decoder crops subsampled chroma on even origins. Include the
+  // neighboring sample for a one-pixel strip at the source edge.
+  left = std::min(left, src.track.width - 2) & ~1;
+  top = std::min(top, src.track.height - 2) & ~1;
+  right = std::max(right, left + 1);
+  bottom = std::max(bottom, top + 1);
+  const media::VideoStillRegion crop{left, top, right - left + 1, bottom - top + 1};
+  media::VideoStill still;
+  // A selected region is produced at native resolution by ReadVideoStill.
+  HM_ASSIGN_OR_RETURN(still, media::ReadVideoStill(src.file, false, src.time, 2, max_pixels, timeout, cancel, crop));
+  if (still.source_width != src.track.width || still.source_height != src.track.height || still.width != crop.width ||
+      still.height != crop.height)
+    return absl::FailedPreconditionError("The selected recording changed while reading the scoreboard.");
+  const cv::Mat samples(still.height, still.width, CV_8UC4, still.rgba.data());
+  for (int y = 0; y < coordinates.rows; ++y) {
+    const auto* coords = coordinates.ptr<cv::Vec2i>(y);
+    auto* out = result.ptr<cv::Vec4b>(map.placed.y + y) + map.placed.x;
+    auto* occupied = filled.ptr<uint8_t>(map.placed.y + y) + map.placed.x;
+    for (int x = 0; x < coordinates.cols; ++x) {
+      if (coords[x][0] < 0)
+        continue;
+      out[x] = samples.at<cv::Vec4b>(coords[x][1] - top, coords[x][0] - left);
+      occupied[x] = 255;
+    }
+  }
+  return absl::OkStatus();
+}
+} // namespace
+
+absl::Status CheckMappedLayoutSources(
+    const fs::path& game,
+    const YAML::Node& config,
+    const LayoutFrameSources* authorized) {
+  return Cameras(game, config, authorized).status();
+}
+
+absl::StatusOr<cv::Mat> ReadMappedLayoutCrop(
+    const fs::path& game,
+    const std::string& generation,
+    const cv::Rect& region,
+    const YAML::Node& config,
+    int64_t max_pixels,
+    int64_t timeout,
+    const Cancel& cancel,
+    const LayoutFrameSources* authorized) {
+  if (region.empty() || int64_t(region.width) * region.height > max_pixels)
+    return absl::ResourceExhaustedError("The scoreboard region exceeds the preview limit.");
+  std::array<Camera, 2> cameras;
+  HM_ASSIGN_OR_RETURN(cameras, Cameras(game, config, authorized));
+  std::array<CameraMap, 2> maps;
+  HM_ASSIGN_OR_RETURN(maps, ReadMaps(game, generation, region, cancel));
+  // Keep a board that fits in one camera in one exposure. Use the second
+  // synchronized view only for pixels outside the first camera's coverage.
+  const int first = maps[1].valid > maps[0].valid ? 1 : 0;
+  if (!maps[first].valid)
+    return absl::FailedPreconditionError("The scoreboard is outside both calibrated camera views.");
+  stitching::CameraFrameFlips flips;
+  const auto stitching = config["stitching"];
+  HM_ASSIGN_OR_RETURN(
+      flips,
+      stitching::ReadCameraFrameFlips(stitching && stitching.IsMap() ? stitching["input_cameras"] : YAML::Node()));
+  cv::Mat result(region.size(), CV_8UC4, cv::Scalar(0, 0, 0, 255)), filled(region.size(), CV_8UC1, cv::Scalar(0));
+  std::array<Source, 2> pair;
+  HM_ASSIGN_OR_RETURN(pair, FirstAlignedPair(cameras, timeout, cancel));
+  for (int i : {first, 1 - first}) {
+    if (!maps[i].valid || cv::countNonZero(filled(maps[i].placed)) == maps[i].placed.area())
+      continue;
+    media::FrameFlip correction;
+    HM_ASSIGN_OR_RETURN(correction, stitching::SourceFrameFlip(flips, game, cameras[i].names));
+    HM_RETURN_IF_ERROR(FillView(maps[i], pair[i], correction, result, filled, max_pixels, timeout, cancel));
+  }
+  return result;
+}
+} // namespace hm::scoreboard

@@ -1,5 +1,6 @@
 #include "hstream/src/libs/stitching/ScoreboardSelector.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
@@ -132,8 +133,11 @@ struct OpenedSnapshotFile {
 
 absl::StatusOr<OpenedSnapshotFile> open_snapshot_file(const fs::path& path) {
   const int descriptor = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-  if (descriptor < 0)
-    return absl::NotFoundError("Stitched snapshot is missing: " + path.string());
+  if (descriptor < 0) {
+    if (errno == ENOENT)
+      return absl::NotFoundError("Stitched snapshot is missing: " + path.string());
+    return absl::FailedPreconditionError("Cannot open stitched snapshot: " + path.string());
+  }
   struct stat metadata{};
   if (::fstat(descriptor, &metadata) != 0 || !S_ISREG(metadata.st_mode) || metadata.st_size <= 0 ||
       static_cast<uint64_t>(metadata.st_size) > kMaximumSnapshotBytes) {
@@ -197,11 +201,10 @@ absl::StatusOr<std::pair<size_t, size_t>> png_snapshot_dimensions(const std::str
 
 absl::StatusOr<std::string> configured_stitched_output_generation(const YAML::Node& config) {
   try {
-    const YAML::Node generation = config["rink"]["stitched_output_generation"];
-    if (!generation || !generation.IsScalar()) {
-      return absl::FailedPreconditionError(
-          "Scoreboard selector requires a current stitched-output generation; regenerate the rink profile");
-    }
+    const YAML::Node rink = config["rink"];
+    const YAML::Node generation = rink && rink.IsMap() ? rink["stitched_output_generation"] : YAML::Node();
+    if (!generation || !generation.IsScalar())
+      return absl::FailedPreconditionError("Run stitching calibration for this game before selecting its scoreboard");
     return generation.as<std::string>();
   } catch (const YAML::Exception& exception) {
     return absl::InvalidArgumentError(
@@ -211,10 +214,10 @@ absl::StatusOr<std::string> configured_stitched_output_generation(const YAML::No
 
 bool has_single_source(const YAML::Node& config) {
   const auto game = config["game"];
-  if (!game.IsMap())
+  if (!game || !game.IsMap())
     return false;
   const auto videos = game["videos"];
-  if (!videos.IsMap())
+  if (!videos || !videos.IsMap())
     return false;
   size_t playlists = 0;
   for (const auto& entry : videos) {
@@ -758,17 +761,53 @@ absl::Status ScoreboardSelector::Save(
   return publish_game_config(game_dir, serialized.str());
 }
 
-absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::CaptureEncodedCanvas(
+namespace {
+absl::StatusOr<std::pair<size_t, size_t>> bound_canvas_dimensions(
+    const fs::path& game_dir,
+    const YAML::Node& config,
+    const HuginProject::ArtifactLock* hugin_lock,
+    ScoreboardSelector::CanvasInspection& result, const std::function<bool()>& cancelled) {
+  auto& hugin = result.generation.hugin_generation;
+  auto& output = result.generation.stitched_output_generation;
+  HM_ASSIGN_OR_RETURN(
+      hugin,
+      hugin_lock ? HuginProject::GenerationId(game_dir, *hugin_lock)
+                 : inspect_stitch_artifact_generation_id_locked(game_dir, cancelled));
+  HM_ASSIGN_OR_RETURN(result.rotation, stitched_output_generation_rotation(output, hugin));
+  std::string current_output_generation;
+  std::pair<float, float> origin;
+  HM_ASSIGN_OR_RETURN(
+      current_output_generation,
+      current_stitched_output_generation_id_locked(game_dir.string(), config, hugin, &origin));
+  result.origin_x = origin.first;
+  result.origin_y = origin.second;
+  if (output != current_output_generation)
+    return absl::FailedPreconditionError(
+        "Scoreboard selector requires a stitched-output generation matching the current rotation and canvas size");
+  return stitched_output_generation_dimensions(output);
+}
+
+absl::StatusOr<ScoreboardSelector::CanvasInspection> inspect_canvas(
     const fs::path& game_dir,
     bool allow_single_source,
-    const std::function<bool()>& is_cancelled) {
-  auto hugin_lock =
-      acquire_scoreboard_lock([&](bool wait) { return HuginProject::RecoverAndLock(game_dir, wait); }, is_cancelled);
-  if (!hugin_lock.ok())
-    return hugin_lock.status();
-  auto config_lock = acquire_scoreboard_config(game_dir, is_cancelled);
-  if (!config_lock.ok())
-    return config_lock.status();
+    bool layout_frame,
+    const std::function<bool()>& is_cancelled,
+    OpenedSnapshotFile* required_png) {
+  if (is_cancelled && is_cancelled())
+    return absl::CancelledError("Scoreboard frame check cancelled");
+  std::unique_ptr<HuginProject::ArtifactLock> hugin_lock;
+  std::unique_ptr<GameConfigTransactionLock> config_lock;
+  std::unique_ptr<CanvasConstraintArtifactLock> snapshot_lock;
+  if (!layout_frame) {
+    HM_ASSIGN_OR_RETURN(
+        hugin_lock,
+        acquire_scoreboard_lock([&](bool wait) { return HuginProject::RecoverAndLock(game_dir, wait); }, is_cancelled));
+    HM_ASSIGN_OR_RETURN(config_lock, acquire_scoreboard_config(game_dir, is_cancelled));
+  } else {
+    HM_ASSIGN_OR_RETURN(snapshot_lock, try_lock_canvas_constraint_snapshot(game_dir));
+    if (!snapshot_lock)
+      return absl::UnavailableError("Stitching calibration is changing; wait until it finishes");
+  }
   YAML::Node config(YAML::NodeType::Map);
   try {
     const fs::path config_path = hm::game_storage::StateDirectory(game_dir) / "config.yaml";
@@ -777,52 +816,124 @@ absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::CaptureEn
   } catch (const YAML::Exception& exception) {
     return absl::InvalidArgumentError("Unable to read scoreboard config generation: " + std::string(exception.what()));
   }
-  std::string hugin_generation_value;
-  std::string output_generation_value;
-  if (!allow_single_source || !has_single_source(config)) {
-    auto hugin_generation = HuginProject::GenerationId(game_dir, **hugin_lock);
-    if (!hugin_generation.ok())
-      return hugin_generation.status();
-    auto output_generation = configured_stitched_output_generation(config);
-    if (!output_generation.ok())
-      return output_generation.status();
-    HM_RETURN_IF_ERROR(validate_stitched_output_generation_hugin(*output_generation, *hugin_generation));
-    std::string current_output_generation;
-    HM_ASSIGN_OR_RETURN(
-        current_output_generation,
-        current_stitched_output_generation_id_locked(game_dir.string(), config, *hugin_generation));
-    if (*output_generation != current_output_generation) {
-      return absl::FailedPreconditionError(
-          "Scoreboard selector requires a stitched-output generation matching the current rotation and canvas size");
+  if (!config.IsMap())
+    return absl::FailedPreconditionError("Choose a game with a valid recording configuration");
+  ScoreboardSelector::CanvasInspection result;
+  result.config = config;
+  result.configured_selection = ScoreboardSelector::ReadConfiguredSelection(config);
+  std::pair<size_t, size_t> dimensions{};
+  if (allow_single_source && has_single_source(config)) {
+    const YAML::Node videos = static_cast<const YAML::Node&>(config)["game"]["videos"];
+    for (const auto& entry : videos) {
+      const auto& playlist = entry.second;
+      if (playlist.IsSequence() && playlist.size() && playlist[0].IsScalar())
+        result.single_source = playlist[0].as<std::string>();
+      else if (playlist.IsScalar())
+        result.single_source = playlist.as<std::string>();
+      if (!result.single_source.empty())
+        break;
     }
-    hugin_generation_value = *hugin_generation;
-    output_generation_value = *output_generation;
+  } else {
+    const auto ui = static_cast<const YAML::Node&>(config)["hstream_ui"];
+    const auto calibration = ui && ui.IsMap() ? ui["stitching_calibration"] : YAML::Node();
+    if (layout_frame && calibration && calibration.IsMap()) {
+      const auto stage = calibration["stale_from"].as<std::string>("");
+      const auto status = calibration["status"].as<std::string>("");
+      if (stage != "rink-mask" && (!stage.empty() || (!status.empty() && status != "complete")))
+        return absl::FailedPreconditionError("Finish stitching calibration for the selected game cameras");
+    }
+    auto output = configured_stitched_output_generation(config);
+    if (!output.ok())
+      return output.status();
+    result.generation.stitched_output_generation = *output;
+    auto bound = bound_canvas_dimensions(game_dir, config, hugin_lock.get(), result, is_cancelled);
+    if (!bound.ok())
+      return absl::Status(
+          bound.status().code(),
+          "Run stitching calibration for the selected cameras. " + std::string(bound.status().message()));
+    dimensions = *bound;
   }
-  const fs::path image_path = hm::game_storage::StateDirectory(game_dir) / "s.png";
-  OpenedSnapshotFile snapshot;
-  HM_ASSIGN_OR_RETURN(snapshot, open_snapshot_file(image_path));
-  const CanvasGeneration canvas_generation{
-      .hugin_generation = hugin_generation_value,
-      .stitched_output_generation = output_generation_value,
-      .snapshot_identity = snapshot.identity,
-  };
-  config_lock->reset();
-  hugin_lock->reset();
-  std::string snapshot_bytes;
-  HM_ASSIGN_OR_RETURN(snapshot_bytes, read_opened_snapshot_file(&snapshot, is_cancelled));
-  std::pair<size_t, size_t> header_dimensions;
-  HM_ASSIGN_OR_RETURN(header_dimensions, png_snapshot_dimensions(snapshot_bytes));
-  if (header_dimensions.first > INT_MAX || header_dimensions.second > INT_MAX)
+  const fs::path state = hm::game_storage::StateDirectory(game_dir);
+  auto opened = open_snapshot_file(state / "s.png");
+  if (opened.ok()) {
+    std::string header(24, '\0');
+    size_t offset = 0;
+    while (offset < header.size()) {
+      const ssize_t count = ::pread(opened->descriptor, header.data() + offset, header.size() - offset, offset);
+      if (count < 0 && errno == EINTR)
+        continue;
+      if (count <= 0)
+        return absl::DataLossError("Restore the truncated calibrated panorama or run stitching calibration again");
+      offset += size_t(count);
+    }
+    auto png = png_snapshot_dimensions(header);
+    if (!png.ok())
+      return absl::DataLossError("Restore this game's calibrated panorama or run stitching calibration again");
+    dimensions = *png;
+    const auto& output = result.generation.stitched_output_generation;
+    if (!output.empty())
+      HM_RETURN_IF_ERROR(validate_stitched_output_generation_dimensions(output, dimensions.first, dimensions.second));
+    result.generation.snapshot_identity = opened->identity;
+    if (required_png)
+      *required_png = std::move(*opened);
+  } else if (required_png || !absl::IsNotFound(opened.status())) {
+    return opened.status();
+  } else if (!result.generation.hugin_generation.empty()) {
+    const int fd = ::open((state / "panorama.tif").c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd >= 0) {
+      struct stat info{};
+      FILE* stream = nullptr;
+      if (::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 && info.st_size <= (int64_t{2} << 30))
+        stream = ::fdopen(fd, "rb");
+      if (!stream) {
+        ::close(fd);
+        return absl::FailedPreconditionError("Invalid calibrated panorama TIFF");
+      }
+      result.panorama_tiff = std::shared_ptr<FILE>(stream, std::fclose);
+    } else if (errno != ENOENT) {
+      return absl::FailedPreconditionError("Cannot open calibrated panorama TIFF");
+    } else {
+      auto provenance = HuginProject::ReadCanvasProvenanceLocked(game_dir);
+      if (!provenance.ok())
+        return provenance.status();
+      result.has_source_sizes = provenance->has_value() && (**provenance).source_sizes.has_value();
+    }
+  }
+  if (dimensions.first > INT_MAX || dimensions.second > INT_MAX)
     return absl::FailedPreconditionError("Stitched snapshot dimensions exceed the coordinate range");
-  if (!output_generation_value.empty())
-    HM_RETURN_IF_ERROR(validate_stitched_output_generation_dimensions(
-        output_generation_value, header_dimensions.first, header_dimensions.second));
-  return CanvasSnapshot{
-      int(header_dimensions.first),
-      int(header_dimensions.second),
-      std::move(snapshot_bytes),
-      canvas_generation,
-      ReadConfiguredSelection(config)};
+  result.width = int(dimensions.first);
+  result.height = int(dimensions.second);
+  return result;
+}
+absl::StatusOr<ScoreboardSelector::CanvasSnapshot> capture_canvas(
+    const fs::path& game_dir,
+    bool allow_single_source,
+    bool layout_frame,
+    const std::function<bool()>& is_cancelled) {
+  OpenedSnapshotFile snapshot;
+  ScoreboardSelector::CanvasInspection inspected;
+  HM_ASSIGN_OR_RETURN(inspected, inspect_canvas(game_dir, allow_single_source, layout_frame, is_cancelled, &snapshot));
+  std::string bytes;
+  HM_ASSIGN_OR_RETURN(bytes, read_opened_snapshot_file(&snapshot, is_cancelled));
+  return ScoreboardSelector::CanvasSnapshot{
+      inspected.width,
+      inspected.height,
+      std::move(bytes),
+      std::move(inspected.generation),
+      inspected.configured_selection};
+}
+
+} // namespace
+
+absl::StatusOr<ScoreboardSelector::CanvasInspection> ScoreboardSelector::InspectCanvas(
+    const fs::path& game_dir,
+    const std::function<bool()>& is_cancelled) {
+  return inspect_canvas(game_dir, true, true, is_cancelled, nullptr);
+}
+
+absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::CaptureEncodedCanvas(
+    const fs::path& game_dir, bool allow_single_source, const std::function<bool()>& is_cancelled) {
+  return capture_canvas(game_dir, allow_single_source, true, is_cancelled);
 }
 
 absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::OpenCanvas(
@@ -830,7 +941,7 @@ absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::OpenCanva
     bool allow_single_source,
     const std::function<bool()>& is_cancelled) {
   CanvasSnapshot canvas;
-  HM_ASSIGN_OR_RETURN(canvas, CaptureEncodedCanvas(game_dir, allow_single_source, is_cancelled));
+  HM_ASSIGN_OR_RETURN(canvas, capture_canvas(game_dir, allow_single_source, false, is_cancelled));
   const cv::Mat encoded(1, static_cast<int>(canvas.png_bytes.size()), CV_8U, canvas.png_bytes.data());
   cv::Mat dimensions;
   try {

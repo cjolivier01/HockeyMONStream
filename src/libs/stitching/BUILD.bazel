@@ -1287,6 +1287,16 @@ cc_test(
 )
 
 cc_library(
+  name = "remap_tiff",
+  srcs = ["RemapTiff.cpp"],
+  hdrs = ["RemapTiff.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  linkopts = ["-ltiff"],
+  deps = ["@opencv_linux//:opencv", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_library(
   name = "player_frame_overlap",
   tags = ["nvidia-only"],
   target_compatible_with = NVIDIA_ONLY,
@@ -1294,8 +1304,8 @@ cc_library(
   hdrs = ["PlayerFrameOverlap.h"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
-  linkopts = ["-ltiff"],
   deps = [
+    ":remap_tiff",
     ":stitching",
     "@opencv_linux//:opencv",
     "@com_google_absl//absl/status:status",

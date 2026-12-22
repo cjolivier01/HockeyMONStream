@@ -188,6 +188,10 @@ absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> lock_canvas_constr
 // caller must hold the stitching artifact lock for the complete call.
 absl::StatusOr<std::string> stitch_artifact_generation_id_locked(const std::filesystem::path& game_dir);
 
+// Resolve the same generation under a read-only snapshot lock, including for
+// legacy bindings. Never upgrades a sidecar or publishes a new identity.
+absl::StatusOr<std::string> inspect_stitch_artifact_generation_id_locked(const std::filesystem::path& game_dir, const std::function<bool()>& cancelled = {});
+
 struct StitchArtifactContentIdentity {
   std::string generation_id;
   std::string fingerprint;

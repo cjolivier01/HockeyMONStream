@@ -2,17 +2,17 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 
-namespace YAML {
-class Node;
-}
+#include <yaml-cpp/yaml.h>
 
 namespace hm::stitching {
 
@@ -38,6 +38,27 @@ class ScoreboardSelector {
     CanvasGeneration generation;
     std::optional<Polygon> configured_selection;
   };
+
+  struct CanvasInspection {
+    YAML::Node config;
+    CanvasGeneration generation;
+    std::optional<Polygon> configured_selection;
+    int width{0}, height{0};
+    double rotation{0};
+    float origin_x{0}, origin_y{0};
+    bool has_source_sizes{false};
+    std::string single_source; // First recording or live URI in the only populated game playlist.
+    // Bound to the inspected generation. Available for a calibrated pair
+    // whose scoreboard PNG is missing and whose panorama TIFF is retained.
+    std::shared_ptr<FILE> panorama_tiff;
+  };
+
+  // Reads only the PNG header. A missing PNG leaves snapshot_identity empty.
+  // Width and height come from the current output generation for a pair, or
+  // are zero for a single source without a snapshot.
+  static absl::StatusOr<CanvasInspection> InspectCanvas(
+      const std::filesystem::path& game_dir,
+      const std::function<bool()>& is_cancelled = {});
 
   // The immutable bytes and identity are captured together under native locks.
   static absl::StatusOr<CanvasSnapshot> OpenCanvas(

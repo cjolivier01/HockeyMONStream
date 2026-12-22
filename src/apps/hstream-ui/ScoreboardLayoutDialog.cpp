@@ -122,7 +122,7 @@ class BoardCanvas final : public QWidget {
       p.drawText(
           rect().adjusted(12, 12, -12, -12),
           Qt::AlignCenter | Qt::TextWordWrap,
-          "Load a game frame or add rectified board images.");
+          "No scoreboard frame to display.");
       return;
     }
     const auto target = area();
@@ -248,6 +248,8 @@ struct ScoreboardLayoutDialog::Editor {
     const bool custom = QDir::isAbsolutePath(selected);
     const bool available = !custom || readProfile(selected, selected);
     reloadLibrary(selected);
+    if (!game.isEmpty())
+      loadGameFrame();
     if (!available)
       status->setText("Could not read the selected custom layout. Choose another layout or create one.");
   }
@@ -353,14 +355,14 @@ void ScoreboardLayoutDialog::Editor::build() {
   const bool camera = scoreboard.IsMap() && scoreboard["camera"] && scoreboard["camera"]["enabled"].as<bool>(false);
   const bool live = camera && scoreboard["camera"]["uri"] && !scoreboard["camera"]["uri"].IsNull() &&
       !scoreboard["camera"]["uri"].as<std::string>().empty();
-  time = new QLineEdit("00:00:00.0000");
+  time = new QLineEdit(camera ? QString::fromStdString(scoreboard["camera"]["preview_time"].as<std::string>()) : QString());
   time->setObjectName("layoutCameraTime");
   time->setAccessibleName("Scoreboard recording time");
   time->setMaximumWidth(125);
   time->setToolTip("Time from the start of the independent scoreboard recording.");
   time->setVisible(camera && !live && !game.isEmpty());
   load = button(
-      camera ? (live ? "Capture camera frame" : "Load camera frame") : "Load calibration frame",
+      camera ? (live ? "Capture camera frame" : "Load camera frame") : "Refresh calibration frame",
       ActionIcon::Camera,
       "layoutGameFrame");
   load->setEnabled(!game.isEmpty());
@@ -866,7 +868,7 @@ void ScoreboardLayoutDialog::Editor::loadGameFrame() {
           const QSignalBlocker blocker(frames);
           const bool camera = scoreboard["camera"]["enabled"].as<bool>();
           const QString label = camera ? QString("Camera · %1 s").arg(still->time_ns / 1e9, 0, 'f', 3)
-                                       : QString("Saved calibration frame");
+                                       : QString("Calibration frame");
           frames->addItem(label, path);
           if (requestedFrame == frameSelection) {
             frames->setCurrentIndex(index);

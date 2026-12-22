@@ -438,6 +438,29 @@ int main() {
   fixture_config["pipeline"]["hmplaycropper"]["private-properties"]["scoreboard_perspective_polygon"] =
       "1,2,3,4,5,6,7,8";
   std::ofstream(saved_state(directory) / "config.yaml") << fixture_config << '\n';
+  {
+    const auto inspected = Selector::InspectCanvas(directory);
+    ok &= expect(
+        inspected.ok() && inspected->width == 96 && inspected->height == 32 && inspected->rotation == 0 &&
+            inspected->origin_x == 0 && inspected->origin_y == 0 && inspected->generation.snapshot_identity.empty() &&
+            !inspected->panorama_tiff && inspected->generation.stitched_output_generation == fixture_output_generation,
+        "missing reference PNG must retain the currently bound paired output geometry");
+    const auto identity = saved_state(directory) / "stitching_generation_id";
+    const auto held_identity = saved_state(directory) / "held-generation";
+    std::filesystem::rename(identity, held_identity);
+    const auto legacy = Selector::InspectCanvas(directory);
+    ok &= expect(legacy.ok() && !std::filesystem::exists(identity),
+                 "checking a legacy calibration for the editor must not publish a generation sidecar");
+    std::filesystem::rename(held_identity, identity);
+    const auto tiff_path = saved_state(directory) / "panorama.tif";
+    ok &=
+        expect(cv::imwrite(tiff_path.string(), cv::Mat(32, 96, CV_8UC3, cv::Scalar(20, 30, 40))), "write paired TIFF");
+    const auto retained = Selector::InspectCanvas(directory);
+    std::filesystem::remove(tiff_path);
+    ok &= expect(
+        retained.ok() && retained->panorama_tiff && std::fgetc(retained->panorama_tiff.get()) != EOF,
+        "the fallback TIFF descriptor remains bound across replacement");
+  }
   auto status = Selector::Save(directory, disabled);
   ok &= expect(status.ok(), "disabled sentinel must save");
   if (status.ok()) {

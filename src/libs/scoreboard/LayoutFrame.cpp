@@ -3,6 +3,7 @@
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
 #include "hstream/src/libs/scoreboard/CameraRegion.h"
+#include "hstream/src/libs/scoreboard/LayoutFrameSource.h"
 #include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
 #include "hstream/src/libs/stitching/CalibrationImageLimits.h"
 #include "hstream/src/libs/stitching/ScoreboardSelector.h"
@@ -187,6 +188,45 @@ absl::StatusOr<media::VideoStill> CameraFrame(
   if (ms <= 0 || ms > INT64_MAX / 1000000)
     return absl::InvalidArgumentError("Invalid camera preview timeout");
   const int64_t timeout = ms * 1000000;
+  LayoutCameraSource selected;
+  HM_ASSIGN_OR_RETURN(selected, SelectLayoutCameraSource(game, camera, time, width, height, timeout, cancelled));
+  media::VideoStill frame;
+  HM_ASSIGN_OR_RETURN(
+      frame,
+      media::ReadVideoStill(
+          selected.source,
+          selected.live,
+          time - selected.chapter_start_ns,
+          limit,
+          max_pixels,
+          timeout,
+          cancelled,
+          media::VideoStillRegion{region.left, region.top, region.width, region.height}));
+  if (frame.source_width != width || frame.source_height != height || frame.width != region.width ||
+      frame.height != region.height)
+    return absl::FailedPreconditionError("Scoreboard camera dimensions changed; select its corners again");
+  if (frame.time_ns < 0 || frame.time_ns > INT64_MAX - selected.chapter_start_ns)
+    return absl::OutOfRangeError("Scoreboard frame time overflow");
+  return Rectify(
+      cv::Mat(frame.height, frame.width, CV_8UC4, frame.rgba.data()),
+      region.polygon,
+      flip,
+      limit,
+      selected.chapter_start_ns + frame.time_ns,
+      cancelled);
+}
+} // namespace
+
+absl::StatusOr<LayoutCameraSource> SelectLayoutCameraSource(
+    const std::filesystem::path& game,
+    const YAML::Node& camera,
+    int64_t time,
+    int width,
+    int height,
+    int64_t timeout,
+    const Cancel& cancelled) {
+  if (time < 0)
+    return absl::InvalidArgumentError("Scoreboard preview time must be nonnegative");
   const auto uri = camera["uri"];
   const auto files = camera["files"];
   if (!uri.IsDefined() || !files.IsSequence() || (uri.IsNull() && !files.size()) || (!uri.IsNull() && files.size()))
@@ -216,38 +256,40 @@ absl::StatusOr<media::VideoStill> CameraFrame(
     if (source.empty())
       return absl::OutOfRangeError("Time exceeds the scoreboard recording");
   }
-  media::VideoStill frame;
-  HM_ASSIGN_OR_RETURN(
-      frame,
-      media::ReadVideoStill(
-          source,
-          live,
-          time - chapter_start,
-          limit,
-          max_pixels,
-          timeout,
-          cancelled,
-          media::VideoStillRegion{region.left, region.top, region.width, region.height}));
-  if (frame.source_width != width || frame.source_height != height || frame.width != region.width ||
-      frame.height != region.height)
-    return absl::FailedPreconditionError("Scoreboard camera dimensions changed; select its corners again");
-  if (frame.time_ns < 0 || frame.time_ns > INT64_MAX - chapter_start)
-    return absl::OutOfRangeError("Scoreboard frame time overflow");
-  return Rectify(
-      cv::Mat(frame.height, frame.width, CV_8UC4, frame.rgba.data()),
-      region.polygon,
-      flip,
-      limit,
-      chapter_start + frame.time_ns,
-      cancelled);
+  return LayoutCameraSource{source, live, chapter_start};
 }
-} // namespace
+
+absl::StatusOr<Polygon> SelectedLayoutPolygon(
+    const std::optional<Selector::Polygon>& saved,
+    const YAML::Node& scoreboard,
+    int width,
+    int height) {
+  if (!saved || Selector::IsDisabled(*saved))
+    return absl::FailedPreconditionError("Select the scoreboard corners in this game's panorama first");
+  // A missing single-source still has no header. Its decoder validates the
+  // ordered points against its actual display size before requesting any pixels.
+  if (width == 0 && height == 0)
+    width = height = stitching::kMaximumCalibrationImageDimension;
+  Selector::Polygon selection;
+  HM_ASSIGN_OR_RETURN(selection, Selector::ValidateAndOrder(*saved, width, height));
+  Polygon polygon;
+  for (size_t i = 0; i < polygon.size(); ++i)
+    polygon[i] = {static_cast<float>(selection[i].x), static_cast<float>(selection[i].y)};
+  if (const auto supplied = scoreboard["perspective_polygon"]; supplied && !supplied.IsNull()) {
+    Polygon effective;
+    HM_ASSIGN_OR_RETURN(effective, PolygonFromYaml(supplied));
+    if (effective != polygon)
+      return absl::AbortedError("Scoreboard corners changed; reopen the layout editor");
+  }
+  return polygon;
+}
 
 absl::StatusOr<media::VideoStill> ReadLayoutFrame(
     const std::filesystem::path& game,
     const YAML::Node& scoreboard,
     int64_t time,
-    const Cancel& cancelled) {
+    const Cancel& cancelled,
+    const LayoutFrameProgramInputs* program_inputs) {
   try {
     if (game.empty() || time < 0)
       return absl::InvalidArgumentError("Choose a game and a nonnegative scoreboard camera time");
@@ -262,26 +304,43 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
     if (camera["enabled"].as<bool>())
       return CameraFrame(game, camera, time, limit, max_pixels, flip, cancelled);
 
-    Selector::CanvasSnapshot canvas;
-    HM_ASSIGN_OR_RETURN(canvas, Selector::CaptureEncodedCanvas(game, true, cancelled));
+    // Only absence of s.png permits generation. A corrupt or replaced saved
+    // frame must still surface its error. InspectCanvas holds the same native
+    // locks as CaptureEncodedCanvas and pins the calibrated TIFF, when present.
+    auto captured = Selector::CaptureEncodedCanvas(game, true, cancelled);
+    if (!captured.ok()) {
+      if (!absl::IsNotFound(captured.status()))
+        return captured.status();
+      Selector::CanvasInspection source;
+      HM_ASSIGN_OR_RETURN(source, Selector::InspectCanvas(game, cancelled));
+      if (!source.generation.snapshot_identity.empty())
+        return absl::AbortedError("A scoreboard snapshot appeared during capture; reload the frame");
+      Polygon polygon;
+      HM_ASSIGN_OR_RETURN(
+          polygon, SelectedLayoutPolygon(source.configured_selection, scoreboard, source.width, source.height));
+      const auto ms = camera["operation_timeout_ms"].as<int64_t>();
+      if (ms <= 0 || ms > INT64_MAX / 1000000)
+        return absl::InvalidArgumentError("Invalid scoreboard source preview timeout");
+      LayoutFrameCrop crop;
+      HM_ASSIGN_OR_RETURN(
+          crop, MakeLayoutFrameCrop(game, source, polygon, program_inputs, limit, max_pixels, ms * 1000000, cancelled));
+      Selector::CanvasInspection current;
+      HM_ASSIGN_OR_RETURN(current, Selector::InspectCanvas(game, cancelled));
+      if (current.generation.hugin_generation != source.generation.hugin_generation ||
+          current.generation.stitched_output_generation != source.generation.stitched_output_generation ||
+          !current.generation.snapshot_identity.empty() || current.single_source != source.single_source ||
+          YAML::Dump(current.config) != YAML::Dump(source.config))
+        return absl::AbortedError("Scoreboard geometry or source changed during frame capture");
+      return Rectify(crop.rgba, crop.polygon, flip, limit, crop.time_ns, cancelled);
+    }
+    const auto& canvas = *captured;
     if (uint64_t(canvas.width) * canvas.height > stitching::kMaximumCalibrationImagePixels ||
         unsigned(canvas.width) > stitching::kMaximumCalibrationImageDimension ||
         unsigned(canvas.height) > stitching::kMaximumCalibrationImageDimension)
       return absl::ResourceExhaustedError("Panorama exceeds the calibration image dimensions");
-    if (!canvas.configured_selection || Selector::IsDisabled(*canvas.configured_selection))
-      return absl::FailedPreconditionError("Select the scoreboard corners in this game's panorama first");
-    Selector::Polygon selection;
-    HM_ASSIGN_OR_RETURN(
-        selection, Selector::ValidateAndOrder(*canvas.configured_selection, canvas.width, canvas.height));
     Polygon polygon;
-    for (size_t i = 0; i < polygon.size(); ++i)
-      polygon[i] = {static_cast<float>(selection[i].x), static_cast<float>(selection[i].y)};
-    if (const auto supplied = scoreboard["perspective_polygon"]; supplied && !supplied.IsNull()) {
-      Polygon effective;
-      HM_ASSIGN_OR_RETURN(effective, PolygonFromYaml(supplied));
-      if (effective != polygon)
-        return absl::AbortedError("Scoreboard corners changed; reopen the layout editor");
-    }
+    HM_ASSIGN_OR_RETURN(
+        polygon, SelectedLayoutPolygon(canvas.configured_selection, scoreboard, canvas.width, canvas.height));
     CameraRegion region;
     HM_ASSIGN_OR_RETURN(region, MakeCameraRegion(polygon, canvas.width, canvas.height, 1));
     cv::Mat rgba;

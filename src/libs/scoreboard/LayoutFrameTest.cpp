@@ -1,4 +1,5 @@
 #include "hstream/src/libs/scoreboard/LayoutFrame.h"
+#include "hstream/src/libs/scoreboard/LayoutFrameSource.h"
 
 #include <gst/rtsp-server/rtsp-server.h>
 #include <opencv2/imgcodecs.hpp>
@@ -101,6 +102,51 @@ void CheckSnapshot(const std::filesystem::path& game, YAML::Node board) {
   Check(!ReadLayoutFrame(game, board, 0, {}).ok(), "Snapshot from an uncalibrated pair was admitted");
 }
 
+void CheckTiff(const std::filesystem::path& game) {
+  const auto path = game / "_hockeymon/panorama.tif";
+  cv::Mat raw(128, 128, CV_16UC3);
+  for (int y = 0; y < raw.rows; ++y)
+    for (int x = 0; x < raw.cols; ++x)
+      raw.at<cv::Vec3w>(y, x) = {uint16_t(y * 512), uint16_t(x * 512), uint16_t(0x9000)};
+  Check(cv::imwrite(path.string(), raw), "Cannot write TIFF fixture");
+  hm::stitching::ScoreboardSelector::CanvasInspection canvas;
+  canvas.width = canvas.height = 128;
+  canvas.rotation = 90;
+  canvas.panorama_tiff = std::shared_ptr<FILE>(std::fopen(path.c_str(), "rb"), std::fclose);
+  std::array<std::array<float, 2>, 4> polygon{{{17, 23}, {24, 23}, {24, 26}, {17, 26}}};
+  auto load = [&](const std::function<bool()>& cancel = {}) {
+    return hm::scoreboard::MakeLayoutFrameCrop(game, canvas, polygon, nullptr, 128, 128, 1000000000, cancel);
+  };
+  auto crop = load();
+  Check(crop.ok(), crop.status().ToString());
+  // At +90 degrees the raw coordinates are (127 - display_y, display_x).
+  for (size_t i = 0; i < 4; ++i) {
+    const auto x = std::lround(crop->polygon[i][0]), y = std::lround(crop->polygon[i][1]);
+    const auto sample = crop->rgba.at<cv::Vec4b>(y, x);
+    Check(
+        sample == cv::Vec4b(144, 2 * (127 - polygon[i][1]), 2 * polygon[i][0], 255),
+        "TIFF crop used the wrong post-stitch rotation, color depth, or coordinates");
+  }
+  Check(absl::IsCancelled(load([] { return true; }).status()), "Cancelled TIFF capture succeeded");
+  canvas.origin_x = 40;
+  Check(!load().ok(), "TIFF from another map origin admitted");
+  canvas.origin_x = 0;
+  canvas.width++;
+  Check(!load().ok(), "TIFF from another canvas size admitted");
+  canvas.width--;
+  canvas.rotation = 0;
+  bool replaced = false;
+  const auto replaced_frame = load([&] {
+    if (!replaced) {
+      replaced = true;
+      std::filesystem::rename(path, path.string() + ".old");
+      std::ofstream(path) << "replacement";
+    }
+    return false;
+  });
+  Check(absl::IsAborted(replaced_frame.status()), "Replaced calibration TIFF admitted");
+}
+
 void CheckRecording(const std::filesystem::path& game, YAML::Node board) {
   const auto path = game / "camera.mp4";
   hm::media::test::Ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=384x216:r=25:d=1", "-c:v", "libx264", path.string()});
@@ -122,6 +168,46 @@ void CheckRecording(const std::filesystem::path& game, YAML::Node board) {
             int(moved->rgba[(y * moved->width + x) * 4 + channel]) -
             int(full->rgba[((y + 28) * 384 + x + 100) * 4 + channel]));
   Check(error < (64 - 8) * (32 - 8) * 3 * 3, "Camera ROI does not match the original decoder pixels");
+  const auto state = game / "_hockeymon";
+  std::filesystem::remove(state / "s.png");
+  YAML::Node single;
+  single["game"]["videos"]["single"] = "camera.mp4";
+  single["rink"]["scoreboard"]["perspective_polygon"] = board["camera"]["polygon"];
+  std::ofstream(state / "config.yaml") << single;
+  YAML::Node program = YAML::Clone(board);
+  program["camera"]["enabled"] = false;
+  const auto generated = ReadLayoutFrame(game, program, 0, {});
+  Check(generated.ok(), generated.status().ToString());
+  Check(
+      generated->rgba == first->rgba && !std::filesystem::exists(state / "s.png"),
+      "Single Program capture changed pixels or published a calibration file");
+  const auto rotated_file = game / "rotated.mp4";
+  hm::media::test::Ffmpeg({"-display_rotation", "90", "-i", path.string(), "-c", "copy", rotated_file.string()});
+  single["game"]["videos"]["single"] = "rotated.mp4";
+  std::ofstream(state / "config.yaml") << single;
+  auto rotated = ReadLayoutFrame(game, program, 0, {});
+  Check(rotated.ok(), rotated.status().ToString());
+  auto encoded = hm::media::ReadVideoStill(path.string(), false, 0, 384, 1000000, 5000000000, {});
+  Check(encoded.ok(), encoded.status().ToString());
+  cv::Mat displayed;
+  cv::rotate(cv::Mat(216, 384, CV_8UC4, encoded->rgba.data()), displayed, cv::ROTATE_90_COUNTERCLOCKWISE);
+  const auto expected_pixels = displayed(cv::Rect(100, 28, 64, 32));
+  const auto actual_pixels = cv::Mat(32, 64, CV_8UC4, rotated->rgba.data());
+  Check(
+      cv::norm(actual_pixels, expected_pixels, cv::NORM_L1) / (64 * 32 * 3) < 4,
+      "Program preview ignored the original recording display matrix");
+  single["game"]["videos"]["single"] = "camera.mp4";
+  std::ofstream(state / "config.yaml") << single;
+  hm::scoreboard::LayoutFrameProgramInputs restricted;
+  Check(!ReadLayoutFrame(game, program, 0, {}, &restricted).ok(), "Unadmitted Program media opened");
+  restricted.sources["single"] = {path.string()};
+  restricted.single_width = 385;
+  restricted.single_height = 216;
+  Check(!ReadLayoutFrame(game, program, 0, {}, &restricted).ok(), "Changed receipt canvas admitted");
+  single["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
+  std::ofstream(state / "config.yaml") << single;
+  Check(!ReadLayoutFrame(game, program, 0, {}).ok(), "Program still invented missing corners");
+  single["rink"]["scoreboard"]["perspective_polygon"] = board["camera"]["polygon"];
   gst_init(nullptr, nullptr);
   auto* context = g_main_context_new();
   auto* loop = g_main_loop_new(context, false);
@@ -142,6 +228,9 @@ void CheckRecording(const std::filesystem::path& game, YAML::Node board) {
   board["camera"]["uri"] = "rtsp://127.0.0.1:" + std::to_string(gst_rtsp_server_get_bound_port(server)) + "/board";
   std::thread serving([&] { g_main_loop_run(loop); });
   const auto captured = ReadLayoutFrame(game, board, 0, {});
+  single["game"]["videos"]["single"] = board["camera"]["uri"].as<std::string>();
+  std::ofstream(state / "config.yaml") << single;
+  const auto live_program = ReadLayoutFrame(game, program, 0, {});
   g_main_loop_quit(loop);
   serving.join();
   g_source_destroy(service);
@@ -150,6 +239,10 @@ void CheckRecording(const std::filesystem::path& game, YAML::Node board) {
   g_main_loop_unref(loop);
   g_main_context_unref(context);
   Check(captured.ok(), captured.status().ToString());
+  Check(live_program.ok(), live_program.status().ToString());
+  Check(
+      live_program->width == 64 && live_program->height == 32 && !std::filesystem::exists(state / "s.png"),
+      "Wrong generated live Program crop");
   Check(captured->width == 64 && captured->height == 32 && captured->time_ns >= 0, "Wrong live camera board");
   board["camera"]["files"].push_back("camera.mp4");
   board["camera"]["uri"] = YAML::Node(YAML::NodeType::Null);
@@ -172,6 +265,7 @@ camera:
   operation_timeout_ms: 5000
 )");
     CheckSnapshot(game.path, YAML::Clone(board));
+    CheckTiff(game.path);
     CheckRecording(game.path, YAML::Clone(board));
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -61,13 +61,19 @@ Choose **Manage scoreboard layouts…** beside **Arena layout** in the desktop o
 browser Program controls. Create a named layout or clone a bundled one. Bundled
 layouts are read-only. A saved personal layout can be opened and edited again.
 
-Load a frame from the game’s selected scoreboard, or import one or more upright
-board images. Switch between frames to see different scores, a lit penalty or a
-clock in the final minute. A stitched game supplies its saved calibration image. The editor reads the selected
-board from that panorama at native detail, keeping one decoded row and the board
-crop in memory.
-An independent recorded camera can seek to a time on its own recording. A live
-scoreboard camera can capture a current frame.
+The manager opens with the selected game’s scoreboard already visible. Hover over a disabled
+**Manage scoreboard layouts…** button to see which step the game needs, such as finishing
+stitching calibration or selecting the four scoreboard corners in Program.
+
+A stitched game uses its saved panorama. If that image is missing, the editor generates
+the board from the calibrated panorama TIFF or from the synchronized recordings and
+their stitching maps. With maps alone it uses the camera that covers the most scoreboard
+pixels, filling any uncovered area from the synchronized second view. Generated frames
+stay in the editor. A single
+camera game can supply a frame directly from its recording or live source. An independent
+scoreboard camera opens at its initial recording time or captures the current live frame.
+Use the camera time control or import upright board images to check other scores, lit
+penalties, or the clock in the final minute.
 
 Select a field, its display format and the role of the box. Draw boxes around
 whole digit cells from left to right. Clocks can have boxes for lit dots, dark

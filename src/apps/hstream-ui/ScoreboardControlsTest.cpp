@@ -4,8 +4,12 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
+#include <QtGui/QHelpEvent>
+#include <QtGui/QImage>
 #include <QtGui/QWheelEvent>
+#include <QtTest/QTest>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QToolTip>
 
 #include <iostream>
 #include <stdexcept>
@@ -75,6 +79,12 @@ int main(int argc, char** argv) {
     Write(
         config_path,
         "rink: {scoreboard: {scoreboard_scale: 1.2, flip_vertical: true}}\npipeline: {hmplaycropper: {private-properties: {scoreboard-scale: 1.7}}}\n");
+    Write(
+        root.filePath("games/two/_hockeymon/config.yaml"),
+        "game: {videos: {single: one.mp4}}\nrink: {scoreboard: {perspective_polygon: [[2,2],[18,2],[18,12],[2,12]]}}\n");
+    QImage frame(30, 20, QImage::Format_RGB32);
+    frame.fill(Qt::blue);
+    Check(frame.save(root.filePath("games/two/_hockeymon/s.png")), "Cannot save test scoreboard frame");
     QApplication app(argc, argv);
     install_value_control_wheel_guard();
     HStreamWindow window;
@@ -86,9 +96,20 @@ int main(int argc, char** argv) {
     auto* horizontal = Find<QCheckBox>(window, "scoreboardFlipHorizontal");
     auto* vertical = Find<QCheckBox>(window, "scoreboardFlipVertical");
     auto* save = Find<QPushButton>(window, "savePresetButton");
+    auto* manage = Find<QPushButton>(window, "scoreboardManageLayouts");
     game->setCurrentIndex(game->findText("two"));
+    Check(QTest::qWaitFor([&] { return manage->isEnabled(); }), "Saved scoreboard frame did not enable Manage");
     Check(scale->value() == 1, "Fresh game must read baseline scale 1");
     game->setCurrentIndex(game->findText("one"));
+    Check(!manage->isEnabled(), "A new game inherited the previous game's ready state");
+    Check(
+        QTest::qWaitFor(
+            [&] { return !manage->isEnabled() && manage->toolTip().contains("calibrat", Qt::CaseInsensitive); }),
+        "Missing stitching calibration had no actionable tooltip");
+    QHelpEvent hover(QEvent::ToolTip, manage->rect().center(), manage->mapToGlobal(manage->rect().center()));
+    QApplication::sendEvent(manage, &hover);
+    Check(QToolTip::text() == manage->toolTip(), "Disabled Manage control did not display its prerequisite on hover");
+    QToolTip::hideText();
     Check(scale->value() == 1.7, "Native scale alias must win within the game layer");
     Check(HStreamWindowTestAccess::scaleDisabledDuringPlayback(window), "Scale must be disabled during playback");
     Check(!horizontal->isChecked() && vertical->isChecked(), "Game scoreboard flips did not load independently");
@@ -196,6 +217,9 @@ int main(int argc, char** argv) {
         layout->currentData() == "managed:rival" && layout->currentText() == "Rival board",
         "Managed game override did not survive reload");
     HStreamWindowTestAccess::defaults(window);
+    Check(
+        !manage->isEnabled() && manage->toolTip().contains("Select a game"),
+        "Defaults did not explain the required game");
     layout->setCurrentIndex(layout->findData("eagles"));
     display->setCurrentIndex(display->findData("generated"));
     vertical->click();
