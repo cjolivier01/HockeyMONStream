@@ -408,7 +408,7 @@ cc_test(
 cc_library(
     name = "map_frame",
     srcs = ["ScoreboardMapFrame.cpp"],
-    hdrs = ["ScoreboardMapFrame.h"],
+    hdrs = ["LayoutRecording.h", "ScoreboardMapFrame.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [

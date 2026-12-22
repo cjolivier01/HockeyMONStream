@@ -6,6 +6,7 @@
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
 #include "hstream/src/libs/media/StereoFramePlan.h"
 #include "hstream/src/libs/media/VideoStill.h"
+#include "hstream/src/libs/scoreboard/LayoutRecording.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
@@ -145,7 +146,8 @@ absl::StatusOr<std::array<CameraMap, 2>> ReadMaps(
 }
 
 struct Source {
-  std::string file;
+  LayoutRecording recording;
+  std::vector<LayoutFileSnapshot> earlier_chapters;
   media::Mp4VideoTrack track;
   int64_t time;
 };
@@ -158,8 +160,8 @@ absl::StatusOr<std::array<Source, 2>> FirstAlignedPair(
     const Cancel& cancel) {
   std::array<Source, 2> pair;
   for (size_t i = 0; i < pair.size(); ++i) {
-    pair[i].file = cameras[i].files.front();
-    HM_ASSIGN_OR_RETURN(pair[i].track, media::ReadMp4VideoTrack(pair[i].file, timeout, cancel));
+    HM_ASSIGN_OR_RETURN(pair[i].recording, LayoutRecording::Open(cameras[i].files.front()));
+    HM_ASSIGN_OR_RETURN(pair[i].track, media::ReadMp4VideoTrack(pair[i].recording.url(), timeout, cancel));
   }
   const auto& left = pair[0].track;
   const auto& right = pair[1].track;
@@ -190,8 +192,9 @@ absl::StatusOr<std::array<Source, 2>> FirstAlignedPair(
       indices[i] -= source.track.frames;
       if (++chapter == cameras[i].files.size())
         return absl::OutOfRangeError("The camera synchronization offset exceeds the selected recording.");
-      source.file = cameras[i].files[chapter];
-      HM_ASSIGN_OR_RETURN(source.track, media::ReadMp4VideoTrack(source.file, timeout, cancel));
+      source.earlier_chapters.push_back(source.recording.snapshot);
+      HM_ASSIGN_OR_RETURN(source.recording, LayoutRecording::Open(cameras[i].files[chapter]));
+      HM_ASSIGN_OR_RETURN(source.track, media::ReadMp4VideoTrack(source.recording.url(), timeout, cancel));
     }
     const __int128 ns = static_cast<__int128>(indices[i]) * fps_d * 1000000000 / fps_n;
     if (ns > INT64_MAX)
@@ -251,7 +254,8 @@ absl::Status FillView(
   const media::VideoStillRegion crop{left, top, right - left + 1, bottom - top + 1};
   media::VideoStill still;
   // A selected region is produced at native resolution by ReadVideoStill.
-  HM_ASSIGN_OR_RETURN(still, media::ReadVideoStill(src.file, false, src.time, 2, max_pixels, timeout, cancel, crop));
+  HM_ASSIGN_OR_RETURN(
+      still, media::ReadVideoStill(src.recording.url(), false, src.time, 2, max_pixels, timeout, cancel, crop));
   if (still.source_width != src.track.width || still.source_height != src.track.height || still.width != crop.width ||
       still.height != crop.height)
     return absl::FailedPreconditionError("The selected recording changed while reading the scoreboard.");
@@ -312,6 +316,11 @@ absl::StatusOr<cv::Mat> ReadMappedLayoutCrop(
     media::FrameFlip correction;
     HM_ASSIGN_OR_RETURN(correction, stitching::SourceFrameFlip(flips, game, cameras[i].names));
     HM_RETURN_IF_ERROR(FillView(maps[i], pair[i], correction, result, filled, max_pixels, timeout, cancel));
+  }
+  for (const auto& source : pair) {
+    HM_RETURN_IF_ERROR(source.recording.Verify());
+    for (const auto& chapter : source.earlier_chapters)
+      HM_RETURN_IF_ERROR(chapter.Verify());
   }
   return result;
 }

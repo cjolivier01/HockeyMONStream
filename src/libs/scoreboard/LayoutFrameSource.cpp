@@ -1,12 +1,12 @@
 #include "hstream/src/libs/scoreboard/LayoutFrameSource.h"
 
 #include "hstream/src/libs/common/StatusMacros.h"
+#include "hstream/src/libs/scoreboard/LayoutRecording.h"
 #include "hstream/src/libs/scoreboard/ScoreboardMapFrame.h"
 #include "hstream/src/libs/stitching/CalibrationImageLimits.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/InputLens.h"
 
-#include <fcntl.h>
 #include <sys/stat.h>
 #include <tiffio.h>
 #include <unistd.h>
@@ -16,7 +16,6 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
-#include <tuple>
 
 namespace hm::scoreboard {
 namespace {
@@ -24,19 +23,6 @@ namespace fs = std::filesystem;
 using Canvas = stitching::ScoreboardSelector::CanvasInspection;
 using Polygon = std::array<std::array<float, 2>, 4>;
 using Cancel = std::function<bool()>;
-
-auto Identity(const struct stat& s) {
-  return std::make_tuple(
-      s.st_dev, s.st_ino, s.st_size, s.st_mtim.tv_sec, s.st_mtim.tv_nsec, s.st_ctim.tv_sec, s.st_ctim.tv_nsec);
-}
-
-absl::Status VerifyFile(const fs::path& path, FILE* file, const struct stat& original) {
-  struct stat pinned{}, current{};
-  if (fstat(fileno(file), &pinned) || stat(path.c_str(), &current) || Identity(pinned) != Identity(original) ||
-      Identity(current) != Identity(original))
-    return absl::AbortedError("Scoreboard frame source changed during capture");
-  return absl::OkStatus();
-}
 
 using Tiff = std::unique_ptr<TIFF, decltype(&TIFFClose)>;
 
@@ -122,7 +108,8 @@ absl::StatusOr<cv::Mat> TiffCrop(
       out[x][3] = 255;
     }
   }
-  HM_RETURN_IF_ERROR(VerifyFile(game / "_hockeymon/panorama.tif", src, before));
+  const LayoutFileSnapshot snapshot{game / "_hockeymon/panorama.tif", before};
+  HM_RETURN_IF_ERROR(snapshot.Verify(src));
   return crop;
 }
 
@@ -143,23 +130,10 @@ absl::StatusOr<LayoutFrameCrop> SingleCrop(
     source = it->second.front();
   }
   const bool live = source.rfind("rtsp://", 0) == 0 || source.rfind("rtsps://", 0) == 0;
-  const auto close_file = [](FILE* f) { std::fclose(f); };
-  std::unique_ptr<FILE, decltype(close_file)> file(nullptr, close_file);
-  fs::path path;
-  struct stat before{};
+  std::optional<LayoutRecording> recording;
   if (!live) {
-    path = game / source;
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0)
-      return absl::NotFoundError("The saved Program recording is unavailable");
-    file.reset(fdopen(fd, "rb"));
-    if (!file) {
-      close(fd);
-      return absl::InternalError("Cannot pin the Program recording");
-    }
-    if (fstat(fd, &before) || !S_ISREG(before.st_mode))
-      return absl::FailedPreconditionError("The saved Program source must be a regular recording");
-    source = "/proc/self/fd/" + std::to_string(fd);
+    HM_ASSIGN_OR_RETURN(recording, LayoutRecording::Open(game / source));
+    source = recording->url();
   }
 
   std::vector<std::string> names;
@@ -211,8 +185,8 @@ absl::StatusOr<LayoutFrameCrop> SingleCrop(
   media::VideoStill still;
   HM_ASSIGN_OR_RETURN(
       still, media::ReadVideoStill(source, live, 0, limit, max_pixels, timeout, cancelled, std::nullopt, select));
-  if (file)
-    HM_RETURN_IF_ERROR(VerifyFile(path, file.get(), before));
+  if (recording)
+    HM_RETURN_IF_ERROR(recording->Verify());
   return LayoutFrameCrop{
       cv::Mat(still.height, still.width, CV_8UC4, still.rgba.data()).clone(), region.polygon, still.time_ns};
 }

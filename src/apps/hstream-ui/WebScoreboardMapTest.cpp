@@ -249,6 +249,36 @@ int main(int argc, char** argv) {
     cfg["game"]["stitching"]["frame_offsets"]["left"] = 0.4;
     cfg["game"]["stitching"]["frame_offsets"]["right"] = 0.0;
     verify(1, 1);
+    // Replace one recording after both headers have been opened. Matching
+    // geometry and even byte-for-byte matching contents must not hide a change.
+    const auto name = temp.path / "replaceable.mp4", replacement = temp.path / "replacement.mp4";
+    fs::copy_file(left, name);
+    fs::copy_file(left, replacement);
+    auto replacing = inputs;
+    replacing.sources["left"] = {name.string()};
+    bool changed = false;
+    const auto frame = hm::scoreboard::ReadLayoutFrame(
+        game,
+        settings,
+        0,
+        [&] {
+          if (!changed) {
+            bool have_left = false, have_right = false;
+            for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
+              std::error_code ec;
+              const auto target = fs::read_symlink(entry.path(), ec);
+              have_left |= target == name;
+              have_right |= target == right;
+            }
+            if (have_left && have_right) {
+              fs::rename(replacement, name);
+              changed = true;
+            }
+          }
+          return false;
+        },
+        &replacing);
+    Check(changed && absl::IsAborted(frame.status()), "Paired layout capture accepted a replaced recording");
     std::swap(inputs.sources["left"], inputs.sources["right"]);
     Check(!read().ok(), "Swapped source geometries admitted");
     std::swap(inputs.sources["left"], inputs.sources["right"]);
