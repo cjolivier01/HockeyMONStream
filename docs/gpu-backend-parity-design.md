@@ -137,9 +137,13 @@ That difference is closed. A time limit and a clip end are one length now,
 and every runner delivers the first `ceil(length × rate)` frames from the
 run's first frame: [which frames a bounded run holds](#which-frames-a-bounded-run-holds).
 From 60 seconds into the reference recording, one second is 60 frames and a
-quarter of a second 15 on the RTX 4090, the RX 9060 XT and the Radeon 780M,
-in the Program archive and in the stitched archive, and a one-second run
-records 60 telemetry samples. Before, both AMD runners gave
+quarter of a second 15 on the RTX 4090, the Jetson Orin, the RX 9060 XT and
+the Radeon 780M. On the three desktop GPUs `clip_length_test` reads those
+counts from the archives each runner publishes, Program's and its 4K and
+mobile copies, and the stitched archive where the runner has one, with 60
+telemetry samples for the second. The reference run's archive, which held
+3,599 to 3,602 frames in three runs on the RTX 4090 at `master`, holds 3,597
+in each of three. Before, both AMD runners gave
 a clip end the first pair at or past it as well, which for most starts is
 one frame more than a time limit of its length. The NVIDIA runner
 gave either of them the pair that reached the length and every pair its graph
