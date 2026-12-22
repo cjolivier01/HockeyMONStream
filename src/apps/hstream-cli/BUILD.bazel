@@ -53,6 +53,7 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/scoreboard:camera_clock",
     "//src/libs/stitching:video_discovery",
     "//src/libs/media:stereo_frame_plan",
+    "//src/libs/media:clip_frames",
     "//src/apps/int8-calib-builder:bf16_engine",
     "//src/libs/stitching:calibration_failure_protocol",
     "//src/libs/stitching:calibration_backend_config",

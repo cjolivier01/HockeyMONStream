@@ -130,6 +130,10 @@ class PipelineApplication {
   void perf_cb(gpointer context, NvDsAppPerfStruct* str);
   void record_timed_run_progress(uint64_t processed_ns);
   void request_timed_run_stop();
+  // Bound a playback graph's cameras to the pairs its run holds, where the graph plays from its first pair.
+  void bound_playback_frames(HmApp* app);
+  // Every bounded graph of the current stage has delivered its last pair.
+  bool bounded_playback_delivered();
   uint64_t playback_horizon_ns(AppCtx* app_ctx) const;
   uint64_t observed_playback_position_ns(guint index);
   hm::PlaybackProgressMetrics collect_progress_metrics(AppCtx* app_ctx);
