@@ -19,7 +19,7 @@ struct HStreamWindowTestAccess {
     return window.pipelineArguments(standalone);
   }
   static bool validate(HStreamWindow& window) {
-    return window.validatePlayerAnalyticsForRun();
+    return window.validateProgramControlsForRun();
   }
   static void freeze(HStreamWindow& window) {
     window.active_run_game_id_ = window.game_id_edit_->text();
@@ -33,7 +33,7 @@ struct HStreamWindowTestAccess {
     const int previous = window.run_mode_selector_->currentIndex();
     window.run_mode_selector_->setCurrentIndex(window.run_mode_selector_->findData("stitch-calibration"));
     const auto result = window.pipelineArguments(true);
-    if (!window.validatePlayerAnalyticsForRun())
+    if (!window.validateProgramControlsForRun())
       std::abort();
     window.run_mode_selector_->setCurrentIndex(previous);
     return result;

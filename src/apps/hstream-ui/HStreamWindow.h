@@ -362,6 +362,8 @@ class HStreamWindow : public QMainWindow {
   void failStitchingCalibration(const QString& message);
   void closeStitchingCalibrationDialog();
   void handleScoreboardSelectorOutput(const QString& line);
+  QString scoreboardLayout() const;
+  QString scoreboardReadingError() const;
   void loadScoreboardControls(const YAML::Node& config);
   void updateScoreboardControls();
   void changeScoreboardPosition();
@@ -526,7 +528,7 @@ class HStreamWindow : public QMainWindow {
   void loadBlendMode(const YAML::Node& config);
   void updateDefaultGpuMemoryProfile(const YAML::Node& game_config);
   void loadPlayerAnalyticsConfig(const YAML::Node& config);
-  bool validatePlayerAnalyticsForRun();
+  bool validateProgramControlsForRun();
   void updateDetectorPrecisionStatus();
   void setHighBitDepthMode(const QString& mode);
   bool setupPretrainedAssets(const QStringList& pipeline_args);
@@ -1105,6 +1107,10 @@ class HStreamWindow : public QMainWindow {
   QComboBox* scoreboard_position_combo_{nullptr};
   QDoubleSpinBox* scoreboard_scale_spin_{nullptr};
   double saved_scoreboard_scale_{};
+  QComboBox* scoreboard_display_combo_{nullptr};
+  QComboBox* scoreboard_layout_combo_{nullptr};
+  QLineEdit* scoreboard_layout_path_{nullptr};
+  QString saved_scoreboard_display_, saved_scoreboard_layout_;
   struct ScoreboardFlipControl {
     const char* key;
     QCheckBox* check{};

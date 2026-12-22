@@ -7365,6 +7365,47 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   };
   add_flip(scoreboard_flips_[0], "Flip horizontally", "scoreboardFlipHorizontal");
   add_flip(scoreboard_flips_[1], "Flip vertically", "scoreboardFlipVertical");
+  auto* readings_row = new QHBoxLayout();
+  auto add_choice = [&](const char* label, const char* name, const char* help) {
+    auto* combo = new QComboBox();
+    combo->setObjectName(name);
+    combo->setToolTip(help);
+    auto* caption = new QLabel(label);
+    caption->setBuddy(combo);
+    readings_row->addWidget(caption);
+    readings_row->addWidget(combo);
+    return combo;
+  };
+  scoreboard_display_combo_ = add_choice(
+      "Scoreboard (next play):",
+      "scoreboardDisplayCombo",
+      "Choose which scoreboard appears in Program and its recordings.");
+  scoreboard_display_combo_->addItem("Real board", "real");
+  scoreboard_display_combo_->addItem("Generated graphic", "generated");
+  scoreboard_display_combo_->addItem("Real board and graphic", "both");
+  scoreboard_display_combo_->addItem("Hide scoreboard", "none");
+  scoreboard_layout_combo_ = add_choice(
+      "Arena layout:",
+      "scoreboardLayoutCombo",
+      "Read the scoreboard using its calibrated digit layout. Selecting a layout also enables readings with the real board or hidden display.");
+  scoreboard_layout_combo_->addItem("Readings off", "");
+  scoreboard_layout_combo_->addItem("City National", "city-national");
+  scoreboard_layout_combo_->addItem("Eagles", "eagles");
+  scoreboard_layout_combo_->addItem("Custom JSON…", "custom");
+  scoreboard_layout_path_ = new QLineEdit();
+  scoreboard_layout_path_->setObjectName("scoreboardLayoutPath");
+  scoreboard_layout_path_->setAccessibleName("Custom scoreboard layout path");
+  scoreboard_layout_path_->setPlaceholderText("Absolute path to layout JSON");
+  scoreboard_layout_path_->setMaximumWidth(330);
+  readings_row->addWidget(scoreboard_layout_path_);
+  readings_row->addStretch();
+  const auto readings_changed = [this] {
+    updateScoreboardControls();
+    updatePresetDirtyState();
+  };
+  for (auto* combo : {scoreboard_display_combo_, scoreboard_layout_combo_})
+    connect(combo, &QComboBox::currentIndexChanged, this, readings_changed);
+  connect(scoreboard_layout_path_, &QLineEdit::textChanged, this, readings_changed);
   scoreboard_controls_status_ = new QLabel();
   scoreboard_controls_status_->setObjectName("scoreboardControlsStatus");
   scoreboard_controls_status_->setWordWrap(true);
@@ -7373,6 +7414,7 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   loadScoreboardControls(baseline_config_);
   program_preview_layout->addWidget(preview_host, 1);
   program_preview_layout->addLayout(program_footer);
+  program_preview_layout->addLayout(readings_row);
   program_preview_layout->addWidget(scoreboard_controls_status_);
   auto* program_controls_column = new QWidget(program_splitter);
   program_controls_column->setObjectName("programControlsPane");
@@ -11904,6 +11946,20 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     if (!isCalibrationRun() && flip.check && flip.check->isChecked() != flip.saved)
       args << QString("--options=rink.scoreboard.%1=%2").arg(flip.key, flip.check->isChecked() ? "true" : "false");
   }
+  if (!calibration_only && !backend_.isHockeyMon() && scoreboard_display_combo_) {
+    const QString mode = scoreboard_display_combo_->currentData().toString();
+    if (mode != saved_scoreboard_display_)
+      args << "--options=rink.scoreboard.display=" + mode;
+    const QString layout = scoreboardLayout();
+    if (layout != saved_scoreboard_layout_) {
+      const auto encoded = QDir::isAbsolutePath(layout)
+          ? QString::fromLatin1(QUrl::fromLocalFile(layout).toEncoded(QUrl::FullyEncoded))
+                .replace(',', "%2C")
+                .replace('=', "%3D")
+          : layout;
+      args << "--options=rink.scoreboard.readings.layout=" + encoded;
+    }
+  }
   args << "--options=pipeline.hmaudio.enable=1";
   return args;
 }
@@ -12072,7 +12128,12 @@ void HStreamWindow::loadPlayerAnalyticsConfig(const YAML::Node& config) {
   }
 }
 
-bool HStreamWindow::validatePlayerAnalyticsForRun() {
+bool HStreamWindow::validateProgramControlsForRun() {
+  const QString scoreboard_error = scoreboardReadingError();
+  if (!isCalibrationRun() && !scoreboard_error.isEmpty()) {
+    appendLog(scoreboard_error);
+    return false;
+  }
   if (isCalibrationRun() || !player_analytics_controls_)
     return true;
   const QString error = player_analytics_controls_->validateForRun(
@@ -12353,7 +12414,7 @@ void HStreamWindow::startPipeline() {
   updateStitchingStillPreview();
   QTimer::singleShot(0, this, [this] { updateStitchingStillPreview(); });
   hm::diagnostics::Breadcrumb("pipeline", "start requested");
-  if (!ensureSavedControlConfigLoaded() || !validatePlayerAnalyticsForRun())
+  if (!ensureSavedControlConfigLoaded() || !validateProgramControlsForRun())
     return;
   if (findChild<QDialog*>("stitchingExperimentDialog")) {
     appendLog("close Stitching Experiments before starting the main pipeline");
@@ -17799,8 +17860,26 @@ void HStreamWindow::failArchiveFinalization(const QString& message) {
   showFailure(failure_detail);
 }
 
+QString HStreamWindow::scoreboardLayout() const {
+  const QString layout = scoreboard_layout_combo_->currentData().toString();
+  return layout == "custom" ? scoreboard_layout_path_->text() : layout;
+}
+
+QString HStreamWindow::scoreboardReadingError() const {
+  if (!scoreboard_layout_combo_ || backend_.isHockeyMon())
+    return {};
+  const QString layout = scoreboardLayout();
+  if (scoreboard_layout_combo_->currentData() == "custom" && !layout.startsWith('/'))
+    return "Enter the absolute path to the custom scoreboard layout.";
+  const QString mode = scoreboard_display_combo_->currentData().toString();
+  if (layout.isEmpty() && (mode == "generated" || mode == "both"))
+    return "Choose an arena layout to generate the scoreboard graphic.";
+  return {};
+}
+
 void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
-  scoreboard_camera_config_ = YAML::Clone(merge_yaml_maps(baseline_config_, config)["rink"]["scoreboard"]["camera"]);
+  const auto board = merge_yaml_maps(baseline_config_, config)["rink"]["scoreboard"];
+  scoreboard_camera_config_ = YAML::Clone(board["camera"]);
   if (!scoreboard_position_combo_)
     return;
   QString position = "upper-left";
@@ -17848,6 +17927,33 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
     flip.check->setChecked(checked);
     flip.saved = checked;
   }
+  const auto layout = board["readings"]["layout"];
+  saved_scoreboard_layout_ = layout.IsNull() ? QString{} : QString::fromStdString(layout.as<std::string>());
+  saved_scoreboard_display_ = QString::fromStdString(board["display"].as<std::string>());
+  const QSignalBlocker block_display(scoreboard_display_combo_), block_layout(scoreboard_layout_combo_),
+      block_path(scoreboard_layout_path_);
+  const int mode = scoreboard_display_combo_->findData(saved_scoreboard_display_);
+  if (mode < 0)
+    throw std::invalid_argument("Unknown scoreboard display mode");
+  scoreboard_display_combo_->setCurrentIndex(mode);
+  const int layout_index = scoreboard_layout_combo_->findData(saved_scoreboard_layout_);
+  const bool custom = layout_index < 0 || saved_scoreboard_layout_ == "custom";
+  scoreboard_layout_combo_->setCurrentIndex(custom ? scoreboard_layout_combo_->findData("custom") : layout_index);
+  if (custom) {
+    // The CLI also accepts local file URIs and names installed alongside the
+    // bundled layouts. Show their local path without rewriting untouched YAML.
+    QUrl url(saved_scoreboard_layout_, QUrl::StrictMode);
+    static const QRegularExpression installed_name("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$");
+    if (url.isLocalFile() && !url.hasQuery() && !url.hasFragment() &&
+        (url.host().isEmpty() || url.host().compare("localhost", Qt::CaseInsensitive) == 0)) {
+      url.setHost({});
+      saved_scoreboard_layout_ = url.toLocalFile();
+    } else if (installed_name.match(saved_scoreboard_layout_).hasMatch()) {
+      saved_scoreboard_layout_ =
+          QDir(baseline_config_root_).filePath("scoreboard-layouts/" + saved_scoreboard_layout_ + ".json");
+    }
+  }
+  scoreboard_layout_path_->setText(custom ? saved_scoreboard_layout_ : QString{});
   scoreboard_controls_status_->clear();
   updateScoreboardControls();
 }
@@ -17866,6 +17972,10 @@ void HStreamWindow::updateScoreboardControls() {
   const bool selecting = scoreboard_reselect_waiting_ || scoreboard_selection_dialog_;
   const bool editable = !running && !isArchiveFinalizing() && !selecting && !calibration_pending_;
   scoreboard_scale_spin_->setEnabled(editable);
+  scoreboard_display_combo_->setEnabled(editable && !backend_.isHockeyMon());
+  scoreboard_layout_combo_->setEnabled(editable && !backend_.isHockeyMon());
+  scoreboard_layout_path_->setVisible(scoreboard_layout_combo_->currentData() == "custom");
+  scoreboard_layout_path_->setEnabled(scoreboard_layout_combo_->isEnabled());
   if (scoreboard_camera_button_)
     scoreboard_camera_button_->setEnabled(
         editable && !editing_defaults_ && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty());
@@ -17885,8 +17995,12 @@ void HStreamWindow::updateScoreboardControls() {
   const QString ready_text = "Scoreboard placement also applies to recordings and streams.";
   const QString idle_text = "Start Program playback to select or reselect the scoreboard.";
   const QString status_text = scoreboard_controls_status_->text();
-  if (status_text.isEmpty() || status_text == ready_text || status_text == idle_text)
-    scoreboard_controls_status_->setText(live ? ready_text : idle_text);
+  const QString previous_error = scoreboard_controls_status_->property("readingError").toString();
+  const QString error = scoreboardReadingError();
+  scoreboard_controls_status_->setProperty("readingError", error);
+  if (!error.isEmpty() || status_text == previous_error || status_text.isEmpty() || status_text == ready_text ||
+      status_text == idle_text)
+    scoreboard_controls_status_->setText(error.isEmpty() ? (live ? ready_text : idle_text) : error);
 }
 
 bool HStreamWindow::sendScoreboardCommand(const QString& property, const QString& value) {
@@ -17922,7 +18036,8 @@ void HStreamWindow::configureScoreboardCamera() {
   try {
     const auto path = directory / "_hockeymon/config.yaml";
     const auto config = fs::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
-    scoreboard_camera_config_ = YAML::Clone(merge_yaml_maps(baseline_config_, config)["rink"]["scoreboard"]["camera"]);
+    const auto board = merge_yaml_maps(baseline_config_, config)["rink"]["scoreboard"];
+    scoreboard_camera_config_ = YAML::Clone(board["camera"]);
   } catch (const std::exception& error) {
     scoreboard_controls_status_->setText("Could not load scoreboard camera: " + QString::fromUtf8(error.what()));
     return;
@@ -20348,7 +20463,7 @@ ProgramJobDialog* HStreamWindow::createProgramDialog(ProgramJobDialog::Action ac
       return "Select a Program archive to process Program.";
     if (!ConfirmCameraChapterWarning(this, CameraChapterWarning(game.toStdString())))
       return "Submission cancelled.";
-    if (!ensureSavedControlConfigLoaded() || !validatePlayerAnalyticsForRun())
+    if (!ensureSavedControlConfigLoaded() || !validateProgramControlsForRun())
       return "Check the Program settings.";
     if (rink_framing_controls_) {
       rink_framing_controls_->setGameDirectory(game);
@@ -20427,7 +20542,7 @@ void HStreamWindow::saveJobScript() {
         "With no archives checked, the job defaults to 4K Program, which requires Program mode.");
     return;
   }
-  if (!stitched_only && !validatePlayerAnalyticsForRun())
+  if (!stitched_only && !validateProgramControlsForRun())
     return;
   if (!stitched_only && rink_framing_controls_) {
     rink_framing_controls_->setGameDirectory(gameDirectory(game_id_edit_->text().trimmed()));
@@ -20637,6 +20752,13 @@ bool HStreamWindow::saveDefaultsPreset() {
 }
 
 bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validation_error, bool initialize_only) {
+  const QString scoreboard_error = scoreboardReadingError();
+  if (!scoreboard_error.isEmpty()) {
+    if (validation_error)
+      *validation_error = scoreboard_error;
+    appendLog(scoreboard_error);
+    return false;
+  }
   if (!parse_calibration_reference(stitchFrameTime())) {
     const QString error = "Reference frame must be [-]HH:MM:SS[.mmm], within 24 hours. Negative zero has no frame.";
     if (validation_error)
@@ -21310,6 +21432,8 @@ void HStreamWindow::updateStitchFrameTimeAvailability() {
 void HStreamWindow::captureSavedControlState() {
   saved_output_label_ = output_label_edit_->text();
   saved_output_rink_map_ = outputRinkMapState();
+  saved_scoreboard_display_ = scoreboard_display_combo_->currentData().toString();
+  saved_scoreboard_layout_ = scoreboardLayout();
   saved_scoreboard_scale_ = scoreboard_scale_spin_->value();
   for (auto& flip : scoreboard_flips_)
     flip.saved = flip.check->isChecked();
@@ -21389,7 +21513,10 @@ void HStreamWindow::updatePresetDirtyState() {
       std::any_of(std::begin(scoreboard_flips_), std::end(scoreboard_flips_), [](const auto& flip) {
         return flip.check && flip.check->isChecked() != flip.saved;
       });
-  bool dirty = saved_output_label_ != output_label_edit_->text() || scoreboard_flip_dirty ||
+  const bool readings_dirty = scoreboard_layout_combo_ && !backend_.isHockeyMon() &&
+      (scoreboardLayout() != saved_scoreboard_layout_ ||
+       scoreboard_display_combo_->currentData() != saved_scoreboard_display_);
+  bool dirty = readings_dirty || saved_output_label_ != output_label_edit_->text() || scoreboard_flip_dirty ||
       (scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != saved_scoreboard_scale_) ||
       defaults_reset_pending_ || defaults_save_retry_ || retry_required ||
       saved_auto_input_lens_frozen_ != autoInputLensFrozen() || detectorSelectionChanged() ||
@@ -21412,9 +21539,9 @@ void HStreamWindow::updatePresetDirtyState() {
       (saved_control_point_selection_ != control_point_selection_ ||
        saved_control_point_resolution_ != control_point_resolution_ ||
        saved_control_point_filtering_ != control_point_filtering_) ||
-      saved_blend_mode_ != blendMode() ||
-      saved_blend_feather_fraction_ != blendFeatherFraction() || saved_canvas_renderer_ != canvasRenderer() ||
-      saved_control_point_matcher_ != controlPointMatcher() || saved_mapping_backend_ != mappingBackend() ||
+      saved_blend_mode_ != blendMode() || saved_blend_feather_fraction_ != blendFeatherFraction() ||
+      saved_canvas_renderer_ != canvasRenderer() || saved_control_point_matcher_ != controlPointMatcher() ||
+      saved_mapping_backend_ != mappingBackend() ||
       !saved_camera_selection_.same_automation(stitchCameraSelection(), true) ||
       saved_camera_selection_ != stitchCameraSelection() || saved_projection_ != stitchProjection() ||
       saved_projection_parameters_ != projection_parameter_values_ || projection_framing_dirty;
@@ -22608,6 +22735,14 @@ bool HStreamWindow::applySavedControlConfig(
   for (const auto& flip : scoreboard_flips_) {
     if (flip.check && flip.check->isChecked() != flip.saved)
       config["rink"]["scoreboard"][flip.key] = flip.check->isChecked();
+  }
+  if (!backend_.isHockeyMon() && scoreboard_layout_combo_) {
+    if (scoreboard_display_combo_->currentData() != saved_scoreboard_display_)
+      config["rink"]["scoreboard"]["display"] = scoreboard_display_combo_->currentData().toString().toStdString();
+    const QString layout = scoreboardLayout();
+    if (layout != saved_scoreboard_layout_)
+      config["rink"]["scoreboard"]["readings"]["layout"] =
+          layout.isEmpty() ? YAML::Node() : YAML::Node(layout.toStdString());
   }
   if (scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != saved_scoreboard_scale_) {
     config["rink"]["scoreboard"]["scoreboard_scale"] = scoreboard_scale_spin_->value();

@@ -35,6 +35,7 @@ struct HStreamWindowTestAccess {
     window.pipeline_process_ = &process;
     window.updateScoreboardControls();
     const bool disabled = !window.scoreboard_scale_spin_->isEnabled() &&
+        !window.scoreboard_display_combo_->isEnabled() && !window.scoreboard_layout_combo_->isEnabled() &&
         !window.scoreboard_flips_[0].check->isEnabled() && !window.scoreboard_flips_[1].check->isEnabled();
     process.kill();
     const bool stopped = process.waitForFinished(5000);
@@ -78,6 +79,9 @@ int main(int argc, char** argv) {
     HStreamWindow window;
     auto* game = Find<QComboBox>(window, "gameSelector");
     auto* scale = Find<QDoubleSpinBox>(window, "scoreboardScaleSpin");
+    auto* display = Find<QComboBox>(window, "scoreboardDisplayCombo");
+    auto* layout = Find<QComboBox>(window, "scoreboardLayoutCombo");
+    auto* path = Find<QLineEdit>(window, "scoreboardLayoutPath");
     auto* horizontal = Find<QCheckBox>(window, "scoreboardFlipHorizontal");
     auto* vertical = Find<QCheckBox>(window, "scoreboardFlipVertical");
     auto* save = Find<QPushButton>(window, "savePresetButton");
@@ -87,6 +91,22 @@ int main(int argc, char** argv) {
     Check(scale->value() == 1.7, "Native scale alias must win within the game layer");
     Check(HStreamWindowTestAccess::scaleDisabledDuringPlayback(window), "Scale must be disabled during playback");
     Check(!horizontal->isChecked() && vertical->isChecked(), "Game scoreboard flips did not load independently");
+    Check(
+        display->currentData() == "real" && layout->currentData().toString().isEmpty(),
+        "Legacy preset did not inherit real board and disabled readings");
+    display->setCurrentIndex(display->findData("both"));
+    Check(!HStreamWindowTestAccess::save(window), "Generated graphics require a layout");
+    layout->setCurrentIndex(layout->findData("custom"));
+    path->setText("relative.json");
+    Check(!HStreamWindowTestAccess::save(window), "A relative custom layout was accepted");
+    path->setText("/recordings/A,B=C %.json");
+    Check(
+        HStreamWindowTestAccess::args(window).contains(
+            "--options=rink.scoreboard.readings.layout=file:///recordings/A%2CB%3DC%20%25.json"),
+        "Draft layout lost special characters on its way to the runner");
+    Check(
+        HStreamWindowTestAccess::args(window).contains("--options=rink.scoreboard.display=both"),
+        "Display draft missing from Play");
     horizontal->click();
     vertical->click();
     const auto args = HStreamWindowTestAccess::args(window);
@@ -99,6 +119,8 @@ int main(int argc, char** argv) {
         QPointF(1, 1), QPointF(1, 1), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(scale, &wheel);
     Check(scale->value() == .75, "Wheel changed scoreboard scale");
+    QApplication::sendEvent(layout, &wheel);
+    Check(layout->currentData() == "custom", "Wheel changed the scoreboard layout");
     Check(save->isEnabled(), "Scale edit did not mark preset dirty");
     Check(
         HStreamWindowTestAccess::args(window).contains("--options=rink.scoreboard.scoreboard_scale=0.75"),
@@ -111,7 +133,26 @@ int main(int argc, char** argv) {
         "Saved scale kept a conflicting alias");
     HStreamWindowTestAccess::reload(window);
     Check(scale->value() == .75, "Saved scale did not reload");
+    Check(
+        display->currentData() == "both" && path->text() == "/recordings/A,B=C %.json" && !path->isHidden(),
+        "Custom layout and display did not survive Save and reload");
     Check(horizontal->isChecked() && !vertical->isChecked(), "Saved scoreboard flips did not reload");
+    auto imported = YAML::Clone(saved);
+    for (const auto& name : {QString("local-arena"), QString("file:///recordings/A%2CB.json")}) {
+      imported["rink"]["scoreboard"]["readings"]["layout"] = name.toStdString();
+      Write(config_path, QByteArray::fromStdString(YAML::Dump(imported)));
+      HStreamWindowTestAccess::reload(window);
+      Check(
+          layout->currentData() == "custom" &&
+              (name == "local-arena" ? path->text().endsWith("/scoreboard-layouts/local-arena.json")
+                                     : path->text() == "/recordings/A,B.json"),
+          "Could not edit an existing native scoreboard layout");
+      Check(
+          HStreamWindowTestAccess::save(window) &&
+              YAML::LoadFile(config_path.toStdString())["rink"]["scoreboard"]["readings"]["layout"].as<std::string>() ==
+                  name.toStdString(),
+          "Saving another setting rewrote an imported layout");
+    }
     auto with_polygon = YAML::Clone(saved);
     const auto polygon = YAML::Load("[[10,10],[30,10],[30,20],[10,20]]");
     with_polygon["rink"]["scoreboard"]["perspective_polygon"] = polygon;
@@ -128,7 +169,12 @@ int main(int argc, char** argv) {
     game->setCurrentIndex(game->findText("two"));
     Check(!horizontal->isChecked() && !vertical->isChecked(), "Scoreboard flips leaked into another game");
     Check(scale->value() == 1, "Game scale leaked into another game");
+    Check(
+        layout->currentData().toString().isEmpty() && path->text().isEmpty() && display->currentData() == "real",
+        "Readings leaked into another game");
     HStreamWindowTestAccess::defaults(window);
+    layout->setCurrentIndex(layout->findData("eagles"));
+    display->setCurrentIndex(display->findData("generated"));
     vertical->click();
     scale->setValue(2);
     Check(HStreamWindowTestAccess::save(window), "Could not save default scale");
@@ -138,10 +184,18 @@ int main(int argc, char** argv) {
                 .as<double>() == 2,
         "Default scale did not persist");
     HStreamWindowTestAccess::reset(window);
+    Check(
+        layout->currentData().toString().isEmpty() && display->currentData() == "real",
+        "Reset did not restore baseline scoreboard settings");
     Check(!vertical->isChecked(), "Reset did not restore baseline orientation");
     Check(scale->value() == 1 && HStreamWindowTestAccess::save(window), "Reset did not restore baseline scale");
     const auto reset = YAML::LoadFile(root.filePath(".config/hstream-ui/defaults.yaml").toStdString());
     Check(reset.IsMap() && reset.size() == 0, "Reset left a scale override");
+    HStreamWindow python_window(nullptr, hm::ui::BackendOptions{"hockeymon", "/bin/true", {}});
+    Check(
+        !Find<QComboBox>(python_window, "scoreboardDisplayCombo")->isEnabled() &&
+            !Find<QComboBox>(python_window, "scoreboardLayoutCombo")->isEnabled(),
+        "The Python Program backend exposed native-only scoreboard artwork controls");
     const auto artifacts = qEnvironmentVariable("HSTREAM_SCOREBOARD_ARTIFACTS");
     if (!artifacts.isEmpty()) {
       window.resize(1600, 1000);

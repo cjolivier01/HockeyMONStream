@@ -1,11 +1,58 @@
-# Reading scores and clocks from a recording
+# Scoreboard readings in Program
 
-`hstream-read-scoreboard` reads illuminated seven-segment displays in a recorded
-Program overlay, fixed arena camera, stitched recording, or PNG/JPEG still. It
-writes one JSON line per sampled frame. The reader runs after recording and uses
-CPU decoding on NVIDIA, AMD and Jetson hosts. It adds no work to playback.
+HStream can read the arena board while it processes a game. It uses the selected
+scoreboard corners in the stitched view, or the image from the synchronized
+independent scoreboard camera. The readout includes home and away scores,
+period, shots on goal, the game clock and each team's penalty numbers and clocks.
 
-## Read a recording
+## Choose a display
+
+In the Program scoreboard controls, select the arena layout and the display
+for the next Play. **Real board** shows the perspective-corrected camera image.
+**Generated graphic** draws a broadcast graphic with the scores, clock, period, shots
+and penalties. **Real board and graphic** shows them together. **Hide scoreboard** keeps the ice
+clear. A selected layout continues producing readings with the artwork hidden.
+The usual scoreboard position, scale and Show Scoreboard settings still apply.
+
+The bundled layouts are `eagles` and `city-national`. The game configuration
+can select one for recorded or live playback. For example, in
+`_hockeymon/config.yaml`:
+
+```yaml
+rink:
+  scoreboard:
+    display: both
+    readings:
+      layout: city-national
+      sample_ms: 100
+```
+
+The defaults preserve the real inset and leave recognition off. A layout can
+also be an absolute path to a custom JSON file on the processing host. The
+web workspace can select installed layouts. Use the saved scoreboard corners
+for the chosen source. The selector finds the board's outline, and the layout
+identifies the digit and separator positions within it.
+
+The default interval is one second. A 100 ms interval can follow tenths in
+the last minute. On each due frame, Program immediately emits a line beginning
+with `HSTREAM_SCOREBOARD_READING ` followed by one JSON object. Its `time_ns`
+is the game presentation time, including the recording start/seek position
+for files and running presentation time for live games. The generated graphic
+holds the sampled display until the next reading. An unreadable digit clears
+that field, and a seek or selection change clears the previous observation.
+A displayed zero stays zero. An unavailable value appears as a dash.
+
+The native reader keeps the rectified arena board and its seven-segment
+classifier on the GPU. Only one byte per calibrated digit or separator is
+copied back on a sampled frame. The same CUDA/HIP code supplies all Program
+outputs. NVIDIA supports live and recorded games. AMD Program currently
+accepts recorded game sources on both of its processing paths.
+
+## Inspect an image or read a finished recording
+
+`hstream-read-scoreboard` is a separate CPU tool for calibrating a layout or
+reading a previously rendered recording. It takes a Program export, fixed arena
+camera, stitched video, or PNG/JPEG still and writes one JSON line per sample.
 
 Use the board already located by the [scoreboard selector](scoreboard-proposals.md)
 and rendered in the Program export. Mark the corners **in that export** once,
@@ -62,7 +109,7 @@ penalty row even when the first row is dark. A blank or uncertain field is
 including the player and clock of each penalty. Unconfigured fields are
 absent. A null clock supplies no evidence that a penalty ended.
 
-Video time starts at the first displayed frame of the selected file's first
+In the offline tool, video time starts at the first displayed frame of the selected file's first
 video stream. Each sample uses the first frame at or after a multiple of
 `--sample-ms` and reports its actual elapsed presentation time, rounded down to
 nanoseconds. A gap skips expired sample times. Missing or decreasing timestamps
@@ -108,7 +155,17 @@ a different legal digit. Glare, blur, compression and a loosely fitted layout
 can produce missed or incorrect readings. The tool reports observations and
 does not infer goal or penalty events.
 
+The native profile parser accepts JSON up to 64 KiB, up to 64 fields and 512
+distinct cells on a board up to 4096 pixels per side. A cell spans at most
+512 pixels per axis, and a separator spans at most 4096 pixels in total.
+
 ## Checks on arena footage
+
+On 26 frames from the two arenas, the native CUDA reader matched the offline
+reference for all 364 fields. On the original stitched selector images it read
+Eagles 2–4, period 3, 7:43, and City National 4–2, period 3, 0.0. The comparison
+below uses independent visual labels and includes readable fields both readers
+missed.
 
 Six separately transcribed Program frames at 210, 660 and 900 seconds in
 `2025-2026/col-steamboat-b/tracking_output-with-audio.mp4` and

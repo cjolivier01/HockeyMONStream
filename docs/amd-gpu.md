@@ -2833,6 +2833,11 @@ image. The shared VA reader has RTSP tests, but the AMD Program runner still has
 its existing recorded-game-only admission. See [scoreboard camera](scoreboard-camera.md)
 for offset semantics, tests and performance limits.
 
+Both AMD Program paths can read a calibrated scoreboard while processing its
+game. They read the panorama or the same synchronized camera image used for
+the inset, once per sample across outputs. The generated board is drawn on
+Program preview and archive outputs. See [scoreboard readings](scoreboard-readings.md).
+
 ### Opt-in streaming Program archive CLI
 
 Build the separate ROCm binary with

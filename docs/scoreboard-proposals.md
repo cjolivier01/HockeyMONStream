@@ -120,9 +120,10 @@ bazel-bin/src/libs/stitching/scoreboard_proposal_test MODEL.onnx GAME/_hockeymon
 
 ## Reading the selected display
 
-The [scoreboard reader](scoreboard-readings.md) turns a recorded Program overlay
-or rectified still into timestamped scores, clocks, period, shots and penalty
-slots using a calibrated arena layout.
+Program can read scores, clocks, period, shots and penalty slots from the
+accepted corners during playback, including from an independent camera. A
+calibrated layout tells the reader which cells belong to each field. See
+[scoreboard readings and display modes](scoreboard-readings.md).
 
 ## Output scale
 

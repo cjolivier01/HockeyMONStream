@@ -266,8 +266,10 @@ the next native build so Bazel refreshes its cached SDK directory listing.
 
 ## Scoreboard readings
 
-Read scores, game and penalty clocks, period, shots, and penalized players from
-a recording with the [offline scoreboard reader](docs/scoreboard-readings.md).
+Program can read scores, game and penalty clocks, period, shots, and penalized
+players as it processes a game. Select the remapped arena image, a generated
+scoreboard, both, or readings without an overlay. See [scoreboard layouts,
+display settings and calibration](docs/scoreboard-readings.md).
 
 ## Side-by-side video comparisons
 
