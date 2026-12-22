@@ -34,6 +34,7 @@
 #include "hstream/src/libs/program/RotationControls.h"
 #include "hstream/src/libs/program/RuntimeProperties.h"
 #include "hstream/src/libs/program/ScoreboardCropperProperties.h"
+#include "hstream/src/libs/program/ScoreboardSelectionWatch.h"
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
@@ -654,6 +655,12 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   }
   const auto& [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_camera, handoffs] =
       elements;
+  // The cropper asks the operator for the scoreboard's corners on its own
+  // worker: at its first picture where the game has none saved, and when the
+  // desktop asks for a selection. No picture leaves the cropper until the
+  // operator has answered, so every wait of this run for the graph has to know
+  // of it. A scoreboard camera has no corners to choose.
+  ScoreboardSelectionWatch selection(graph.get(), scoreboard_camera ? nullptr : crop, observed.generation);
 
   VaStereoSourceConfig source_config{};
   source_config.gpu_id = amd.gpu_id;
@@ -965,6 +972,14 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   std::thread monitor([&] {
     while (!done.load()) {
       r.poll_owner();
+      // A Stop drains the run, and the pairs behind the cropper cannot be
+      // drained while it waits for the operator: the selection is ended first,
+      // as the NVIDIA application ends it before it retires its sources. This
+      // thread sees the Stop wherever the run's own thread is. A run that ends
+      // any other way takes the graph down, and the cropper's own stop ends
+      // its selector.
+      if (r.drain())
+        selection.Cancel();
       GstMessage* message = nullptr;
       bool reading;
       {
@@ -1029,16 +1044,38 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   const auto settled = [&] {
     return observed.frames == submitted && (!observed.program_end || observed.ended == submitted);
   };
+  // Waits for the run to settle, for as long as the run gives each of its
+  // waits. The wait ends early, with the run unsettled, once `held` says that
+  // what the pairs wait for is the operator and not the graph: the selector's
+  // time is not counted against the run.
+  enum class Settle { kSettled, kHeld, kTimedOut };
+  const auto settle = [&](const std::function<bool()>& held) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(amd.operation_timeout_ns);
+    std::unique_lock lock(mutex);
+    for (;;) {
+      if (eos || settled())
+        return Settle::kSettled;
+      if (held())
+        return Settle::kHeld;
+      if (std::chrono::steady_clock::now() >= deadline)
+        return Settle::kTimedOut;
+      changed.wait_for(lock, std::chrono::nanoseconds(amd.cancellation_poll_ns));
+    }
+  };
   // A pause is acknowledged when the run has settled, each output's own
   // pipeline is paused, and the scoreboard camera's deadlines stand still. No
   // operation of the run is waiting then, so the process can be stopped for
   // any length of time without a deadline running out under it.
+  //
+  // An open selector counts as settled for this. The pairs behind the cropper
+  // then wait for the operator, which no deadline bounds, and each output
+  // finishes the picture it has before its pipeline is paused.
   bool paused = false;
   const auto set_paused = [&](bool value) -> absl::Status {
     if (value) {
-      std::unique_lock lock(mutex);
-      if (!changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || settled(); }))
+      if (settle([&] { return selection.active(); }) == Settle::kTimedOut)
         return absl::DeadlineExceededError("Timed out waiting for the Program outputs before a pause");
+      std::lock_guard lock(mutex);
       if (!pipeline_status.ok())
         return pipeline_status;
     }
@@ -1149,10 +1186,18 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // The tab edits only what the property commands admit. A run that takes no
   // property command gives no list, and then the tab sets nothing either: a
   // fence that is absent must close, not open.
-  PipelineInspector inspector(
-      graph.get(), 0, r.runtime_property ? r.runtime_property : [](std::string_view, std::string_view) {
-        return false;
-      });
+  //
+  // While the selector is open, or about to be, the cropper takes only its
+  // placement and the selection itself, which it reads without its process
+  // lock. Any other setting of it would wait inside the element until the
+  // operator has answered, and this thread with it, deaf to a Stop.
+  const auto held_by_selector = [&](std::string_view element, std::string_view property) {
+    return selection.pending() && (element == "playcropper0" || element == "playcropper") &&
+        property != "scoreboard-position" && property != "scoreboard-reselect";
+  };
+  PipelineInspector inspector(graph.get(), 0, [&](std::string_view element, std::string_view property) {
+    return r.runtime_property && r.runtime_property(element, property) && !held_by_selector(element, property);
+  });
   // What a seek resets. A lambda of C++17 cannot capture a structured binding.
   GstElement* const seek_tracker = tracker;
   GstElement* const seek_camera = camera;
@@ -1176,10 +1221,21 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     // in the cropper's wait for the scoreboard camera would fail that element
     // for the rest of the run. A jump counts from where the run then stands.
     // A target outside the run is moved to the nearer end of it.
-    {
-      std::unique_lock lock(mutex);
-      if (!changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || settled(); }))
+    //
+    // The run cannot settle while the operator chooses the scoreboard's
+    // corners, or is about to: the seek is refused, and the selection stands.
+    switch (settle([&] { return selection.pending(); })) {
+      case Settle::kTimedOut:
         return absl::DeadlineExceededError("Timed out waiting for the Program outputs before a seek");
+      case Settle::kHeld:
+        g_print(
+            "HSTREAM_SEEK status=failed generation=%" G_GUINT64_FORMAT " reason=scoreboard-selection\n", generation);
+        return false;
+      case Settle::kSettled:
+        break;
+    }
+    {
+      std::lock_guard lock(mutex);
       if (!pipeline_status.ok())
         return pipeline_status;
     }
@@ -1310,6 +1366,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // property reads zero until then, whatever the launch asked the cropper to
   // draw, so there is no value to compare a read against before that.
   std::optional<guint> live_layers;
+  // Layers the desktop asked for while the selector was open. The cropper
+  // takes them under the lock the selector holds, so they are given to it
+  // once the selector has closed. No picture is drawn before then.
+  std::optional<guint> held_layers;
   // The play tracker freezes its own drawing with the players while its play
   // bit is set, as the NVIDIA application sets it for its Play layer.
   //
@@ -1586,9 +1646,16 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                  for (const auto& tone : kToneControls)
                    if (assignment.property == tone.property)
                      assignment.element = "hmstitcher0";
-             const auto status = !assignments.ok() ? assignments.status()
-                 : !r.runtime_property             ? absl::UnimplementedError("this run takes no runtime properties")
-                                                   : ApplyRuntimeProperties(graph.get(), routed, r.runtime_property);
+             auto status = !assignments.ok() ? assignments.status()
+                 : !r.runtime_property       ? absl::UnimplementedError("this run takes no runtime properties")
+                                             : absl::OkStatus();
+             for (const auto& assignment : routed)
+               if (status.ok() && r.runtime_property(assignment.element, assignment.property) &&
+                   held_by_selector(assignment.element, assignment.property))
+                 status = absl::UnavailableError(
+                     assignment.element + " " + assignment.property + ": the scoreboard selector is open");
+             if (status.ok())
+               status = ApplyRuntimeProperties(graph.get(), routed, r.runtime_property);
              // The desktop anchors both of these at the start of a line, so
              // they are framed as the `HSTREAM_` records are. Their text is
              // what it reads, and is not changed.
@@ -1602,17 +1669,29 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                return absl::OkStatus();
              }
              adopt_player_drawing();
-             for (const auto& assignment : *assignments)
+             for (const auto& assignment : *assignments) {
+               // The cropper took the request and starts the selector at its
+               // next picture. From here until that selection has ended the
+               // run treats the cropper as held.
+               if (assignment.property == "scoreboard-reselect" &&
+                   (assignment.element == "playcropper0" || assignment.element == "playcropper"))
+                 selection.Expect();
                g_print(
                    "runtime property %s %s=%s\n",
                    assignment.element.c_str(),
                    assignment.property.c_str(),
                    assignment.value.c_str());
+             }
              return absl::OkStatus();
            },
            [&](uint32_t layers) -> absl::StatusOr<bool> {
              if (!cropper)
                return false;
+             if (selection.pending()) {
+               held_layers = guint(layers);
+               return true;
+             }
+             held_layers.reset();
              apply_player_drawing(guint(layers));
              return true;
            },
@@ -1675,6 +1754,16 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       reason = "interrupted";
       break;
     }
+    if (held_layers && !selection.pending()) {
+      apply_player_drawing(*held_layers);
+      held_layers.reset();
+    }
+    // The graph takes a pair when it has room for one. While it has none the
+    // run goes on taking commands: a graph the cropper holds for the
+    // operator's scoreboard corners has none for as long as the operator
+    // takes, and the desktop's Stop has to be read all the same.
+    if (!Take(source->AwaitRoom(std::chrono::nanoseconds(amd.cancellation_poll_ns))))
+      continue;
     gpu::StereoPairTiming timing{};
     // A seek may have moved the run, to the recording's end among other
     // places. Leave both camera pads active until the mux has delivered its
@@ -1719,12 +1808,37 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // the graph is driven to its end, so no accepted pair is lost.
   if (paused)
     Check(set_paused(false));
-  {
+  // The last pairs are finished within the time the run gives each of its
+  // waits. A run that reaches its end while the operator still chooses the
+  // scoreboard's corners waits for the operator instead, for as long as that
+  // takes, and goes on taking commands meanwhile, a Stop among them.
+  for (;;) {
+    const auto state = settle([&] { return selection.active(); });
+    if (state == Settle::kSettled)
+      break;
+    if (state == Settle::kTimedOut) {
+      std::lock_guard lock(mutex);
+      Require(
+          false,
+          "Timed out waiting for final stereo pair (" + std::to_string(observed.frames) + "/" +
+              std::to_string(submitted) + ")");
+    }
+    const auto command = control->Service();
+    {
+      std::lock_guard lock(mutex);
+      Check(pipeline_status);
+    }
+    if (!(absl::IsCancelled(command) && r.drain()))
+      Check(command);
+    // A Stop read here closes the selector through the monitor. The outputs
+    // of a run that was paused meanwhile are resumed, as after the loop above.
+    if (r.drain() && paused)
+      Check(set_paused(false));
     std::unique_lock lock(mutex);
-    Require(
-        changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || settled(); }),
-        "Timed out waiting for final stereo pair (" + std::to_string(observed.frames) + "/" +
-            std::to_string(submitted) + ")");
+    changed.wait_for(lock, std::chrono::nanoseconds(amd.cancellation_poll_ns));
+  }
+  {
+    std::lock_guard lock(mutex);
     Check(pipeline_status);
   }
   // The last pictures may be the ones a waiting selection was to show.

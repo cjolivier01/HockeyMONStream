@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <mutex>
 
@@ -23,6 +24,10 @@ class VaStereoGraphSource {
   ~VaStereoGraphSource();
 
   absl::StatusOr<bool> PushNext(gpu::StereoPairTiming* accepted = nullptr);
+  // Whether PushNext has room for a pair, after waiting up to `timeout` for
+  // it. A graph that is held, as while the operator chooses the scoreboard's
+  // corners, has none, and PushNext would wait for it without a bound.
+  absl::StatusOr<bool> AwaitRoom(std::chrono::nanoseconds timeout);
   absl::Status End();
   void Interrupt();
   // The caller has exclusive control of the bus while replacing sources.
