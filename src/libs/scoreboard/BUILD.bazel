@@ -363,10 +363,12 @@ cc_library(
         ":map_frame",
         ":rectangle",
         "//src/libs/common:status_macros",
+        "//src/libs/common:baseline_config",
         "//src/libs/media:mp4_video_track",
         "//src/libs/media:video_still",
         "//src/libs/stitching:calibration_image_limits",
         "//src/libs/stitching:stitching_core",
+        "//src/libs/stitching:rink_mask_input_store",
         "@opencv_linux//:opencv",
         "@yaml-cpp",
     ],
@@ -375,7 +377,7 @@ cc_library(
 cc_test(
     name = "layout_frame_test",
     srcs = ["LayoutFrameTest.cpp"],
-    deps = [":layout_frame", "//src/libs/media:test_mp4", "@gstreamer", "@opencv_linux//:opencv"],
+    deps = [":layout_frame", "//src/libs/media:test_mp4", "//src/libs/stitching:rink_mask_input_store", "@gstreamer", "@opencv_linux//:opencv"],
 )
 
 cc_library(
@@ -394,6 +396,7 @@ cc_library(
         "//src/libs/media:video_still",
         "//src/libs/stitching:calibration_image_limits",
         "//src/libs/stitching:stitching_core",
+        "//src/libs/stitching:rink_mask_input_store",
         "@glib",
         "@yaml-cpp",
     ],

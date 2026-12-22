@@ -75,7 +75,13 @@ camera:
     config["game"]["videos"]["left"] = "unavailable.mp4";
     Write(config_path, config);
     Check(cv::imwrite(png.string(), cv::Mat(100, 120, CV_8UC3, cv::Scalar(0))), "Cannot write fixture PNG");
-    Check(check().ok(), "An existing single-source snapshot must work without access to the original");
+    Check(!check().ok(), "An unrelated still admitted a missing original recording");
+    config["rink"]["ice_contours_mask_count"] = 1;
+    Check(
+        cv::imwrite((png.parent_path() / "rink_mask_0.png").string(), cv::Mat::zeros(100, 120, CV_8UC1)),
+        "Cannot write saved mask");
+    Write(config_path, config);
+    Check(check().ok(), "A saved mask frame must work without access to the original");
     config["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
     Write(config_path, config);
     Check(!check().ok(), "Missing scoreboard corners admitted");

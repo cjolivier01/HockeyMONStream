@@ -49,6 +49,8 @@ class ScoreboardSelector {
     float origin_x{0}, origin_y{0};
     std::optional<StitchSourceSizes> source_sizes;
     bool display_oriented{false};
+    std::optional<int64_t> mask_time_ns;
+    std::string retained_input, hugin_fingerprint;
     std::string single_source; // First recording or live URI in the only populated game playlist.
     // Bound to the inspected generation. Available for a calibrated pair
     // whose scoreboard PNG is missing and whose panorama TIFF is retained.
@@ -60,7 +62,8 @@ class ScoreboardSelector {
   // are zero for a single source without a snapshot.
   static absl::StatusOr<CanvasInspection> InspectCanvas(
       const std::filesystem::path& game_dir,
-      const std::function<bool()>& is_cancelled = {});
+      const std::function<bool()>& is_cancelled = {},
+      bool rink_mask_or_game_start = false);
 
   // The immutable bytes and identity are captured together under native locks.
   static absl::StatusOr<CanvasSnapshot> OpenCanvas(

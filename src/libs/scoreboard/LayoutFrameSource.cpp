@@ -1,11 +1,13 @@
 #include "hstream/src/libs/scoreboard/LayoutFrameSource.h"
 
+#include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/scoreboard/LayoutRecording.h"
 #include "hstream/src/libs/scoreboard/ScoreboardMapFrame.h"
 #include "hstream/src/libs/stitching/CalibrationImageLimits.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/InputLens.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
 #include <sys/stat.h>
 #include <tiffio.h>
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <memory>
 
@@ -113,6 +116,70 @@ absl::StatusOr<cv::Mat> TiffCrop(
   return crop;
 }
 
+struct SingleSource {
+  std::vector<std::string> names;
+  std::optional<LayoutRecording> recording;
+  std::vector<LayoutFileSnapshot> previous;
+  media::VideoStillSize size{};
+  std::string path;
+  int64_t chapter_start = 0;
+  bool live = false;
+  absl::Status Verify() const {
+    for (const auto& snapshot : previous)
+      HM_RETURN_IF_ERROR(snapshot.Verify());
+    return recording ? recording->Verify() : absl::OkStatus();
+  }
+};
+absl::StatusOr<SingleSource> SelectSingleSource(
+    const fs::path& game,
+    const Canvas& canvas,
+    const LayoutFrameProgramInputs* inputs,
+    int64_t time,
+    int64_t max_pixels,
+    int64_t timeout,
+    const Cancel& cancelled) {
+  SingleSource source;
+  for (const auto& entry : canvas.config["game"]["videos"]) {
+    if (entry.second.IsScalar() && !entry.second.as<std::string>().empty())
+      source.names.push_back(entry.second.as<std::string>());
+    if (entry.second.IsSequence())
+      for (const auto& chapter : entry.second)
+        source.names.push_back(chapter.as<std::string>());
+  }
+  auto files = source.names;
+  if (inputs) {
+    const auto it = inputs->sources.find("single");
+    if (it == inputs->sources.end() || it->second.size() != files.size() || inputs->sources.size() != 1)
+      return absl::FailedPreconditionError("The authorized single Program playlist does not match the saved recording");
+    files = it->second;
+  }
+  for (size_t i = 0; i < files.size(); ++i) {
+    const auto& name = files[i];
+    if (name.rfind("rtsp://", 0) == 0 || name.rfind("rtsps://", 0) == 0) {
+      if (files.size() != 1)
+        return absl::InvalidArgumentError("Choose one live Program camera or an ordered recording playlist");
+      source.path = name;
+      source.live = true;
+      return source;
+    }
+    LayoutRecording chosen;
+    HM_ASSIGN_OR_RETURN(chosen, LayoutRecording::Open(game / name));
+    HM_ASSIGN_OR_RETURN(source.size, media::ProbeVideoStill(chosen.url(), max_pixels, timeout, cancelled));
+    const auto duration = source.size.duration_ns;
+    if (!duration && time != source.chapter_start && i + 1 < files.size())
+      return absl::FailedPreconditionError("The Program chapter has no reliable video duration");
+    if (!duration || time - source.chapter_start < *duration) {
+      source.recording = std::move(chosen);
+      source.path = source.recording->url();
+      HM_RETURN_IF_ERROR(source.Verify());
+      return source;
+    }
+    source.previous.push_back(chosen.snapshot);
+    source.chapter_start += *duration;
+  }
+  return absl::OutOfRangeError("The selected time is past the end of the Program recording");
+}
+
 absl::StatusOr<LayoutFrameCrop> SingleCrop(
     const fs::path& game,
     const Canvas& canvas,
@@ -121,35 +188,16 @@ absl::StatusOr<LayoutFrameCrop> SingleCrop(
     int limit,
     int64_t max_pixels,
     int64_t timeout,
-    const Cancel& cancelled) {
-  std::string source = canvas.single_source;
-  if (inputs) {
-    const auto it = inputs->sources.find("single");
-    if (it == inputs->sources.end() || it->second.empty() || inputs->sources.size() != 1)
-      return absl::FailedPreconditionError("No authorized single Program source for the layout frame");
-    source = it->second.front();
-  }
-  const bool live = source.rfind("rtsp://", 0) == 0 || source.rfind("rtsps://", 0) == 0;
-  std::optional<LayoutRecording> recording;
-  if (!live) {
-    HM_ASSIGN_OR_RETURN(recording, LayoutRecording::Open(game / source));
-    source = recording->url();
-  }
-
-  std::vector<std::string> names;
-  for (const auto& entry : canvas.config["game"]["videos"]) {
-    if (entry.second.IsScalar() && !entry.second.as<std::string>().empty())
-      names.push_back(entry.second.as<std::string>());
-    if (entry.second.IsSequence())
-      for (const auto& chapter : entry.second)
-        names.push_back(chapter.as<std::string>());
-  }
+    const Cancel& cancelled,
+    int64_t time) {
+  SingleSource source;
+  HM_ASSIGN_OR_RETURN(source, SelectSingleSource(game, canvas, inputs, time, max_pixels, timeout, cancelled));
   media::FrameFlip flip;
   const auto stitching = canvas.config["stitching"];
   if (stitching.IsDefined() && stitching.IsMap()) {
     hm::stitching::CameraFrameFlips configured;
     HM_ASSIGN_OR_RETURN(configured, hm::stitching::ReadCameraFrameFlips(stitching["input_cameras"]));
-    HM_ASSIGN_OR_RETURN(flip, hm::stitching::SourceFrameFlip(configured, game, names));
+    HM_ASSIGN_OR_RETURN(flip, hm::stitching::SourceFrameFlip(configured, game, source.names));
   }
   CameraRegion region;
   const auto select =
@@ -184,13 +232,57 @@ absl::StatusOr<LayoutFrameCrop> SingleCrop(
   };
   media::VideoStill still;
   HM_ASSIGN_OR_RETURN(
-      still, media::ReadVideoStill(source, live, 0, limit, max_pixels, timeout, cancelled, std::nullopt, select));
-  if (recording)
-    HM_RETURN_IF_ERROR(recording->Verify());
+      still,
+      media::ReadVideoStill(
+          source.path,
+          source.live,
+          source.live ? 0 : time - source.chapter_start,
+          limit,
+          max_pixels,
+          timeout,
+          cancelled,
+          std::nullopt,
+          select));
+  HM_RETURN_IF_ERROR(source.Verify());
   return LayoutFrameCrop{
-      cv::Mat(still.height, still.width, CV_8UC4, still.rgba.data()).clone(), region.polygon, still.time_ns};
+      cv::Mat(still.height, still.width, CV_8UC4, still.rgba.data()).clone(),
+      region.polygon,
+      source.chapter_start + still.time_ns};
 }
 } // namespace
+
+absl::StatusOr<int64_t> LayoutGameTime(const Canvas& canvas, std::optional<int64_t> start) {
+  if (canvas.mask_time_ns)
+    return *canvas.mask_time_ns;
+  if (start)
+    return *start >= 0 ? absl::StatusOr<int64_t>(*start)
+                       : absl::InvalidArgumentError("Game start time must be nonnegative");
+  const auto playback = canvas.config["playback"];
+  YAML::Node seconds;
+  if (playback && playback.IsMap() && playback["start_seconds"])
+    seconds = playback["start_seconds"];
+  else {
+    hm::baseline_config::BaselineConfig baseline;
+    HM_ASSIGN_OR_RETURN(baseline, hm::baseline_config::load());
+    seconds = baseline.values["playback"]["start_seconds"];
+  }
+  const double value = seconds.as<double>();
+  if (!std::isfinite(value) || value < 0 || value >= 86400)
+    return absl::InvalidArgumentError("Game start time must be within one day");
+  return std::llround(value * 1e9);
+}
+
+absl::StatusOr<media::VideoStillSize> ProbeSingleLayoutSource(
+    const fs::path& game,
+    const Canvas& canvas,
+    int64_t time,
+    int64_t max_pixels,
+    int64_t timeout,
+    const Cancel& cancelled) {
+  SingleSource source;
+  HM_ASSIGN_OR_RETURN(source, SelectSingleSource(game, canvas, nullptr, time, max_pixels, timeout, cancelled));
+  return source.size;
+}
 
 absl::Status CheckLayoutPanoramaTiff(const stitching::ScoreboardSelector::CanvasInspection& canvas) {
   auto tiff = OpenTiff(canvas);
@@ -205,9 +297,10 @@ absl::StatusOr<LayoutFrameCrop> MakeLayoutFrameCrop(
     int limit,
     int64_t max_pixels,
     int64_t timeout,
-    const Cancel& cancelled) {
+    const Cancel& cancelled,
+    int64_t time) {
   if (!canvas.single_source.empty())
-    return SingleCrop(game, canvas, polygon, inputs, limit, max_pixels, timeout, cancelled);
+    return SingleCrop(game, canvas, polygon, inputs, limit, max_pixels, timeout, cancelled, time);
   if (canvas.width < 2 || canvas.height < 2 || unsigned(canvas.width) > stitching::kMaximumCalibrationImageDimension ||
       unsigned(canvas.height) > stitching::kMaximumCalibrationImageDimension ||
       uint64_t(canvas.width) * canvas.height > stitching::kMaximumCalibrationImagePixels)
@@ -236,7 +329,42 @@ absl::StatusOr<LayoutFrameCrop> MakeLayoutFrameCrop(
       std::max(roi.width, roi.height) >= std::numeric_limits<int16_t>::max())
     return absl::ResourceExhaustedError("The selected scoreboard region is too large to preview");
   cv::Mat rgba;
-  if (canvas.panorama_tiff) {
+  if (!canvas.retained_input.empty()) {
+    stitching::RinkMaskInput input;
+    HM_ASSIGN_OR_RETURN(
+        input,
+        stitching::LoadRinkMaskInputForConfig(
+            game,
+            canvas.config,
+            canvas.generation.hugin_generation,
+            canvas.hugin_fingerprint,
+            canvas.width,
+            canvas.height,
+            cancelled));
+    rgba.create(roi.size(), CV_8UC4);
+    HM_RETURN_IF_ERROR(
+        stitching::ReadRinkMaskInputRows(
+            input,
+            [&](uint32_t row, const void* data, size_t) {
+              auto* out = rgba.ptr<uint8_t>(row - roi.y);
+              if (input.description.format == "rgba8") {
+                std::memcpy(out, static_cast<const uint8_t*>(data) + 4 * roi.x, 4 * roi.width);
+              } else {
+                const auto* bits = static_cast<const uint16_t*>(data) + 4 * roi.x;
+                for (int i = 0; i < 4 * roi.width; ++i) {
+                  cv::float16_t half;
+                  static_assert(sizeof(half) == sizeof(bits[i]));
+                  std::memcpy(&half, &bits[i], sizeof(half));
+                  const float sample = float(half);
+                  out[i] = sample > 0 ? static_cast<uint8_t>(std::min(sample, 255.f)) : 0;
+                }
+              }
+              return absl::OkStatus();
+            },
+            cancelled,
+            roi.y,
+            roi.height));
+  } else if (canvas.panorama_tiff) {
     HM_ASSIGN_OR_RETURN(rgba, TiffCrop(game, canvas, roi, cancelled));
   } else {
     HM_ASSIGN_OR_RETURN(
@@ -249,12 +377,13 @@ absl::StatusOr<LayoutFrameCrop> MakeLayoutFrameCrop(
             max_pixels,
             timeout,
             cancelled,
-            inputs ? &inputs->sources : nullptr));
+            inputs ? &inputs->sources : nullptr,
+            time));
   }
   for (auto& p : raw) {
     p[0] -= x;
     p[1] -= y;
   }
-  return LayoutFrameCrop{std::move(rgba), raw, 0};
+  return LayoutFrameCrop{std::move(rgba), raw, time};
 }
 } // namespace hm::scoreboard

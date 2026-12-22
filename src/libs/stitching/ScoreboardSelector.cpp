@@ -762,6 +762,23 @@ absl::Status ScoreboardSelector::Save(
 }
 
 namespace {
+absl::StatusOr<std::pair<size_t, size_t>> layout_png_dimensions(const OpenedSnapshotFile& opened) {
+  std::string header(24, '\0');
+  size_t offset = 0;
+  while (offset < header.size()) {
+    const ssize_t count = ::pread(opened.descriptor, header.data() + offset, header.size() - offset, offset);
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0)
+      return absl::DataLossError("Restore the truncated calibrated panorama or run stitching calibration again");
+    offset += size_t(count);
+  }
+  auto png = png_snapshot_dimensions(header);
+  if (!png.ok())
+    return absl::DataLossError("Restore this game's calibrated panorama or run stitching calibration again");
+  return *png;
+}
+
 absl::StatusOr<std::pair<size_t, size_t>> bound_canvas_dimensions(
     const fs::path& game_dir,
     const YAML::Node& config,
@@ -772,7 +789,7 @@ absl::StatusOr<std::pair<size_t, size_t>> bound_canvas_dimensions(
   HM_ASSIGN_OR_RETURN(
       hugin,
       hugin_lock ? HuginProject::GenerationId(game_dir, *hugin_lock)
-                 : inspect_stitch_artifact_generation_id_locked(game_dir, cancelled));
+                 : inspect_stitch_artifact_generation_id_locked(game_dir, cancelled, &result.hugin_fingerprint));
   HM_ASSIGN_OR_RETURN(result.rotation, stitched_output_generation_rotation(output, hugin));
   std::string current_output_generation;
   std::pair<float, float> origin;
@@ -792,7 +809,8 @@ absl::StatusOr<ScoreboardSelector::CanvasInspection> inspect_canvas(
     bool allow_single_source,
     bool layout_frame,
     const std::function<bool()>& is_cancelled,
-    OpenedSnapshotFile* required_png) {
+    OpenedSnapshotFile* required_png,
+    bool idle = false) {
   if (is_cancelled && is_cancelled())
     return absl::CancelledError("Scoreboard frame check cancelled");
   std::unique_ptr<HuginProject::ArtifactLock> hugin_lock;
@@ -854,21 +872,51 @@ absl::StatusOr<ScoreboardSelector::CanvasInspection> inspect_canvas(
     dimensions = *bound;
   }
   const fs::path state = hm::game_storage::StateDirectory(game_dir);
-  auto opened = open_snapshot_file(state / "s.png");
-  if (opened.ok()) {
-    std::string header(24, '\0');
-    size_t offset = 0;
-    while (offset < header.size()) {
-      const ssize_t count = ::pread(opened->descriptor, header.data() + offset, header.size() - offset, offset);
-      if (count < 0 && errno == EINTR)
-        continue;
-      if (count <= 0)
-        return absl::DataLossError("Restore the truncated calibrated panorama or run stitching calibration again");
-      offset += size_t(count);
+  bool allow_snapshot = true;
+  std::optional<std::pair<size_t, size_t>> legacy_mask_dimensions;
+  if (idle) {
+    const auto& saved = static_cast<const YAML::Node&>(config);
+    const auto rink = saved["rink"];
+    const auto frame = rink && rink.IsMap() ? rink["mask_frame"] : YAML::Node();
+    if (frame && !frame.IsNull() && !frame.IsMap())
+      return absl::InvalidArgumentError("The saved rink mask has invalid provenance");
+    if (frame && frame.IsMap() && frame["recording_time_ns"]) {
+      result.mask_time_ns = frame["recording_time_ns"].as<int64_t>();
+      if (*result.mask_time_ns < 0 || !frame["selection"] || !frame["selection"].IsScalar() || !frame["sources"] ||
+          !frame["sources"].IsSequence() || frame["sources"].size() != 2)
+        return absl::InvalidArgumentError("The saved rink mask has incomplete recording provenance");
+      std::string selection;
+      HM_ASSIGN_OR_RETURN(selection, read_rink_mask_frame_time(config));
+      if (selection != frame["selection"].as<std::string>())
+        return absl::FailedPreconditionError("Run rink mask calibration for the selected recording time");
     }
-    auto png = png_snapshot_dimensions(header);
+    if (frame && frame.IsMap() && frame["input_id"]) {
+      result.retained_input = frame["input_id"].as<std::string>();
+      if (result.retained_input.empty() || !result.mask_time_ns || result.generation.hugin_generation.empty())
+        return absl::FailedPreconditionError("The retained rink-mask frame has incomplete calibration provenance");
+    }
+    const auto count = rink && rink.IsMap() ? rink["ice_contours_mask_count"] : YAML::Node();
+    allow_snapshot = false;
+    if (result.retained_input.empty() && count && count.IsScalar() && count.as<int>() > 0) {
+      auto mask = open_snapshot_file(state / "rink_mask_0.png");
+      if (mask.ok()) {
+        HM_ASSIGN_OR_RETURN(legacy_mask_dimensions, layout_png_dimensions(*mask));
+        allow_snapshot = true;
+      } else if (!absl::IsNotFound(mask.status())) {
+        return mask.status();
+      }
+    }
+  }
+  absl::StatusOr<OpenedSnapshotFile> opened =
+      allow_snapshot ? open_snapshot_file(state / "s.png") : absl::NotFoundError("No adopted rink-mask PNG");
+
+  if (opened.ok()) {
+    auto png = layout_png_dimensions(*opened);
     if (!png.ok())
-      return absl::DataLossError("Restore this game's calibrated panorama or run stitching calibration again");
+      return png.status();
+    if (legacy_mask_dimensions && *png != *legacy_mask_dimensions)
+      return absl::FailedPreconditionError(
+          "The saved rink-mask frame dimensions changed; run rink mask calibration again");
     dimensions = *png;
     const auto& output = result.generation.stitched_output_generation;
     if (!output.empty())
@@ -878,8 +926,8 @@ absl::StatusOr<ScoreboardSelector::CanvasInspection> inspect_canvas(
       *required_png = std::move(*opened);
   } else if (required_png || !absl::IsNotFound(opened.status())) {
     return opened.status();
-  } else if (!result.generation.hugin_generation.empty()) {
-    const int fd = ::open((state / "panorama.tif").c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  } else if (!result.generation.hugin_generation.empty() && result.retained_input.empty()) {
+    const int fd = idle ? -1 : ::open((state / "panorama.tif").c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd >= 0) {
       struct stat info{};
       FILE* stream = nullptr;
@@ -890,7 +938,7 @@ absl::StatusOr<ScoreboardSelector::CanvasInspection> inspect_canvas(
         return absl::FailedPreconditionError("Invalid calibrated panorama TIFF");
       }
       result.panorama_tiff = std::shared_ptr<FILE>(stream, std::fclose);
-    } else if (errno != ENOENT) {
+    } else if (!idle && errno != ENOENT) {
       return absl::FailedPreconditionError("Cannot open calibrated panorama TIFF");
     } else {
       auto provenance = HuginProject::ReadCanvasProvenanceLocked(game_dir);
@@ -930,8 +978,9 @@ absl::StatusOr<ScoreboardSelector::CanvasSnapshot> capture_canvas(
 
 absl::StatusOr<ScoreboardSelector::CanvasInspection> ScoreboardSelector::InspectCanvas(
     const fs::path& game_dir,
-    const std::function<bool()>& is_cancelled) {
-  return inspect_canvas(game_dir, true, true, is_cancelled, nullptr);
+    const std::function<bool()>& is_cancelled,
+    bool idle) {
+  return inspect_canvas(game_dir, true, true, is_cancelled, nullptr, idle);
 }
 
 absl::StatusOr<ScoreboardSelector::CanvasSnapshot> ScoreboardSelector::CaptureEncodedCanvas(

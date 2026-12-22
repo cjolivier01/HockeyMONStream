@@ -36,6 +36,16 @@ absl::StatusOr<std::array<std::array<float, 2>, 4>> SelectedLayoutPolygon(
     int width,
     int height);
 
+absl::StatusOr<int64_t> LayoutGameTime(
+    const stitching::ScoreboardSelector::CanvasInspection& canvas,
+    std::optional<int64_t> playback_start_ns);
+absl::StatusOr<media::VideoStillSize> ProbeSingleLayoutSource(
+    const std::filesystem::path& game,
+    const stitching::ScoreboardSelector::CanvasInspection& canvas,
+    int64_t game_time_ns,
+    int64_t max_pixels,
+    int64_t timeout_ns,
+    const std::function<bool()>& cancelled);
 absl::Status CheckLayoutPanoramaTiff(const stitching::ScoreboardSelector::CanvasInspection& canvas);
 
 // Reconstruct a private crop when the generation has no saved s.png.
@@ -47,6 +57,7 @@ absl::StatusOr<LayoutFrameCrop> MakeLayoutFrameCrop(
     int limit,
     int64_t max_pixels,
     int64_t timeout_ns,
-    const std::function<bool()>& cancelled);
+    const std::function<bool()>& cancelled,
+    int64_t game_time_ns = 0);
 
 } // namespace hm::scoreboard

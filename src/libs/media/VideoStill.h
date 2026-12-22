@@ -23,6 +23,7 @@ using VideoStillCrop = std::function<absl::StatusOr<VideoStillRegion>(int, int, 
 
 struct VideoStillSize {
   int width, height;
+  std::optional<int64_t> duration_ns;
 };
 // Inspect a local recording off the UI thread, returning its displayed size
 // after the same stream, codec, pixel-budget and display checks as a cropped still.

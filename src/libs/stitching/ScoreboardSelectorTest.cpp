@@ -461,6 +461,40 @@ int main() {
         retained.ok() && retained->panorama_tiff && std::fgetc(retained->panorama_tiff.get()) != EOF,
         "the fallback TIFF descriptor remains bound across replacement");
   }
+  {
+    const auto state = saved_state(directory);
+    const auto write = [&](const YAML::Node& cfg) { std::ofstream(state / "config.yaml") << cfg; };
+    YAML::Node cfg = YAML::Clone(fixture_config);
+    cfg["stitching"]["rink_mask_frame_time"] = "00:00:02";
+    auto frame = cfg["rink"]["mask_frame"];
+    frame["selection"] = "00:00:02";
+    frame["recording_time_ns"] = 2000000000;
+    frame["sources"] = YAML::Load("[{video: left.mp4, seconds: 2}, {video: right.mp4, seconds: 2}]");
+    const std::string input(64, 'a');
+    frame["input_id"] = input;
+    write(cfg);
+    std::ofstream(state / "s.png") << "unrelated selector PNG";
+    std::ofstream(state / "panorama.tif") << "alignment output";
+    const auto idle = Selector::InspectCanvas(directory, {}, true);
+    ok &= expect(
+        idle.ok() && idle->generation.snapshot_identity.empty() && !idle->panorama_tiff &&
+            idle->retained_input == input && idle->mask_time_ns == 2000000000 && idle->hugin_fingerprint.size() == 64,
+        "an adopted mask input must take precedence over both calibration stills");
+    frame.remove("input_id");
+    write(cfg);
+    const auto legacy_timed = Selector::InspectCanvas(directory, {}, true);
+    ok &= expect(
+        legacy_timed.ok() && legacy_timed->retained_input.empty() && legacy_timed->mask_time_ns == 2000000000 &&
+            legacy_timed->generation.snapshot_identity.empty() && !legacy_timed->panorama_tiff,
+        "a timed legacy mask with no published image uses the synchronized original recordings");
+    write(fixture_config);
+    const auto start = Selector::InspectCanvas(directory, {}, true);
+    ok &= expect(
+        start.ok() && !start->mask_time_ns && start->generation.snapshot_identity.empty() && !start->panorama_tiff,
+        "alignment or selector snapshots alone must not substitute for the playback start");
+    std::filesystem::remove(state / "s.png");
+    std::filesystem::remove(state / "panorama.tif");
+  }
   auto status = Selector::Save(directory, disabled);
   ok &= expect(status.ok(), "disabled sentinel must save");
   if (status.ok()) {

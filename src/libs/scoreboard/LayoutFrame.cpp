@@ -289,7 +289,9 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
     const YAML::Node& scoreboard,
     int64_t time,
     const Cancel& cancelled,
-    const LayoutFrameProgramInputs* program_inputs) {
+    const LayoutFrameProgramInputs* program_inputs,
+    std::optional<int64_t> playback_start_ns,
+    LayoutFrameOrigin* origin) {
   try {
     if (game.empty() || time < 0)
       return absl::InvalidArgumentError("Choose a game and a nonnegative scoreboard camera time");
@@ -300,21 +302,31 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
     const int64_t max_pixels = camera["preview_max_source_pixels"].as<int64_t>();
     if (limit < 2 || limit > 8192 || max_pixels < 4 || max_pixels > INT_MAX / 4)
       return absl::InvalidArgumentError("Invalid scoreboard preview image bounds");
+    const auto finish = [origin](absl::StatusOr<media::VideoStill> frame, LayoutFrameOrigin selected) {
+      if (frame.ok() && origin)
+        *origin = selected;
+      return frame;
+    };
     const Orientation flip{scoreboard["flip_horizontal"].as<bool>(), scoreboard["flip_vertical"].as<bool>()};
     if (camera["enabled"].as<bool>())
-      return CameraFrame(game, camera, time, limit, max_pixels, flip, cancelled);
+      return finish(
+          CameraFrame(game, camera, time, limit, max_pixels, flip, cancelled), LayoutFrameOrigin::kScoreboardCamera);
 
-    // Only absence of s.png permits generation. A corrupt or replaced saved
-    // frame must still surface its error. InspectCanvas holds the same native
-    // locks as CaptureEncodedCanvas and pins the calibrated TIFF, when present.
-    auto captured = Selector::CaptureEncodedCanvas(game, true, cancelled);
-    if (!captured.ok()) {
-      if (!absl::IsNotFound(captured.status()))
-        return captured.status();
-      Selector::CanvasInspection source;
-      HM_ASSIGN_OR_RETURN(source, Selector::InspectCanvas(game, cancelled));
-      if (!source.generation.snapshot_identity.empty())
-        return absl::AbortedError("A scoreboard snapshot appeared during capture; reload the frame");
+    Selector::CanvasInspection source;
+    HM_ASSIGN_OR_RETURN(source, Selector::InspectCanvas(game, cancelled, true));
+    int64_t game_time;
+    HM_ASSIGN_OR_RETURN(game_time, LayoutGameTime(source, playback_start_ns));
+    const auto verify_source = [&]() -> absl::Status {
+      Selector::CanvasInspection current;
+      HM_ASSIGN_OR_RETURN(current, Selector::InspectCanvas(game, cancelled, true));
+      if (current.generation.hugin_generation != source.generation.hugin_generation ||
+          current.generation.stitched_output_generation != source.generation.stitched_output_generation ||
+          current.generation.snapshot_identity != source.generation.snapshot_identity ||
+          current.single_source != source.single_source || YAML::Dump(current.config) != YAML::Dump(source.config))
+        return absl::AbortedError("Scoreboard geometry or source changed during frame capture");
+      return absl::OkStatus();
+    };
+    if (source.generation.snapshot_identity.empty()) {
       Polygon polygon;
       HM_ASSIGN_OR_RETURN(
           polygon, SelectedLayoutPolygon(source.configured_selection, scoreboard, source.width, source.height));
@@ -323,17 +335,21 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
         return absl::InvalidArgumentError("Invalid scoreboard source preview timeout");
       LayoutFrameCrop crop;
       HM_ASSIGN_OR_RETURN(
-          crop, MakeLayoutFrameCrop(game, source, polygon, program_inputs, limit, max_pixels, ms * 1000000, cancelled));
-      Selector::CanvasInspection current;
-      HM_ASSIGN_OR_RETURN(current, Selector::InspectCanvas(game, cancelled));
-      if (current.generation.hugin_generation != source.generation.hugin_generation ||
-          current.generation.stitched_output_generation != source.generation.stitched_output_generation ||
-          !current.generation.snapshot_identity.empty() || current.single_source != source.single_source ||
-          YAML::Dump(current.config) != YAML::Dump(source.config))
-        return absl::AbortedError("Scoreboard geometry or source changed during frame capture");
-      return Rectify(crop.rgba, crop.polygon, flip, limit, crop.time_ns, cancelled);
+          crop,
+          MakeLayoutFrameCrop(
+              game, source, polygon, program_inputs, limit, max_pixels, ms * 1000000, cancelled, game_time));
+      HM_RETURN_IF_ERROR(verify_source());
+      const bool live = source.single_source.rfind("rtsp://", 0) == 0 || source.single_source.rfind("rtsps://", 0) == 0;
+      const auto selected = source.mask_time_ns ? LayoutFrameOrigin::kRinkMask
+          : live                                ? LayoutFrameOrigin::kLive
+                                                : LayoutFrameOrigin::kPlaybackStart;
+      return finish(Rectify(crop.rgba, crop.polygon, flip, limit, crop.time_ns, cancelled), selected);
     }
-    const auto& canvas = *captured;
+    Selector::CanvasSnapshot canvas;
+    HM_ASSIGN_OR_RETURN(canvas, Selector::CaptureEncodedCanvas(game, true, cancelled));
+    if (canvas.generation.snapshot_identity != source.generation.snapshot_identity ||
+        canvas.generation.stitched_output_generation != source.generation.stitched_output_generation)
+      return absl::AbortedError("The saved rink-mask frame changed during capture");
     if (uint64_t(canvas.width) * canvas.height > stitching::kMaximumCalibrationImagePixels ||
         unsigned(canvas.width) > stitching::kMaximumCalibrationImageDimension ||
         unsigned(canvas.height) > stitching::kMaximumCalibrationImageDimension)
@@ -345,7 +361,10 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
     HM_ASSIGN_OR_RETURN(region, MakeCameraRegion(polygon, canvas.width, canvas.height, 1));
     cv::Mat rgba;
     HM_ASSIGN_OR_RETURN(rgba, ReadBoardCrop(canvas, region, max_pixels, cancelled));
-    return Rectify(rgba, region.polygon, flip, limit, 0, cancelled);
+    HM_RETURN_IF_ERROR(verify_source());
+    return finish(
+        Rectify(rgba, region.polygon, flip, limit, source.mask_time_ns.value_or(0), cancelled),
+        LayoutFrameOrigin::kRinkMask);
   } catch (const YAML::Exception& e) {
     return absl::InvalidArgumentError(e.what());
   } catch (const cv::Exception& e) {

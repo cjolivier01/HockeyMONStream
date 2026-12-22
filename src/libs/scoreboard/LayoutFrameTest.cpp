@@ -1,5 +1,6 @@
 #include "hstream/src/libs/scoreboard/LayoutFrame.h"
 #include "hstream/src/libs/scoreboard/LayoutFrameSource.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 
 #include <gst/rtsp-server/rtsp-server.h>
 #include <opencv2/imgcodecs.hpp>
@@ -56,6 +57,10 @@ void CheckSnapshot(const std::filesystem::path& game, YAML::Node board) {
       panorama.at<cv::Vec3b>(roi.y + y, roi.x + x) = {uint8_t(y * 7), uint8_t(x * 3), uint8_t(x % 2 ? 255 : 0)};
   YAML::Node saved;
   saved["game"]["videos"]["single"] = "game.mp4";
+  saved["rink"]["ice_contours_mask_count"] = 1;
+  Check(
+      cv::imwrite((state / "rink_mask_0.png").string(), cv::Mat::zeros(panorama.size(), CV_8UC1)),
+      "Cannot create mask");
   const auto polygon = YAML::Load("[[3450,250],[3513,250],[3513,281],[3450,281]]");
   saved["rink"]["scoreboard"]["perspective_polygon"] = polygon;
   std::ofstream(state / "config.yaml") << saved;
@@ -102,6 +107,66 @@ void CheckSnapshot(const std::filesystem::path& game, YAML::Node board) {
   Check(!ReadLayoutFrame(game, board, 0, {}).ok(), "Snapshot from an uncalibrated pair was admitted");
 }
 
+void CheckRetainedMask(const std::filesystem::path& game) {
+  using namespace hm::stitching;
+  RinkMaskInputDescription d;
+  d.width = d.height = 48;
+  d.hugin_generation = "test-hugin";
+  d.hugin_fingerprint = std::string(64, 'b');
+  d.frame.selection = "00:00:02";
+  d.frame.recording_time_ns = 2000000000;
+  d.frame.sources = {{{game / "left-test.mp4", 2.1}, {game / "right-test.mp4", 2.2}}};
+  for (const auto& camera : d.frame.sources)
+    std::ofstream(camera.video) << "test camera";
+  const std::array<std::array<float, 2>, 4> polygon{{{7, 8}, {18, 8}, {18, 22}, {7, 22}}};
+  for (bool half : {false, true}) {
+    d.format = half ? "half4-bits" : "rgba8";
+    cv::Mat rgba(d.height, d.width, CV_8UC4);
+    for (int row = 0; row < rgba.rows; ++row)
+      for (int col = 0; col < rgba.cols; ++col)
+        rgba.at<cv::Vec4b>(row, col) = {uint8_t(row), uint8_t(col), uint8_t(row + col), 255};
+    cv::Mat packed;
+    rgba.convertTo(packed, half ? CV_16FC4 : CV_8UC4);
+    auto input = PublishRinkMaskInput(
+        game, d, {1U << 18, 1U << 18}, [&](uint32_t first, uint32_t rows, void* out, size_t stride) {
+          std::memcpy(out, packed.ptr(first), rows * stride);
+          return absl::OkStatus();
+        });
+    Check(input.ok(), input.status().ToString());
+    ScoreboardSelector::CanvasInspection canvas;
+    canvas.width = d.width;
+    canvas.height = d.height;
+    canvas.rotation = 90;
+    canvas.hugin_fingerprint = d.hugin_fingerprint;
+    canvas.generation.hugin_generation = d.hugin_generation;
+    canvas.retained_input = input->id;
+    canvas.mask_time_ns = *d.frame.recording_time_ns;
+    canvas.config["stitching"]["rink_mask_frame_time"] = d.frame.selection;
+    auto f = canvas.config["rink"]["mask_frame"];
+    f["selection"] = d.frame.selection;
+    f["input_id"] = input->id;
+    f["recording_time_ns"] = *d.frame.recording_time_ns;
+    for (const auto& camera : d.frame.sources) {
+      YAML::Node source;
+      source["seconds"] = camera.seconds;
+      source["video"] = camera.video.string();
+      f["sources"].push_back(source);
+    }
+    const auto crop = hm::scoreboard::MakeLayoutFrameCrop(
+        game, canvas, polygon, nullptr, 128, 512, 1000000000, {}, *canvas.mask_time_ns);
+    Check(crop.ok(), crop.status().ToString());
+    // A 90-degree output angle maps (7,8) to raw (39,7), around the centre of this 48-pixel canvas.
+    const auto corner = crop->polygon[0];
+    const auto pixel = crop->rgba.at<cv::Vec4b>(std::lround(corner[1]), std::lround(corner[0]));
+    Check(
+        pixel == cv::Vec4b(7, 39, 46, 255) && crop->time_ns == *canvas.mask_time_ns,
+        "Wrong rotated retained mask samples");
+    f["recording_time_ns"] = *d.frame.recording_time_ns + 1;
+    Check(
+        !hm::scoreboard::MakeLayoutFrameCrop(game, canvas, polygon, nullptr, 128, 512, 1000000000, {}).ok(),
+        "Retained mask from another time admitted");
+  }
+}
 void CheckTiff(const std::filesystem::path& game) {
   const auto path = game / "_hockeymon/panorama.tif";
   cv::Mat raw(128, 128, CV_16UC3);
@@ -176,6 +241,23 @@ void CheckRecording(const std::filesystem::path& game, YAML::Node board) {
   std::ofstream(state / "config.yaml") << single;
   YAML::Node program = YAML::Clone(board);
   program["camera"]["enabled"] = false;
+  single["game"]["videos"]["single"] = YAML::Load("[camera.mp4,camera.mp4]");
+  single["playback"]["start_seconds"] = 1.42;
+  std::ofstream(state / "config.yaml") << single;
+  Check(cv::imwrite((state / "s.png").string(), cv::Mat::zeros(216, 384, CV_8UC3)), "Cannot write generic still");
+  hm::scoreboard::LayoutFrameOrigin origin;
+  auto at_start = ReadLayoutFrame(game, program, 0, {}, nullptr, {}, &origin);
+  Check(at_start.ok() && origin == hm::scoreboard::LayoutFrameOrigin::kPlaybackStart, at_start.status().ToString());
+  Check(
+      at_start.ok() && at_start->time_ns == moved->time_ns && at_start->rgba == moved->rgba,
+      "Single Program did not choose its configured start in the second chapter: " + at_start.status().ToString());
+  auto overridden = ReadLayoutFrame(game, program, 0, {}, nullptr, 0);
+  Check(overridden.ok() && overridden->rgba == first->rgba, "Unsaved zero start must override the saved time");
+  Check(!ReadLayoutFrame(game, program, 0, {}, nullptr, 2000000000).ok(), "Single Program start beyond EOF admitted");
+  std::filesystem::remove(state / "s.png");
+  single["game"]["videos"]["single"] = "camera.mp4";
+  single.remove("playback");
+  std::ofstream(state / "config.yaml") << single;
   const auto generated = ReadLayoutFrame(game, program, 0, {});
   Check(generated.ok(), generated.status().ToString());
   Check(
@@ -266,6 +348,7 @@ camera:
 )");
     CheckSnapshot(game.path, YAML::Clone(board));
     CheckTiff(game.path);
+    CheckRetainedMask(game.path);
     CheckRecording(game.path, YAML::Clone(board));
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

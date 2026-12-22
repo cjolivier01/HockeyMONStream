@@ -16,6 +16,8 @@ struct LayoutFrameProgramInputs {
   int single_width = 0, single_height = 0;
 };
 
+enum class LayoutFrameOrigin { kRinkMask, kPlaybackStart, kLive, kScoreboardCamera };
+
 // One editor image. Coordinates are normalized against the returned, oriented
 // board rectangle. Recorded camera time spans the original, ordered chapters.
 absl::StatusOr<media::VideoStill> ReadLayoutFrame(
@@ -23,5 +25,7 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
     const YAML::Node& scoreboard,
     int64_t camera_time_ns,
     const std::function<bool()>& cancelled,
-    const LayoutFrameProgramInputs* program_inputs = nullptr);
+    const LayoutFrameProgramInputs* program_inputs = nullptr,
+    std::optional<int64_t> playback_start_ns = {},
+    LayoutFrameOrigin* origin = nullptr);
 } // namespace hm::scoreboard

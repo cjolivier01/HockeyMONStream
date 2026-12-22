@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 
 #include <yaml-cpp/yaml.h>
 #include "absl/status/status.h"
@@ -14,6 +16,7 @@ namespace hm::scoreboard {
 absl::Status CheckLayoutFrameEligibility(
     const std::filesystem::path& game,
     const YAML::Node& scoreboard,
-    const std::function<bool()>& cancelled = {});
+    const std::function<bool()>& cancelled = {},
+    std::optional<int64_t> playback_start_ns = {});
 
 } // namespace hm::scoreboard

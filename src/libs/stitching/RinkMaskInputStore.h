@@ -92,10 +92,21 @@ absl::StatusOr<RinkMaskInput> LoadRinkMaskInputForConfig(
     uint32_t width = 0,
     uint32_t height = 0,
     const std::function<bool()>& is_cancelled = {});
+// Header-only readiness. Actual readers verify the complete encoded checksum before consuming pixels.
+absl::Status CheckRinkMaskInputForConfig(
+    const std::filesystem::path& game_directory,
+    const YAML::Node& config,
+    const std::string& hugin_generation,
+    const std::string& hugin_fingerprint,
+    uint32_t width = 0,
+    uint32_t height = 0,
+    const std::function<bool()>& is_cancelled = {});
 absl::Status ReadRinkMaskInputRows(
     const RinkMaskInput& input,
     const RinkMaskInputWriteRow& write_row,
-    const std::function<bool()>& is_cancelled = {});
+    const std::function<bool()>& is_cancelled = {},
+    uint32_t first_row = 0,
+    std::optional<uint32_t> row_count = {});
 
 // Copies exact manifest/payload bytes; paths/inodes are not provenance bindings.
 absl::Status CopyRinkMaskInput(

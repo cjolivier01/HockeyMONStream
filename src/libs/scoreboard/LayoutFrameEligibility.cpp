@@ -8,6 +8,7 @@
 #include "hstream/src/libs/scoreboard/LayoutFrameSource.h"
 #include "hstream/src/libs/scoreboard/ScoreboardMapFrame.h"
 #include "hstream/src/libs/stitching/CalibrationImageLimits.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 #include "hstream/src/libs/stitching/ScoreboardSelector.h"
 
 #include <glib.h>
@@ -86,7 +87,8 @@ absl::Status CheckCamera(
 absl::Status CheckLayoutFrameEligibility(
     const std::filesystem::path& game,
     const YAML::Node& board,
-    const Cancel& cancelled) {
+    const Cancel& cancelled,
+    std::optional<int64_t> playback_start_ns) {
   try {
     std::error_code error;
     if (game.empty() || !std::filesystem::is_directory(game, error))
@@ -106,7 +108,9 @@ absl::Status CheckLayoutFrameEligibility(
     if (!std::filesystem::is_regular_file(game_storage::StateDirectory(game) / "config.yaml", error))
       return absl::FailedPreconditionError("Choose the game cameras and run stitching calibration for a camera pair");
     Selector::CanvasInspection canvas;
-    HM_ASSIGN_OR_RETURN(canvas, Selector::InspectCanvas(game, cancelled));
+    HM_ASSIGN_OR_RETURN(canvas, Selector::InspectCanvas(game, cancelled, true));
+    int64_t game_time;
+    HM_ASSIGN_OR_RETURN(game_time, LayoutGameTime(canvas, playback_start_ns));
     if (uint64_t(canvas.width) * canvas.height > stitching::kMaximumCalibrationImagePixels ||
         unsigned(canvas.width) > stitching::kMaximumCalibrationImageDimension ||
         unsigned(canvas.height) > stitching::kMaximumCalibrationImageDimension)
@@ -120,8 +124,7 @@ absl::Status CheckLayoutFrameEligibility(
       if (IsLive(canvas.single_source)) {
         HM_RETURN_IF_ERROR(CheckLive(canvas.single_source));
       } else {
-        const auto path = game / canvas.single_source;
-        const auto size = media::ProbeVideoStill(path.string(), max_pixels, ms * 1000000, cancelled);
+        const auto size = ProbeSingleLayoutSource(game, canvas, game_time, max_pixels, ms * 1000000, cancelled);
         if (!size.ok()) {
           if (absl::IsCancelled(size.status()))
             return size.status();
@@ -140,13 +143,21 @@ absl::Status CheckLayoutFrameEligibility(
     if (!region.ok())
       return absl::FailedPreconditionError("Select four scoreboard corners within the game's preview bounds");
     if (!canvas.generation.hugin_generation.empty() && canvas.generation.snapshot_identity.empty()) {
-      if (canvas.panorama_tiff) {
-        const auto tiff = CheckLayoutPanoramaTiff(canvas);
-        return tiff.ok()
-            ? tiff
-            : absl::FailedPreconditionError("Restore the calibrated panorama or run stitching calibration again");
+      if (!canvas.retained_input.empty()) {
+        const auto status = stitching::CheckRinkMaskInputForConfig(
+            game,
+            canvas.config,
+            canvas.generation.hugin_generation,
+            canvas.hugin_fingerprint,
+            canvas.width,
+            canvas.height,
+            cancelled);
+        if (!status.ok() && !absl::IsCancelled(status))
+          return absl::FailedPreconditionError(
+              "Restore the retained rink-mask frame or rerun rink mask calibration. " + std::string(status.message()));
+        return status;
       }
-      return CheckMappedLayoutSources(game, canvas, max_pixels, ms * 1000000, cancelled);
+      return CheckMappedLayoutSources(game, canvas, max_pixels, ms * 1000000, cancelled, nullptr, game_time);
     }
     return absl::OkStatus();
   } catch (const YAML::Exception& e) {

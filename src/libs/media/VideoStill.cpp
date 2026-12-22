@@ -143,8 +143,13 @@ absl::StatusOr<VideoStillSize> ProbeVideoStill(
   if (!display.ok())
     return display.status();
   const auto* parameters = stream->codecpar;
-  return display->transpose ? VideoStillSize{parameters->height, parameters->width}
-                            : VideoStillSize{parameters->width, parameters->height};
+  std::optional<int64_t> duration;
+  if (stream->duration > 0)
+    duration = av_rescale_q(stream->duration, stream->time_base, AVRational{1, 1000000000});
+  else if (reader.format->nb_streams == 1 && reader.format->duration > 0)
+    duration = av_rescale_q(reader.format->duration, AV_TIME_BASE_Q, AVRational{1, 1000000000});
+  return display->transpose ? VideoStillSize{parameters->height, parameters->width, duration}
+                            : VideoStillSize{parameters->width, parameters->height, duration};
 }
 
 absl::StatusOr<VideoStill> ReadVideoStill(
