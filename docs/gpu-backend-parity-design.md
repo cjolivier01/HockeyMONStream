@@ -328,6 +328,21 @@ also produced identical projects, maps and a 2,047×1,114 panorama on all three
 GPUs. Exact clip lengths, other saved-view edits, diagnostic frame capture for
 Qt seek verification, live rotation and map assistance remain open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
+Stitching Experiments' candidates run in a ROCm desktop. On both Radeons the
+dialog solved two candidates in their private games through the AMD CLI,
+replayed each for five seconds at the recording's pace, promoted one, and
+Program then played 300 frames on the promoted maps without matching again.
+Its preview-ownership, browse and cancel-and-retry checks passed on both, the
+previews in the dialog's own window on the 780M and offscreen on the RX 9060
+XT host. With the same Hugin binaries the two Radeons produced the same stills,
+projects, maps, seam and panorama for both candidates, byte for byte; the RTX
+4090's source starts one pair earlier, so its solve matches other stills. A
+game the CLI had calibrated alone left the dialog's
+editor disabled on either backend, which is fixed. The player frame scan,
+which the AMD CLI refuses at its options, and a hardware check of match
+editing remain open.
+[Stitching Experiments candidates](amd-gpu.md#stitching-experiments-candidates)
+
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
 (`stitching/PanoramaRender`, which builds for both backends) does not apply
@@ -354,6 +369,23 @@ already had them.
   played the same copy before.
 - **`stitching_experiment_dialog_test` failed once in a full run on rocky** and
   passed five times alone.
+- **The two backends' sources start one pair apart.** From the start of a
+  recording whose left camera is offset by 1.06 frames, the NVIDIA source's first
+  synchronized pair is the right camera's first frame with the left camera's
+  second. The AMD source's first pair is one frame later in both cameras, and
+  as well synchronized. At `--start-time=60` the NVIDIA application's first
+  pair was four frames earlier than the AMD one's. The stills a calibration
+  captures say so in their EXIF times. A fresh solve therefore matches other
+  stills on the two backends and its control points and maps differ, where
+  the two Radeons capture the same bytes.
+- **Cancel batch quarantines a candidate on NVIDIA.** With the dialog test's
+  `--gpu-cancel` on the RTX 4090, the runner printed `User Interrupted..`
+  three times after the interrupt, was still alive after the dialog's three
+  seconds and was killed (exit status 137). The dialog could not then confirm
+  that the process group had stopped, and kept the candidate as `Process group
+  still active; workspace retained`. No game stayed claimed. The AMD runner
+  stops within the three seconds, and its candidates solve when the batch is
+  started again.
 - **The ROCm desktop sets `GST_GL_WINDOW` once its application object
   exists**, because Qt's `-platform` option decides the window system. Qt's
   threads and the diagnostics writer run by then, and with glibc before 2.41

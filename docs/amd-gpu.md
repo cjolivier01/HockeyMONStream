@@ -2278,6 +2278,47 @@ channel=stitched status=ready ... message=First GPU frame presented`, where
 NVIDIA writes the message in lower case. `docs/stitching-experiments.md` has
 the commands.
 
+On the Radeon 780M and the RX 9060 XT the test's `--gpu-smoke` mode solved two
+one-frame candidates of a two-chapter recording in their private games (60
+frames each into the fake sink), replayed each for five seconds at the
+recording's pace (300 frames), promoted one, and then played five seconds of
+Program on the promoted maps without capturing or matching again: 300 frames,
+with 7,054 and 7,065 track observations. The game had been calibrated
+by the AMD CLI alone, with a 2,048-pixel canvas limit. On the 780M the two
+previews were drawn in the dialog's own window on a virtual X11 display
+(1904×624). The RX 9060 XT host's virtual display takes none of the AMD
+preview's pictures (the preview's source ends as `not-negotiated`, as the
+desktop check there does), so its previews ran with
+`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, at 1588×512.
+An unattended run also needs a null ALSA device that suits the host's
+GStreamer, as [Graceful Program Stop](#graceful-program-stop) describes:
+with the bare `null` device the preview on the RX 9060 XT host never showed a
+picture.
+
+`--gpu-preview-recovery`, `--gpu-browse` and `--gpu-cancel` passed on both
+GPUs. A second candidate selected during a preview did not replace the
+running one, Stop cleared the candidate's process owner, and a looped passage
+restarted under a new owner. A finished candidate's saved panorama, its
+captured pair and its runner log opened while the next candidate solved, and
+Edit matches became available once the batch was idle. Cancel batch during
+the first solve ended the AMD runner with `CANCELLED: Stitching calibration
+cancelled` and exit status 130; nothing stayed claimed, and both candidates
+solved when the batch was started again. The NVIDIA runner on an RTX 4090
+was still alive after the dialog's three seconds, was killed, and its
+candidate was kept as `Process group still active; workspace retained`.
+
+With the same Hugin 2023.0.0 binaries and libraries, the two Radeons produced
+the same bytes for both candidates: both stills, both projects with their
+control points, the six maps, the seam and the panorama. The RTX 4090's
+candidates differ from them: from the start of a recording the NVIDIA
+source's first synchronized pair is one frame earlier than the AMD source's
+in both cameras, so the solve matches other stills. The 100-point candidate
+has 100 control points on all three GPUs, the 150-point candidate 147 on the
+RTX 4090 and 150 on the Radeons. The panorama line is the same (2047×619,
+207°). The cameras' pitch differs by at most 0.08° and their yaw by at most
+0.73°; their roll differs by up to 6.9°, and moves by 8° between the RTX
+4090's own two candidates.
+
 What is still refused or unchecked on AMD:
 
 - **The player frame scan.** The AMD CLI has none of
