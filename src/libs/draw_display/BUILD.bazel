@@ -213,6 +213,28 @@ cc_library(
 )
 
 cc_library(
+    name = "scorebug",
+    srcs = ["Scorebug.cpp"],
+    hdrs = ["Scorebug.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":analytics_overlay", "//src/libs/scoreboard:placement", "//src/libs/scoreboard:reading_fields"],
+)
+
+cc_test(
+    name = "scorebug_test",
+    srcs = ["ScorebugTest.cpp"],
+    deps = [":scorebug"],
+)
+
+cc_test(
+    name = "scorebug_gpu_test",
+    srcs = ["ScorebugGpuTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":scorebug", "//src/libs/gpu:runtime"],
+)
+
+cc_library(
     name = "watermark",
     hdrs = ["Watermark.h"],
     include_prefix = INCLUDE_PREFIX,

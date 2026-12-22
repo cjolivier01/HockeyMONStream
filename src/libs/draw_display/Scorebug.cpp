@@ -1,0 +1,279 @@
+#include "hstream/src/libs/draw_display/Scorebug.h"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <map>
+#include <string>
+#include <string_view>
+
+namespace hm::draw_display {
+namespace {
+using analytics::Color;
+using analytics::TextWeight;
+using scoreboard::Position;
+
+constexpr Color kNavy{.044F, .082F, .15F, .97F};
+constexpr Color kIce{.94F, .97F, 1, 1};
+constexpr Color kMuted{.73F, .79F, .85F, 1};
+constexpr Color kGold{1, .79F, .38F, 1};
+constexpr Color kHome{.26F, .86F, .94F, 1};
+constexpr Color kAway{1, .48F, .41F, 1};
+constexpr float kTeamsWidth = 212;
+constexpr float kClockWidth = 142;
+constexpr float kRowHeight = 38;
+constexpr float kPenaltyHeight = 23;
+constexpr size_t kVisiblePenaltyRows = 2;
+constexpr float kFullWidth = kTeamsWidth + kClockWidth;
+constexpr float kCoreHeight = 2 * kRowHeight;
+// The extra band reports entries beyond the two displayed slots on either side.
+constexpr float kFullHeight = kCoreHeight + (kVisiblePenaltyRows + 1) * kPenaltyHeight;
+
+std::string_view Field(const scoreboard::Observation& observation, const char* key) {
+  const auto it = observation.fields.find(key);
+  if (it == observation.fields.end())
+    return {};
+  return it->second ? std::string_view(*it->second) : "-";
+}
+
+struct Penalty {
+  int slot = 0;
+  std::string_view player, clock;
+  std::string Label(std::string_view side) const {
+    std::string result(side);
+    result += std::to_string(slot);
+    if (!player.empty())
+      result.append("  #").append(player);
+    if (!clock.empty())
+      result.append("  ").append(clock);
+    return result;
+  }
+};
+
+struct Penalties {
+  std::array<std::array<Penalty, kVisiblePenaltyRows>, 2> rows{};
+  std::array<size_t, 2> count{};
+  bool configured = false;
+  size_t Lines() const {
+    const auto total = std::max(count[0], count[1]);
+    if (!total)
+      return configured ? 1 : 0;
+    return std::min(total, kVisiblePenaltyRows) + (total > kVisiblePenaltyRows);
+  }
+};
+
+Penalties ReadPenalties(const scoreboard::Observation& observation) {
+  Penalties result;
+  std::array<std::map<int, Penalty>, 2> sides;
+  for (const auto& [key, value] : observation.fields) {
+    const std::string_view name(key);
+    const auto side = name.compare(0, 13, "home_penalty_") == 0 ? 0 : 1;
+    if (side == 1 && name.compare(0, 13, "away_penalty_") != 0)
+      continue;
+    int slot = 0;
+    const char* end = key.data() + key.size();
+    const auto parsed = std::from_chars(key.data() + 13, end, slot);
+    if (parsed.ec != std::errc{} || slot < 1 || slot > 99)
+      continue;
+    const std::string_view suffix(parsed.ptr, end - parsed.ptr);
+    if (suffix != "_player" && suffix != "_clock")
+      continue;
+    result.configured = true;
+    auto& row = sides[side][slot];
+    row.slot = slot;
+    (suffix == "_player" ? row.player : row.clock) = value ? std::string_view(*value) : "-";
+  }
+  for (size_t side = 0; side != sides.size(); ++side) {
+    for (const auto& entry : sides[side]) {
+      const auto& row = entry.second;
+      if ((row.player.empty() || row.player == "-") && (row.clock.empty() || row.clock == "-"))
+        continue;
+      if (result.count[side] < kVisiblePenaltyRows)
+        result.rows[side][result.count[side]] = row;
+      ++result.count[side];
+    }
+  }
+  return result;
+}
+
+struct Rect {
+  float x, y, w, h;
+};
+
+// Choose between the strip below the real inset and the space beside it.
+// With equally legible placements, keep both boards against the same edge.
+Rect Place(float board_w, float board_h, int w, int h, Position anchor, double scale, int real_w, int real_h) {
+  const float desired =
+      std::min<double>({w / board_w, h / board_h, std::max(.74, std::min(w / 1920., h / 1080.)) * scale});
+  const float margin = std::min(14.F * desired, std::min(w, h) * .02F);
+  const auto anchored = [anchor](float available) {
+    return anchor == Position::kUpperCenter ? available * .5F : anchor == Position::kUpperRight ? available : 0.F;
+  };
+  Rect best{};
+  float best_scale = 0;
+  const auto consider = [&](float x, float y, float free_w, float free_h) {
+    const float zoom = std::min({desired, (free_w - 2 * margin) / board_w, (free_h - 2 * margin) / board_h});
+    if (zoom > best_scale) {
+      best_scale = zoom;
+      const float width = zoom * board_w;
+      best = {x + margin + anchored(free_w - 2 * margin - width), y + margin, width, zoom * board_h};
+    }
+  };
+  consider(0, static_cast<float>(real_h), w, h - real_h);
+  if (real_w > 0) {
+    const int left = scoreboard::HorizontalOffset(anchor, w, real_w);
+    consider(0, 0, left, h);
+    consider(left + real_w, 0, w - left - real_w, h);
+  }
+  // Preserve the requested size or the best fit on a small output. In Both
+  // mode refuse a sliver that cannot support even seven-pixel penalty type.
+  // A thumbnail cannot support seven-pixel type even without an inset. Scale
+  // its minimum to the program picture, leaving room for both boards. Using
+  // the full panel footprint makes this bound independent of the fields read.
+  const float minimum =
+      std::min({.5F, desired, .8F * (w - 2 * margin) / kFullWidth, .8F * (h - 2 * margin) / kFullHeight});
+  return best_scale + .00001F < minimum ? Rect{} : best;
+}
+} // namespace
+
+std::pair<int, int> FitScorebugInset(
+    int width,
+    int height,
+    Position position,
+    double scale,
+    int real_width,
+    int real_height) {
+  if (real_width < 2 || real_width > width || real_height < 2 || real_height > height || !std::isfinite(scale) ||
+      scale <= 0 ||
+      (position != Position::kUpperLeft && position != Position::kUpperCenter && position != Position::kUpperRight))
+    return {};
+  const int major = std::max(real_width, real_height);
+  const auto dimensions = [&](int extent) {
+    return std::pair<int, int>{
+        (int64_t(real_width) * extent + major / 2) / major, (int64_t(real_height) * extent + major / 2) / major};
+  };
+  const auto fits = [&](int extent) {
+    const auto [w, h] = dimensions(extent);
+    return Place(kFullWidth, kFullHeight, width, height, position, scale, w, h).w > 0;
+  };
+  if (fits(major))
+    return {real_width, real_height};
+  // Each smaller inset frees at least as much space in every candidate strip.
+  int low = 0, high = major;
+  while (high - low > 1) {
+    const int middle = low + (high - low) / 2;
+    if (fits(middle))
+      low = middle;
+    else
+      high = middle;
+  }
+  const auto result = dimensions(low);
+  return std::min(result.first, result.second) >= 2 ? result : std::pair<int, int>{};
+}
+
+bool AppendScorebug(
+    analytics::CommandList* commands,
+    const scoreboard::Observation& observation,
+    int width,
+    int height,
+    Position position,
+    double scale,
+    int real_width,
+    int real_height) {
+  if (!commands || width <= 0 || height <= 0 || !std::isfinite(scale) || scale <= 0 || real_width < 0 ||
+      real_height < 0 || real_width > width || real_height > height || ((real_width == 0) != (real_height == 0)) ||
+      (position != Position::kUpperLeft && position != Position::kUpperRight && position != Position::kUpperCenter))
+    return false;
+  const std::array<std::string_view, 2> scores{Field(observation, "home_score"), Field(observation, "away_score")};
+  const std::array<std::string_view, 2> shots{Field(observation, "home_shots"), Field(observation, "away_shots")};
+  const auto clock = Field(observation, "game_clock");
+  const auto period = Field(observation, "period");
+  const int teams = (!scores[0].empty() || !shots[0].empty()) + (!scores[1].empty() || !shots[1].empty());
+  const bool timer = !clock.empty() || !period.empty();
+  const auto penalties = ReadPenalties(observation);
+  const float board_w = penalties.configured ? kFullWidth : (teams ? kTeamsWidth : 0) + (timer ? kClockWidth : 0);
+  if (!board_w)
+    return true;
+  const float team_w = teams ? board_w - (timer ? kClockWidth : 0) : 0;
+  const float core_h = std::max(teams * kRowHeight, timer ? kCoreHeight : 0.F);
+  const float board_h = core_h + penalties.Lines() * kPenaltyHeight;
+  const Rect bounds = Place(board_w, board_h, width, height, position, scale, real_width, real_height);
+  const float zoom = bounds.w / board_w;
+  if (zoom <= 0)
+    return false;
+  bool ok = true;
+  const auto fill = [&](float x, float y, float w, float h, Color color) {
+    ok = commands->AddFill(
+             bounds.x + x * zoom, bounds.y + y * zoom, bounds.x + (x + w) * zoom, bounds.y + (y + h) * zoom, color) &&
+        ok;
+  };
+  const auto text = [&](float x, float y, float size, std::string_view value, Color color, TextWeight weight) {
+    ok = commands->AddText(bounds.x + x * zoom, bounds.y + y * zoom, size * zoom, value, color, weight) && ok;
+  };
+  const auto bold = TextWeight::kBold;
+  const auto regular = TextWeight::kRegular;
+  fill(0, 0, board_w, board_h, kNavy);
+  float y = 0;
+  for (int side = 0; side < 2; ++side) {
+    if (scores[side].empty() && shots[side].empty())
+      continue;
+    const float row_h = core_h / teams;
+    const float mid = y + row_h / 2;
+    const Color ink = side == 0 ? kHome : kAway;
+    fill(0, y, 5, row_h, ink);
+    fill(5, y, 66, row_h, side == 0 ? Color{.09F, .22F, .29F, 1} : Color{.24F, .15F, .20F, 1});
+    text(12, mid - 11, 21, side == 0 ? "HOME" : "AWAY", kIce, bold);
+    if (!shots[side].empty()) {
+      text(82, mid - 8, 15, "SOG", kMuted, regular);
+      text(114, mid - 9, 17, shots[side], kIce, bold);
+    }
+    const float score_size = scores[side].size() > 2 ? 25 : 31;
+    text(
+        team_w - 10 - scores[side].size() * score_size * 2 / 3,
+        mid - score_size / 2,
+        score_size,
+        scores[side],
+        kIce,
+        bold);
+    y += row_h;
+    if (y < core_h)
+      fill(5, y - 1, team_w - 5, 1, {.25F, .32F, .40F, 1});
+  }
+  if (timer) {
+    const float middle = (board_w + team_w) / 2;
+    fill(team_w, 0, board_w - team_w, core_h, {.035F, .065F, .105F, 1});
+    fill(team_w, 0, board_w - team_w, 3, kGold);
+    if (!period.empty()) {
+      const std::string label = "PERIOD " + std::string(period);
+      const float size = clock.empty() ? 19 : 15;
+      text(middle - label.size() * size / 3, clock.empty() ? (core_h - size) / 2 : 9, size, label, kMuted, bold);
+    }
+    if (!clock.empty()) {
+      const float size = 34;
+      text(middle - clock.size() * size / 3, period.empty() ? (core_h - size) / 2 : 31, size, clock, kGold, bold);
+    }
+  }
+  if (penalties.configured) {
+    fill(0, core_h, board_w, 1, {.23F, .32F, .40F, 1});
+    text(9, core_h + 4, 14, "PEN", kMuted, bold);
+    if (!penalties.count[0] && !penalties.count[1])
+      text(49, core_h + 4, 15, "-", kMuted, regular);
+    const bool paired = penalties.count[0] && penalties.count[1];
+    for (size_t side = 0; side < penalties.rows.size(); ++side) {
+      const float x = paired && side == 1 ? 203 : 49;
+      const auto team = side == 0 ? (paired ? "H" : "HOME ") : (paired ? "A" : "AWAY ");
+      const auto ink = side == 0 ? kHome : kAway;
+      for (size_t r = 0; r < std::min(penalties.count[side], kVisiblePenaltyRows); ++r) {
+        const std::string label = penalties.rows[side][r].Label(team);
+        text(x, core_h + 3 + r * kPenaltyHeight, paired ? 14 : 17, label, ink, bold);
+      }
+      if (penalties.count[side] > kVisiblePenaltyRows) {
+        const std::string more = "+" + std::to_string(penalties.count[side] - kVisiblePenaltyRows) + " MORE";
+        text(x, core_h + 4 + kVisiblePenaltyRows * kPenaltyHeight, 14, more, ink, regular);
+      }
+    }
+  }
+  return ok;
+}
+} // namespace hm::draw_display
