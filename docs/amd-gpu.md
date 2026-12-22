@@ -161,11 +161,15 @@ immutable workspace preparation, portable artifact receipts, durable game
 admission and retained-result adoption. The task's `--capabilities` reports
 `gpu_backend` and `gpu_operations_supported`; ROCm builds reject baseline, player
 scan, selected-frame materialization and solve before launching GPU work. The
-NVIDIA decoder/materialization graph does not provide an AMD fallback. Qt and
+AMD CLI has each of those launches
+([Stitching Experiments candidates](#stitching-experiments-candidates),
+[The player frame scan of Stitching Experiments](#the-player-frame-scan-of-stitching-experiments)),
+but nothing has qualified the task's workflow on a ROCm profile, so the task
+does not start them there. Qt and
 the browser must reject a GPU stage on a profile that lacks this capability.
-The NVIDIA player scan's required-mask authority check waits through metadata
-lock contention and revalidates ownership afterward. This does not enable the
-unsupported AMD player-scan stage.
+The player scan's required-mask authority check waits through metadata
+lock contention and revalidates ownership afterward, on either backend: the
+scan is one implementation.
 Program admission and frozen user-configuration loading are shared with AMD.
 CPU tests exercise both the NVIDIA Configurator and AMD ProgramLaunchConfig
 after live Defaults change, including relative native-file provenance; they do
@@ -2352,13 +2356,6 @@ What is still refused or unchecked on AMD:
   message=Playback did not start`, which the dialog does not read for a
   preview. A runner more than three seconds from that loop is killed by the
   dialog first, as before.
-- **The player frame scan.** The AMD CLI has none of
-  `--stitching-player-scan-*` and no `--stitching-materialize-selected-frames`.
-  With **Prefer player-rich frames** checked, which is the dialog's default
-  for more than one frame, the ordinary baseline row completes with its ice
-  mask and the Players row fails at its scan with the runner's own words,
-  `INVALID_ARGUMENT: Unknown option --stitching-player-scan-output=...`.
-  Uncheck it, or solve from one frame, to queue ordinary candidates only.
 - **Match editing** has no AMD hardware check: `stitching_match_editor_e2e`
   is NVIDIA-only. The editor and its storage are CPU code the ROCm desktop
   builds, and an edited set is solved as one more candidate.
@@ -2366,6 +2363,138 @@ What is still refused or unchecked on AMD:
   every GPU stage on a ROCm profile, as the paragraph on distributed
   Stitching Experiments above says. The dialog's own local batch does not go
   through that task.
+
+### The player frame scan of Stitching Experiments
+
+With **Prefer player-rich frames** checked, which is the dialog's default for
+more than one frame, a batch calibrates an ordinary baseline with its ice
+mask, scans that baseline for frames with players in the cameras' overlap,
+and solves its Players candidates from the pairs the scan selected. The scan
+and the selected-frame materialization are launches of the CLI, and the ROCm
+CLI has both:
+
+- `hstream-cli --stitching-player-scan-output=REPORT -t=SECONDS`, with
+  `--stitching-player-scan-interval-ms`, `--stitching-player-scan-frame-count`
+  and either `--start-time` or the desktop's pair
+  `--stitching-player-scan-reference` and
+  `--stitching-player-scan-playback-start`. It reads a completed baseline and
+  writes the report. It calibrates nothing: a launch that ordinary Play would
+  calibrate first is refused with `Player frame scanning requires a completed
+  baseline calibration`, in the NVIDIA application's words.
+- `hstream-cli --stitching-materialize-selected-frames` under a candidate's
+  owner captures a frozen plan's frames into the game's retained inputs,
+  prints `HSTREAM_MATERIALIZATION status=complete selection=FINGERPRINT` and
+  ends with the calibration still pending for its solve. Only the distributed
+  workflow and an exported job start it; the desktop's own batch does not.
+
+The option checks are the NVIDIA application's, with its messages. Both
+command lines hold a scan to the same bounds through one function
+(`PlayerFrameScanArgumentsInRange`: 1 to 300 whole seconds, 100 to 10,000 ms,
+2 to 16 pairs). A scan uses none of the sinks its launch names, as on NVIDIA,
+where a fake sink replaces them. The AMD CLI refuses two options that the
+NVIDIA application lets a scan have, `--clip-end-time` and
+`--require-telemetry-replay`, and an interval or a frame count without the
+report option, which that application ignores. A number the launch does not
+give comes from the launch's configuration,
+`hstream_ui.stitching_experiments.scan_interval_ms` and the effective
+calibration frame count; the NVIDIA application has 500 ms and 4 compiled in,
+which are the baseline's values. A game whose saved count is 1 is therefore
+refused when the launch names none, where the NVIDIA application would scan
+for 4; the desktop always names both.
+
+The scan itself is one implementation. `PlayerFrameScan` (the sampling gate
+on the detector's input, the observer after the rink filter, the mask
+authority check, the scoring, the report and the identity checks at the end)
+no longer reads the NVIDIA application's context. It asks a
+`PlayerFrameScanGraph` for five things: the stitcher's rotation, the
+detector's two identities, the detector's component, and a description of
+the built graph (pipeline, detector, rink filter, canvas limit, the filter's
+two box offsets and whether it requires the saved mask).
+`DeepStreamPlayerFrameScan` answers for the NVIDIA application from its
+elements' properties, and `AmdPlayerFrameScan` for this one. The wrapped
+search window (`PlanPlayerFrameScanSession`) is shared as well.
+
+The AMD graph is `program/AmdPlayerScanGraph`: the paired VA source, the
+shared `hmstitcher` on the saved maps with Program's tone and the saved
+rotation, `hminfer` at interval zero, `hmfieldmask` and a fake sink. The
+stitcher leaves each pair's identity on its frame (`emit-frame-pair-meta`)
+and is given the Hugin generation the launch looked at, so maps that changed
+in between are refused. The launch resolves as ordinary Play would, with
+telemetry reuse off: a scan is the detector's own reading whatever the game
+says of historical telemetry. A wrapped scan that reaches the recording's end
+prints `HSTREAM_PLAYER_SCAN status=wrapping playback_start_ns=N` and builds
+the graph again at Playback start, in the same process. An interrupt or the
+game owner's stop ends it with `CANCELLED: Player frame scan cancelled before
+completion` and no report, whole or partial; the exit status after an
+interrupt is 130, as for a cancelled calibration.
+
+A report names its detector by two identities, and they are of another kind
+here than on NVIDIA. The model identity hashes the inference file, the
+detector's component, the ONNX with its external tensors, the label file and
+the launch's tiling; the inference file must still hold the text the launch
+read. The runtime identity is the compiled MIGraphX program's key in the
+model cache, which names the parsed weights and shapes, the precision, the
+GPU and the loaded runtime libraries. A launch with
+`runtime.amd.model_cache.enable: false` has no such key and is refused by
+name. Both materials begin with their runtime's name, so a report made by one
+backend is never taken for the other's, whatever files the two share. The
+model identity is the same on the two Radeons, and the runtime identity is
+not: each GPU compiles its own program.
+
+On the RX 9060 XT and the Radeon 780M the launch scanned ten seconds of a
+two-chapter recording from one minute in, by `--start-time` and in the
+desktop's wrapped form: 20 observations at 500 ms and two pairs selected.
+With its reference three seconds before the recording's end it read to the
+end, printed the wrapping record, built its graph again at Playback start
+and reported 16 observations. A ten-second scan took between 24 and 47 s on
+the RX 9060 XT and between 32 and 53 s on the 780M, on hosts that other jobs
+were loading, and 16 s on the RTX 4090. `amd_player_frame_scan_test` holds
+the launch on hardware: it calibrates a private game by ordinary Play, scans
+it in both forms, requires a second launch and a launch under
+`telemetry.reuse.mode=detections` to write the first one's report byte for
+byte, and checks the model-cache refusal, an interrupt, and a launch for
+another canvas limit, which is refused and calibrates nothing.
+
+The dialog test's `--gpu-player-smoke` passed on both GPUs: a baseline with
+its mask, one scan, two Players candidates solved from the two selected
+pairs, frame inspection, promotion, five seconds of Program on the promoted
+maps without capturing again, and a third variant that the reopened dialog
+solved from the retained stills with no scan. It passed with its three
+passages shown as well: in the dialog's window under a virtual display on
+the 780M host, and with the runner's offscreen preview on the RX 9060 XT
+host. Such a batch writes more lines than the dialog's log keeps, so the
+test reads the log through a reader that counts what the log drops.
+
+`--gpu-player-cancel` pressed Cancel batch two seconds after the scan's
+graph had loaded its maps. On both GPUs the AMD runner ended with
+`CANCELLED: Player frame scan cancelled before completion` and exit status
+130, inside the dialog's three seconds; there was no report, the baseline
+stayed ready and nothing stayed claimed, and the batch scanned once and
+solved both candidates when started again. The NVIDIA runner on an RTX
+4090, cancelled the same way, printed the same message and ended with
+status 1, and its batch went the same way. With a runner that first gives a
+Players candidate a `--stitching-materialize-selected-frames` launch, as the
+distributed task does, that launch retained the two selected pairs and the
+solve after it said `reusing 2 retained calibration frame pairs ... without
+recapture`, on the RX 9060 XT as on the RTX 4090.
+
+On one game that the NVIDIA application had calibrated and masked, the AMD
+launch read the same baseline, output and mask identities on both Radeons
+and made the RTX 4090's number of observations in all three scans (20, 20,
+16). The two Radeons' reports agree in every pair, cell and size band. The
+AMD anchor pair is one frame later in both cameras (60.009950 s and
+60.026633 s against 59.993267 s and 60.009950 s), which is the two sources'
+first pair at a seek, so every sample is one frame later. The people the
+AMD scan counted by size band over a ten-second scan's samples were
+[4, 144, 6] against [6, 143, 5]. The second pair was the same sample in the
+scan across the recording's end and the next one, half a second later, in
+the two ten-second scans. The selection takes the sample that adds most to
+the anchor: one for each coverage cell the anchor lacks and four for each
+size band it lacks. On the RTX 4090 sample 11 gains 15 and sample 12 gains
+11, because its frame of sample 12 has no person of the nearest band. On
+the Radeons sample 11 gains 9 and sample 12 gains 16: their frame of sample
+11, one frame later than the RTX 4090's, has nobody of the farthest band,
+and their frame of sample 12 has people of all three.
 
 ### Desktop Program preview
 
