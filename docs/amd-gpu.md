@@ -2285,15 +2285,18 @@ On the Radeon 780M and the RX 9060 XT the test's `--gpu-smoke` mode solved two
 one-frame candidates of a two-chapter recording in their private games (60
 frames each into the fake sink), replayed five seconds of each with pacing on
 (300 frames), promoted one, after which each of the game's 13 stitching
-artifacts was the selected candidate's file, and then played five seconds of
+artifacts, the generation identity apart, was the selected candidate's file,
+and then played five seconds of
 Program on the promoted maps without capturing or matching again: 300 frames,
 with 7,054 and 7,065 track observations. The game had been calibrated
 by the AMD CLI alone, with a 2,048-pixel canvas limit. On the 780M the two
-previews were drawn in the dialog's own window on a virtual X11 display
-(1904×624). The RX 9060 XT host's virtual display takes none of the AMD
+previews were drawn in the dialog's own window on a virtual X11 display, the
+second at 1904×624; the saved log begins after the first one's size. The RX
+9060 XT host's virtual display takes none of the AMD
 preview's pictures (the preview's source ends as `not-negotiated`, as the
 desktop check there does), so its previews ran with
-`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, at 1588×512.
+`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, at 1586×512 and 1588×512: a preview is
+fitted to its candidate's canvas.
 An unattended run also needs a null ALSA device that suits the host's
 GStreamer, as [Desktop Program preview](#desktop-program-preview) describes:
 with the bare `null` device the preview on the RX 9060 XT host never showed a
@@ -2316,9 +2319,10 @@ cancelled` and exit status 130; nothing stayed claimed, and both candidates
 solved when the batch was started again. The NVIDIA runner on an RTX 4090
 was still alive after the dialog's three seconds in four of six runs, was
 killed, and its candidate was kept as `Process group still active; workspace
-retained`; in the other two it ended in time. `--gpu-cancel` fails on the
-retained row, and `--gpu-cancel-accept-retained` accepts it once no game
-stays claimed.
+retained`; in the other two it ended in time. Those are counts and no rate:
+the last runs were repeated until the runner was killed. `--gpu-cancel` fails
+on the retained row, and `--gpu-cancel-accept-retained` accepts it once no
+game stays claimed.
 
 With the same Hugin 2023.0.0 binaries and libraries, the two Radeons produced
 the same bytes for both candidates: both stills, both projects with their
@@ -2340,6 +2344,14 @@ What is still refused or unchecked on AMD:
   XT, offscreen (6.3 s).
 - **Closing the dialog during a preview** is held by the dialog test's CPU
   case alone; no real mode closes during a passage.
+- **Stop while a preview's runner is still starting** has no hardware run
+  here. By the code, the command waits in the runner's input until its command
+  loop begins; the runner then ends with `HSTREAM_AMD_COMPLETE frames=0`, as
+  `amd_stitched_playback_test` requires of a command queued before a run, and
+  also prints `HSTREAM_CALIBRATION stage=playback-restart status=failed
+  message=Playback did not start`, which the dialog does not read for a
+  preview. A runner more than three seconds from that loop is killed by the
+  dialog first, as before.
 - **The player frame scan.** The AMD CLI has none of
   `--stitching-player-scan-*` and no `--stitching-materialize-selected-frames`.
   With **Prefer player-rich frames** checked, which is the dialog's default

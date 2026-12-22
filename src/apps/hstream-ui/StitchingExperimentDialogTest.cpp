@@ -5018,7 +5018,9 @@ void exercise(
                 120000),
             "Loop did not restart with a fresh owner");
         // Stop a passage that is playing, as in the first pass. A runner that is still starting
-        // reads no command yet, and the forced stop is what ends it.
+        // takes the command when its command loop begins. The AMD one then ends with frames=0,
+        // which is no end record here, and a runner more than three seconds from that loop is
+        // killed first.
         const auto restarted_at = log->toPlainText().size();
         require(
             wait_until([&] { return stop->isEnabled() && preview_presented(log_since(log, restarted_at)); }, 120000),

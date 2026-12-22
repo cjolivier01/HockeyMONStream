@@ -390,7 +390,8 @@ already had them.
   stops within the three seconds, and its candidates solve when the batch is
   started again. Of four later runs on that GPU two ended the same way; in
   the other two the runner printed the line once and exited with status 0
-  inside the three seconds, and the row read Cancelled.
+  inside the three seconds, and the row read Cancelled. The counts are no
+  rate: the later runs were repeated until the runner was killed.
 - **The ROCm desktop sets `GST_GL_WINDOW` once its application object
   exists**, because Qt's `-platform` option decides the window system. Qt's
   threads and the diagnostics writer run by then, and with glibc before 2.41
