@@ -330,6 +330,20 @@ also produced identical projects, maps and a 2,047×1,114 panorama on all three
 GPUs. Exact clip lengths, other saved-view edits, diagnostic frame capture for
 Qt seek verification, live rotation and map assistance remain open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
+A game saved with a post-stitch rotation plays on AMD, Program and Stitched,
+through the shared graph, and a fresh game whose settings ask for a rotation
+calibrates to that output through ordinary Play. The RTX 4090 saved a copy of
+the reference game at 3 degrees. Both Radeons played it with the geometry,
+output revision, mask and play-tracker arena the RTX 4090 records, and their
+stitched frames compare with its own at 32.6 to 32.8 dB, as an unrotated
+copy's do. A rotation the desktop saves over a calibrated game drops the mask
+there, and the next AMD Play makes it again with the alignment kept. A launch
+option or an unsaved Rotation control that differs from the saved mask's
+rotation is refused by name: the NVIDIA launcher makes the mask again at such
+a launch, and that goes with the rotation controls during Play.
+[Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
+[https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678)
+
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
 (`stitching/PanoramaRender`, which builds for both backends) does not apply

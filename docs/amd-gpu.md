@@ -1553,6 +1553,61 @@ its stitcher the angle as a `float` printed with six significant digits and AMD
 gives it the configured number, so an angle those digits do not hold names a
 different output on the two backends: a game NVIDIA saved with one is refused
 on AMD, with both angles, until the launch names NVIDIA's.
+A rotation that changes drops the scoreboard corners on either backend, and AMD
+cannot select them again yet: until the selector is on AMD such a game plays
+with the overlay off or with the scoreboard camera.
+
+Checked on 2026-12-22 on `ripper` (RX 9060 XT) and `rocky` (Radeon 780M).
+`amd_saved_rotation_test` takes the one-pass calibration test's environment
+(`HM_GAME_DIR`, `HSTREAM_AMD_TEST_GAME_ID`, `HSTREAM_AMD_TEST_START_SECONDS`)
+and makes a private game of the two cameras whose settings ask for 2.5 degrees.
+On both GPUs ordinary Play calibrated it, made its mask for the turned output
+and played Program through the shared graph; a second Play calibrated nothing;
+`--stitch-rotate-degrees=2.5` played; 4, 0, `null` and -2.5 were refused with
+both angles, at Play and on the calibration's way in, and left the game as it
+was; the stitcher's property read 2.5; Stitched playback ran no analytics;
+`--force-reconfigure --stitch-rotate-degrees=4` calibrated the game again for
+4 degrees; and after the desktop's edit for a saved 1.5 degrees the next Play
+made the mask again with the alignment and its owner unchanged.
+
+The NVIDIA CLI saved a copy of `caha-golden-bears` at 3 degrees on the RTX
+4090, with scoreboard corners in the turned panorama. Each GPU then played one
+second of it from 60 s, and of an unrotated copy of the same solve, writing the
+Program archive, the stitched archive and a recording:
+
+| | RTX 4090 | RX 9060 XT | Radeon 780M |
+| --- | --- | --- | --- |
+| Recorded geometry, output revision and mask | 12050x3258, `10aa4b07...`, `1403c29e...` | the same | the same |
+| Play tracker's arena | 189.72, 0, 12050, 3258 | the same | the same |
+| Detections in the first sample | 58 | 58 | 58 |
+| Stitched frame against the RTX 4090's | | 32.79 dB | 32.64 dB |
+| The unrotated copy, same comparison | | 32.69 dB | 32.53 dB |
+| Rotated frame against the unrotated one turned by 3 degrees | 34.57 dB | 34.84 dB | 34.24 dB |
+| Scoreboard patch against the RTX 4090's | | 34.70 dB | 34.45 dB |
+
+Turned the other way the unrotated frame compares at 12.1 dB on all three, and
+the unrotated copy records the RTX 4090's revision and arena on both Radeons.
+The Program camera frames that second differently on the two backends, and the
+rotation's handling is not why. The mask NVIDIA's model made for the turned
+panorama admits foreground people at the lower right that the unrotated mask
+leaves out. Both backends detect and track them in the rotated game only, and
+both prune the same people beside the ice. NVIDIA's tracker has them and the
+far-left skater from the third sample, AMD's confirms them at the tenth to the
+twelfth, so the camera's first clusters differ: the RTX 4090 frames the left
+group and both Radeons hold the widest window. On the unrotated copy the two
+backends start within 4 pixels of each other.
+
+The lifecycle harness ran on the rotated copy on both GPUs. With the standard
+CLI the limit, quit, three-archive, saved-scoreboard, rink-framing, seek,
+runtime-control, telemetry and rink-map cases pass, and with
+`hstream-cli-streaming` the stitched archive's cases as well. `player_drawing`
+fails there on a rule of the case: a large foreground figure is tracked for one
+frame at the picture's right edge, 36 pixels from another skater's box, and the
+case then finds a few of its 8-pixel squares changed inside that box. It
+excuses what is drawn inside a box only when another box comes within one
+square of it. Every box up to that frame is where the recording says. The
+preview cases fail on the size they expect of the Stitched preview, as they do
+on an unrotated game.
 
 ## Shared Program configuration
 
