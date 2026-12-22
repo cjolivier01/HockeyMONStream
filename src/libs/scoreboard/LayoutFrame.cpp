@@ -60,11 +60,17 @@ absl::StatusOr<media::VideoStill> Rectify(
 
 struct SnapshotInput {
   const std::string& bytes;
+  const Cancel& cancelled;
   size_t offset = 0;
+  bool stopped = false;
 };
 
 void ReadSnapshotBytes(png_structp png, png_bytep out, png_size_t count) {
   auto* input = static_cast<SnapshotInput*>(png_get_io_ptr(png));
+  if (input->cancelled && input->cancelled()) {
+    input->stopped = true;
+    png_error(png, "Scoreboard snapshot read cancelled");
+  }
   if (count > input->bytes.size() - input->offset)
     png_error(png, "Truncated scoreboard snapshot");
   std::memcpy(out, input->bytes.data() + input->offset, count);
@@ -87,15 +93,21 @@ absl::Status ReadBoardRows(
     int width,
     int height,
     const CameraRegion& region,
-    const Cancel& cancelled,
     uint8_t* row,
     cv::Mat& crop) {
   auto* png = reader.png;
   auto* info = reader.info;
-  if (setjmp(png_jmpbuf(png)))
+  if (setjmp(png_jmpbuf(png))) {
+    if (input.stopped)
+      return absl::CancelledError("Scoreboard layout frame cancelled");
     return absl::DataLossError("Could not decode the scoreboard calibration PNG");
+  }
   png_set_read_fn(png, &input, ReadSnapshotBytes);
   png_set_user_limits(png, stitching::kMaximumCalibrationImageDimension, stitching::kMaximumCalibrationImageDimension);
+  // Decode image samples only. Skipping text and profiles also avoids retaining
+  // expanded metadata alongside the crop. libpng still checks the chunk CRCs.
+  png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_NEVER, nullptr, -1);
+  png_set_keep_unknown_chunks(png, PNG_HANDLE_CHUNK_AS_DEFAULT, nullptr, 0);
   png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
   png_read_info(png, info);
   if (png_get_image_width(png, info) != unsigned(width) || png_get_image_height(png, info) != unsigned(height))
@@ -119,7 +131,7 @@ absl::Status ReadBoardRows(
   const size_t stride = size_t(region.width) * 4;
   for (int pass = 0; pass < passes; ++pass) {
     for (int y = 0; y < height; ++y) {
-      if (cancelled && cancelled())
+      if (input.cancelled && input.cancelled())
         return absl::CancelledError("Scoreboard layout frame cancelled");
       if (y < region.top || y >= region.top + region.height) {
         png_read_row(png, nullptr, nullptr);
@@ -142,20 +154,16 @@ absl::StatusOr<cv::Mat> ReadBoardCrop(
     const CameraRegion& region,
     int64_t max_pixels,
     const Cancel& cancelled) {
-  if (uint64_t(canvas.width) * canvas.height > stitching::kMaximumCalibrationImagePixels ||
-      unsigned(canvas.width) > stitching::kMaximumCalibrationImageDimension ||
-      unsigned(canvas.height) > stitching::kMaximumCalibrationImageDimension)
-    return absl::ResourceExhaustedError("Panorama exceeds the calibration image dimensions");
   if (int64_t(region.width) * region.height > max_pixels ||
       std::max(region.width, region.height) >= std::numeric_limits<int16_t>::max())
     return absl::ResourceExhaustedError("The selected scoreboard region is too large to preview");
   PngReader reader;
   if (!reader.info)
     return absl::ResourceExhaustedError("Cannot allocate the scoreboard PNG reader");
-  SnapshotInput input{canvas.png_bytes};
+  SnapshotInput input{canvas.png_bytes, cancelled};
   std::vector<uint8_t> row(size_t(canvas.width) * 4);
   cv::Mat crop(region.height, region.width, CV_8UC4);
-  HM_RETURN_IF_ERROR(ReadBoardRows(reader, input, canvas.width, canvas.height, region, cancelled, row.data(), crop));
+  HM_RETURN_IF_ERROR(ReadBoardRows(reader, input, canvas.width, canvas.height, region, row.data(), crop));
   return crop;
 }
 
@@ -256,6 +264,10 @@ absl::StatusOr<media::VideoStill> ReadLayoutFrame(
 
     Selector::CanvasSnapshot canvas;
     HM_ASSIGN_OR_RETURN(canvas, Selector::CaptureEncodedCanvas(game, true, cancelled));
+    if (uint64_t(canvas.width) * canvas.height > stitching::kMaximumCalibrationImagePixels ||
+        unsigned(canvas.width) > stitching::kMaximumCalibrationImageDimension ||
+        unsigned(canvas.height) > stitching::kMaximumCalibrationImageDimension)
+      return absl::ResourceExhaustedError("Panorama exceeds the calibration image dimensions");
     if (!canvas.configured_selection || Selector::IsDisabled(*canvas.configured_selection))
       return absl::FailedPreconditionError("Select the scoreboard corners in this game's panorama first");
     Selector::Polygon selection;
