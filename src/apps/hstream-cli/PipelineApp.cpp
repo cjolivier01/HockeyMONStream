@@ -4921,17 +4921,25 @@ void PipelineApplication::bound_playback_frames(HmApp* app) {
     return;
   NvDsSrcParentBin& sources = app->pipeline.multi_src_bin;
   const hm::Configurator& configurator = app->configurator();
-  const bool calibrates = configurator.uses_calibration_position() && stitch_frame_rewound_contexts_.count(app) == 0;
+  // A graph that replaces a calibration's has been rewound. A mask the start owed was made by the graph it
+  // replaces, which does not complete without it: the flag only says what the start owed.
+  const bool rewound = stitch_frame_rewound_contexts_.count(app) != 0;
+  const bool calibrates = configurator.uses_calibration_position() && !rewound;
   const NvDsSourceConfig* clock = sources.sub_bins[0].config;
   if (!sources.uri_playlist_exact_pairing_enabled || !app->pipeline.hmstitcher_bin.elem_hmstitcher || calibrates ||
-      configurator.rink_mask_required() || !clock)
+      (!rewound && configurator.rink_mask_required()) || !clock)
     return;
   const uint64_t length_ns = clip_end_time_ns_ > start_time_ns_
-      ? clip_end_time_ns_ - start_time_ns_
+      ? clip_length_ns()
       : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
   const auto frames = hm::media::ClipFrameCount(length_ns, clock->camera_fps_n, clock->camera_fps_d);
   if (frames && *frames && set_uri_playlist_frame_limit(&sources, *frames))
     g_print("Bounded run: the cameras deliver %" G_GUINT64_FORMAT " pairs\n", *frames);
+}
+
+// A clip's length, from the text of its start and its end where that reads exactly: media/ClipFrames.h.
+uint64_t PipelineApplication::clip_length_ns() const {
+  return hm::media::ClipLengthNanoseconds(start_time_text_, start_time_ns_, clip_end_time_text_, clip_end_time_ns_);
 }
 
 // The cameras have delivered a bounded run's pairs, and every one of them has reached the outputs. The second
