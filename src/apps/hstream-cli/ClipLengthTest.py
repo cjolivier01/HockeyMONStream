@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""The frames a bounded run publishes, on either GPU backend.
+
+    ClipLengthTest.py CLI FINALIZER PROBE
+
+docs/gpu-backend-parity-design.md, "Which frames a bounded run holds": a run bounded to a length holds the frames
+whose time from its first frame is less than the length, in every archive, with one telemetry sample for each and
+audio of the same length. Each case here is a managed run of CLI on a saved game: the finalizer publishes what the
+run wrote, and the published MP4s are read with PROBE, which uses media/Mp4VideoTrack and the audio reader. The
+same file runs against the NVIDIA runner and against both AMD runners, so a count that passes on each is the same
+count on each. A last run, started directly and writing nothing, says how its clip ended.
+
+The game is HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, from HSTREAM_CLIP_TEST_START_SECONDS. It must be a private
+copy with a saved calibration: the runs publish into it, and what they publish is removed again.
+"""
+import json
+import math
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+
+DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
+
+
+def clip_frames(length, rate):
+    """The rule: as many frames as lie less than `length` seconds after the first."""
+    return math.ceil(Fraction(length) * rate)
+
+
+def probe(tool, path, video_only=False):
+    return json.loads(subprocess.check_output([tool] + (["--video"] if video_only else []) + [str(path)],
+                                              text=True, timeout=120))
+
+
+def recording_rate(tool, game_directory):
+    """The rate the game's camera pairs run at: the slower of its chapters' rates, read from their headers."""
+    chapters = [path for path in sorted(game_directory.iterdir())
+                if path.suffix.lower() == ".mp4" and not path.name.startswith(game_directory.name + "-")]
+    assert chapters, (str(game_directory), "the game has no camera chapters")
+    rates = set()
+    for chapter in chapters:
+        track = probe(tool, chapter, video_only=True)
+        rates.add(Fraction(track["fps_n"], track["fps_d"]))
+    return min(rates)
+
+
+def samples(database):
+    """How many frames the one run of a telemetry database recorded, and whether it completed."""
+    connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
+    try:
+        assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)], str(database)
+        runs = connection.execute("SELECT completed, sample_count FROM runs").fetchall()
+        assert len(runs) == 1 and runs[0][0] == 1, (str(database), runs)
+        frames = connection.execute("SELECT count(*) FROM frames").fetchone()[0]
+        assert frames == runs[0][1], (str(database), frames, runs)
+        return frames
+    finally:
+        connection.close()
+
+
+def published(game_directory, before):
+    """What a run added to the game's own directory."""
+    return sorted(set(os.listdir(game_directory)) - before)
+
+
+def run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bound, length, telemetry, work):
+    """One managed run. Returns the frames each published archive holds and the telemetry's samples."""
+    game = game_directory.name
+    before = set(os.listdir(game_directory))
+    arguments = [
+        finalizer, "--game-dir", str(game_directory), "--new-run", "--",
+        cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks, "--start-time=" + start,
+        DETECTOR,
+        # A managed run records by the shipped switch unless the game's saved job says otherwise. Say both.
+        "--options=telemetry.enabled=%d" % telemetry,
+        "--options=hstream_ui.job.capture_telemetry=%d" % telemetry,
+    ] + bound
+    environment = dict(os.environ, HM_GAME_DIR=str(game_directory.parent), HM_OUTPUT_WORK_DIR=str(work / case))
+    run = subprocess.run(arguments, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, timeout=1200)
+    added = published(game_directory, before)
+    try:
+        assert run.returncode == 0, (case, run.returncode, run.stdout[-4000:])
+        assert not (game_directory / "_hockeymon" / "game-operation.yaml").exists(), (case, "the game is still claimed")
+        archives = [name for name in added if name.endswith(".mp4")]
+        databases = [name for name in added if name.endswith(".db")]
+        assert len(archives) == len(sinks.split(",")), (case, sinks, added)
+        assert len(databases) == telemetry, (case, telemetry, added)
+        # The finalizer names what it published, and that is what the game gained.
+        announced = sorted(Path(line.split(" ", 1)[1].strip()).name for line in run.stdout.splitlines()
+                           if line.startswith("Published "))
+        assert announced == added, (case, announced, added)
+        counts = {}
+        frames = clip_frames(length, rate)
+        period = Fraction(10**9) / rate
+        for name in archives:
+            video = probe(tool, game_directory / name)
+            assert video["frames"] == frames, (case, name, video["frames"], frames, str(rate))
+            assert video["video_start_ns"] == 0, (case, name, video)
+            # The track is as long as its frames, to a tick of the container the runner wrote: the NVIDIA
+            # runner's working file is Matroska, whose tick is a millisecond.
+            assert abs(video["video_duration_ns"] - frames * period) <= 10**6 + 1000, (
+                case, name, video, float(frames * period))
+            # The audio is as long as the video, to within one AAC frame, and starts with it.
+            assert "audio_rate" in video, (case, name, "no audio track")
+            audio = Fraction(video["audio_end_sample"] - video["audio_first_sample"], video["audio_rate"]) * 10**9
+            frame = Fraction(1024 * 10**9, video["audio_rate"])
+            assert video["audio_first_sample"] == 0 and abs(audio - frames * period) <= frame, (
+                case, name, video, float(audio), float(frames * period))
+            counts[name] = frames
+        recorded = None
+        for name in databases:
+            recorded = samples(game_directory / name)
+            assert recorded == frames, (case, name, recorded, frames)
+        print(json.dumps(dict(case=case, sinks=sinks, bound=bound, frames=counts, samples=recorded)), flush=True)
+        return counts, recorded
+    except BaseException:
+        print(run.stdout[-6000:], file=sys.stderr)
+        raise
+    finally:
+        for name in added:
+            path = game_directory / name
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+
+
+def clip_reason(cli, game_directory, start, bound, work):
+    """What a run that writes nothing says of its clip end. The finalizer keeps a managed run's records to
+    itself, so this one is started directly."""
+    before = set(os.listdir(game_directory))
+    arguments = [cli, "-g", game_directory.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+                 "--start-time=" + start, DETECTOR, "--options=telemetry.enabled=0"] + bound
+    environment = dict(os.environ, HM_GAME_DIR=str(game_directory.parent), HM_OUTPUT_WORK_DIR=str(work / "reason"))
+    run = subprocess.run(arguments, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, timeout=1200)
+    assert run.returncode == 0, ("reason", run.returncode, run.stdout[-4000:])
+    reasons = [line.split("reason=", 1)[1].strip() for line in run.stdout.splitlines()
+               if line.startswith("HSTREAM_CLIP_RESULT ")]
+    assert reasons == ["end-boundary"], ("reason", reasons, run.stdout[-4000:])
+    assert published(game_directory, before) == [], ("reason", published(game_directory, before))
+    print(json.dumps(dict(case="reason", sinks="FAKE", bound=bound, reason=reasons[0])), flush=True)
+
+
+def main(cli, finalizer, tool):
+    game = os.environ.get("HSTREAM_CLIP_TEST_GAME_ID")
+    start = os.environ.get("HSTREAM_CLIP_TEST_START_SECONDS")
+    if not game or not start:
+        print("Set HSTREAM_CLIP_TEST_GAME_ID and HSTREAM_CLIP_TEST_START_SECONDS: a private copy of a saved game "
+              "under HM_GAME_DIR. The runs publish into it.", file=sys.stderr)
+        return 2
+    game_directory = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos"))) / game
+    backend = subprocess.check_output([cli, "--benchmark-backend"], text=True, timeout=60).strip()
+    rate = recording_rate(tool, game_directory)
+    end = lambda seconds: "--clip-end-time=" + str(Decimal(start) + Decimal(seconds))
+    with tempfile.TemporaryDirectory(prefix="clip-length-", dir=os.environ.get("TEST_TMPDIR")) as directory:
+        work = Path(directory)
+        cases = [
+            # A time limit, with the telemetry: one sample for each frame of the archive.
+            ("limit", "ENCODE_FILE", ["--time-limit=1"], "1", 1),
+            # A clip end of the same length gives the same frames, in every archive a run can write: Program's,
+            # its 4K and mobile copies and the stitched one. The default AMD runner has no stitched archive of
+            # its own: this run records, which selects the shared graph there.
+            ("clip", "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE", [end("1")],
+             "1", 1),
+            # A length that ends between two frames, without the telemetry: on AMD the default runner's own graph.
+            ("short_clip", "ENCODE_FILE", [end("0.25")], "0.25", 0),
+            # A length of a whole number of frame periods holds that many frames, not one more.
+            ("whole_periods", "ENCODE_FILE", [end("1.001")], "1.001", 0),
+        ]
+        counts = {}
+        for case, sinks, bound, length, telemetry in cases:
+            counts[case] = run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bound, length,
+                                    telemetry, work)
+        # A limit and a clip end of one length hold the same number of frames.
+        assert set(counts["limit"][0].values()) == set(counts["clip"][0].values()), counts
+        # A run that delivered its clip's frames says that it reached the boundary.
+        clip_reason(cli, game_directory, start, [end("0.25")], work)
+        print(json.dumps(dict(backend=backend, runner=Path(cli).name, rate=str(rate), cases=len(cases) + 1)),
+              flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(*sys.argv[1:4]))

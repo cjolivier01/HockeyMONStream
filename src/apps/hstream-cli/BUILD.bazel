@@ -1071,6 +1071,43 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
+# The frames a bounded run publishes (docs/gpu-backend-parity-design.md, "Which frames a bounded run holds"):
+# managed runs through the finalizer, whose published MP4s are read with media/Mp4VideoTrack. The same test runs
+# against the NVIDIA runner and against both AMD runners. It publishes into the game it is given, so that game
+# has to be a private copy: HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, from HSTREAM_CLIP_TEST_START_SECONDS.
+py_test(
+    name = "clip_length_test",
+    srcs = ["ClipLengthTest.py"],
+    main = "ClipLengthTest.py",
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli", "//src/apps/hstream-finalize:hstream-finalize", "//src/libs/media:clip_probe"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_CLIP_TEST_GAME_ID", "HSTREAM_CLIP_TEST_START_SECONDS", "HSTREAM_USER_CONFIG_SNAPSHOT"],
+    tags = ["manual", "local", "gpu"],
+    timeout = "long",
+)
+
+py_test(
+    name = "clip_length_streaming_test",
+    srcs = ["ClipLengthTest.py"],
+    main = "ClipLengthTest.py",
+    args = [
+        "$(location :hstream-cli-streaming)",
+        "$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli-streaming", "//src/apps/hstream-finalize:hstream-finalize", "//src/libs/media:clip_probe"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_CLIP_TEST_GAME_ID", "HSTREAM_CLIP_TEST_START_SECONDS", "HSTREAM_USER_CONFIG_SNAPSHOT"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
 cc_test(
     name = "output_rink_map_test",
     tags = ["nvidia-only"],

@@ -1,4 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -107,6 +107,14 @@ cc_test(
     name = "clip_frames_test",
     srcs = ["ClipFramesTest.cpp"],
     deps = [":clip_frames"],
+)
+
+# What a published MP4 holds, for the clip length tests of both GPU backends.
+cc_binary(
+    name = "clip_probe",
+    testonly = True,
+    srcs = ["ClipProbe.cpp"],
+    deps = [":mp4_audio_reader", ":mp4_video_track"],
 )
 
 cc_library(
