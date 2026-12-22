@@ -800,6 +800,7 @@ cc_test(
         "//src/libs/common:game_operation_owner",
         "//src/libs/stitching:calibration_match_images",
         "//src/libs/stitching:calibration_matches",
+        "//src/libs/stitching:canvas_constraint_check",
         "//src/libs/stitching:game_config",
         "//src/libs/stitching:player_frame_input_store",
         "//src/libs/stitching:player_frame_selection",
