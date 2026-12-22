@@ -64,6 +64,13 @@ def capabilities():
 
 
 if __name__ == "__main__":
+    lifecycle = harness()
+    # `native_preview_size` is what says how large a preview's picture must be. It needs no clip. These are the
+    # sizes the streaming runner gave Program's picture, two panoramas and a camera's picture under the budget
+    # the preview cases name, on an RX 9060 XT; a picture the budget has room for keeps its own size.
+    for picture, shown in (((3840, 2160), (1192, 670)), ((12348, 3258), (1778, 468)), ((12050, 3258), (1736, 468)),
+                           ((7680, 4320), (1192, 670)), ((640, 360), (640, 360))):
+        assert lifecycle.native_preview_size(picture) == shown, (picture, lifecycle.native_preview_size(picture), shown)
     # The clips are made with ffmpeg's own sources and x264. A host that cannot make them says which it lacks.
     missing = capabilities()
     if missing is None:
@@ -72,7 +79,6 @@ if __name__ == "__main__":
     if missing:
         print("SKIPPED: this host's ffmpeg lacks " + " and ".join(missing))
         sys.exit(0)
-    lifecycle = harness()
     frames = 12
     with tempfile.TemporaryDirectory(prefix="lifecycle-picture-") as name:
         directory = Path(name)

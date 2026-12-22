@@ -1847,10 +1847,31 @@ def seek_case(cli, game, start, directory, case):
             process.stdin.close()
 
 
-def fitted_preview_size(picture, program):
-    """A picture as a Stitched or source preview shows it: fitted inside Program's size, with even sides."""
-    scale = min(1.0, program[0] / picture[0], program[1] / picture[1])
-    return int(picture[0] * scale) & ~1, int(picture[1] * scale) & ~1
+# What the preview cases name of the desktop's preview limits, so that each channel's size is known before a run
+# says anything, on a card of any size: the GPU budget of one preview, which is the shipped low-memory one and is
+# given as the ordinary budget too, the surfaces a preview's pool holds, and the bounds of a side.
+PREVIEW_BUDGET, PREVIEW_POOL, PREVIEW_SIDE = 32 * 1024 * 1024, 8, 16384
+# Program's size, which the cases name with them.
+PREVIEW_PROGRAM = (3840, 2160)
+
+
+def native_preview_size(picture):
+    """A picture as a preview shows it: in its own shape, as large as the desktop's budget for one preview allows.
+
+    This is `hm::preview::NativePreviewSize` for the limits above. The budget counts the pool's surfaces and two
+    more for the texture, each of four bytes a pixel in rows of a multiple of 256 bytes. A picture that fits is
+    shown at its own size, and is never enlarged. One that does not is scaled down, both sides alike and even.
+    """
+    def stored(width, height):
+        return ((width * 4 + 255) & ~255) * height * (PREVIEW_POOL + 2)
+
+    width, height = picture
+    scale = min(1.0, PREVIEW_SIDE / width, PREVIEW_SIDE / height)
+    size = max(2, int(width * scale) & ~1), max(2, int(height * scale) & ~1)
+    while stored(*size) > PREVIEW_BUDGET:
+        scale *= min(0.999, math.sqrt(PREVIEW_BUDGET / stored(*size)))
+        size = max(2, int(width * scale) & ~1), max(2, int(height * scale) & ~1)
+    return size
 
 
 def saved_canvas(game):
@@ -1921,6 +1942,11 @@ def preview_case(cli, game, start, directory, case, streaming):
     args = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER", "--start-time=" + start,
             "-t=20", "--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program",
             "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+            "--options=desktop_preview.max_gpu_bytes=%d,desktop_preview.low_memory_max_gpu_bytes=%d" % (
+                PREVIEW_BUDGET, PREVIEW_BUDGET),
+            "--options=desktop_preview.max_width=%d,desktop_preview.max_height=%d" % (PREVIEW_SIDE, PREVIEW_SIDE),
+            "--options=runtime.amd.output_pool_frames=%d" % PREVIEW_POOL,
+            "--options=runtime.amd.output.width=%d,runtime.amd.output.height=%d" % PREVIEW_PROGRAM,
             "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"]
     mapped = case == "preview_rink_map"
     dark = case == "preview_start"
@@ -2176,8 +2202,8 @@ def preview_case(cli, game, start, directory, case, streaming):
             assert ahead is not None and ahead < 0.5, (case, "the run played ahead of the source by", ahead)
         sizes = {}
         if streaming:
-            # Each channel says the size of the picture it shows. Stitched's is the stitcher's panorama fitted
-            # inside Program's, and the first camera's is that camera's picture fitted the same way.
+            # Each channel says the size of the picture it shows: Program's picture, the stitcher's panorama or
+            # the first camera's picture, each as the desktop's preview budget shows it.
             for line in log:
                 if line.startswith("HSTREAM_PREVIEW channel=") and " status=ready " in line:
                     channel = line.split()[1].split("=", 1)[1]
@@ -2206,18 +2232,19 @@ def preview_case(cli, game, start, directory, case, streaming):
             if dark:
                 # Program was never shown: it took every picture and its window drew none. Stitched drew
                 # once it was selected. The camera's channel, never selected, gave its window nothing.
-                assert set(sizes) == {"stitched"}, (case, sizes)
+                assert sizes == {"stitched": native_preview_size(panorama)}, (case, panorama, sizes)
                 assert draws["program"][0] == 0 and draws["program"][1] > 0, (case, draws)
                 assert draws["stitched"][0] > 0 and draws["source0"] == (0, 0), (case, draws)
                 print(json.dumps(dict(case=case, exit=code, frames=frames, steps=step, sizes=sizes, draws=draws)),
                       flush=True)
                 return
             assert set(sizes) == {"program", "stitched"} | (set() if mapped else {"source0"}), (case, sizes)
-            assert sizes["stitched"] == fitted_preview_size(panorama, sizes["program"]), (case, panorama, sizes)
+            assert sizes["program"] == native_preview_size(PREVIEW_PROGRAM), (case, sizes)
+            assert sizes["stitched"] == native_preview_size(panorama), (case, panorama, sizes)
             assert draws["program"][0] > 0 and draws["stitched"][0] > 0, (case, draws)
             if not mapped:
                 camera = camera_picture(game, "left")
-                assert sizes["source0"] == fitted_preview_size(camera, sizes["program"]), (case, camera, sizes)
+                assert sizes["source0"] == native_preview_size(camera), (case, camera, sizes)
                 assert draws["source0"][0] > 0, (case, draws)
             if mapped:
                 # Each channel said once whether its map is drawn, and that it is.
