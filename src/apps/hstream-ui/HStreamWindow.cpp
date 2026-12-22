@@ -17926,18 +17926,23 @@ void HStreamWindow::manageScoreboardLayouts() {
     for (const auto& flip : scoreboard_flips_)
       board[flip.key] = flip.check->isChecked();
     const auto rink = rink_configuration_combo_ ? rink_configuration_combo_->currentData().toString() : QString();
+    const auto previous = scoreboardLayout();
+    const auto previousItem = scoreboard_layout_combo_->currentData();
     ScoreboardLayoutDialog dialog(
         scoreboardLayoutTool(development_runtime_root_),
         QDir(baseline_config_root_).filePath("scoreboard-layouts"),
-        scoreboardLayout(),
+        previous,
         rink,
         game,
         board,
         this);
-    if (dialog.exec() == QDialog::Accepted) {
-      const auto selected = dialog.selection();
+    const auto accepted = dialog.exec() == QDialog::Accepted;
+    if (accepted || dialog.changedRinkDefault()) {
+      const auto selected = accepted ? dialog.selection() : previous;
       refreshScoreboardLayoutCatalog(selected);
-      if (QDir::isAbsolutePath(selected)) {
+      if (!accepted) {
+        scoreboard_layout_combo_->setCurrentIndex(scoreboard_layout_combo_->findData(previousItem));
+      } else if (QDir::isAbsolutePath(selected)) {
         scoreboard_layout_combo_->setCurrentIndex(scoreboard_layout_combo_->findData("custom"));
         scoreboard_layout_path_->setText(selected);
       } else {

@@ -145,6 +145,19 @@ class ScoreboardTest(unittest.TestCase):
                     save_layout(
                         second, revision=catalog_revision(second), id="north-board", rink="rink-c", rink_layout=invalid
                     )
+            with self.assertRaises(ValueError):
+                save_layout(second, revision=catalog_revision(second), id="", rink="../invalid", rink_layout="")
+            removed = save_layout(second, revision=catalog_revision(second), id="", rink="rink-a", rink_layout="")
+            self.assertEqual(removed["rinks"], {"rink-b": "managed:north-board"})
+            self.assertEqual(removed["layouts"], second["layouts"])
+            with self.assertRaisesRegex(ValueError, "changed"):
+                save_layout(removed, revision=catalog_revision(second), id="", rink="rink-b", rink_layout="")
+            other = save_layout(removed, revision=catalog_revision(removed), id="south", profile=dict(SPEC, name="South"))
+            with self.assertRaisesRegex(ValueError, "in use"):
+                save_layout(
+                    other, revision=catalog_revision(other), id="south", profile=dict(SPEC, name=SPEC["name"].upper())
+                )
+            self.assertEqual(save_layout(other, revision=catalog_revision(other), id="north-board", profile=SPEC), other)
             image = cv2.imencode(".png", board_image())[1].tobytes()
             preview = run("preview", dict(profile=SPEC, image=base64.b64encode(image).decode()))
             self.assertEqual(preview.returncode, 0, preview.stderr)

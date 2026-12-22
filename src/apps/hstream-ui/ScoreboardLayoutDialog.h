@@ -22,6 +22,7 @@ class ScoreboardLayoutDialog final : public QDialog {
       QWidget* parent = nullptr);
   ~ScoreboardLayoutDialog() override;
   QString selection() const;
+  bool changedRinkDefault() const;
   void addBoardImages(const QStringList& files);
   void reject() override;
 

@@ -73,7 +73,8 @@ across red digits. A board that omits the decimal point can use an implicit
 decimal when both colon dots are dark and a spare digit is blank.
 
 Save the layout to reuse it across games. **Use as this rink’s default** assigns
-it to the selected rink. Several rinks can point at the same layout. Use the
+it to the selected rink. **Clear rink default** removes that assignment and keeps
+your saved layouts, current draft and other rinks’ assignments. Use the
 rink default in a game to follow that assignment, or select another layout in
 the game to override it. The rink ID is `stitching.rink_config`. The shipped
 `rink.scoreboard.readings.layout` is `"@rink"`. A JSON null turns readings off,

@@ -181,9 +181,19 @@ def save_layout(catalog, *, revision, id, profile=None, rink=None, rink_layout=N
         raise Conflict("The scoreboard layout catalog changed. Reload it before saving.")
     result = deepcopy(catalog)
     if profile is not None:
+        name = validate_profile(profile).name.strip().casefold()
+        if not name:
+            raise ValueError("Choose a layout name.")
+        if any(other["name"].strip().casefold() == name for key, other in result["layouts"].items() if key != id):
+            raise ValueError("This layout name is in use. Choose another name.")
         result["layouts"][checked_id(id)] = deepcopy(profile)
     if rink is not None:
-        result["rinks"][rink] = rink_layout if rink_layout is not None else "managed:" + checked_id(id)
+        if not isinstance(rink, str) or not MANAGED_ID.fullmatch(rink):
+            raise ValueError("Invalid scoreboard rink assignment")
+        if rink_layout == "":
+            result["rinks"].pop(rink, None)
+        else:
+            result["rinks"][rink] = rink_layout if rink_layout is not None else "managed:" + checked_id(id)
     elif rink_layout is not None or profile is None:
         raise ValueError("Choose a rink for its default layout")
     return validate_catalog(result)

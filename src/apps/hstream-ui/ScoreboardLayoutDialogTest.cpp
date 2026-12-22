@@ -175,6 +175,34 @@ int main(int argc, char** argv) {
         stale.result() != QDialog::Accepted && widget<QLabel>(stale, "layoutStatus")->text().contains("changed") &&
             widget<QLineEdit>(stale, "layoutName")->text() == "Retained draft",
         "A stale editor silently replaced a global layout");
+    ScoreboardLayoutDialog names(helper, installed, "managed:home-arena-copy", "sharks-ice", {}, {});
+    auto* draftName = widget<QLineEdit>(names, "layoutName");
+    auto* saveName = widget<QPushButton>(names, "layoutSave");
+    for (const auto& duplicate : {"HOME ARENA", "Eagles", "City National"}) {
+      draftName->setText(duplicate);
+      saveName->click();
+      check(
+          names.result() != QDialog::Accepted && widget<QLabel>(names, "layoutStatus")->text().contains("in use"),
+          "Renaming allowed a duplicate layout name");
+    }
+    draftName->setText("Unsaved draft");
+    names.addBoardImages({lit});
+    waitFor(names, "home penalty 2 player    8");
+    auto* clear = widget<QPushButton>(names, "layoutClearRinkDefault");
+    check(
+        clear->isEnabled() && widget<QLabel>(names, "layoutRinkAssignment")->text().contains("Home arena"),
+        "Current rink assignment unavailable");
+    clear->click();
+    const auto cleared = scoreboardLayoutCatalog(helper, &error)["catalog"].toObject();
+    check(
+        !clear->isEnabled() && names.changedRinkDefault() && cleared["rinks"].toObject().isEmpty() &&
+            cleared["layouts"].toObject()["home-arena-copy"].toObject()["name"] == "Home arena copy" &&
+            draftName->text() == "Unsaved draft" && widget<QComboBox>(names, "layoutFrames")->count() == 1,
+        "Clearing the rink default changed the layout draft or the saved layout");
+    saveName->click();
+    check(
+        names.result() == QDialog::Accepted && names.selection() == "managed:home-arena-copy",
+        "Clearing the rink default prevented saving the retained draft");
     if (!qEnvironmentVariableIsEmpty("HSTREAM_SCOREBOARD_EDITOR_FRAME")) {
       ScoreboardLayoutDialog capture(helper, installed, "dublin-iceland", "tv-dublin", {}, {});
       capture.show();
