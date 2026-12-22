@@ -1526,13 +1526,15 @@ default runner takes the configured number.
 becomes the same two settings, `stitching.post_stitch_rotate_degrees` and
 `pipeline.hmstitcher.post-stitch-rotate-degrees`, after the launch's own
 `--options` groups. The AMD runners read the rotation from those settings and
-build the stitcher's settings themselves, so they do not read the keys the
-element itself takes as the rotation under `pipeline.hmstitcher.properties`
-and `private-properties`: `post-stitch-rotate-degrees` and
-`stitch-rotate-degrees`, written with `-` or `_`. A launch that names another
-angle under one of them than the one it applies is refused with the key's
-path. That holds for Program and for a `--stitching-calibration-only` launch,
-with or without `--stitching-calibration-with-ice-mask`.
+build the stitcher's settings themselves, so they do not read it under
+`pipeline.hmstitcher.properties` or `private-properties`, where they read
+other settings. From `private-properties` the element itself takes
+`post-stitch-rotate-degrees` and `stitch-rotate-degrees`, written with `-` or
+`_`. Under `properties` it has the one typed property, and the other name
+there fails an NVIDIA launch. A launch that names another angle under any of
+those keys than the one it applies is refused with the key's path. That holds
+for Program and for a `--stitching-calibration-only` launch, with or without
+`--stitching-calibration-with-ice-mask`.
 
 The rotation a game's mask was saved for is the one inside
 `rink.stitched_output_generation`. A launch that makes no mask must ask for
@@ -1568,7 +1570,8 @@ That application hands its stitcher the angle as a `float` printed with six
 significant digits, so at 12.345678 its frames name the output turned by
 12.3457, and a mask AMD made for the configured number does not load there.
 After a mask for such an angle the game carries no record: none is written and
-the one it had is removed, so that a rotated NVIDIA launch makes its own mask.
+the one it had is removed. That gives NVIDIA no launch that plays; the limits
+say what each of its launches then does.
 
 Limits. `--benchmark-stitching` and `--benchmark-detection` measure the default
 runner's stitch stage. They refuse `--stitch-rotate-degrees`, and a rotation
@@ -1582,26 +1585,49 @@ records telemetry; `hstream-cli-streaming`'s own file names one.
 NVIDIA's six digits cut both ways. A game NVIDIA saved at an angle they do not
 hold is refused on AMD, with both angles, until the launch names NVIDIA's.
 The option prints six decimals on both backends, so below 0.1 degrees that
-takes `--options=stitching.post_stitch_rotate_degrees=`. A game AMD calibrated
-at such an angle has no record for NVIDIA to compare. A rotated NVIDIA launch
-then makes its own mask: that is its launcher's rule for a game without a
-record, run at 3 degrees on its own game and read, not run, for such an angle.
-One state is left in which an NVIDIA launch neither keeps the mask nor makes
-it again: a mask of a rotated output, no record, the game's own setting
-unrotated, and an unrotated launch. AMD leaves that state where the rotation
-was only a launch option and either NVIDIA cannot name the angle or the launch
-was stopped between the mask's publication and the record. It was made by
-hand on the RTX 4090, from a 3 degree mask with its record removed and the
-game's own rotation set to null. Two unrotated launches in a row did the same:
-a mask pass, the mask's publication refused ("Cannot replace a completed
-stitched-output generation outside a pending calibration epoch"), five minutes
-of waiting for a restart, and a failed run. The first left the mask marked
-pending in the saved settings. A launch stopped in that window can also leave
-an older record beside the new mask, and an NVIDIA launch at that record's
-angle then fails the same way: run with a record of 1.5 beside the 3 degree
-mask. The way out was run too: after `hstream-cli --clean`, the command line's
-Clean Stitching, the same unrotated launch calibrated the game again, made
-its mask and played.
+takes `--options=stitching.post_stitch_rotate_degrees=`.
+NVIDIA itself plays no such angle, with any game. In the review of this
+change its launch at 12.345678 was run three times on a game it had calibrated
+itself, on the RTX 4090. The mask is published for the output named 12.3457,
+the launcher's own check names the output with the configured number and finds
+the mask not reusable, and the launch makes the mask three times and ends
+"Rink mask preparation did not produce a reusable mask" without a frame.
+So on a game AMD calibrated at such an angle the NVIDIA launch at the angle
+fails whatever the record says. The record decides how it fails, and whether
+the unrotated launch plays:
+
+- Without a record, as AMD leaves the game, the unrotated launch fails where
+  the game's own setting is unrotated because the angle was only a launch
+  option: the launcher finds nothing stale. The state was made by hand on the
+  RTX 4090, from a 3 degree mask with its record removed and the game's own
+  rotation set to null. Two unrotated launches in a row did the same: a mask
+  pass, the mask's publication refused ("Cannot replace a completed
+  stitched-output generation outside a pending calibration epoch"), five
+  minutes of waiting for a restart, and a failed run. The first left the mask
+  marked pending in the saved settings. After `hstream-cli --clean`, the
+  command line's Clean Stitching, the same launch calibrated the game again,
+  made its mask and played. By the launcher's code, and not run in that
+  state, the launch at the angle drops AMD's mask and scoreboard corners and
+  then ends as on NVIDIA's own game.
+- With a record of the angle, which this change first wrote, the review ran
+  both on a state made by hand. The unrotated launch drops the mask, makes its
+  own and plays. The launch at the angle takes the mask for reusable, is
+  refused the mask's publication every four seconds and plays no frame, with
+  the game unchanged.
+
+So leaving such a game without a record buys no NVIDIA launch that plays: it
+changes how the launch at the angle fails, and it costs the unrotated launch,
+which the record serves. Nothing serves the launch at the angle. No UI can
+save such an angle. The change that takes up launches at another rotation
+([https://github.com/cjolivier01/HockeyMONStream/pull/684](https://github.com/cjolivier01/HockeyMONStream/pull/684))
+is to refuse one on AMD wherever a mask is about to be made, and to write the
+record before the mask pass.
+A launch stopped between the mask's publication and the record leaves the
+first of those states too, for any angle that was only a launch option, and
+it can leave an older record beside the new mask: an NVIDIA launch at that
+record's angle then fails the same way as the unrotated one above, run with
+a record of 1.5 beside the 3 degree mask. Writing the record before the pass
+closes that window.
 A rotation that changes drops the scoreboard corners on either backend, and AMD
 cannot select them again yet: until the selector is on AMD such a game plays
 with the overlay off or with the scoreboard camera.
