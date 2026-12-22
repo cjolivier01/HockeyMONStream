@@ -1,7 +1,6 @@
 #include "hstream/src/libs/program/AmdProgramAdmission.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <stdexcept>
 
@@ -21,15 +20,12 @@ int Rank(const config::ProgramConfiguration& config, const std::string& path) {
   const auto found = config.ranks.find(path);
   return found == config.ranks.end() ? 0 : found->second;
 }
-YAML::Node Choice(
-    const config::ProgramConfiguration& config,
-    const std::vector<std::string>& paths,
-    bool include_null = false) {
+YAML::Node Choice(const config::ProgramConfiguration& config, const std::vector<std::string>& paths) {
   YAML::Node selected;
   int rank = -1;
   for (const auto& path : paths) {
     const auto value = get_node(config.values, path);
-    if (value && (include_null || !value->IsNull()) && Rank(config, path) >= rank) {
+    if (value && !value->IsNull() && Rank(config, path) >= rank) {
       selected.reset(YAML::Clone(*value));
       rank = Rank(config, path);
     }
@@ -52,35 +48,12 @@ absl::Status ValidateAmdProgramAdmission(
     const auto stitching = Choice(config, {"stitching.enabled", "pipeline.hmstitcher.enable"});
     if (stitching.IsNull() || !Flag(stitching))
       return absl::UnimplementedError("AMD Program currently requires stitching.enabled=true");
-    const auto rotation = Choice(
-        config,
-        {"game.stitching.stitch-rotate-degrees",
-         "game.stitching.stitch_rotate_degrees",
-         "game.stitching.post_stitch_rotate_degrees",
-         "stitching.stitch-rotate-degrees",
-         "stitching.stitch_rotate_degrees",
-         "stitching.post_stitch_rotate_degrees",
-         "pipeline.hmstitcher.post_stitch_rotate_degrees",
-         "pipeline.hmstitcher.post-stitch-rotate-degrees",
-         "pipeline.hmstitcher.properties.post-stitch-rotate-degrees",
-         "pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees"},
-        true);
-    // Null means no post-projection rotation, as in the native configurator.
-    const bool cleared_rotation =
-        rotation.IsNull() || (rotation.IsScalar() && (rotation.Scalar() == "null" || rotation.Scalar() == "~"));
-    const double asked = cleared_rotation ? 0. : rotation.as<double>();
-    if (!std::isfinite(asked))
-      return absl::InvalidArgumentError("AMD Program post-stitch rotation must be finite");
-    // The angle the shared stitcher is given. A saved rink mask belongs to one
-    // rotation, so an angle asked for where that reading does not find it is
-    // refused rather than stitched at another.
+    // The angle every AMD graph gives its stitcher. Null means no post-projection rotation, as in the
+    // native configurator. The same reading refuses an angle named under the stitcher's own maps, which
+    // no AMD runner reads, in each spelling the element takes: it would be stitched at another.
     const auto applied = ResolveCalibrationRotation(config);
     if (!applied.ok())
       return applied.status();
-    if (asked != *applied)
-      return absl::InvalidArgumentError(
-          "Set the stitched output's rotation with stitching.post_stitch_rotate_degrees or "
-          "pipeline.hmstitcher.post-stitch-rotate-degrees; another setting asks for a different rotation");
     // The default runner's stitch stage independently verifies that the saved output is unrotated.
     if (*applied != 0 && !rotates_output)
       return absl::UnimplementedError("AMD Program currently requires unrotated saved output geometry");

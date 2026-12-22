@@ -25,10 +25,12 @@ namespace hm::program {
 // rotated after stitching: that element turns the panorama and names the
 // rotation in each frame's output generation, which the saved rink mask and
 // scoreboard corners are checked against. `ResolveCalibrationRotation` reads
-// the angle it is given. A setting that asks for another angle than that
-// function reads, under a spelling it does not read, is refused for every
-// runner: the angle would be dropped. A runner with its own stitch stage
-// refuses any rotation.
+// the angle it is given, and refuses one named under the stitcher's own
+// `properties` or `private-properties` map, in each of the four spellings the
+// element takes, where it is another angle: no AMD runner reads those maps,
+// so it would be dropped. That refusal is the resolver's, so it reaches every
+// launch that resolves a rotation, calibration-only ones included. A runner
+// with its own stitch stage refuses any rotation.
 absl::Status ValidateAmdProgramAdmission(
     const config::ProgramConfiguration& config,
     bool shared_play_tracker = false,

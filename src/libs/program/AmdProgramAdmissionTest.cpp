@@ -378,22 +378,29 @@ int main(int argc, char** argv) {
           absl::IsUnimplemented(rotated(read, false)),
           std::string("A runner with its own stitch stage admitted a rotation: ") + read);
     }
-    // The runner builds its stitcher's settings itself and reads neither of the stitcher's property maps. An
-    // angle asked for there alone would be dropped, so it is refused for either runner, with the setting to use.
-    for (
-        const auto* unread :
-        {"pipeline.hmstitcher.properties.post-stitch-rotate-degrees=90",
-         "pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=90",
-         "stitching.post_stitch_rotate_degrees=3,pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=90"})
-      for (const bool rotates : {false, true}) {
-        const auto status = rotated(unread, rotates);
-        Check(
-            absl::IsInvalidArgument(status) &&
-                status.message().find("stitching.post_stitch_rotate_degrees") != std::string::npos,
-            std::string(
-                "A rotation the stitcher would not be given was admitted, or refused without the setting to "
-                "use: ") +
-                unread + ": " + status.ToString());
+    // The runner builds its stitcher's settings itself and reads neither of the stitcher's property maps. The
+    // element takes four keys there as this setting, and the NVIDIA application hands it each. An angle asked
+    // for under any of them that is not the one the stitcher is given would be dropped, so it is refused for
+    // either runner, with the setting to use: alone, beside a read spelling, and where it says zero beside a
+    // read one that rotates.
+    for (const auto* map : {"properties", "private-properties"})
+      for (const auto* key :
+           {"post-stitch-rotate-degrees", "post_stitch_rotate_degrees", "stitch-rotate-degrees", "stitch_rotate_degrees"}) {
+        const std::string path = std::string("pipeline.hmstitcher.") + map + "." + key;
+        for (const auto& unread :
+             {path + "=90",
+              "stitching.post_stitch_rotate_degrees=3," + path + "=90",
+              "stitching.post_stitch_rotate_degrees=3," + path + "=0"})
+          for (const bool rotates : {false, true}) {
+            const auto status = rotated(unread, rotates);
+            Check(
+                absl::IsInvalidArgument(status) &&
+                    status.message().find("stitching.post_stitch_rotate_degrees") != std::string::npos,
+                std::string(
+                    "A rotation the stitcher would not be given was admitted, or refused without the setting to "
+                    "use: ") +
+                    unread + ": " + status.ToString());
+          }
       }
     // The same angle there as where it is read asks for nothing else, and zero is no rotation under any spelling.
     Check(
@@ -405,7 +412,9 @@ int main(int argc, char** argv) {
     for (const auto* none :
          {"stitching.post_stitch_rotate_degrees=0",
           "stitching.post_stitch_rotate_degrees=-0.0",
-          "pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=0"})
+          "pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=0",
+          "pipeline.hmstitcher.private-properties.stitch_rotate_degrees=0",
+          "pipeline.hmstitcher.properties.post_stitch_rotate_degrees=0"})
       for (const bool rotates : {false, true})
         Check(rotated(none, rotates).ok(), std::string("A rotation of zero was refused: ") + none);
     return 0;

@@ -96,6 +96,42 @@ namespace {
 bool ClearedRotation(const YAML::Node& value) {
   return value.IsNull() || (value.IsScalar() && (value.Scalar() == "null" || value.Scalar() == "~"));
 }
+
+// The stitcher element reads this setting under either name, written with `-` or `_`.
+bool NamesRotation(std::string key) {
+  std::replace(key.begin(), key.end(), '_', '-');
+  return key == "post-stitch-rotate-degrees" || key == "stitch-rotate-degrees";
+}
+
+// The NVIDIA application hands the stitcher every entry of its `properties` and `private-properties` maps,
+// after its own rotation. The AMD runners build the stitcher's settings themselves and read neither map, so
+// an angle named there that is not the one they give it would be dropped. It is refused, under each key the
+// element reads as this setting.
+absl::Status ValidateStitcherMapRotations(const config::ProgramConfiguration& config, double angle) {
+  for (const char* map : {"pipeline.hmstitcher.properties", "pipeline.hmstitcher.private-properties"}) {
+    const auto entries = get_node(config.values, map);
+    if (!entries || !entries->IsMap())
+      continue;
+    for (const auto& entry : *entries) {
+      if (!entry.first.IsScalar() || !NamesRotation(entry.first.Scalar()))
+        continue;
+      const std::string path = std::string(map) + "." + entry.first.Scalar();
+      double named = 0;
+      try {
+        named = ClearedRotation(entry.second) ? 0. : entry.second.as<double>();
+      } catch (const YAML::Exception& error) {
+        return absl::InvalidArgumentError("Invalid " + path + ": " + error.what());
+      }
+      // A value that is no number is no angle either: the comparison refuses it.
+      if (!(named == angle))
+        return absl::InvalidArgumentError(
+            "Set the stitched output's rotation with stitching.post_stitch_rotate_degrees or "
+            "pipeline.hmstitcher.post-stitch-rotate-degrees: " +
+            path + " asks for another rotation, where the AMD runners do not read it");
+    }
+  }
+  return absl::OkStatus();
+}
 } // namespace
 
 absl::StatusOr<double> ResolveCalibrationRotation(const config::ProgramConfiguration& config) {
@@ -128,15 +164,21 @@ absl::StatusOr<double> ResolveCalibrationRotation(const config::ProgramConfigura
     }
   }
   const auto value = get_node(config.values, path);
-  if (!value || ClearedRotation(*value))
-    return 0.;
-  try {
-    const double angle = value->as<double>();
+  double angle = 0;
+  if (value && !ClearedRotation(*value)) {
+    try {
+      angle = value->as<double>();
+    } catch (const YAML::Exception& error) {
+      return absl::InvalidArgumentError("Invalid " + std::string(path) + ": " + error.what());
+    }
     if (!std::isfinite(angle))
       return absl::InvalidArgumentError(std::string(path) + " must be finite");
-    return angle == 0.0 ? 0.0 : angle;
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError("Invalid " + std::string(path) + ": " + error.what());
+    if (angle == 0.0)
+      angle = 0.0;
   }
+  auto status = ValidateStitcherMapRotations(config, angle);
+  if (!status.ok())
+    return status;
+  return angle;
 }
 } // namespace hm::program
