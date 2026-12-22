@@ -1643,8 +1643,16 @@ QJsonObject scoreboard_layout_frame(const Request& request, QJsonArray& artifact
       require(!entry.is_symlink(), "Staged scoreboard calibration contains a symbolic link");
     require(fs::is_regular_file(state / "config.yaml"), "Missing staged scoreboard configuration");
   }
-  auto still = take(
-      hm::scoreboard::ReadLayoutFrame(request.game, board, time, [] { return interrupted != 0; }, &program_inputs, playback_start));
+  hm::scoreboard::LayoutFrameOrigin origin;
+  auto still = take(hm::scoreboard::ReadLayoutFrame(
+      request.game, board, time, [] { return interrupted != 0; }, &program_inputs, playback_start, &origin));
+  QString source;
+  switch (origin) {
+    case hm::scoreboard::LayoutFrameOrigin::kRinkMask: source = "rink-mask"; break;
+    case hm::scoreboard::LayoutFrameOrigin::kPlaybackStart: source = "playback-start"; break;
+    case hm::scoreboard::LayoutFrameOrigin::kLive: source = "live"; break;
+    case hm::scoreboard::LayoutFrameOrigin::kScoreboardCamera: source = "camera"; break;
+  }
   for (const auto& pin : pins)
     pin->Verify();
   constexpr char name[] = "scoreboard-layout-frame.png";
@@ -1652,6 +1660,7 @@ QJsonObject scoreboard_layout_frame(const Request& request, QJsonArray& artifact
   return {
       {"version", 1},
       {"preview", name},
+      {"source", source},
       {"width", still.width},
       {"height", still.height},
       {"time_ns", QString::number(still.time_ns)}};

@@ -101,8 +101,10 @@ with tempfile.TemporaryDirectory() as temporary:
                 runtime["scoreboard_media"] = [{"path": str(source), "identity": identity}]
                 media = [str(source)]
         elif name in {"stitched-layout", "layout-escape"}:
+            mask = (root / "valid/scoreboard-camera.png").read_bytes()
+            (state / "rink_mask_0.png").write_bytes(mask)
             saved = {"game": {"videos": {"single": "game.mp4"}},
-                     "rink": {"scoreboard": {"perspective_polygon": corners}}}
+                     "rink": {"ice_contours_mask_count": 1, "scoreboard": {"perspective_polygon": corners}}}
             (state / "config.yaml").write_text(json.dumps(saved))
             if name == "stitched-layout":
                 (state / "s.png").write_bytes((root / "valid/scoreboard-camera.png").read_bytes())
@@ -125,7 +127,8 @@ with tempfile.TemporaryDirectory() as temporary:
         if name in {"camera-layout", "stitched-layout", "generated-single", "single-no-receipt"}:
             assert result.returncode == 0, result.stderr
             data = json.loads((run / "operation-data.json").read_text())
-            assert data == {"version": 1, "preview": image.name, "width": 64, "height": 32,
+            origin = {"camera-layout": "camera", "stitched-layout": "rink-mask"}.get(name, "playback-start")
+            assert data == {"version": 1, "preview": image.name, "width": 64, "height": 32, "source": origin,
                             "time_ns": "400000000" if name == "camera-layout" else "0"}, data
             assert image.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
         else:
