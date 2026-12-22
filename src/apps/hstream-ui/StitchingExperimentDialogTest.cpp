@@ -4643,7 +4643,8 @@ void exercise(
     const QString& log_path,
     bool player_selection = false,
     bool browse = false,
-    bool preview_recovery = false) {
+    bool preview_recovery = false,
+    bool cancel_solve = false) {
   const QString anchor = player_selection ? qEnvironmentVariable("HSTREAM_TEST_PLAYER_ANCHOR", "00:00:00") : "00:00:00";
   const QByteArray original_config = read(game + "/_hockeymon/config.yaml");
   const QStringList original_files = QDir(game).entryList(QDir::Files);
@@ -4721,6 +4722,68 @@ void exercise(
   require(read(game + "/_hockeymon/config.yaml") == original_config, "Queue changed source config");
   start->click();
   auto* status = widget<QLabel>(dialog, "stitchExperimentStatus");
+  if (cancel_solve) {
+    // Stop the batch while the first candidate's runner holds its private game and the GPU. Where
+    // the runner stops in time, start the batch again: a cancelled solve leaves nothing claimed and
+    // nothing that blocks a retry.
+    auto* cancel = widget<QPushButton>(dialog, "cancelStitchExperimentsButton");
+    require(
+        wait_until(
+            [&] {
+              return cancel->isEnabled() && table->item(initial_rows, 5)->text() == "Calibrating…" &&
+                  log->toPlainText().contains("HSTREAM_CALIBRATION stage=features status=started");
+            },
+            900000),
+        "The first solve never began");
+    cancel->click();
+    require(
+        wait_until([&] { return status->text().startsWith("Batch cancelled."); }, 120000),
+        "Cancellation did not stop the runner");
+    // A runner that is still alive three seconds after the interrupt is killed. Where the dialog
+    // cannot then confirm that its whole process group stopped, it keeps the candidate's workspace
+    // and says so in the row, instead of marking the candidate cancelled.
+    const QString first = table->item(initial_rows, 5)->text();
+    const bool retained = first.startsWith("Process group still active");
+    require(
+        (first == "Cancelled" || retained) && table->item(initial_rows + 1, 5)->text() == "Cancelled",
+        "A cancelled batch must cancel the queued candidate and cancel or retain the running one");
+    if (retained) {
+      require(read(game + "/_hockeymon/config.yaml") == original_config, "Cancellation changed source config");
+      std::cout << "The first runner outlived the dialog's stop and was killed; its workspace is retained" << std::endl;
+      return;
+    }
+    const auto store = OpenStitchingExperimentStore(game.toStdString());
+    require(store.ok(), "Cannot read the cancelled workspace");
+    const auto unowned = [&] {
+      const auto saved = LoadStitchingExperimentStore(*store);
+      if (!saved.ok())
+        return false;
+      for (const auto& candidate : saved->experiments) {
+        const auto owner = hm::game_operation::Inspect(candidate.workspace.game_directory);
+        if (candidate.process_session_id != 0 || !candidate.process_token.empty() || !owner.ok() || owner->has_value())
+          return false;
+      }
+      const auto selected = hm::game_operation::Inspect(game.toStdString());
+      return selected.ok() && !selected->has_value();
+    };
+    require(wait_until(unowned, 60000), "A cancelled solve left a process owner or a claimed game");
+    require(read(game + "/_hockeymon/config.yaml") == original_config, "Cancellation changed source config");
+    std::cout << "Cancelled the first solve; no process owner and no claim remain" << std::endl;
+    require(start->isEnabled(), "Cancelled candidates must be retryable");
+    start->click();
+    require(
+        wait_until([&] { return status->text().startsWith("Batch complete."); }, 900000),
+        "The retried batch did not finish");
+    require(
+        table->item(initial_rows, 5)->text() == "Ready" && table->item(initial_rows + 1, 5)->text() == "Ready",
+        "Cancelled candidates must solve when the batch starts again");
+    require(wait_until(unowned, 60000), "The retried batch left a process owner or a claimed game");
+    require(read(game + "/_hockeymon/config.yaml") == original_config, "The retried batch changed source config");
+    std::cout << "Solved both cancelled candidates on the retry" << std::endl;
+    answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
+    require(wait_until([&] { return !dialog.isVisible(); }, 10000), "Keeping the retried results did not close");
+    return;
+  }
   QImage busy_panorama;
   if (browse) {
     require(
@@ -5149,7 +5212,8 @@ int main(int argc, char** argv) {
     // Real mode requires a disposable game copy: explicit selection changes it.
     if (argc == 5 &&
         (QString(argv[1]) == "--gpu-smoke" || QString(argv[1]) == "--gpu-player-smoke" ||
-         QString(argv[1]) == "--gpu-browse" || QString(argv[1]) == "--gpu-preview-recovery")) {
+         QString(argv[1]) == "--gpu-browse" || QString(argv[1]) == "--gpu-preview-recovery" ||
+         QString(argv[1]) == "--gpu-cancel")) {
       const QString repo = QString::fromLocal8Bit(argv[3]);
       exercise(
           QString::fromLocal8Bit(argv[2]),
@@ -5159,7 +5223,8 @@ int main(int argc, char** argv) {
           QString::fromLocal8Bit(argv[4]),
           QString(argv[1]) == "--gpu-player-smoke",
           QString(argv[1]) == "--gpu-browse",
-          QString(argv[1]) == "--gpu-preview-recovery");
+          QString(argv[1]) == "--gpu-preview-recovery",
+          QString(argv[1]) == "--gpu-cancel");
     } else {
       QTemporaryDir fixture;
       require(fixture.isValid(), "Cannot create test workspace");

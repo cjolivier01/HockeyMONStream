@@ -490,8 +490,8 @@ and the dialog test with `--config=opt --config=rocm`, and pass a directory that
 the checkout's `configs` where the command above passes the checkout. The modes read either runner's records: a
 run that completed is NVIDIA's `App run successful` or AMD's `HSTREAM_AMD_COMPLETE frames=N`, and the Stitched
 channel's first picture is `HSTREAM_PREVIEW channel=stitched status=ready ... message=first GPU frame presented`,
-which the AMD runner writes with a capital F. `--gpu-smoke`, `--gpu-browse` and `--gpu-preview-recovery` pass on
-AMD. `--gpu-player-smoke` does not yet: the AMD CLI has no player scan, and the Players row fails at
+which the AMD runner writes with a capital F. `--gpu-smoke`, `--gpu-browse`, `--gpu-preview-recovery` and
+`--gpu-cancel` pass on AMD. `--gpu-player-smoke` does not yet: the AMD CLI has no player scan, and the Players row fails at
 `--stitching-player-scan-output`. On a host whose virtual X11 display takes none of the AMD preview's pictures,
 `HSTREAM_AMD_PREVIEW_OFFSCREEN=1` makes the runner draw into no window and keeps the preview's records and pace.
 See `docs/amd-gpu.md`, "Stitching Experiments candidates".
@@ -509,6 +509,16 @@ the second candidate during the first preview. Play must stay disabled and the o
 ownership. After Stop, it plays the other row with a five-second loop, waits for a different process token
 and stops the new passage. Both stops must clear candidate process ownership. Closing the dialog must also
 release the game operation and leave the main configuration unchanged.
+
+For a cancelled solve use `--gpu-cancel` with the same three arguments and a fresh game copy; it needs no display
+(`QT_QPA_PLATFORM=offscreen`). The test starts two candidates and presses **Cancel batch** once the first runner
+has begun its solve. The queued row must read Cancelled and the saved configuration must be unchanged. Where the
+runner stops within the dialog's three seconds, the running row reads Cancelled too; the test then requires that
+no candidate keeps a process owner and that neither the selected game nor a private game stays claimed, presses
+**Start batch** again and requires both cancelled candidates to solve. The AMD runner ends that way, with exit
+status 130. A runner that outlives the three seconds is killed, and where the dialog cannot confirm that its
+process group stopped the row reads `Process group still active; workspace retained`; the test reports that and
+ends. The NVIDIA runner ended that way on an RTX 4090.
 
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.
