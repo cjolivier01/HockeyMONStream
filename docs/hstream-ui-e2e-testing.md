@@ -291,7 +291,10 @@ no replacement selector, an unchanged empty polygon, and normal process teardown
 in addition to the ordinary rendered-output checks. Initial Cancel continues
 playback without a scoreboard; it does not save the No scoreboard sentinel.
 Run `HSTREAM_UI_E2E_SCOREBOARD_CONTROLS=1` separately for cancellation/reselection
-of an already saved polygon and acknowledged placement changes.
+of an already saved polygon and acknowledged placement changes. A ROCm build
+runs that check inside its AMD Program case, with `HSTREAM_UI_E2E_AMD_PROGRAM=1`
+and `HSTREAM_UI_E2E_AMD_TELEMETRY=1`: a run that records plays on the shared
+graph, whose cropper takes the footer's commands.
 
 The **Play at normal speed** checkbox beside **Render video** is an opt-in,
 session-only playback choice. Select it before Play; it is disabled when rendering

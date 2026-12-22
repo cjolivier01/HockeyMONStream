@@ -328,6 +328,30 @@ also produced identical projects, maps and a 2,047×1,114 panorama on all three
 GPUs. Exact clip lengths, other saved-view edits, diagnostic frame capture for
 Qt seek verification, live rotation and map assistance remain open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
+The shared graph selects the scoreboard's corners with the shared cropper's own
+selector, delivery 9d. On the Radeon 780M and the RX 9060 XT the standard ROCm
+CLI played, without telemetry, a private copy of a game that had neither
+corners nor a stitched snapshot. It asked at its first picture, before any pair
+was completed, with the corners the model proposes on the CPU at confidence
+0.996. It saved the snapshot it asked on, which is byte for byte the same on
+the two Radeons, saved the corners chosen under the game's unchanged
+stitched-output generation, and drew them on all 60 frames of a 3840x2160
+archive. The board in a frame of each Radeon's archive agrees with the RTX
+4090's at 32 to 34 dB and with the default AMD runner's at 36 to 38 dB. For the
+game's saved snapshot the two builds propose the same four corners at
+confidence 0.9945, in 14 s on a CPU where CUDA takes 1.6 s. In Qt on the 780M,
+with a run that records telemetry, the footer's Select opened the dialog on
+the stitched picture, was cancelled once and saved once, and three placements
+were acknowledged.
+While the selector is open the run goes on reading its commands. On both GPUs
+a seek and a cropper setting were refused by name, a pause was prepared and
+resumed, a Stop and an abort ended the run cleanly, and the operator took 32 s
+at the first picture, in the middle of an archive and at the end of a run. A
+game with saved corners that records nothing still plays on the default
+runner, which refuses the footer's two commands by name.
+[Scoreboard selection on AMD](amd-gpu.md#scoreboard-selection-on-amd)
+[https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)
+
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
 (`stitching/PanoramaRender`, which builds for both backends) does not apply
@@ -1740,7 +1764,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Preview mini-map † | Missing in the default CLI. The opt-in streaming CLI draws it on its Program preview and on its Stitched preview | 8 |
 | Diagnostic drawing: the three switches of the shared cropper and play tracker † | Refused by the default CLI. The opt-in streaming CLI gives them to those elements, and its cropper draws the tracked players' boxes on the Program picture | 8 |
 | Five canonical drawing switches no native code reads: boundaries, all detections, trajectories, speed, ice mask | Refused when on | Not applicable until an element draws them |
-| Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. Live rotation's epoch and the scoreboard selector's two properties stay refused | 8 |
+| Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. Live rotation's epoch and the scoreboard's corners stay refused; `scoreboard-reselect` opens the selector | 8 |
 | Terminal progress UI and its options | Both AMD runners draw the NVIDIA application's screen under `--progress-ui`, with its options. The opt-in streaming CLI's graph panel shows its graph | 8 |
 | AMD package, installed runtime layout, installed `run.sh` | Missing | 8 |
 | Automatic calibration, stitching calibration mode, reframe, and their CLI options | Fresh Program and Stitched-only calibration work. Both AMD GPUs and the RTX 4090 produced identical maps for saved leveling and projection edits with the same Hugin tool. Standalone clean passed with and without an expected generation. Other saved-view edits remain open. | 9a |
@@ -1748,7 +1772,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Live rotation | Missing | 9b: a changed output regenerates the mask |
 | Rink map editor's mask assistance | Missing | 9b |
 | Stitching experiments, player frame scan, match editor | Refused | 9c |
-| Interactive scoreboard selection and proposals | Missing | 9d |
+| Interactive scoreboard selection and proposals | The shared graph selects, with the shared cropper and selector: at the first picture of a game without saved corners, with the corners the CPU proposes, and when the desktop's footer asks. The standard CLI plays a game without saved corners on that graph. The default runner draws saved corners and refuses the footer's two commands by name | 9d |
 | Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. DINOv2-S/14 has standalone team results on both GPUs. Streaming team assignment is open. |
 | Appearance tracking | Refused | 10. DINOv2-S/14 has hockey retrieval measurements. Reassociation through occlusions is open. |
 | Browser preview and WebRTC | Missing | 11. Its target is an H.264 RTP encoder inside the graph, the first place AMD needs one |
