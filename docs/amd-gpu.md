@@ -2115,7 +2115,11 @@ starts on is read back once (`hipMemcpy2D` of the cropper's RGBA input in a
 ROCm build) and saved as that snapshot, under the stitched output's
 generation. A game calibrated by this build already has the snapshot, from
 its mask pass, and then nothing is read back. No picture is read in the
-steady state, and none for the proposal, which works from the PNG.
+steady state, and none for the proposal, which works from the PNG. The
+transfer is needed because the picture's readers are on the host: the
+selector serves it to the desktop's dialog or a browser, and the proposal's
+model runs on the CPU. It is one frame at the panorama's size, on the
+cropper's worker, while the run stands still for the operator anyway.
 
 `streaming_program_archive_test` holds this on hardware in two cases, and
 `amd_program_lifecycle_test` runs the first with the standard CLI. Each plays
