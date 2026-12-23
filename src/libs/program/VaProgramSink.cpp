@@ -124,6 +124,9 @@ struct VaProgramSink::Impl {
   std::mutex pushed_mutex;
   std::deque<std::pair<GstClockTime, GstClockTime>> pushed;
   std::optional<gint64> encoder_origin;
+  // The packets that left the parser and took no picture's time: one without
+  // a time of its own, or one more than the pictures pushed.
+  uint64_t unmatched{};
   // An archive's pictures keep their own times. A VA encoder of GStreamer
   // 1.24 stamps each packet by its count, one frame length after the
   // one before, from a start of its own choosing, whatever time its picture
@@ -134,16 +137,18 @@ struct VaProgramSink::Impl {
   // where its picture stands from the first one, on the encoder's own scale:
   // the first packet stays where the encoder put it, and so does the segment
   // that goes with it. An encoder that keeps the pictures' times, as 1.28's
-  // do, is left as it is by the same arithmetic.
+  // do, is left as it is by the same arithmetic. A packet takes its picture's
+  // time by its place alone. One that has no picture to take a time from is
+  // counted, and `Finish` fails where the two did not stay in step.
   static GstPadProbeReturn OwnTime(GstPad*, GstPadProbeInfo* info, gpointer data) {
     auto& self = *static_cast<Impl*>(data);
-    if (!GST_BUFFER_PTS_IS_VALID(GST_PAD_PROBE_INFO_BUFFER(info)))
-      return GST_PAD_PROBE_OK;
     std::pair<GstClockTime, GstClockTime> picture;
     {
       std::lock_guard<std::mutex> lock(self.pushed_mutex);
-      if (self.pushed.empty())
+      if (!GST_BUFFER_PTS_IS_VALID(GST_PAD_PROBE_INFO_BUFFER(info)) || self.pushed.empty()) {
+        ++self.unmatched;
         return GST_PAD_PROBE_OK;
+      }
       picture = self.pushed.front();
       self.pushed.pop_front();
     }
@@ -601,6 +606,17 @@ absl::Status VaProgramSink::Finish() {
     if (!polled.ok())
       return polled;
     if (impl.finished) {
+      if (Encoded(impl.config.kind)) {
+        // The stream has ended: every picture has had its packet. Where one
+        // has not, or a packet went without a picture, some packet has taken
+        // another picture's time.
+        std::lock_guard<std::mutex> lock(impl.pushed_mutex);
+        if (!impl.pushed.empty() || impl.unmatched)
+          return impl.Retire(
+              absl::DataLossError(
+                  "Program archive pictures and their packets fell out of step: " + std::to_string(impl.pushed.size()) +
+                  " pictures without a packet, " + std::to_string(impl.unmatched) + " packets without a picture"));
+      }
       if (Encoded(impl.config.kind) && impl.config.audio && !impl.audio_finalized) {
         const auto edited = media::FinalizeMp4Audio(impl.fd, impl.config.audio->format.rate, impl.audio_samples);
         if (!edited.ok())

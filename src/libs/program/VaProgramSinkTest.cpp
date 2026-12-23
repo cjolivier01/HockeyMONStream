@@ -36,6 +36,35 @@ T Take(absl::StatusOr<T> result) {
   Status(result.status());
   return std::move(*result);
 }
+// When each HEVC sample of an MP4 is shown, from the first, in the file's
+// order: demultiplexed and not decoded.
+std::vector<GstClockTime> SampleTimes(const std::filesystem::path& path) {
+  GError* error = nullptr;
+  auto* reader = gst_parse_launch(
+      ("filesrc location=\"" + path.string() + "\" ! qtdemux ! video/x-h265 ! appsink name=out sync=false").c_str(),
+      &error);
+  Check(reader && !error, "Cannot read an MP4's samples back");
+  auto* out = gst_bin_get_by_name(GST_BIN(reader), "out");
+  Check(
+      out && gst_element_set_state(reader, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE,
+      "Cannot play an MP4's samples back");
+  std::vector<GstClockTime> times;
+  for (;;) {
+    GstSample* sample = nullptr;
+    g_signal_emit_by_name(out, "try-pull-sample", GstClockTime(10 * GST_SECOND), &sample);
+    if (!sample)
+      break;
+    times.push_back(GST_BUFFER_PTS(gst_sample_get_buffer(sample)));
+    gst_sample_unref(sample);
+  }
+  gst_element_set_state(reader, GST_STATE_NULL);
+  gst_object_unref(out);
+  gst_object_unref(reader);
+  const auto first = times.empty() ? GstClockTime(0) : times.front();
+  for (auto& time : times)
+    time -= first;
+  return times;
+}
 struct Graphics {
   int fd{-1};
   gbm_device* gbm{};
@@ -355,6 +384,12 @@ static int Exercise() {
       Check(
           meta.frames == 5 && meta.duration_ns == 240 * GST_MSECOND,
           "A gap between two pictures was closed in the MP4: " + std::to_string(meta.duration_ns));
+      // The track's length says the gap is somewhere. Each sample is shown at its own picture's time.
+      std::string shown;
+      for (const auto time : SampleTimes(path))
+        shown += std::to_string(time / GST_MSECOND) + " ";
+      Check(
+          shown == "0 40 80 160 200 ", "The MP4's pictures are not shown at the times they were pushed with: " + shown);
     }
     for (const auto& rates : {std::pair<int, int>{48000, 60}, {8000, 60}, {48000, 1}}) {
       const int rate = rates.first, fps = rates.second;
