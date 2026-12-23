@@ -530,37 +530,6 @@ std::optional<double> saved_mask_output_rotation(const YAML::Node& config) {
   return rotation.ok() ? std::optional<double>(*rotation) : std::nullopt;
 }
 
-// Whether the stitcher's own settings name a rotation, under any name it reads one by: the rotation's, an
-// output epoch's, or its private settings whole (hm::gst::kHmStitcherRotationSettings). Either bag outranks
-// the setting the application writes from the launch's rotation, and the launcher resolves neither.
-bool stitcher_settings_name_rotation(const YAML::Node& config) {
-  // A typed property's name may carry its type ahead of `::` and reads `_` as `-` wherever one stands, so
-  // each key is compared as GObject reads it. The private settings take the list's own spellings alone:
-  // there this finds a few names the stitcher does not read, which leaves more to the record and nothing to
-  // the saved name.
-  const auto as_read = [](std::string name) {
-    if (const size_t type = name.find("::"); type != std::string::npos)
-      name.erase(0, type + 2);
-    std::replace(name.begin(), name.end(), '_', '-');
-    return name;
-  };
-  for (const char* bag : {"pipeline.hmstitcher.properties", "pipeline.hmstitcher.private-properties"}) {
-    const std::optional<YAML::Node> settings = get_node(config, bag);
-    if (!settings.has_value() || !settings->IsMap())
-      continue;
-    for (const auto& setting : *settings) {
-      if (!setting.first.IsScalar())
-        continue;
-      const std::string given = as_read(setting.first.Scalar());
-      for (const char* name : hm::gst::kHmStitcherRotationSettings) {
-        if (given == as_read(name))
-          return true;
-      }
-    }
-  }
-  return false;
-}
-
 absl::StatusOr<bool> get_yaml_bool_value(const YAML::Node& node, const std::string& key, bool default_value) {
   const auto value = get_node(node, key);
   if (!value.has_value())
@@ -5539,6 +5508,23 @@ absl::Status Configurator::map_common_config_keys() {
         }
       }
     }
+    // One reader for the rotation. The mapping above leaves the stitcher's own key as it is where that key
+    // outranks the canonical one, a null included. The launcher steps over a null to the canonical rotation
+    // (effective_stitch_output_rotation); the application's parser reads this group alone and would give the
+    // stitcher no rotation. So where neither spelling here holds a rotation and the canonical key does, the
+    // stitcher's key takes what the launcher resolves.
+    const auto holds_rotation = [&stitcher](const char* key) {
+      return stitcher[key].IsDefined() && !stitcher[key].IsNull();
+    };
+    const std::optional<YAML::Node> canonical_rotation = get_node(config_, canonical_rotation_path);
+    if (!holds_rotation("post-stitch-rotate-degrees") && !holds_rotation("post_stitch_rotate_degrees") &&
+        canonical_rotation.has_value() && !canonical_rotation->IsNull()) {
+      const auto launch_rotation = configurator_internal::effective_stitch_output_rotation(config_);
+      if (launch_rotation.ok()) {
+        stitcher.remove("post_stitch_rotate_degrees");
+        stitcher["post-stitch-rotate-degrees"] = *launch_rotation;
+      }
+    }
   }
 
   // Drawing preferences preserve normal explicit-layer precedence and never
@@ -6188,12 +6174,11 @@ absl::Status Configurator::invalidate_rotation_dependent_cache_if_needed(const f
     // record says. A launch has two rotations: the configured one, by which the preflight names its output,
     // and the one the stitcher is given for it and names what it makes by. They differ where six digits do
     // not hold the angle, and a saved output of either is this launch's. Each comparison is exact, as the
-    // names' is. Where the stitcher's own settings name a rotation the launcher does not know the second,
-    // and the record decides alone. A rotation in progress owns its output.
+    // names' is. The second is known here for every launch: create_hmstitcher_bin gives the stitcher this
+    // rotation last, whatever else the stitcher's group says. A rotation in progress owns its output.
     const std::optional<double> saved_rotation = saved_mask_output_rotation(private_config_);
     if (saved_rotation.has_value() && *saved_rotation != desired_rotation &&
-        *saved_rotation != hm::gst::HmStitcherRotationGiven(desired_rotation) &&
-        !stitcher_settings_name_rotation(config_)) {
+        *saved_rotation != hm::gst::HmStitcherRotationGiven(desired_rotation)) {
       bool live_rotation = false;
       HM_ASSIGN_OR_RETURN(live_rotation, stitching::live_stitched_output_authorization_is_active(private_config_));
       should_invalidate = !live_rotation;

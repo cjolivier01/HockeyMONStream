@@ -2280,7 +2280,8 @@ int main() {
     // output exactly. The record is only the launcher's note: a rotation during Play publishes a mask of
     // another output and writes none. So a named output of another rotation than the launch's is stale
     // whatever the record says, and the record's own comparison stays for everything else. The launch's
-    // rotation is the configured one or the one the stitcher is given for it, the float at six digits.
+    // rotation is the configured one or the one the stitcher is given for it, the float at six digits. No
+    // setting of the stitcher's own changes that: stitcher_launch_rotation_test holds what the stitcher is given.
     namespace st = hm::stitching;
     // The Hugin generation is stepped over by its length: the rotation is the field after it, not this one.
     const std::string hugin = "fixture-hugin\npost-stitch-rotate-degrees:91\n";
@@ -2298,8 +2299,12 @@ int main() {
         "drop the saved mask by its record and say no more",
         "drop the saved mask and say it is of another rotation",
     };
-    // One of the stitcher's own settings that carry a rotation, for a row that is not about which.
-    const std::string kOwnRotation = "private-properties.post-stitch-rotate-degrees";
+    // The stitcher's own group in the game's configuration: a rotation of 5 among its private or its typed
+    // settings, and its own rotation key written null.
+    const char* const kPrivate5 = "{private-properties: {post-stitch-rotate-degrees: 5}}";
+    const char* const kTyped5 = "{properties: {post-stitch-rotate-degrees: 5}}";
+    const char* const kNull = "{post_stitch_rotate_degrees: ~}";
+    const char* const kBothNull = "{post-stitch-rotate-degrees: ~, post_stitch_rotate_degrees: ~}";
     struct Row {
       std::string name;
       const char* own; // the game's saved rotation, as YAML
@@ -2309,7 +2314,7 @@ int main() {
       double launch; // the rotation the launch must resolve, and record where it drops the mask
       bool live; // a rotation is in progress in a running Play
       Verdict verdict;
-      std::string stitcher{}; // a rotation among the stitcher's own settings, as a path below it, or none
+      const char* group{nullptr}; // the game's own pipeline.hmstitcher, as YAML, or none
     };
     std::vector<Row> rows = {
         // The record and the saved output are both of the launch's rotation.
@@ -2347,46 +2352,21 @@ int main() {
         {"record-disagrees-output-agrees", "3", "1.5", output_of(3), nullptr, 3, false, kByRecord},
         // And it does not look for a rotation in progress: it drops that rotation's output with the saved one.
         {"record-disagrees-rotation-in-progress", "3", "1.5", output_of(5), nullptr, 3, true, kByRecord},
-        // Nor for a rotation among the stitcher's own settings, which leaves the saved name out and not the record.
-        {"record-disagrees-stitcher-names", "3", "1.5", output_of(3), nullptr, 3, false, kByRecord, kOwnRotation},
+        // A rotation among the stitcher's own settings changes no decision: the stitcher is given the launch's
+        // rotation after it, so each saved output is judged as it is without the setting.
+        {"stitcher-setting-unrotated-launch", "~", nullptr, output_of(3), nullptr, 0, false, kByOutput, kPrivate5},
+        {"stitcher-setting-rotated-launch", "3", "3", output_of(5), nullptr, 3, false, kByOutput, kTyped5},
+        {"stitcher-setting-output-agrees", "3", "3", output_of(3), nullptr, 3, false, kKept, kPrivate5},
+        {"stitcher-setting-names-the-output", "3", "3", output_of(5), nullptr, 3, false, kByOutput, kPrivate5},
+        {"stitcher-setting-record-disagrees", "3", "1.5", output_of(3), nullptr, 3, false, kByRecord, kTyped5},
+        // The stitcher's own rotation key, null, where it outranks the game's rotation. The launcher steps over
+        // it to the game's rotation, and the mapping writes that rotation into the key: the application's parser
+        // reads the stitcher's group alone and gave the stitcher none. So a saved output of the game's rotation
+        // stays, and an unrotated one, which is what such a launch made before, is stale.
+        {"null-stitcher-key", "3", "3", output_of(3), nullptr, 3, false, kKept, kNull},
+        {"null-stitcher-key-both-spellings", "3", "3", output_of(3), nullptr, 3, false, kKept, kBothNull},
+        {"null-stitcher-key-unrotated-output", "3", "3", output_of(0), nullptr, 3, false, kByOutput, kNull},
     };
-    // A rotation among the stitcher's own settings outranks the one the launcher resolves, under each name the
-    // stitcher reads one by: the rotation's four, an output epoch's two, and the element's private settings
-    // whole. The launcher then does not know the launch's output, and the record decides alone: here an
-    // unrotated launch, by its record, of a game whose mask is of a turned output. The names are the list the
-    // launcher goes by, which has to be every name StitcherPriv::SetProperty reads a rotation by and the
-    // element's property that holds them all. Not every row is a launch that could start: the typed bag has
-    // no property for the two stitch-rotate-degrees spellings, the parser refuses the private settings under
-    // their plain name, and the private bag does not read them. The guard looks for every name in both bags
-    // all the same, which only leaves more to the record.
-    const auto& names = hm::gst::kHmStitcherRotationSettings;
-    ok &= expect(
-        std::set<std::string>(names.begin(), names.end()) ==
-            std::set<std::string>{
-                "post-stitch-rotate-degrees",
-                "post_stitch_rotate_degrees",
-                "stitch-rotate-degrees",
-                "stitch_rotate_degrees",
-                "stitched-output-epoch",
-                "stitched_output_epoch",
-                "plugin-private-config"},
-        "The launcher must know each name the stitcher reads a rotation by in its own settings");
-    for (const std::string bag : {"properties.", "private-properties."}) {
-      for (const char* key : names) {
-        rows.push_back(
-            {"stitcher-names-" + bag + key, "~", nullptr, output_of(3), nullptr, 0, false, kKept, bag + key});
-      }
-    }
-    // A typed property's name may carry its type ahead of `::` and reads `_` as `-` wherever one stands, so
-    // these four are the element's rotation, its epoch and its private settings as well, the last behind the
-    // parser's reservation of the plain name. The guard reads a key the same way.
-    for (const auto& [name, key] : std::map<std::string, std::string>{
-             {"stitcher-typed-rotation-mixed", "properties.post-stitch_rotate-degrees"},
-             {"stitcher-typed-epoch-mixed", "properties.stitched_output-epoch"},
-             {"stitcher-typed-epoch-with-type", "properties.GstVideoPrep::stitched-output-epoch"},
-             {"stitcher-typed-settings-with-type", "properties.GstVideoPrep::plugin_private-config"}}) {
-      rows.push_back({name, "~", nullptr, output_of(3), nullptr, 0, false, kKept, key});
-    }
     for (const Row& row : rows) {
       const std::string game = "rotation-rule-" + row.name;
       const fs::path state = games / game / "_hockeymon";
@@ -2399,6 +2379,8 @@ int main() {
       if (!row.output.empty())
         saved["rink"]["stitched_output_generation"] = row.output;
       saved["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[1, 2], [3, 4], [5, 6], [7, 8]]");
+      if (row.group)
+        saved["pipeline"]["hmstitcher"] = YAML::Load(row.group);
       if (row.live && live_owner.ok()) {
         saved["rink"]["stitched_output_pending_generation"] = output_of(row.launch);
         saved["rink"]["stitched_output_pending_authorization_id"] = "rotation-rule";
@@ -2420,27 +2402,30 @@ int main() {
         status = absl::InternalError("rotation rule fixture pipeline did not load");
       if (status.ok() && row.option)
         status = launch.apply_config_item("stitching.post_stitch_rotate_degrees", row.option);
-      // An epoch's text is its authorization's length, the authorization and the rotation: 0:3 is a rotation of
-      // 3. The private settings are text of their own, a rotation among them.
-      const auto holds = [&](const char* name) { return row.stitcher.find(name) != std::string::npos; };
-      const char* setting = "3";
-      if (holds("epoch"))
-        setting = "0:3";
-      else if (holds("private-config") || holds("private_config"))
-        setting = "stitch-rotate-degrees=3";
-      if (status.ok() && !row.stitcher.empty())
-        status = launch.apply_config_item("pipeline.hmstitcher." + row.stitcher, setting);
       if (status.ok())
         status = launch.apply_supported_baseline_mappings();
       const auto rotation = hm::configurator_internal::effective_stitch_output_rotation(launch.config());
-      // The setting is looked up in its bag by its key: a path reads a colon in a key as an index.
+      const YAML::Node stitcher = launch.config()["pipeline"]["hmstitcher"];
+      // A row's bag must have reached the launch with its rotation.
       const auto among_settings = [&] {
-        const size_t dot = row.stitcher.find('.');
-        const auto bag = hm::get_node(launch.config(), "pipeline.hmstitcher." + row.stitcher.substr(0, dot));
-        return bag.has_value() && bag->IsMap() && (*bag)[row.stitcher.substr(dot + 1)].IsDefined();
+        for (const auto& bag : YAML::Load(row.group)) {
+          if (bag.second.IsMap() && !stitcher[bag.first.Scalar()]["post-stitch-rotate-degrees"].IsDefined())
+            return false;
+        }
+        return true;
+      };
+      // What the application's parser reads for the stitcher's rotation: the group's own key in either
+      // spelling, stepping over a null, and no rotation without one (parse_hmstitcher_yaml). The bin is handed
+      // that, so it has to be the rotation the launcher resolves.
+      const auto parser_rotation = [&] {
+        for (const char* key : {"post-stitch-rotate-degrees", "post_stitch_rotate_degrees"}) {
+          if (stitcher[key].IsDefined() && !stitcher[key].IsNull())
+            return stitcher[key].as<double>(-1000.0);
+        }
+        return 0.0;
       };
       const bool ready = status.ok() && rotation.ok() && *rotation == row.launch && native_polygon(launch) &&
-          (row.live ? live_owner.ok() : true) && (row.stitcher.empty() || among_settings());
+          (row.live ? live_owner.ok() : true) && (!row.group || among_settings()) && parser_rotation() == row.launch;
       const std::string before = contents();
       // The launcher says why it drops a mask its record did not find stale, on its standard output.
       std::ostringstream said;
