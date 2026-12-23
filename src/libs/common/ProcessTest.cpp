@@ -705,6 +705,56 @@ bool test_cancellation() {
   return ok;
 }
 
+// A command that needs longer than a tool's half second to end a cancellation gets the time its
+// caller names. It ends its own way, the call returns when it has, and only a group that is still
+// there after that time is killed.
+bool test_kill_delay() {
+  bool ok = true;
+  // After SIGTERM this command takes 2.5 s, then says so and exits 7.
+  const auto slow = shell("trap 'sleep 2.5; echo released; exit 7' TERM; echo ready; while :; do sleep 0.05; done");
+  const auto cancelled_run = [](const std::vector<std::string>& command, std::chrono::milliseconds kill_after) {
+    Run result;
+    bool cancelled = false;
+    Clock::time_point requested;
+    const auto output = [&](const std::string&, const std::string& line) {
+      if (!line.empty())
+        result.out.push_back(line);
+    };
+    const auto is_cancelled = [&] {
+      if (!cancelled && !result.out.empty()) {
+        cancelled = true;
+        requested = Clock::now();
+      }
+      return cancelled;
+    };
+    result.code = kill_after.count() ? hm::run_command(command, {}, kPath, output, is_cancelled, kill_after)
+                                     : hm::run_command(command, {}, kPath, output, is_cancelled);
+    result.ms = cancelled ? milliseconds_since(requested) : -1.0;
+    return result;
+  };
+  const Run killed = cancelled_run(slow, std::chrono::milliseconds(0));
+  ok = expect(
+           killed.code == -1 && killed.out == Lines{"ready"} && killed.ms >= 500.0 && killed.ms < 2500.0,
+           "a command that needs 2.5 s is killed by the call that gives a tool half a second: " + describe(killed)) &&
+      ok;
+  const Run patient = cancelled_run(slow, std::chrono::milliseconds(10000));
+  ok =
+      expect(
+          patient.code == 7 && patient.out == Lines{"ready", "released"} && patient.ms >= 2500.0 && patient.ms < 9000.0,
+          "the same command ends its own way when the caller gives it ten seconds, and the call returns then: " +
+              describe(patient)) &&
+      ok;
+  const Run stubborn = cancelled_run(shell("trap '' TERM; sleep 20 & echo $!; wait"), std::chrono::milliseconds(1500));
+  const pid_t ignoring = pid_from(stubborn.out);
+  ok =
+      expect(
+          stubborn.code == -1 && ignoring > 0 && stubborn.ms >= 1500.0 && stubborn.ms < 5000.0,
+          "a group that ignores SIGTERM is killed after the time the caller gave, not before: " + describe(stubborn)) &&
+      ok;
+  ok = expect(ignoring > 0 && eventually_gone(ignoring), "that kill reached the helper that ignored SIGTERM") && ok;
+  return ok;
+}
+
 // Calls from several threads at once keep their own output and exit code.
 bool test_concurrent_callers() {
   std::atomic<int> failures{0};
@@ -851,6 +901,7 @@ int main(int argc, char** argv) {
   ok = test_closed_streams() && ok;
   ok = test_grandchild_holds_streams() && ok;
   ok = test_cancellation() && ok;
+  ok = test_kill_delay() && ok;
   ok = test_concurrent_callers() && ok;
   ok = expect(
            fork_handlers == 0,

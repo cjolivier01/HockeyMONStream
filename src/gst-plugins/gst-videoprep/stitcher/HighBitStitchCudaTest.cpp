@@ -51,6 +51,156 @@ uint32_t composed_grade_10(float value, float shadow_lift_percent, float exposur
   return static_cast<uint32_t>(std::lrint(graded * (1023.0f / 255.0f)));
 }
 
+// The colour of a canvas pixel, or of a place between pixels: a plane in each channel, so that a bilinear
+// sample is the plane's own value there and says where it was taken. Every pixel is a half above a whole
+// number, and neighbours are whole numbers apart. The canvases here are at most 64 wide and 33 high, which
+// keeps every channel inside its eight bits.
+float turned_red(double x, double) {
+  return static_cast<float>(8.5 + 3.0 * x);
+}
+float turned_green(double, double y) {
+  return static_cast<float>(10.5 + 7.0 * y);
+}
+float turned_blue(double x, double y) {
+  return static_cast<float>(230.5 - 2.0 * x - 3.0 * y);
+}
+
+// The post-stitch rotation of the high-bit path, which both conversions and the calibration image take. A pixel
+// of the turned picture shows the canvas at the place a turn by `degrees` about the canvas's middle gives, the
+// turn `StitcherPriv::apply_post_stitch_rotation` makes of an eight-bit canvas: the place is computed here
+// from the same matrix. A pixel whose place is off the canvas is transparent black. Places within a hundredth
+// of a pixel of the canvas's edge are not judged: single precision puts them on either side.
+bool check_turn(int width, int height, double degrees, cudaStream_t stream) {
+  const size_t half_pitch = width * sizeof(half4) + 64;
+  const size_t out_pitch = width * sizeof(uint32_t) + 64;
+  std::vector<half4> canvas(static_cast<size_t>(width) * height);
+  for (int y = 0; y < height; ++y)
+    for (int x = 0; x < width; ++x) {
+      half4& pixel = canvas[static_cast<size_t>(y) * width + x];
+      pixel.x = __float2half(turned_red(x, y));
+      pixel.y = __float2half(turned_green(x, y));
+      pixel.z = __float2half(turned_blue(x, y));
+      pixel.w = __float2half(255.0f);
+    }
+  half4* device_canvas = nullptr;
+  uint32_t* device_out = nullptr;
+  std::vector<uint32_t> rgba(canvas.size()), calibration(canvas.size()), bgr10(canvas.size());
+  NvBufSurfaceParams out{};
+  out.width = width;
+  out.height = height;
+  out.pitch = out_pitch;
+  const auto download = [&](std::vector<uint32_t>& pixels, const char* what) {
+    return cuda_ok(
+               cudaMemcpy2DAsync(
+                   pixels.data(),
+                   width * sizeof(uint32_t),
+                   device_out,
+                   out_pitch,
+                   width * sizeof(uint32_t),
+                   height,
+                   cudaMemcpyDeviceToHost,
+                   stream),
+               what) &&
+        cuda_ok(cudaStreamSynchronize(stream), what);
+  };
+  bool ok = cuda_ok(hm::gpu::AllocateDeviceReady(&device_canvas, half_pitch * height), "turned canvas") &&
+      cuda_ok(hm::gpu::AllocateDeviceReady(reinterpret_cast<void**>(&device_out), out_pitch * height),
+              "turned output") &&
+      cuda_ok(cudaMemcpy2DAsync(
+                  device_canvas,
+                  half_pitch,
+                  canvas.data(),
+                  width * sizeof(half4),
+                  width * sizeof(half4),
+                  height,
+                  cudaMemcpyHostToDevice,
+                  stream),
+              "turned canvas upload");
+  out.dataPtr = device_out;
+  out.colorFormat = NVBUF_COLOR_FORMAT_RGBA;
+  ok =
+      ok &&
+      cuda_ok(
+          hm::stitcher::convertHalf4ToRgba8(
+              device_canvas, half_pitch, width, height, &out, degrees, 0.0f, false, 0.0f, stream),
+          "convertHalf4ToRgba8(turned)") &&
+      download(rgba, "turned rgba") &&
+      cuda_ok(
+          hm::stitcher::convertHalf4ToCalibrationRgba8(device_canvas, half_pitch, width, height, &out, degrees, stream),
+          "convertHalf4ToCalibrationRgba8(turned)") &&
+      download(calibration, "turned calibration rgba");
+  out.colorFormat = NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709;
+  ok = ok &&
+      cuda_ok(
+           hm::stitcher::convertHalf4ToBgr10A2(
+               device_canvas, half_pitch, width, height, &out, degrees, 0.0f, false, 0.0f, stream),
+           "convertHalf4ToBgr10A2(turned)") &&
+      download(bgr10, "turned bgr10");
+  hm::gpu::FreeDeviceReady(device_out);
+  hm::gpu::FreeDeviceReady(device_canvas);
+  if (!ok)
+    return false;
+  if (rgba != calibration) {
+    std::cerr << "The calibration image is not the eight-bit picture turned by " << degrees << '\n';
+    return false;
+  }
+  const float radians = static_cast<float>(-degrees * M_PI / 180.0);
+  const double cosine = std::cos(radians), sine = std::sin(radians);
+  const double middle_x = (width - 1) * 0.5, middle_y = (height - 1) * 0.5;
+  int shown = 0, empty = 0;
+  for (int y = 0; y < height; ++y)
+    for (int x = 0; x < width; ++x) {
+      const double from_x = cosine * x + sine * y + (1.0 - cosine) * middle_x - sine * middle_y;
+      const double from_y = -sine * x + cosine * y + sine * middle_x + (1.0 - cosine) * middle_y;
+      const double inside = std::min(std::min(from_x, from_y), std::min(width - 1 - from_x, height - 1 - from_y));
+      if (degrees != 0.0 && std::abs(inside) < 0.01)
+        continue;
+      const uint32_t eight = rgba[static_cast<size_t>(y) * width + x];
+      const uint32_t ten = bgr10[static_cast<size_t>(y) * width + x];
+      if (inside < 0) {
+        ++empty;
+        if (eight != 0 || ten != 0) {
+          std::cerr << "A turn by " << degrees << " drew pixel " << x << "," << y << ", whose place " << from_x << ","
+                    << from_y << " is off the canvas\n";
+          return false;
+        }
+        continue;
+      }
+      ++shown;
+      const float colour[3] = {turned_red(from_x, from_y), turned_green(from_x, from_y), turned_blue(from_x, from_y)};
+      // The eight-bit picture drops the fraction; the ten-bit one rounds. BGR10A2 holds blue lowest.
+      const uint32_t ten_bit[3] = {(ten >> 20) & 0x3ffu, (ten >> 10) & 0x3ffu, ten & 0x3ffu};
+      for (int channel = 0; channel < 3; ++channel) {
+        const double drawn = (eight >> (8 * channel)) & 0xffu;
+        const double drawn_ten = ten_bit[channel];
+        if (std::abs(drawn - (colour[channel] - 0.5)) > 0.52 ||
+            std::abs(drawn_ten - colour[channel] * (1023.0 / 255.0)) > 0.6) {
+          std::cerr << "A turn by " << degrees << " of " << width << "x" << height << " drew channel " << channel
+                    << " of pixel " << x << "," << y << " as " << drawn << " and " << drawn_ten
+                    << " in ten bits, not the canvas at " << from_x << "," << from_y << " (" << colour[channel]
+                    << ")\n";
+          return false;
+        }
+      }
+      // A full alpha between four full neighbours can come out a hair under 255, and the eight-bit picture
+      // drops the fraction.
+      if ((eight >> 24) < 254 || (ten >> 30) != 3) {
+        std::cerr << "A turn by " << degrees << " lost the alpha of pixel " << x << "," << y << ": " << (eight >> 24)
+                  << " and " << (ten >> 30) << " in two bits\n";
+        return false;
+      }
+    }
+  // The check has something to say: a good part of the picture is canvas, a turn that is no quarter or half
+  // turn leaves corners empty, and no turn at all judges every pixel.
+  const bool cornered = std::abs(std::remainder(degrees, 90.0)) > 1e-9;
+  if (shown * 3 < width * height || (cornered && empty == 0) || (degrees == 0.0 && shown != width * height)) {
+    std::cerr << "A turn by " << degrees << " judged " << shown << " drawn and " << empty << " empty pixels of "
+              << width * height << '\n';
+    return false;
+  }
+  return true;
+}
+
 } // namespace
 
 int main() {
@@ -417,6 +567,12 @@ int main() {
     std::cerr << "RGB10A2 format validation failed\n";
     ok = false;
   }
+
+  // The turns a calibration is saved with are a few degrees; the quarter and half turns say which way the
+  // picture goes and about which point, on a square canvas and on one that is not.
+  ok = ok && check_turn(64, 32, 0.0, stream) && check_turn(9, 9, 90.0, stream) && check_turn(9, 9, -90.0, stream) &&
+      check_turn(9, 5, 180.0, stream) && check_turn(64, 32, 3.0, stream) && check_turn(64, 32, -1.5, stream) &&
+      check_turn(61, 33, 7.25, stream);
 
   cudaStreamDestroy(stream);
   hm::gpu::FreeDeviceReady(device_rgba);

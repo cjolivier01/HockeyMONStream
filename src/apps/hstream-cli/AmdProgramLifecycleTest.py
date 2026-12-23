@@ -3,9 +3,12 @@
 Requires HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a
 saved, unrotated calibrated game with at least two seconds remaining, plus
 ffprobe/ffmpeg, and PyYAML for the cases that read the saved game's camera
-lists. The rink-map case also needs the game to have a reviewed rink map
-saved for that calibration. Video readback here is solely an offline output
-verifier.
+lists. The standard CLI gives a game saved with a post-stitch rotation to the
+shared graph by itself, so on such a game its cases take `--shared-graph`: the
+streaming runner's cases with the standard CLI's own structural file, and
+nothing asked for in the environment. The rink-map case also needs the game to
+have a reviewed rink map saved for that calibration. Video readback here is
+solely an offline output verifier.
 """
 
 from decimal import Decimal
@@ -537,7 +540,7 @@ def scoreboard_case(cli, game, start, directory, case):
                           beside=beside if colour else None, below=below if colour else None)), flush=True)
 
 
-def runner_variable_case(cli, game, start, directory, case, opt_in):
+def runner_variable_case(cli, game, start, directory, case, opt_in, by_game=False):
     """`HSTREAM_AMD_PROGRAM_RUNNER` names a runner or is refused, and a run it sends to the shared graph says so.
 
     A launch whose variable is neither `default` nor `streaming` ends with the variable's name before it reads
@@ -546,7 +549,8 @@ def runner_variable_case(cli, game, start, directory, case, opt_in):
     waiting at the lock, and the case fails. The held lock is what keeps a claim out. The case also looks for
     the claim file, every 20 ms while that launch runs and once after it, and fails if it is there then; a
     claim written without the lock and gone between two looks is not seen.
-    With `default` the launch runs as it does without the variable.
+    With `default` the launch runs as it does without the variable: on the default runner, or on the shared
+    graph where the game selects that by itself (`by_game`: a saved post-stitch rotation).
     With `streaming` the standard CLI prints `HSTREAM_AMD_RUNNER` once and its frame records are the shared
     graph's, without counts. The opt-in binary, whose runner the variable does not choose, never prints it.
     """
@@ -596,7 +600,7 @@ def runner_variable_case(cli, game, start, directory, case, opt_in):
         assert not claim.exists(), (case, value, "claim left")
         assert code == 0 and frames, (case, value, code, "".join(log)[-2000:])
         # The default runner counts each frame's tracks in its record, and the shared graph's record has none.
-        shared_graph = opt_in or value == "streaming"
+        shared_graph = opt_in or by_game or value == "streaming"
         assert all((" tracks=" in line) != shared_graph for line in frames), (case, value, frames[:2])
     record = "HSTREAM_AMD_RUNNER runner=streaming selected-by=HSTREAM_AMD_PROGRAM_RUNNER"
     assert announced == {"default": [], "streaming": [] if opt_in else [record]}, (case, announced)
@@ -756,16 +760,17 @@ def picture_levels(archive):
     return mean, (sum((value - mean) ** 2 for value in pixels) / len(pixels)) ** 0.5
 
 
-def pause_and_resume(args):
+def pause_and_resume(args, env=None):
     """A launch that is paused at its twelfth pair, stopped for a second and resumed. Ten pairs on it is paused
-    again and, when it acknowledges that, resumed and asked to end in one write.
+    again and, when it acknowledges that, resumed and asked to end in one write. `env` is the launch's
+    environment where it is not the clean one.
 
     Returns its exit status, what it printed, the pairs it reported, how far the exchange got, which is
     `ending` once the run was asked to end, and the pairs it had reported when it acknowledged the second
     pause. The runner prints that acknowledgement after the record of every pair the source was given, so
     the count is the run's own and not how far this reader had come.
     """
-    process = subprocess.Popen(args, env=clean_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    process = subprocess.Popen(args, env=env or clean_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, bufsize=1)
     lines = queue.Queue()
 
@@ -1929,6 +1934,63 @@ def seek_case(cli, game, start, directory, case):
             process.stdin.close()
 
 
+def seek_clip_case(cli, game, start, directory, case):
+    """A clip end is a place on the frame grid from the run's first pair, also for a run a seek has moved.
+
+    Three launches that write nothing. The first shows where the run's first pair lies. The second seeks, before
+    its first pair, to a second into a clip of a second and a half: it delivers the pairs from there to the
+    clip's last place and none after it. The third seeks to the clip's very end, where no pair of the clip is
+    left: it ends at the boundary without delivering one.
+    """
+    rate = recording_rate(game)
+    period = Fraction(10**9) / rate
+    length = Decimal("1.5")
+    count = math.ceil(Fraction(length) * rate)
+    base = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start,
+            "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"]
+    logs = []
+
+    def launch(bound, commands=""):
+        run = subprocess.run(base + [bound], env=clean_environment(), input=commands, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, timeout=600)
+        logs.append(run.stdout)
+        assert run.returncode == 0, (case, bound, commands, run.returncode)
+        times = [int(next(word[8:] for word in line.split() if word.startswith("time-ns=")))
+                 for line in run.stdout.splitlines() if line.startswith("HSTREAM_AMD_FRAME ")]
+        return run.stdout, times
+
+    try:
+        _, first = launch("-t=0.001")
+        assert len(first) == 1, (case, "a run of one pair", first)
+        origin = first[0]
+        clip = "--clip-end-time=" + str(Decimal(start) + length)
+        log, moved = launch(clip, "@seek 1000000000 1\n")
+        assert "HSTREAM_SEEK status=ok generation=1 position_ns=" in log, (case, "the seek into the clip")
+        assert moved, (case, "no pair after the seek into the clip")
+        # The seek lands inside the clip, on the grid of the run's first pair.
+        place = round(Fraction(moved[0] - origin) / period)
+        assert 0 < place < count, (case, place, count, moved[0], origin)
+        for index, moment in enumerate(moved):
+            assert abs(moment - (origin + (place + index) * period)) <= 1000, (case, index, moment, origin, place)
+        # The clip's last pair lies count - 1 places after the run's first pair, wherever the seek began.
+        assert place + len(moved) == count, (case, place, len(moved), count)
+        assert "HSTREAM_CLIP_RESULT reason=end-boundary\n" in log, (case, "the moved run's clip result")
+        log, last = launch(clip, "@seek %d 1\n" % int(length * 10**9))
+        assert "HSTREAM_SEEK status=ok generation=1 position_ns=" in log, (case, "the seek to the clip's end")
+        # The seek finds the first pair at or after the clip's end. For a start on the frame grid, and for most
+        # others, that pair lies at the clip's count or past it and is not delivered.
+        end_place = math.ceil((Fraction(start) * 10**9 + Fraction(length) * 10**9 - origin) / period)
+        assert len(last) == max(0, count - end_place), (case, "pairs at the clip's end", last, end_place, count)
+        assert "HSTREAM_CLIP_RESULT reason=end-boundary\n" in log, (case, "the clip result at the clip's end")
+        game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+        assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+        print(json.dumps(dict(case=case, clip_frames=count, seek_place=place, delivered=len(moved),
+                              end_place=end_place, at_end=len(last))), flush=True)
+    except BaseException:
+        print("".join(logs), file=sys.stderr)
+        raise
+
+
 # What the preview cases name of the desktop's preview limits, so that each channel's size is known before a run
 # says anything, on a card of any size: the GPU budget of one preview, which is the shipped low-memory one and is
 # given as the ordinary budget too, the surfaces a preview's pool holds, and the bounds of a side.
@@ -1994,10 +2056,14 @@ def preview_case(cli, game, start, directory, case, streaming):
     steps' own, one for one and in their order: an answer too many, or one under another request, fails the case.
 
     `preview_realtime` paces the pictures to the source clock, as the desktop's normal-speed playback asks, and
-    plays no audio. With audio to this device a paced run stops at its resume with "Program audio device
-    refused resume": the output restarts the device before the audio sink has reached PLAYING again. On the
+    plays no audio: the device above keeps no time, and a run that follows its clock is not paced. On the
     streaming runner this case starts on Stitched, so Program keeps the pace from the start without being shown.
-    The case holds the pace: over its pairs, no more video than the time that passed.
+    The case holds the pace: over its pairs, no more video than the time that passed. Before that run a
+    shorter one plays the same way with its audio, to that device, and is paused, stopped and resumed, and
+    paused and resumed again: it acknowledges each and ends when it is asked to. On a device without a clock
+    every picture has left the preview's renderer when the pause comes. Such a run used to end at its resume
+    with "Program audio device refused resume", because the output restarted the device before the audio sink
+    had reached PLAYING again.
 
     `preview_rink_map` is the streaming runner's: the desktop's Rink checkbox, for a game with a reviewed rink
     map. The run says the map is ready for the run the desktop named. Each of Program and Stitched says once
@@ -2047,6 +2113,14 @@ def preview_case(cli, game, start, directory, case, streaming):
     paced = case == "preview_realtime"
     if paced:
         args[-1:] = ["--render-realtime", "--options=pipeline.hmaudio.enable=0"]
+        # The paced playback with its audio, to the device that keeps no time, through two pauses.
+        status, text, pairs, state, _ = pause_and_resume(
+            args[:-1] + ["--options=pipeline.hmaudio.alsa-dest-device=hstream_null"], env)
+        if status != 0 or state != "ending":
+            print("".join(text), file=sys.stderr)
+        assert status == 0 and state == "ending", (
+            case, "the paced run with audio did not take its pauses", status, state)
+        assert pairs >= 22 and not any("refused resume" in line for line in text), (case, pairs)
     # The preview is the one branch that plays the recorded audio, where the run has any.
     branches = 0 if paced else 1
     shown = "HSTREAM_PREVIEW channel=%s status=ready generation=%d message=First GPU frame presented resolution="
@@ -2415,10 +2489,15 @@ def run_case(cli, game, start, directory, case, streaming=False):
                 "limit_one", "discard", "source_eos", "video_only", "queued_end_seek"):
             # A limit also bounds where a seek can go, so the queued seek to the end runs without one.
             args.append("-t=20")
+    clip_frames = None
     if clip:
         # Start is the synchronized source time, including when supplied by the game.
         endpoint = Decimal(start) + (Decimal("0.251") if boundary or case == "clip_drain_abort" else 86400)
         args.append("--clip-end-time=" + str(endpoint))
+        if boundary or case == "clip_drain_abort":
+            # A clip holds as many pairs as a time limit of its length: the pairs whose time from the first
+            # pair is less than the length, and none after them.
+            clip_frames = math.ceil(Fraction("0.251") * recording_rate(game))
         if case == "clip_boundary":
             args.remove("--start-time=" + start)
             args.extend(["--options=playback.start_seconds=" + start, "-t=0.251"])
@@ -2494,7 +2573,8 @@ def run_case(cli, game, start, directory, case, streaming=False):
             if line.startswith("HSTREAM_AMD_FRAME "):
                 frames += 1
                 frame_times.append(int(next(word[8:] for word in line.split() if word.startswith("time-ns="))))
-                if case == "clip_drain_abort" and not acted and frame_times[-1] >= int(endpoint * 10**9):
+                if case == "clip_drain_abort" and not acted and frames >= clip_frames:
+                    # The clip's last pair is reported and the outputs are being finished.
                     acted = True
                     process.terminate()
                 if case != "clip_drain_abort" and not acted and frames >= (1 if case in ("quit_one", "archive_controls") else 20):
@@ -2573,8 +2653,12 @@ def run_case(cli, game, start, directory, case, streaming=False):
             reason = "end-boundary" if boundary else "source-eos" if seek else "interrupted"
             assert clip_result == [reason], (case, clip_result)
             if boundary:
-                boundary_ns = int(endpoint * 10**9)
-                assert len(frame_times) >= 2 and frame_times[-2] < boundary_ns <= frame_times[-1], frame_times
+                # The last pair lies less than the clip's length after the first, and the next one would not.
+                length_ns = Fraction("0.251") * 10**9
+                period = Fraction(10**9) / recording_rate(game)
+                assert frames == clip_frames, (case, frames, clip_frames)
+                covered = frame_times[-1] - frame_times[0]
+                assert covered < length_ns <= covered + period + 1, (case, frame_times)
         published = code == 0 and not seek and not discard
         assert path.exists() == published, (case, "publication")
         for kind, (filename, _) in archives.items():
@@ -2697,12 +2781,16 @@ if __name__ == "__main__":
         # Pass review_sigint and review_sigterm for a disposable, unreviewed saved mask.
         # --streaming: the CLI is the opt-in binary, which runs the shared graph for every launch and reads its
         # own structural file. --request-streaming: the CLI is the standard one, asked for the shared graph by
-        # HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it. The cases and what they expect are the
-        # streaming runner's either way; the structural file is the one the CLI reads by itself.
-        modes = ("--streaming", "--request-streaming")
+        # HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it. --shared-graph: the CLI is the standard one
+        # and the game sends its launches to the shared graph by itself, as a game saved with a post-stitch
+        # rotation does; nothing is asked for in the environment, so the launches hold that the game selects
+        # the runner. The cases and what they expect are the streaming runner's in all three; the structural
+        # file is the one the CLI reads by itself.
+        modes = ("--streaming", "--request-streaming", "--shared-graph")
         opt_in = "--streaming" in sys.argv[2:]
-        streaming = opt_in or "--request-streaming" in sys.argv[2:]
-        if streaming and not opt_in:
+        by_game = "--shared-graph" in sys.argv[2:]
+        streaming = opt_in or by_game or "--request-streaming" in sys.argv[2:]
+        if streaming and not opt_in and not by_game:
             os.environ["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
         else:
             # Every other suite runs the runner its CLI selects by itself, whatever the caller's environment asks.
@@ -2716,7 +2804,7 @@ if __name__ == "__main__":
             requested = ["queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit",
                          "paused_desktop_quit",
                          "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos",
-                         "clip_queued_quit", "seek_discard", "preview_protocol", "preview_realtime",
+                         "clip_queued_quit", "seek_discard", "seek_clip", "preview_protocol", "preview_realtime",
                          "preview_rink_map", "preview_start", "preview_window",
                          "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
                          "archive_controls", "clip_drain_abort",
@@ -2728,12 +2816,13 @@ if __name__ == "__main__":
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
-            "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
+            "seek_clip", "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
             "archive_codecs", "rink_map", "preview_protocol", "preview_realtime", "telemetry", "telemetry_abort",
             "runner_variable",
         ]:
             if case == "runner_variable":
-                runner_variable_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, opt_in)
+                runner_variable_case(
+                    os.path.abspath(sys.argv[1]), game, start, Path(directory), case, opt_in, by_game)
             elif case.startswith("scoreboard_"):
                 scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("telemetry"):
@@ -2754,6 +2843,8 @@ if __name__ == "__main__":
                 progress_screen_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case == "seek_discard":
                 seek_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "seek_clip":
+                seek_clip_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("preview_"):
                 preview_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case == "rink_map":

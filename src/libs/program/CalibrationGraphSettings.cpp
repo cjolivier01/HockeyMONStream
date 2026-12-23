@@ -91,6 +91,51 @@ absl::StatusOr<stitching::CanvasRenderer> ResolveCalibrationCanvasRenderer(const
   return renderer;
 }
 
+namespace {
+// An option's value is text. `null` and `~` there mean what a null in a settings file means.
+bool ClearedRotation(const YAML::Node& value) {
+  return value.IsNull() || (value.IsScalar() && (value.Scalar() == "null" || value.Scalar() == "~"));
+}
+
+// The stitcher element reads this setting from its private settings under either name, written with `-` or `_`.
+bool NamesRotation(std::string key) {
+  std::replace(key.begin(), key.end(), '_', '-');
+  return key == "post-stitch-rotate-degrees" || key == "stitch-rotate-degrees";
+}
+
+// The NVIDIA application hands the stitcher every entry of its `properties` and `private-properties` maps,
+// after its own rotation. The AMD runners build the stitcher's settings themselves. They read other settings
+// from those maps and not the rotation, so an angle named there that is not the one they give the stitcher
+// would be dropped. It is refused under each key of this setting: the four spellings the element takes under
+// `private-properties`, and under `properties` its one typed property and the two `stitch-rotate-degrees`
+// spellings, which are no property of the element and fail an NVIDIA launch.
+absl::Status ValidateStitcherMapRotations(const config::ProgramConfiguration& config, double angle) {
+  for (const char* map : {"pipeline.hmstitcher.properties", "pipeline.hmstitcher.private-properties"}) {
+    const auto entries = get_node(config.values, map);
+    if (!entries || !entries->IsMap())
+      continue;
+    for (const auto& entry : *entries) {
+      if (!entry.first.IsScalar() || !NamesRotation(entry.first.Scalar()))
+        continue;
+      const std::string path = std::string(map) + "." + entry.first.Scalar();
+      double named = 0;
+      try {
+        named = ClearedRotation(entry.second) ? 0. : entry.second.as<double>();
+      } catch (const YAML::Exception& error) {
+        return absl::InvalidArgumentError("Invalid " + path + ": " + error.what());
+      }
+      // A value that is no number is no angle either: the comparison refuses it.
+      if (!(named == angle))
+        return absl::InvalidArgumentError(
+            "Set the stitched output's rotation with stitching.post_stitch_rotate_degrees or "
+            "pipeline.hmstitcher.post-stitch-rotate-degrees: " +
+            path + " asks for another rotation, where the AMD runners do not read it");
+    }
+  }
+  return absl::OkStatus();
+}
+} // namespace
+
 absl::StatusOr<double> ResolveCalibrationRotation(const config::ProgramConfiguration& config) {
   const char* canonical = "stitching.post_stitch_rotate_degrees";
   for (const char* alias :
@@ -114,22 +159,28 @@ absl::StatusOr<double> ResolveCalibrationRotation(const config::ProgramConfigura
     // effective_stitch_output_rotation does after the properties are mapped.
     for (const char* candidate : {native, underscored}) {
       const auto value = get_node(config.values, candidate);
-      if (value && !value->IsNull()) {
+      if (value && !ClearedRotation(*value)) {
         path = candidate;
         break;
       }
     }
   }
   const auto value = get_node(config.values, path);
-  if (!value || value->IsNull())
-    return 0.;
-  try {
-    const double angle = value->as<double>();
+  double angle = 0;
+  if (value && !ClearedRotation(*value)) {
+    try {
+      angle = value->as<double>();
+    } catch (const YAML::Exception& error) {
+      return absl::InvalidArgumentError("Invalid " + std::string(path) + ": " + error.what());
+    }
     if (!std::isfinite(angle))
       return absl::InvalidArgumentError(std::string(path) + " must be finite");
-    return angle == 0.0 ? 0.0 : angle;
-  } catch (const YAML::Exception& error) {
-    return absl::InvalidArgumentError("Invalid " + std::string(path) + ": " + error.what());
+    if (angle == 0.0)
+      angle = 0.0;
   }
+  auto status = ValidateStitcherMapRotations(config, angle);
+  if (!status.ok())
+    return status;
+  return angle;
 }
 } // namespace hm::program

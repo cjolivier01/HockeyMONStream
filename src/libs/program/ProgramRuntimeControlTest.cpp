@@ -32,6 +32,9 @@ struct Fixture {
   std::vector<std::pair<std::string, bool>> property_lines;
   std::vector<uint32_t> drawings;
   std::vector<std::string> inspections;
+  // The channel and the path of each capture the fixture was asked for.
+  std::vector<std::pair<std::string, std::string>> captures;
+  bool fail_capture{false};
   bool draws{true}, fail_drawing{false};
   std::mutex mutex;
   std::condition_variable wake;
@@ -100,6 +103,12 @@ struct Fixture {
       };
       callbacks.inspect = [this](const std::string& line) {
         inspections.push_back(line);
+        return absl::OkStatus();
+      };
+      callbacks.capture = [this](const std::string& channel, const std::string& path) {
+        if (fail_capture)
+          return absl::UnavailableError("test preview failed");
+        captures.emplace_back(channel, path);
         return absl::OkStatus();
       };
     }
@@ -359,6 +368,48 @@ int main() {
       Check(absl::IsInternal(fixture.control->Service()) && fixture.messages.empty(), "a failed drawing was answered");
     }
     {
+      // A capture names a channel and a path. The path is the rest of the line, with the blanks inside it
+      // and without the ones around it.
+      Fixture fixture(true);
+      using Captures = std::vector<std::pair<std::string, std::string>>;
+      fixture.Send("@capture-preview-frame stitched /tmp/a frame.png\n");
+      Check(fixture.control->Service().ok(), "a capture");
+      fixture.Send("@capture-preview-frame \t source0 \t /tmp/b.png \t\r\n");
+      Check(fixture.control->Service().ok(), "a capture with blanks around its parts");
+      Check(
+          fixture.captures == Captures({{"stitched", "/tmp/a frame.png"}, {"source0", "/tmp/b.png"}}),
+          "the captures' channel and path");
+      Check(fixture.messages.empty(), "the control answered a capture its runner answers");
+      // A line without a channel or without a path is no capture, and the runner is not asked. Neither is
+      // a longer word that begins as the command does, with a channel and a path behind it.
+      for (const auto* malformed :
+           {"@capture-preview-frame\n",
+            "@capture-preview-frame program\n",
+            "@capture-preview-frame program \t \n",
+            "@capture-preview-frameprogram /tmp/c.png\n",
+            "@capture-preview-frames program /tmp/c.png\n",
+            "@capture-preview-frameprogram stitched /tmp/c.png\n"}) {
+        fixture.messages.clear();
+        fixture.Send(malformed);
+        Check(fixture.control->Service().ok() && fixture.captures.size() == 2, "a malformed capture was taken");
+        fixture.WaitMessage("runtime command failed: unsupported or malformed AMD Program command");
+      }
+      // A paused run takes a capture: its window still holds a picture.
+      fixture.Send("@process-pause 1\n");
+      fixture.Start();
+      fixture.WaitMessage("status=prepared generation=1");
+      fixture.Send("@capture-preview-frame program /tmp/d.png\n@process-resume 1\n");
+      Check(fixture.Complete().ok() && fixture.captures.size() == 3, "a paused run did not take a capture");
+      Check(fixture.captures.back() == std::make_pair(std::string("program"), std::string("/tmp/d.png")), "paused");
+      // A capture whose preview has failed retires the run, without an answer.
+      fixture.messages.clear();
+      fixture.fail_capture = true;
+      fixture.Send("@capture-preview-frame program /tmp/e.png\n");
+      Check(
+          absl::IsUnavailable(fixture.control->Service()) && fixture.messages.empty(),
+          "a failed preview's capture was answered");
+    }
+    {
       // A runner without them answers every one of these as a command it cannot take, the drawing
       // command included. The typed refusal is for a runner that draws and found no target: the desktop
       // clears what it published on that answer and schedules its selection again, so a runner that can
@@ -369,6 +420,7 @@ int main() {
            {"@set-property a b=1\n",
             "@set-properties a b=1\n",
             "@inspect-pipeline 4 0 1\n",
+            "@capture-preview-frame program /tmp/f.png\n",
             "@set-player-drawing 7 3\n"}) {
         fixture.messages.clear();
         fixture.Send(command);

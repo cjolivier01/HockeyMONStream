@@ -350,6 +350,74 @@ int main(int argc, char** argv) {
     Check(
         absl::IsInvalidArgument(check({video, "stitching.post_stitch_rotate_degrees=.nan"})),
         "Nonfinite rotation accepted");
+    // A stitched output rotated after stitching is admitted by the runner whose stitcher is the shared element,
+    // and by that alone, under each spelling that runner reads its angle from.
+    const auto rotated = [&](const std::string& option, bool rotates) {
+      auto config = hm::config::ResolveProgramConfiguration(
+          baseline, YAML::Node(YAML::NodeType::Map), YAML::Node(YAML::NodeType::Map), native, {video, option});
+      Check(config.ok(), config.status().ToString());
+      return hm::program::ValidateAmdProgramAdmission(*config, false, false, false, false, rotates);
+    };
+    for (const auto* read :
+         {"stitching.post_stitch_rotate_degrees=2.5",
+          "stitching.stitch_rotate_degrees=-90",
+          "stitching.stitch-rotate-degrees=3",
+          "game.stitching.post_stitch_rotate_degrees=3",
+          "game.stitching.stitch_rotate_degrees=90",
+          "game.stitching.stitch-rotate-degrees=3",
+          "pipeline.hmstitcher.post_stitch_rotate_degrees=90",
+          "pipeline.hmstitcher.post-stitch-rotate-degrees=90",
+          "stitching.post_stitch_rotate_degrees=null,pipeline.hmstitcher.post-stitch-rotate-degrees=90",
+          // What `--stitch-rotate-degrees` becomes.
+          "stitching.post_stitch_rotate_degrees=7.500000,pipeline.hmstitcher.post-stitch-rotate-degrees=7.500000"}) {
+      const auto shared = rotated(read, true);
+      Check(
+          shared.ok(),
+          std::string("The shared stitcher's runner refused a rotation: ") + read + ": " + shared.ToString());
+      Check(
+          absl::IsUnimplemented(rotated(read, false)),
+          std::string("A runner with its own stitch stage admitted a rotation: ") + read);
+    }
+    // The runner builds its stitcher's settings itself and does not read the rotation from the stitcher's
+    // property maps. The element takes four keys as this setting under `private-properties` and one typed
+    // property under `properties`, and the NVIDIA application hands it each. An angle asked for under any
+    // key of either map that is not the one the stitcher is given would be dropped, so it is refused for
+    // either runner, with the setting to use: alone, beside a read spelling, and where it says zero beside a
+    // read one that rotates.
+    for (const auto* map : {"properties", "private-properties"})
+      for (const auto* key :
+           {"post-stitch-rotate-degrees", "post_stitch_rotate_degrees", "stitch-rotate-degrees", "stitch_rotate_degrees"}) {
+        const std::string path = std::string("pipeline.hmstitcher.") + map + "." + key;
+        for (const auto& unread :
+             {path + "=90",
+              "stitching.post_stitch_rotate_degrees=3," + path + "=90",
+              "stitching.post_stitch_rotate_degrees=3," + path + "=0"})
+          for (const bool rotates : {false, true}) {
+            const auto status = rotated(unread, rotates);
+            Check(
+                absl::IsInvalidArgument(status) &&
+                    status.message().find("stitching.post_stitch_rotate_degrees") != std::string::npos,
+                std::string(
+                    "A rotation the stitcher would not be given was admitted, or refused without the setting to "
+                    "use: ") +
+                    unread + ": " + status.ToString());
+          }
+      }
+    // The same angle there as where it is read asks for nothing else, and zero is no rotation under any spelling.
+    Check(
+        rotated(
+            "stitching.post_stitch_rotate_degrees=90,pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=90",
+            true)
+            .ok(),
+        "A property that repeats the angle the stitcher is given was refused");
+    for (const auto* none :
+         {"stitching.post_stitch_rotate_degrees=0",
+          "stitching.post_stitch_rotate_degrees=-0.0",
+          "pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=0",
+          "pipeline.hmstitcher.private-properties.stitch_rotate_degrees=0",
+          "pipeline.hmstitcher.properties.post_stitch_rotate_degrees=0"})
+      for (const bool rotates : {false, true})
+        Check(rotated(none, rotates).ok(), std::string("A rotation of zero was refused: ") + none);
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

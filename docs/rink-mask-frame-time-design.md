@@ -165,6 +165,122 @@ The synthetic GPU fixture uses AKAZE/OpenCV mapping and a deterministic test
 rink profile; it exercises actual decoding, GPU stitching, and publication
 without requiring rink segmentation model inference.
 
+## A saved mask of another rotation
+
+The name of the stitched output a mask was made for,
+`rink.stitched_output_generation`, carries that output's post-stitch rotation.
+The launcher reuses a saved mask only where that whole name is the one it
+forms for the launch's output from the configured rotation, and the stitcher
+loads a mask only of the output it makes, so a mask of another rotation is
+never played. The NVIDIA launcher drops such a mask before its check
+(`Configurator::invalidate_rotation_dependent_cache_if_needed`), at a launch
+whose stitcher is active and that has no view edit pending. It finds one in
+two ways:
+
+- The rotation in the saved output's name is not the launch's. A launch has
+  two rotations. One is the configured number, by which the launcher names
+  the launch's output. The other is the number the stitcher is given for it
+  and names what it makes by: the application hands the stitcher the rotation
+  as a float written at six significant digits (`HmStitcherRotation.h`), so a
+  game saved at 2.4999999 has the output of 2.5. A saved output of either
+  rotation is the launch's, and each comparison is exact, as the names' is.
+- Its record, `stitching.generated_field_mask_post_stitch_rotate_degrees`,
+  differs from the launch's configured rotation by more than 1e-6. The record
+  is the rotation of the launch that last dropped a mask. Without a record a
+  rotated launch drops the mask, and an unrotated launch does where the game's
+  own rotation is not zero. The record is all the launcher has for a game that
+  names no output.
+
+Either way it writes the launch's configured rotation as the record.
+
+What goes is the output's name, the saved scoreboard corners or a saved choice
+of no scoreboard, the stitched snapshot and the mask's files, an operator's
+painted strokes (`rink_mask_paint.png`) among them. A launch that uses the
+mask prepares it again at the selected time. A launch that uses none, a
+calibration-only one for example, drops the same things and makes nothing. The
+calibration's `rink_mask_status` and `rink.mask_frame` stay as they were until
+a mask pass writes them.
+
+The name has to decide because a mask can be published without a record.
+Changing the rotation during playback publishes the turned output's mask and
+leaves the record at the launch's rotation. Where a Play at the turned
+rotation follows, as the desktop's next Play in the same session does by
+passing it as a draft, the record's rule drops that mask and writes the turned
+rotation, and a later launch at the saved rotation differs from the record and
+plays. Where no Play at the turned rotation follows and the rotation is not
+saved, the next launch runs at the saved one: the game reopened, another
+session, the command line. By the record alone that launch found nothing
+stale: reuse refused the mask, the mask pass that followed could not replace a
+completed output ("Cannot replace a completed stitched-output generation
+outside a pending calibration epoch"), and the launch waited five minutes for
+a restart that could not come and ended with status 13, every time until Clean
+Stitching.
+
+Two cases stay with the record alone:
+
+- a name that does not read as one;
+- a game whose rotation is being changed in a running Play, where that
+  authorization owns the output until it is committed or retired. The record's
+  own comparison does not look for one: where the record differs from the
+  launch it drops the saved output and the pending one with it.
+
+The launcher can say which output the stitcher makes because nothing in a
+launch's configuration gives the stitcher another rotation than the one the
+launcher resolves (`effective_stitch_output_rotation`: the stitcher's own key,
+then `stitching.post_stitch_rotate_degrees`, with its aliases and
+`--stitch-rotate-degrees` mapped onto them). `create_hmstitcher_bin` hands the
+stitcher's settings to its element, and the element's start decides what the
+stitcher ends with: it applies the private settings in order, where the
+stitcher keeps the last rotation it is given, and then a typed rotation or
+output epoch that was set after them. So:
+
+- The launch's rotation is the last of the private settings, after the
+  application's own and after the stitcher's `private-properties`. A rotation
+  among those, under any of the four names the stitcher reads one by, is
+  followed by the launch's.
+- Among the stitcher's `properties` a rotation is not applied, and an output
+  epoch or the element's private settings whole stop the launch. Each is
+  found by the property GObject finds for the key, so by every spelling
+  GObject accepts: `_` for `-`, the element's type ahead of `::`. The typed
+  rotation is the launch's, set ahead of the private settings and not again.
+  Set after them the element would apply it in their place as six decimals,
+  which is another number than the six significant digits at an angle such as
+  0.0123457.
+- An output epoch among the private settings stops the launch too: it would
+  keep its authorization and scoreboard corners past the rotation that follows
+  it. So does a `;` or `=` in the stitcher's `stitch-compute-precision`, which
+  the bin writes into the private settings, as in its blend mode and renderer.
+- Where the stitcher's own rotation key is null at a layer that outranks the
+  game's rotation, the launcher steps over it and the mapping writes the
+  rotation it resolves into the key. The application's parser reads the
+  stitcher's group alone and gave the stitcher no rotation there.
+- The element keeps its private settings as a C string, which a NUL would end
+  ahead of the launch's rotation. The parser refuses a NUL in a private
+  setting's name or value, where it refuses `=` and `;`, and the bin reads the
+  element's settings back and stops unless they are what it wrote.
+
+Before this, each of the first four could give the stitcher a rotation the
+launcher did not know: a rotation among the stitcher's own `properties` or
+`private-properties` outranked the launch's. A NUL gave it none. The launch's
+rotation was then the seventh of the application's own settings, ahead of
+`private-properties`, so a NUL among those ended the settings behind it. The
+fifth is what the rotation's last place depends on. A pipeline that writes a
+section twice, the stitcher's group for one, was and is refused before any of
+it (`Configurator::load_sub_configs`). `stitcher_launch_rotation_test` follows
+each from the configuration through that check, the mapping, the parser and
+the bin to the element's settings. It runs no `complete_configuration` and
+never starts the element: the order in which the element applies its settings
+is read from `gstvideoprep.cpp`, and a way to give the stitcher another
+rotation that the test finds has to be tried in a launch. A launch the bin or
+the parser refuses has already run the rule above, so a saved mask of another
+output than the launch's goes at that launch too.
+
+A launch at an angle six digits do not hold, with the mask at a selected time,
+still ends without playing, as it did: the stitcher's mask pass publishes the
+output of the six-digit angle and the launcher goes on asking for the output
+of the configured one. With the mask's time `auto` such a game plays. Where
+the saved output is the one the stitcher makes, the launcher leaves the game's
+mask and corners alone in both.
 
 ## Editing the rink mask
 

@@ -787,6 +787,8 @@ cc_test(
     # The full dialog workflow includes 64 independent workspace commits on Jetson storage.
     timeout = "long",
     copts = COMMON_COPTS,
+    # --gpu-cancel expects the interrupt status of the runner this build has.
+    local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
     env = {"QT_QPA_PLATFORM": "offscreen"},
     linkopts = ["-lxcb"],
     target_compatible_with = QT_UI_COMPATIBILITY,
@@ -795,10 +797,12 @@ cc_test(
         ":match_editor_dialog",
         ":stitching_experiment_dialog",
         ":stitching_experiment_store",
+        "//src/apps/hstream-cli:amd_pipeline_options",
         "//src/libs/common:baseline_config",
         "//src/libs/common:game_operation_owner",
         "//src/libs/stitching:calibration_match_images",
         "//src/libs/stitching:calibration_matches",
+        "//src/libs/stitching:canvas_constraint_check",
         "//src/libs/stitching:game_config",
         "//src/libs/stitching:player_frame_input_store",
         "//src/libs/stitching:player_frame_selection",
@@ -1328,7 +1332,7 @@ cc_test(
 
 cc_test(
     name = "hstream_ui_test",
-    srcs = ["HStreamWindowTest.cpp", "FreshCalibrationEvidence.h"],
+    srcs = ["HStreamWindowTest.cpp", "FreshCalibrationEvidence.h", "SavedViewEditE2E.h"],
     # Drives the whole window through several thousand assertions, including
     # fake pipeline processes and crop-dialog round trips; the medium default
     # implied by size is not enough.
@@ -1483,11 +1487,12 @@ cc_test(
 
 cc_binary(
     name = "stitching_match_editor_e2e",
-    tags = ["nvidia-only"],
     testonly = True,
     srcs = ["StitchingMatchEditorE2e.cpp"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+    # The check refuses the capture that only the NVIDIA runner answers in a ROCm build.
+    local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
+    target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
         ":action_icons",
         ":match_editor_dialog",
@@ -2002,7 +2007,7 @@ cc_test(
     copts = COMMON_COPTS,
     env = {"QT_QPA_PLATFORM": "offscreen"},
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":action_icons", ":rink_map_dialog", ":rink_leveling_dialog", ":scoreboard_selection_dialog", "@qt//:qt_test", "@qt//:qt_widgets"],
+    deps = [":action_icons", ":rink_map_dialog", ":rink_leveling_dialog", ":scoreboard_selection_dialog", "//src/apps/hstream-cli:amd_pipeline_options", "@qt//:qt_test", "@qt//:qt_widgets"],
 )
 
 cc_binary(

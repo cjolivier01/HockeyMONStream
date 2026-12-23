@@ -167,6 +167,8 @@ typedef struct {
   gboolean uri_terminal_audio_drain_pending;
   /** Logical video end at permanent camera exhaustion; later peer audio belongs to unpairable video and is dropped. */
   guint64 uri_terminal_audio_cutoff;
+  /** Logical end of the audio that has left the paired-video gate, or of the frontier it was clipped at. */
+  guint64 uri_audio_gate_end;
   gboolean uri_list_video_eos_seen;
   gboolean uri_list_pads_complete;
   gboolean uri_list_boundary_handled;
@@ -252,6 +254,11 @@ struct NvDsSrcParentBin {
   gboolean uri_playlist_barrier_initialized;
   guint64 uri_playlist_next_frame_sequence;
   guint64 uri_playlist_paired_video_end;
+  /**
+   * How many exact pairs this run delivers; zero means no bound. The barrier commits no pair at or past it and
+   * parks each camera there, so neither a later pair nor audio past the last pair's end leaves the source.
+   */
+  guint64 uri_playlist_frame_limit;
   /** At least one enabled URI source uses the logical chapter timeline, including at position zero. */
   gboolean has_uri_playlist;
   gboolean uri_playlist_exact_pairing_enabled;
@@ -329,6 +336,25 @@ gboolean configure_uri_playlist_initial_offsets(
     guint audio_source_id,
     guint64 start_time_ns,
     std::string* error = nullptr);
+
+/**
+ * Bound an exact-pair URI playlist to its first `frames` pairs, before the pipeline leaves NULL/READY and before
+ * any pair is committed. The source then delivers those pairs, with the audio up to the last pair's end, and
+ * nothing after them: docs/gpu-backend-parity-design.md, "Which frames a bounded run holds". It does not end the
+ * stream: the application retires the readers once uri_playlist_frame_limit_state() says the pairs are delivered.
+ */
+gboolean set_uri_playlist_frame_limit(NvDsSrcParentBin* bin, guint64 frames);
+
+typedef enum {
+  /** No bound was set. */
+  URI_PLAYLIST_FRAMES_UNBOUNDED,
+  /** Bounded, and the last pair has not reached nvstreammux yet. */
+  URI_PLAYLIST_FRAMES_PENDING,
+  /** The bound's last pair is committed, both of its frames are owned by nvstreammux and its audio has left. */
+  URI_PLAYLIST_FRAMES_DELIVERED,
+} UriPlaylistFrameLimitState;
+/** The bound's state, and in `frames` the bound itself, which is zero where none was set. */
+UriPlaylistFrameLimitState uri_playlist_frame_limit_state(NvDsSrcParentBin* bin, guint64* frames = nullptr);
 
 /** Configure a non-paired URI playlist to begin at a logical timestamp before preroll. */
 gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin* bin, guint64 start_time_ns);
