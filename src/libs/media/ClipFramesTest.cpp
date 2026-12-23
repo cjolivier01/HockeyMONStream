@@ -102,8 +102,7 @@ int main() {
           std::string("sixty periods from the start written '") + text + "' are 60 frames");
     }
     Check(
-        nearest("60.") == 60 * kSecond && nearest("6.0077e1") == 60077000000ULL &&
-            nearest("+60.077") == 60077000000ULL,
+        nearest("60.") == 60 * kSecond && nearest("6.0077e1") == 60077000000ULL && nearest("+60.077") == 60077000000ULL,
         "a start without a fraction, with an exponent or with a sign");
     // A start the desktop saved: milliseconds made a double, which yaml-cpp writes with seventeen digits, so
     // 00:01:00.077 is saved as 60.076999999999998, and which the runners read back as a double. The text is the
@@ -124,14 +123,21 @@ int main() {
     for (uint64_t milliseconds = 0; milliseconds < 600000; ++milliseconds) {
       char from[32], to[32];
       std::snprintf(
-          from, sizeof from, "%llu.%03llu", static_cast<unsigned long long>(milliseconds / 1000),
+          from,
+          sizeof from,
+          "%llu.%03llu",
+          static_cast<unsigned long long>(milliseconds / 1000),
           static_cast<unsigned long long>(milliseconds % 1000));
       std::snprintf(
-          to, sizeof to, "%llu.%03llu", static_cast<unsigned long long>((milliseconds + 1001) / 1000),
+          to,
+          sizeof to,
+          "%llu.%03llu",
+          static_cast<unsigned long long>((milliseconds + 1001) / 1000),
           static_cast<unsigned long long>((milliseconds + 1001) % 1000));
       const uint64_t end = nearest(to);
       const uint64_t double_start = hm::seconds_to_nearest_nanoseconds(static_cast<double>(milliseconds) / 1000.0);
-      if (ClipFrameCount(end - nearest(from), 60000, 1001) != 60 || ClipFrameCount(end - double_start, 60000, 1001) != 60)
+      if (ClipFrameCount(end - nearest(from), 60000, 1001) != 60 ||
+          ClipFrameCount(end - double_start, 60000, 1001) != 60)
         throw std::runtime_error(std::string("sixty periods from ") + from + " are not 60 frames");
     }
   } catch (const std::exception& error) {

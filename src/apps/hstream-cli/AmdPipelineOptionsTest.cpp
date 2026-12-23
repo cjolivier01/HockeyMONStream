@@ -139,8 +139,8 @@ int main() {
     // A limit is a length too: sixty periods written as 1.001 are sixty frames' worth, not a nanosecond less.
     result = parse({"--time-limit=1.001"});
     Check(
-        result.ok() && result->limit == 1000999999ULL && result->limit_nearest == 1001000000ULL && !result->start_nearest &&
-            !result->clip_end_nearest,
+        result.ok() && result->limit == 1000999999ULL && result->limit_nearest == 1001000000ULL &&
+            !result->start_nearest && !result->clip_end_nearest,
         "A limit of whole frame periods was read a nanosecond short");
     result = parse({"--settings-overlay", "ordered,inputs=2.yaml"});
     Check(result.ok() && result->settings_overlay == "ordered,inputs=2.yaml", "Overlay filename was split");

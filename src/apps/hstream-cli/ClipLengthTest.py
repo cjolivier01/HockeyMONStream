@@ -141,26 +141,32 @@ def run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bou
                 path.unlink(missing_ok=True)
 
 
-def clip_reason(cli, game_directory, start, bound, work):
+def clip_reason(cli, game_directory, start, bound, work, case="reason"):
     """What a run that writes nothing says of its clip end. The finalizer keeps a managed run's records to
-    itself, so this one is started directly."""
+    itself, so this one is started directly. Returns the run's output."""
     before = set(os.listdir(game_directory))
     arguments = [cli, "-g", game_directory.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
                  "--start-time=" + start, DETECTOR, "--options=telemetry.enabled=0"] + bound
-    environment = dict(os.environ, HM_GAME_DIR=str(game_directory.parent), HM_OUTPUT_WORK_DIR=str(work / "reason"))
+    environment = dict(os.environ, HM_GAME_DIR=str(game_directory.parent), HM_OUTPUT_WORK_DIR=str(work / case))
     run = subprocess.run(arguments, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, timeout=1200)
-    assert run.returncode == 0, ("reason", run.returncode, run.stdout[-4000:])
+    assert run.returncode == 0, (case, run.returncode, run.stdout[-4000:])
     reasons = [line.split("reason=", 1)[1].strip() for line in run.stdout.splitlines()
                if line.startswith("HSTREAM_CLIP_RESULT ")]
-    assert reasons == ["end-boundary"], ("reason", reasons, run.stdout[-4000:])
-    assert published(game_directory, before) == [], ("reason", published(game_directory, before))
-    print(json.dumps(dict(case="reason", sinks="FAKE", bound=bound, reason=reasons[0])), flush=True)
+    assert reasons == ["end-boundary"], (case, reasons, run.stdout[-4000:])
+    assert published(game_directory, before) == [], (case, published(game_directory, before))
+    print(json.dumps(dict(case=case, sinks="FAKE", start=start, bound=bound, reason=reasons[0])), flush=True)
+    return run.stdout
 
 
 def cut_at_the_nanosecond(text):
     """What the runners' time parser makes of a time in seconds: its double, cut at the nanosecond."""
     return int(Decimal(float(text)) * 10**9)
+
+
+def nearest_nanosecond(text):
+    """The same time read to the nearest nanosecond, which is what a run's lengths come from."""
+    return int(Decimal(float(text)) * 10**9 + Decimal("0.5"))
 
 
 def short_start(after_ms, length_ms):
@@ -249,7 +255,19 @@ def main(cli, finalizer, tool):
                 cli, finalizer, tool, fresh, start, rate, "owed_mask", "ENCODE_PROGRAM_4K_FILE",
                 ["--time-limit=1", "--options=stitching.rink_mask_frame_time=auto",
                  "--options=pipeline.hmplaycropper.show-scoreboard=0"], "1", 0, work)
-            extra = 5
+            # A clip whose end is less than a nanosecond after its start, written so that the parser cuts the two
+            # times alike while they read a nanosecond apart. The readings a length comes from also say whether
+            # the run has a clip, so this is a clip of one frame: the cameras are bounded to one pair and the run
+            # says how its clip ended. Asked of the times cut at the nanosecond it would be no clip, and the run
+            # would take the clip's three-second watchdog for a time limit. The case is this runner's: the AMD
+            # runners never asked the cut times, they count a clip to the start plus the length.
+            begin, finish = (str(Decimal(start) + Decimal(past)) for past in ("0.0000000004", "0.0000000006"))
+            assert cut_at_the_nanosecond(begin) == cut_at_the_nanosecond(finish), (begin, finish)
+            assert nearest_nanosecond(begin) + 1 == nearest_nanosecond(finish), (begin, finish)
+            output = clip_reason(cli, game_directory, begin, ["--clip-end-time=" + finish], work, "one_nanosecond")
+            bounds = [line for line in output.splitlines() if line.startswith("Bounded run: ")]
+            assert bounds == ["Bounded run: the cameras deliver 1 pairs"], ("one_nanosecond", bounds)
+            extra = 6
         # A limit and a clip end of one length hold the same number of frames.
         assert set(counts["limit"][0].values()) == set(counts["clip"][0].values()), counts
         # A run that delivered its clip's frames says that it reached the boundary.

@@ -247,7 +247,8 @@ int main() {
   ok &= expect(
       !hm::ClipEndWatchdogSeconds(hm::hhmmss_to_nanoseconds("0.3"), hm::hhmmss_to_nanoseconds("1.3"), second).ok(),
       "The times cut at the nanosecond no longer make this clip longer than a second");
-  ok &= expect(hm::ClipEndWatchdogSeconds(clip_start, clip_end, second).ok(), "A limit of the clip's own length refused");
+  ok &=
+      expect(hm::ClipEndWatchdogSeconds(clip_start, clip_end, second).ok(), "A limit of the clip's own length refused");
   ok &= expect(
       !hm::ClipEndWatchdogSeconds(clip_start, clip_end, second - second / 30).ok(),
       "A limit a frame short of the clip accepted");
