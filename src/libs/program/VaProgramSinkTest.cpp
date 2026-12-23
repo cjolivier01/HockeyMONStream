@@ -839,7 +839,9 @@ static int Exercise() {
       // for its time. Each keeps its surface through all of that wait. With two surfaces, the first picture
       // drawn and the second due four seconds later, there is no surface to give for as long as the second
       // waits. An output that kept only the surface of the picture its converter was given last would give
-      // the shown picture's back as soon as the second had passed the converter. A flush lets both go.
+      // the shown picture's back as soon as the second had passed the converter. A capture's redraw makes
+      // the sink present what it has prepared, so a capture then is the waiting picture's, before its time.
+      // A flush lets both surfaces go.
       {
         std::cout << "Testing the surfaces of a shown picture and of one waiting for its time\n" << std::flush;
         auto waiting = preview;
@@ -864,6 +866,13 @@ static int Exercise() {
           Check(!given, "a surface was given while the sink had a shown picture and one waiting for its time");
           std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
+        absl::StatusOr<hm::program::PreviewFrameCapture> early = absl::UnknownError("not answered");
+        Status(preview_sink->CapturePresented(hm::program::kMaximumPreviewFrameCaptureBytes, &early));
+        Check(early.ok(), "the capture of a preview with a picture waiting: " + early.status().ToString());
+        Check(
+            early->time == 4 * GST_SECOND && Quarters::Shown(*early) == 4,
+            "a capture taken a second after a picture due at four seconds was pushed names the picture at " +
+                std::to_string(early->time) + " ns and shows frame " + std::to_string(Quarters::Shown(*early)));
         Status(preview_sink->ResetTimeline());
         Buffer first(Take(preview_sink->TryAcquire()), gst_buffer_unref);
         Buffer second(Take(preview_sink->TryAcquire()), gst_buffer_unref);
