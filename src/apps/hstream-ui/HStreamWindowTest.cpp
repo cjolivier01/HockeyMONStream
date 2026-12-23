@@ -949,6 +949,12 @@ for line in sys.stdin:
   static bool pipelineStartPending(HStreamWindow* window) {
     return window->deferred_play_requested_ || window->deferred_restart_requested_;
   }
+  // A Play that queued its start and that the next admission poll takes up: one behind a reader
+  // of the game, and not one that waits for the rink map's check.
+  static bool playAwaitsAdmissionPoll(HStreamWindow* window) {
+    return window->deferred_play_requested_ &&
+        !(window->rink_framing_controls_ && window->rink_framing_controls_->isCheckingForRun());
+  }
   static bool pipelineAdmittedFor(HStreamWindow* window, quint64 generation, const QString& game_id) {
     return window->pipeline_run_generation_ == generation && window->active_run_game_id_ == game_id &&
         window->pipeline_process_ && window->pipeline_process_->state() != QProcess::NotRunning;
@@ -2695,6 +2701,13 @@ void activate(
   const bool was_enabled = button->isEnabled();
   button->click();
   QApplication::processEvents();
+  if (auto* window = dynamic_cast<HStreamWindow*>(button->window());
+      window && was_enabled && button->objectName() == "startPipelineButton") {
+    // Play queues its start where a reader of the game holds its admission or its stitching
+    // artifacts: the window's own checks do for a moment after every save. A later poll
+    // launches the run or answers, and a caller reads Play's answer after that.
+    QTest::qWaitFor([window] { return !HStreamWindowTestAccess::playAwaitsAdmissionPoll(window); }, 30000);
+  }
   if (was_enabled && button->objectName() == "pausePipelineButton") {
     // Native Pause now waits for the guard's kernel stopped acknowledgement,
     // which can require two configured polling intervals after preparation.
@@ -18055,8 +18068,6 @@ bool test_stitching_iteration_controls(const QString& source_game_directory) {
   const int launched_before = window.logText().count("pipeline started pid=");
   const int conflicts_before = window.logText().count("Cannot change the reference time");
   activate(start);
-  // A Play that found a reader of the game queues its start, and answers when a later poll takes it up.
-  QTest::qWaitFor([&] { return !HStreamWindowTestAccess::pipelineStartPending(&window); }, 30000);
   if (!expect(
           YAML::Dump(YAML::LoadFile(config_path.string())) == saved_config && window.pipelineStateText() == "STOPPED" &&
               window.logText().count("pipeline started pid=") == launched_before &&
