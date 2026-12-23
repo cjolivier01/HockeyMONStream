@@ -195,6 +195,79 @@ int main() {
       Check(!epochs.Stitched(100, launch).ok(), "A pair given after a seek came out as the output before the change");
       Check(epochs.Stitched(100, turned).ok() && !epochs.pending(), "The pending output's frame after a seek");
     }
+    {
+      // What the rink mask's reader holds, and whether a frame can still come that reads its mask
+      // from the game. The game's saved mask is the launch's first.
+      OutputEpochs epochs(launch);
+      next_time = 100;
+      Check(!epochs.Unread("flat"), "An epoch waited where the run had given no pair");
+      // A pair can be begun under the epoch before wherever it is, and its frame is the run's first.
+      Submit(epochs, 1);
+      Check(epochs.Unread("flat"), "An epoch did not wait for a pair on its way to the stitcher");
+      epochs.Entered();
+      Check(epochs.Unread("flat"), "An epoch did not wait for a pair inside the stitcher");
+      Check(
+          epochs.Stitched(100, launch).ok() && epochs.Unread("flat"),
+          "An epoch did not wait for the run's first frame on its way to the reader");
+      epochs.Read(launch);
+      Check(!epochs.Unread("flat"), "An epoch waited after the run's first frame was read");
+      // From there a frame of that output reads nothing, wherever it is.
+      Submit(epochs, 2);
+      epochs.Entered();
+      Check(!epochs.Unread("flat"), "An epoch waited for frames whose mask the reader holds");
+      // A change whose mask is being made is not waited for. One whose mask is published is, until
+      // its first frame has been read, and a frame of the output before it does not end the wait.
+      epochs.Admit(turned);
+      Check(!epochs.Unread("flat"), "An epoch waited for a change whose mask is not published");
+      Check(epochs.Unread("turned"), "An epoch did not wait for a published output's first frame");
+      Check(
+          epochs.Stitched(110, launch).ok() && epochs.Stitched(120, turned).ok() && epochs.Unread("turned"),
+          "An epoch did not wait for a changed output's first frame on its way to the reader");
+      epochs.Read(launch);
+      Check(epochs.Unread("turned"), "A frame of the output before it ended the wait for a changed output's");
+      epochs.Read(turned);
+      Check(!epochs.Unread("turned"), "An epoch waited after the changed output's first frame was read");
+      // The same output under another authorization is the output the reader holds the mask of.
+      epochs.Admit({"turned", "again"});
+      Check(!epochs.Unread("turned"), "An epoch waited for the output the reader holds, named again");
+    }
+    {
+      // Epochs given before the run's first pair: every pair is theirs, and none can come out as the
+      // launch's output. A newer epoch is not held behind the mask the first one's pair is making.
+      OutputEpochs epochs(launch);
+      next_time = 100;
+      epochs.Admit(turned);
+      Submit(epochs, 2);
+      epochs.Entered();
+      Check(!epochs.Unread("flat"), "A second epoch waited behind the first one's mask at the start of a run");
+      Check(
+          epochs.Stitched(100, turned).ok() && epochs.Unread("turned"),
+          "An epoch did not wait for the first frame of an epoch given before the run's pairs");
+      epochs.Read(turned);
+      Check(!epochs.Unread("turned"), "An epoch waited after that frame was read");
+    }
+    {
+      // A seek leaves the reader what it holds, and where it holds nothing the next pair is the first.
+      OutputEpochs epochs(launch);
+      next_time = 100;
+      epochs.Sought();
+      Submit(epochs, 1);
+      Check(epochs.Unread("flat"), "An epoch did not wait for the first pair after a seek");
+      Check(epochs.Stitched(100, launch).ok(), "The first frame after a seek");
+      epochs.Read(launch);
+      epochs.Sought();
+      next_time = 100;
+      Submit(epochs, 1);
+      Check(!epochs.Unread("flat"), "An epoch waited after a seek for the output the reader holds");
+    }
+    {
+      // Pairs the stitcher dropped put out no frame for the reader.
+      OutputEpochs epochs(launch);
+      next_time = 100;
+      Submit(epochs, 2);
+      epochs.Ended();
+      Check(!epochs.Unread("flat"), "An epoch waited for pairs the stitcher dropped");
+    }
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

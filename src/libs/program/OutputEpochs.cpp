@@ -75,4 +75,21 @@ void OutputEpochs::Sought() {
   for (auto& admitted : epochs_)
     admitted.before = 0;
 }
+
+void OutputEpochs::Read(const OutputEpoch& epoch) {
+  if (read_ != epoch.generation)
+    read_ = epoch.generation;
+}
+
+bool OutputEpochs::Unread(const std::string& completed) const {
+  if (pending() && newest().generation == completed && current().generation != completed)
+    return true;
+  // The reader holds the mask of the output the frames are of: none reads the game.
+  if (read_ == current().generation)
+    return false;
+  // It does not. The pairs that have left the stitcher as that output since the
+  // last seek, or still can: those given before the next epoch was admitted,
+  // less the ones the stitcher dropped.
+  return (pending() ? epochs_[1].before : submitted_) > dropped_;
+}
 } // namespace hm::program

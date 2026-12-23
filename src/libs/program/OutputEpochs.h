@@ -65,6 +65,26 @@ class OutputEpochs {
   // A seek. The pairs are counted from nothing again, and the epochs stay: the
   // stitcher keeps the output it has through a seek.
   void Sought();
+  // A frame has left the rink mask's reader. The reader holds the mask of the
+  // output its last frame was of, and reads the game for a frame of another:
+  // for the first frame of an output, and for the run's first.
+  void Read(const OutputEpoch& epoch);
+  // Whether a frame that still has to read its output's mask from the game is
+  // on its way to the reader, or can be. Given another epoch, the stitcher's
+  // worker publishes that output's mask when it begins its next pair, and a
+  // frame that reads the game after that finds another output's mask: so the
+  // stitcher is given an epoch only where this answers false. Such a frame is
+  // - the first frame of an output whose mask is published and which the
+  //   stitcher has yet to put out. `completed` is the output the game's saved
+  //   mask is of, read after the desktop wrote the authorization of the epoch
+  //   that is asked about: a pending output that is not `completed` by then
+  //   has been superseded, and is never published;
+  // - a frame of the current output where the reader does not hold that
+  //   output's mask: one the stitcher has put out since the last seek, or a
+  //   pair that can still leave it as that output. A pair given to the cameras
+  //   before the next epoch was admitted can, wherever it is on its way: the
+  //   stitcher reads its epoch when it begins a pair.
+  bool Unread(const std::string& completed) const;
 
   // The epoch of the last frame the stitcher put out, or the launch's.
   const OutputEpoch& current() const {
@@ -101,5 +121,6 @@ class OutputEpochs {
   std::deque<Admitted> epochs_;
   std::deque<uint64_t> times_; // Of the pairs that have neither put out a frame nor been counted as dropped.
   uint64_t submitted_ = 0, entered_ = 0, stitched_ = 0, dropped_ = 0;
+  std::string read_; // The output of the last frame that left the mask's reader.
 };
 } // namespace hm::program

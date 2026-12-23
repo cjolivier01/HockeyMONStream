@@ -201,10 +201,15 @@ struct Observations {
       // copy of it: of an output the stitcher has put out.
       std::lock_guard lock(self.mutex);
       produced = std::find(self.produced.begin(), self.produced.end(), *named) != self.produced.end();
+      // Program's tracker stands behind the rink mask's reader, which has
+      // this frame's mask now. An epoch can be waiting for that.
+      if (produced)
+        self.epochs->Read(*named);
     }
     if (!produced)
       return Fail(pad, absl::FailedPreconditionError("The stitched frame belongs to a different output generation"));
     self.tracks += frame->num_obj_meta;
+    self.changed.notify_all();
     return GST_PAD_PROBE_OK;
   }
   // Attached to a stitcher before the graph starts.
@@ -1738,43 +1743,49 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       const auto rotation = AdmitLiveRotation(rotated, assignment.value);
       if (!rotation.ok())
         return refuse(rotation.status().code(), rotation.status().message());
-      const auto checked = std::chrono::steady_clock::now() - began;
+      const auto checked = std::chrono::steady_clock::now();
       std::unique_lock lock(mutex);
-      // The first frame of a changed output takes that output's mask from the
-      // game when it reaches the mask's reader, and the stitcher's worker
-      // replaces the saved mask when it comes to the next epoch. Where a queue
-      // stands between the two, which a stitched archive's branch brings, the
-      // frame could still be on its way then, and would find the mask of
-      // another output. So the stitcher is given an epoch once every frame it
-      // has put out has passed the Program path. That includes the first frame
-      // of a changed output whose mask is published and whose frame has yet to
-      // leave the stitcher: the game then names an output this run has
-      // pending, and has not played. A change whose mask is still being made
-      // is not waited for: this epoch's authorization has superseded it.
-      if (rotated.makes_mask) {
-        const auto& epochs = *observed.epochs;
-        const auto passed = [&] {
-          const bool coming = epochs.pending() && epochs.newest().generation == rotation->completed &&
-              epochs.current().generation != rotation->completed;
-          return !coming && taken(epochs.stitched());
-        };
-        if (!changed.wait_for(
-                lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || passed(); }))
-          return refuse(
-              absl::StatusCode::kDeadlineExceeded, "the Program outputs did not take the frames stitched before it");
-      }
+      // The stitcher's worker publishes the new output's mask when it begins
+      // its next pair, and holds the game's artifacts for as long as the mask
+      // takes. A frame that reads its own output's mask from the game after
+      // that waits out the mask, finds another output's, and ends the run. The
+      // mask's reader reads the game for the first frame of an output and for
+      // the run's first, and holds that mask for the frames behind it. So the
+      // stitcher is given an epoch once no frame is on its way that still has
+      // that read ahead of it (`OutputEpochs::Unread`): at the start of a run
+      // its first frame, a pair on its way to the stitcher or inside it
+      // included, and after a change the changed output's first frame, from
+      // the publication of its mask. The answer waits for that frame, which is
+      // a frame's way through the detector, and for no other. A change whose
+      // mask is still being made is not waited for: this epoch's authorization
+      // has superseded it. Stitched playback reads no mask.
+      if (rotated.makes_mask && !changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] {
+            return eos || !observed.epochs->Unread(rotation->completed);
+          }))
+        return refuse(
+            absl::StatusCode::kDeadlineExceeded, "the frames before it did not reach the rink mask's reader in time");
+      // A graph that has failed or ended is given nothing. The loop reads its
+      // status when the command has been answered.
+      if (eos)
+        return refuse(
+            pipeline_status.ok() ? absl::StatusCode::kFailedPrecondition : pipeline_status.code(),
+            "the Program graph has stopped");
+      const auto waited = std::chrono::steady_clock::now() - checked;
       *admitted = observed.epochs->Admit(rotation->epoch);
       char degrees[32];
       *std::to_chars(degrees, degrees + sizeof(degrees) - 1, rotation->degrees).ptr = 0;
-      // What the check took is said for qualification: the desktop gives a
-      // command three seconds, and the check reads the game under its locks.
+      // What the command took is said for qualification: the desktop gives it
+      // three seconds. The check reads the game under its locks, and the wait
+      // is the one above.
       *record = absl::StrCat(
           "HSTREAM_AMD_ROTATION status=admitted degrees=",
           degrees,
           " authorization=",
           rotation->epoch.authorization.empty() ? "none" : rotation->epoch.authorization,
           " checked-ms=",
-          std::chrono::duration_cast<std::chrono::milliseconds>(checked).count(),
+          std::chrono::duration_cast<std::chrono::milliseconds>(checked - began).count(),
+          " waited-ms=",
+          std::chrono::duration_cast<std::chrono::milliseconds>(waited).count(),
           "\n");
     }
     return absl::OkStatus();

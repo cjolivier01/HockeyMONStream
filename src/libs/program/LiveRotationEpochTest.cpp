@@ -266,6 +266,7 @@ int main() {
     Check(
         admitted.ok() && admitted->degrees == 0 && admitted->epoch == OutputEpoch{output(0), ""},
         "The completed output without an authorization: " + admitted.status().ToString());
+    Check(admitted->completed == output(0), "An epoch without an authorization did not say the completed output");
     Check(absl::IsAborted(admit(program, Epoch(2, "", "")).status()), "A changed output unauthorized");
     Check(absl::IsAborted(admit(stitched, Epoch(2, "", "")).status()), "The same on Stitched playback");
     // Corners come with an authorization only.
