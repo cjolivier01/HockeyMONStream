@@ -5,6 +5,7 @@
 #include "hstream/src/libs/common/PacedPlayback.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
+#include "hstream/src/libs/program/PreviewFrameCapture.h"
 
 namespace hm::program {
 enum class VaProgramSinkKind { kDiscard, kHevcMp4, kPreview, kH264Mp4 };
@@ -45,7 +46,8 @@ struct VaProgramSinkConfig {
 
 // Bounded GPU output owner. Acquire returns an exclusively owned linear VA
 // surface for AmdProgramProcessor::Render. Push consumes that surface, including
-// on failure. No video map/readback occurs here. One thread owns all operations
+// on failure. No video map/readback occurs here but in CapturePresented, which
+// reads one picture back on the explicit diagnostic command. One thread owns all operations
 // and destruction except concurrent Cancel and InterruptTimeline; driver calls are not interruptible.
 class VaProgramSink {
  public:
@@ -64,6 +66,14 @@ class VaProgramSink {
   // The same without the wait: null when every surface is in use. For an
   // output that may leave a picture out and must not hold its producer.
   absl::StatusOr<GstBuffer*> TryAcquire();
+  // A preview makes its picture from the pushed surface after this returns,
+  // and can go on reading the surface for as long as its sink has the
+  // picture: a draw does not end that, only the GPU running the conversion
+  // does, and nothing here waits for it. The surface stays out of the pool
+  // for as long as the sink has that picture, waiting for its time or on the
+  // window, and comes back when the sink lets the picture go: for a newer
+  // one, when it drops the picture, or when the timeline is reset. Acquire
+  // waits for that where every surface is out, and TryAcquire gives none.
   absl::Status Push(GstBuffer* buffer, GstClockTime time, GstClockTime duration);
   // Interleaved float audio on a zero-based sample clock. Frames must be
   // contiguous; the caller trims/fills the recording timeline before pushing.
@@ -106,6 +116,23 @@ class VaProgramSink {
     uint64_t pictures, cleared, different;
   };
   absl::StatusOr<PreviewDraws> PreviewDrawn();
+  // One diagnostic picture of what the preview presents, for the explicit
+  // capture command and nothing else: the only place this output's pixels
+  // reach the host. The picture the sink holds is drawn again and read from
+  // its GL texture on that draw, at the first level of its mip pyramid whose
+  // RGBA bytes fit `maximum_bytes`, with its time on this output's timeline:
+  // the pixels and the time are one draw's. The returned status is the
+  // output's own, as every other call's. `captured` gets the picture, or why
+  // this capture has none. NotFound: the window shows no picture, because the
+  // preview is hidden, because the picture it holds is older than its
+  // selection draws, or because nothing has been pushed since the timeline
+  // last started. Where the sink has not taken its timeline's first picture
+  // yet and one has been pushed, as straight after a seek, the call waits for
+  // that picture's draw, up to the operation timeout; it never waits for a
+  // newer picture than the one the sink holds. Unavailable: the readback
+  // failed. Nothing of the picture is kept after the call, and a draw without
+  // a capture pays one atomic load.
+  absl::Status CapturePresented(size_t maximum_bytes, absl::StatusOr<PreviewFrameCapture>* captured);
   // Call between submissions. PAUSED freezes the shared audio/video clock;
   // the pause, and the resume, are complete when this returns, whatever the
   // sink holds and whenever it is asked: with a picture waiting for its time,

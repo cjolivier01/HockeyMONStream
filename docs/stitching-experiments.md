@@ -612,6 +612,13 @@ presentation timestamps and different nonblack pixels. The report retains the
 desktop capture attempts and records the capture method. This alternative
 qualifies renderer-window presentation; desktop compositor visibility remains
 unqualified. A first-frame acknowledgment alone cannot pass either method.
+The AMD runners answer `capture-preview-frame` as well
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)), but this option
+cannot use their answer as the code stands. Its reader requires the image to
+have the Qt preview window's own size, which is what the NVIDIA capture
+writes. The AMD capture writes the preview's texture, or a level of its
+pyramid, at the picture's size. The option's size check or the AMD image's
+size has to change first, and the option has not been run on AMD.
 Success and failure
 both use ordinary dialog cancellation/close, wait for native process ownership
 to retire, and retain cleanup failures in the report. The test preserves
@@ -650,10 +657,11 @@ root changed while synchronizing its protocol marker`) when that directory
 changes while its transaction verifies it. A promotion that fails ends the
 test with the dialog's reason.
 
-`native-gl-front` is the NVIDIA runner's: the AMD runners have no
-`@capture-preview-frame` command yet, so an AMD run uses the default capture,
-and a ROCm build of the test refuses `native-gl-front` at its start with that
-reason. The default capture asks the X server for the root window's pixels at
+`native-gl-front` is the NVIDIA runner's: the option cannot use the AMD
+runners' answer to `@capture-preview-frame` as the code stands (above), so an
+AMD run uses the default capture, and a ROCm build of the test refuses
+`native-gl-front` at its start. Its message still gives the reason from before
+the AMD runners answered the command. The default capture asks the X server for the root window's pixels at
 the dialog's window, so an unattended AMD run needs two things of its display.
 It must hold in its root window what clients draw, and its GL must
 take the preview's pictures: Xvfb does both where the software GL imports

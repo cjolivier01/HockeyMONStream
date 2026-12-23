@@ -15,6 +15,7 @@
 #include <cmath>
 #include <fstream>
 #include <future>
+#include <map>
 #include <thread>
 
 #include "hstream/src/libs/gpu/vaapi/VaElement.h"
@@ -204,6 +205,68 @@ struct Tile {
         hm::BBox(0, 0, 2, 2), hm::Point{0, 0}, hm::BBox(0, 0, 1, 1), 0};
     Hip(hm::playcropper::RenderProgramYuv(image, output, transform, 0, false, 0, stream));
     Status(frame->Complete());
+  }
+};
+// A picture of four quarters: red, green and blue, and a grey that names the frame. A capture of it says
+// which way up it is and which frame it shows. This bounded synthetic upload exists only in the hardware test.
+struct Quarters {
+  static constexpr int kSide = 8;
+  hipStream_t stream{};
+  void* data{};
+  Quarters() {
+    Hip(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking));
+    Hip(hm::gpu::AllocateDeviceReady(&data, kSide * kSide * 4));
+  }
+  ~Quarters() {
+    (void)hipStreamSynchronize(stream);
+    (void)hm::gpu::FreeDeviceReady(data);
+    (void)hipStreamDestroy(stream);
+  }
+  static int Grey(int frame) {
+    return 48 + 12 * (frame % 16);
+  }
+  void Render(GstBuffer* buffer, const GstVideoInfo& info, int frame) {
+    uint8_t rgba[kSide * kSide * 4];
+    const uint8_t grey = static_cast<uint8_t>(Grey(frame));
+    const uint8_t colours[4][3] = {{220, 40, 40}, {40, 200, 40}, {40, 40, 220}, {grey, grey, grey}};
+    for (int y = 0; y < kSide; ++y)
+      for (int x = 0; x < kSide; ++x) {
+        const auto* colour = colours[(y >= kSide / 2) * 2 + (x >= kSide / 2)];
+        auto* pixel = rgba + (y * kSide + x) * 4;
+        pixel[0] = colour[0];
+        pixel[1] = colour[1];
+        pixel[2] = colour[2];
+        pixel[3] = 255;
+      }
+    Hip(hipMemcpyAsync(data, rgba, sizeof(rgba), hipMemcpyHostToDevice, stream));
+    Hip(hipStreamSynchronize(stream));
+    auto target = Take(hm::gpu::VaHipFrame::Import(buffer, stream, hm::gpu::VaHipFrame::Access::kWrite));
+    const auto output = Take(hm::playcropper::DescribeVaProgramOutput(*target, info));
+    const hm::gpu::Image image{
+        data, nullptr, kSide * 4, 0, kSide, kSide, hm::gpu::PixelFormat::kRgba8, 0, 0, 0, 0, 0, 0, 0};
+    const hm::playcropper::FrameTransformGeometry transform{
+        hm::BBox(0, 0, kSide, kSide), hm::Point{0, 0}, hm::BBox(0, 0, kSide, kSide), 0};
+    Hip(hm::playcropper::RenderProgramYuv(image, output, transform, 0, false, 0, stream));
+    Status(target->Complete());
+  }
+  // The frame a captured picture shows, or -1 for a picture that is not one of these: the middle of each
+  // quarter has its colour, the first three where they were drawn.
+  static int Shown(const hm::program::PreviewFrameCapture& picture) {
+    const auto at = [&](unsigned x, unsigned y, int channel) {
+      return int(picture.rgba[(size_t(y) * picture.width + x) * 4 + channel]);
+    };
+    const auto near = [&](unsigned x, unsigned y, int red, int green, int blue, int by = 10) {
+      return std::abs(at(x, y, 0) - red) <= by && std::abs(at(x, y, 1) - green) <= by &&
+          std::abs(at(x, y, 2) - blue) <= by;
+    };
+    const unsigned left = picture.width / 4, right = 3 * picture.width / 4, top = picture.height / 4,
+                   bottom = 3 * picture.height / 4;
+    if (picture.rgba.size() != size_t(picture.width) * picture.height * 4 || !near(left, top, 220, 40, 40) ||
+        !near(right, top, 40, 200, 40) || !near(left, bottom, 40, 40, 220))
+      return -1;
+    // The greys are twelve levels apart: one is its frame's within five.
+    const int frame = (at(right, bottom, 1) - 48 + 6) / 12;
+    return frame >= 0 && frame < 16 && near(right, bottom, Grey(frame), Grey(frame), Grey(frame), 5) ? frame : -1;
   }
 };
 } // namespace
@@ -876,6 +939,342 @@ static int Exercise() {
         second.reset();
         third.reset();
         preview_sink.reset();
+      }
+      // The diagnostic capture: one picture of what the window presents, with its time on the output's
+      // timeline. Each picture's grey quarter names the frame it was drawn from, and the time it was pushed
+      // with names the same frame: a capture whose picture and time disagree fails here.
+      for (const auto format : {GST_VIDEO_FORMAT_NV12, GST_VIDEO_FORMAT_P010_10LE}) {
+        std::cout << "Testing the preview capture in " << gst_video_format_to_string(format) << '\n' << std::flush;
+        auto shown = preview;
+        // A pushed picture's surface is out of the pool for as long as the sink has the picture. This part
+        // looks at a surface while the sink has the picture before it, so its pool has room for both and
+        // for the one being rendered.
+        shown.pool_frames = 4;
+        Check(gst_video_info_set_format(&shown.video, format, 384, 192), "Invalid capture test format");
+        shown.video.fps_n = 25;
+        shown.video.fps_d = 1;
+        shown.video.colorimetry = info.colorimetry;
+        shown.video.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
+        preview_sink = Take(hm::program::VaProgramSink::Create(shown));
+        Quarters quarters;
+        using Captured = absl::StatusOr<hm::program::PreviewFrameCapture>;
+        const size_t whole = hm::program::kMaximumPreviewFrameCaptureBytes;
+        // The frame pushed at each time of the current timeline.
+        std::map<GstClockTime, int> pushed;
+        // The surface of the picture pushed last: its memory's address, to tell surfaces apart.
+        const GstMemory* last_surface = nullptr;
+        const auto push = [&](int place, int frame) {
+          Buffer buffer(Take(preview_sink->Acquire()), gst_buffer_unref);
+          quarters.Render(buffer.get(), shown.video, frame);
+          last_surface = gst_buffer_peek_memory(buffer.get(), 0);
+          Status(preview_sink->Push(buffer.release(), place * 40 * GST_MSECOND, 40 * GST_MSECOND));
+          pushed[place * 40 * GST_MSECOND] = frame;
+        };
+        const auto capture = [&](size_t bound = hm::program::kMaximumPreviewFrameCaptureBytes) {
+          Captured captured = absl::UnknownError("not answered");
+          Status(preview_sink->CapturePresented(bound, &captured));
+          return captured;
+        };
+        // A capture with a picture: its size, and the frame its pixels show is the frame its time names.
+        const auto picture = [&](const Captured& captured, unsigned width, unsigned height, const char* when) {
+          Check(captured.ok(), std::string(when) + ": " + captured.status().ToString());
+          Check(captured->width == width && captured->height == height, std::string(when) + ": the picture's size");
+          const auto named = pushed.find(captured->time);
+          Check(named != pushed.end(), std::string(when) + ": the capture's time is no pushed picture's");
+          Check(
+              Quarters::Shown(*captured) == named->second,
+              std::string(when) + ": the captured pixels show frame " + std::to_string(Quarters::Shown(*captured)) +
+                  " and the capture's time names frame " + std::to_string(named->second));
+          return captured->time;
+        };
+        // No picture: answered at once, long before the ten seconds a wait for a draw may take.
+        const auto absent = [&](const char* when) {
+          const auto asked = std::chrono::steady_clock::now();
+          const auto captured = capture();
+          Check(absl::IsNotFound(captured.status()), std::string(when) + ": " + captured.status().ToString());
+          Check(
+              std::chrono::steady_clock::now() - asked < std::chrono::seconds(2),
+              std::string(when) + ": a capture with no picture on its way waited for one");
+        };
+        const auto ready = [&] {
+          const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+          while (!Take(preview_sink->PreviewReady()) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          Check(Take(preview_sink->PreviewReady()), "No draw of the selected picture");
+        };
+        Captured unused = absl::UnknownError("unused");
+        Check(
+            absl::IsFailedPrecondition(preview_sink->CapturePresented(0, &unused)) &&
+                absl::IsFailedPrecondition(preview_sink->CapturePresented(whole, nullptr)),
+            "A capture without a bound or a place for its picture was taken");
+        absent("before the first picture");
+        // The first picture of the timeline is on its way to the window: the capture waits for its draw.
+        push(0, 3);
+        Check(picture(capture(), 384, 192, "the first picture") == 0, "the first picture's time");
+        Check(capture()->current, "the first picture belongs to the selection");
+        // The sink reads a picture's surface after the push, so the surface stays the picture's for as long
+        // as the sink holds the picture: the pool hands out another one, and what is rendered into that
+        // leaves the window's picture as it was.
+        {
+          Buffer next(Take(preview_sink->Acquire()), gst_buffer_unref);
+          Check(
+              gst_buffer_peek_memory(next.get(), 0) != last_surface,
+              "the surface of the picture on the window was handed out again");
+          quarters.Render(next.get(), shown.video, 9);
+          picture(capture(), 384, 192, "the picture on the window while the next one is rendered");
+        }
+        // While pictures come, every capture's pixels and time are one picture's, and time does not go back.
+        GstClockTime last = 0;
+        for (int place = 1; place <= 12; ++place) {
+          push(place, place + 3);
+          const auto time = picture(capture(), 384, 192, "a picture in a run of them");
+          Check(time >= last, "a capture went back in time");
+          last = time;
+        }
+        // A bound under the picture's size reads a level of its pyramid: half each side, the same picture.
+        picture(capture(100000), 192, 96, "a picture over the bound");
+        picture(capture(384 * 192 * 4), 384, 192, "a picture of exactly the bound");
+        const auto pixel = capture(4);
+        Check(pixel.ok() && pixel->width == 1 && pixel->height == 1 && pixel->rgba.size() == 4, "one pixel");
+        Check(absl::IsOutOfRange(capture(3).status()), "a bound that holds no pixel");
+        // The window comes to show the newest picture it was given.
+        const auto newest = [&] {
+          const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+          for (;;) {
+            const auto captured = capture();
+            if (captured.ok() && captured->time == pushed.rbegin()->first)
+              return;
+            Check(std::chrono::steady_clock::now() < deadline, "The window did not come to show its newest picture");
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          }
+        };
+        newest();
+        // A paused output still holds its picture, and gives the same one twice.
+        Status(preview_sink->SetPaused(true));
+        const auto held = picture(capture(), 384, 192, "a paused picture");
+        Check(picture(capture(), 384, 192, "a paused picture again") == held, "a paused output changed its picture");
+        Status(preview_sink->SetPaused(false));
+        // A hidden preview presents nothing.
+        Status(preview_sink->SetPreviewVisible(false, 0));
+        absent("a hidden preview");
+        // Shown again for a later time, a preview that draws any picture shows the one it held, which is
+        // older than the selection: the picture is captured and is not the selection's.
+        Status(preview_sink->SetPreviewVisible(true, 20 * 40 * GST_MSECOND));
+        auto older = capture();
+        picture(older, 384, 192, "the picture a new selection found in the window");
+        Check(!older->current && older->time < 20 * 40 * GST_MSECOND, "an older picture took the selection's place");
+        push(20, 9);
+        ready();
+        older = capture();
+        Check(
+            picture(older, 384, 192, "the selection's picture") == 20 * 40 * GST_MSECOND && older->current, "selected");
+        // A fenced preview draws no picture older than its selection: its window is cleared, and nothing
+        // is captured, at once.
+        Status(preview_sink->SetPreviewVisible(false, 0));
+        Status(preview_sink->SetPreviewVisible(true, 30 * 40 * GST_MSECOND, 30 * 40 * GST_MSECOND));
+        absent("a fenced preview holding an older picture");
+        push(30, 11);
+        ready();
+        Check(picture(capture(), 384, 192, "the fenced selection's picture") == 30 * 40 * GST_MSECOND, "fenced");
+        // A seek starts the timeline again, and the sink holds no picture of the old one: a capture
+        // before the new timeline's first picture has none.
+        Status(preview_sink->ResetTimeline());
+        pushed.clear();
+        absent("after the timeline started again");
+        // The new timeline's first picture has the time the old one's first picture had, and is another
+        // frame. The capture waits for its draw and shows it.
+        push(0, 14);
+        Check(picture(capture(), 384, 192, "the first picture after a seek") == 0, "the time after a seek");
+        push(1, 15);
+        picture(capture(), 384, 192, "the second picture after a seek");
+        // A timeline whose first picture a hidden preview takes: the draw that would have answered clears
+        // the window, and the capture has no picture then, not ten seconds later.
+        Status(preview_sink->ResetTimeline());
+        pushed.clear();
+        Status(preview_sink->SetPreviewVisible(false, 0));
+        push(0, 5);
+        absent("a hidden preview taking its timeline's first picture");
+        // Shown again, the picture the sink took while hidden is the selection's.
+        Status(preview_sink->SetPreviewVisible(true, 0));
+        Check(picture(capture(), 384, 192, "the picture a hidden preview took") == 0, "shown again");
+        Check(capture()->current, "the picture a hidden preview took belongs to the selection that shows it");
+        // A stream that has ended leaves its last picture in the window.
+        push(1, 6);
+        Status(preview_sink->Finish());
+        Check(picture(capture(), 384, 192, "the picture a finished stream left") == 40 * GST_MSECOND, "the end");
+        preview_sink.reset();
+      }
+      // The surface a picture was pushed in is the picture's for as long as the sink has it, shown or taken
+      // while hidden. With the smallest pool, the picture in the sink and the other surface out, there is
+      // none to give; what is rendered into the other one leaves the sink's picture as it was; and when
+      // the sink has let the picture go for a newer one, its surface is given again.
+      for (const bool hidden : {false, true}) {
+        std::cout << "Testing the surface of a picture " << (hidden ? "a hidden preview took" : "on the window") << '\n'
+                  << std::flush;
+        auto held = preview;
+        held.pool_frames = 2;
+        preview_sink = Take(hm::program::VaProgramSink::Create(held));
+        Quarters quarters;
+        const auto capture = [&] {
+          absl::StatusOr<hm::program::PreviewFrameCapture> captured = absl::UnknownError("not answered");
+          Status(preview_sink->CapturePresented(hm::program::kMaximumPreviewFrameCaptureBytes, &captured));
+          return captured;
+        };
+        if (hidden)
+          Status(preview_sink->SetPreviewVisible(false, 0));
+        {
+          Buffer buffer(Take(preview_sink->Acquire()), gst_buffer_unref);
+          quarters.Render(buffer.get(), held.video, 3);
+          Status(preview_sink->Push(buffer.release(), 0, 40 * GST_MSECOND));
+        }
+        // The sink has taken the picture once it has drawn it, or cleared its hidden window for it.
+        const auto taken = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        const auto drawn = [&] {
+          const auto draws = Take(preview_sink->PreviewDrawn());
+          return hidden ? draws.cleared > 0 : draws.pictures > 0;
+        };
+        while (!drawn() && std::chrono::steady_clock::now() < taken)
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        Check(drawn(), "The sink did not take its first picture");
+        {
+          Buffer other(Take(preview_sink->Acquire()), gst_buffer_unref);
+          Check(!Take(preview_sink->TryAcquire()), "the surface of the picture the sink has was given again");
+          quarters.Render(other.get(), held.video, 9);
+        }
+        if (hidden)
+          Status(preview_sink->SetPreviewVisible(true, 0));
+        auto captured = capture();
+        Check(
+            captured.ok() && captured->time == 0 && Quarters::Shown(*captured) == 3,
+            "the picture in the sink changed with what was rendered into another surface");
+        // A newer picture takes the window, and the first one's surface comes back: the pool's two are out
+        // while the second waits here, and an output that kept the first one's would stall on the third.
+        for (int place = 1; place <= 2; ++place) {
+          Buffer buffer(Take(preview_sink->Acquire()), gst_buffer_unref);
+          quarters.Render(buffer.get(), held.video, 3 + place);
+          Status(preview_sink->Push(buffer.release(), place * 40 * GST_MSECOND, 40 * GST_MSECOND));
+        }
+        preview_sink.reset();
+      }
+      // A paced sink has two pictures at a time: the one on the window and the one it has prepared and keeps
+      // for its time. Each keeps its surface through all of that wait. With two surfaces, the first picture
+      // drawn and the second due four seconds later, there is no surface to give while the second waits:
+      // the pool is looked at for one second of the four. An output that kept only the surface of the
+      // picture its converter was given last would give the shown picture's back as soon as the second had
+      // passed the converter. A capture's redraw makes the sink present what it has prepared, so a capture
+      // then has to be the waiting picture's. When it is answered is not checked: one answered by that
+      // picture's own draw at four seconds would pass. A flush lets both surfaces go.
+      // A host that stalls for three seconds here, between the first picture's draw and the last look,
+      // fails the case with a message that is then not true: the second picture's time has come.
+      {
+        std::cout << "Testing the surfaces of a shown picture and of one waiting for its time\n" << std::flush;
+        auto waiting = preview;
+        waiting.pool_frames = 2;
+        waiting.realtime = true;
+        preview_sink = Take(hm::program::VaProgramSink::Create(waiting));
+        Quarters quarters;
+        const auto give = [&](int frame, GstClockTime time) {
+          Buffer buffer(Take(preview_sink->Acquire()), gst_buffer_unref);
+          quarters.Render(buffer.get(), waiting.video, frame);
+          Status(preview_sink->Push(buffer.release(), time, 40 * GST_MSECOND));
+        };
+        give(3, 0);
+        const auto drawn = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        while (!Take(preview_sink->PreviewReady()) && std::chrono::steady_clock::now() < drawn)
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        Check(Take(preview_sink->PreviewReady()), "The paced preview did not draw its first picture");
+        give(4, 4 * GST_SECOND);
+        const auto waited = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (std::chrono::steady_clock::now() < waited) {
+          Buffer given(Take(preview_sink->TryAcquire()), gst_buffer_unref);
+          Check(!given, "a surface was given while the sink had a shown picture and one waiting for its time");
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        absl::StatusOr<hm::program::PreviewFrameCapture> early = absl::UnknownError("not answered");
+        Status(preview_sink->CapturePresented(hm::program::kMaximumPreviewFrameCaptureBytes, &early));
+        Check(early.ok(), "the capture of a preview with a picture waiting: " + early.status().ToString());
+        Check(
+            early->time == 4 * GST_SECOND && Quarters::Shown(*early) == 4,
+            "a capture taken a second after a picture due at four seconds was pushed names the picture at " +
+                std::to_string(early->time) + " ns and shows frame " + std::to_string(Quarters::Shown(*early)));
+        Status(preview_sink->ResetTimeline());
+        Buffer first(Take(preview_sink->TryAcquire()), gst_buffer_unref);
+        Buffer second(Take(preview_sink->TryAcquire()), gst_buffer_unref);
+        Check(first && second, "a flushed timeline kept a surface of the pictures it had");
+        first.reset();
+        second.reset();
+        preview_sink.reset();
+      }
+      // A paced preview whose producer is ahead of its clock: every surface is out, in the queue before the
+      // sink and in the sink, and the producer waits for one at every picture. That wait is what keeps the
+      // producer to the clock, so the surface it is given must be one the sink has let go: a picture the
+      // sink still has, waiting for its time, would otherwise show the picture rendered next into its
+      // surface. The pictures are due half a second after the output starts, so none is late, and a capture
+      // every fourth one compares the pixels the window presents with the picture its time names: with
+      // the pool the runners use, in both formats, and with the smallest pool.
+      for (const auto [format, pool] :
+           {std::pair{GST_VIDEO_FORMAT_NV12, 8u}, {GST_VIDEO_FORMAT_P010_10LE, 8u}, {GST_VIDEO_FORMAT_NV12, 2u}}) {
+        std::cout << "Testing a paced preview pushed ahead of its clock in " << gst_video_format_to_string(format)
+                  << " with " << pool << " surfaces\n"
+                  << std::flush;
+        auto ahead = preview;
+        ahead.pool_frames = pool;
+        ahead.realtime = true;
+        Check(gst_video_info_set_format(&ahead.video, format, 384, 192), "Invalid paced test format");
+        ahead.video.fps_n = 25;
+        ahead.video.fps_d = 1;
+        ahead.video.colorimetry = info.colorimetry;
+        ahead.video.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
+        preview_sink = Take(hm::program::VaProgramSink::Create(ahead));
+        Quarters quarters;
+        constexpr int kPictures = 40;
+        const GstClockTime start = 500 * GST_MSECOND;
+        std::map<GstClockTime, int> pushed;
+        int captures = 0, behind = 0;
+        const auto look = [&](int newest) {
+          absl::StatusOr<hm::program::PreviewFrameCapture> captured = absl::UnknownError("not answered");
+          Status(preview_sink->CapturePresented(hm::program::kMaximumPreviewFrameCaptureBytes, &captured));
+          Check(captured.ok(), "a paced preview's capture: " + captured.status().ToString());
+          const auto named = pushed.find(captured->time);
+          Check(named != pushed.end(), "a paced capture's time is no pushed picture's");
+          Check(
+              Quarters::Shown(*captured) == named->second % 16,
+              "a paced preview's captured pixels show frame " + std::to_string(Quarters::Shown(*captured)) +
+                  " of sixteen and the capture's time names picture " + std::to_string(named->second) +
+                  ", with picture " + std::to_string(newest) + " pushed last");
+          ++captures;
+          behind += named->second < newest;
+        };
+        const auto began = std::chrono::steady_clock::now();
+        for (int place = 0; place < kPictures; ++place) {
+          Buffer buffer(Take(preview_sink->Acquire()), gst_buffer_unref);
+          quarters.Render(buffer.get(), ahead.video, place % 16);
+          const GstClockTime time = start + place * 40 * GST_MSECOND;
+          pushed[time] = place;
+          Status(preview_sink->Push(buffer.release(), time, 40 * GST_MSECOND));
+          if (place % 4 == 3)
+            look(place);
+        }
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        Status(preview_sink->Finish());
+        look(kPictures - 1);
+        std::cout << "  " << kPictures << " pictures pushed in " << seconds << " s, " << captures << " captures, "
+                  << behind << " of a picture older than the newest pushed\n"
+                  << std::flush;
+        // The clock held the producer back through the pool: the pictures took their time, and the window
+        // was behind the producer when it was looked at.
+        Check(seconds >= (kPictures - int(pool) - 8) * 0.040, "a paced preview did not hold its producer to the clock");
+        Check(behind > 0, "the paced preview was never behind its producer: the test showed nothing");
+        preview_sink.reset();
+      }
+      {
+        // Only a preview has a picture to capture.
+        auto discard = Take(hm::program::VaProgramSink::Create(config));
+        absl::StatusOr<hm::program::PreviewFrameCapture> captured = absl::UnknownError("not answered");
+        Check(
+            absl::IsFailedPrecondition(
+                discard->CapturePresented(hm::program::kMaximumPreviewFrameCaptureBytes, &captured)),
+            "An output that is no preview took a capture");
       }
       preview.audio = hm::program::VaProgramAudioConfig{
           {48000, 2},
