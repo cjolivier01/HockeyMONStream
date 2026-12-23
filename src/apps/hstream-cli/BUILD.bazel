@@ -305,7 +305,7 @@ HSTREAM_AMD_CLI_DEPS = [
     "//src/libs/program:amd_video_stages",
     "//src/apps/hstream-cli/benchmark:decode_benchmark",
     "//src/libs/common:preview_resolution", "//src/libs/common:gpu_memory_profile",
-    "//src/libs/recording:telemetry_replay", "//src/libs/program:run_configuration",
+    "//src/libs/recording:telemetry_replay", "//src/libs/program:run_configuration", "//src/libs/program:runner",
     "@com_google_absl//absl/cleanup", ":amd_pipeline_options", ":amd_progress_screen", "//src/gst-plugins/gst-rink-map:overlay", "//src/libs/program:amd_program_admission", "//src/libs/program:file_output",
     "//src/libs/program:hip_detector_config",
     "//src/libs/program:calibration", "//src/libs/program:preview_overlay_config",
@@ -329,9 +329,11 @@ cc_binary(
     srcs = HSTREAM_CLI_BACKEND_SRCS,
     copts = HSTREAM_CLI_COPTS,
     data = select({
+        # The detector file is the baseline's own (pipeline.primary-gie.config-file): a game that saves none
+        # takes it, and under `bazel test` the configuration root is these files alone.
         "//:use_hip": ["//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml",
             "//configs:play_tracker_config.yaml", "//configs:config_infer_yolov8_hockey.yaml",
-            "//configs:config_infer_yolov8_hockey_fp16.yaml"],
+            "//configs:config_infer_yolov8_hockey_fp16.yaml", "//configs:config_infer_yolov8m_hockey_roles.yaml"],
         "//conditions:default": HSTREAM_CLI_RUNTIME_DATA,
     }),
     linkopts = HSTREAM_CLI_LINKOPTS,
@@ -362,7 +364,7 @@ cc_binary(
     data = [
         "//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml",
         "//configs:play_tracker_config.yaml", "//configs:config_infer_yolov8_hockey.yaml",
-        "//configs:config_infer_yolov8_hockey_fp16.yaml",
+        "//configs:config_infer_yolov8_hockey_fp16.yaml", "//configs:config_infer_yolov8m_hockey_roles.yaml",
     ],
     linkopts = HSTREAM_CLI_LINKOPTS,
     tags = ["manual", "amd-only"],
@@ -1224,6 +1226,21 @@ py_test(
         "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
     tags = ["manual", "local", "gpu", "amd-only"],
     # The whole list on real hardware: about twenty-five minutes on an RX 9060 XT, and more on a smaller GPU.
+    timeout = "eternal",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases through the standard CLI, asked for the shared graph by HSTREAM_AMD_PROGRAM_RUNNER as the
+# desktop's case asks it. The launches name no structural file, so they read the standard CLI's.
+py_test(
+    name = "amd_program_lifecycle_streaming_test",
+    srcs = ["AmdProgramLifecycleTest.py"],
+    main = "AmdProgramLifecycleTest.py",
+    args = ["$(location :hstream-cli)", "--request-streaming"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
+    tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "eternal",
     target_compatible_with = AMD_ONLY,
 )
