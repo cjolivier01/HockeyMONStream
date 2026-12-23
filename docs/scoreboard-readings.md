@@ -149,7 +149,10 @@ web account that created them.
 
 The package keeps the incoming factory files in `/opt/hstream/share/scoreboard-layouts/`
 for comparison. On the first upgrade from older packages, a previously modified
-file with no known original is preserved as a whole. Packages predating this
+file with no known original is preserved as a whole. If a replacement appears
+between unpacking and configuration, it stays active. The installer reports the
+earlier file’s path under `/var/lib/hstream/scoreboard-layouts/legacy-recovery/`.
+Packages predating this
 upgrade support still use their original overwrite behavior on downgrade.
 
 ## Inspect an image or read a finished recording

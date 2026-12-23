@@ -72,6 +72,7 @@ class LayoutInstallTest(unittest.TestCase):
             stdin=subprocess.DEVNULL, capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stderr
 
     def install(self, package):
         self.dpkg("--install", package)
@@ -139,6 +140,44 @@ class LayoutInstallTest(unittest.TestCase):
         self.assertEqual(json.loads(clean.read_bytes()), expected)
         self.assertEqual((self.active / "other.json").read_bytes(), b"unrelated venue")
         self.assertEqual(catalog.read_bytes(), b"account catalog")
+
+    def test_legacy_replacement_between_unpack_and_configure_survives_retries(self):
+        self.install(self.package(1, {"arena": FIXTURE}, legacy=True))
+        live = self.active / "arena.json"
+        live.write_bytes(b"edited before unpack")
+        target = self.package(2, {"arena": sample("Updated")})
+        self.dpkg("--unpack", target)
+        self.active.mkdir(parents=True, exist_ok=True)
+        live.write_bytes(b"installed after unpack")
+        live_before = live.stat()
+
+        state = self.root / "var/lib/hstream/scoreboard-layouts"
+        recovery = state / "legacy-recovery"
+        recovery.mkdir(mode=0o700)
+        (recovery / "arena.json").write_bytes(b"previous recovery")
+        recovered = recovery / "arena.json.1"
+        # Interrupt the first configure after linking the backup but before
+        # recording the new ancestor and clearing the migration snapshot.
+        blocked = state / "base/arena.json"
+        blocked.mkdir(parents=True)
+        with self.assertRaisesRegex(AssertionError, "IsADirectoryError"):
+            self.dpkg("--configure", "hstream")
+        self.assertEqual(recovered.read_bytes(), b"edited before unpack")
+        self.assertEqual(live.read_bytes(), b"installed after unpack")
+        blocked.rmdir()
+        self.assertIn(str(recovered), self.dpkg("--configure", "hstream"))
+        self.install(target)
+        self.assertEqual(live.read_bytes(), b"installed after unpack")
+        self.assertEqual((live.stat().st_ino, live.stat().st_mtime_ns), (live_before.st_ino, live_before.st_mtime_ns))
+        self.assertEqual(recovery.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in recovery.iterdir()},
+            {"arena.json": b"previous recovery", "arena.json.1": b"edited before unpack"},
+        )
+        self.assertFalse((state / "legacy").exists())
+        self.dpkg("--purge", "hstream")
+        self.assertEqual(recovered.read_bytes(), b"edited before unpack")
+        self.assertEqual(live.read_bytes(), b"installed after unpack")
 
     def test_legacy_install_without_checksums_preserves_bytes(self):
         self.install(self.package(1, {"arena": FIXTURE}, legacy=True))

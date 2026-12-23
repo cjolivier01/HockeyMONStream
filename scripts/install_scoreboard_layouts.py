@@ -6,6 +6,7 @@ import shutil
 import stat
 import sys
 import tempfile
+from itertools import count
 from pathlib import Path
 
 from scoreboard_layout_catalog import MAX_PROFILE_BYTES, validate_profile
@@ -88,6 +89,46 @@ def publish(path, contents):
             tmp.unlink(missing_ok=True)
 
 
+def restore_if_absent(saved, path):
+    if os.path.lexists(path):
+        return False
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".restore-") as tmp:
+        copy = Path(tmp) / "local"
+        shutil.copy2(saved, copy, follow_symlinks=False)
+        owner = saved.lstat()
+        if (owner.st_uid, owner.st_gid) != (os.geteuid(), os.getegid()):
+            os.chown(copy, owner.st_uid, owner.st_gid, follow_symlinks=False)
+        if not copy.is_symlink():
+            with copy.open("rb") as stream:
+                os.fsync(stream.fileno())
+        # An administrator can install a replacement while the copy is being
+        # prepared. Link it exclusively, including when it is a symlink.
+        try:
+            os.link(copy, path, follow_symlinks=False)
+        except FileExistsError:
+            return False
+        sync_directory(path.parent)
+    return True
+
+
+def recover_legacy_copy(saved, path, state):
+    recovery = state / "legacy-recovery"
+    recovery.mkdir(mode=0o700, exist_ok=True)
+    recovery.chmod(0o700)
+    sync_directory(state)
+    for number in count():
+        dest = recovery / (f"{path.name}.{number}" if number else path.name)
+        try:
+            os.link(saved, dest, follow_symlinks=False)
+        except FileExistsError:
+            # A retry may find the link from an interrupted configure.
+            if not os.path.samestat(saved.lstat(), dest.lstat()):
+                continue
+        sync_directory(recovery)
+        print(f"Keeping {path}. The previous local layout is saved at {dest}.", file=sys.stderr)
+        return
+
+
 def restore_legacy(state, active, factory, ancestors):
     legacy = state / "legacy"
     if not legacy.is_dir():
@@ -96,24 +137,14 @@ def restore_legacy(state, active, factory, ancestors):
         path = active / record.name
         saved = record / "local"
         incoming = factory / record.name
-        if not os.path.lexists(path):
-            if os.path.lexists(saved):
-                # Same-filesystem rename at the destination publishes symlinks
-                # as symlinks and preserves old modes, timestamps and ownership.
-                with tempfile.TemporaryDirectory(dir=active, prefix=".restore-") as tmp:
-                    copy = Path(tmp) / "local"
-                    shutil.copy2(saved, copy, follow_symlinks=False)
-                    owner = saved.lstat()
-                    if (owner.st_uid, owner.st_gid) != (os.geteuid(), os.getegid()):
-                        os.chown(copy, owner.st_uid, owner.st_gid, follow_symlinks=False)
-                    if not copy.is_symlink():
-                        with copy.open("rb") as stream:
-                            os.fsync(stream.fileno())
-                    os.replace(copy, path)
-                    sync_directory(active)
-            elif incoming.is_file():
-                # A missing file owned by an older package was deleted locally.
-                publish(ancestors / path.name, incoming.read_bytes())
+        if os.path.lexists(saved) and not restore_if_absent(saved, path):
+            recover_legacy_copy(saved, path, state)
+        # These records hold edits or deletions from a package with no merge
+        # ancestor. Preserve the selected live version for this transition.
+        if incoming.is_file():
+            publish(ancestors / path.name, incoming.read_bytes())
+        else:
+            (ancestors / path.name).unlink(missing_ok=True)
         shutil.rmtree(record)
     legacy.rmdir()
 
