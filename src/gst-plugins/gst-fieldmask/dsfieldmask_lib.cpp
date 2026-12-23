@@ -6,6 +6,7 @@
 #include "hstream/src/libs/common/Status.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
 #include "absl/status/status.h"
@@ -301,6 +302,63 @@ absl::Status DsFieldMaskProcessFrame(
   return absl::OkStatus();
 }
 
+namespace {
+// The live authorization pending in a game: the output it is for and its own
+// name. Two empty strings where none is pending, or its owner has gone.
+absl::StatusOr<std::pair<std::string, std::string>> PendingAuthorization(const fs::path& game) {
+  const auto lock = hm::stitching::GameConfigTransactionLock::Acquire(game);
+  if (!lock.ok())
+    return lock.status();
+  try {
+    const YAML::Node saved = YAML::LoadFile((game / "_hockeymon" / "config.yaml").string());
+    bool active = false;
+    HM_ASSIGN_OR_RETURN(active, hm::stitching::live_stitched_output_authorization_is_active(saved));
+    if (!active)
+      return std::pair<std::string, std::string>();
+    return std::pair<std::string, std::string>(
+        saved["rink"]["stitched_output_pending_generation"].as<std::string>(),
+        saved["rink"]["stitched_output_pending_authorization_id"].as<std::string>());
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError(
+        std::string("Cannot read the game's pending output authorization: ") + error.what());
+  }
+}
+
+// The mask saved for the output of a frame that carries no live authorization:
+// ordinary playback of the output the game's mask is of. It is not read while
+// a live authorization is pending for that same output, whose mask then has
+// another owner. An authorization for another output does not hold it up: the
+// desktop writes one as soon as its control is turned, which can be before the
+// run's first frame is here, and the load refuses a saved mask that is not this
+// output's. NVIDIA's reader takes such a frame. What is pending is read before
+// the mask and after it, and the mask is taken where both reads say the same.
+// Where they differ, an authorization was written while the mask was read, and
+// it is read again.
+absl::StatusOr<cv::Mat> LoadPlayedMask(
+    const fs::path& game,
+    const std::string& generation,
+    const std::string& hugin_generation,
+    const std::string& invalidation,
+    const std::string& fingerprint) {
+  std::pair<std::string, std::string> before, after;
+  HM_ASSIGN_OR_RETURN(before, PendingAuthorization(game));
+  for (int reads = 1;; ++reads) {
+    if (before.first == generation)
+      return absl::AbortedError("A live stitched-output authorization owns artifact publication");
+    auto mask = hm::stitching::load_field_mask_for_loaded_generation(
+        game.string(), generation, hugin_generation, invalidation, fingerprint);
+    if (!mask.ok())
+      return mask;
+    HM_ASSIGN_OR_RETURN(after, PendingAuthorization(game));
+    if (after == before)
+      return mask;
+    if (reads == 4)
+      return absl::AbortedError("Live stitched-output authorizations kept changing while the saved rink mask was read");
+    before = std::move(after);
+  }
+}
+} // namespace
+
 absl::Status DsFieldMaskProcessSavedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* ctx) {
   if (!ctx || !ctx->initParams.require_existing_mask || !frame || !frame->base_meta.batch_meta)
     return absl::InvalidArgumentError("Saved rink pruning requires a frame and an existing-mask context");
@@ -321,25 +379,28 @@ absl::Status DsFieldMaskProcessSavedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* 
     const fs::path path(ctx->initParams.detection_mask_file);
     if (path.filename() != "rink_mask_0.png" || path.parent_path().filename() != "_hockeymon")
       return absl::InvalidArgumentError("Saved rink pruning requires the game-private rink_mask_0.png");
-    const std::string game = path.parent_path().parent_path().string();
+    const fs::path game = path.parent_path().parent_path();
     // The fingerprint names the mask a restart from calibration selected,
     // which is the first this context loads. A live rotation's is another file.
     const std::string fingerprint =
         ctx->detection_u8_mask.empty() ? ctx->initParams.expected_mask_fingerprint : std::string();
     // This is a load: the context's first, or the first of another output. A
-    // frame without a live authorization is ordinary playback, and reads no
-    // mask while an authorization is pending. A frame that carries one left the
-    // stitcher after that authorization published the frame's own mask, and the
-    // publication retired it: the mask saved for the frame's generation is the
-    // frame's, whatever is pending by now.
+    // frame that carries a live authorization left the stitcher after that
+    // authorization published the frame's own mask, and the publication
+    // retired it: the mask saved for the frame's generation is the frame's,
+    // whatever is pending by now. A frame without one is ordinary playback.
     cv::Mat mask;
     HM_ASSIGN_OR_RETURN(
         mask,
         id->authorization_id().empty()
-            ? hm::stitching::load_authorized_field_mask_for_loaded_generation(
-                  game, id->generation(), id->hugin_generation(), ctx->calibration_invalidation_id, {}, fingerprint)
+            ? LoadPlayedMask(
+                  game, id->generation(), id->hugin_generation(), ctx->calibration_invalidation_id, fingerprint)
             : hm::stitching::load_field_mask_for_loaded_generation(
-                  game, id->generation(), id->hugin_generation(), ctx->calibration_invalidation_id, fingerprint));
+                  game.string(),
+                  id->generation(),
+                  id->hugin_generation(),
+                  ctx->calibration_invalidation_id,
+                  fingerprint));
     if (mask.empty() || mask.type() != CV_8UC1 || cv::countNonZero(mask) == 0)
       return absl::FailedPreconditionError("Saved rink mask must contain ice pixels");
     if (frame->source_frame_width != static_cast<guint>(mask.cols) ||
