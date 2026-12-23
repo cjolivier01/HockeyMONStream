@@ -13,7 +13,7 @@ namespace hm::media {
 //
 // AudioPlaylist::ReadUntil(origin + end) reads to the sample nearest the picture's end, so the audio a picture
 // is given can stop short of it by a part of a sample. At 60000/1001 pictures a second and 48 kHz a picture is
-// 800.8 samples long, and one in five is given 800, which end 16.7 us before it does. The next picture's audio
+// 800.8 samples long: a timeline's first is given 800 at one place in five, 16.7 us short. The next picture's audio
 // begins with the sample that was left, so an archive holds the same samples either way. An output that waits
 // for a picture's audio would wait for the next picture's.
 

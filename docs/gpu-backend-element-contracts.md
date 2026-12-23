@@ -985,7 +985,9 @@ Audio against video:
   it has the audio up to the picture's end.
 - At a graceful stop it supplies audio up to the end of the last video frame,
   then calls `Finish`.
-- Today one loop reads audio once and pushes it to every output. With a bridge
+- Today one loop reads audio once and pushes it to every output; beside a
+  paced preview with audio it then reads the one sample more that the preview
+  takes at once and an archive with the next pair. With a bridge
   for each sink, either each bridge has its reader or one bridge serves all
   sinks. Milestone 7 chooses.
 

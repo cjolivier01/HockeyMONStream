@@ -269,17 +269,18 @@ audio at the sample nearest that end, and the paced mapping presents a picture
 once audio up to its end has been admitted: at 60000/1001 pairs a second and
 48 kHz a timeline's first picture was 16.7 µs short of audio at one position
 in five and went through with the next pair's. The desktop's seek check, run
-on three open changes merged (the frame capture, the late pictures and the
-pause protocol), had lost two of ten runs on the Radeon 780M to that: a
+on local merges of the frame capture, the late pictures and the pause
+protocol before the three were on master, had lost two of ten runs on the
+Radeon 780M to that: a
 capture behind a seek to such a position waited its 30 seconds for audio that
-only the runner it held up could give. With this change merged in as well the
+only the runner it held up could give. With this change in those merges the
 check passed 32 of 32 runs on the 780M and 8 of 8 on the RX 9060 XT with the
 GPU to itself, 12 of their 120 seeks landing on such positions, and a capture
 sent in one write with a seek had the new place's first picture 183 to 217 ms
 after its first pair on the 780M and 32 to 57 ms after it on the RX 9060 XT,
 at five positions in a row, the short one among them. On the three changes
 without this one the capture at the short position had no picture after its
-30 seconds, on either runner on the 780M. Archives hold the audio packets
+30 seconds, on either runner on either GPU. Archives hold the audio packets
 they had at the base, alone and beside a paced preview, and the NVIDIA
 outputs kept their hashes on x86-64 and on the Jetson.
 [Program audio on AMD](amd-gpu.md#program-audio-on-amd)
@@ -749,25 +750,26 @@ already had them.
   forward jump in the 10.5 s it looked. With PipeWire's dummy output the
   check's pictures advanced at every look on both GPUs. Related PR:
   https://github.com/cjolivier01/HockeyMONStream/pull/690
-- **A capture straight behind a seek, or in a run's first moments, can wait
-  out its bound in a paced AMD run with sound, and at this change alone the
-  run ends with it.** The capture waits for a timeline's first picture to be
-  drawn, on the thread that feeds the run. The paced mapping lets a picture
-  through once sound up to its end has been admitted, and one pair in five
-  gets 800 samples, 16.7 µs short of its picture: that picture goes through
-  with the next pair's sound, and the next pair cannot come while that
-  thread waits. The mapping waits for that sound as well, with a bound of
+- **A capture straight behind a seek, or in a run's first moments, could
+  wait out its bound in a paced AMD run with sound, and with the sink as it
+  was then the run ended with it.** The capture waits for a timeline's first
+  picture to be drawn, on the thread that feeds the run. The paced mapping
+  lets a picture through once sound up to its end has been admitted, and one
+  pair in five got 800 samples, 16.7 µs short of its picture where it was a
+  timeline's first: that picture went through with the next pair's sound,
+  and the next pair could not come while that thread waited. The mapping
+  waited for that sound as well, with a bound of
   its own, `runtime.local_playback.mapping_timeout_ms`, which the baseline
   sets to the same 30 s as the capture's `runtime.amd.operation_timeout_ms`.
-  The two run out together: the capture has no picture, the output fails
+  The two ran out together: the capture had no picture, the output failed
   with `Could not preserve paced audio/video presentation`, at the capture's
   own call or straight behind its answer, and by the runners' code, read and
-  not run, the run ends. The review's two probes measured the output at the
+  not run, the run ended. The review's two probes measured the output at the
   sink on the RX 9060 XT, with a first pair one sample short: in one, no
   picture after 30.000 s, and 40 ms later the output had failed, 3 of 3; the
   other's runs ended the same way. The mapping's bound
   stands still while the output's pipeline is asked to be PAUSED, which is
-  where another change keeps an output until its timeline's first picture
+  where the pause protocol keeps an output until its timeline's first picture
   has come (Related PR:
   https://github.com/cjolivier01/HockeyMONStream/pull/693). On the three
   changes merged the first probe had no picture after 30.000 s and an output
@@ -779,8 +781,8 @@ already had them.
   place's second pair is in before the command; on the 780M it often is not.
   In this change's own runs 3 of 17 seeks began with such a pair, and so did
   every run's own start, 7 of 7; the second pair came first each time. The
-  cause is being removed in a separate change, which gives each pair the
-  sound up to its picture's end.
+  cause was removed by giving a paced preview, with each pair, the sound up
+  to its picture's end (`media/AudioCoverage.h`).
 - **The seek check's two window runs on rocky said nothing of its virtual
   display.** Under `xvfb-run` the calibration preview's window took its
   first picture and none in the 10.5 and 10.9 s the two runs looked. Both
@@ -958,15 +960,42 @@ already had them.
   runner reports the second pair is a race**, and stays one. The lifecycle
   case `paced_audio` reports it for each of its five seeks and holds the
   mapping's log instead. On the Radeon 780M the draw came first at every
-  seek, on both runners. On the RX 9060 XT it came second at one seek of
-  five in the default runner's runs and at all five in the shared graph's,
-  where the second pair is reported sooner.
+  seek, on both runners, in every run. On the RX 9060 XT it came second at
+  one seek of five in the default runner's runs; in the shared graph's,
+  where the second pair is reported sooner, at all five on this change's own
+  code and at three of five on a local merge with the frame capture, the
+  late pictures and the pause protocol.
 - **Nothing shows how an unpaced AMD preview's audio is split between
   pairs.** A paced preview is given every sample that begins before its
   picture ends, and an unpaced one the sample nearest that end, as before. An
-  edit of the shared graph's bridge that gives the unpaced one the covering
-  audio too passes every test: an unpaced preview has no mapping, and its
-  device takes the same samples either way.
+  edit of either runner that gives the unpaced one the covering audio too
+  passes every test: an unpaced preview has no mapping, and its device takes
+  the same samples either way.
+- **On the shared graph a pair's last sample can still wait for the next
+  picture.** Where a picture's end, cut at the nanosecond, lies less than a
+  nanosecond past a sample's start, the covering count takes that sample,
+  and in the bridge's single block the paced mapping gives it a time equal
+  to the picture's end and keeps it for the next picture. The picture is
+  drawn and a capture gets it. An owner that then gives no pair within
+  `runtime.local_playback.mapping_timeout_ms` while it plays ends the output
+  with `Could not preserve paced audio/video presentation`; a pause extends
+  the bound. It is not new: with the nearest sample the same stall ended the
+  output behind every short picture. The default runner gives that sample as
+  a block of its own and does not wait there, and the bridge could do the
+  same. The review of the change counted 707,052 such samples among
+  39,252,960 pictures in the bridge's order, and on the RX 9060 XT the
+  shared graph's own `paced_audio` log had three such lookups. The last
+  picture of a recording can also still go through late: the playlist stops
+  at its duration, so a covering sample past the recording's end is never
+  given.
+- **Two things about the covering read have no test.** The origin of the
+  default runner's covering read where the audio camera starts late: the
+  harness's game has no such offset, and with the offset left out of the
+  origin `paced_audio` still passes; with an offset that edit would end the
+  run at `Audio watermark cannot move backwards`, not play wrongly. And the
+  128-bit products of `media/AudioCoverage.h`: made 64-bit they pass
+  `audio_coverage_test`, whose largest product stays under 2^63; they would
+  differ past 26.7 hours of a timeline at 96 kHz.
 - **The NVIDIA cleaner does not look at a recorded stop request.** With a
   desktop-owned game whose owner has `cancel_requested: true`, `hstream-cli
   --clean` on NVIDIA removes the artifacts. The AMD cleaner looks for a
@@ -1003,21 +1032,26 @@ already had them.
   every run on the RX 9060 XT, and on the Radeon 780M wherever the wait of
   the next entry did not stop it. A check that waits for a later picture on a
   device without a clock needs the late pictures kept.
-- **A paced picture whose own sound ends short of it waits for the next
+- **A paced picture whose own sound ended short of it waited for the next
   pair's sound.** The paced mapping lets a picture through to the renderer
-  once sound up to the picture's end has been admitted, and the runners round
-  each pair's sound to the nearest sample. At 59.94 pictures a second and 48
-  kHz one pair position in five gets 800 samples, 16.7 µs short of its
-  picture, and that picture goes through with the next pair's sound: the
-  mapping's log on the Radeon 780M has `audio-end=16666667` against
-  `end=16683333` at a run's first pair, with this change and without it.
-  An owner that waits for a timeline's first picture to be drawn before it
-  gives the next pair waits for sound it would give next. The frame capture
-  of https://github.com/cjolivier01/HockeyMONStream/pull/691 waits that way.
-  On the 780M, where the capture reaches the runner before the second pair,
-  the desktop's seek check on the three changes merged stopped there in the
-  first of its runs: a capture after a seek that landed on such a position
-  got no picture for 30 s. The sound device has no part in it.
+  once sound up to the picture's end has been admitted, and the runners
+  rounded each pair's sound to the nearest sample. At 59.94 pictures a second
+  and 48 kHz one pair position in five got 800 samples, 16.7 µs short of its
+  picture, and that picture went through with the next pair's sound: the
+  mapping's log on the Radeon 780M had `audio-end=16666667` against
+  `end=16683333` at a run's first pair, with the pause protocol's change and
+  without it. An owner that waits for a timeline's first picture to be drawn
+  before it gives the next pair waited for sound it would give next. The
+  frame capture of https://github.com/cjolivier01/HockeyMONStream/pull/691
+  waits that way. On the 780M, where the capture reaches the runner before
+  the second pair, the desktop's seek check on the three changes merged lost
+  two of its ten runs there, both on ALSA's null device (four of six passed
+  on it, and four of four on PipeWire's dummy output): each at a capture
+  behind a seek that landed on such a position, 10,359,304,171 ns and
+  20,953,220,838 ns, which got no picture for 30 s. The sound device had no
+  part in it. A paced preview is now given every sample that begins before
+  its picture ends (`media/AudioCoverage.h`), and the check no longer stops
+  there on either GPU.
 - **The NVIDIA launcher wants booleans in an application file spelled `1` and
   `0`.** `complete-configuration: true` is refused ("bad conversion"), and
   `hmstitcher: {enable: true}` ends the launcher on an uncaught yaml-cpp
