@@ -748,6 +748,13 @@ void RunPlayerScan(
     const std::filesystem::path& application,
     std::filesystem::path& owned_game,
     std::string& owned_token) {
+  // A scan belongs to no calibration run. Its stitcher and its rink filter
+  // read a calibration's owner from the environment, and an owner left over
+  // from another launch would fail the baseline's own mask as superseded. The
+  // NVIDIA application drops the same three for a scan.
+  for (const char* name :
+       {"HSTREAM_CALIBRATION_PENDING", "HSTREAM_CALIBRATION_START_STAGE", "HSTREAM_CALIBRATION_INVALIDATION_ID"})
+    ::unsetenv(name);
   // The scan reads the detector itself whatever the game says of historical
   // telemetry, as the NVIDIA application's scan does.
   auto options = args.options;
