@@ -669,16 +669,16 @@ test with the dialog's reason.
 `@capture-preview-frame` command yet, so an AMD run uses the default capture,
 and a ROCm build of the test refuses `native-gl-front` at its start with that
 reason. The default capture asks the X server for the root window's pixels at
-the dialog's window, so an unattended AMD run needs two things of its host.
-Its display must hold in its root window what clients draw, and its GL must
+the dialog's window, so an unattended AMD run needs two things of its display.
+It must hold in its root window what clients draw, and its GL must
 take the preview's pictures: Xvfb does both where the software GL imports
 DMA-BUF pictures, and a rootless Xwayland keeps nothing in its root, where an
-Xwayland started without `-rootless` does. And its sound device must keep
-time, because a candidate's passage runs on that device's clock and the AMD
-preview drops a late picture: PipeWire's default device does. ALSA's null
-device does not: on the one host where a preview played on it, with GStreamer
-1.28.2, its clock ran hours ahead within seconds, and the preview drew its
-first picture and one more, seconds later, and stood still. A preview that ends
+Xwayland started without `-rootless` does. Its sound device need not keep
+time. A candidate's passage runs on that device's clock, and the AMD preview
+keeps a late picture, as the NVIDIA sinks do. Before it did, a preview on
+ALSA's null device, on the one host where one played on it, with GStreamer
+1.28.2, drew its first picture and one more, seconds later, and stood still
+while the clock ran hours ahead. A preview that ends
 before the pictures its capture asks for were read fails the test at
 whichever of its ownership checks first sees the runner gone: `Preview
 retired before changing pixels were captured`, `Preview PID no longer has its

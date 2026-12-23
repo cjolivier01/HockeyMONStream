@@ -72,6 +72,7 @@
 #include "hstream/src/libs/program/ProgramFileOutput.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/program/ProgramRunConfiguration.h"
 #include "hstream/src/libs/program/ProgramRuntimeControl.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
@@ -334,6 +335,9 @@ hm::program::ProgramCalibrationRequest Calibrate(
       completed.mask_fingerprint = std::move(selected.fingerprint);
       return playback;
     }
+    // The mask publication does not replace a completed calibration's mask
+    // with one for another rotation. Say so before the pass, not after it.
+    Status(hm::program::ValidateSavedOutputRotation(launch.saved_game, angle));
   }
   check();
   Status(hm::program::PrepareAmdCalibrationAssets(
@@ -418,6 +422,12 @@ hm::program::ProgramCalibrationRequest Calibrate(
   if (make_mask && at.mask_ns)
     run(AmdCalibrationPass::kTimedMask, *at.mask_ns);
   check();
+  // The NVIDIA launcher takes a rotated mask for stale unless the game records
+  // the rotation it was made for.
+  if (make_mask)
+    Status(
+        hm::program::RecordMaskRotation(
+            launch.game, reserved.owner, Take(hm::program::ResolveCalibrationRotation(launch.configuration))));
   // The NVIDIA application's record of a verified, retained bundle.
   if (args.materialize_selected_frames)
     g_print("HSTREAM_MATERIALIZATION status=complete selection=%s\n", materialized.c_str());
@@ -889,12 +899,20 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       : Take(
             hm::program::ResolveProgramTelemetryConfig(
                 launch.configuration, launch.game, args.game, telemetry_launch, managed_work));
-  const bool streaming = kStreamingByDefault || !telemetry.directory.empty();
+  // A stitched output that is rotated after stitching is the shared graph's:
+  // its stitcher turns the panorama, and the default runner's does not.
+  const double rotation = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
+  const bool streaming = kStreamingByDefault || !telemetry.directory.empty() || rotation != 0;
   hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
   if (interrupted.load(std::memory_order_relaxed))
     throw Failure(absl::CancelledError("Program cancelled during startup"));
   if (!args.calibration_only) {
-    Status(hm::program::ValidateAmdProgramAdmission(launch.configuration, streaming, streaming, streaming, streaming));
+    Status(
+        hm::program::ValidateAmdProgramAdmission(
+            launch.configuration, streaming, streaming, streaming, streaming, streaming));
+    // A launch that makes no rink mask plays the output its saved one was made for.
+    if (launch.stages == LaunchStages::kProgram)
+      Status(hm::program::ValidateSavedOutputRotation(launch.saved_game, rotation));
     if (streaming) {
       Require(
           launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||

@@ -63,6 +63,36 @@ int main() {
             !parse({"--stitching-calibration-only", "--enable-sinks=ENCODE_FILE"}).ok(),
         "Invalid calibration mode was accepted");
     {
+      // `--stitch-rotate-degrees` is the NVIDIA application's option: its reading of the number, and the two
+      // settings that application makes of it, after the launch's own option groups so that it wins over them.
+      const std::string canonical = "stitching.post_stitch_rotate_degrees=";
+      const std::string native = ",pipeline.hmstitcher.post-stitch-rotate-degrees=";
+      auto turned = parse({"--stitch-rotate-degrees=-2.5", "--options=stitching.post_stitch_rotate_degrees=1"});
+      Check(
+          turned.ok() && turned->options.size() == 2 && turned->options.front() == canonical + "1" &&
+              turned->options.back() == canonical + "-2.500000" + native + "-2.500000",
+          "The stitched output's rotation was lost or does not win over an option group");
+      turned = parse({"--stitch-rotate-degrees", " 3 ", "--label", "tilted"});
+      Check(
+          turned.ok() && turned->options.size() == 2 &&
+              turned->options.back() == canonical + "3.000000" + native + "3.000000",
+          "A rotation with spaces around it was not read as the NVIDIA application reads it");
+      Check(parse({}).ok() && parse({})->options.empty(), "A launch without a rotation named one");
+      for (const auto* unread : {"", "three", "3x", "3 degrees", "nan", "inf", "-inf", "1e999"})
+        Check(
+            !parse({std::string("--stitch-rotate-degrees=") + unread}).ok(),
+            "A rotation that is no finite number was accepted");
+      // A benchmark measures the default runner's stitch stage, which does not rotate, so it takes no
+      // rotation: one it accepted would be measured as if it were not there.
+      for (const auto* benchmark : {"--benchmark-stitching", "--benchmark-detection"}) {
+        Check(parse({benchmark, "-t", "5"}).ok(), "A benchmark without a rotation was refused");
+        for (const auto* angle : {"3", "0"})
+          Check(
+              !parse({benchmark, "-t", "5", std::string("--stitch-rotate-degrees=") + angle}).ok(),
+              "A benchmark took a rotation it does not apply");
+      }
+    }
+    {
       // A cleanup opens no sink and takes every application stage; Play takes one of each.
       using hm::program::AmdCleanMode;
       const auto bare = [](const std::vector<std::string>& flags) {

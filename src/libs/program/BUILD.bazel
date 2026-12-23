@@ -263,6 +263,19 @@ cc_test(
             "//src/libs/media:test_mp4", "@mesa_interop", "@mesa_interop//:gstreamer_gl"],
 )
 
+# A paced preview draws every picture it is given: one that falls behind the
+# system clock, and one whose clock is a sound device that keeps no time.
+cc_test(
+    name = "va_program_paced_preview_test",
+    srcs = ["VaProgramPacedPreviewTest.cpp"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "moderate",
+    target_compatible_with = AMD_ONLY,
+    deps = ["//src/libs/gpu:runtime"] + [":va_program_sink", ":gpu", ":va_program_output", ":va_offscreen_display",
+            "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool",
+            "//src/libs/media:test_mp4"],
+)
+
 cc_library(
     name = "amd_program_settings",
     srcs = ["AmdProgramSettings.cpp"],
@@ -488,6 +501,27 @@ cc_test(
 )
 
 cc_library(
+    name = "output_rotation",
+    srcs = ["ProgramOutputRotation.cpp"],
+    hdrs = ["ProgramOutputRotation.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        "//src/libs/common:config_path",
+        "//src/libs/common:game_storage",
+        "//src/libs/stitching:game_config",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "output_rotation_test",
+    srcs = ["ProgramOutputRotationTest.cpp"],
+    deps = [":output_rotation", "//src/libs/stitching:stitching_core"],
+)
+
+cc_library(
     name = "calibration_graph_settings",
     srcs = ["CalibrationGraphSettings.cpp"],
     hdrs = ["CalibrationGraphSettings.h"],
@@ -630,8 +664,8 @@ cc_library(
     hdrs = ["AmdProgramAdmission.h"],
     include_prefix = "hstream/src/libs/program",
     deps = [
-        ":diagnostic_drawing", "//src/libs/common:config_layers", "//src/libs/common:config_path",
-        "//src/libs/detection:tile_inference_config",
+        ":calibration_graph_settings", ":diagnostic_drawing", "//src/libs/common:config_layers",
+        "//src/libs/common:config_path", "//src/libs/detection:tile_inference_config",
     ],
 )
 cc_library(
