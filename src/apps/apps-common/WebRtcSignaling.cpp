@@ -373,9 +373,26 @@ void handle_webrtc_answer(WebRtcSignalServer* state, const gchar* sdp_text) {
   gst_webrtc_session_description_free(answer);
 }
 
+// Asks webrtcbin for this peer's offer once every track has negotiated caps.
+// The caller holds state->mutex.
+bool request_webrtc_offer(WebRtcSignalServer* state) {
+  if (!hstream::webrtc_endpoint_prepare_offer(state->endpoint))
+    return false;
+  GstPromise* promise =
+      gst_promise_new_with_change_func(on_webrtc_offer_created, new WebRtcPeerCallback(state), [](gpointer value) {
+        delete static_cast<WebRtcPeerCallback*>(value);
+      });
+  g_signal_emit_by_name(state->webrtc, "create-offer", NULL, promise);
+  return true;
+}
+
 void schedule_webrtc_offer(WebRtcSignalServer* state) {
   // Calibration may not have produced encoded media yet. Wait for actual caps
   // instead of advertising guessed H.264 profile/level or browser payload IDs.
+  // A peer that replaces one mid-run already has them, so look now and poll
+  // only while that look finds none.
+  if (request_webrtc_offer(state))
+    return;
   state->offer_source = g_timeout_source_new(200);
   g_source_set_callback(
       state->offer_source,
@@ -385,16 +402,11 @@ void schedule_webrtc_offer(WebRtcSignalServer* state) {
         std::lock_guard<std::recursive_mutex> lock(state->mutex);
         if (state->stopped || !state->connection || state->generation != peer->generation)
           return G_SOURCE_REMOVE;
-        if (!hstream::webrtc_endpoint_prepare_offer(state->endpoint))
+        if (!request_webrtc_offer(state.get()))
           return G_SOURCE_CONTINUE;
-        GstPromise* promise = gst_promise_new_with_change_func(
-            on_webrtc_offer_created, new WebRtcPeerCallback(state.get()), [](gpointer value) {
-              delete static_cast<WebRtcPeerCallback*>(value);
-            });
         GSource* source = state->offer_source;
         state->offer_source = nullptr;
         g_source_unref(source);
-        g_signal_emit_by_name(state->webrtc, "create-offer", NULL, promise);
         return G_SOURCE_REMOVE;
       },
       new WebRtcPeerCallback(state),

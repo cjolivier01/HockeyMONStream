@@ -3,7 +3,6 @@
 #include "PreviewRtpGate.h"
 #include "WebRtcEndpoint.h"
 
-#include <gst/video/video-event.h>
 #include <nvbufsurface.h>
 
 #include <climits>
@@ -17,28 +16,44 @@ bool fail(std::string* error, const char* message) {
   return false;
 }
 
-GstPadProbeReturn admit(GstPad* pad, GstPadProbeInfo* info, gpointer data) noexcept {
+// nvv4l2h264enc drops GStreamer's force-key-unit events, downstream and
+// upstream, on x86 DeepStream 9.1.1 and 9.2: without this a new peer or route
+// waited for the periodic IDR, up to idr_interval frames. Its one-shot
+// force-idr property does make an IDR, and it is the frame after the one being
+// admitted. The element declares the property changeable only in NULL or
+// READY and honours it while playing all the same; GStreamer does not enforce
+// that flag, and only selected_preview_stream_gpu_test would notice a release
+// that did.
+struct Admission {
+  std::shared_ptr<TransportMonitor> monitor;
+  // Borrowed: the target removes its probes before it releases the bin.
+  GstElement* encoder;
+  GstElement* gate;
+  // Streaming thread only. The previous admitted frame asked for an IDR.
+  bool requested{false};
+};
+
+GstPadProbeReturn admit(GstPad*, GstPadProbeInfo* info, gpointer data) noexcept {
+  auto& admission = *static_cast<Admission*>(data);
   try {
-    auto& monitor = **static_cast<std::shared_ptr<TransportMonitor>*>(data);
     auto* buffer = GST_PAD_PROBE_INFO_BUFFER(info);
-    const auto result = monitor.Admit(buffer ? frame_identity(buffer) : nullptr);
+    const auto result = admission.monitor->Admit(buffer ? frame_identity(buffer) : nullptr);
     if (!result.accepted)
       return GST_PAD_PROBE_DROP;
-    if (result.force_keyframe) {
-      // The key-unit count is only a request label, not the 64-bit route/peer
-      // identity. The native encoder must emit a real IDR before RTP admission.
-      const auto count = static_cast<guint>(monitor.counters().keyframe_requests + 1);
-      const bool accepted = gst_pad_send_event(
-          pad,
-          gst_video_event_new_downstream_force_key_unit(
-              GST_BUFFER_PTS(buffer), GST_CLOCK_TIME_NONE, GST_BUFFER_PTS(buffer), TRUE, count));
-      monitor.KeyframeRequest(accepted);
-      if (!accepted)
-        return GST_PAD_PROBE_DROP;
+    // A frame that follows a request is the IDR, so it does not ask again
+    // while the endpoint takes packets. While the endpoint is closed nothing
+    // is delivered and every frame asks: the first frame after it opens is
+    // then already an IDR. The gate's state lock is taken with this pad's
+    // stream lock held; nothing that holds that lock may wait on this thread.
+    const bool request = result.force_keyframe && !(admission.requested && rtp_gate_is_open(admission.gate));
+    admission.requested = request;
+    if (request) {
+      g_object_set(admission.encoder, "force-idr", TRUE, nullptr);
+      admission.monitor->KeyframeRequest(true);
     }
     return GST_PAD_PROBE_OK;
   } catch (...) {
-    (**static_cast<std::shared_ptr<TransportMonitor>*>(data)).ProbeFailure();
+    admission.monitor->ProbeFailure();
     return GST_PAD_PROBE_DROP;
   }
 }
@@ -163,14 +178,15 @@ std::unique_ptr<WebPreviewTarget> WebPreviewTarget::Create(
 bool WebPreviewTarget::Probe(
     GstElement* element,
     const char* name,
-    GstPadProbeType type,
-    GstPadProbeCallback callback) {
+    GstPadProbeCallback callback,
+    gpointer data,
+    GDestroyNotify destroy) {
   auto* pad = gst_element_get_static_pad(element, name);
-  if (!pad)
+  if (!pad) {
+    destroy(data);
     return false;
-  auto* hold = new std::shared_ptr<TransportMonitor>(monitor_);
-  const auto id = gst_pad_add_probe(
-      pad, type, callback, hold, [](gpointer data) { delete static_cast<std::shared_ptr<TransportMonitor>*>(data); });
+  }
+  const auto id = gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, callback, data, destroy);
   if (!id) {
     gst_object_unref(pad);
     return false;
@@ -216,6 +232,10 @@ bool WebPreviewTarget::Build(const WebPreviewConfig& c, SurfacePainter painter, 
     if (!g_object_class_find_property(G_OBJECT_GET_CLASS(encoder), property))
       return fail(error, "GPU H.264 encoder lacks a required low-latency property");
   }
+  auto* force_idr = g_object_class_find_property(G_OBJECT_GET_CLASS(encoder), "force-idr");
+  if (!force_idr || G_PARAM_SPEC_VALUE_TYPE(force_idr) != G_TYPE_BOOLEAN || !(force_idr->flags & G_PARAM_WRITABLE) ||
+      (force_idr->flags & G_PARAM_CONSTRUCT_ONLY))
+    return fail(error, "GPU H.264 encoder cannot be asked for an IDR while it runs");
   g_object_set(
       convert,
       "gpu-id",
@@ -300,8 +320,16 @@ bool WebPreviewTarget::Build(const WebPreviewConfig& c, SurfacePainter painter, 
     gst_object_unref(input);
   if (output)
     gst_object_unref(output);
-  if (!linked || !Probe(encoder, "sink", GST_PAD_PROBE_TYPE_BUFFER, admit) ||
-      !Probe(au, "src", GST_PAD_PROBE_TYPE_BUFFER, encoded))
+  if (!linked ||
+      !Probe(
+          encoder,
+          "sink",
+          admit,
+          new Admission{monitor_, encoder, rtp_gate_},
+          [](gpointer data) { delete static_cast<Admission*>(data); }) ||
+      !Probe(au, "src", encoded, new std::shared_ptr<TransportMonitor>(monitor_), [](gpointer data) {
+        delete static_cast<std::shared_ptr<TransportMonitor>*>(data);
+      }))
     return fail(error, "Could not attach GPU preview transport and identity probes");
   return true;
 }

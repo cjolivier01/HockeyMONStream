@@ -519,6 +519,27 @@ reopened valve. Deferred requests carry both the peer identity and endpoint
 connection revision; stale requests cannot reopen either gate. Legacy static
 WebRTC outputs retain their automatic connection gating.
 
+The target asks for that IDR through the encoder's one-shot `force-idr`
+property, and refuses to build on an encoder without it. `nvv4l2h264enc` drops
+GStreamer's force-key-unit events in both directions on x86 DeepStream 9.1.1
+and 9.2, so a route or peer change used to wait for the periodic IDR: up to
+`web_preview.idr_interval` frames, one second as shipped. The property makes
+the frame after the one being admitted an IDR. The element declares it
+changeable only in NULL or READY and honours it while playing on both
+versions; GStreamer does not enforce that flag, so a release that started to
+would put the preview back to waiting for the periodic IDR, and the hardware
+test below is what would show it. A frame that follows a request
+therefore does not ask again while the endpoint takes packets; while the
+endpoint is closed every admitted frame asks, so the first frame after it opens
+is already an IDR. The identity ledger retires a rejected delta with the frames
+admitted before it and keeps the ones admitted after it, one of which is that
+IDR. `selected_preview_stream_gpu_test` sets the periodic interval longer than
+its fixture: on an RTX 5090 it makes five requests and loses four to six
+frames across its route and peer changes. With the request put back to the
+event it fails, with at least 86 requests unanswered. A browser's PLI still
+arrives as an upstream key-unit event, which this encoder also drops, so
+recovery from packet loss still waits for the periodic IDR.
+
 Connection callbacks never wait on the output barrier, since transport teardown
 may be joining them. After the parent reaches NULL, target destruction retires
 readiness requests and joins the bounded worker; deferred endpoint/peer bindings
@@ -645,6 +666,9 @@ returns `{"type":"answer","sdp":"..."}`. ICE messages retain `type: candidate`,
 description is installed. Offering the actual encoder payload IDs and H.264
 profile/level avoids browser-selected RTP mappings and packet repayloading. A
 browser connecting during calibration waits for real caps before negotiation.
+The sender looks for those caps when the peer connects and then every 200 ms.
+The first look used to come 200 ms after the connection, which delayed every
+peer that replaced one mid-run although its caps were already known.
 The web client and native sender must be deployed together; browser-initiated
 offers are no longer the signaling protocol.
 
