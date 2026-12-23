@@ -3523,6 +3523,99 @@ arguments. Use a disposable game with an unreviewed saved mask. Each case
 waits for the editor's ready record, sends the signal, and checks that the
 original mask survives while the review directory and game owner are released.
 
+### Rink map editor's mask run
+
+**Rink map and goals…** proposes board lines from the game's saved ice mask.
+When that mask is missing, or does not fit the saved calibration, **Use rink
+mask** has the build's own CLI make one. In a ROCm desktop that is the AMD
+CLI, with the command line the NVIDIA desktop gives its runner:
+
+```sh
+hstream-cli -g <game> -c configs/ds_hockey_app_config.yaml \
+  --enable-sources=URI-MULTIPLE --enable-sinks=FAKE \
+  --stitching-calibration-only --stitching-calibration-with-ice-mask --time-limit=1
+```
+
+The run resumes the completed alignment under its saved owner, makes the mask
+at the configured time, publishes it and plays one second of the panorama
+into the `FAKE` sink. It claims the game for itself, as any standalone run
+does, and removes none of the alignment. The editor shows each
+`HSTREAM_CALIBRATION ... message=` record as progress. From the AMD runner an
+operator sees "Looking for the ice surface in the stitched panorama", "Ice
+surface calibration is ready", "Starting playback" and "Playback restarted".
+The runner also reports "Stitching calibration complete", which "Starting
+playback" replaces at once. The NVIDIA runner says "Preparing mask at
+recording time ..." first and words its last records differently. When the
+run has ended, the editor opens the published mask again and checks its
+generation and dimensions before it uses it; a run that ends well is not
+taken as proof of a mask.
+
+On a private copy of a two-camera recording with a completed, leveled NONA
+calibration, the editor prepared a missing mask and a stale one on the Radeon
+780M (29 s for each check) and on the RX 9060 XT (40 s and 38 s) and added the
+far-board line and the near-board arc. Pressed when the progress said "Looking
+for the ice surface", **Stop** ended the run in 1.9 s and 2.1 s and left no
+owner and no mask, and the next **Use rink mask** prepared the mask.
+Through the desktop window (`HSTREAM_UI_E2E_RINK_MAP_MASK`) two of these ran
+on each GPU, a missing mask and a Stop: the suggestions were added, and the
+stopped run left no owner.
+
+**Stop** asks the run to end and waits for it. The run has claimed the game,
+and only a run that ends by itself gives the game back: one that is killed
+leaves `_hockeymon/game-operation.yaml` naming a dead process, and the game
+then needs **Review ownership**. The editor used to kill the run half a
+second after asking. The AMD CLI ends a cancellation by itself, but needs
+longer than that from the mask stage on: 2.8 s on the Radeon 780M and 2.1 s
+on the RX 9060 XT while the rink model's session is being made, and 0.6 s
+and 0.9 s at two later points on the RX 9060 XT. The editor now
+gives a stopped run `workflow.shutdown_timeout_seconds` from the baseline,
+through the second `hm::run_command` in `common/Process.h`, which takes the
+time between SIGTERM and SIGKILL; every other caller keeps half a second.
+The AMD CLI gives its own helpers that same time before it gives up its
+claim, so a run that needed all of it would be killed as it finished. A mask
+run starts no helper that lives that long.
+
+What a stopped or failed run leaves: the alignment, its owner and
+`status: complete` as they were, no mask, and no claim. The record's
+`rink_mask_status` keeps the value it had, where the NVIDIA configurator has
+already written `pending`; the next run on either backend checks the mask
+file itself and makes the mask.
+
+A run that fails ends as a failure: the editor shows what the runner said
+and keeps the marks, and the game has no owner. Before this change a failure
+in the mask pass, such as a rink model that is named and absent, hung the CLI
+on the RX 9060 XT host (GStreamer 1.24.2): it reported the failure, then
+never finished stopping its graph and did not answer a stop. The videoprep
+element kept every input its algorithm turned down after the failure. A batch
+holds one buffer from each camera converter's pool, those pools hold
+`runtime.amd.reader_queue_frames` buffers (two), and with two batches kept
+both camera threads waited for a pool buffer while the source bin was being
+stopped. `gst_videoprep_submit_input_buffer` now releases an input that is
+turned down, as `GstBaseTransform` expects of the function it hands the buffer
+to. NVIDIA builds compile the same line. `videoprep_element_test` fails its
+algorithm, hands the element one more input and requires its release.
+With the release the failing run ends with an error on the RX 9060 XT host,
+as it does on the Radeon 780M host (GStreamer 1.28.2, where it also ended
+before); the editor reports it, and the next **Use rink mask** prepares the
+mask.
+
+Limits. The checks used one recording, on the shared NFS home, and the
+desktop window ran under Xvfb. After a Stop the editor says "Stopped.
+Previous marks are retained." whether the run ended by itself or had to be
+killed, so a run that outlived its time leaves the game owned without the
+editor saying so; none did here. On NVIDIA every stopped run is of that kind:
+see [Seen along the way](gpu-backend-parity-design.md#seen-along-the-way).
+
+`rink_map_dialog_test` holds the editor's side on every build: the command
+line, that the AMD option parser reads it as this run, the runner's directory
+and environment, the progress, a stopped run that needs a second and a half,
+that the time it gets is the baseline's and that a baseline without one
+starts no run, a failing run, and a run that publishes nothing. Its
+`--prepare-mask` mode runs the real thing on a private copy, and
+`HSTREAM_UI_E2E_RINK_MAP_MASK=1` does so through the desktop window; see
+[the rink map's checks](rink-map.md#checks) and
+[the desktop's](hstream-ui-e2e-testing.md#rink-map-editors-mask-assistance).
+
 ### Independent scoreboard recording
 
 The optional scoreboard-only camera uses the shared bounded `CameraSession`, VA
