@@ -209,6 +209,10 @@ int main() {
     LiveRotationRun nameless = program;
     nameless.hugin_generation.clear();
     Check(absl::IsInvalidArgument(admit(nameless, Epoch(4, "turn", kNoCorners)).status()), "No calibration");
+    // A run without a canvas: the library would name its output as a game of older software names one.
+    LiveRotationRun sizeless = program;
+    sizeless.width = sizeless.height = 0;
+    Check(absl::IsInvalidArgument(admit(sizeless, Epoch(4, "turn", kNoCorners)).status()), "No canvas");
     Check(absl::IsInvalidArgument(admit(program, "turn").status()), "A value that is no epoch");
     // A rotation NVIDIA's stitcher is not given unchanged: Program's stitcher would make its mask, and none
     // is made for such an angle. Stitched playback, which makes none, is held to the game as before.
@@ -276,18 +280,21 @@ int main() {
     std::ofstream(cameras / "left.mp4") << "left camera";
     std::ofstream(cameras / "right.mp4") << "right camera";
     const hm::stitching::RinkMaskInputLimits limits{1 << 20, 1 << 20};
-    const auto keep = [&](uint32_t width, const char* format) {
+    const auto keep = [&](uint32_t width,
+                          const char* format,
+                          uint32_t height = kHeight,
+                          const std::string& calibration = {}) {
       hm::stitching::RinkMaskInputDescription frame;
       frame.width = width;
-      frame.height = kHeight;
+      frame.height = height;
       frame.format = format;
-      frame.hugin_generation = hugin;
+      frame.hugin_generation = calibration.empty() ? hugin : calibration;
       frame.hugin_fingerprint = std::string(64, 'a');
       frame.frame.selection = "-00:00:01";
       frame.frame.recording_time_ns = 5000000000ULL + width;
       frame.frame.sources = {{{cameras / "left.mp4", 12.5}, {cameras / "right.mp4", 13.5}}};
       const size_t pixel = std::strcmp(format, "rgba8") == 0 ? 4 : 8;
-      const std::vector<unsigned char> pixels(size_t(width) * kHeight * pixel, 7);
+      const std::vector<unsigned char> pixels(size_t(width) * height * pixel, 7);
       const auto kept = hm::stitching::PublishRinkMaskInput(
           game, frame, limits, [&](uint32_t first, uint32_t rows, void* out, size_t row_bytes) {
             std::memcpy(out, pixels.data() + size_t(first) * row_bytes, size_t(rows) * row_bytes);
@@ -310,7 +317,12 @@ int main() {
     LiveRotationRun timed = program;
     timed.kept_frame_format = "half4-bits";
     const std::string usable = keep(kWidth, "half4-bits"), narrow = keep(64, "half4-bits"),
-                      eight_bit = keep(kWidth, "rgba8");
+                      eight_bit = keep(kWidth, "rgba8"), low = keep(kWidth, "half4-bits", 16),
+                      foreign = keep(kWidth, "half4-bits", kHeight, hugin + "another");
+    // A directory in the store that no frame's name could be: the usable frame under 64 other characters.
+    const fs::path store = game / "_hockeymon" / "rink-mask-input";
+    const std::string misnamed(64, 'g');
+    fs::copy(store / usable, store / misnamed, fs::copy_options::recursive);
     authorize(4, "timed");
     const std::string epoch = Epoch(4, "timed", kNoCorners);
     const auto refused = [&](const LiveRotationRun& run, const char* word) {
@@ -330,6 +342,12 @@ int main() {
     Check(refused(timed, "another calibration, canvas or precision"), "A kept frame of another canvas");
     refer(eight_bit);
     Check(refused(timed, "another calibration, canvas or precision"), "A kept frame of another precision");
+    refer(low);
+    Check(refused(timed, "another calibration, canvas or precision"), "A kept frame of another canvas height");
+    refer(foreign);
+    Check(refused(timed, "another calibration, canvas or precision"), "A kept frame of another calibration");
+    refer(misnamed);
+    Check(refused(timed, "kept no recording frame"), "A name of 64 characters that are no frame's");
     // A description this cannot read is the stitcher's to judge.
     refer(usable);
     std::ofstream(game / "_hockeymon" / "rink-mask-input" / usable / "manifest.yaml") << "version: [";

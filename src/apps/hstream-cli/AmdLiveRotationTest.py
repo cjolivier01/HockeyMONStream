@@ -17,10 +17,12 @@ import hashlib
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 
@@ -42,6 +44,8 @@ OPTIONS = [
     "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml"]
 EPOCH = "hmstitcher0 stitched-output-epoch="
 MASK_DONE = "HSTREAM_CALIBRATION stage=rink-mask status=complete"
+# The stitcher announces a completed mask once in a run. Its own line says each one it made.
+MASK_MADE = "Rink-mask inference/publication: elapsed-ms="
 # The commit of a rotation that retires saved corners marks them so, and the mark stays after the mask's
 # publication on both backends.
 RETIRED = "stitched_output_pending_scoreboard_polygon_invalidated"
@@ -84,6 +88,10 @@ def frames(log):
     return sum(line.startswith("HSTREAM_AMD_FRAME ") for line in log)
 
 
+def masks_made(log):
+    return sum(line.startswith(MASK_MADE) and line.rstrip().endswith("status=OK") for line in log)
+
+
 def said(log, text):
     return [line.rstrip("\n") for line in log if line.startswith(text)]
 
@@ -120,6 +128,31 @@ class Game:
 
     def claimed(self):
         return (self.state / "game-operation.yaml").exists()
+
+
+def started_with(argument):
+    """The process this test started with `argument`, and the processes that one started."""
+    def children(pid):
+        found = []
+        try:
+            for task in Path("/proc/%s/task" % pid).iterdir():
+                found += [int(child) for child in (task / "children").read_text().split()]
+        except OSError:  # A thread or a process that has ended.
+            pass
+        return found
+
+    def arguments(pid):
+        try:
+            return Path("/proc/%d/cmdline" % pid).read_bytes().split(b"\0")
+        except OSError:
+            return []
+
+    runs = [pid for pid in children("self") if argument.encode() in arguments(pid)]
+    assert len(runs) == 1, ("Not one run was started with " + argument, runs)
+    family = list(runs)
+    for pid in family:
+        family += children(pid)
+    return family
 
 
 def line_starting(text):
@@ -272,9 +305,10 @@ def main():
             return dict(frames=frames(log), checked_ms=checked, pause_s=round(state["prepared"] - state["asked"], 3))
 
         def refused():
-            """An epoch the game does not back, and one that is not the last of its command, change nothing."""
+            """An epoch the game does not back, one that is not the last of its command, and one whose command
+            cannot be applied, change nothing."""
             write_corners()
-            before = game.picture()
+            before, rotation = game.picture(), game.rotation()
             desk, state = Desk(desk_tool, game.directory, env), {}
 
             def superseded(_):
@@ -292,22 +326,35 @@ def main():
             def not_last(line):
                 assert "the last of its command" in line, line
                 assert desk.ask("rollback b3") == "rolled-back b3 restored=none"
-                return None
+                # An epoch the game backs, behind an assignment that cannot be applied: the run has admitted
+                # the epoch by the time the command fails, and the stitcher is not given it.
+                state["unapplied"], authorized = desk.authorize(7, "b4")
+                assert authorized, state
+                return "@set-properties hmstitcher0 exposure=much;%s%s" % (EPOCH, state["unapplied"])
+
+            def forgotten(line):
+                assert line.startswith("runtime command failed: hmstitcher0 exposure"), line
+                assert desk.ask("rollback b4") == "rolled-back b4 restored=none"
+                # A run that still held the epoch would refuse a seek, as it does while a rotation is pending.
+                return "@seek 0 7"
 
             failure = "runtime command failed: hmstitcher0 stitched-output-epoch: "
             steps = [
                 ("HSTREAM_AMD_FRAME sequence=10 ", superseded),
                 (line_starting(failure), rolled_back),
                 (line_starting(failure), not_last),
+                (line_starting("runtime command failed: "), forgotten),
+                ("HSTREAM_SEEK status=ok generation=7 ", None),
                 (after_frames(10), "@quit"),
             ]
             try:
                 log = played(dialogue(launch(), env, steps), steps, "a refused rotation")
             finally:
                 desk.close()
-            assert game.rotation() == 5 and game.picture() == before and not game.pending(), game.saved()["rink"]
+            assert game.rotation() == rotation and game.picture() == before and not game.pending(), game.saved()["rink"]
             assert game.corners() == yaml.safe_load(CORNERS), "A refused rotation did not leave the corners"
             assert MASK_DONE not in "".join(log) and not said(log, "HSTREAM_AMD_ROTATION "), "A refused epoch did something"
+            assert "runtime property hmstitcher0 exposure=much" not in "".join(log), "An unusable value was applied"
             assert "runtime property hmstitcher0 exposure=0.2" not in "".join(log), "Part of a refused command was applied"
             return dict(frames=frames(log))
 
@@ -344,7 +391,7 @@ def main():
                 desk.close()
             assert game.rotation() == 9 and game.picture() != before and not game.pending(), game.saved()["rink"]
             dropped = said(log, "HSTREAM_AMD_ROTATION status=dropped pairs=")
-            return dict(frames=frames(log), masks=len(said(log, MASK_DONE)),
+            return dict(frames=frames(log), masks=masks_made(log),
                         dropped=int(dropped[0].rsplit("=", 1)[1]) if dropped else 0)
 
         def stopped():
@@ -659,8 +706,7 @@ def main():
             assert lost and int(lost[1]) > 0, "No pair was dropped under the superseded publication"
             complete = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) ", text, re.M)
             assert complete and int(complete[1]) == frames(log), (complete and complete[1], frames(log))
-            # The archive holds the frames that were stitched and decodes whole. The dropped pairs' time is in
-            # it without pictures, so the two tracks' lengths are reported and not held to each other here.
+            # The archive holds the frames that were stitched and decodes whole.
             streams = json.loads(subprocess.check_output(
                 ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(archive)], text=True, timeout=20))
             lengths = {stream["codec_type"]: float(stream["duration"]) for stream in streams["streams"]}
@@ -668,8 +714,300 @@ def main():
             assert int(video["nb_frames"]) == int(complete[1]), (video["nb_frames"], complete[1])
             subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(archive), "-f", "null", "-"],
                            stdout=subprocess.DEVNULL, check=True, timeout=60)
+            # Each picture is shown at its own pair's time, so the dropped pairs' time is a gap between two
+            # pictures, and the sound goes on through it: picture and sound stay together after the gap. The
+            # length a container gives its video track is another matter, and is reported.
+            numerator, denominator = (int(part) for part in video["r_frame_rate"].split("/"))
+            frame = denominator / numerator
+            pairs = [int(re.search(r" time-ns=(\d+)", line)[1]) for line in said(log, "HSTREAM_AMD_FRAME ")]
+            expected = [(pair - pairs[0]) / 1e9 for pair in pairs]
+            packets = json.loads(subprocess.check_output(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,dts_time",
+                 "-of", "json", str(archive)], text=True, timeout=20))["packets"]
+            shown = sorted(float(packet["pts_time"]) for packet in packets)
+            decoded = sorted(float(packet["dts_time"]) for packet in packets)
+            assert len(shown) == len(expected) and all(abs(a - b) < 0.001 for a, b in zip(shown, expected)), (
+                "A picture is not at its pair's time", shown, expected)
+
+            def steps_of(times):
+                return [round((b - a) / frame) for a, b in zip(times, times[1:])]
+
+            assert sorted(set(steps_of(shown))) == [1, 1 + int(lost[1])], ("The dropped pairs left no gap", steps_of(shown))
+            assert abs(lengths["audio"] - (expected[-1] + frame)) < 0.001, ("The sound does not end with the last picture",
+                                                                           lengths, expected[-1] + frame)
             return dict(frames=int(complete[1]), dropped=int(lost[1]), lengths=lengths,
+                        gap_after_picture=steps_of(shown).index(1 + int(lost[1])),
+                        decode_times_have_the_gap=1 + int(lost[1]) in steps_of(decoded),
                         answer_s=round(state["answered"] - state["asked"], 3))
+
+        def dropped_then_sought():
+            """A seek after dropped pairs: the pairs dropped before it are still counted at the run's end."""
+            desk, state = Desk(desk_tool, game.directory, env), {}
+
+            def first(_):
+                state["first"], _ = desk.authorize(1, "t1")
+                return "@set-properties " + EPOCH + state["first"]
+
+            def committed(_):
+                desk.ask("commit t1")
+                return None
+
+            def superseded_in_the_pass(_):
+                state["second"] = desk.ask("supersede 3 t2").split(" epoch=", 1)[1]
+                return "@set-properties " + EPOCH + state["second"]
+
+            def both(_):
+                desk.ask("commit t2")
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", first),
+                (lambda line: line == "runtime property " + EPOCH + state["first"] + "\n", committed),
+                ("HSTREAM_TIMING scope=calibration step=mask-readback ", superseded_in_the_pass),
+                (lambda line: line == "runtime property " + EPOCH + state["second"] + "\n", both),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == 3, "@seek 0 9"),
+                ("HSTREAM_SEEK status=ok generation=9 ", None),
+                (after_frames(10), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(), env, steps), steps, "a seek after dropped pairs")
+            finally:
+                desk.close()
+            text = "".join(log)
+            assert game.rotation() == 3 and not game.pending(), game.saved()["rink"]
+            assert "Field-mask publication superseded" in text, "The first publication was not superseded"
+            lost = re.search(r"^HSTREAM_AMD_ROTATION status=dropped pairs=(\d+)$", text, re.M)
+            assert lost and int(lost[1]) > 0, "The pairs dropped before the seek were not counted at the end"
+            complete = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) ", text, re.M)
+            assert complete and int(complete[1]) == frames(log), (complete and complete[1], frames(log))
+            return dict(frames=int(complete[1]), dropped=int(lost[1]))
+
+        def same_then_other(wait, first, second, name):
+            desk, state = Desk(desk_tool, game.directory, env), {}
+
+            def turn(_):
+                state["first"], authorized = desk.authorize(first, name + "1")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["first"]
+
+            def committed(_):
+                desk.ask("commit %s1" % name)
+                return None
+
+            def same(_):
+                # The desktop's own call for the angle the completed output has. Its authorization comes back
+                # empty, and the desktop then sends the epoch without one.
+                state["same"], authorized = desk.authorize(first, name + "2")
+                assert not authorized, state
+                return "@set-properties " + EPOCH + state["same"]
+
+            def other(_):
+                # The desktop authorizes the next change as soon as that command is answered, which is before a
+                # frame of the unnamed epoch has reached the mask's reader.
+                state["other"], authorized = desk.authorize(second, name + "3")
+                assert authorized, state
+                time.sleep(wait)
+                return "@set-properties " + EPOCH + state["other"]
+
+            def other_committed(_):
+                desk.ask("commit %s3" % name)
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", turn),
+                (lambda line: line == "runtime property " + EPOCH + state["first"] + "\n", committed),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == first, None),
+                (after_frames(10), same),
+                (lambda line: line == "runtime property " + EPOCH + state["same"] + "\n", other),
+                (lambda line: line == "runtime property " + EPOCH + state["other"] + "\n", other_committed),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == second, None),
+                (after_frames(10), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(), env, steps), steps, "the same rotation and then another")
+            finally:
+                desk.close()
+            assert game.rotation() == second and not game.pending(), game.saved()["rink"]
+            unnamed = said(log, "HSTREAM_AMD_ROTATION status=admitted degrees=%g authorization=none " % first)
+            assert len(unnamed) == 1 and masks_made(log) == 2, (unnamed, said(log, MASK_MADE))
+            return dict(frames=frames(log), masks=masks_made(log))
+
+        def same_again():
+            """The control set to the angle the output has, and to another at once: the run plays on."""
+            return same_then_other(0.0, 4, 6, "n")
+
+        def same_again_later():
+            """The same, with the next epoch a moment after its authorization: frames without an authorization
+            reach the mask's reader while that authorization is pending."""
+            return same_then_other(0.4, 8, 10, "o")
+
+        def end_deadline():
+            """A Stop behind a mask waits for the mask without a deadline, and for the rest of the run within one."""
+            limit_ms = 3000
+            short = "--options=runtime.amd.operation_timeout_ms=%d" % limit_ms
+            ending = "HSTREAM_AMD_ROTATION status=ending"
+
+            def stand_still():
+                # The run's processes stopped for longer than the deadline: a wait that counts is late after it.
+                family = started_with(short)
+                for pid in family:
+                    os.kill(pid, signal.SIGSTOP)
+                time.sleep(limit_ms / 1000 + 1)
+                for pid in family:
+                    os.kill(pid, signal.SIGCONT)
+
+            def stopped_behind(degrees, name, during_mask):
+                desk, state = Desk(desk_tool, game.directory, env), {}
+
+                def turn(_):
+                    state["epoch"], _ = desk.authorize(degrees, name)
+                    return "@set-properties " + EPOCH + state["epoch"]
+
+                def committed(_):
+                    desk.ask("commit " + name)
+                    return None
+
+                def stop(_):
+                    # The worker has read the stitched frame back, and the model's seconds are ahead of it.
+                    if during_mask:
+                        state["still"] = threading.Timer(0.5, stand_still)
+                        state["still"].start()
+                    return "@quit"
+
+                def mask_made(_):
+                    if not during_mask:
+                        stand_still()
+                    return None
+
+                steps = [
+                    ("HSTREAM_AMD_FRAME sequence=10 ", turn),
+                    (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
+                    ("HSTREAM_TIMING scope=calibration step=mask-readback ", stop),
+                    (ending, mask_made),
+                ]
+                try:
+                    code, log, taken = dialogue(launch(short), env, steps)
+                finally:
+                    if "still" in state:
+                        state["still"].join()
+                    desk.close()
+                text = "".join(log)
+                assert SHARED_GRAPH in text and MASK_DONE in text, (name, text[-5000:])
+                assert game.rotation() == degrees and not game.pending(), game.saved()["rink"]
+                return code, text, taken == len(steps)
+
+            late = "Timed out draining streaming Program graph"
+            # Stood still while the mask was being made: no deadline was counting, and the run ends as it should.
+            code, text, told = stopped_behind(12, "p1", during_mask=True)
+            assert late not in text, ("The wait for the mask had a deadline", text[-5000:])
+            lost = re.search(r"^HSTREAM_AMD_ROTATION status=dropped pairs=(\d+)$", text, re.M)
+            assert code == 0 and lost and int(lost[1]) > 0, (code, text[-5000:])
+            assert told and text.index(MASK_DONE) < text.index(ending), ("The mask's end was not said", text[-5000:])
+            # Stood still once the changed output's first frame has left the stitcher: the drain is late. The
+            # stop can land after the drain where that takes no time at all, and is then tried again.
+            for attempt, degrees in enumerate((14, 16, 18)):
+                code, text, told = stopped_behind(degrees, "p%d" % (attempt + 2), during_mask=False)
+                assert told, ("The mask's end was not said", text[-5000:])
+                if code != 0:
+                    assert late in text, text[-5000:]
+                    return dict(dropped=int(lost[1]), attempts=attempt + 1)
+            raise AssertionError("A drain that stood still for longer than its deadline was not reported")
+
+        def archive_turned_twice():
+            """With a stitched archive a queue stands between the stitcher and the mask's reader. A second
+            rotation asked for as the first one's mask is published waits for the first one's frames."""
+            program, panorama = root / "twice-program.mp4", root / "twice-stitched.mp4"
+            desk, state = Desk(desk_tool, game.directory, env), {}
+
+            def first(_):
+                state["first"], _ = desk.authorize(20, "r1")
+                return "@set-properties " + EPOCH + state["first"]
+
+            def committed(_):
+                desk.ask("commit r1")
+                return None
+
+            def second(_):
+                # The desktop's authorization waits for the artifacts through the first mask, and lands here.
+                state["second"], authorized = desk.authorize(22, "r2")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["second"]
+
+            def both(_):
+                desk.ask("commit r2")
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", first),
+                (lambda line: line == "runtime property " + EPOCH + state["first"] + "\n", committed),
+                (MASK_DONE, second),
+                (lambda line: line == "runtime property " + EPOCH + state["second"] + "\n", both),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == 22, None),
+                (after_frames(10), "@quit"),
+            ]
+            try:
+                log = played(
+                    dialogue(launch("--options=video_out.output_video_path=" + str(program),
+                                    "--options=pipeline.sink5.output-file=" + str(panorama),
+                                    # The scaling filter the streaming runner's own structural file names.
+                                    "--options=pipeline.sink5.interpolation-method=default",
+                                    sinks="ENCODE_FILE,ENCODE_STITCHED_FILE"), env, steps),
+                    steps, "two rotations with a stitched archive")
+            finally:
+                desk.close()
+            text = "".join(log)
+            assert game.rotation() == 22 and not game.pending(), game.saved()["rink"]
+            assert masks_made(log) == 2, said(log, MASK_MADE)
+            complete = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) ", text, re.M)
+            assert complete and int(complete[1]) == frames(log), (complete and complete[1], frames(log))
+            for archive in (program, panorama):
+                streams = json.loads(subprocess.check_output(
+                    ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(archive)], text=True, timeout=20))
+                video = next(stream for stream in streams["streams"] if stream["codec_type"] == "video")
+                assert int(video["nb_frames"]) == int(complete[1]), (archive.name, video["nb_frames"], complete[1])
+                subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(archive), "-f", "null", "-"],
+                               stdout=subprocess.DEVNULL, check=True, timeout=120)
+            lost = re.search(r"^HSTREAM_AMD_ROTATION status=dropped pairs=(\d+)$", text, re.M)
+            return dict(frames=int(complete[1]), dropped=int(lost[1]) if lost else 0)
+
+        def automatic_mask():
+            """A mask of the first frame the stitcher comes to, not of a selected time: the changed output's
+            mask is made from the frame being stitched, and the game keeps no frame for it."""
+            auto = "--options=stitching.rink_mask_frame_time=auto"
+
+            def selection():
+                return (game.saved()["rink"].get("mask_frame") or {}).get("selection", "auto")
+
+            # The saved mask is of a selected time. This launch makes the automatic one first.
+            made = subprocess.run(launch(auto, seconds=1), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, timeout=600)
+            assert made.returncode == 0 and selection() == "auto", (made.returncode, selection(), made.stdout[-4000:])
+            before, rotation = game.picture(), game.rotation()
+            desk, state = Desk(desk_tool, game.directory, env), {}
+
+            def turn(_):
+                state["epoch"], authorized = desk.authorize(rotation + 3, "s1")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["epoch"]
+
+            def committed(_):
+                desk.ask("commit s1")
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", turn),
+                (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
+                (MASK_DONE, None),
+                (after_frames(10), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(auto), env, steps), steps, "a rotation of an automatic mask")
+            finally:
+                desk.close()
+            assert game.rotation() == rotation + 3 and game.picture() != before and not game.pending(), game.saved()["rink"]
+            assert selection() == "auto", game.saved()["rink"].get("mask_frame")
+            assert "step=mask-reload " not in "".join(log), "An automatic mask was made from a kept frame"
+            return dict(frames=frames(log))
 
         def default_runner():
             """The default runner has no rotation during Play: it refuses the epoch, and the run goes on."""
@@ -714,7 +1052,8 @@ def main():
         # The last case leaves the saved mask unrotated: the others launch at the saved mask's rotation, and
         # would then run on the default runner.
         cases = (turned, refused, superseded, stopped, stitched, unchanged, abandoned, rink_layer, recorded,
-                 seek_camera, dropped, default_runner)
+                 seek_camera, dropped, dropped_then_sought, same_again, same_again_later, end_deadline,
+                 archive_turned_twice, automatic_mask, default_runner)
         unknown = set(only) - {function.__name__ for function in cases}
         assert not unknown, ("No such case", sorted(unknown))
         for function in cases:

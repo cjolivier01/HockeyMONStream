@@ -137,6 +137,34 @@ int main() {
       Check(!epochs.Stitched(140, turned).ok(), "A frame after the end");
     }
     {
+      // A pair's place counts every pair before it, the dropped ones too. Turned and turned back after a
+      // pair the stitcher dropped: a pair given after the second change is the newest epoch's.
+      OutputEpochs epochs(launch);
+      next_time = 100;
+      Submit(epochs, 3);
+      const auto first = epochs.Stitched(100, launch), third = epochs.Stitched(120, launch);
+      Check(first.ok() && third.ok() && *third == 1 && epochs.dropped() == 1, "One pair passed over");
+      epochs.Admit(turned);
+      epochs.Admit(launch);
+      Submit(epochs, 1);
+      Check(
+          epochs.Stitched(130, launch).ok() && !epochs.pending(),
+          "A pair given after a dropped one was taken for the epoch before the change");
+    }
+    {
+      // And the pairs its own frame passes over: given before the changes, they put out no frame.
+      OutputEpochs epochs(launch);
+      next_time = 100;
+      Submit(epochs, 2);
+      epochs.Admit(turned);
+      epochs.Admit(launch);
+      Submit(epochs, 1);
+      const auto late = epochs.Stitched(120, launch);
+      Check(
+          late.ok() && *late == 2 && epochs.dropped() == 2 && !epochs.pending(),
+          "A pair that passed two over was taken for the epoch before the change");
+    }
+    {
       // A seek counts the pairs from nothing and keeps the output: the stitcher has it still.
       OutputEpochs epochs(launch);
       next_time = 100;
