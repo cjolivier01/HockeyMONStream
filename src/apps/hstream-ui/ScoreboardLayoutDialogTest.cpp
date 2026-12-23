@@ -282,10 +282,17 @@ else:
       pixel(90, 36) == Qt::green && widget<QComboBox>(editor, "layoutCell")->currentText().contains("(10, 7)"),
       "Releasing the gesture did not restore the raw frame and save nominal coordinates");
   radius->setValue(9);
+  // A wheel over the radius leaves it alone and scrolls the pane it sits in.
+  editor.resize(900, 350);
+  QTest::qWait(20);
+  auto* bar = widget<QScrollArea>(editor, "layoutControlPane")->verticalScrollBar();
+  bar->setValue(bar->minimum());
   QWheelEvent wheel(
       QPointF(1, 1), QPointF(1, 1), QPoint(0, -30), QPoint(), Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
   QApplication::sendEvent(radius, &wheel);
-  check(radius->value() == 9, "Wheel changed alignment radius");
+  check(
+      radius->value() == 9 && bar->value() > bar->minimum(),
+      "Wheel changed the alignment radius or did not scroll the editor");
   widget<QPushButton>(editor, "layoutSave")->click();
   check(editor.result() == QDialog::Accepted, widget<QLabel>(editor, "layoutStatus")->text());
   ScoreboardLayoutDialog saved(tool, files.path(), editor.selection(), {}, {}, {});
