@@ -1,5 +1,7 @@
 #pragma once
 
+#include <chrono>
+
 #include "hstream/src/libs/gpu/vaapi/VaCameraSourceInput.h"
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 
@@ -26,6 +28,12 @@ class VaStereoSourcePump {
   // and write its original synchronized time to accepted when supplied. Returns
   // false after both EOS events have been queued. Errors retire the pump.
   absl::StatusOr<bool> PushNext(VaStereoVideo& reader, StereoPairTiming* accepted = nullptr);
+  // Waits up to `timeout` for PushNext to have room for a pair on both camera
+  // branches, and says whether it has. PushNext waits for that room without a
+  // bound: a caller with other work to do while the graph is held asks here
+  // first, and goes back to that work on false. Reads no pair. True once EOS
+  // has been queued, so that PushNext gives its answer. Owner thread only.
+  absl::StatusOr<bool> AwaitRoom(std::chrono::nanoseconds timeout);
   // Queue EOS behind all accepted pairs on both camera branches. Owner thread only.
   absl::Status End();
 
