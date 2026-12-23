@@ -339,10 +339,10 @@ stitched-output generation, and drew them on all 60 frames of a 3840x2160
 archive. The board in a frame of each Radeon's archive agrees with the RTX
 4090's at 32 to 34 dB and with the default AMD runner's at 36 to 38 dB. For the
 game's saved snapshot the two builds propose the same four corners at
-confidence 0.9945, in 14 s on a CPU where CUDA takes 1.6 s. In Qt on the 780M,
-with a run that records telemetry, the footer's Select opened the dialog on
-the stitched picture, was cancelled once and saved once, and three placements
-were acknowledged.
+confidence 0.9945, in 14 s on a CPU where CUDA takes 1.6 s. In Qt on both
+Radeons, with a run that records telemetry, the footer's Select opened the
+dialog on the stitched picture, was cancelled once and saved once, and three
+placements were acknowledged.
 While the selector is open the run goes on reading its commands. On both GPUs
 a seek and a cropper setting were refused by name, a pause was prepared and
 resumed, a Stop and an abort ended the run cleanly, and the operator took 32 s
