@@ -126,8 +126,11 @@ stitch still tones the board in these cases:
   rink-mask calibration, or comes from the recordings, and neither is toned.
 
 On AMD, Stitched playback and the streaming runner's Program always stitch in
-high bit depth and follow the same rule. They take the corners at launch
-only: neither has a selection during a run. The default AMD runner's Program
+high bit depth and follow the same rule. Stitched playback takes the corners
+at launch only. The streaming runner's Program also gives its stitcher the
+corners the operator chooses during the run, at the first picture of a game
+without corners or when the desktop asks for a selection; the pairs stitched
+before the run's next turn keep their tone. The default AMD runner's Program
 stitches an untoned panorama and tones only its outputs, so its reader never
 sees the tone.
 

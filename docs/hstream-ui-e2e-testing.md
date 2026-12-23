@@ -315,7 +315,23 @@ no replacement selector, an unchanged empty polygon, and normal process teardown
 in addition to the ordinary rendered-output checks. Initial Cancel continues
 playback without a scoreboard; it does not save the No scoreboard sentinel.
 Run `HSTREAM_UI_E2E_SCOREBOARD_CONTROLS=1` separately for cancellation/reselection
-of an already saved polygon and acknowledged placement changes.
+of an already saved polygon and acknowledged placement changes. A ROCm build
+runs that check inside its AMD Program case, with `HSTREAM_UI_E2E_AMD_PROGRAM=1`
+and `HSTREAM_UI_E2E_AMD_TELEMETRY=1`: a run that records plays on the shared
+graph, whose cropper takes the footer's commands.
+`HSTREAM_UI_E2E_AMD_FIRST_SCOREBOARD=1` is a ROCm build's check of a game
+nobody has chosen corners for, on a private copy whose saved corners are null:
+Clean Stitching, Play in Program with DriveGPT off, the calibration, and the
+selector at the first Program picture, answered in the dialog. It prints each
+change of what is on screen as `AMD_UI_FIRST_SCOREBOARD t=SECONDS EVENT`,
+saves pictures of the dialog, the window and the screen in
+`HSTREAM_UI_E2E_ARTIFACT_DIR`, and requires that the restart is acknowledged
+and the calibration dialog closed before the scoreboard dialog opens, that no
+pair is completed while the operator looks at it, and that the answer is saved
+and the run then plays on. Clean Stitching does nothing while the window's own
+readers hold the game's admission, so the check clicks it again until the
+cleanup has run. Against a build that does not ask, the check fails and saves
+pictures of what the operator is left with.
 
 The **Play at normal speed** checkbox beside **Render video** is an opt-in,
 session-only playback choice. Select it before Play; it is disabled when rendering

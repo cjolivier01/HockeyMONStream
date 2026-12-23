@@ -84,6 +84,25 @@ struct VaStereoSourcePump::Impl {
     return wake->interrupted.load() ? absl::AbortedError("Camera source generation interrupted") : absl::OkStatus();
   }
 
+  bool Room() const {
+    return gst_app_src_get_current_level_buffers(sources[0]) < limit &&
+        gst_app_src_get_current_level_buffers(sources[1]) < limit;
+  }
+
+  absl::StatusOr<bool> AwaitRoom(std::chrono::nanoseconds timeout) {
+    if (eos)
+      return true;
+    std::unique_lock lock(wake->mutex);
+    if (!Room() && !wake->interrupted.load()) {
+      wake->waiting.store(true);
+      wake->changed.wait_for(lock, timeout, [&] { return wake->interrupted.load() || Room(); });
+      wake->waiting.store(false);
+    }
+    if (wake->interrupted.load())
+      return absl::AbortedError("Camera source generation interrupted");
+    return Room();
+  }
+
   absl::Status End() {
     if (!eos && terminal.ok()) {
       for (auto* src : sources) {
@@ -101,10 +120,7 @@ struct VaStereoSourcePump::Impl {
       return false;
     // Only this thread can add buffers. A slot available on both branches
     // stays available while reading the pair. appsrc push itself never blocks.
-    auto status = WaitFor([&] {
-      return gst_app_src_get_current_level_buffers(sources[0]) < limit &&
-          gst_app_src_get_current_level_buffers(sources[1]) < limit;
-    });
+    auto status = WaitFor([&] { return Room(); });
     if (!status.ok())
       return status;
     auto next = reader.Read([&] { return wake->interrupted.load(); });
@@ -208,6 +224,15 @@ absl::StatusOr<bool> VaStereoSourcePump::PushNext(VaStereoVideo& reader, StereoP
   if (!impl_->terminal.ok())
     return impl_->terminal;
   auto result = impl_->Push(reader, accepted);
+  if (!result.ok())
+    impl_->terminal = result.status();
+  return result;
+}
+
+absl::StatusOr<bool> VaStereoSourcePump::AwaitRoom(std::chrono::nanoseconds timeout) {
+  if (!impl_->terminal.ok())
+    return impl_->terminal;
+  auto result = impl_->AwaitRoom(timeout);
   if (!result.ok())
     impl_->terminal = result.status();
   return result;

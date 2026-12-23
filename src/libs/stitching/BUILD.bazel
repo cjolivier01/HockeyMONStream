@@ -487,17 +487,25 @@ cc_test(
   deps = [":rink_leveling"],
 )
 
+# The selector is CPU code both backends run. An NVIDIA build keeps its CUDA
+# dependency graph; a ROCm build links the same surface library for HIP.
 cc_test(
   name = "scoreboard_selector_test",
-  tags = ["nvidia-only"],
-  target_compatible_with = NVIDIA_ONLY,
   srcs = ["ScoreboardSelectorTest.cpp"],
-  deps = cuda_dependencies("scoreboard_selector_test", [
-    ":scoreboard_proposal",
-    ":stitching",
-    "@opencv_linux//:opencv",
-    "@yaml-cpp",
-  ], testonly = True),
+  deps = select({
+    "//:use_hip": [
+      ":scoreboard_proposal",
+      ":stitching",
+      "@opencv_linux//:opencv",
+      "@yaml-cpp",
+    ],
+    "//conditions:default": cuda_dependencies("scoreboard_selector_test", [
+      ":scoreboard_proposal",
+      ":stitching",
+      "@opencv_linux//:opencv",
+      "@yaml-cpp",
+    ], testonly = True),
+  }),
 )
 
 cc_test(

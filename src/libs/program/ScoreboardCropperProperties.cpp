@@ -73,6 +73,16 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     }
     return ScoreboardCropperProperties{text.str(), true, {}};
   }
+  // Corners nobody has chosen: the cropper is given none. It reads the game's
+  // saved configuration, and asks the operator where that has none either.
+  if (settings.corners == ScoreboardCorners::kUnselected) {
+    ScoreboardCropperProperties result{text.str(), false, {}, true};
+    result.panoramic_readings = !readings->profile.empty();
+    return result;
+  }
+  // The four zeros keep the overlay on with nothing to draw, as they do for
+  // the NVIDIA application: corners the operator chooses later in the run are
+  // drawn with the placement above.
   std::ostringstream corners;
   corners.imbue(std::locale::classic());
   corners << std::setprecision(9);
@@ -83,10 +93,12 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
       separator = ",";
     }
   text << ";scoreboard-perspective-polygon=" << corners.str();
-  ScoreboardCropperProperties result{text.str(), false, settings.generation, !readings->profile.empty()};
-  // The reader samples these corners in the panorama, which this runner's
-  // stitcher has toned. It is given the same corners to leave ungraded.
-  if (result.panoramic_readings)
+  ScoreboardCropperProperties result{text.str(), false, settings.generation};
+  result.panoramic_readings = !readings->profile.empty();
+  // The reader samples saved corners in the panorama, which this runner's
+  // stitcher has toned. It is given the same corners to leave ungraded. The
+  // four zeros are no corners: there is nothing to read, or to leave.
+  if (result.panoramic_readings && settings.corners == ScoreboardCorners::kSaved)
     result.stitcher = ";scoreboard-ungraded-polygon=" + corners.str();
   return result;
 }

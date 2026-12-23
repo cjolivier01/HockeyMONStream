@@ -17,17 +17,31 @@ struct ScoreboardCropperProperties {
   // output, and is empty when no saved corners are used. The caller refuses a
   // run that stitches another.
   std::string saved_generation;
-  bool panoramic_readings{};
+  // Nobody has chosen the corners: the cropper asks the operator at its
+  // first picture.
+  bool unselected = false;
+  // A reader reads the board at the game's corners in the panorama, which the
+  // stitcher tones: the stitcher is given the corners the reader uses and
+  // leaves them as the cameras gave them. True also where nobody has chosen
+  // the corners yet; the run then gives the stitcher the ones the operator
+  // chooses.
+  bool panoramic_readings = false;
   // The entry for the stitcher's private configuration, led by a semicolon,
-  // where the reader reads the board in the panorama: the saved corners, as
-  // `scoreboard-ungraded-polygon`. The stitcher tones the panorama and leaves
-  // those corners as the cameras gave them. Empty where no reader does.
+  // where the reader reads saved corners: those corners, as
+  // `scoreboard-ungraded-polygon`. Empty where no reader does, and where no
+  // corners are saved.
   std::string stitcher;
 };
 
 // What the shared play cropper needs to draw this launch's scoreboard, or the
 // switch that turns it off. The cropper resolves the configured sizes itself,
 // as it does for the NVIDIA application.
+//
+// With the overlay on and the scoreboard camera off, the cropper always gets
+// the placement, because the operator can ask it for corners while it runs.
+// Saved corners go with it. Corners nobody has chosen are left out, and the
+// cropper then asks at its first picture, as it does for the NVIDIA
+// application. The four zeros that switch the overlay off go as they are.
 absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     const config::ProgramConfiguration& config,
     const std::filesystem::path& game,

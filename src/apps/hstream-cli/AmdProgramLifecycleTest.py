@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import pty
 import queue
+import re
 import select
 import shutil
 import signal
@@ -33,6 +34,8 @@ import tempfile
 import termios
 import threading
 import time
+import urllib.error
+import urllib.request
 
 
 # A playback record's fields, in the order both AMD runners print them.
@@ -647,6 +650,762 @@ def runner_variable_case(cli, game, start, directory, case, opt_in, by_game=Fals
                           announced=len(announced["streaming"]))), flush=True)
 
 
+def private_game(game, directory):
+    """A disposable copy of the test game that a run may write to. Returns the games root to launch with.
+
+    The scoreboard selector saves into the game, so its cases play a copy: the recordings as symbolic links,
+    which change nothing about the files they name, and `_hockeymon` copied with its timestamps, which
+    calibration compares. A claim or a load snapshot another run left in the game is not copied.
+    """
+    source = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos"))) / game
+    root = directory / "games"
+    state = root / game / "_hockeymon"
+    state.mkdir(parents=True)
+    for entry in sorted(source.iterdir()):
+        if entry.name != "_hockeymon":
+            os.symlink(os.path.realpath(entry), root / game / entry.name)
+    for entry in sorted((source / "_hockeymon").iterdir()):
+        if entry.name.startswith(("game-operation", "hstream-control-mask-snapshot-", ".nfs")):
+            continue
+        if entry.is_dir():
+            shutil.copytree(entry, state / entry.name)
+        else:
+            shutil.copy2(entry, state / entry.name)
+    return root
+
+
+def scoreboard_corners(config):
+    """The game's saved scoreboard corners, or None where it has none. A native alias is refused: no case saves one."""
+    import yaml  # Only the hardware suite reads a saved game.
+    saved = yaml.safe_load(config.read_text())
+    cropper = (saved.get("pipeline") or {}).get("hmplaycropper") or {}
+    for bag in (cropper, cropper.get("properties") or {}, cropper.get("private-properties") or {}):
+        assert not any("perspective" in str(key) for key in bag), ("native scoreboard corners in the test game", bag)
+    return ((saved.get("rink") or {}).get("scoreboard") or {}).get("perspective_polygon")
+
+
+def write_scoreboard_corners(config, corners):
+    """Saves `rink.scoreboard.perspective_polygon` in the game as a writer of the game would: four points, or null.
+
+    Only that key's own lines change. The rest of the file keeps its bytes: values such as a mask's signed time
+    would not survive being read and written back as YAML.
+    """
+    lines = config.read_text().split("\n")
+    found = [index for index, line in enumerate(lines) if re.match(r"\s*perspective_polygon:", line)]
+    assert len(found) == 1, (str(config), "expected rink.scoreboard.perspective_polygon once", found)
+    first = found[0]
+    indent = len(lines[first]) - len(lines[first].lstrip())
+    last = first + 1
+    while last < len(lines) and lines[last].strip() and len(lines[last]) - len(lines[last].lstrip()) > indent:
+        last += 1
+    lines[first:last] = [" " * indent + "perspective_polygon: " + ("~" if corners is None else json.dumps(corners))]
+    config.write_text("\n".join(lines))
+    assert scoreboard_corners(config) == corners, (str(config), "the corners were not written", corners)
+
+
+def clear_scoreboard_corners(config):
+    """Makes the game one whose scoreboard nobody has chosen: `rink.scoreboard.perspective_polygon` becomes null."""
+    write_scoreboard_corners(config, None)
+
+
+SCOREBOARD_SELECTOR = re.compile(r"(http://127\.0\.0\.1:\d+)/\?token=([0-9a-f]{64})")
+
+
+def selector(found, path, points=None, post=False):
+    """One request of the scoreboard selector's page, as the desktop's dialog and a browser make them.
+
+    `found` is the match of SCOREBOARD_SELECTOR in the line that announced the page. Corners are posted, as
+    the page's Save posts them; `post` posts without any, as its Cancel does. Returns the answer's status and
+    body. A page that has closed refuses the connection, which is returned as status 0.
+    """
+    origin, token = found.group(1), found.group(2)
+    post = post or points is not None
+    body = json.dumps({"points": points}).encode() if points is not None else b"" if post else None
+    request = urllib.request.Request(origin + path + "?token=" + token, data=body, method="POST" if post else "GET")
+    if post:
+        request.add_header("Origin", origin)
+        request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            return answer.status, answer.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+    except (urllib.error.URLError, ConnectionError):
+        return 0, b""
+
+
+def board_pictures(archive, regions, size=(32, 16)):
+    """Each frame's picture of the places a scoreboard can be drawn in, reduced to `size`: for each frame one
+    byte string a place."""
+    places = []
+    for width, height, left, top in regions:
+        pixels = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(archive), "-vf",
+             "crop=%d:%d:%d:%d,scale=%d:%d:flags=area" % (width, height, left, top, size[0], size[1]),
+             "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+            stdout=subprocess.PIPE, check=True, timeout=180).stdout
+        frame = size[0] * size[1] * 3
+        assert pixels and len(pixels) % frame == 0, (str(archive), (width, height, left, top), len(pixels))
+        places.append([pixels[offset:offset + frame] for offset in range(0, len(pixels), frame)])
+    assert len({len(frames) for frames in places}) == 1, (str(archive), [len(frames) for frames in places])
+    return [[frames[index] for frames in places] for index in range(len(places[0]))]
+
+
+def board_states(archive, references, regions, near=6.0, apart=3.0):
+    """Which reference each frame of an archive shows, in the places a scoreboard can be drawn in.
+
+    `references` names archives of the same pairs, each launched with one scoreboard state. A frame differs
+    from a reference's frame of the same number by the mean absolute level of the place where they differ
+    most: a board fills one place and leaves the others as they were, so a mean over all of them would thin it
+    out. A frame shows the reference it differs least from. That difference must be under `near` levels, which
+    two encodings of one picture are, and every other reference at least `apart` times as far and `near` levels
+    further, which another scoreboard is. Returns the names in frame order, and for the report the greatest
+    difference to the reference shown and the least to any other. Both are printed before anything is held, so
+    a run that fails here says by how much.
+    """
+    shown = board_pictures(archive, regions)
+    known = {name: board_pictures(path, regions) for name, path in references.items()}
+    for name, frames in known.items():
+        assert len(frames) == len(shown), (str(archive), name, len(frames), len(shown))
+
+    def apart_by(first, second):
+        return max(sum(abs(a - b) for a, b in zip(place, other)) / len(place) for place, other in zip(first, second))
+
+    distances = [{name: apart_by(frame, frames[index]) for name, frames in known.items()}
+                 for index, frame in enumerate(shown)]
+    states = [min(distance, key=distance.get) for distance in distances]
+    worst = max(distance[state] for distance, state in zip(distances, states))
+    others = [value for distance, state in zip(distances, states) for name, value in distance.items() if name != state]
+    nearest_other = min(others) if others else None
+    runs = []
+    for state in states:
+        if runs and runs[-1][0] == state:
+            runs[-1][1] += 1
+        else:
+            runs.append([state, 1])
+    print(json.dumps(dict(board_states=archive.name, shown=runs, nearest=round(worst, 2),
+                          other=nearest_other and round(nearest_other, 2))), flush=True)
+    for index, (distance, state) in enumerate(zip(distances, states)):
+        assert distance[state] < near and all(
+            value > apart * distance[state] and value > distance[state] + near
+            for name, value in distance.items() if name != state), (str(archive), index, distance)
+    return states, worst, nearest_other
+
+
+def scoreboard_selection_case(cli, game, start, directory, case, streaming):
+    """The scoreboard's corners are chosen while a game plays, and drawn from the next picture on.
+
+    Every run plays a private copy of the test game, which the selector saves into. The selector is the local
+    page the desktop's dialog and a browser open: the run prints its address, and the case answers it as they
+    do. Two places in the stitched picture stand for scoreboards: the harness game's own board, dark on a white
+    wall, and a piece of the ice. What an archive shows is read frame by frame against archives of the same
+    pairs launched with those corners saved, so a frame is known to show one board at one place and no other.
+
+    `scoreboard_select` is a game nobody chose corners for. Launched with HM_NO_SCOREBOARD=1 it asks nobody,
+    saves the four zeros that switch the scoreboard off and draws nothing. On the shared graph that game then
+    takes the footer's request while it plays: a cancelled selection leaves it as it was, and a saved one is
+    drawn from then on. The default runner draws saved corners only: launched by the standard CLI without
+    telemetry, the same game answers both of the footer's commands with a refusal that names them. With the
+    corners cleared again, the first picture waits for the operator. One who declines gets the run without a
+    scoreboard and nothing saved. With the stitched snapshot removed as well, the cropper saves the first
+    picture as the snapshot, the page serves it and says what it proposes, the run stands still for longer
+    than the 30 s it gives each of its own waits, and the saved corners are on every frame. The standard CLI
+    plays these games on the shared graph, which is the one with the selector, and admits them as its default
+    runner would: a launch that runner refuses is refused with the corners unselected too.
+
+    `scoreboard_reselect` is the streaming runner's: the footer's commands on a game with saved corners. A
+    capture of the preview asked for while the page is open is answered at once with a picture, and the run
+    plays on when the page is answered. While
+    the page is open, or asked for, a seek is refused by name, a cropper setting that would wait for the
+    operator is refused by name, the placement and the players' drawing are taken, a pause is prepared and
+    resumed, and a Stop ends the run cleanly with the corners as they were, in the middle of a run and at its
+    end. An abort while it is open leaves no claim on the game. A run of one pair waits at its end for the
+    operator, again for longer than 30 s. A selection then starts from the saved corners, replaces them in the
+    same run, and is reported for the run's stitched output; the drawing asked for while its page was open is
+    the cropper's afterwards, and the placement command moves the board.
+
+    `scoreboard_faults` is what goes wrong around the selector. On the streaming runner: an aborted run says
+    that it was aborted, and a run whose selection the selector refuses, because the snapshot changed under the
+    page, ends with the cropper's refusal; neither reports the camera source's interrupted wait. A cropper
+    setting sent over and over from the launch of a game without corners is refused by name until the page is
+    open, and an abort then ends the run. A detached run of such a game asks nobody, and takes the cropper's
+    settings after its first picture. With saved corners, one command that asks for a selection and sets the
+    cropper applies neither; while the page is open the Pipeline tab's edit of the cropper is refused in the
+    tab's words and a second request opens no second page; a drawing asked for then is given to the cropper
+    when the page has closed, in a paused run and in a run of a few pairs that waits at its end. On the standard
+    CLI: a game without corners is refused the preview's Play and Rink layers at launch, as its default runner
+    refuses them, its run answers them `unsupported-layer`, and it prepares no preview rink map.
+    """
+    detector = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"
+    # A copy for this case alone: the two cases can run one after the other in one directory.
+    root = private_game(game, directory / case)
+    state = root / game / "_hockeymon"
+    config = state / "config.yaml"
+    env = clean_environment()
+    env["HM_GAME_DIR"] = str(root)
+    for name in ("HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"):
+        env.pop(name, None)
+    width, height = saved_canvas(game)
+
+    def box(left, top, right, bottom):
+        return [[int(width * left), int(height * top)], [int(width * right), int(height * top)],
+                [int(width * right), int(height * bottom)], [int(width * left), int(height * bottom)]]
+
+    # Where the harness game's own scoreboard hangs, and the piece of the ice `scoreboard_saved` uses.
+    wall, ice = box(0.857, 0.076, 0.926, 0.14), box(0.389, 0.43, 0.437, 0.522)
+    zeros = [[0, 0]] * 4
+    generation = None
+
+    def saved_generation():
+        import yaml  # Only the hardware suite reads a saved game.
+        return yaml.safe_load(config.read_text())["rink"]["stitched_output_generation"]
+
+    def args(sinks, limit, extra=()):
+        return [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
+                "--start-time=" + start, "-t=" + limit, detector, *extra]
+
+    def reference(name, limit, corners=None, position="upper-left"):
+        """An archive of the run's pairs with one scoreboard state, given by the launch.
+
+        It is made on the shared graph, as the runs it is compared with are: the two runners draw a scoreboard
+        with different kernels. The standard CLI is given a telemetry directory for that, which changes no
+        picture.
+        """
+        path = directory / ("%s-%s.mp4" % (case, name))
+        if corners is None:
+            extra = ["--options=pipeline.hmplaycropper.show-scoreboard=0"]
+        else:
+            settings = directory / ("%s-%s.yaml" % (case, name))
+            settings.write_text(json.dumps({"rink": {"scoreboard": {
+                "perspective_polygon": corners, "position": position}}}))
+            extra = ["--settings-overlay", str(settings)]
+        if not streaming:
+            recorded = "--options=pipeline.ds-playtracker.private-properties."
+            extra += [recorded + "telemetry-db-dir=" + str(directory / ("%s-%s-recording" % (case, name))),
+                      recorded + "telemetry-game-id=lifecycle-scoreboard"]
+        done = subprocess.run(
+            args("ENCODE_FILE", limit, ["--options=video_out.output_video_path=" + str(path), *extra]),
+            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            timeout=600)
+        assert done.returncode == 0 and path.exists(), (case, name, done.returncode, done.stdout[-2000:])
+        return path
+
+    def play(sinks, limit, steps, extra=(), launch_env=None, expected=0, patience=900, quiet=None, started=None):
+        """A run that is talked to. Returns what it printed, after holding its exit code and its claim.
+
+        `patience` is how long the run may take: a first selection may wait for the proposal's model. `quiet`
+        is how long it may go without the next step once it has begun to answer.
+        """
+        code, log, taken = dialogue(args(sinks, limit, extra), launch_env or env, steps, limit=patience,
+                                    quiet=quiet, started=started)
+        printed = "".join(log)
+        assert taken == len(steps), (case, "the run stopped answering at step", taken, printed[-4000:])
+        assert code == expected, (case, code, expected, printed[-4000:])
+        assert not (state / "game-operation.yaml").exists(), (case, "claim left on the private game")
+        return log
+
+    def frames(count):
+        """A step's first part: that many more pairs have been completed."""
+        seen = [0]
+
+        def match(line):
+            seen[0] += line.startswith("HSTREAM_AMD_FRAME ")
+            return seen[0] >= count
+        return match
+
+    page = SCOREBOARD_SELECTOR.search
+
+    def saved(line):
+        # The cropper reads back what a selection saved. A launch with saved corners says the first four words
+        # alone.
+        return "Loaded scoreboard perspective polygon from config reload" in line
+
+    asked = "@set-property playcropper0 scoreboard-reselect=1"
+    taken = "runtime property playcropper0 scoreboard-reselect=1\n"
+    pages = []
+
+    def answer(points=None, cancel=False, hold=0, starts_from=None, command=None, leave_open=False):
+        """A step's second part for the line that announces the page: what the operator does there.
+
+        The operator looks at the page, waits `hold` seconds, and saves `points` or cancels; `command` is then
+        sent to the run. With `leave_open` the page is left unanswered and `command` goes out at once; a later
+        step's `finish` then waits `hold` seconds and answers the page.
+        """
+        def finish(found=None):
+            if leave_open and hold:
+                time.sleep(hold)
+            if cancel:
+                code, body = selector(act.page, "/cancel", post=True)
+            else:
+                code, body = selector(act.page, "/save", points=points)
+            assert code == 200, (case, "the page's answer", code, body[:200])
+
+        def act(found):
+            assert found.group(0) not in pages, (case, "the page of an earlier selection was announced again")
+            pages.append(found.group(0))
+            code, body = selector(found, "/initial")
+            assert code == 200, (case, "the page's draft", code, body[:200])
+            act.draft = json.loads(body)
+            if starts_from is not None:
+                # A selection of a game with corners starts from them, and one of a game switched off from none.
+                assert act.draft["points"] == starts_from, (case, act.draft, starts_from)
+            code, picture = selector(found, "/image")
+            # The page shows the game's stitched snapshot: a PNG of the saved canvas, byte for byte.
+            assert code == 200 and picture[:8] == b"\x89PNG\r\n\x1a\n", (case, "the page's picture", code)
+            assert struct.unpack(">II", picture[16:24]) == (width, height), (case, picture[16:24], width, height)
+            assert picture == (state / "s.png").read_bytes(), (case, "the page does not show the game's snapshot")
+            act.page = found
+            if not leave_open:
+                if hold:
+                    time.sleep(hold)
+                finish()
+            return command
+        act.draft = act.page = None
+        act.finish = finish
+        return act
+
+    def closed(found):
+        # A page that has been answered, or whose run has gone, takes no further request.
+        return selector(found, "/initial")[0] == 0
+
+    def inspector(kind, request, status="ok"):
+        """A step's first part: the Pipeline tab's answer of that kind and status to that request, parsed."""
+        def match(line):
+            if not line.startswith("HSTREAM_PIPELINE_INSPECTOR "):
+                return None
+            parsed = json.loads(line.split(" ", 1)[1])
+            return parsed if (parsed["kind"], parsed["requestId"], parsed["status"]) == (kind, request, status) else None
+        return match
+
+    def token(text):
+        return base64.b64encode(text.encode()).decode()
+
+    def committed_for(log, output):
+        """The run's one committed record names `output`: every line of that generation, in its order.
+
+        A generation is several lines, and the record is as long. A line another thread printed can stand
+        between two of its lines, so the lines are looked for in their order just after the record's first.
+        """
+        record = "HSTREAM_SCOREBOARD_SELECTION status=committed generation="
+        first = [index for index, line in enumerate(log) if line.startswith(record)]
+        assert len(first) == 1, (case, "expected one committed record", len(first))
+        wanted = (record + output).split("\n")
+        at = 0
+        for line in log[first[0]:first[0] + len(wanted) + 10]:
+            if at < len(wanted) and line.rstrip("\n") == wanted[at]:
+                at += 1
+        assert at == len(wanted), (case, "the committed record does not name the run's stitched output",
+                                   wanted[at:], log[first[0]:first[0] + len(wanted) + 10])
+
+    if case == "scoreboard_select":
+        limit = "0.5"
+        plain = reference("plain", limit)
+        on_wall = reference("wall", limit, wall)
+        video = video_stream(plain)
+        count = int(video["nb_frames"])
+        board = (int(video["width"]) // 10, int(video["width"]) // 20)
+        regions = [(board[0], board[1], 0, 0), (board[0], board[1], int(video["width"]) - board[0], 0)]
+        references = {"none": plain, "wall": on_wall}
+        generation = saved_generation()
+
+        # Nobody to ask: the four zeros are saved, the run plays on, and nothing is drawn.
+        clear_scoreboard_corners(config)
+        silent = directory / (case + "-unattended.mp4")
+        log = play("ENCODE_FILE", limit, [], ["--options=video_out.output_video_path=" + str(silent)],
+                   dict(env, HM_NO_SCOREBOARD="1"))
+        assert not any(page(line) for line in log), (case, "an unattended run opened the selector")
+        # Both binaries play a game without corners on the shared graph, which says so with its precision record.
+        assert any(line.startswith("HSTREAM_HIGH_BIT_DEPTH mode=forced-on ") for line in log), (
+            case, "a game without corners did not play on the shared graph")
+        assert scoreboard_corners(config) == zeros, (case, scoreboard_corners(config))
+        unattended, _, _ = board_states(silent, references, regions)
+        assert unattended == ["none"] * count, (case, unattended)
+
+        if streaming:
+            # The switched-off game takes the footer's request. A cancelled selection keeps the zeros and the
+            # picture; a saved one is drawn from the next picture on.
+            chosen = directory / (case + "-chosen.mp4")
+            first, second = answer(cancel=True, starts_from=[]), answer(points=wall, starts_from=[])
+            kept = frames(3)
+            log = play("ENCODE_FILE", limit, [
+                (frames(4), asked),
+                (taken, None),
+                (page, first),
+                (lambda line: "Scoreboard selection cancelled; keeping previous selection" in line, None),
+                (lambda line: kept(line) and scoreboard_corners(config) == zeros, asked),
+                (taken, None),
+                (page, second),
+                (saved, None),
+                ("HSTREAM_SCOREBOARD_SELECTION status=committed generation=", None),
+            ], ["--options=video_out.output_video_path=" + str(chosen)])
+            committed_for(log, generation)
+            states, _, _ = board_states(chosen, references, regions)
+            turn = states.index("wall") if "wall" in states else -1
+            assert turn > 4 and states == ["none"] * turn + ["wall"] * (count - turn), (case, states)
+            assert scoreboard_corners(config) == wall and saved_generation() == generation, (
+                case, scoreboard_corners(config))
+        else:
+            # The standard CLI plays a game whose corners are saved, or switched off, on the default runner,
+            # which has no selector: the footer's two commands are refused by the names they carry.
+            refusal = "runtime command failed: playcropper0 "
+            log = play("FAKE", "20", [
+                (frames(4), asked),
+                (refusal + "scoreboard-reselect:", "@set-property playcropper0 scoreboard-position=upper-right"),
+                (refusal + "scoreboard-position:", "@quit"),
+            ], quiet=45)
+            assert not any(line.startswith("HSTREAM_HIGH_BIT_DEPTH ") for line in log), (
+                case, "the standard CLI played a game with saved corners on the shared graph")
+            assert not any(page(line) for line in log), (case, "the default runner opened the selector")
+            assert scoreboard_corners(config) == zeros, (case, scoreboard_corners(config))
+
+        # Nobody has chosen, and the operator who is asked at the first picture declines: the run plays on
+        # without a scoreboard and saves nothing, so the next run asks again.
+        clear_scoreboard_corners(config)
+        if not streaming:
+            # The selector alone sends this launch to the shared graph, and nothing else of that graph comes
+            # with it: what the default runner refuses is refused whatever the state of the corners. Were one
+            # of these admitted, it would ask nobody and write under this case's own directory.
+            unasked = dict(env, HM_NO_SCOREBOARD="1", HM_OUTPUT_WORK_DIR=str(directory / (case + "-refused")))
+            for sinks, extra, said in (
+                    ("ENCODE_FILE,ENCODE_STITCHED_FILE", [], "AMD Program has no stitched archive sink"),
+                    ("FAKE", ["--options=pipeline.primary-gie.interval=2"],
+                     "AMD Program currently requires pipeline.primary-gie.interval=0")):
+                refused = subprocess.run(
+                    args(sinks, limit, extra), env=unasked, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, timeout=600)
+                assert refused.returncode != 0 and said in refused.stdout, (
+                    case, said, refused.returncode, refused.stdout[-2000:])
+            assert scoreboard_corners(config) is None, (case, scoreboard_corners(config))
+        declined = directory / (case + "-declined.mp4")
+        log = play("ENCODE_FILE", limit, [
+            (page, answer(cancel=True)),
+            (lambda line: "Scoreboard selection cancelled; keeping previous selection" in line, None),
+        ], ["--options=video_out.output_video_path=" + str(declined)])
+        assert sum(1 for line in log if page(line)) == 1, (case, "a declined selection was asked for again")
+        states, _, _ = board_states(declined, references, regions)
+        assert states == ["none"] * count, (case, states)
+        assert scoreboard_corners(config) is None, (case, scoreboard_corners(config))
+
+        # The operator is asked again, and chooses. The first picture becomes the game's stitched snapshot, the
+        # one transfer of a frame to the host this needs. The run stands still for longer than it gives any
+        # wait of its own, and the corners are on every frame.
+        (state / "s.png").unlink()
+        waited = directory / (case + "-asked.mp4")
+        operator = answer(points=wall, hold=32)
+        log = play("ENCODE_FILE", limit, [
+            (page, operator),
+            (saved, None),
+        ], ["--options=video_out.output_video_path=" + str(waited)])
+        before = [line for line in log[:next(i for i, line in enumerate(log) if page(line))]
+                  if line.startswith("HSTREAM_AMD_FRAME ")]
+        assert not before, (case, "pairs were completed before the operator was asked", before[:3])
+        # What the page proposes is the selector's to decide, and depends on its model being at hand: the
+        # draft says which, and offers four corners inside the canvas or none.
+        proposed = operator.draft["points"]
+        assert operator.draft["message"] and len(proposed) in (0, 4) and all(
+            0 <= x < width and 0 <= y < height for x, y in proposed), (case, operator.draft)
+        assert any(line.startswith("HSTREAM_HIGH_BIT_DEPTH mode=forced-on ") for line in log), (
+            case, "a game without corners did not play on the shared graph")
+        states, worst, other = board_states(waited, references, regions)
+        assert states == ["wall"] * count, (case, states)
+        assert scoreboard_corners(config) == wall and saved_generation() == generation, (
+            case, scoreboard_corners(config))
+        verify_clip(waited, count)
+        print(json.dumps(dict(case=case, frames=count, shared_graph=True, turn=turn if streaming else None,
+                              proposal=operator.draft, nearest=round(worst, 2), other=round(other, 2))),
+              flush=True)
+        return
+
+    layers = "playcropper0 player-drawing-layers"
+    busy = "runtime command failed: " + layers + ": the scoreboard selector is open\n"
+    held = "Player drawing layers=%d applied; they were held for the scoreboard selector\n"
+
+    if case == "scoreboard_faults":
+        interrupted = "Camera source generation interrupted"
+
+        def said(log):
+            # What the run failed with: the application's one line for it.
+            return [line.strip() for line in log if line.startswith("hstream-cli:")]
+
+        if not streaming:
+            # The selector alone sends a launch without corners to the shared graph. What the default runner's
+            # preview does not draw is refused all the same, at launch and while the run plays: the desktop
+            # keeps a layer a run took as its choice for the next launch, which the default runner plays.
+            clear_scoreboard_corners(config)
+            unasked = dict(env, HM_NO_SCOREBOARD="1", HM_OUTPUT_WORK_DIR=str(directory / (case + "-refused")))
+            for layer in ("play", "rink"):
+                refused = subprocess.run(
+                    args("FAKE", "0.5"), env=dict(unasked, HSTREAM_UI_PREVIEW_OVERLAYS=layer),
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
+                wanted = "AMD Program preview does not draw the %s diagnostic overlay" % layer
+                assert refused.returncode != 0 and wanted in refused.stdout, (
+                    case, layer, refused.returncode, refused.stdout[-2000:])
+            assert scoreboard_corners(config) is None, (case, scoreboard_corners(config))
+            # A preview that draws into no window, launched as the desktop launches it with its Rink checkbox
+            # on: the map is the shared graph's own launches', so this run prepares none and says nothing of
+            # one. It asks nobody for the corners.
+            devices = directory / (case + "-asound.conf")
+            devices.write_text("</usr/share/alsa/alsa.conf>\n"
+                               "pcm.hstream_null { type linear slave { pcm null format S16_LE } }\n")
+            shown = dict(unasked, HSTREAM_AMD_PREVIEW_OFFSCREEN="1", ALSA_CONFIG_PATH=str(devices),
+                         HSTREAM_UI_PREVIEW_OVERLAYS="players", HSTREAM_UI_PREVIEW_RINK_MAP="1",
+                         HSTREAM_UI_PREVIEW_RINK_MAP_RUN="7")
+            answered = "HSTREAM_PREVIEW_OVERLAYS status=%s generation=%d players=%d play=%d rink=%d%s\n"
+            unsupported = " reason=unsupported-layer"
+            log = play("RENDER", "20", [
+                ("HSTREAM_PREVIEW channel=program status=ready generation=1 ", "@set-preview-overlays 2 1 1 0"),
+                (answered % ("failed", 2, 1, 1, 0, unsupported), "@set-preview-overlays 3 0 0 1"),
+                (answered % ("failed", 3, 0, 0, 1, unsupported), "@set-preview-overlays 4 0 0 0"),
+                (answered % ("applied", 4, 0, 0, 0, ""), "@quit"),
+            ], ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program",
+                "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"], shown, patience=300, quiet=45)
+            assert any(line.startswith("HSTREAM_HIGH_BIT_DEPTH mode=forced-on ") for line in log), (
+                case, "a game without corners did not play on the shared graph")
+            assert not any(line.startswith("HSTREAM_RINK_MAP ") for line in log), (
+                case, "a launch that is on the shared graph for the selector alone prepared the preview's rink map",
+                [line for line in log if line.startswith("HSTREAM_RINK_MAP ")])
+            assert scoreboard_corners(config) == zeros, (case, scoreboard_corners(config))
+            print(json.dumps(dict(case=case, shared_graph=True, refused_layers=["play", "rink"])), flush=True)
+            return
+
+        # A run that is aborted says so. The monitor wakes the run's thread by interrupting the camera source,
+        # and what that thread was waiting for is not what the run failed with.
+        write_scoreboard_corners(config, wall)
+        log = play("FAKE", "20", [(frames(40), lambda found: signal.SIGTERM)], expected=143, patience=300, quiet=45)
+        aborted = said(log)
+        assert len(aborted) == 1 and ("Program aborted" in aborted[0] or "Program runtime cancelled" in aborted[0]), (
+            case, "an aborted run's status", aborted)
+        assert not any(interrupted in line for line in log), (case, "an aborted run reported its source's wait")
+
+        # A selection the selector refuses fails the cropper while the graph stands still behind it. The run
+        # ends with the cropper's refusal: the snapshot the page opened on is no longer the game's.
+        clear_scoreboard_corners(config)
+        refusal = {}
+
+        def stale(found):
+            code, body = selector(found, "/initial")
+            assert code == 200, (case, "the page's draft", code, body[:200])
+            now = time.time_ns()
+            os.utime(state / "s.png", ns=(now, now))
+            refusal["save"] = selector(found, "/save", points=wall)
+
+        log = play("FAKE", "20", [(page, stale)], expected=1, quiet=60)
+        failed = said(log)
+        assert refusal["save"][0] == 500, (case, "the page took corners for a snapshot that changed", refusal)
+        assert len(failed) == 1 and "playcropper0" in failed[0] and (
+            "Stitched snapshot changed while the scoreboard selector was open" in failed[0]), (
+                case, "the run did not end with the cropper's refusal", failed)
+        assert not any(interrupted in line for line in log), (case, "a failed run reported its source's wait")
+        assert scoreboard_corners(config) is None, (case, scoreboard_corners(config))
+
+        # A game without corners is asked for them at its first picture, and the run knows that from its
+        # launch: the cropper takes its lock, reads the game and saves the missing snapshot before it says
+        # that a selection has begun. A cropper setting sent again and again from the launch on is refused by
+        # name every time, and never waits inside the cropper. An abort then ends the run with the page open.
+        (state / "s.png").unlink()
+        setting, answers, run = "@set-property " + layers + "=1\n", [], []
+
+        def begin(process):
+            run.append(process)
+            process.stdin.write(setting)
+            process.stdin.flush()
+
+        def flooded(line):
+            if line.startswith(("runtime command failed: " + layers, "runtime property " + layers)):
+                answers.append(line)
+                time.sleep(0.02)
+                run[0].stdin.write(setting)
+                run[0].stdin.flush()
+            return page(line)
+
+        log = play("FAKE", "20", [(flooded, lambda found: signal.SIGTERM)], expected=143, quiet=45, started=begin)
+        assert len(answers) > 10 and all(line == busy for line in answers), (
+            case, "a cropper setting before the first picture's selection was taken or waited",
+            len(answers), [line for line in answers if line != busy][:3])
+        assert (state / "s.png").exists(), (case, "the first picture did not become the game's snapshot")
+        assert scoreboard_corners(config) is None, (case, scoreboard_corners(config))
+        flooded_with = len(answers)
+
+        # A detached run asks nobody and saves nothing. Its first picture leaves the cropper without a
+        # selection, and the cropper's settings are taken from then on.
+        log = play("FAKE", "20", [(frames(3), "@set-property " + layers + "=0"),
+                                  ("runtime property " + layers + "=0\n", "q")],
+                   launch_env=dict(env, HSTREAM_PROGRAM_BATCH="1"), patience=300, quiet=45)
+        assert not any(page(line) for line in log), (case, "a detached run opened the selector")
+        assert scoreboard_corners(config) is None, (case, scoreboard_corners(config))
+
+        # With saved corners: one command that asks for a selection and sets the cropper applies neither. The
+        # Pipeline tab's edit of the cropper is refused while the page is open, in the tab's own words. A
+        # second request then is the selection that is open. A drawing asked for meanwhile is answered at
+        # once and given to the cropper once the page has closed, here while the run is paused.
+        write_scoreboard_corners(config, wall)
+        watcher = answer(cancel=True, starts_from=wall, command="@inspect-pipeline 1 0 1", leave_open=True)
+
+        def edit(parsed):
+            path = next(node["path"] for node in parsed["nodes"] if node["name"] == "playcropper0")
+            return "@inspect-set-property 2 0 1 0 %s %s %s" % (token(path), token("player-drawing-layers"), token("1"))
+
+        def edit_refused(parsed):
+            assert parsed["message"] == "This run does not change this property", (case, parsed)
+            return asked
+
+        log = play("FAKE", "20", [
+            (frames(3), "@set-properties playcropper0 scoreboard-reselect=1;" + layers + "=1"),
+            (busy, asked),
+            (taken, None),
+            (page, watcher),
+            (inspector("graph", 1), edit),
+            (inspector("set-result", 2, "error"), edit_refused),
+            (taken, "@process-pause 7"),
+            ("HSTREAM_PROCESS_PAUSE status=prepared generation=7\n", "@set-player-drawing 1 1"),
+            ("HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=1\n", watcher.finish),
+            (held % 1, "@process-resume 7"),
+            ("HSTREAM_PROCESS_PAUSE status=resumed generation=7\n", None),
+            (frames(5), "q"),
+        ], patience=300, quiet=45)
+        assert sum(1 for line in log if page(line)) == 1, (case, "the selector opened more than once")
+        assert log.count(taken) == 2 and not any(line.startswith("runtime property " + layers) for line in log), (
+            case, [line for line in log if line.startswith("runtime ")])
+        assert any("Scoreboard selection cancelled; keeping previous selection" in line for line in log), case
+        assert scoreboard_corners(config) == wall, (case, scoreboard_corners(config))
+
+        # A run of a twentieth of a second, three pairs of this recording, has given the graph all of them
+        # when the page opens, and waits at its end for the operator. The drawing it is asked for meanwhile is
+        # still given to the cropper.
+        last = answer(cancel=True, starts_from=wall, command="@set-player-drawing 1 1", leave_open=True)
+        log = play("FAKE", "0.05", [
+            (lambda line: True, asked),
+            (taken, None),
+            (page, last),
+            ("HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=1\n", last.finish),
+            (held % 1, None),
+        ], patience=300)
+        completed = sum(1 for line in log if line.startswith("HSTREAM_AMD_FRAME "))
+        assert 2 <= completed <= 4, (case, "the run's pairs", completed)
+        assert scoreboard_corners(config) == wall, (case, scoreboard_corners(config))
+        print(json.dumps(dict(case=case, aborted=aborted[0], failed=failed[0],
+                              refused_before_first_picture=flooded_with, last_pairs=completed)), flush=True)
+        return
+
+    assert case == "scoreboard_reselect" and streaming, (case, "the footer's commands need the streaming runner")
+    write_scoreboard_corners(config, wall)
+    generation = saved_generation()
+
+    # A capture of the preview asked for while the page is open waits as a pause does, for the outputs and not
+    # for the operator: the pairs behind the cropper reach no output while the page stands. It is answered at
+    # once with the picture the window shows, and the run plays on when the page is answered.
+    picture = directory / (case + "-capture.png")
+    looker = answer(cancel=True, starts_from=wall, command="@capture-preview-frame program %s" % picture,
+                    leave_open=True)
+    log = play("RENDER", "20", [
+        ("HSTREAM_PREVIEW channel=program status=ready generation=1 ", asked),
+        (taken, None),
+        (page, looker),
+        (lambda line: "runtime preview frame channel=program path=%s width=" % picture in line, looker.finish),
+        (frames(5), "q"),
+    ], ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program",
+        "--options=pipeline.hmaudio.enable=0"], dict(env, HSTREAM_AMD_PREVIEW_OFFSCREEN="1"), patience=300, quiet=45)
+    assert picture.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", (case, "the capture wrote no picture")
+    assert any("Scoreboard selection cancelled; keeping previous selection" in line for line in log), case
+    assert scoreboard_corners(config) == wall, (case, scoreboard_corners(config))
+
+    # While the page is open the run answers. What would move the graph is refused by name, what the cropper
+    # takes without its lock is taken, a pause is prepared, and a Stop ends the run with the corners as saved.
+    # A cropper setting sent in one write with the request is refused too: the page is as good as open from the
+    # request on, and the setting would otherwise wait inside the cropper for the operator.
+    watcher = answer(starts_from=wall, command="@seek 0 1", leave_open=True)
+    centre = "playcropper0 scoreboard-position=upper-center"
+    log = play("FAKE", "20", [
+        (frames(3), asked + "\n@set-property " + layers + "=1"),
+        (taken, None),
+        (lambda line: line.startswith(("runtime command failed: " + layers, "runtime property " + layers)), None),
+        (page, watcher),
+        ("HSTREAM_SEEK status=failed generation=1 reason=scoreboard-selection\n", "@set-property " + layers + "=1"),
+        (busy, "@set-property " + centre),
+        ("runtime property " + centre + "\n", "@set-player-drawing 1 1"),
+        ("HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=1\n", "@process-pause 7"),
+        ("HSTREAM_PROCESS_PAUSE status=prepared generation=7\n", "@process-resume 7"),
+        ("HSTREAM_PROCESS_PAUSE status=resumed generation=7\n", "q"),
+    ], patience=300, quiet=45)
+    assert log.count(busy) == 2, (case, "a cropper setting was not refused twice", [
+        line for line in log if line.startswith("runtime ")])
+    assert not any(saved(line) for line in log), (case, "a stopped selection saved")
+    assert closed(watcher.page), (case, "the page outlived its run")
+    assert scoreboard_corners(config) == wall, (case, scoreboard_corners(config))
+    answered = sum(1 for line in log if line.startswith("HSTREAM_AMD_FRAME "))
+
+    # A Stop is also read by a run that waits at its end for the operator: one pair, asked for before it.
+    last = answer(starts_from=wall, command="q", leave_open=True)
+    log = play("FAKE", "0.001", [(lambda line: True, asked), (taken, None), (page, last)], patience=300)
+    assert closed(last.page), (case, "the page outlived its run")
+    assert scoreboard_corners(config) == wall, (case, scoreboard_corners(config))
+    finished = sum(1 for line in log if line.startswith("HSTREAM_AMD_FRAME "))
+    assert finished == 1, (case, "the pair that waited for the operator was not finished", finished)
+
+    # An abort while the page is open ends the run and leaves the game unclaimed.
+    play("FAKE", "20", [(frames(3), asked), (taken, None), (page, lambda found: signal.SIGTERM)], expected=143,
+         patience=300, quiet=45)
+    assert scoreboard_corners(config) == wall, (case, scoreboard_corners(config))
+
+    # A game nobody chose corners for, in a run of one pair. That run has given the graph everything it has
+    # when the operator is asked, and waits at its end for longer than the 30 s it gives the last pairs.
+    clear_scoreboard_corners(config)
+    play("FAKE", "0.001", [(page, answer(points=wall, hold=32))])
+    assert scoreboard_corners(config) == wall and saved_generation() == generation, (
+        case, scoreboard_corners(config))
+
+    # A selection replaces the saved corners in the run that asked for it, and the placement then moves the
+    # board. Three archives of the same pairs say which board a frame shows.
+    limit = "1"
+    references = {"wall": reference("wall", limit, wall), "ice": reference("ice", limit, ice),
+                  "ice-right": reference("ice-right", limit, ice, "upper-right")}
+    video = video_stream(references["wall"])
+    count = int(video["nb_frames"])
+    board = (int(video["width"]) // 10, int(video["width"]) // 20)
+    regions = [(board[0], board[1], 0, 0), (board[0], board[1], int(video["width"]) - board[0], 0)]
+
+    moved = directory / (case + "-moved.mp4")
+    place = "playcropper0 scoreboard-position=upper-right"
+    # The operator takes 32 s here too, with an archive that has begun: no output's wait runs out meanwhile.
+    # The drawing asked for while the page is open is the poses': this run estimates none, so no picture changes.
+    operator = answer(points=ice, hold=32, starts_from=wall, command="@set-player-drawing 1 2", leave_open=True)
+    cropper = {}
+
+    def cropper_properties(parsed):
+        cropper["path"] = next(node["path"] for node in parsed["nodes"] if node["name"] == "playcropper0")
+        return "@inspect-properties 2 0 1 0 " + token(cropper["path"])
+
+    def drawn_layers(parsed):
+        # The players' drawing asked for while the page was open is the cropper's once the page has closed.
+        cropper["layers"] = next(entry["value"] for entry in parsed["properties"]
+                                 if entry["name"] == "player-drawing-layers")
+        return "@set-property " + place
+
+    log = play("ENCODE_FILE", limit, [
+        (frames(5), asked),
+        (taken, None),
+        (page, operator),
+        ("HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=2\n", operator.finish),
+        (saved, None),
+        ("HSTREAM_SCOREBOARD_SELECTION status=committed generation=", None),
+        (frames(5), "@inspect-pipeline 1 0 1"),
+        (inspector("graph", 1), cropper_properties),
+        (inspector("properties", 2), drawn_layers),
+        ("runtime property " + place + "\n", None),
+    ], ["--options=video_out.output_video_path=" + str(moved)], patience=300)
+    assert int(cropper["layers"]) == 2, (case, "the drawing asked for while the page was open", cropper)
+    committed_for(log, generation)
+    states, worst, other = board_states(moved, references, regions)
+    chosen = states.index("ice") if "ice" in states else -1
+    placed = states.index("ice-right") if "ice-right" in states else -1
+    assert 5 <= chosen < placed and states == (
+        ["wall"] * chosen + ["ice"] * (placed - chosen) + ["ice-right"] * (count - placed)), (case, states)
+    assert scoreboard_corners(config) == ice and saved_generation() == generation, (case, scoreboard_corners(config))
+    verify_clip(moved, count)
+    print(json.dumps(dict(case=case, frames=count, chosen=chosen, placed=placed, held_frames=answered,
+                          draft=operator.draft, nearest=round(worst, 2), other=round(other, 2))), flush=True)
+
+
 def recording_end(cli, game, start):
     """The synchronized end of the recording, from an unbounded run's first progress record."""
     code, log, reached = run_until(
@@ -1253,18 +2012,24 @@ def player_drawing_case(cli, game, start, directory, case):
                                          recordings / (name + "_telemetry-1.db"), frames)), flush=True)
 
 
-def dialogue(args, env, steps, limit=200):
+def dialogue(args, env, steps, limit=200, quiet=None, started=None):
     """Run a launch as the desktop does: read what it prints, and answer each expected line with the next command.
 
     A step is a pair. Its first part says which line the step waits for: a text the line begins with, or a
     function of the line that returns something true for it. The desktop anchors what it reads at the start
     of a line, so a text is matched there and nowhere else; one that ends in a newline is the whole line,
     which is how a value is held to the one that was asked for. Its second part is the command to send then:
-    a text, a function of what the first part returned, or nothing. Returns the exit code, the lines printed,
-    and the number of steps taken. A run that is still alive at the limit is ended.
+    a text, a function of what the first part returned, or nothing; a signal's number is sent to the run as
+    that signal. Returns the exit code, the lines printed, and the number of steps taken. A run that is still
+    alive at the limit is ended. With `quiet`, so is a run that, once its first step is taken, lets that many
+    seconds pass without taking the next or, after the last, without ending: a run that has stopped answering
+    is then known in seconds. `started` is given the process once it runs, for a case that writes to the run
+    between its steps.
     """
     process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, bufsize=1)
+    if started:
+        started(process)
     lines = queue.Queue()
 
     def read():
@@ -1275,8 +2040,13 @@ def dialogue(args, env, steps, limit=200):
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
     log, step, began = [], 0, time.monotonic()
+    taken = began
     try:
         while time.monotonic() - began < limit:
+            if quiet is not None and step and time.monotonic() - taken > quiet:
+                # Killed, so that its exit code is none a case expects.
+                process.kill()
+                break
             try:
                 line = lines.get(timeout=0.1)
             except queue.Empty:
@@ -1291,10 +2061,13 @@ def dialogue(args, env, steps, limit=200):
             if not found:
                 continue
             command = answer(found) if callable(answer) else answer
-            if command:
+            if isinstance(command, int):
+                process.send_signal(command)
+            elif command:
                 process.stdin.write(command + "\n")
                 process.stdin.flush()
             step += 1
+            taken = time.monotonic()
         code = process.wait(timeout=30)
         return code, log, step
     except BaseException:
@@ -1462,10 +2235,11 @@ def runtime_controls_case(cli, game, start, directory, case):
         ("runtime property playcropper0 exposure=0.4\n", lambda _: (properties % (11, 1)) + token(found["stitcher"])),
         (record("properties", 11),
          lambda parsed: exposure(parsed, 0.4) and "@set-property hmstitcher0 exposure=0.2"),
-        # The scoreboard's selection is not this runner's to take yet, and a value outside the property's
-        # range is refused.
-        ("runtime property hmstitcher0 exposure=0.2\n", "@set-property playcropper0 scoreboard-reselect=1"),
-        ("runtime command failed: playcropper0 scoreboard-reselect", "@set-property hmstitcher0 exposure=9"),
+        # The scoreboard's corners are the selector's to save, not a command's, and a value outside the
+        # property's range is refused.
+        ("runtime property hmstitcher0 exposure=0.2\n",
+         "@set-property playcropper0 scoreboard-perspective-polygon=1,1,9,1,9,5,1,5"),
+        ("runtime command failed: playcropper0 scoreboard-perspective-polygon", "@set-property hmstitcher0 exposure=9"),
         ("runtime command failed: hmstitcher0 exposure", "@set-property dsplaytracker0 dynamic-acceleration-scaling=1.5"),
         ("runtime property dsplaytracker0 dynamic-acceleration-scaling=1.5\n", "@set-player-drawing 1 1"),
         ("HSTREAM_PLAYER_DRAWING status=applied generation=1 layers=1\n", "@set-player-drawing 1 0"),
@@ -3127,7 +3901,8 @@ if __name__ == "__main__":
                          "paced_audio",
                          "archive_controls", "clip_drain_abort",
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
-                         "scoreboard_saved", "scoreboard_camera", "scoreboard_readings", "telemetry", "telemetry_abort",
+                         "scoreboard_saved", "scoreboard_camera", "scoreboard_readings", "scoreboard_select",
+                         "scoreboard_reselect", "scoreboard_faults", "telemetry", "telemetry_abort",
                          "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing",
                          "player_drawing", "runtime_controls", "seek_camera", "detector_interval",
                          "progress_screen", "runner_variable"]
@@ -3137,13 +3912,16 @@ if __name__ == "__main__":
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "seek_clip", "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
             "archive_codecs", "scoreboard_readings", "rink_map", "preview_protocol", "preview_realtime", "telemetry", "telemetry_abort",
-            "runner_variable",
+            "runner_variable", "scoreboard_select", "scoreboard_faults",
         ]:
             if case == "runner_variable":
                 runner_variable_case(
                     os.path.abspath(sys.argv[1]), game, start, Path(directory), case, opt_in, by_game)
             elif case == "scoreboard_readings":
                 scoreboard_reading_case(os.path.abspath(sys.argv[1]), game, start, Path(directory))
+            elif case in ("scoreboard_select", "scoreboard_reselect", "scoreboard_faults"):
+                scoreboard_selection_case(
+                    os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case.startswith("scoreboard_"):
                 scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("telemetry"):

@@ -8,6 +8,7 @@
 
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_split.h"
+#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/ScoreboardCropperProperties.h"
 #include "hstream/src/libs/program/ScoreboardReadingProperty.h"
 
@@ -64,7 +65,7 @@ int main(int argc, char** argv) {
     Check(result.ok(), result.status().ToString());
     auto entries = Entries(result->text);
     Check(
-        !result->camera && result->saved_generation == "saved" && entries.size() == 8 &&
+        !result->camera && !result->unselected && result->saved_generation == "saved" && entries.size() == 8 &&
             entries.at("show-scoreboard") == "1" && entries.at("scoreboard-projected-width") == "%10" &&
             entries.at("scoreboard-projected-height") == "%20" && CropperScale(entries.at("scoreboard-scale")) == 1.0 &&
             entries.at("scoreboard-position") == "upper-left" && entries.at("scoreboard-flip-horizontal") == "0" &&
@@ -108,15 +109,45 @@ int main(int argc, char** argv) {
           "The cropper would not read the scale " + spelling + ": " + result->text);
     }
 
-    // Nothing to draw: the switch is off and no other property is sent.
+    // The four zeros switch the scoreboard off and the overlay stays on: the
+    // cropper is given them with the placement, so that corners the operator
+    // chooses while it runs are drawn. They name no output.
     auto unset = YAML::Clone(saved);
     unset["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[0,0],[0,0],[0,0],[0,0]]");
-    result = resolve(unset);
+    result = resolve(unset, {"rink.scoreboard.position=upper-center"});
+    Check(result.ok(), result.status().ToString());
+    entries = Entries(result->text);
     Check(
-        result.ok() && result->text == ";show-scoreboard=0" && !result->camera && result->saved_generation.empty(),
-        "The unset polygon did not turn the scoreboard off");
-    result = resolve(saved, {"pipeline.hmplaycropper.show-scoreboard=0"});
-    Check(result.ok() && result->text == ";show-scoreboard=0", "The switch did not turn the scoreboard off");
+        !result->camera && !result->unselected && result->saved_generation.empty() && entries.size() == 8 &&
+            entries.at("show-scoreboard") == "1" && entries.at("scoreboard-perspective-polygon") == "0,0,0,0,0,0,0,0" &&
+            entries.at("scoreboard-projected-width") == "%10" && entries.at("scoreboard-projected-height") == "%20" &&
+            CropperScale(entries.at("scoreboard-scale")) == 1.0 && entries.at("scoreboard-position") == "upper-center",
+        "The switched-off scoreboard lost its overlay or its placement: " + result->text);
+    // Corners nobody has chosen: the cropper gets the placement and no
+    // polygon, and asks for them itself, which the caller is told. Such a
+    // game has no output to name, and may not have a stitched-output
+    // generation saved at all.
+    for (const auto& game :
+         {YAML::Node(YAML::NodeType::Map), YAML::Load("rink: {stitched_output_generation: saved}")}) {
+      result = resolve(game, {"rink.scoreboard.scoreboard_scale=0.5,rink.scoreboard.flip_vertical=true"});
+      Check(result.ok(), "A scoreboard without saved corners was refused: " + result.status().ToString());
+      entries = Entries(result->text);
+      Check(
+          !result->camera && result->unselected && result->saved_generation.empty() && entries.size() == 7 &&
+              !entries.count("scoreboard-perspective-polygon") && entries.at("show-scoreboard") == "1" &&
+              entries.at("scoreboard-projected-width") == "%10" && entries.at("scoreboard-projected-height") == "%20" &&
+              CropperScale(entries.at("scoreboard-scale")) == 0.5 &&
+              entries.at("scoreboard-position") == "upper-left" && entries.at("scoreboard-flip-horizontal") == "0" &&
+              entries.at("scoreboard-flip-vertical") == "1",
+          "The unselected scoreboard's properties are not the overlay and its placement: " + result->text);
+    }
+    // Only the switch turns the overlay off, and then nothing else is sent.
+    for (const auto& game : {saved, unset, YAML::Node(YAML::NodeType::Map)}) {
+      result = resolve(game, {"pipeline.hmplaycropper.show-scoreboard=0"});
+      Check(
+          result.ok() && result->text == ";show-scoreboard=0" && !result->unselected,
+          "The switch did not turn the scoreboard off");
+    }
 
     const auto layout = std::filesystem::absolute(
         std::filesystem::path(argv[1]).parent_path() / "scoreboard-layouts/city-national.json");
@@ -143,11 +174,32 @@ int main(int argc, char** argv) {
     auto missing = YAML::Clone(reading);
     missing["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node();
     missing["rink"]["scoreboard"]["display"] = "generated";
+    // A board that is read and has no corners yet: the cropper asks for them at its first picture,
+    // with the overlay shown or hidden, and such a launch needs the runner with the selector. The
+    // stitcher gets no corners at launch; the run gives it the ones the operator chooses.
     for (const char* visible : {"0", "1"}) {
-      const auto incomplete = resolve(missing, {std::string("pipeline.hmplaycropper.show-scoreboard=") + visible});
-      Check(!incomplete.ok() && absl::IsFailedPrecondition(incomplete.status()),
-            "Explicit recognition without corners must report the missing calibration");
+      const std::vector<std::string> options{std::string("pipeline.hmplaycropper.show-scoreboard=") + visible};
+      const auto unchosen = resolve(missing, options);
+      Check(unchosen.ok(), "A board read without corners was refused: " + unchosen.status().ToString());
+      const auto asked = Entries(unchosen->text);
+      Check(
+          unchosen->unselected && unchosen->panoramic_readings && unchosen->stitcher.empty() &&
+              unchosen->saved_generation.empty() && !asked.count("scoreboard-perspective-polygon") &&
+              asked.at("show-scoreboard") == visible && asked.count("scoreboard-readings"),
+          "A board read without corners must reach the cropper unselected, with its reader: " + unchosen->text);
+      const auto config =
+          hm::config::ResolveProgramConfiguration(baseline, YAML::Node(YAML::NodeType::Map), missing, native, options);
+      Check(config.ok(), config.status().ToString());
+      const auto needs = hm::program::ProgramScoreboardUnselected(*config);
+      Check(needs.ok() && *needs, "A board read without corners does not need the selector");
     }
+    // The four zeros are no corners: the reader has nothing to read there, and the stitcher nothing to leave.
+    auto zeros = YAML::Clone(reading);
+    zeros["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[0,0],[0,0],[0,0],[0,0]]");
+    const auto switched_off = resolve(zeros);
+    Check(
+        switched_off.ok() && !switched_off->unselected && switched_off->stitcher.empty(),
+        "Switched-off corners were given to the stitcher to leave untoned");
     auto payload = hm::program::DecodeReadingProperty(entries.at("scoreboard-readings"));
     Check(
         payload.ok() && payload->display == hm::scoreboard::DisplayMode::kBoth && payload->profile == profile &&
@@ -164,8 +216,9 @@ int main(int argc, char** argv) {
     Check(result.ok(), result.status().ToString());
     entries = Entries(result->text);
     Check(
-        result->camera && result->saved_generation.empty() && !entries.count("scoreboard-perspective-polygon") &&
-            entries.at("show-scoreboard") == "1" && entries.at("scoreboard-projected-width") == "%10",
+        result->camera && !result->unselected && result->saved_generation.empty() &&
+            !entries.count("scoreboard-perspective-polygon") && entries.at("show-scoreboard") == "1" &&
+            entries.at("scoreboard-projected-width") == "%10",
         "The scoreboard camera's properties changed: " + result->text);
     // A board read from its own camera is not read in the panorama, with a layout or without.
     auto camera_reading = YAML::Clone(camera);
@@ -199,12 +252,13 @@ int main(int argc, char** argv) {
         playback(saved, "saved").empty() && playback(camera_reading, "saved").empty() &&
             playback(camera_reading, "").empty(),
         "Stitched playback changed the stitcher's tone for a board that is not read in the panorama");
-    // Settings that stop a Program run do not stop this one: they give it no entry.
+    // A board nobody has chosen corners for gives it none: nothing is saved to leave. Settings that
+    // stop a Program run do not stop this one, and give it no entry either.
     Check(
-        !resolve(missing).ok() && playback(missing, "saved").empty() &&
+        resolve(missing).ok() && playback(missing, "saved").empty() && playback(missing, "").empty() &&
             !resolve(reading, {"rink.scoreboard.resize_filter=nearest"}).ok() &&
             playback(reading, "saved", {"rink.scoreboard.resize_filter=nearest"}).empty(),
-        "Scoreboard settings a Program run refuses must give stitched playback no entry");
+        "A board without corners, or settings a Program run refuses, must give stitched playback no entry");
     auto encoded = entries.at("scoreboard-camera");
     while (encoded.size() % 4)
       encoded.push_back('=');
@@ -278,9 +332,29 @@ int main(int argc, char** argv) {
         "A camera size the cropper draws was refused: " + resolve(camera, small).status().ToString());
     Check(!resolve(saved, small).ok(), "A saved-corner size the cropper refuses was accepted");
 
-    // What the AMD scoreboard cannot do stays refused before anything starts.
-    Check(!resolve(YAML::Node(YAML::NodeType::Map)).ok(), "A scoreboard without saved corners was accepted");
-    Check(!resolve(saved, {"rink.scoreboard.resize_filter=nearest"}).ok(), "An unsupported filter was accepted");
+    // What the AMD scoreboard cannot do stays refused before anything starts,
+    // whatever the state of the corners: the operator can have them chosen at
+    // any time, and they are then drawn with this launch's placement.
+    for (const auto& game : {saved, unset, YAML::Node(YAML::NodeType::Map)}) {
+      Check(!resolve(game, {"rink.scoreboard.resize_filter=nearest"}).ok(), "An unsupported filter was accepted");
+      Check(!resolve(game, {"rink.scoreboard.scoreboard_scale=0"}).ok(), "A scale of zero was accepted");
+      Check(
+          !resolve(game, {"rink.scoreboard.projected_width=%1000"}).ok(), "A size wider than the output was accepted");
+      Check(!resolve(game, {"rink.scoreboard.position=middle"}).ok(), "An unknown placement was accepted");
+    }
+    // The scoreboard camera's crop is not chosen through the selector: a
+    // camera without one is refused as a scoreboard nobody can be asked for.
+    auto uncropped = YAML::Clone(camera);
+    uncropped["rink"]["scoreboard"]["camera"]["polygon"] = YAML::Node(YAML::NodeType::Null);
+    result = resolve(uncropped);
+    Check(
+        !result.ok() && result.status().message().find("requires a saved polygon") != std::string_view::npos,
+        "A scoreboard camera without its crop was accepted, or was taken for corners to ask for: " +
+            result.status().ToString());
+    // Saved corners still need the output they were chosen on.
+    auto unbound = YAML::Clone(saved);
+    unbound["rink"].remove("stitched_output_generation");
+    Check(!resolve(unbound).ok(), "Saved corners without their stitched output were accepted");
     std::cout << "scoreboard cropper properties: ok\n";
     return 0;
   } catch (const std::exception& error) {

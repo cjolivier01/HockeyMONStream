@@ -5,6 +5,7 @@
 #include <hip/hip_runtime_api.h>
 
 #include <future>
+#include <optional>
 #include <thread>
 
 #include "hstream/src/libs/common/DecodedFrameSequenceMeta.h"
@@ -148,6 +149,8 @@ void Test() {
             timing.duration == 40 * GST_MSECOND,
         "Finite source lost its physical clock");
     Check(graph.pump->End().ok() && graph.pump->End().ok(), "Cannot close finite stereo source");
+    // A closed pump sends its owner on to PushNext, which says the source has ended.
+    Check(Take(graph.pump->AwaitRoom(0ns)), "A closed pump kept its owner waiting for room");
     graph.Pair(0, 40 * GST_MSECOND, 440 * GST_MSECOND);
     for (auto* sink : graph.sinks)
       Check(
@@ -164,6 +167,36 @@ void Test() {
     Check(
         !gst_app_sink_try_pull_sample(GST_APP_SINK(graph.sinks[0]), 100 * GST_MSECOND),
         "Left frame escaped before validating the right frame");
+  }
+  // An owner with other work asks for room first. A branch that is held has
+  // none, and the answer comes within the time the owner allows without a pair
+  // being read. Room is back as soon as the branch moves.
+  Check(reader->Seek(0).ok(), "Cannot start room test");
+  {
+    Graph graph;
+    Check(Take(graph.pump->AwaitRoom(0ns)), "A fresh pump has no room");
+    Check(Take(graph.pump->PushNext(*reader)), "Missing startup pair");
+    graph.Pair(0, 0, 400 * GST_MSECOND);
+    g_object_set(graph.sinks[0], "drop", TRUE, nullptr);
+    std::optional<Block> blocked(std::in_place, graph.pads[1]);
+    unsigned queued = 0;
+    while (queued < 4 && Take(graph.pump->AwaitRoom(200ms))) {
+      Check(Take(graph.pump->PushNext(*reader)), "Missing pair for the held branch");
+      ++queued;
+    }
+    // One pair waits at the blocked pad and one in the queue of one.
+    Check(queued == 2, "The held branch took " + std::to_string(queued) + " pairs");
+    const auto* waiting = Take(reader->Peek());
+    const auto began = std::chrono::steady_clock::now();
+    Check(!Take(graph.pump->AwaitRoom(100ms)), "A held branch reported room");
+    const auto waited = std::chrono::steady_clock::now() - began;
+    Check(waited >= 100ms && waited < 2s, "The wait for room did not last the time it was given");
+    Check(Take(reader->Peek()) == waiting, "The wait for room read a pair");
+    blocked.reset();
+    Check(Take(graph.pump->AwaitRoom(2s)), "A branch that moved again has no room");
+    // An interrupted pump has no room for good.
+    graph.pump->Interrupt();
+    Check(absl::IsAborted(graph.pump->AwaitRoom(0ns).status()), "An interrupted pump answered for room");
   }
   for (bool startup : {true, false}) {
     Check(reader->Seek(0).ok(), "Cannot start interruption test");
