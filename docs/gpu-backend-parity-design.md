@@ -447,9 +447,10 @@ column is another model, CrowdHuman at FP16, which the launch names:
 | Shared graph, the desktop's structural file | 6,057 MiB | 5,869 to 5,940 MiB in four runs |
 | Shared graph, the first-party file | 5,645 MiB | 5,433 MiB |
 
-The shared graph's rows were measured twice. In the second measurement each
-run's MIGraphX cache record carries the key of the compiled detector it
-loaded, and the two structural files gave one key in each column. The
+The shared graph's rows were measured twice, but for the first-party file's
+CrowdHuman cell, which the second measurement alone has. In the second
+measurement each run's MIGraphX cache record carries the key of the compiled
+detector it loaded, and the two structural files gave one key in each column. The
 first-party file's single buffers leave the shared graph 250 MiB above the
 default runner with the baseline's detector and 251 with the other.
 
