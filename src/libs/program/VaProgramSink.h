@@ -105,8 +105,11 @@ class VaProgramSink {
   // with none, before the first picture or straight after it. No waits
   // or application operation deadlines remain active after this returns.
   absl::Status SetPaused(bool paused);
-  // Looks at this output's own pipeline for a failure it has reported. Every
-  // other call does so too. A paused run makes none of them, and calls this.
+  // Looks at this output's own pipeline: for a failure it has reported, and to
+  // play it once its timeline's first picture is in the sink. Every other call
+  // does so too but PreviewDrawn, HidePreview, ReleaseOutputDescriptor, Cancel,
+  // InterruptTimeline and video_info, so "the owner's next call" is its next
+  // call that looks. A paused run makes none of them, and calls this.
   absl::Status Poll();
   absl::Status SetAudioMuted(bool muted);
   // Local preview/discard only. Flush queued audio/video through READY and
