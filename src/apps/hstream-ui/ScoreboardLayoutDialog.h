@@ -2,12 +2,15 @@
 
 #include <yaml-cpp/yaml.h>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMap>
 #include <QtCore/QString>
 #include <QtWidgets/QDialog>
 
 #include <memory>
 #include <optional>
 
+QString installedScoreboardLayoutLabel(const QString& id, const QJsonObject& profile);
+QMap<QString, QJsonObject> installedScoreboardLayouts(const QString& directory);
 QString scoreboardLayoutTool(const QString& development_root);
 QJsonObject scoreboardLayoutCatalog(const QString& tool, QString* error);
 

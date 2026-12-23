@@ -969,6 +969,7 @@ def generate(root, *, native_revision=None, include_revision=True):
         qt_control_id="scoreboardScaleSpin", qt_stage="program", qt_tab="Runtime"
     )
 
+    layout_paths = sorted((root / "configs/scoreboard-layouts").glob("*.json"))
     for key, member, identifier, label in (
         (
             "rink.scoreboard.display",
@@ -991,6 +992,14 @@ def generate(root, *, native_revision=None, include_revision=True):
         }
         if not choices:
             raise ValueError(f"Missing native choices for {identifier}")
+        if key.endswith(".layout"):
+            custom = choices.pop("custom")
+            for path in layout_paths:
+                name = json.loads(path.read_bytes())["name"]
+                if name == path.stem == name.lower():
+                    name = " ".join(word.capitalize() for word in re.split("[-_]+", name) if word)
+                choices[path.stem] = name
+            choices["custom"] = custom
         add(key, "Program scoreboard", choices=list(choices), label=label)
         fields[-1].update(
             qt_control_id=identifier,
@@ -1477,6 +1486,8 @@ def generate(root, *, native_revision=None, include_revision=True):
         "src/libs/player_analytics/Types.h",
         "src/libs/player_analytics/PreparedModelValidation.cpp",
     ]
+
+    sources.extend(str(path.relative_to(root)) for path in layout_paths)
 
     def time_seconds(key):
         text = value(key)

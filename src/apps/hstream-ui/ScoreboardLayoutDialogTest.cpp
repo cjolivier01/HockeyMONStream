@@ -361,6 +361,19 @@ int main(int argc, char** argv) {
         names.result() == QDialog::Accepted && names.selection() == "managed:home-arena-copy",
         "Clearing the rink default prevented saving the retained draft");
     checkInteractiveEditing(helper, installed, lit);
+    // Simulate an upgrade that adds a factory layout after the personal layout was saved.
+    const auto upgraded = root.filePath("upgraded-layouts");
+    check(QDir().mkpath(upgraded) &&
+              QFile::copy(QDir(installed).filePath("eagles.json"), QDir(upgraded).filePath("home-arena.json")),
+          "Cannot install the new factory layout");
+    ScoreboardLayoutDialog personal(helper, upgraded, "managed:home-arena", {}, {}, {});
+    auto* lights = widget<QComboBox>(personal, "layoutIllumination");
+    lights->setCurrentIndex(lights->findData("red"));
+    widget<QPushButton>(personal, "layoutSave")->click();
+    const auto updated = scoreboardLayoutCatalog(helper, &error)["catalog"].toObject();
+    check(personal.result() == QDialog::Accepted && personal.selection() == "managed:home-arena" &&
+              updated["layouts"].toObject()["home-arena"].toObject()["illumination"] == "red",
+          "A new factory layout prevented edits to a personal layout with the same identifier");
     if (!qEnvironmentVariableIsEmpty("HSTREAM_SCOREBOARD_EDITOR_FRAME")) {
       ScoreboardLayoutDialog capture(helper, installed, "dublin-iceland", "tv-dublin", {}, {});
       capture.show();

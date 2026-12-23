@@ -19,9 +19,10 @@ The usual scoreboard position, scale and Show Scoreboard settings still apply.
 At large scales the generated graphic fits within both the picture and the
 GPU drawing budget, including room for penalty rows.
 
-The bundled layouts are `eagles`, `city-national` and `dublin-iceland`. The game configuration
-can select one for recorded or live playback. For example, in
-`_hockeymon/config.yaml`:
+The bundled layouts are **Blaine Super Rink #1** (`blaine-super-rink-1`),
+**City National** (`city-national`), **Dublin Iceland** (`dublin-iceland`),
+**Eagles** (`eagles`) and **Vallco** (`vallco`). Select one for recorded or
+live playback in Program or in `_hockeymon/config.yaml`.
 
 ```yaml
 rink:
@@ -31,6 +32,13 @@ rink:
       layout: city-national
       sample_ms: 100
 ```
+
+Vallco was calibrated on `blackhawks-e1`. Its layout covers the scores, period,
+game clock and two penalty clocks per side. Blaine Super Rink #1 uses the saved
+four-corner selection in `naphl-jax-a`, including the **SUPER RINK** header.
+It covers the scores, period, game clock and the player number and clock in each
+team's first penalty row. The 4K edit in `naphl-jax-nahtv` includes both this
+physical board and a stretch of NAHTV footage with a different graphic.
 
 By default, Program shows the real inset and uses the selected rink’s layout. Without a rink assignment, readings are off. Choose **Readings off** to explicitly disable them for a game. A layout can
 also be an absolute path to a custom JSON file on the processing host. The
@@ -126,6 +134,23 @@ The web library belongs to the signed-in account. A submitted job captures its
 layout data so later edits can apply to the next game without changing an
 already submitted run. Moving a camera changes the four corners in that game’s
 calibration. The layout keeps its boxes in upright board coordinates.
+
+### Installing and upgrading layouts
+
+The Debian package installs each arena's JSON in
+`/opt/hstream/configs/scoreboard-layouts/`. Deployment uses the same package.
+New arenas appear on upgrade, and untouched layouts follow the shipped version.
+If you changed a field, the installer keeps your digit boxes and imports changes
+to other fields. If both versions changed the same field, your version wins.
+A change of reference image size keeps the size and field geometry together.
+Reinstalling or upgrading a release that still ships a locally deleted layout
+keeps it deleted. Personal clones and rink assignments stay in the desktop or
+web account that created them.
+
+The package keeps the incoming factory files in `/opt/hstream/share/scoreboard-layouts/`
+for comparison. On the first upgrade from older packages, a previously modified
+file with no known original is preserved as a whole. Packages predating this
+upgrade support still use their original overwrite behavior on downgrade.
 
 ## Inspect an image or read a finished recording
 

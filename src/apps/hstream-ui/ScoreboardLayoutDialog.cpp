@@ -83,7 +83,40 @@ QRect rectangle(const QJsonValue& cell) {
   return {v.at(0).toInt(), v.at(1).toInt(), v.at(2).toInt(), v.at(3).toInt()};
 }
 
+QJsonObject readLayoutProfile(const QString& path) {
+  QFile file(path);
+  if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly))
+    return {};
+  const auto bytes = file.read(65537);
+  if (!hm::scoreboard::ReadingLayout::Parse(bytes.toStdString()).ok())
+    return {};
+  return QJsonDocument::fromJson(bytes).object();
+}
 } // namespace
+
+QString installedScoreboardLayoutLabel(const QString& id, const QJsonObject& profile) {
+  auto name = profile["name"].toString();
+  if (name != id || name != name.toLower())
+    return name;
+  auto words = name.replace('_', '-').split('-', Qt::SkipEmptyParts);
+  for (auto& word : words)
+    word[0] = word[0].toUpper();
+  return words.join(' ');
+}
+
+QMap<QString, QJsonObject> installedScoreboardLayouts(const QString& directory) {
+  static const QRegularExpression idPattern("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$");
+  QMap<QString, QJsonObject> profiles;
+  for (const auto& file : QDir(directory).entryInfoList({"*.json"}, QDir::Files, QDir::Name)) {
+    const auto id = file.completeBaseName();
+    if (id == "custom" || id == "managed" || !idPattern.match(id).hasMatch())
+      continue;
+    const auto profile = readLayoutProfile(file.filePath());
+    if (!profile.isEmpty())
+      profiles.insert(id, profile);
+  }
+  return profiles;
+}
 
 QString scoreboardLayoutTool(const QString& development_root) {
   const QString script = "scripts/scoreboard_layout_tool.py";
@@ -141,7 +174,7 @@ std::optional<PausedScoreboardFrame> readPausedScoreboardFrame(
 
 struct ScoreboardLayoutDialog::Editor {
   ScoreboardLayoutDialog* dialog;
-  QString tool, installed, rink, game, result, key, draftRevision;
+  QString tool, rink, game, result, key, draftRevision;
   YAML::Node scoreboard;
   QJsonObject catalog, revisionReply, fields;
   QMap<QString, QJsonObject> installedProfiles;
@@ -182,26 +215,19 @@ struct ScoreboardLayoutDialog::Editor {
       std::optional<PausedScoreboardFrame> pausedFrame)
       : dialog(owner),
         tool(program),
-        installed(dir),
         rink(arena),
         game(gameDir),
         scoreboard(board),
         playbackStartNs(startNs) {
     build();
-    auto readProfile = [this](const QString& file, const QString& id) {
-      QFile input(file);
-      if (!QFileInfo(file).isFile() || !input.open(QIODevice::ReadOnly))
-        return false;
-      const auto data = input.read(65537);
-      if (!hm::scoreboard::ReadingLayout::Parse(data.toStdString()).ok())
-        return false;
-      installedProfiles.insert(id, QJsonDocument::fromJson(data).object());
-      return true;
-    };
-    for (const auto& file : QDir(installed).entryInfoList({"*.json"}, QDir::Files, QDir::Name))
-      readProfile(file.filePath(), file.completeBaseName());
+    installedProfiles = installedScoreboardLayouts(dir);
     const bool custom = QDir::isAbsolutePath(selected);
-    const bool available = !custom || readProfile(selected, selected);
+    if (custom) {
+      const auto profile = readLayoutProfile(selected);
+      if (!profile.isEmpty())
+        installedProfiles.insert(selected, profile);
+    }
+    const bool available = !custom || installedProfiles.contains(selected);
     reloadLibrary(selected);
     if (pausedFrame) {
       const auto file = captured.filePath("paused.png");
@@ -566,7 +592,9 @@ void ScoreboardLayoutDialog::Editor::fillProfiles() {
   profiles->clear();
   for (auto it = installedProfiles.begin(); it != installedProfiles.end(); ++it)
     profiles->addItem(
-        it.value()["name"].toString() + (QDir::isAbsolutePath(it.key()) ? " (custom JSON)" : " (installed)"), it.key());
+        installedScoreboardLayoutLabel(it.key(), it.value()) +
+            (QDir::isAbsolutePath(it.key()) ? " (custom JSON)" : " (installed)"),
+        it.key());
   const auto owned = catalog["layouts"].toObject();
   for (auto it = owned.begin(); it != owned.end(); ++it)
     profiles->addItem(it.value().toObject()["name"].toString(), "managed:" + it.key());
@@ -1044,7 +1072,9 @@ void ScoreboardLayoutDialog::Editor::publish() {
       return;
     }
   }
-  if (!frozen) {
+  // A later package can introduce an installed name that a personal layout already uses.
+  const auto savedName = catalog["layouts"].toObject()[id].toObject()["name"].toString();
+  if (!frozen && name->text().trimmed().compare(savedName.trimmed(), Qt::CaseInsensitive) != 0) {
     for (auto it = installedProfiles.cbegin(); it != installedProfiles.cend(); ++it) {
       if (it.key() == nameId ||
           it.value()["name"].toString().compare(name->text().trimmed(), Qt::CaseInsensitive) == 0) {

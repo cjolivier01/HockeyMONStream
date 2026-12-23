@@ -7410,12 +7410,6 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
       "Arena layout:",
       "scoreboardLayoutCombo",
       "Read the scoreboard using its calibrated digit layout. Selecting a layout also enables readings with the real board or hidden display.");
-  scoreboard_layout_combo_->addItem("Rink default", "@rink");
-  scoreboard_layout_combo_->addItem("Readings off", "");
-  scoreboard_layout_combo_->addItem("City National", "city-national");
-  scoreboard_layout_combo_->addItem("Dublin Iceland", "dublin-iceland");
-  scoreboard_layout_combo_->addItem("Eagles", "eagles");
-  scoreboard_layout_combo_->addItem("Custom JSON…", "custom");
   scoreboard_layout_path_ = new QLineEdit();
   scoreboard_layout_path_->setObjectName("scoreboardLayoutPath");
   scoreboard_layout_path_->setAccessibleName("Custom scoreboard layout path");
@@ -17963,19 +17957,24 @@ void HStreamWindow::refreshScoreboardLayoutCatalog(const QString& selected) {
     scoreboard_catalog_ =
         scoreboardLayoutCatalog(scoreboardLayoutTool(development_runtime_root_), &scoreboard_catalog_error_)["catalog"]
             .toObject();
-  while (scoreboard_layout_combo_->count() > scoreboard_layout_combo_->findData("custom") + 1)
-    scoreboard_layout_combo_->removeItem(scoreboard_layout_combo_->count() - 1);
-  const QDir installed(QDir(baseline_config_root_).filePath("scoreboard-layouts"));
-  for (const auto& entry : installed.entryInfoList({"*.json"}, QDir::Files, QDir::Name)) {
-    const auto id = entry.completeBaseName();
-    if (scoreboard_layout_combo_->findData(id) < 0)
-      scoreboard_layout_combo_->addItem(id, id);
-  }
+  scoreboard_layout_combo_->clear();
+  scoreboard_layout_combo_->addItem("Rink default", "@rink");
+  scoreboard_layout_combo_->addItem("Readings off", "");
+  const auto installed = installedScoreboardLayouts(QDir(baseline_config_root_).filePath("scoreboard-layouts"));
+  for (auto it = installed.cbegin(); it != installed.cend(); ++it)
+    scoreboard_layout_combo_->addItem(installedScoreboardLayoutLabel(it.key(), it.value()), it.key());
+  const auto installedCount = scoreboard_layout_combo_->count();
   const auto owned = scoreboard_catalog_["layouts"].toObject();
-  for (auto it = owned.begin(); it != owned.end(); ++it)
-    scoreboard_layout_combo_->addItem(it.value().toObject()["name"].toString(), "managed:" + it.key());
+  for (auto it = owned.begin(); it != owned.end(); ++it) {
+    auto label = it.value().toObject()["name"].toString();
+    const int match = scoreboard_layout_combo_->findText(label, Qt::MatchFixedString);
+    if (match >= 0 && match < installedCount)
+      label += " (personal)";
+    scoreboard_layout_combo_->addItem(label, "managed:" + it.key());
+  }
   if (selected.startsWith("managed:") && scoreboard_layout_combo_->findData(selected) < 0)
     scoreboard_layout_combo_->addItem(selected.mid(8) + " (unavailable)", selected);
+  scoreboard_layout_combo_->addItem("Custom JSON…", "custom");
   updateScoreboardRinkLayout();
 }
 

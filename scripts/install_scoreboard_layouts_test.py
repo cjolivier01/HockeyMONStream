@@ -58,7 +58,8 @@ class LayoutInstallTest(unittest.TestCase):
                 shutil.copyfile(SCRIPTS / name, scripts / name)
         directory.mkdir(parents=True)
         for name, profile in layouts.items():
-            (directory / (name + ".json")).write_text(json.dumps(profile))
+            contents = profile if isinstance(profile, bytes) else json.dumps(profile).encode()
+            (directory / (name + ".json")).write_bytes(contents)
         if not legacy:
             subprocess.run(["sh", HOOKS / "stage.sh", tree], check=True)
         deb = tree.with_suffix(".deb")
@@ -74,6 +75,13 @@ class LayoutInstallTest(unittest.TestCase):
 
     def install(self, package):
         self.dpkg("--install", package)
+
+    def test_fresh_package_publishes_all_shipped_profiles(self):
+        source = SCRIPTS.parent / "configs/scoreboard-layouts"
+        layouts = {p.stem: p.read_bytes() for p in source.glob("*.json")}
+        self.assertLessEqual({"blaine-super-rink-1", "city-national", "dublin-iceland", "eagles", "vallco"}, layouts.keys())
+        self.install(self.package(1, layouts))
+        self.assertEqual({p.stem: p.read_bytes() for p in self.active.glob("*.json")}, layouts)
 
     def test_installs_and_upgrades(self):
         base = sample("Test Arena", home_score=4, away_score=55)

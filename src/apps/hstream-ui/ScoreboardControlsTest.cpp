@@ -20,6 +20,12 @@
 #include <stdexcept>
 
 struct HStreamWindowTestAccess {
+  static QString replaceConfigRoot(HStreamWindow& window, const QString& path) {
+    const auto previous = window.baseline_config_root_;
+    window.baseline_config_root_ = path;
+    reload(window);
+    return previous;
+  }
   static bool save(HStreamWindow& window) {
     return window.savePreset();
   }
@@ -317,7 +323,7 @@ int main(int argc, char** argv) {
     Check(QDir().mkpath(QFileInfo(catalogPath).absolutePath()), "Cannot make catalog directory");
     Write(
         catalogPath,
-        R"({"version":1,"layouts":{"rival":{"schema":"hstream-scoreboard-layout-v1","name":"Rival board","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}}},"rinks":{"sharks-ice":"eagles"}})");
+        R"({"version":1,"layouts":{"vallco":{"schema":"hstream-scoreboard-layout-v1","name":"Vallco","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}}},"rinks":{"sharks-ice":"eagles"}})");
     HStreamWindowTestAccess::reload(window);
     auto* rink = Find<QComboBox>(window, "stitchRinkConfigurationCombo");
     rink->setCurrentIndex(rink->findData("sharks-ice"));
@@ -326,14 +332,29 @@ int main(int argc, char** argv) {
     Check(HStreamWindowTestAccess::save(window), "Could not save explicit readings off");
     HStreamWindowTestAccess::reload(window);
     Check(layout->currentData().toString().isEmpty(), "Explicit Off incorrectly inherited the rink");
-    layout->setCurrentIndex(layout->findData("managed:rival"));
+    const auto factoryVallco = layout->findData("vallco");
+    Check(factoryVallco >= 0 && layout->itemText(factoryVallco) == "Vallco", "Vallco factory layout unavailable");
+    const auto factoryBlaine = layout->findData("blaine-super-rink-1");
+    Check(factoryBlaine >= 0 && layout->itemText(factoryBlaine) == "Blaine Super Rink #1",
+          "Blaine Super Rink #1 factory layout unavailable");
+    layout->setCurrentIndex(layout->findData("managed:vallco"));
     Check(
-        layout->currentText() == "Rival board" && HStreamWindowTestAccess::save(window),
+        layout->currentText() == "Vallco (personal)" && HStreamWindowTestAccess::save(window),
         "Could not select a managed game override");
     HStreamWindowTestAccess::reload(window);
     Check(
-        layout->currentData() == "managed:rival" && layout->currentText() == "Rival board",
+        layout->currentData() == "managed:vallco" && layout->currentText() == "Vallco (personal)",
         "Managed game override did not survive reload");
+    const auto effectiveRoot = root.filePath("installed/configs");
+    Check(QDir().mkpath(effectiveRoot + "/scoreboard-layouts"), "Cannot create installed layouts");
+    Write(effectiveRoot + "/scoreboard-layouts/vallco.json",
+          R"({"schema":"hstream-scoreboard-layout-v1","name":"Vallco North","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}})");
+    const auto originalRoot = HStreamWindowTestAccess::replaceConfigRoot(window, effectiveRoot);
+    Check(layout->itemText(layout->findData("vallco")) == "Vallco North" &&
+              layout->findData("blaine-super-rink-1") < 0 && layout->currentData() == "managed:vallco" &&
+              layout->currentText() == "Vallco",
+          "The installed layout list lost a local name, a deletion or the selected personal layout");
+    HStreamWindowTestAccess::replaceConfigRoot(window, originalRoot);
     HStreamWindowTestAccess::defaults(window);
     Check(
         !manage->isEnabled() && manage->toolTip().contains("Select a game"),

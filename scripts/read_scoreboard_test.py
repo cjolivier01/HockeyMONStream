@@ -227,10 +227,10 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(read_fields(board, self.layout)["home_penalty_1_clock"]["milliseconds"], 0)
 
     def test_validation_and_shipped_layouts(self):
-        for name in ("eagles", "city-national"):
+        for name in ("eagles", "city-national", "dublin-iceland", "vallco", "blaine-super-rink-1"):
             path = ROOT.parent / "configs" / "scoreboard-layouts" / (name + ".json")
             layout = Layout.parse(json.loads(path.read_text()))
-            self.assertIn("game_clock", layout.fields)
+            self.assertTrue({"home_score", "away_score", "game_clock", "period"} <= layout.fields.keys(), name)
         for box in ([-1, 0, 10, 20], [1, 1, 900, 1], [0, True, 10, 20]):
             spec = {**SPEC, "fields": {"period": {"number": {"digits": [box]}}}}
             with self.assertRaises(ValueError):

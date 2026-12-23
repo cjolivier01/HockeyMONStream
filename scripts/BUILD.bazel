@@ -193,7 +193,7 @@ py_test(
     name = "install_scoreboard_layouts_test",
     size = "small",
     srcs = ["install_scoreboard_layouts.py", "install_scoreboard_layouts_test.py", "scoreboard_layout_catalog.py"],
-    data = ["//packaging/scoreboard:maintainer_scripts"],
+    data = ["//configs:scoreboard_layouts", "//packaging/scoreboard:maintainer_scripts"],
     imports = ["."],
 )
 
