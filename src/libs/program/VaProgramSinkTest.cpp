@@ -328,6 +328,34 @@ static int Exercise() {
       close(encoded.output_fd);
       Check(!existing.ok(), "Output owner accepted a nonempty file");
     }
+    {
+      // The pictures' own times reach the file: a gap between two of them stays one. A VA encoder of
+      // GStreamer 1.24 stamps its packets by their count and would close it.
+      const auto path = root.path / "gap.mp4";
+      auto encoded = config;
+      encoded.kind = hm::program::VaProgramSinkKind::kHevcMp4;
+      Check(gst_video_info_set_format(&encoded.video, GST_VIDEO_FORMAT_NV12, 384, 192), "Invalid test format");
+      encoded.video.fps_n = 25;
+      encoded.video.fps_d = 1;
+      encoded.video.colorimetry = info.colorimetry;
+      encoded.video.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
+      encoded.output_fd = open(path.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+      Check(encoded.output_fd >= 0, "Cannot create test MP4");
+      auto writer = hm::program::VaProgramSink::Create(encoded);
+      close(encoded.output_fd);
+      auto gapped = Take(std::move(writer));
+      for (const unsigned at : {0u, 1u, 2u, 4u, 5u}) {
+        Buffer buffer(Take(gapped->Acquire()), gst_buffer_unref);
+        tile.Render(buffer.get(), gapped->video_info());
+        Status(gapped->Push(buffer.release(), at * 40 * GST_MSECOND, 40 * GST_MSECOND));
+      }
+      Status(gapped->Finish());
+      gapped.reset();
+      const auto meta = Take(hm::media::ReadMp4VideoTrack(path, 10 * GST_SECOND, {}));
+      Check(
+          meta.frames == 5 && meta.duration_ns == 240 * GST_MSECOND,
+          "A gap between two pictures was closed in the MP4: " + std::to_string(meta.duration_ns));
+    }
     for (const auto& rates : {std::pair<int, int>{48000, 60}, {8000, 60}, {48000, 1}}) {
       const int rate = rates.first, fps = rates.second;
       const int seconds = fps == 1 ? 5 : 2;
