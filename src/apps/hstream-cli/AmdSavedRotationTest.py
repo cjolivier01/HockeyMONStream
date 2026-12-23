@@ -277,23 +277,26 @@ def main():
         kept = made["hstream_ui"]["stitching_calibration"]
         assert kept["invalidation_id"] == owner and kept["status"] == kept["rink_mask_status"] == "complete", kept
         # With the scoreboard overlay on, as the shipped settings have it, a launch at another rotation of a
-        # game that has corners drops them, makes the mask, and ends where Program asks for corners, which
-        # AMD cannot select yet. The launch says so where it drops them, with the ways on. The game is left
-        # whole: the new mask, its record, no corners.
+        # game that has corners drops them and makes the mask, and says where it drops them that the Program
+        # which follows asks for them again. That Program is the shared graph's by its rotation, and its
+        # cropper, which finds no corners, asks at its first picture. Nobody answers here (HM_NO_SCOREBOARD):
+        # the selector is not opened, the scoreboard is switched off, which is saved as four zeros, and the
+        # run plays. The game is left whole: the new mask, its record, and none of the old output's corners.
         config.write_text(set_saved_scalar(config.read_text(), ["rink", "scoreboard", "perspective_polygon"],
                                            "[[100, 100], [300, 100], [300, 180], [100, 180]]"))
-        shown = run(cli, game, start, env, "--stitch-rotate-degrees=5",
-                    "--options=pipeline.hmplaycropper.show-scoreboard=1", succeeds=False)
+        shown = run(cli, game, start, dict(env, HM_NO_SCOREBOARD="1"), "--stitch-rotate-degrees=5", scoreboard="1")
         assert "rotated by 5 degrees and the game's rink mask was made for 7: making the mask again." in shown, (
             shown[-4000:])
-        assert "AMD cannot select one again yet" in shown and "show-scoreboard=0" in shown, shown[-4000:]
-        assert "the scoreboard camera" in shown, shown[-4000:]
+        assert "is dropped: with the overlay on, the Program that follows asks for the corners again" in shown, (
+            shown[-4000:])
         assert "HSTREAM_CALIBRATION stage=rink-mask status=complete" in shown, shown[-4000:]
-        assert "AMD scoreboard requires a saved polygon" in shown and frames(shown) == 0, shown[-4000:]
+        assert "AMD scoreboard requires a saved polygon" not in shown, shown[-4000:]
+        assert check_restart(shown) > 0 and SHARED_GRAPH in shown, "The launch did not play after its mask"
         cornerless = yaml.safe_load(config.read_text())
         assert "\npost-stitch-rotate-degrees:5\n" in cornerless["rink"]["stitched_output_generation"], cornerless["rink"]
         assert cornerless["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == 5, cornerless["stitching"]
-        assert cornerless["rink"]["scoreboard"]["perspective_polygon"] is None and mask.exists(), cornerless["rink"]
+        assert cornerless["rink"]["scoreboard"]["perspective_polygon"] == [[0, 0]] * 4 and mask.exists(), (
+            cornerless["rink"])
         kept = cornerless["hstream_ui"]["stitching_calibration"]
         assert kept["invalidation_id"] == owner and kept["status"] == kept["rink_mask_status"] == "complete", kept
         # No rotation at all is another output too, and the default runner's. This launch is one the desktop

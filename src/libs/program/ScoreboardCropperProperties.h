@@ -17,11 +17,20 @@ struct ScoreboardCropperProperties {
   // output, and is empty when no saved corners are used. The caller refuses a
   // run that stitches another.
   std::string saved_generation;
+  // Nobody has chosen the corners: the cropper asks the operator at its
+  // first picture.
+  bool unselected = false;
 };
 
 // What the shared play cropper needs to draw this launch's scoreboard, or the
 // switch that turns it off. The cropper resolves the configured sizes itself,
 // as it does for the NVIDIA application.
+//
+// With the overlay on and the scoreboard camera off, the cropper always gets
+// the placement, because the operator can ask it for corners while it runs.
+// Saved corners go with it. Corners nobody has chosen are left out, and the
+// cropper then asks at its first picture, as it does for the NVIDIA
+// application. The four zeros that switch the overlay off go as they are.
 absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     const config::ProgramConfiguration& config,
     const std::filesystem::path& game,

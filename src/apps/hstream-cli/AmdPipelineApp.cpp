@@ -80,6 +80,7 @@
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/ProgramTelemetryConfig.h"
 #include "hstream/src/libs/program/RecordedSeekCamera.h"
+#include "hstream/src/libs/program/RuntimeProperties.h"
 #include "hstream/src/libs/program/StreamingProgram.h"
 #include "hstream/src/libs/program/VaOffscreenDisplay.h"
 #include "hstream/src/libs/program/VaProgramSink.h"
@@ -166,6 +167,14 @@ T Take(absl::StatusOr<T> result) {
 void Require(bool ok, const std::string& message) {
   if (!ok)
     throw Failure(absl::InvalidArgumentError(message));
+}
+// A Program launch whose scoreboard is drawn from corners nobody has saved
+// needs the selector. The shared cropper has it, and the default runner draws
+// saved corners only, so that launch plays on the shared graph.
+bool NeedsScoreboardSelector(
+    const hm::program::AmdPipelineOptions& args,
+    const hm::program::ProgramLaunchConfig& launch) {
+  return !args.calibration_only && Take(hm::program::ProgramScoreboardUnselected(launch.configuration));
 }
 class Cancellation {
  public:
@@ -294,16 +303,16 @@ bool RetireOutputOfAnotherRotation(
     char text[32];
     return std::string(text, std::to_chars(text, text + sizeof(text), angle).ptr);
   };
-  // A polygon cannot be selected again on AMD yet, and Program asks for one
-  // after the mask is made: the ways on are said here, where the launch drops it.
+  // With the overlay on, the Program that follows the mask asks for the
+  // corners again: said here, where the launch drops them.
   g_print(
       "The stitched output is rotated by %s degrees and the game's rink mask was made for %s: making the mask "
       "again.%s\n",
       degrees(rotation).c_str(),
       degrees(*saved).c_str(),
       had_polygon
-          ? " The scoreboard polygon saved for that output is dropped, and AMD cannot select one again yet: play "
-            "with the overlay off (pipeline.hmplaycropper.show-scoreboard=0) or with the scoreboard camera"
+          ? " The scoreboard polygon saved for that output is dropped: with the overlay on, the Program that "
+            "follows asks for the corners again at its first picture"
           : "");
   return true;
 }
@@ -1009,30 +1018,42 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   // A stitched output that is rotated after stitching is the shared graph's:
   // its stitcher turns the panorama, and the default runner's does not.
   const double rotation = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
-  const bool streaming = streaming_requested || !telemetry.directory.empty() || rotation != 0;
+  // The shared graph's own launches: the streaming binary's, one that
+  // HSTREAM_AMD_PROGRAM_RUNNER asks for, a run that records telemetry and a
+  // rotated output's. A launch whose scoreboard has no saved corners plays
+  // there too, for the selector alone, and is admitted as the default runner
+  // admits it: what a launch may ask for does not depend on the state of the
+  // scoreboard's corners.
+  const bool shared = streaming_requested || !telemetry.directory.empty() || rotation != 0;
+  bool streaming = shared || NeedsScoreboardSelector(args, launch);
   hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
   if (interrupted.load(std::memory_order_relaxed))
     throw Failure(absl::CancelledError("Program cancelled during startup"));
   if (!args.calibration_only) {
     Status(
-        hm::program::ValidateAmdProgramAdmission(
-            launch.configuration, streaming, streaming, streaming, streaming, streaming));
+        hm::program::ValidateAmdProgramAdmission(launch.configuration, shared, shared, shared, shared, shared));
     // What the launch's own settings and sinks rule out is refused before
-    // the launch takes the calibration's way in.
-    if (streaming) {
+    // the launch takes the calibration's way in, but for one case: a launch
+    // that is the default runner's here and needs the selector once its
+    // calibration has dropped the corners is asked for the eleven levels
+    // behind that calibration, where the question is asked again.
+    if (streaming)
       Require(
           launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
               launch.blend.mode != "laplacian",
           "Streaming Program supports eleven Laplacian blend levels");
-    } else {
+    if (!shared)
       Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
-    }
     // A launch that makes no rink mask plays the output its saved one was made
     // for. At another rotation it takes the calibration's way in, which drops
     // that output once the launch can no longer be turned down for anything of
     // its own, and makes the mask again with the alignment kept. Nothing of the
     // game is written here, and a launch that must replay a recording is
-    // refused below, where every launch on that way is.
+    // refused below, where every launch on that way is. One refusal of the
+    // launch's own can follow the drop: an unrotated launch that draws the
+    // scoreboard, with corners saved for the other output and a Laplacian
+    // blend of other than eleven levels, is refused for the blend after the
+    // mask is made.
     if (launch.stages == LaunchStages::kProgram &&
         hm::program::SavedOutputIsOfAnotherRotation(launch.saved_game, rotation)) {
       Status(hm::program::ValidateMaskOfAnotherRotation(launch.saved_game, rotation));
@@ -1078,6 +1099,15 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             args.settings_overlay,
             args.calibration_only ? LaunchStages::kStitching : LaunchStages::kProgram));
     output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
+    // Calibration retires scoreboard corners saved for the output it replaced.
+    // A launch that had them and has none now needs the selector after all.
+    if (!streaming && NeedsScoreboardSelector(args, launch)) {
+      streaming = true;
+      Require(
+          launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
+              launch.blend.mode != "laplacian",
+          "Streaming Program supports eleven Laplacian blend levels");
+    }
   }
   const auto first_output = [&] {
     if (restarting) {
@@ -1161,12 +1191,15 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     while (std::getline(names, name, ',')) {
       if (name.empty())
         continue;
-      // The streaming runner draws the play tracker's own drawing and the ice mask too.
-      if (streaming && name == "play") {
+      // The shared graph's own launches may ask for the play tracker's own
+      // drawing and the ice mask too. A launch that plays there for the
+      // scoreboard's selector alone may not, as it may not once its corners
+      // are saved.
+      if (shared && name == "play") {
         initial_overlays.play = true;
         continue;
       }
-      if (streaming && name == "rink") {
+      if (shared && name == "rink") {
         initial_overlays.rink = true;
         continue;
       }
@@ -1175,7 +1208,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
   }
   Require(
-      streaming || (!initial_overlays.play && !initial_overlays.rink),
+      shared || (!initial_overlays.play && !initial_overlays.rink),
       "AMD Program preview currently supports only the players diagnostic overlay");
   Require(!initial_overlays.any() || args.sinks.count("RENDER"), "Preview overlays require the RENDER sink");
   hm::pipeline_internal::PreviewOverlayRuntimeState overlay_state(initial_overlays);
@@ -1193,10 +1226,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   // The desktop's preview map: its Rink checkbox, with the size and place it
   // chose and the number of the run it starts. The answer is the one the
-  // NVIDIA application gives, and the desktop's label reads it.
+  // NVIDIA application gives, and the desktop's label reads it. Like the
+  // layers above, the map is the shared graph's own launches'.
   std::optional<hm::program::VaBridgeRinkMap> preview_rink_map;
   if (const auto* wanted = std::getenv("HSTREAM_UI_PREVIEW_RINK_MAP");
-      streaming && wanted && std::string_view(wanted) == "1" && args.sinks.count("RENDER")) {
+      shared && wanted && std::string_view(wanted) == "1" && args.sinks.count("RENDER")) {
     const auto* run = std::getenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
     const std::string_view run_text = run ? run : "0";
     uint64_t run_number = 0;
@@ -1569,6 +1603,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           preview->resolution = Take(hm::preview::ReadDesktopResolution(launch.configuration.values, low_memory));
           const auto reference = Take(hm::preview::ReadPreviewReferenceGeometry(launch.configuration.values));
           preview->overlay_reference = std::make_pair(reference.program_width, reference.program_height);
+          // A launch that is here for the selector alone was admitted with
+          // the layers the default runner draws, and its run takes no others.
+          preview->players_layer_only = !shared;
         }
         const auto dimensions = name == "RENDER"
             ? Take(
@@ -1788,14 +1825,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              &overlay_state,
              drawing,
              // What a running graph may be told by name: the list the NVIDIA
-             // application keeps, less three properties this runner has no
-             // owner for yet. The stitched output's epoch belongs to live
-             // rotation, and the scoreboard's corners and their selection to
-             // the interactive selector.
+             // application keeps, less two properties this runner has no
+             // owner for. The stitched output's epoch belongs to live
+             // rotation. The scoreboard's corners are the selector's to save:
+             // the NVIDIA application sets them by name to put a selection
+             // back into a graph it rebuilt, and this runner rebuilds none.
              [](std::string_view element, std::string_view property) {
                return hm::pipeline::is_allowlisted_runtime_property(element, property) &&
-                   property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon" &&
-                   property != "scoreboard-reselect";
+                   property != "stitched-output-epoch" && property != "scoreboard-perspective-polygon";
              },
              seed_camera,
              // The screen's graph panel shows the runner's graph, read when it
@@ -1804,7 +1841,19 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                                                  [&screen](const hm::pipeline::GstPipelineGraphInfo& graph) {
                                                    screen->setGraphSnapshot(hm::program::ProgressGraphSnapshot(graph));
                                                  })
-                                           : nullptr}));
+                                           : nullptr,
+             /*stitching_only=*/false,
+             // A launch that follows a calibration is acknowledged at its
+             // first completed pair. Where the first picture waits for the
+             // operator's scoreboard corners, the graph plays all the same,
+             // and the pair is the operator's to release: the launch is
+             // acknowledged when the selector opens, so the desktop closes
+             // its calibration dialog before it shows the scoreboard's, and a
+             // selection that fails is not reported as a failed restart.
+             [&] {
+               std::lock_guard<std::mutex> lock(record_mutex);
+               first_output();
+             }}));
     // A stop before the first pair ends the run as cancelled. A run that a seek
     // put at the recording's end completes with no pair, as the default runner's does.
     if (!completed.frames && std::string_view(completed.reason) == "interrupted")
@@ -2230,8 +2279,28 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             return absl::OkStatus();
           },
           [] { Stop(SIGINT); },
-          // This runner takes no property, drawing or inspection command.
-          {},
+          // This runner draws the saved scoreboard itself and has no cropper
+          // to tell. The desktop's footer waits for an answer that names its
+          // command, so its two scoreboard commands are refused by name and
+          // it reports the refusal at once. Any other property command is
+          // answered as a command this runner does not have, as before.
+          [](const std::string& text, bool several) {
+            const auto assignments = hm::program::ParsePropertyAssignments(text, several);
+            if (assignments.ok())
+              for (const auto& assignment : *assignments)
+                if ((assignment.element == "playcropper0" || assignment.element == "playcropper") &&
+                    (assignment.property == "scoreboard-reselect" || assignment.property == "scoreboard-position")) {
+                  g_print(
+                      "runtime command failed: %s %s: this run draws the saved scoreboard on the default AMD "
+                      "runner, which can neither select nor move it; a run that records telemetry can\n",
+                      assignment.element.c_str(),
+                      assignment.property.c_str());
+                  return absl::OkStatus();
+                }
+            g_print("runtime command failed: unsupported or malformed AMD Program command\n");
+            return absl::OkStatus();
+          },
+          // It takes no drawing or inspection command.
           {},
           {},
           capture_preview,

@@ -21619,6 +21619,13 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
                 frame_count() > frames_at_cancel && !window->completeLogText().contains("pipeline stop requested"),
             "Canceling Stop must keep checked Play processing frames"))
       return false;
+    // The footer's Select scoreboard and Position reach the shared cropper, which a run that records plays
+    // on. The game needs saved corners: the dialog is cancelled once and saved once as it opened.
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_SCOREBOARD_CONTROLS") &&
+        !expect(
+            exercise_scoreboard_controls(window, qEnvironmentVariable("HSTREAM_UI_E2E_ARTIFACT_DIR")),
+            "AMD Program must take the footer's scoreboard selection and placement"))
+      return false;
   } else if (!exercise_amd_program_preview_controls(window, render, tabs, surface, streaming)) {
     return false;
   }
@@ -21669,6 +21676,255 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
       return false;
   }
   return !receipt || verify_amd_telemetry_play(window, *receipt, game_id);
+}
+
+// Opt-in hardware qualification of a game nobody has chosen scoreboard corners for, as an operator meets it:
+// Clean Stitching, Play, the calibration, and then the selector at the Program's first picture, answered in
+// Qt's own dialog. Use a private copy of a calibrated game whose saved corners are null. Each change of what is
+// on screen is printed with its time, so the run says in which order the operator saw the calibration dialog,
+// the restart's acknowledgement and the scoreboard dialog.
+bool run_amd_first_scoreboard_e2e(HStreamWindow* window, const QString& game_id) {
+  const QString artifact_dir = qEnvironmentVariable("HSTREAM_UI_E2E_ARTIFACT_DIR");
+  auto* game = require_child<QLineEdit>(window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(window, "createGameButton");
+  auto* start = require_child<QPushButton>(window, "startPipelineButton");
+  auto* stop = require_child<QPushButton>(window, "stopPipelineButton");
+  auto* clean = require_child<QPushButton>(window, "cleanStitchingButton");
+  auto* mode = require_child<QComboBox>(window, "runModeCombo");
+  auto* render = require_child<QCheckBox>(window, "renderVideoCheck");
+  auto* tabs = require_child<QTabWidget>(window, "previewTabs");
+  if (!game || !create || !start || !stop || !clean || !mode || !render || !tabs ||
+      !expect(!artifact_dir.isEmpty() && QDir().mkpath(artifact_dir), "The check needs HSTREAM_UI_E2E_ARTIFACT_DIR"))
+    return false;
+  QElapsedTimer clock;
+  clock.start();
+  const auto note = [&](const QString& event) {
+    std::cout << "AMD_UI_FIRST_SCOREBOARD t=" << QString::number(clock.elapsed() / 1000.0, 'f', 1).toStdString() << " "
+              << event.toStdString() << std::endl;
+  };
+  const absl::Cleanup cleanup = [&] {
+    activate(stop);
+    QTest::qWaitFor([&] { return window->pipelineStateText() == "STOPPED"; }, 30000);
+    std::cout << window->completeLogText().toStdString() << '\n';
+  };
+  // The saved corners: "none", "switched off" for the four zeros, or the points themselves.
+  const auto saved_corners = [&]() -> QString {
+    const auto polygon = YAML::LoadFile((window->gameDirectoryText() + "/_hockeymon/config.yaml")
+                                            .toStdString())["rink"]["scoreboard"]["perspective_polygon"];
+    if (!polygon || polygon.IsNull())
+      return "none";
+    QStringList points;
+    bool zeros = true;
+    for (const auto& point : polygon) {
+      points << QString("%1,%2").arg(point[0].as<double>()).arg(point[1].as<double>());
+      zeros = zeros && point[0].as<double>() == 0 && point[1].as<double>() == 0;
+    }
+    return zeros ? QString("switched off") : points.join(' ');
+  };
+  game->setText(game_id);
+  activate(create);
+  if (!expect(
+          saved_corners() == "none",
+          "The game must have no chosen scoreboard corners: " + saved_corners().toStdString()))
+    return false;
+  // Loading the game starts background readers of the window's own, which take the game's admission lock for
+  // moments at a time, and a changed setting can start more. While the window shows the game locked, Clean is
+  // disabled; a click that finds the lock taken only logs that the admission is busy. So Clean comes before any
+  // setting is changed, and is clicked again, a second later, until the window has done the cleanup.
+  const auto idle = [&] {
+    return HStreamWindowTestAccess::freshCalibrationIdentity(window)["operation_token"].toString().isEmpty() &&
+        clean->isEnabled() && start->isEnabled() && !window->pipelineStateText().startsWith("BUSY:");
+  };
+  bool cleaned = false;
+  QElapsedTimer cleaning;
+  cleaning.start();
+  for (int attempt = 1; !cleaned && cleaning.elapsed() < 240000; ++attempt) {
+    if (!expect(QTest::qWaitFor(idle, 120000), "Game-load operations must retire before Clean"))
+      return false;
+    QTest::qWait(attempt == 1 ? 1500 : 1000);
+    if (!idle())
+      continue;
+    const qsizetype before_clean = window->completeLogText().size();
+    activate(clean);
+    const QString said = window->completeLogText().mid(before_clean).trimmed();
+    cleaned = said.contains("stitching calibration clean complete");
+    if (!cleaned)
+      std::cerr << "Clean Stitching click " << attempt << " did not complete; the window's state is \""
+                << window->pipelineStateText().toStdString() << "\" and its log after the click: "
+                << (said.isEmpty() ? std::string("nothing") : said.section('\n', -1).toStdString()) << '\n';
+  }
+  if (!expect(cleaned, "Clean Stitching did not complete"))
+    return false;
+  mode->setCurrentIndex(mode->findData("program"));
+  for (const auto* name :
+       {"outputToggle_archive-file",
+        "outputToggle_archive-stitched",
+        "outputToggle_archive-program-4k",
+        "outputToggle_archive-program-mobile",
+        "drivegptCsvCheck",
+        "showPlayerTrackingCheck",
+        "showPlayTrackingCheck",
+        "showRinkMaskCheck",
+        "showLevelingDialogCheck",
+        "showCropDialogCheck"}) {
+    auto* toggle = require_child<QCheckBox>(window, name);
+    if (!toggle)
+      return false;
+    toggle->setChecked(false);
+  }
+  render->setChecked(true);
+  tabs->setCurrentIndex(0);
+  note("clean stitching complete");
+  // What is on screen, looked at twenty times a second. A review dialog that opens although both were
+  // switched off is answered so that the run goes on, and is noted.
+  bool calibration_shown = false, calibration_seen = false, scoreboard_shown = false, restarted = false;
+  bool calibration_under_scoreboard = false, complete_logged = false;
+  // A run that ends before it has asked: the pictures of what is then on screen, taken a second later, from the
+  // watch, so that a dialog that blocks the window does not block them.
+  bool played = false, left_without = false;
+  qint64 stopped_at = -1;
+  QTimer watch;
+  QObject::connect(&watch, &QTimer::timeout, window, [&] {
+    if (played && !scoreboard_shown && !left_without && window->pipelineStateText() == "STOPPED") {
+      if (stopped_at < 0) {
+        stopped_at = clock.elapsed();
+        note("the run stopped before it asked for the scoreboard's corners");
+      } else if (clock.elapsed() - stopped_at > 1000) {
+        left_without = true;
+        window->grab().save(QDir(artifact_dir).filePath("first-scoreboard-not-asked-window.png"));
+        if (auto* screen = QGuiApplication::primaryScreen())
+          screen->grabWindow(0).save(QDir(artifact_dir).filePath("first-scoreboard-not-asked-screen.png"));
+      }
+    }
+    auto* calibration = window->findChild<QDialog*>("stitchCalibrationDialog");
+    const bool calibrating = calibration && calibration->isVisible();
+    if (calibrating != calibration_shown) {
+      calibration_shown = calibrating;
+      calibration_seen = calibration_seen || calibrating;
+      note(calibrating ? "calibration dialog shown" : "calibration dialog closed");
+    }
+    const QString log = window->completeLogText();
+    if (!restarted && log.contains("HSTREAM_CALIBRATION stage=playback-restart status=complete")) {
+      restarted = true;
+      note("restart acknowledged by the runner");
+    }
+    if (!complete_logged && log.contains("one-pass stitching calibration complete; continuous program playback")) {
+      complete_logged = true;
+      note("the window completed its calibration");
+    }
+    auto* scoreboard = window->findChild<QDialog*>("scoreboardSelectionDialog");
+    const bool selecting = scoreboard && scoreboard->isVisible();
+    if (selecting != scoreboard_shown) {
+      scoreboard_shown = selecting;
+      calibration_under_scoreboard = calibration_under_scoreboard || (selecting && calibrating);
+      note(
+          selecting ? QString("scoreboard dialog shown (calibration dialog %1, restart %2)")
+                          .arg(QString(calibrating ? "still shown" : "closed"))
+                          .arg(QString(restarted ? "acknowledged" : "not acknowledged"))
+                    : QString("scoreboard dialog closed"));
+    }
+    if (auto* skip = window->findChild<QPushButton*>("skipRinkLevelingButton"); skip && skip->isVisible()) {
+      note("rink leveling dialog shown; skipped");
+      skip->click();
+    }
+    if (auto* crop = window->findChild<QDialog*>("projectionCropDialog"); crop && crop->isVisible()) {
+      if (auto* accept = crop->findChild<QPushButton*>("acceptProjectionCropButton"); accept && accept->isEnabled()) {
+        note("projection crop dialog shown; accepted");
+        accept->click();
+      }
+    }
+  });
+  watch.start(50);
+  if (!play(window, start))
+    return false;
+  played = true;
+  note("play clicked");
+  const auto dialog_open = [&] {
+    auto* dialog = window->findChild<QDialog*>("scoreboardSelectionDialog");
+    return dialog && dialog->isVisible();
+  };
+  if (!expect(
+          QTest::qWaitFor(
+              [&] { return dialog_open() || window->pipelineStateText() == "STOPPED"; }, e2e_playback_timeout_ms()) &&
+              dialog_open(),
+          "A game without scoreboard corners must open the scoreboard dialog at its first Program picture")) {
+    // The watch keeps what the operator is left with, for a build that does not ask.
+    QTest::qWaitFor([&] { return left_without; }, 5000);
+    return false;
+  }
+  auto* dialog = window->findChild<QDialog*>("scoreboardSelectionDialog");
+  // The operator looks at the page for a while. The run stands still meanwhile and answers nothing by itself.
+  QElapsedTimer run;
+  run.start();
+  QJsonObject proposal;
+  QString error;
+  const bool proposed = wait_for_scoreboard_proposal(dialog, run, 60000, &proposal, &error, 30000);
+  write_e2e_text(
+      QDir(artifact_dir).filePath("first-scoreboard-proposal.json"),
+      QString::fromUtf8(QJsonDocument(proposal).toJson()));
+  note("scoreboard dialog " + proposal["outcome"].toString() + ": " + proposal["status_title"].toString());
+  QApplication::processEvents();
+  dialog->grab().save(QDir(artifact_dir).filePath("first-scoreboard-dialog.png"));
+  window->grab().save(QDir(artifact_dir).filePath("first-scoreboard-window.png"));
+  if (auto* screen = QGuiApplication::primaryScreen())
+    screen->grabWindow(0).save(QDir(artifact_dir).filePath("first-scoreboard-screen.png"));
+  if (!expect(proposed, "The scoreboard dialog must show its proposal: " + error.toStdString()))
+    return false;
+  const auto frames = [&] { return window->completeLogText().count("HSTREAM_AMD_FRAME "); };
+  const auto frames_while_open = frames();
+  QTest::qWait(5000);
+  if (!expect(
+          dialog_open() && window->pipelineStateText() != "STOPPED" && frames() == frames_while_open &&
+              frames_while_open == 0,
+          "The run must wait for the operator with no pair completed"))
+    return false;
+  if (!expect(
+          calibration_seen && restarted && complete_logged && !calibration_shown && !calibration_under_scoreboard,
+          "The restart must be acknowledged and the calibration dialog closed before the scoreboard dialog opens"))
+    return false;
+  auto* save = dialog->findChild<QPushButton*>("scoreboardSaveButton");
+  auto* none = dialog->findChild<QPushButton*>("scoreboardNoScoreboardButton");
+  const bool suggested = save && save->isEnabled();
+  if (suggested) {
+    note("operator saves the suggested corners");
+    save->click();
+  } else if (!expect(
+                 none && submit_no_scoreboard(window, &error), "No Scoreboard must submit: " + error.toStdString())) {
+    return false;
+  } else {
+    note("operator answers No Scoreboard: nothing was suggested");
+  }
+  if (!expect(
+          QTest::qWaitFor([&] { return !dialog_open() && frames() > 0; }, 60000) &&
+              window->completeLogText().contains("scoreboard selection complete; pipeline continuing"),
+          "The run must go on once the operator has answered"))
+    return false;
+  note("first pair completed");
+  // Only the shared graph has the selector, so the dialog itself says which graph this run plays on. The
+  // window keeps the runner's precision record to itself.
+  const QString corners = saved_corners();
+  if (!expect(
+          corners != "none" && (corners == "switched off") != suggested &&
+              !window->completeLogText().contains("titching calibration failed"),
+          "The answer must be saved, by a run whose calibration did not fail: " + corners.toStdString()))
+    return false;
+  const auto frames_before = frames();
+  if (!expect(
+          QTest::qWaitFor(
+              [&] { return frames() > frames_before + 30 || window->pipelineStateText() == "STOPPED"; }, 60000) &&
+              window->pipelineStateText() != "STOPPED",
+          "Program must go on playing with the chosen corners"))
+    return false;
+  window->grab().save(QDir(artifact_dir).filePath("first-scoreboard-playing.png"));
+  watch.stop();
+  activate(stop, true, QMessageBox::NoRole);
+  if (!expect(
+          QTest::qWaitFor([&] { return window->pipelineStateText() == "STOPPED"; }, 30000) &&
+              window->completeLogText().contains("pipeline finished exit=0 status=normal"),
+          "AMD desktop Stop must drain successfully"))
+    return false;
+  note("stopped; saved corners: " + corners);
+  return true;
 }
 #endif
 
@@ -26596,6 +26852,8 @@ int main(int argc, char** argv) {
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_LIVE_ROTATION"))
       return run_live_rotation_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
 #ifdef HSTREAM_USE_HIP
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_FIRST_SCOREBOARD"))
+      return run_amd_first_scoreboard_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_PROGRAM"))
       return run_amd_program_preview_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
 #endif
