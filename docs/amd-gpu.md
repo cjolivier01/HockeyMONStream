@@ -1477,7 +1477,11 @@ device, which on both hosts is PipeWire's dummy output and keeps time, it
 passes on both GPUs, in 21 s on the RX 9060 XT and 24 s on
 the Radeon 780M: advancing pictures at the start, after a forward jump and
 after a backward jump, two jumps queued during Pause, one seek at Resume
-with advancing pictures behind it, and an ordinary Stop.
+with advancing pictures behind it, and an ordinary Stop. It passed in both
+of its runs on each GPU. On the 780M a run can still stop at a capture
+straight behind a seek, where the command reaches the runner before the new
+place's second pair: [the capture's one wait](#diagnostic-preview-frame-capture)
+has why.
 With sound to ALSA's null device, which keeps no time, the check finished on
 neither GPU in the runs made for this capture. On the RX 9060 XT the pictures
 at the start and after both jumps verified, and Resume ended the runner with
@@ -2297,8 +2301,24 @@ capture behind `HSTREAM_SEEK status=ok` therefore shows a picture of the new
 place, its first pair at `pipeline-pts-ns=0` when the command comes with the
 seek, and never a picture from before the seek: the sink's `ResetTimeline`
 leaves it holding none. That one wait holds the thread that feeds the run,
-for up to the operation timeout, which is 30 s in the baseline; no test
-reaches the bound. In a paced preview the redraw presents the picture the
+for up to the operation timeout, which is 30 s in the baseline. No test of
+this change reaches the bound; a paced run with sound can. The paced mapping
+(`common/PacedPlayback`, which both backends share) lets a picture through
+to the sink once sound up to the picture's end has been admitted, and a
+runner gives each pair the recorded sound up to the pair's end in whole
+samples: 801 or 800 of them at 48 kHz and 59.94 pictures a second. A
+timeline's first picture whose pair got 800 is 16.7 µs short of sound and
+goes through with the next pair's, and the next pair cannot come while the
+thread that feeds the run waits in the capture. A capture that reaches the
+runner between such a first pair and the second therefore waits out the
+bound and gets no picture. The
+runs of another change met this on the Radeon 780M, in 2 of 10 runs of the
+desktop's seek check on a merge with this one, each a capture behind a seek
+(Related PR: https://github.com/cjolivier01/HockeyMONStream/pull/693). In
+this change's own seek runs 3 of 17 seeks began with such a pair, and each
+time the second pair reached the output before the capture did. The capture
+should let the run go on to its next pair instead of waiting there; that is
+open. In a paced preview the redraw presents the picture the
 sink has prepared for its next interval, up to one interval early
 (`gst_glimage_sink_redisplay`): the capture is that picture's, pixels and
 time. `va_program_sink_test` holds that with a picture due four seconds

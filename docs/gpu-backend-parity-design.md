@@ -340,12 +340,14 @@ rendered next into its surface. With the command the desktop's
 saved-calibration seek check verifies the pictures after each jump, the
 queued jumps at Resume and the Stop on both AMD GPUs, with the previews
 offscreen and sound to a device that keeps time, PipeWire's dummy output.
+On the 780M a run of it can still stop at a capture straight behind a seek,
+which is open.
 With ALSA's null device it finished on neither in this change's runs: the
 paced preview dropped the pictures that came late there, and the paced
 output's resume was refused. Each has a change of its own (Related PR:
 https://github.com/cjolivier01/HockeyMONStream/pull/690, Related PR:
 https://github.com/cjolivier01/HockeyMONStream/pull/693).
-[Seen along the way](#seen-along-the-way) has all three.
+[Seen along the way](#seen-along-the-way) has each of these.
 [The capture on AMD](amd-gpu.md#diagnostic-preview-frame-capture) · [The seek check](amd-gpu.md#amd-stitching-calibration-graph)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
@@ -444,6 +446,22 @@ already had them.
   forward jump in the 10.5 s it looked. With PipeWire's dummy output the
   check's pictures advanced at every look on both GPUs. Related PR:
   https://github.com/cjolivier01/HockeyMONStream/pull/690
+- **A capture straight behind a seek can wait out its bound in a paced run
+  with sound.** The capture waits for a timeline's first picture to be
+  drawn, on the thread that feeds the run. The paced mapping lets a picture
+  through once sound up to its end has been admitted, and one pair in five
+  gets 800 samples, 16.7 µs short of its picture: that picture goes through
+  with the next pair's sound, and the next pair cannot come while that
+  thread waits. The
+  desktop's seek check asks for a capture right behind each seek. On the
+  RX 9060 XT the new place's second pair is in before the command; on the
+  780M it often is not. Another change's runs of the check on a merge with
+  this one stopped there in 2 of 10 runs on the 780M, each for 30 s with
+  `GPU preview has not presented a frame` (Related PR:
+  https://github.com/cjolivier01/HockeyMONStream/pull/693). In this
+  change's own runs 3 of 17 seeks began with such a pair, and the second
+  pair came first each time. Open: the capture should let the run go on to
+  its next pair instead of waiting there.
 - **The seek check's two window runs on rocky said nothing of its virtual
   display.** Under `xvfb-run` the calibration preview's window took its
   first picture and none in the 10.5 and 10.9 s the two runs looked. Both
