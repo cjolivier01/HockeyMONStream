@@ -835,6 +835,43 @@ static int Exercise() {
         }
         preview_sink.reset();
       }
+      // A paced sink has two pictures at a time: the one on the window and the one it has prepared and keeps
+      // for its time. Each keeps its surface through all of that wait. With two surfaces, the first picture
+      // drawn and the second due four seconds later, there is no surface to give for as long as the second
+      // waits. An output that kept only the surface of the picture its converter was given last would give
+      // the shown picture's back as soon as the second had passed the converter. A flush lets both go.
+      {
+        std::cout << "Testing the surfaces of a shown picture and of one waiting for its time\n" << std::flush;
+        auto waiting = preview;
+        waiting.pool_frames = 2;
+        waiting.realtime = true;
+        preview_sink = Take(hm::program::VaProgramSink::Create(waiting));
+        Quarters quarters;
+        const auto give = [&](int frame, GstClockTime time) {
+          Buffer buffer(Take(preview_sink->Acquire()), gst_buffer_unref);
+          quarters.Render(buffer.get(), waiting.video, frame);
+          Status(preview_sink->Push(buffer.release(), time, 40 * GST_MSECOND));
+        };
+        give(3, 0);
+        const auto drawn = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        while (!Take(preview_sink->PreviewReady()) && std::chrono::steady_clock::now() < drawn)
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        Check(Take(preview_sink->PreviewReady()), "The paced preview did not draw its first picture");
+        give(4, 4 * GST_SECOND);
+        const auto waited = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (std::chrono::steady_clock::now() < waited) {
+          Buffer given(Take(preview_sink->TryAcquire()), gst_buffer_unref);
+          Check(!given, "a surface was given while the sink had a shown picture and one waiting for its time");
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        Status(preview_sink->ResetTimeline());
+        Buffer first(Take(preview_sink->TryAcquire()), gst_buffer_unref);
+        Buffer second(Take(preview_sink->TryAcquire()), gst_buffer_unref);
+        Check(first && second, "a flushed timeline kept a surface of the pictures it had");
+        first.reset();
+        second.reset();
+        preview_sink.reset();
+      }
       // A paced preview whose producer is ahead of its clock: every surface is out, in the queue before the
       // sink and in the sink, and the producer waits for one at every picture. That wait is what keeps the
       // producer to the clock, so the surface it is given must be one the sink has let go: a picture the

@@ -58,7 +58,9 @@ class VaProgramSink {
   // output that may leave a picture out and must not hold its producer.
   absl::StatusOr<GstBuffer*> TryAcquire();
   // A preview makes its picture from the pushed surface after this returns,
-  // as late as the picture's first draw. The surface stays out of the pool
+  // and can go on reading the surface for as long as its sink has the
+  // picture: a draw does not end that, only the GPU running the conversion
+  // does, and nothing here waits for it. The surface stays out of the pool
   // for as long as the sink has that picture, waiting for its time or on the
   // window, and comes back when the sink lets the picture go: for a newer
   // one, when it drops the picture, or when the timeline is reset. Acquire

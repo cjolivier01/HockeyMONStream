@@ -104,21 +104,24 @@ struct PreviewState {
     return std::atomic_exchange(&capture, std::shared_ptr<PreviewCapture>());
   }
   // The picture the sink is given is made from the pushed VA surface by the GL
-  // colour converter, and the GPU runs that conversion as late as the
-  // picture's first draw or readback: until then the picture reads the
-  // surface. So the surface has to stay out of the pool for as long as the
-  // sink has the picture, waiting for its time or on the window. The upload's
-  // output names the pushed buffer as its parent. GStreamer 1.24's converter
-  // copies its input's metas to its output, that one among them, so there the
-  // surface lives as long as the picture. 1.28's converter copies none: it
-  // lets its input go when it has issued the conversion, the pool hands the
-  // surface out again, the next picture is rendered into it, and the picture
-  // in the sink then shows that one. So the converter's output is given the
-  // converter's input as its parent here, whatever the converter does. The
-  // surface goes back to the pool when the sink lets the picture go: for a
-  // newer one, when it drops the picture, or when the timeline is flushed.
-  // An output that waits for a surface waits for the sink then, and one that
-  // does not wait leaves a picture out.
+  // colour converter, and the GPU runs that conversion only when something
+  // makes it, which a draw at the picture's time need not do: in a display
+  // without a surface, a picture that had been drawn was still made from its
+  // VA surface when it was next read back. So a picture reads its surface for
+  // as long as the sink has it, drawn or not, and the surface has to stay out
+  // of the pool for all of that time: while the picture waits for its time
+  // and while it is on the window. The upload's output names the pushed
+  // buffer as its parent. GStreamer 1.24's converter copies its input's metas
+  // to its output, that one among them, so there the surface lives as long as
+  // the picture. 1.28's converter copies none: it lets its input go when it
+  // has issued the conversion, the pool hands the surface out again, the next
+  // picture is rendered into it, and the picture in the sink then shows that
+  // one. So the converter's output is given the converter's input as its
+  // parent here, whatever the converter does. The surface goes back to the
+  // pool when the sink lets the picture go: for a newer one, when it drops
+  // the picture, or when the timeline is flushed. An output that waits for a
+  // surface waits for the sink then, and one that does not wait leaves a
+  // picture out.
   // `converting` is the input the converter has been given and has not yet
   // answered with an output; both probes run on the stream's own thread.
   std::atomic<GstBuffer*> converting{nullptr};

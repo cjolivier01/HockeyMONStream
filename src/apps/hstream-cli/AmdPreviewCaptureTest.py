@@ -13,14 +13,14 @@ be the named frames', and no neighbour's. Video readback here is solely an offli
 Cases, taken from the command line after the runner, or both by default:
   program      Program, and with --streaming also Stitched and the first camera; a seek with a capture
                straight behind it; a paused capture; the channels the runner refuses. Then a second launch
-               with a window of the run's own, without the desktop's channels: request zero.
+               without the desktop's channels, whose one preview is always shown: request zero.
   calibration  --stitching-calibration-only: Stitched as the main channel, and a seek.
   paced        Not run by default. Program at normal speed (--render-realtime, no sound), launched without the
                desktop's channels and looked at four times a second as it plays. A paced preview's pictures
                wait in its sink for their time, or come late: each picture kept must be the frames its
                receipt names.
-Every launch gets a state directory of its own, inside the test's temporary directory, so that a run's
-diagnostics session does not take the place of one of the account's.
+The launches of one run of this test share a state directory inside the test's temporary directory, so that
+a launch's diagnostics session does not take the place of one of the account's.
 HSTREAM_AMD_CAPTURE_KEEP names a directory that keeps every capture, its records and the comparison's numbers;
 `--compare DIRECTORY` in the runner's place compares kept captures again, with no runner and no GPU. With
 HSTREAM_AMD_CAPTURE_DEFER_COMPARE=1 as well, the run checks the records and leaves the pictures to that later
@@ -557,7 +557,7 @@ def program_case(cli, game, start, directory, streaming, verifier, report_only):
         raise
     finally:
         run.close()
-    # A window of the run's own, launched without the desktop's channels: it is always shown, and its
+    # A launch without the desktop's channels: its one preview is always shown, and its
     # pictures are identified under request zero. `main` and `program` name it.
     run = launch(cli, game, start, directory, [])
     try:
@@ -582,7 +582,7 @@ def program_case(cli, game, start, directory, streaming, verifier, report_only):
 
 
 def paced_case(cli, game, start, directory, streaming, verifier, report_only):
-    """Program at normal speed, in a window of the launch's own, captured as it plays.
+    """Program at normal speed, launched without the desktop's channels, captured as it plays.
 
     A paced preview's pictures wait in its sink for their time. Where they come late, as on a host that plays
     slower than the recording and at any run's start, a sink that drops late pictures goes on showing an old
