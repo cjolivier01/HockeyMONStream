@@ -531,8 +531,12 @@ cc_library(
     deps = [
         "//src/libs/common:config_path",
         "//src/libs/common:game_storage",
+        "//src/libs/stitching:canvas_constraint_check",
         "//src/libs/stitching:game_config",
+        "//src/libs/stitching:live_stitching_generation",
+        "//src/libs/stitching:stitching_reframe",
         "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
         "@com_google_absl//absl/strings",
         "@yaml-cpp",
     ],

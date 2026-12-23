@@ -259,6 +259,53 @@ void EnforceCalibrationCount(const char* name, unsigned count) {
   }
 }
 
+// A launch that calibrates replaces what a recording of the game was made with.
+void RequireOriginalCalibrationUnused(
+    const hm::program::AmdPipelineOptions& args,
+    const hm::program::ProgramLaunchConfig& launch) {
+  Require(
+      !args.require_telemetry_replay &&
+          Take(hm::recording::ReadReplaySelection(launch.configuration.values)).mode == hm::recording::ReplayMode::kOff,
+      "Historical telemetry requires its original completed calibration");
+}
+
+// A launch whose stitched output is rotated otherwise than the output the
+// game's rink mask was made for. The NVIDIA launcher drops that mask and the
+// scoreboard polygon at such a launch and makes the mask again; this drops
+// them for the calibration the launch has reserved, and that calibration's
+// mask pass makes the mask. Returns whether an output was dropped.
+bool RetireOutputOfAnotherRotation(
+    hm::program::ProgramLaunchConfig& launch,
+    double rotation,
+    const std::string& reserved_owner) {
+  const auto saved = hm::program::SavedOutputRotation(launch.saved_game);
+  // The polygon goes under either of its keys, corners and the zeros that switch a scoreboard off alike.
+  const auto held = [&](const char* key) {
+    const auto polygon = hm::get_node(launch.saved_game, key);
+    return polygon && !polygon->IsNull();
+  };
+  const bool had_polygon =
+      held("rink.scoreboard.perspective_polygon") || held("pipeline.hmplaycropper.scoreboard-perspective-polygon");
+  if (!Take(hm::program::DropOutputOfAnotherRotation(launch.game, launch.saved_game, rotation, reserved_owner)))
+    return false;
+  const auto degrees = [](double angle) {
+    char text[32];
+    return std::string(text, std::to_chars(text, text + sizeof(text), angle).ptr);
+  };
+  // A polygon cannot be selected again on AMD yet, and Program asks for one
+  // after the mask is made: the ways on are said here, where the launch drops it.
+  g_print(
+      "The stitched output is rotated by %s degrees and the game's rink mask was made for %s: making the mask "
+      "again.%s\n",
+      degrees(rotation).c_str(),
+      degrees(*saved).c_str(),
+      had_polygon
+          ? " The scoreboard polygon saved for that output is dropped, and AMD cannot select one again yet: play "
+            "with the overlay off (pipeline.hmplaycropper.show-scoreboard=0) or with the scoreboard camera"
+          : "");
+  return true;
+}
+
 hm::program::ProgramCalibrationRequest Calibrate(
     const hm::program::AmdPipelineOptions& args,
     hm::program::ProgramLaunchConfig& launch,
@@ -278,6 +325,13 @@ hm::program::ProgramCalibrationRequest Calibrate(
       throw Failure(absl::CancelledError("Stitching calibration cancelled"));
   };
   check();
+  const bool make_mask = !args.calibration_only || args.calibration_with_mask;
+  const double rotation = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
+  // A mask is about to be made unless the game's saved one is of this output
+  // already. It is made only for a rotation NVIDIA names: refused here before
+  // the calibration reserves anything.
+  if (make_mask && (args.force_reconfigure || hm::program::SavedOutputRotation(launch.saved_game) != rotation))
+    Status(hm::program::ValidateMaskRotation(rotation));
   auto owner = args.expected_invalidation;
   if (const char* value = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"); value && *value) {
     Require(!owner || *owner == value, "Conflicting calibration owners in the launch");
@@ -292,7 +346,6 @@ hm::program::ProgramCalibrationRequest Calibrate(
   Require(
       ::setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", reserved.owner.c_str(), 1) == 0,
       "Cannot export the reserved calibration owner");
-  const bool make_mask = !args.calibration_only || args.calibration_with_mask;
   // The desktop leaves an owned alignment in place when it invalidates just
   // the rink mask. Use the camera paths and offsets that made those maps.
   const bool pending_mask = reserved.cleanup == Cleanup::kNone && hm::program::HasPendingProgramMask(launch.saved_game);
@@ -328,7 +381,7 @@ hm::program::ProgramCalibrationRequest Calibrate(
               launch, reserved.owner, completed.hugin_generation, completed.camera_fingerprint, true));
       return playback;
     }
-    const double angle = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
+    const double angle = rotation;
     const auto mask_status =
         hm::get_node_value(launch.saved_game, "hstream_ui.stitching_calibration.rink_mask_status", std::string());
     hm::stitching::FieldMaskSelection selected{
@@ -339,9 +392,6 @@ hm::program::ProgramCalibrationRequest Calibrate(
       completed.mask_fingerprint = std::move(selected.fingerprint);
       return playback;
     }
-    // The mask publication does not replace a completed calibration's mask
-    // with one for another rotation. Say so before the pass, not after it.
-    Status(hm::program::ValidateSavedOutputRotation(launch.saved_game, angle));
   }
   check();
   Status(hm::program::PrepareAmdCalibrationAssets(
@@ -417,19 +467,46 @@ hm::program::ProgramCalibrationRequest Calibrate(
           hm::program::CompleteProgramAlignment(
               launch, reserved.owner, completed.hugin_generation, completed.camera_fingerprint, !make_mask));
   };
+  // A mask is about to be made, and the game may still name the output of
+  // another rotation. The mask's publication does not replace a completed
+  // calibration's, and where the calibration is pending, as when the desktop
+  // invalidated the mask alone, it would leave the new mask beside the old
+  // record. So that output goes first, whatever the state of the calibration
+  // this launch has reserved. It goes here and no earlier: the reservation,
+  // the models, the cameras and the positions have taken the launch by now,
+  // and what can still fail is the machine's, or a setting only a pass reads
+  // (the retained mask input's byte limits). A cleanup has removed the output
+  // itself. A saved view edit is left to its passes.
+  if (make_mask && reserved.cleanup == Cleanup::kNone)
+    RetireOutputOfAnotherRotation(launch, rotation, reserved.owner);
+  // The NVIDIA launcher takes a rotated mask for stale unless the game records
+  // the rotation it was made for, and writes that record when it commits to
+  // the mask. Written here, before the first pass, a launch stopped later
+  // leaves no published mask without its record. The game names no output by
+  // now, or one of this rotation, but for a saved view edit that is pending:
+  // there this writes nothing, and the record is a later call's.
+  const auto record = [&] {
+    if (make_mask)
+      Status(hm::program::RecordMaskRotation(launch.game, reserved.owner, rotation));
+  };
+  record();
   if (!reserved.alignment_complete || (make_mask && !at.mask_ns)) {
     run(make_mask && !at.mask_ns ? AmdCalibrationPass::kAlignmentWithAutoMask : AmdCalibrationPass::kAlignment,
         at.alignment_ns);
   }
-  if (make_mask && at.mask_ns)
+  if (make_mask && at.mask_ns) {
+    // A view edit's alignment pass has committed the edit and left no output
+    // named: its mask's record goes ahead of the mask pass too. Everywhere
+    // else this writes nothing.
+    record();
     run(AmdCalibrationPass::kTimedMask, *at.mask_ns);
+  }
+  // Where the pass that commits a view edit also makes the mask, an automatic
+  // one, the record is this call's, and a launch stopped between that mask's
+  // publication and here leaves the mask beside the old record, or beside
+  // none. Everywhere else this writes nothing too.
+  record();
   check();
-  // The NVIDIA launcher takes a rotated mask for stale unless the game records
-  // the rotation it was made for.
-  if (make_mask)
-    Status(
-        hm::program::RecordMaskRotation(
-            launch.game, reserved.owner, Take(hm::program::ResolveCalibrationRotation(launch.configuration))));
   return playback;
 }
 
@@ -467,6 +544,13 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
           args.settings_overlay,
           detection ? hm::program::LaunchStages::kProgram : hm::program::LaunchStages::kStitching));
   const auto& cfg = launch.configuration.values;
+  // A benchmark measures the default runner's stitch stage, which does not
+  // rotate. A rotation in the settings would be measured as if it were not
+  // there, as the option's would: both are refused.
+  Require(
+      Take(hm::program::ResolveCalibrationRotation(launch.configuration)) == 0,
+      "A benchmark measures the unrotated stitch: its settings rotate the stitched output "
+      "(stitching.post_stitch_rotate_degrees)");
   Require(!detection || cfg["stitching"]["enabled"].as<bool>(), "The detection benchmark measures stitched frames");
   // Historical telemetry reuse replaces the detector; there is then nothing to measure.
   Require(
@@ -866,9 +950,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Status(
         hm::program::ValidateAmdProgramAdmission(
             launch.configuration, streaming, streaming, streaming, streaming, streaming));
-    // A launch that makes no rink mask plays the output its saved one was made for.
-    if (launch.stages == LaunchStages::kProgram)
-      Status(hm::program::ValidateSavedOutputRotation(launch.saved_game, rotation));
+    // What the launch's own settings and sinks rule out is refused before
+    // the launch takes the calibration's way in.
     if (streaming) {
       Require(
           launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
@@ -876,6 +959,19 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           "Streaming Program supports eleven Laplacian blend levels");
     } else {
       Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
+    }
+    // A launch that makes no rink mask plays the output its saved one was made
+    // for. At another rotation it takes the calibration's way in, which drops
+    // that output once the launch can no longer be turned down for anything of
+    // its own, and makes the mask again with the alignment kept. Nothing of the
+    // game is written here, and a launch that must replay a recording is
+    // refused below, where every launch on that way is.
+    if (launch.stages == LaunchStages::kProgram &&
+        hm::program::SavedOutputIsOfAnotherRotation(launch.saved_game, rotation)) {
+      Status(hm::program::ValidateMaskOfAnotherRotation(launch.saved_game, rotation));
+      launch = Take(
+          hm::program::LoadProgramLaunchConfig(
+              args.game, application, args.options, args.settings_overlay, LaunchStages::kPrepareCalibration));
     }
   }
   hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, args.expected_invalidation};
@@ -885,11 +981,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       g_print("HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback did not start\n");
   });
   if (launch.stages == LaunchStages::kPrepareCalibration) {
-    Require(
-        !args.require_telemetry_replay &&
-            Take(hm::recording::ReadReplaySelection(launch.configuration.values)).mode ==
-                hm::recording::ReplayMode::kOff,
-        "Historical telemetry requires its original completed calibration");
+    RequireOriginalCalibrationUnused(args, launch);
     try {
       calibration = Calibrate(args, launch, start);
     } catch (const Failure& failure) {

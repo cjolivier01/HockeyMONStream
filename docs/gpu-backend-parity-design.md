@@ -513,11 +513,19 @@ widest window within two seconds. The
 desktop's Save Preset drops the mask when a saved rotation changes. With that
 edit made by hand in a hardware test, the next AMD Play makes the mask again
 with the alignment kept; the desktop itself was not run on a rotated game. A
-launch option or an unsaved Rotation control that differs from the saved
-mask's rotation is refused by name: the NVIDIA launcher makes the mask again
-at such a launch, and that goes with the rotation controls during Play.
+launch option or an unsaved Rotation control that differs from the saved mask's
+rotation does the same at the launch, as the NVIDIA launcher does: the CLI
+drops the saved output's mask and scoreboard polygon under the game's claim and
+locks and makes the mask again with the alignment kept, whether the game's
+calibration is complete or pending, once nothing of the launch's own can turn
+it down any more. A saved view edit that is still pending is left to the
+calibration's passes, which carry it out and make the mask for the launch's
+rotation (by the code; not run, the desktop stages such an edit). No mask is
+made for an angle NVIDIA's six digits do not hold: such a launch is refused by
+name. The rotation controls during Play are the next delivery.
 [Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
 [https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678)
+[https://github.com/cjolivier01/HockeyMONStream/pull/684](https://github.com/cjolivier01/HockeyMONStream/pull/684)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
@@ -2689,7 +2697,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Recorded stereo sources: chapters, playlists, trims, mixed rate and resolution | Have | 5 keeps the source owner |
 | Single-panorama playback, without stitching | Refused | 7 |
 | Stitching from saved calibration: three blend modes, high bit depth, compact workspace | Have | 5 |
-| Saved calibration with post-stitch rotation | Have, through the shared graph: the default CLI and the desktop select it when the launch's output is rotated. A launch at another rotation than the one the saved mask was made for is refused by name until live rotation makes the mask again | 5 |
+| Saved calibration with post-stitch rotation | Have, through the shared graph: the default CLI and the desktop select it when the launch's output is rotated. A launch at another rotation than the one the saved mask was made for drops that mask and the scoreboard corners and makes the mask again, as the NVIDIA launcher does | 5 |
 | Detector FP32 and FP16, tiled inference, hockey roles, the `[1,N,6]` output contract | Have | 6 |
 | Other detector output contracts | Refused | 6 |
 | Detector interval other than every frame | Refused by the default CLI. The opt-in streaming CLI's detector passes by the frames `pipeline.primary-gie.interval` names, and its tracker predicts each track over them rather than measuring it from the image as NVIDIA's NvDCF does, and drops one whose box collapses; an interval of `runtime.amd.tracker.keep_lost_frames` or more, which is how long a track the detector missed may wait for the next detection, is refused | 6 |
@@ -2757,7 +2765,7 @@ separate options.
 | `settings-overlay`, which applies a bounded YAML overlay | 7, available in the shipped AMD runner |
 | `clip-end-time`, a source time whose distance from the start is the run's length | 7, available in the shipped AMD runner |
 | `input-uri` | 7 for a single panorama; 11 for a live source |
-| `stitch-rotate-degrees` | 7, available in the shipped AMD runner when it equals the saved rotation; a different value drops the rink mask and the scoreboard polygon and needs 9b and 9d |
+| `stitch-rotate-degrees` | 7, available in the shipped AMD runner. A value that differs from the saved mask's rotation drops the rink mask and the scoreboard polygon and makes the mask again at the launch; selecting the polygon again needs 9d |
 | `show-stitching`, `show-playtracker`, `show-scaled`, `ui-preview-realtime`, `source-render-window-ids` | 8 |
 | `headless-render-video`, which keeps render audio routing without a window | 8 |
 | `progress-ui`, `progress-bar-lines`, `progress-ui-{lines,refresh-ms,start-threshold,graph,no-graph,no-capture}` | 8 |
