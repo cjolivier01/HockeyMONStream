@@ -44,7 +44,7 @@ each penalty row follows its own colon. The two games showed every numeral in
 the clock's seconds and tenths and in the penalty seconds, scores up to 5 and
 periods 1 to 3. Neither reached a score of 10: the tens position of each score
 is placed by its display's pitch and has not been seen lit.
-[Vallco](#vallco) has what the layout reads over a whole game.
+[Vallco](#vallco) has what the layout reads over a game.
 
 Blaine Super Rink #1 uses the saved
 four-corner selection in `naphl-jax-a`, including the **SUPER RINK** header.
@@ -521,11 +521,11 @@ in each of two generated suites of 696 and 632 boards, one field on one of
 ### Vallco
 
 `blackhawks-e1` is 94 minutes at the arena, filmed in 10 bits at 59.94 frames a
-second. Program read it whole on an RTX 5090 with a reading every 100 ms. Each
-of the 56,401 readings was compared with what the board showed from 0.3 s
-before it to 0.11 s after. That reference was read from every sixth frame of
-the recording, and an independent transcription of 120 board pictures, each
-read twice, agreed with it on 1,919 of 1,920 values.
+second. Program read its first 5,640 s, of 5,648, on an RTX 5090 with a reading
+every 100 ms. Each of the 56,401 readings was compared with what the board
+showed from 0.3 s before it to 0.11 s after. That reference was read from every
+sixth frame of the recording, and an independent transcription of 120 board
+pictures, each read twice, agreed with it on 1,919 of 1,920 values.
 
 | Field | Right | Wrong | Lit and not read |
 | --- | ---: | ---: | ---: |
@@ -546,6 +546,10 @@ read as lit. The second away row never lit.
 The readings that were not read came in 27 runs of at most 0.8 s. In 15 of
 them the board had moved more than 3 pixels between two reads or the clock's
 lamps were not found, and 8 of the others are at a digit's change.
+
+A second run at the default of one reading a second published 5,641 readings,
+each the one the first run published at that frame. None was wrong. The clock
+was not read on 5 of them and two penalty rows on 1 each.
 
 The clock showed tenths on 5,861 readings. From one reading to the next it
 stayed or fell by one or two tenths, except four times when it rose, three
