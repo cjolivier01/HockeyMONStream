@@ -2244,10 +2244,10 @@ master there, on the same assertion with the same numbers. The three tests of
 In Qt (`HSTREAM_UI_E2E_AMD_FIRST_SCOREBOARD=1`) on both Radeons, a game
 without corners whose calibration had been cleaned with Clean Stitching was
 played in Program with DriveGPT off. The calibration dialog closed 0.3 s after
-the runner acknowledged the restart. The scoreboard dialog opened 16 s later,
-the time the proposal takes, on the first Program picture with the suggested
-corners. No pair was completed while it stood open, and the first pair was
-completed within half a second of Save Selection. With master's CLI the same
+the runner acknowledged the restart. The scoreboard dialog opened 16 and 18 s
+later, the time the proposal takes, on the first Program picture with the
+suggested corners. No pair was completed while it stood open, and the first
+pair was completed within a second of Save Selection. With master's CLI the same
 steps end in the dialog "Stitching calibration failed", with the cause `AMD
 scoreboard requires a saved polygon; select it before playback`. Clean removes
 the crop, so that game calibrates to its uncropped 16599x5617 canvas, which

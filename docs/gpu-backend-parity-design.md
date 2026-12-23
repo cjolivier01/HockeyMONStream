@@ -345,9 +345,9 @@ Select opened the dialog on the stitched picture, was cancelled once and saved
 once, and three placements were acknowledged. Also in Qt on both, a game
 without corners whose calibration had been cleaned was played with capture
 off: the calibration dialog closed on the restart's acknowledgement, the
-scoreboard dialog opened 16 s later on the first Program picture with the
-suggested corners, no pair was completed while it stood open, and the first
-pair followed Save Selection within half a second.
+scoreboard dialog opened 16 and 18 s later on the first Program picture with
+the suggested corners, no pair was completed while it stood open, and the
+first pair followed Save Selection within a second.
 While the selector is open the run goes on reading its commands. On both GPUs
 a seek and a cropper setting were refused by name, a pause was prepared and
 resumed, a Stop and an abort ended the run cleanly, and the operator took 32 s
