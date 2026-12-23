@@ -26,6 +26,7 @@
 #include "src/apps/hstream-ui/RinkFramingControls.h"
 #include "src/apps/hstream-ui/RinkLevelingDialog.h"
 #include "src/apps/hstream-ui/RinkMaskPaintDialog.h"
+#include "src/apps/hstream-ui/SavedViewEditE2E.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
 
 #include <QtTest/qtest_widgets.h>
@@ -2922,6 +2923,14 @@ bool write_fake_runner(const QString& path) {
   file.write("import select\n");
   file.write("import sys\n");
   file.write("import time\n");
+  file.write("if os.environ.get('HSTREAM_UI_TEST_INTERRUPT_REPORTS_FAILURE') == '1':\n");
+  file.write("    import signal\n");
+  file.write("    def report_interrupt(number, frame):\n");
+  file.write(
+      "        print('HSTREAM_CALIBRATION stage=calibration status=failed message=CANCELLED: Stitching calibration "
+      "cancelled', flush=True)\n");
+  file.write("        sys.exit(130)\n");
+  file.write("    signal.signal(signal.SIGINT, report_interrupt)\n");
   file.write("for arg in sys.argv[1:]:\n");
   file.write("    print(arg, flush=True)\n");
   file.write("print('USE_NEW_NVSTREAMMUX=' + os.environ.get('USE_NEW_NVSTREAMMUX', ''), flush=True)\n");
@@ -3148,6 +3157,11 @@ bool write_fake_runner(const QString& path) {
   file.write(
       "        print('HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted', "
       "flush=True)\n");
+  file.write("        if os.environ.get('HSTREAM_UI_TEST_PROGRESS_AFTER_RESTART_NS'):\n");
+  file.write(
+      "            print('HSTREAM_PROGRESS processed_ns=' + os.environ['HSTREAM_UI_TEST_PROGRESS_AFTER_RESTART_NS'] + "
+      "' total_ns=600000000000 remaining_ns=557000000000 eta_ns=278500000000 speed_x=2.000000 fps=42.750000 "
+      "fps_avg=40.500000 fraction=0.071667 stage=0 instance=aggregate instances=1 generation=0', flush=True)\n");
   file.write("if os.environ.get('HSTREAM_UI_TEST_CLOSE_STDIN') == '1':\n");
   file.write("    sys.stdin.close()\n");
   file.write("    time.sleep(5.0)\n");
@@ -11533,6 +11547,181 @@ bool test_leveled_crop_rotation(HStreamWindow* window) {
   return ok;
 }
 
+bool run_saved_view_edit_e2e(HStreamWindow* window, const QString& game_id);
+
+// The opt-in saved-view edit case (SavedViewEditE2E.h) on the loaded completed game, against the fake
+// runner. Each plan is one call of the case, and each starts where the one before it ended:
+//   - the completed game played by a runner that never reaches the plan's play_ms, which is not a run
+//     that played;
+//   - a pitch typed into the Rink tab's spin, which Save Preset stages as an edited view of the saved
+//     alignment, and Stop calibration during that view's calibration, with a runner that says nothing
+//     of the stop;
+//   - the Play after it, which names no edit, stopped again with a runner that reports the stop as a
+//     failed calibration, which the ROCm launcher once did;
+//   - another pitch, saved over the pending view and played. The runner reports a position after its
+//     playback restart, so the outcome does not depend on when the window reads the runner's output;
+//   - a dialog the plan did not ask for, a malformed plan, and a game the case must not touch.
+bool test_saved_view_edit_case(HStreamWindow* window) {
+  QTemporaryDir evidence;
+  // The case chooses the run it plays. The checks that follow get the window's choices back.
+  auto* mode = require_child<QComboBox>(window, "runModeCombo");
+  auto* tabs = require_child<QTabWidget>(window, "previewTabs");
+  if (!evidence.isValid() || !mode || !tabs)
+    return false;
+  const int chosen_mode = mode->currentIndex(), chosen_tab = tabs->currentIndex();
+  std::vector<std::pair<QCheckBox*, bool>> toggles;
+  for (auto* toggle : window->findChildren<QCheckBox*>())
+    if (toggle->objectName().startsWith("outputToggle_") || toggle->objectName() == "drivegptCsvCheck" ||
+        toggle->objectName() == "renderVideoCheck")
+      toggles.emplace_back(toggle, toggle->isChecked());
+  // Runs one plan with the variables it names (a null value unsets one) and returns what the case
+  // wrote; `ran` is the case's own answer. The suite's own values come back afterwards.
+  using Environment = std::vector<std::pair<const char*, QByteArray>>;
+  const auto run = [&](const QString& name, const QByteArray& text, bool* ran, Environment environment = {}) {
+    const QDir written(evidence.filePath(name));
+    QFile plan(evidence.filePath(name + ".yaml"));
+    if (!plan.open(QIODevice::WriteOnly) || plan.write(text) != text.size())
+      return QJsonObject();
+    plan.close();
+    environment.emplace_back("HSTREAM_UI_E2E_VIEW_EDIT", QFile::encodeName(plan.fileName()));
+    environment.emplace_back("HSTREAM_UI_E2E_ARTIFACT_DIR", QFile::encodeName(written.path()));
+    std::vector<std::pair<const char*, std::optional<QByteArray>>> previous;
+    for (const auto& [variable, value] : environment) {
+      previous.emplace_back(
+          variable, qEnvironmentVariableIsSet(variable) ? std::optional<QByteArray>(qgetenv(variable)) : std::nullopt);
+      if (value.isNull())
+        qunsetenv(variable);
+      else
+        qputenv(variable, value);
+    }
+    *ran = run_saved_view_edit_e2e(window, window->gameIdText());
+    for (const auto& [variable, value] : previous) {
+      if (value)
+        qputenv(variable, *value);
+      else
+        qunsetenv(variable);
+    }
+    QFile report(written.filePath("result.json"));
+    return report.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(report.readAll()).object() : QJsonObject();
+  };
+  // A runner that completes its calibration and then reports 43 s played, after the 42 s it reports first.
+  const Environment completes{
+      {"HSTREAM_UI_TEST_COMPLETE_CALIBRATION", "1"}, {"HSTREAM_UI_TEST_PROGRESS_AFTER_RESTART_NS", "43000000000"}};
+  // Slow steps keep the runner in its first stage until Stop calibration is pressed.
+  Environment slow = completes;
+  slow.emplace_back("HSTREAM_UI_TEST_CALIBRATION_STEP_DELAY_MS", "400");
+  Environment reporting = slow;
+  reporting.emplace_back("HSTREAM_UI_TEST_INTERRUPT_REPORTS_FAILURE", "1");
+  const QByteArray stop_at = "stop_at: HSTREAM_CALIBRATION stage=input status=started\n";
+  bool ran_stopped = false, ran_reported = false, ran = false, ran_short = false;
+  // The completed game played as it is, by a runner that reports 42 s and no more: far short of the plan's
+  // play_ms, so the plan's time limit ends the run. The fake runner makes no artifact of an edited view, and
+  // a game it has completed one for cannot be played again, so this plan comes first.
+  const auto short_of = run(
+      "short",
+      "name: unit-short\nsave: false\nplay: stitch-calibration\nplay_ms: 100000000\ntimeout_ms: 1500\n",
+      &ran_short,
+      {{"HSTREAM_UI_TEST_COMPLETE_CALIBRATION", QByteArray()}, {"HSTREAM_UI_TEST_CALIBRATION_RESULT", QByteArray()}});
+  const auto stopped = run(
+      "stopped", "name: unit-stopped\nedit: {pitch: -34}\nplay: stitch-calibration\n" + stop_at, &ran_stopped, slow);
+  const auto reported =
+      run("stop-reported",
+          "name: unit-stop-reported\nexpect_status: pending\nsave: false\nplay: stitch-calibration\n" + stop_at,
+          &ran_reported,
+          reporting);
+  const auto result =
+      run("case",
+          "name: unit\nexpect_status: pending\nedit: {pitch: -33}\nplay: stitch-calibration\nplay_ms: 1000\n",
+          &ran,
+          completes);
+
+  // A dialog nobody asked for, shown while the case waits for the loaded game to settle.
+  QTimer::singleShot(300, window, [window] {
+    auto* stray = new QMessageBox(QMessageBox::Information, "Stray", "Nobody asked for this", QMessageBox::Ok, window);
+    stray->setObjectName("unitStrayDialog");
+    stray->setAttribute(Qt::WA_DeleteOnClose);
+    stray->setModal(false);
+    stray->show();
+  });
+  bool ran_with_dialog = true, ran_malformed = true, ran_without_root = true, ran_prepared = true;
+  const auto with_dialog = run("dialog", "name: unit-dialog\nsave: false\nplay: none\n", &ran_with_dialog);
+  // None of these three reads the game: the case ends at the plan or at its environment.
+  const auto malformed = run("malformed", "name: unit-malformed\nplay: none\nplay_ms: soon\n", &ran_malformed);
+  const auto without_root = run("no-root", "play: none\n", &ran_without_root, {{"HM_GAME_DIR", QByteArray()}});
+  const auto prepared = run("prepared", "play: none\n", &ran_prepared, {{"HSTREAM_UI_E2E_PREPARE_GAME", "1"}});
+
+  mode->setCurrentIndex(chosen_mode);
+  tabs->setCurrentIndex(chosen_tab);
+  for (const auto& [toggle, checked] : toggles)
+    toggle->setChecked(checked);
+  const auto staged_view = [&](const char* plan, YAML::Node* intent, YAML::Node* angles) {
+    YAML::Node staged;
+    try {
+      staged = YAML::LoadFile(QDir(evidence.filePath(plan)).filePath("config-after-save.yaml").toStdString());
+    } catch (const std::exception&) {
+    }
+    lookup_yaml_path(staged, {"hstream_ui", "stitching_calibration", "reframe"}, intent);
+    lookup_yaml_path(staged, {"stitching", "projection_framing", "rotation_degrees"}, angles);
+    return intent->IsMap() && angles->IsSequence() && angles->size() == 3;
+  };
+  YAML::Node intent, angles, first_intent, first_angles;
+  const bool staged = staged_view("case", &intent, &angles);
+  const bool first_staged = staged_view("stopped", &first_intent, &first_angles);
+  const QDir written(evidence.filePath("case"));
+  const auto problem_of = [](const QJsonObject& report) { return report["problems"].toArray().first().toString(); };
+  bool passed = expect(
+      ran && result["edited"].toBool() && result["save"].toString() == "reframe" &&
+          result["play"].toString() == "played" && result["status_after_save"].toString() == "pending" &&
+          result["status_after_play"].toString() == "complete" &&
+          result["position_last_ns"].toString().toLongLong() >= 1000000000 &&
+          result["controls"].toObject()["rinkPitchSpin"].toDouble() == -33 &&
+          result["unexpected_dialogs"].toArray().isEmpty() && staged && angles[1].as<double>() == -33 &&
+          QFileInfo(written.filePath("window.log")).size() > 0 &&
+          QFileInfo::exists(written.filePath("config-before.yaml")) &&
+          QFileInfo::exists(written.filePath("config-after-play.yaml")),
+      "The saved-view edit case must edit through the control, save an edited view, play it and write its evidence");
+  passed = expect(
+               ran_stopped && stopped["status_before"].toString() == "complete" && stopped["edited"].toBool() &&
+                   stopped["save"].toString() == "reframe" && first_staged && first_angles[1].as<double>() == -34 &&
+                   stopped["play"].toString() == "stopped-in-calibration" &&
+                   stopped["status_after_play"].toString() == "pending" && ran_reported &&
+                   reported["edited"].toBool() && reported["save"].toString() == "not-requested" &&
+                   reported["play"].toString() == "stop-reported-as-failure" &&
+                   reported["status_after_play"].toString() == "pending",
+               "The saved-view edit case must tell a stop the runner says nothing of from one it reports as a failed "
+               "calibration, and take the plan after it, which names no edit") &&
+      passed;
+  passed =
+      expect(
+          ran_short && short_of["status_before"].toString() == "complete" && short_of["play"].toString() == "timeout",
+          "The saved-view edit case must not call a run played before it has reached the plan's play_ms") &&
+      passed;
+  passed = expect(
+               !ran_with_dialog && with_dialog["save"].toString() == "not-requested" &&
+                   with_dialog["play"].toString() == "not-requested" &&
+                   with_dialog["unexpected_dialogs"].toArray().size() == 1 &&
+                   with_dialog["unexpected_dialogs"].toArray().first().toString().startsWith("unitStrayDialog") &&
+                   problem_of(with_dialog).contains("did not ask for"),
+               "The saved-view edit case must fail on a dialog the plan did not ask for, and on nothing else of a "
+               "plan that neither saves nor plays") &&
+      passed;
+  passed =
+      expect(
+          !ran_malformed && problem_of(malformed).contains("malformed") && !malformed.contains("status_before") &&
+              !ran_without_root && problem_of(without_root).contains("HM_GAME_DIR") &&
+              !without_root.contains("status_before") && !ran_prepared &&
+              problem_of(prepared).contains("HSTREAM_UI_E2E_PREPARE_GAME") && !prepared.contains("status_before"),
+          "The saved-view edit case must refuse a malformed plan, an unset game root and a prepared game before it "
+          "reads the game") &&
+      passed;
+  if (!passed) {
+    for (const auto& report : {short_of, stopped, reported, result, with_dialog, malformed, without_root, prepared})
+      std::cerr << QJsonDocument(report).toJson().toStdString();
+    std::cerr << window->logText().right(3000).toStdString() << '\n';
+  }
+  return passed;
+}
+
 bool test_projection_parameter_persistence(HStreamWindow* window) {
   auto* game_id = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
@@ -12305,6 +12494,12 @@ bool test_projection_parameter_persistence(HStreamWindow* window) {
       }
     }
   }
+  fs::remove_all(crop_state);
+  fs::copy(selection_state, crop_state, fs::copy_options::recursive);
+  HStreamWindowTestAccess::reloadSavedControls(window);
+  // The opt-in case leaves a played edit behind; the checks below start from the completed solve again.
+  if (!test_saved_view_edit_case(window))
+    return false;
   fs::remove_all(crop_state);
   fs::copy(selection_state, crop_state, fs::copy_options::recursive);
   HStreamWindowTestAccess::reloadSavedControls(window);
@@ -21148,6 +21343,21 @@ bool run_saved_leveling_e2e(HStreamWindow* window, const QString& game_id) {
   return expect(passed, "Genuine saved leveling must regenerate, stop, and reopen with the reviewed angles");
 }
 
+// Opt-in: one saved-view edit from a plan, Save Preset and Play (SavedViewEditE2E.h).
+bool run_saved_view_edit_e2e(HStreamWindow* window, const QString& game_id) {
+  return saved_view_edit_e2e::Run(
+      window,
+      game_id,
+      {[](QAbstractButton* button) { activate(button); },
+       [window](QAbstractButton* start) { return play(window, start); },
+       [window](QWidget* widget) { return reveal_fresh_control(window, widget); },
+       [window] {
+         return HStreamWindowTestAccess::freshCalibrationIdentity(window)["operation_token"].toString().isEmpty();
+       },
+       [window] { return HStreamWindowTestAccess::playbackPositionNs(window); },
+       [window] { return HStreamWindowTestAccess::pipelineRetired(window); }});
+}
+
 int e2e_playback_timeout_ms() {
   const int configured = qEnvironmentVariableIntValue("HSTREAM_UI_E2E_TIMEOUT_MS");
   return configured > 0 ? configured : 120000;
@@ -26237,6 +26447,7 @@ int main(int argc, char** argv) {
     if ((qEnvironmentVariableIsSet("HSTREAM_UI_E2E_CALIBRATION_SEEKS_ONLY") ||
          qEnvironmentVariableIsSet("HSTREAM_UI_E2E_FRESH_CALIBRATION") ||
          qEnvironmentVariableIsSet("HSTREAM_UI_E2E_SAVED_LEVELING_POINTS") ||
+         qEnvironmentVariableIsSet("HSTREAM_UI_E2E_VIEW_EDIT") ||
          qEnvironmentVariableIsSet("HSTREAM_UI_E2E_RINK_MAP_ONLY") ||
          qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AV_TIMING_ONLY") ||
          qEnvironmentVariableIsSet("HSTREAM_UI_E2E_EFFECTS_OBSERVE_ONLY")) &&
@@ -26247,6 +26458,11 @@ int main(int argc, char** argv) {
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_FRESH_CALIBRATION") &&
         qEnvironmentVariableIsSet("HSTREAM_UI_E2E_CLEAN_CALIBRATION")) {
       std::cerr << "Fresh Calibration must start without Clean or previous calibration state\n";
+      return 1;
+    }
+    // Without a root of its own the window would open, and the case edit, the account's game of that name.
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_VIEW_EDIT") && qEnvironmentVariableIsEmpty("HM_GAME_DIR")) {
+      std::cerr << "A saved-view edit needs a private game root in HM_GAME_DIR\n";
       return 1;
     }
     if (!prepare_real_e2e_game(QString::fromLocal8Bit(e2e_game_id))) {
@@ -26265,6 +26481,8 @@ int main(int argc, char** argv) {
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_PROGRAM"))
       return run_amd_program_preview_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
 #endif
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_VIEW_EDIT"))
+      return run_saved_view_edit_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_SAVED_LEVELING_POINTS"))
       return run_saved_leveling_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_RINK_MAP_MASK"))

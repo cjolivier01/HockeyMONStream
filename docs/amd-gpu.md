@@ -1132,7 +1132,7 @@ separates the two runners item by item.
 | --- | --- | --- |
 | Decode and encode | VA H.264/HEVC stereo readers and HEVC/MP4 output in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
 | Allocation and pairing | Bounded VA DMA-BUF pools, HIP imports and exact stereo clock | Broader codec/device qualification |
-| Stitching | Fresh or saved alignment, saved leveling and projection edits, a saved post-stitch rotation, timed ice mask and HIP `hm-cupano` playback | Live rotation and other saved-view edits |
+| Stitching | Fresh or saved alignment, every saved-view edit the desktop saves, a saved post-stitch rotation, timed ice mask and HIP `hm-cupano` playback | Live rotation |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
 | Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
 | Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
@@ -1537,12 +1537,227 @@ view on the cylindrical recording. All three hosts retained the 159 control
 points and produced the same 2,047×1,114 panorama. The two project files, six
 maps, seam, panorama and both input stills matched byte for byte and kept
 their hashes through a second Stitched playback. Each Radeon played 60 frames
-in one second. The NVIDIA sink rendered 62 and dropped zero. Other saved-view
-edits still need qualification. The two counts differ because the NVIDIA
-runner then let the pairs in its graph follow the one that reached the limit.
-The sink counts were not taken again. The archives of a bounded run now hold
-the same frames on both backends
+in one second. The NVIDIA sink rendered 62 and dropped zero. The two counts
+differ because the NVIDIA runner then let the pairs in its graph follow the
+one that reached the limit. The sink counts were not taken again. The
+archives of a bounded run now hold the same frames on both backends
 ([which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds)).
+The other saved-view edits follow.
+
+### Saved-view edits on AMD
+
+A saved view is the panorama's projection and its parameters, the projection
+framing (the field of view, the canvas, the crop and the three leveling
+angles) and the width limit. On a completed NONA calibration Save Preset
+stages a change of any of them as a pending reframe, and the next Play
+regenerates the view from the saved alignment
+([design](preserve-stitching-alignment-design.md)). Every edit of that kind
+that the Projection and Rink tabs of the Stitched controls offer was made
+through its control, saved and played on the RX 9060 XT, the Radeon 780M and
+the RTX 4090. The desktop's opt-in case `HSTREAM_UI_E2E_VIEW_EDIT` drove
+them, offscreen and with the fake sink
+([what it does](hstream-ui-e2e-testing.md)).
+
+The game is a private copy of a completed 14-chapter recording from two
+7,680×4,320 cameras, whose solve pooled 798 control points from four frame
+pairs. Unless its row says otherwise, an edit starts from one set of files,
+the same on every host: the game's view under a 2,048-pixel width limit with
+the full canvas. Each host also made that start itself, with the two edits
+that head the width and crop rows. The rows that end in "again" start from
+the row before them, and the last width row from the first one's result. All
+three hosts ran Hugin 2023.0.0: ripper and monster their installed tools, and
+rocky, whose own are 2025.0.1, a copy of them named through `HM_PANO_MODIFY`
+and the other tool variables. That is true of every tool that wrote a
+compared file. The Adjust crop editor's own preview takes `pano_modify` and
+`nona` from the `PATH` and not from those variables, which by the code and
+the hosts' `PATH` was Hugin 2025.0.1 on rocky and a 2024.0.1 build in
+`/usr/local/bin` on monster and ripper. The crop it saves is the typed trims,
+the same on the three hosts.
+
+On each of the three hosts, for every row of the table, Save logged "Saved
+view changes will reuse the existing stitching alignment" and left the
+calibration `pending` from `canvas` with its reframe request. Play ran the
+`canvas` and `projection` stages and no stage of the solver, with
+`pano_modify` and neither `pto_gen` nor `autooptimiser`. It kept the 798
+control points, the lens lines, the input project and both camera stills,
+wrote a new optimized project, six maps, seam, panorama and canvas
+provenance, completed the calibration and played a second of Stitched
+playback. The last two columns count how many of thirteen files have the RTX
+4090's SHA-256: the two projects, the six maps, the seam, the panorama, the
+two stills and the canvas provenance. Where the count is nine or ten, the
+others are `nona`'s two remapped pictures, the panorama and, in the nines,
+the seam.
+
+| Edit | Rendered by | Canvas | RX 9060 XT | Radeon 780M |
+| --- | --- | --- | --- | --- |
+| Panorama projection: Rectilinear | nona, enblend | 2,047×37 | 10 of 13 | 10 of 13 |
+| Panorama projection: Cylindrical | in process | 1,997×1,388 | 13 of 13 | 13 of 13 |
+| Panorama projection: Equirectangular | in process | 1,998×860 | 13 of 13 | 13 of 13 |
+| Panorama projection: Full-frame fisheye | nona, enblend | 1,910×1,012 | 9 of 13 | 9 of 13 |
+| Panorama projection: Stereographic | in process | 1,834×748 | 13 of 13 | 13 of 13 |
+| Panorama projection: Mercator | in process | 1,997×1,060 | 13 of 13 | 13 of 13 |
+| Panorama projection: Transverse Mercator | in process | 2,047×424 | 13 of 13 | 13 of 13 |
+| Panorama projection: Sinusoidal | in process | 1,931×860 | 13 of 13 | 13 of 13 |
+| Panorama projection: Lambert cylindrical equal-area | in process | 1,997×732 | 13 of 13 | 13 of 13 |
+| Panorama projection: Lambert azimuthal equal-area | nona, enblend | 1,945×1,092 | 9 of 13 | 9 of 13 |
+| Panorama projection: Albers equal-area conic | nona, enblend | 1,308×576 | 9 of 13 | 9 of 13 |
+| Panorama projection: Miller cylindrical | in process | 1,997×969 | 13 of 13 | 13 of 13 |
+| Panorama projection: Panini | in process | 1,942×970 | 13 of 13 | 13 of 13 |
+| Panorama projection: Architectural | in process | 1,997×760 | 13 of 13 | 13 of 13 |
+| Panorama projection: Orthographic | nona, enblend | 2,047×1,484 | 9 of 13 | 9 of 13 |
+| Panorama projection: Equisolid | nona, enblend | 1,945×1,114 | 9 of 13 | 9 of 13 |
+| Panorama projection: Equirectangular Panini | in process | 1,943×1,025 | 13 of 13 | 13 of 13 |
+| Panorama projection: Biplane | nona, enblend | 215×40 | 10 of 13 | 10 of 13 |
+| Panorama projection: Triplane | nona, enblend | 1,933×1,076 | 9 of 13 | 9 of 13 |
+| Panorama projection: Thoby | nona, enblend | 1,990×1,263 | 9 of 13 | 9 of 13 |
+| Panorama projection: Hammer-Aitoff | in process | 1,946×881 | 13 of 13 | 13 of 13 |
+| General Panini, compression 100 to 70 | in process | 2,047×462 | 13 of 13 | 13 of 13 |
+| General Panini, top squeeze 20 and bottom squeeze −20 | nona, enblend | 1,945×1,328 | 9 of 13 | 9 of 13 |
+| Albers equal-area conic, parallels 10° and 50° | nona, enblend | 1,376×565 | 9 of 13 | 9 of 13 |
+| Biplane, angle 60° with rounded corners | in process | 1,482×254 | 13 of 13 | 13 of 13 |
+| Triplane, angle 45° | nona, enblend | 1,854×783 | 9 of 13 | 9 of 13 |
+| Fit panorama to camera coverage off, Panorama horizontal FOV 150° | in process | 2,047×2,044 | 13 of 13 | 13 of 13 |
+| Fit panorama to camera coverage on again | in process | 1,942×1,025 | 13 of 13 | 13 of 13 |
+| Max stitched width, Auto to 2048 (the game's manual crop kept) | in process | 1,089×291 | 13 of 13 | 13 of 13 |
+| Max stitched width, 2048 to 1536 | in process | 1,456×768 | 13 of 13 | 13 of 13 |
+| Max stitched width, 2048 to 3072 | in process | 2,914×1,537 | 13 of 13 | 13 of 13 |
+| Max stitched width, 2048 to Auto | in process | 11,932×3,186 | 13 of 13 | 13 of 13 |
+| Adjust crop: Full canvas | in process | 1,942×1,025 | 13 of 13 | 13 of 13 |
+| Adjust crop: Manual, 10%, 12%, 20% and 25% trimmed from the left, right, top and bottom | in process | 1,596×693 | 13 of 13 | 13 of 13 |
+| Auto crop to ice and scoreboard on | nona, enblend | 2,047×1,328 | 9 of 13 | 9 of 13 |
+| Auto crop to ice and scoreboard off again | in process | 1,942×1,025 | 13 of 13 | 13 of 13 |
+| Rink pitch, −33.968° to −30° | in process | 1,946×961 | 13 of 13 | 13 of 13 |
+| Rink roll, 4.298° to 2.5° | in process | 1,981×1,016 | 13 of 13 | 13 of 13 |
+| Level rink: yaw 5° typed, Preview, Use angles | in process | 1,782×912 | 13 of 13 | 13 of 13 |
+| Rink: TV Dublin, then Reset to rink defaults | in process | 1,980×910 | 13 of 13 | 13 of 13 |
+| Reset to rink defaults with no rink selected | in process | 1,911×625 | 13 of 13 | 13 of 13 |
+
+With Auto crop on, the crop's detectors found neither ice nor scoreboard on
+this full view and kept the whole canvas, which `nona` writes as 2,047×1,328.
+The optimized project is the same file with it on and off, so those two rows
+made nine files again and not ten. For Rectilinear, and for Biplane with its
+default angle, `pano_modify` fits this view to a sliver, 2,047×37 and 215×40.
+Every host made and played the same sliver.
+
+`nona` and `enblend` render thirteen of these rows. Twelve are views the
+in-process renderer declines: nine of the projections and three of the other
+edits. The thirteenth, Auto crop on, never reaches that renderer, because a
+content crop always goes to the two tools. For the thirteen, both projects
+and the four coordinate maps (`mapping_000N_x.tif`, `_y.tif`) are the RTX
+4090's byte for byte, and the pictures are not, because the two tools do not
+repeat their own output. `nona` rounds with a dither: between two hosts its
+remapped camera pictures differ by one count of 65,535 in a tenth to two
+fifths of their samples, and between two runs on one host in a quarter.
+`enblend` searches its seam differently each time. Between two hosts the
+seam differs in eleven of the thirteen rows, in at most 0.22% of its pixels
+(the two slivers have the RTX 4090's seam byte for byte), and the panorama
+in at most 29% of its pixels by more than one count. Two runs on one host
+are as far apart:
+six runs of the Orthographic row's project on the RTX 4090's host differ from
+each other by 0.010% to 0.032% of the seam and 4% to 18% of the panorama, one
+of four on the RX 9060 XT's host differs from the other three by 0.17% and
+26%, and two runs of the Triplane row's project on one host by 0.32% and 30%.
+
+Four edits of the two tabs do not become a reframe, and did the same on the
+three hosts:
+
+- **Auto projection canvas off** is refused at Save, "Reframing this saved
+  alignment requires projection_framing.auto_canvas=true", and nothing is
+  written.
+- **Reset Controls** is not a view edit: it also returns the solver's inputs
+  to their defaults. On this game Save refuses it, because the default
+  reference time would leave the retained frame selection behind ("Cannot
+  change the reference time while keeping the selected calibration frames").
+- **A rink with the game's own angles kept** (TV Dublin selected, pitch and
+  roll left as saved) is saved without a reframe, and Stitched plays from the
+  same files. The rink's angles apply once **Reset to rink defaults** makes
+  them inherited, which is a row of the table.
+- **The ice mask frame** is saved without a reframe. The next Program Play
+  makes the mask again at that time and leaves the projects and maps alone.
+
+The two tabs also hold controls that are no part of a view and were left
+alone: the camera's profile, field of view and lens, which are inputs of the
+solve; the two switches that open the crop and leveling dialogs during a
+calibration; the ice mask's review; and the rink map and mini-map.
+
+Program makes the ice mask again where the view or the mask time changed. A
+reframe retires the mask and the stitched snapshot when it publishes. Played
+after the two base edits, Program ran the `rink-mask` stage, wrote the mask
+at the default time, one second before the recording's end
+(5,246,457,837,505 ns), and played. A Rink pitch edit played in Program ran
+`canvas`, `projection` and `rink-mask` in one run. A Rink roll edit played in
+Stitched and then in Program reframed in the first run, which leaves the mask
+`omitted` on AMD and `pending` on NVIDIA, and made it in the second. Each of
+the three ice-mask choices, saved on a game that had a mask, made the mask
+again and changed no project or map: Custom time −00:00:02 at
+5,245,457,837,505 ns, Automatic at the calibration's reference frame, and
+Rink default at one second before the end. The two Radeons wrote the same
+mask byte for byte in every one of these runs. The RTX 4090's differs from
+theirs in 96 to 1,352 of its two million pixels: the backends decode, stitch
+and run the rink model differently, and the pair the AMD pass takes for a
+mask time is a frame later than NVIDIA's.
+
+On AMD a Program run after any of these Saves needs a step the desktop
+cannot make yet. A Save that changes the output geometry or the mask time
+nulls the saved scoreboard corners, on both backends. The NVIDIA Program
+then opens the selector. The AMD Program makes the view and the mask and
+ends with "AMD scoreboard requires a saved polygon; select it before
+playback", until
+[https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)
+gives it the selector. Where an AMD run ended there, its row wrote the
+selector's **No scoreboard** answer, four zero corners, into the saved game
+by script and pressed Play again, and Program played. The NVIDIA rows gave
+the selector that answer with `HM_NO_SCOREBOARD=1`. The two rows that play
+Program with no Save of their own start from those scripted corners on all
+three hosts.
+
+A reframe that fails keeps what the design says it keeps, on the three
+hosts. With `pano_modify` replaced by a tool that exits 1, Play ended at
+"stitching calibration failed: INTERNAL: Command failed with exit code 1",
+no file changed, the generation's token stayed the saved one and the record
+stayed `pending` from `canvas` with its request. The next Play completed the
+view, with the Rink pitch row's canvas. A reframe its operator stopped, with
+**Stop calibration** while a wrapper held `pano_modify` for twenty seconds,
+ended the tool in about a second (0.5 to 1.0 s) and left the same state, and
+the next Play completed that one too.
+
+The AMD launcher used to report such a stop as a failure. It printed
+`HSTREAM_CALIBRATION stage=calibration status=failed message=CANCELLED:
+Stitching calibration cancelled` for every error of its calibration step,
+where the shared stitcher reports no failure for a cancellation and the
+NVIDIA application prints nothing. The desktop takes that record for a failed
+calibration: it logged "stitching calibration failed: CANCELLED" and showed
+the failure until the runner had gone. The launcher now prints no record for
+a calibration it was told to stop, by a signal or through the game's owner;
+every other error is reported as it was. Its exit status is what it was: 130
+for SIGINT, which is the desktop's Stop and Stop calibration, 143 for SIGTERM
+and for the death of its parent, and 1 for a stop recorded with the game's
+owner, which the calibration reads and no signal carries.
+
+`amd_one_pass_calibration_test` stops a fresh calibration both ways once its
+first record is out, with SIGINT and with a stop recorded with the game's
+owner, and wants status 130 and 1, no failed record and the game released.
+The stopped row above expects a stop that the window does not log as a
+failure. On the RX 9060 XT the test and the row fail with the launcher's
+condition put back, and the test's owner step fails when the launcher no
+longer keeps the stop its calibration read, because the handler then knows
+of no stop. The launcher keeps it because the owner's record is read through
+a lock that does not wait, and a second look in the handler could miss a stop
+the calibration had acted on. No run holds that lock busy: the test records
+the stop itself, without the lock, so by the code a handler that looked a
+second time would pass it too. Also by the code alone: SIGTERM, the parent's
+death, and the two limits of the handler's condition, that an error whose
+status is not a cancellation is reported whatever stop is pending, and that a
+cancellation nobody asked this launch for is reported as a failure.
+
+Not covered here: a post-stitch rotation, which has its own pull requests
+([https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678),
+[https://github.com/cjolivier01/HockeyMONStream/pull/684](https://github.com/cjolivier01/HockeyMONStream/pull/684));
+the browser's view operations (`calibration-view-save`,
+`calibration-view-reset`), whose adapter `hstream-web-job` is built for
+NVIDIA alone; and a reset of the view alone from the desktop, which has
+none. A calibration made with an OpenCV mapping backend has no reframe on
+either backend, by the design, and none was run here.
 
 ### Saved post-stitch rotation
 
