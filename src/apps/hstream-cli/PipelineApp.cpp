@@ -11,6 +11,7 @@
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/detection/TileInferenceConfig.h"
+#include "hstream/src/libs/media/ClipFrames.h"
 #include "hstream/src/libs/program/ToneControlCommand.h"
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
@@ -471,6 +472,16 @@ bool materialize_secure_runtime_file(
 absl::StatusOr<uint64_t> parse_time_option(const char* option, const char* value) {
   try {
     return hm::hhmmss_to_nanoseconds(value ? value : "");
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(
+        std::string("Invalid ") + option + " value '" + (value ? value : "") + "': " + error.what());
+  }
+}
+
+// The same time read to the nearest nanosecond: what a run's length is taken from.
+absl::StatusOr<uint64_t> parse_nearest_time_option(const char* option, const char* value) {
+  try {
+    return hm::hhmmss_to_nearest_nanoseconds(value ? value : "");
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(
         std::string("Invalid ") + option + " value '" + (value ? value : "") + "': " + error.what());
@@ -1632,17 +1643,21 @@ absl::Status PipelineApplication::configureInstances(
           if (!std::isfinite(seconds) || seconds < 0 ||
               static_cast<long double>(seconds) * GST_SECOND > std::numeric_limits<int64_t>::max())
             return absl::InvalidArgumentError("playback.start_seconds must fit nonnegative nanoseconds");
-          if (!explicit_start_time_)
+          if (!explicit_start_time_) {
             start_time_ns_ = static_cast<uint64_t>(static_cast<long double>(seconds) * GST_SECOND);
+            start_time_nearest_ns_ = hm::seconds_to_nearest_nanoseconds(seconds);
+          }
           stage_playback_start_resolved = true;
           if (current_stage_ >= 0) {
             const bool paced_default = playback["realtime"].as<bool>();
             ui_preview_realtime_ = ui_preview_realtime_ ||
                 (!encode_job_ && !headless_render_video_ && !benchmark_detection_ && paced_default);
             if (clip_end_time_ns_ > 0) {
+              // The limit has to cover the clip's length, which is taken from the two times read to the
+              // nearest nanosecond.
               const auto watchdog = hm::ClipEndWatchdogSeconds(
-                  start_time_ns_,
-                  clip_end_time_ns_,
+                  start_time_nearest_ns_,
+                  clip_end_time_nearest_ns_,
                   time_limit_seconds_ > 0 ? static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND : 0);
               if (!watchdog.ok())
                 return watchdog.status();
@@ -2146,7 +2161,7 @@ absl::Status PipelineApplication::createPipelines(
             static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND));
     player_scan_session_ = std::make_shared<hm::pipeline::PlayerFrameScanSession>();
     player_scan_session_->window = window;
-    start_time_ns_ = window.anchor_ns;
+    start_time_ns_ = start_time_nearest_ns_ = window.anchor_ns;
   }
   resolved_stitch_frame_positions_.clear();
   if (stitch_frame_time_ns_ < 0) {
@@ -2335,6 +2350,7 @@ absl::Status PipelineApplication::createPipelines(
     HM_RETURN_IF_ERROR(
         app_contexts[i]->configurator().prepare_initial_pipeline_position(
             app_contexts[i]->pipeline, app_contexts[i]->config, initial_position_ns));
+    bound_playback_frames(app_contexts[i].get());
     if (app_contexts[i]->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured &&
         !arm_uri_playlist_initial_seeks(&app_contexts[i]->pipeline.multi_src_bin)) {
       return absl::InternalError("Failed to arm initial URI-playlist chapter seeks before preroll");
@@ -3700,12 +3716,15 @@ absl::Status PipelineApplication::playPipelines(
   // Reported if another pass follows, when its configuration begins: the
   // graceful stop below, the destruction of this graph and the reload.
   startup_stages().Begin("teardown");
-  if (clip_end_time_ns_ > start_time_ns_) {
+  if (clip_length_ns()) {
     const bool natural_source_eos = std::all_of(
         app_contexts.begin(), app_contexts.end(), [](const auto& context) { return context && context->eos_received; });
-    const char* reason = clip_end_boundary_reached_.load(std::memory_order_acquire) ? "end-boundary"
-        : natural_source_eos                                                        ? "source-eos"
-                                                                                    : "interrupted";
+    // A bounded source that delivered its last pair reached the boundary, whether the stop or the end of a
+    // recording that is exactly as long came first.
+    const char* reason = clip_end_boundary_reached_.load(std::memory_order_acquire) || bounded_playback_delivered()
+        ? "end-boundary"
+        : natural_source_eos ? "source-eos"
+                             : "interrupted";
     g_print("HSTREAM_CLIP_RESULT reason=%s\n", reason);
     std::fflush(stdout);
   }
@@ -4470,24 +4489,28 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
   if (start_time) {
     explicit_start_time_ = true;
     const auto parsed_start_time = parse_time_option("--start-time", start_time);
+    const auto nearest_start_time = parse_nearest_time_option("--start-time", start_time);
     g_free(start_time);
-    if (!parsed_start_time.ok()) {
+    if (!parsed_start_time.ok() || !nearest_start_time.ok()) {
       if (stitch_frame_time)
         g_free(stitch_frame_time);
-      return parsed_start_time.status();
+      return parsed_start_time.ok() ? nearest_start_time.status() : parsed_start_time.status();
     }
     start_time_ns_ = *parsed_start_time;
+    start_time_nearest_ns_ = *nearest_start_time;
   }
   if (clip_end_time) {
     const auto parsed_clip_end_time = parse_time_option("--clip-end-time", clip_end_time);
+    const auto nearest_clip_end_time = parse_nearest_time_option("--clip-end-time", clip_end_time);
     g_free(clip_end_time);
-    if (!parsed_clip_end_time.ok()) {
-      return parsed_clip_end_time.status();
+    if (!parsed_clip_end_time.ok() || !nearest_clip_end_time.ok()) {
+      return parsed_clip_end_time.ok() ? nearest_clip_end_time.status() : parsed_clip_end_time.status();
     }
     if (*parsed_clip_end_time == 0) {
       return absl::InvalidArgumentError("--clip-end-time must be positive");
     }
     clip_end_time_ns_ = *parsed_clip_end_time;
+    clip_end_time_nearest_ns_ = *nearest_clip_end_time;
   }
   if (stitch_frame_time) {
     const auto parsed_stitch_frame_time = parse_stitch_frame_time_option("--stitch-frame-time", stitch_frame_time);
@@ -4728,7 +4751,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
         if (cintr_ || player_scan_interrupted_)
           return absl::CancelledError("Player scan cancelled at the recording boundary");
         player_scan_session_->second_pass = true;
-        start_time_ns_ = player_scan_session_->window.playback_start_ns;
+        start_time_ns_ = start_time_nearest_ns_ = player_scan_session_->window.playback_start_ns;
         quit_ = FALSE;
         g_print("HSTREAM_PLAYER_SCAN status=wrapping playback_start_ns=%" G_GUINT64_FORMAT "\n", start_time_ns_);
       } else {
@@ -4901,6 +4924,62 @@ void PipelineApplication::request_timed_run_stop() {
   timed_run_stop_requested_.store(true, std::memory_order_release);
   GMainContext* context = main_loop_ ? g_main_loop_get_context(main_loop_) : g_main_context_default();
   g_main_context_wakeup(context);
+}
+
+// Which frames a bounded run holds: docs/gpu-backend-parity-design.md. The cameras release the run's pairs and
+// nothing after them, so every archive, the telemetry and the audio end with the same pair, however many pairs
+// the graph has in flight when the last one is read. This holds for a graph that plays the run from its first
+// pair. One that still calibrates or prepares its mask plays pairs the run does not count, a player scan, a
+// sampler and a frame materialization end by themselves, and cameras that are not exactly paired, or whose
+// pairs no stitcher makes one picture of, share no count with the outputs: those keep the completed-output
+// observer's stop, which lets the pairs in flight follow the one that reached the limit.
+void PipelineApplication::bound_playback_frames(HmApp* app) {
+  if (!app || time_limit_seconds_ <= 0 || rink_mask_preparation_ != RinkMaskPreparation::kNone ||
+      stitching_player_scan_output_ || int8_sample_output_ || stitching_materialize_selected_frames_)
+    return;
+  NvDsSrcParentBin& sources = app->pipeline.multi_src_bin;
+  const hm::Configurator& configurator = app->configurator();
+  // A graph that replaces a calibration's has been rewound. A mask the start owed was made by the graph it
+  // replaces, which does not complete without it: the flag only says what the start owed.
+  const bool rewound = stitch_frame_rewound_contexts_.count(app) != 0;
+  const bool calibrates = configurator.uses_calibration_position() && !rewound;
+  const NvDsSourceConfig* clock = sources.sub_bins[0].config;
+  if (!sources.uri_playlist_exact_pairing_enabled || !app->pipeline.hmstitcher_bin.elem_hmstitcher || calibrates ||
+      (!rewound && configurator.rink_mask_required()) || !clock)
+    return;
+  const uint64_t clip_ns = clip_length_ns();
+  const uint64_t length_ns = clip_ns ? clip_ns : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
+  const auto frames = hm::media::ClipFrameCount(length_ns, clock->camera_fps_n, clock->camera_fps_d);
+  if (frames && *frames && set_uri_playlist_frame_limit(&sources, *frames))
+    g_print("Bounded run: the cameras deliver %" G_GUINT64_FORMAT " pairs\n", *frames);
+}
+
+// The cameras have delivered a bounded run's pairs, and every one of them has reached the outputs. The second
+// half matters: retiring the readers sends each camera's end through the graph, the video stages hand that event
+// on while a picture is still queued in their workers, and the batch demux refuses a picture that arrives after
+// it. With nothing left between the cameras and the outputs there is no picture for the event to pass.
+bool PipelineApplication::bounded_playback_delivered() {
+  const auto stage = stage_app_contexts_.find(current_stage_);
+  if (stage == stage_app_contexts_.end())
+    return false;
+  bool delivered = false;
+  for (const auto& context : stage->second) {
+    if (!context)
+      continue;
+    guint64 frames = 0;
+    switch (uri_playlist_frame_limit_state(&context->pipeline.multi_src_bin, &frames)) {
+      case URI_PLAYLIST_FRAMES_UNBOUNDED:
+        break;
+      case URI_PLAYLIST_FRAMES_PENDING:
+        return false;
+      case URI_PLAYLIST_FRAMES_DELIVERED:
+        if (context->completed_output_pictures.load(std::memory_order_acquire) < frames)
+          return false;
+        delivered = true;
+        break;
+    }
+  }
+  return delivered;
 }
 
 uint64_t PipelineApplication::playback_horizon_ns(AppCtx* app_ctx) const {
@@ -9405,6 +9484,8 @@ gboolean PipelineApplication::event_thread_func() {
     if (progress.boundary_observed)
       request_timed_run_stop();
   }
+  if (!stitch_frame_calibration_active_.load(std::memory_order_acquire) && bounded_playback_delivered())
+    request_timed_run_stop();
   if (timed_run_stop_requested_.exchange(false, std::memory_order_acq_rel)) {
     if (stitch_frame_calibration_active_.load(std::memory_order_acquire)) {
       reset_playback_timing_state(current_stage_);
@@ -9783,12 +9864,11 @@ void PipelineApplication::observe_processed_output(
     }
     if (time_limit_seconds_ <= 0)
       return;
-    const uint64_t limit_ns = clip_end_time_ns_ > start_time_ns_
-        ? clip_end_time_ns_ - start_time_ns_
-        : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
+    const uint64_t clip_ns = clip_length_ns();
+    const uint64_t limit_ns = clip_ns ? clip_ns : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
     record_timed_run_progress(processed_ns);
     if (processed_ns != GST_CLOCK_TIME_NONE && processed_ns >= limit_ns) {
-      if (clip_end_time_ns_ > start_time_ns_ && processed_ns >= clip_end_time_ns_ - start_time_ns_) {
+      if (clip_ns) {
         clip_end_boundary_reached_.store(true, std::memory_order_release);
       }
       request_timed_run_stop();
@@ -10154,6 +10234,10 @@ gboolean PipelineApplication::recreate_pipeline_impl(
     NVGSTDS_ERR_MSG_V("Failed to restore initial pipeline position: %s", position_status.ToString().c_str());
     return FALSE;
   }
+  // The graph that replaces a calibration's plays the run from its first pair. One a seek rebuilt stands
+  // somewhere inside the run, and keeps the observer's stop.
+  if (calibration_restart && !runtime_seek_restart)
+    bound_playback_frames(hm_app);
   if ((app_ctx_ptr->pipeline.multi_src_bin.uri_playlist_initial_offsets_configured || runtime_seek_restart) &&
       !arm_uri_playlist_initial_seeks(&app_ctx_ptr->pipeline.multi_src_bin, runtime_seek_restart)) {
     NVGSTDS_ERR_MSG_V("Failed to arm replacement URI-playlist chapter seeks before preroll");

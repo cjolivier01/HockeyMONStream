@@ -54,6 +54,7 @@
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/media/AudioPlaylist.h"
+#include "hstream/src/libs/media/ClipFrames.h"
 #include "hstream/src/libs/media/StereoFramePlan.h"
 #include "hstream/src/libs/program/AmdCalibrationGraph.h"
 #include "hstream/src/libs/program/AmdProgramAdmission.h"
@@ -546,10 +547,14 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
   Require(
       !detection || !launch.inference_file.empty(),
       "The detection benchmark needs a detector: turn off historical telemetry reuse");
-  const auto start =
-      args.start ? *args.start : hm::hhmmss_to_nanoseconds(cfg["playback"]["start_seconds"].as<std::string>());
+  // The saved Playback start, which is read only where no option gives the start.
+  const auto saved_start = [&cfg] { return cfg["playback"]["start_seconds"].as<std::string>(); };
+  const auto start = args.start ? *args.start : hm::hhmmss_to_nanoseconds(saved_start());
+  // The benchmark's length: its limit, or its clip end less its start, each time read to the nearest nanosecond.
+  const auto start_nearest = args.start ? *args.start_nearest : hm::hhmmss_to_nearest_nanoseconds(saved_start());
   if (args.clip_end)
-    Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, args.limit.value_or(0)));
+    Take(hm::ClipEndWatchdogSeconds(start_nearest, *args.clip_end_nearest, args.limit_nearest.value_or(0)));
+  const uint64_t length = args.clip_end ? *args.clip_end_nearest - start_nearest : *args.limit_nearest;
   const int interval = cfg["pipeline"]["application"]["perf-measurement-interval-sec"].as<int>();
   Require(interval > 0, "Benchmark FPS interval must be positive");
   const auto node = RenderNode(launch.amd.gpu_id);
@@ -616,10 +621,15 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
   using Clock = std::chrono::steady_clock;
   const auto begin = Clock::now();
   auto last = begin;
-  uint64_t frames = 0, previous = 0, first_pts = 0, detections = 0;
+  uint64_t frames = 0, previous = 0, detections = 0, frame_limit = 0;
   while (auto pair = Take(source->Read())) {
-    if (!frames)
-      first_pts = pair->time; // Seek can land after the requested start.
+    if (!frames) {
+      // As many pairs as Program delivers for the same limit or clip end.
+      const auto& rate = pair->cameras[0].info;
+      const auto count = hm::media::ClipFrameCount(length, rate.fps_n, rate.fps_d);
+      Require(count.has_value() && *count, "The benchmark's duration has no frame count at the cameras' rate");
+      frame_limit = *count;
+    }
     if (stitcher) {
       const auto& a = pair->cameras[0];
       const auto& b = pair->cameras[1];
@@ -642,9 +652,7 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
     }
     if (AbortRequested())
       throw Failure(absl::CancelledError("Benchmark cancelled"));
-    // Match Program's inclusive absolute endpoint or its completed video duration.
-    if (DrainRequested() ||
-        (args.clip_end ? pair->time >= *args.clip_end : pair->time - first_pts + pair->duration >= *args.limit))
+    if (DrainRequested() || frames >= frame_limit)
       break;
   }
   Require(frames != 0, "No frames in the benchmark interval");
@@ -885,9 +893,17 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       Take(hm::program::LoadProgramLaunchConfig(args.game, application, args.options, args.settings_overlay, stages));
   auto output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
   const auto start = args.start.value_or(output_config.start_ns);
-  const auto limit = args.limit;
+  // A run's lengths come from times read to the nearest nanosecond: its limit, and its clip end less its start,
+  // which is the option's or else the saved Playback start. The run seeks to `start`, which is cut at the
+  // nanosecond, and both loops count a clip to `clip_end`, which is that start and the clip's length.
+  const auto start_nearest = args.start
+      ? *args.start_nearest
+      : hm::seconds_to_nearest_nanoseconds(launch.configuration.values["playback"]["start_seconds"].as<double>());
+  const auto limit = args.limit_nearest;
   if (args.clip_end)
-    Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, limit.value_or(0)));
+    Take(hm::ClipEndWatchdogSeconds(start_nearest, *args.clip_end_nearest, limit.value_or(0)));
+  const auto clip_end =
+      args.clip_end ? std::optional<uint64_t>(start + (*args.clip_end_nearest - start_nearest)) : std::nullopt;
   ClaimPipelineGame(launch.game, owned_game, owned_token);
   const bool managed = !hm::publication::EnvironmentManifest().empty();
   // Other supervisors also set the parent PID. Desktop Play supplies its
@@ -991,7 +1007,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              calibration,
              start,
              limit,
-             args.clip_end,
+             clip_end,
              render,
              args.realtime || output_config.realtime,
              LowMemory(launch),
@@ -1376,8 +1392,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     auto end = source->duration();
     if (limit)
       end = std::min(end, start + *limit);
-    if (args.clip_end)
-      end = std::min(end, *args.clip_end);
+    if (clip_end)
+      end = std::min(end, *clip_end);
     launch.telemetry_replay =
         Take(hm::recording::TelemetryReplay::Open({replay_selection, launch.game, args.game, current, start, end}));
     launch.inference = launch.telemetry_replay->detector_configuration();
@@ -1657,7 +1673,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
              audio_source_offset,
              start,
              limit,
-             args.clip_end,
+             clip_end,
              AbortRequested,
              DrainRequested,
              [] { Stop(SIGINT); },
@@ -1830,16 +1846,35 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   auto first = pair->time;
   auto first_audio_sample =
       audio ? gst_util_uint64_scale_round(first + audio_source_offset, audio->format().rate, GST_SECOND) : 0;
-  uint64_t frames = 0, tracks = 0, completed_video = 0, previous_segments = 0, progress_generation = 0;
+  uint64_t frames = 0, tracks = 0, progress_generation = 0;
+  // Which frames a bounded run holds: docs/gpu-backend-parity-design.md. A time limit counts the pairs the
+  // run delivers, before and after its seeks. A clip end is a place: the run delivers no pair that lies as
+  // many frames or more after its first pair.
+  const auto bounded_frames = [&](uint64_t length) {
+    const auto count = hm::media::ClipFrameCount(length, output_info.fps_n, output_info.fps_d);
+    Require(count.has_value() && *count, "The run's length has no frame count at the cameras' rate");
+    return *count;
+  };
+  // Zero where the run has no such bound.
+  const uint64_t limit_frames = !args.clip_end && limit ? bounded_frames(*limit) : 0;
+  const uint64_t clip_frames = clip_end ? bounded_frames(*clip_end - start) : 0;
+  const auto clip_origin = first;
+  const auto clip_place = [&](GstClockTime time) {
+    const auto place = hm::media::ClipFramePlace(time - clip_origin, output_info.fps_n, output_info.fps_d);
+    Require(place.has_value(), "A pair has no place on the run's frame clock");
+    return *place;
+  };
   const uint64_t remaining_source = source->duration() - start;
   const uint64_t horizon =
-      std::min(remaining_source, args.clip_end ? *args.clip_end - start : limit.value_or(remaining_source));
+      std::min(remaining_source, clip_end ? *clip_end - start : limit.value_or(remaining_source));
   uint64_t playback_position = 0;
   bool repositioned = false;
   uint64_t preview_generation = 0;
   GstClockTime next_preview_time = 0;
   bool preview_waiting = false;
   std::string preview_channel = "none";
+  // The request Program was last shown under, which a capture of it names.
+  uint64_t preview_shown_request = 0;
   const auto select_preview = [&](const std::string& channel, uint64_t generation) {
     if (args.preview_windows.empty() || !preview_output) {
       g_print(
@@ -1884,6 +1919,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
     preview_channel = available ? "program" : "none";
     preview_waiting = available;
+    if (available)
+      preview_shown_request = generation;
     g_print(
         "HSTREAM_PREVIEW channel=%s status=%s generation=%" G_GUINT64_FORMAT " message=%s\n",
         channel.c_str(),
@@ -1906,6 +1943,60 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           output_info.width,
           output_info.height);
     }
+  };
+  // A capture's receipt names the camera frames and the crop of the picture the preview presented. A run
+  // launched with HSTREAM_PREVIEW_CAPTURE_METADATA=1 remembers both for each picture it hands the preview, by
+  // the picture's time, as scalars; a seek starts the preview's timeline again and forgets them.
+  std::optional<hm::program::PresentedFrames> presented_frames;
+  if (preview_output && hm::program::PreviewCaptureMetadataEnabled())
+    presented_frames.emplace(launch.amd.output_pool_frames + 8);
+  const auto presented_metadata = [&](const hm::gpu::VaStereoFrame& shown,
+                                      const GstVideoInfo& info,
+                                      const hm::program::ProgramRenderSettings& settings,
+                                      const std::optional<hm::BBox>& crop) {
+    const auto camera = [&](guint index) {
+      return hm::DecodedFrameSequence{
+          index, shown.sequence, shown.cameras[index].source_uri, shown.cameras[index].source_pts};
+    };
+    hm::preview::CaptureMetadata metadata;
+    metadata.pair = hm::StitchingFramePair{
+        camera(0),
+        camera(1),
+        shown.time - first,
+        uint32_t(source->video_info(0).displayWidth()),
+        uint32_t(source->video_info(0).displayHeight()),
+        uint32_t(source->video_info(1).displayWidth()),
+        uint32_t(source->video_info(1).displayHeight())};
+    metadata.crop = Take(
+        hm::program::ProgramCaptureCrop(
+            processor->width(),
+            processor->height(),
+            info.width,
+            info.height,
+            crop,
+            settings.no_crop,
+            settings.fixed_edge_rotation_angle_left,
+            settings.fixed_edge_rotation_angle_right));
+    return metadata;
+  };
+  // `@capture-preview-frame`: one diagnostic picture of what the Program preview presents, answered as the
+  // NVIDIA application answers it. `main` names the same window. This runner shows Program alone and refuses
+  // another channel by its name. The identity is given under the request Program was shown under; a window
+  // launched without the desktop's channels has request zero. A Program that is switched off presents
+  // nothing, and its capture has no picture to identify.
+  const auto capture_preview = [&](const std::string& channel, const std::string& path) {
+    absl::StatusOr<hm::program::PreviewFrameCapture> captured =
+        absl::NotFoundError("This run has no preview of that channel");
+    if (preview_output && (channel == "program" || channel == "main"))
+      Status(preview_output->CapturePresented(hm::program::kMaximumPreviewFrameCaptureBytes, &captured));
+    for (const auto& record : hm::program::AnswerPreviewFrameCapture(
+             channel,
+             path,
+             captured,
+             args.preview_windows.empty() ? 0 : preview_shown_request,
+             captured.ok() && presented_frames ? presented_frames->Find(captured->time) : std::nullopt))
+      g_print("%s", record.c_str());
+    return absl::OkStatus();
   };
   hm::AmdPlaybackRecord record(std::chrono::steady_clock::now());
   const hm::program::ProgressScreenRun screen_run{args.game, static_cast<int>(args.sinks.size()), bool(audio)};
@@ -1991,11 +2082,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
               }
               for (const auto& output : outputs)
                 Status(output->ResetTimeline());
+              if (presented_frames)
+                presented_frames->Clear();
               next_preview_time = 0;
               preview_boxes.Reset();
               preview_waiting = !args.preview_windows.empty() && preview_channel == "program";
             }
-            previous_segments = completed_video;
             repositioned = true;
             playback_position = pair ? std::min(horizon, pair->time - start) : horizon;
             reset_rates();
@@ -2029,6 +2121,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             return absl::OkStatus();
           },
           [] { Stop(SIGINT); },
+          // This runner takes no property, drawing or inspection command.
+          {},
+          {},
+          {},
+          capture_preview,
       }));
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   if (!args.preview_windows.empty()) {
@@ -2063,6 +2160,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
   while (pair) {
     if (replay_end && pair->time >= *replay_end) {
+      clip_reason = "end-boundary";
+      break;
+    }
+    // A seek can put the run at or past its clip's last frame.
+    if (clip_frames && clip_place(pair->time) >= clip_frames) {
       clip_reason = "end-boundary";
       break;
     }
@@ -2106,6 +2208,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           settings,
           output.get() == preview_output && overlay_state.selection().players ? &preview_boxes : nullptr)));
       Status(output->Push(buffer.release(), pair->time - first, pair->duration));
+      if (presented_frames && output.get() == preview_output)
+        presented_frames->Remember(
+            pair->time - first,
+            presented_metadata(*pair, render_settings[index].first, settings, completed.observation.crop));
     }
     if (audio) {
       for (;;) {
@@ -2121,9 +2227,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     publish_preview_ready();
     ++frames;
     first_output();
-    const auto segment_video = pair->time - first + pair->duration;
-    Require(segment_video <= uint64_t(INT64_MAX) - previous_segments, "Completed playback exceeded its clock");
-    completed_video = previous_segments + segment_video;
     tracks += completed.observation.tracks.size();
     g_print(
         "HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT " detections=%zu tracks=%zu\n",
@@ -2143,11 +2246,12 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         output_info.fps_n,
         output_info.fps_d,
         progress_generation);
-    if (args.clip_end && pair->time >= *args.clip_end) {
+    // This pair was the clip's last, or the last the time limit allows.
+    if (clip_frames && clip_place(pair->time) + 1 >= clip_frames) {
       clip_reason = "end-boundary";
       break;
     }
-    if (!args.clip_end && limit && completed_video >= *limit)
+    if (limit_frames && frames >= limit_frames)
       break;
     // No source, audio or output operation is waiting when a pause is
     // acknowledged. SIGSTOP can therefore never consume their stall budgets.

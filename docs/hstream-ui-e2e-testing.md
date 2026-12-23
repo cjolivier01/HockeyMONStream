@@ -106,6 +106,21 @@ game to check forward/backward seeking and two queued +10-second clicks during
 Pause, followed by one seek on Resume and normal Stop. A recreated source graph
 restarts its local frame PTS at zero: check direction on the acknowledged global
 playback position, and advancing presented frames within each local epoch.
+The check asks the runner for each displayed frame with `@capture-preview-frame`,
+which the AMD runners answer too
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)). It looks at the
+runner's captures and not at the screen, so on a host without an accelerated
+X11 display it runs with `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, where the AMD runner
+draws into no window. It plays at normal speed with sound. With PipeWire's
+dummy output as ALSA's `default`, a device that keeps time, it passes on the
+RX 9060 XT and on the Radeon 780M. With ALSA's null device, which keeps none,
+it finished on neither in the runs made when the AMD runners first answered
+the command ([what it did there](amd-gpu.md#amd-stitching-calibration-graph));
+two other changes are about that (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/690, Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/693). It clicks
+Play once the game's admission is free: loading a game on a shared filesystem
+holds it for seconds, and a click during that opens the ownership dialog.
 Both cases reject `HSTREAM_UI_E2E_PREPARE_GAME`; the archive wrapper's synthetic
 fixture preparation cannot establish calibration workflow behavior. Keep the
 CLI, UI and plugins from the same build and route test audio to an explicitly
@@ -218,8 +233,11 @@ Compare bound source file hashes and original physical PTS across interfaces;
 staging URI strings and local playback PTS can differ. Tone comparisons also
 require equal finite crop geometry, actual native descriptors/acknowledgments,
 and repeated-neutral images to measure capture noise. Missing or mismatched
-frames remain incomplete evidence. These diagnostics currently use the NVIDIA
-preview implementation; they do not establish AMD or compositor scanout parity.
+frames remain incomplete evidence. Qt's capture command and its receipt are
+answered by both backends; on AMD the image is the GL texture a draw presents
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)). The strict
+frame-pair comparison's observer and the browser plan use the NVIDIA preview
+implementation. None of these establishes compositor scanout parity.
 
 For preview-only mini-map qualification, use `HSTREAM_UI_E2E_RINK_MAP_ONLY=1`
 and `HSTREAM_UI_E2E_RINK_MAP_EXPECTED=ready` or `unavailable`, with a genuinely
@@ -296,15 +314,18 @@ of an already saved polygon and acknowledged placement changes.
 The **Play at normal speed** checkbox beside **Render video** is an opt-in,
 session-only playback choice. Select it before Play; it is disabled when rendering
 is off or a run is active. The runner's `--render-realtime` option clocks local
-video and audio from their timestamps, disables preview frame sampling/leaky
-queues, and retains late video frames (`max-lateness=-1`, `qos=false`). The render
+video and audio from their timestamps and disables preview frame sampling/leaky
+queues. Both runners' paced sinks retain late video frames (`max-lateness=-1`,
+`qos=false`): the NVIDIA runner's, and the AMD preview's `glimagesink`
+(`docs/amd-gpu.md`, Program audio on AMD). The render
 terminator prerolls before the playback clock starts. Calibration runs with the
 unrestricted monitor policy so collecting frame pairs and crossing URI chapters
 cannot wait on output preroll. The unpaced ALSA monitor does not supply the
 pipeline clock. The stitched preview can advance while the device waits for its
 first paired audio samples. After calibration, playback recreates the graph at
 the requested start (including zero) and enables pacing when requested. Hidden previews remain gated.
-Slow processing can make playback stutter; it does not trigger frame skipping.
+Slow processing can make playback stutter; with the NVIDIA runner it does not
+trigger frame skipping.
 
 The setting does not alter archive frames, timestamps, audio samples, encoding
 settings, or exported jobs. Backpressure does limit encoding throughput to playback
@@ -409,7 +430,9 @@ For timestamp-qualified comparisons, the explicit runner command
 `runtime preview frame identity` line with the renderer generation and
 `pipeline-pts-ns`. This is the rendered buffer's PTS after native playlist/seek
 rebasing, not a raw chapter-local timestamp. The image and identity are captured
-under the same render lock.
+under the same render lock. The AMD runners answer the same command, for the
+channels each can show; there the image and the identity come from the one
+draw that presents the picture.
 The identity is omitted if the current window, generation or size differs from
 the last render, or while the window is hidden. Native WebRTC's accepted
 `sourcePts` is also the buffer PTS before transport rebasing. Compare these only
@@ -528,6 +551,95 @@ and pending receipts do not satisfy publication.
 `HSTREAM_UI_TEST_TELEMETRY_RECEIPT_ONLY=1` runs the CPU acceptance fixtures without
 launching a window or pipeline.
 
+### The Rotation control during Play
+
+Turning the Rotation control during Play gives the stitcher a new output
+epoch, and the stitcher makes the turned output's rink mask in the running
+graph. No frame leaves it meanwhile. How long that is depends on where the
+game is stored, because the mask's input is read from the game and the mask is
+published there: on an RTX 4090, 3 to 4 s with the game on local disk and 7 to
+13 s with it on an NFS home. The stitcher announces that mask with the records
+of a launch's calibration: `HSTREAM_CALIBRATION stage=rink-mask
+status=started`, then, for the first mask a stitcher makes, `stage=rink-mask
+status=complete` and `stage=calibration status=complete`. A later turn that
+the same stitcher takes prints the start alone. No runner restarts playback
+for it, so no `stage=playback-restart` record follows; the NVIDIA application
+drops the stitcher's completion as stale.
+
+The window leaves those records to the rotation. Once the runner has
+acknowledged a `stitched-output-epoch` the window sent, and while one is
+written and not yet answered, a `started` or `complete` record of the stages
+`rink-mask` and `calibration` claims no calibration, opens no progress window
+and waits for no restart. That holds until the next launch, because the same
+stitcher goes on making a mask for every later turn. The runtime log says
+`the pipeline is making the turned output's rink mask; playback goes on when
+the mask is made, with no restart`, the operator's one sign of why the picture
+stands. Stop then asks about publication as during any Play and finishes the
+runner with `q`, and a run left to its end is published.
+
+A `failed` record is still claimed and reported in the progress window, at the
+rink-mask stage. A mask that ends its runner without that record is not
+reported as a failed mask. The stitcher prints the record for the failures it
+reports and not for every error of its mask block, and a runner that crashes
+prints none. Master's window had claimed at the start record, so it reported
+such an end as "Stitching calibration failed" at "Find the ice surface"; now
+nothing is pending when the runner ends, and the operator has the transport's
+error state and the log. `docs/web-preview.md` says what the browser shows
+there.
+
+Everything else is read as before: records of other stages, the same records
+in a run whose Rotation control was not turned or whose turn the runner
+rejected, and every record while a calibration is pending. Those are claimed,
+at the stage the record names, shown in the progress window and held until
+`stage=playback-restart status=complete`.
+
+`HSTREAM_UI_TEST_ROTATION_MASK_ONLY=1` runs the CPU regression alone. The fake
+runner prints the stitcher's records around its acknowledgment of the epoch
+(`@test-stitcher-records`), and the case covers a first and a second turn, a
+record printed before the acknowledgment, Stop with publication while the mask
+is being made, a run left to its end, a failing mask, the same records with no
+turn and after a rejected turn, a stage other than the mask after a turn and
+the stage at which it is claimed, a turn made while a launch's calibration
+waits for its restart, a turn the runner acknowledges while a claimed
+calibration waits for its restart, and a calibration the run finds after an
+acknowledged turn, with the mask that follows its restart. At a Stop with
+publication it holds the request itself: the window writes `q` to the runner.
+It cannot tell whether the window then gives the runner its stop time, because
+the fake runner exits on `q` at once; `=mask` of the hardware case holds that.
+`HSTREAM_UI_TEST_ROTATION_MASK_SCREENSHOT` names a PNG file for a picture of
+what the operator has before them once the first rotation's mask is announced:
+the screen under `xcb`, otherwise the window, with the progress window beside
+it if that is up.
+
+`HSTREAM_UI_E2E_LIVE_ROTATION=1` is the hardware case, with whichever runner
+the build launches. `HSTREAM_UI_E2E_GAME_ID` names a private copy of a
+calibrated game and `HM_GAME_DIR` its root; Qt's offscreen platform is enough,
+because the case plays with DriveGPT capture, no video output and Render video
+off. Once frames flow it turns the control by two degrees and requires the
+control applied, the turned output's mask, playback after it, and no pending
+calibration, no wait for a restart and no progress window at each of those
+points. At Stop it requires the window's question about publication shown and
+answered, no interrupt line from the runner (the NVIDIA application prints
+`User Interrupted` when it is interrupted; the AMD runners print no such
+line), the runner's exit 0 and the exact telemetry receipt complete. `=twice`
+turns a second time once the first mask is made. `=0` is the same Play and
+Stop without the turn. `=mask` clicks Stop while the mask is being made and
+requires three things: the question shown and answered; no interrupt line; and
+a runner the window did not have to kill, that is one that ended within the
+window's stop time (`hstream_ui.runtime_controls.stop_timeout_ms`, thirty
+seconds in the baseline). A runner that is told nothing it acts on plays on,
+whichever runner it is, until that time runs out; the window then kills it and
+logs `pipeline did not exit after terminate; killing`, and the mode fails on
+that line. The mode does not hold that the runner was asked to finish: a
+window that ends the runner with a signal passes it. A hardware run cannot see
+what the window wrote to the runner; the CPU regression can, and holds the `q`.
+Whether that run is then published is the runner's. The NVIDIA application
+gives the end of the stream five seconds (`PipelineApplication::stopPipeline`):
+a mask that ends within them is drained and the run is published, and one that
+outlasts them ends the run as failed, with exit 13 and its working files and
+manifest retained. Each `LIVE_ROTATION` line the case prints says what the
+window made of the runner's records up to that point.
+
 ## Evidence retained
 
 The artifact directory contains:
@@ -598,6 +710,25 @@ Stitched preview captures for the rink and player circles matching detection-box
 preferences (also accepts `compact`/`standard` and `lower-left`). The fixture
 must match the copied game's calibration; partial/stale maps fail preparation.
 The ordinary archive geometry check still runs, since the map is preview-only.
+
+### Rink map editor's mask assistance
+
+On a private copy of a game with a completed, leveled NONA calibration whose
+`_hockeymon/rink_mask_0.png` was removed or replaced by one of another size,
+`HSTREAM_UI_E2E_RINK_MAP_MASK=1` with `HSTREAM_UI_E2E_GAME_ID` opens the game
+in the real window, clicks **Rink map and goals…** and then **Use rink mask**
+in the editor. The editor starts the matching build's `hstream-cli`, NVIDIA or
+AMD, and the check requires a board suggestion from the mask that run
+published and a game no run owns afterwards. `HSTREAM_UI_E2E_RINK_MAP_MASK=stop`
+presses the progress dialog's **Stop** when the runner reports its mask stage
+and requires the marks as they were; in a ROCm build it also requires the game
+without an owner, which the NVIDIA runner does not give back. The window's own
+readers hold the calibration's lock for moments after a game is loaded, and a
+click on **Rink map and goals…** in one of those is answered with "Calibration
+is changing"; the check clicks again, as an operator would. It saves no map,
+and prints on stderr the progress texts it reads from the dialog every 20 ms,
+the editor's last status and the game's owner. It opens no preview, so it
+runs under Xvfb or, as checked on NVIDIA, with `QT_QPA_PLATFORM=offscreen`.
 
 Interactive Program playback with only DriveGPT telemetry must use the same managed
 publication lifecycle as a run with video archives. `hstream-job

@@ -2052,6 +2052,147 @@ int run_lossless_two_camera_mux(
   return 0;
 }
 
+// A bounded run, as PipelineApplication drives it: the cameras deliver their first `limit` exact pairs with the
+// audio up to the last pair's end, and nothing after them, however long the application then takes to retire the
+// readers. docs/gpu-backend-parity-design.md, "Which frames a bounded run holds".
+struct FrameLimitStop {
+  NvDsSrcParentBin* parent{nullptr};
+  gint64 delivered_at_us{0};
+  bool stopped{false};
+};
+
+gboolean stop_frame_limited_sources(gpointer data) {
+  auto* stop = static_cast<FrameLimitStop*>(data);
+  if (uri_playlist_frame_limit_state(stop->parent) != URI_PLAYLIST_FRAMES_DELIVERED)
+    return G_SOURCE_CONTINUE;
+  if (!stop->delivered_at_us) {
+    stop->delivered_at_us = g_get_monotonic_time();
+    return G_SOURCE_CONTINUE;
+  }
+  // Half a second in which a camera that was not parked would decode and deliver several more pairs.
+  if (g_get_monotonic_time() - stop->delivered_at_us < G_TIME_SPAN_SECOND / 2)
+    return G_SOURCE_CONTINUE;
+  stop->stopped = true;
+  stop_uri_playlist_sources_gracefully(stop->parent);
+  return G_SOURCE_REMOVE;
+}
+
+int run_frame_limited_two_camera_mux(
+    const std::vector<std::string>& left_uris,
+    const std::vector<std::string>& right_uris,
+    guint64 limit,
+    GstClockTime start_time) {
+  NvDsSourceConfig configs[2]{};
+  configure_uri_multiple_source(configs[0], left_uris, /*source_id=*/0);
+  configure_uri_multiple_source(configs[1], right_uris, /*source_id=*/1);
+  NvDsSrcParentBin src_parent{};
+  if (!create_multi_source_bin(2, configs, &src_parent)) {
+    std::cerr << "Failed to create the bounded two-camera source bin\n";
+    return 2;
+  }
+  if (uri_playlist_frame_limit_state(&src_parent) != URI_PLAYLIST_FRAMES_UNBOUNDED ||
+      (start_time && !configure_uri_playlist_initial_offsets(&src_parent, 0, 0, 0, start_time)) ||
+      !set_uri_playlist_frame_limit(&src_parent, limit) ||
+      uri_playlist_frame_limit_state(&src_parent) != URI_PLAYLIST_FRAMES_PENDING) {
+    std::cerr << "Failed to bound the camera pairs before preroll\n";
+    return 2;
+  }
+  g_object_set(
+      G_OBJECT(src_parent.streammux),
+      "batch-size",
+      2,
+      "batched-push-timeout",
+      1000000,
+      "sync-inputs",
+      FALSE,
+      "frame-num-reset-on-stream-reset",
+      FALSE,
+      "frame-num-reset-on-eos",
+      FALSE,
+      NULL);
+
+  GstElement* pipeline = gst_pipeline_new("uri-multiple-frame-limit-test");
+  GstElement* sink = gst_element_factory_make("fakesink", "frame-limit-sink");
+  GstElement* audio_sink = gst_element_factory_make("fakesink", "frame-limit-audio-sink");
+  if (!pipeline || !sink || !audio_sink) {
+    std::cerr << "Failed to create the bounded pipeline\n";
+    return 3;
+  }
+  g_object_set(G_OBJECT(sink), "sync", FALSE, "async", FALSE, "enable-last-sample", FALSE, NULL);
+  g_object_set(G_OBJECT(audio_sink), "sync", FALSE, "async", FALSE, "enable-last-sample", FALSE, NULL);
+  gst_bin_add_many(GST_BIN(pipeline), src_parent.bin, sink, audio_sink, NULL);
+  if (!gst_element_link(src_parent.bin, sink) || !link_uri_source_audio_src(&src_parent.sub_bins[0], audio_sink)) {
+    std::cerr << "Failed to link the bounded pipeline\n";
+    return 4;
+  }
+  MuxBatchStats mux_stats{};
+  AudioTimelineStats audio_stats{};
+  GstPad* mux_src = gst_element_get_static_pad(src_parent.streammux, "src");
+  gst_pad_add_probe(mux_src, GST_PAD_PROBE_TYPE_BUFFER, inspect_mux_batches_probe, &mux_stats, nullptr);
+  gst_object_unref(mux_src);
+  GstPad* audio_sink_pad = gst_element_get_static_pad(audio_sink, "sink");
+  gst_pad_add_probe(
+      audio_sink_pad,
+      static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+      inspect_audio_timeline_probe,
+      &audio_stats,
+      nullptr);
+  gst_object_unref(audio_sink_pad);
+
+  FrameLimitStop stop{&src_parent};
+  const guint stop_id = g_timeout_add(20, stop_frame_limited_sources, &stop);
+  const int rc = run_pipeline(pipeline, 30, &src_parent);
+  if (!stop.stopped)
+    g_source_remove(stop_id);
+  if (rc != 0)
+    return rc;
+  // The recording goes on past the bound, so only the stop can have ended the streams.
+  if (!stop.stopped) {
+    std::cerr << "The bounded pipeline ended before its pairs were delivered and its readers retired\n";
+    return 5;
+  }
+  if (mux_stats.batches != limit || mux_stats.frames_by_source[0] != limit || mux_stats.frames_by_source[1] != limit ||
+      mux_stats.incomplete_batches != 0 || mux_stats.invalid_metadata_batches != 0 ||
+      mux_stats.missing_decoded_sequence_meta != 0 || mux_stats.decode_mux_sequence_mismatches != 0 ||
+      !mux_stats.exact_frame_pairs || src_parent.uri_playlist_next_frame_sequence != limit ||
+      src_parent.sub_bins[0].uri_list_mux_delivered_sequence != limit - 1 ||
+      src_parent.sub_bins[1].uri_list_mux_delivered_sequence != limit - 1) {
+    std::cerr << "Expected exactly " << limit << " bounded camera pairs; batches=" << mux_stats.batches
+              << ", left=" << mux_stats.frames_by_source[0] << ", right=" << mux_stats.frames_by_source[1]
+              << ", incomplete=" << mux_stats.incomplete_batches
+              << ", committed=" << src_parent.uri_playlist_next_frame_sequence << "\n";
+    return 6;
+  }
+  // The fixtures play at 15 frames a second, in chapters of 15 frames. The audio ends with the last pair, to the
+  // sample: the gate clips the buffer that straddles that end and passes nothing after it. Where the last pair is
+  // a chapter's last, that chapter's own audio decides, which ends within one AAC frame of its video.
+  const GstClockTime video_end = gst_util_uint64_scale(limit, GST_SECOND, 15);
+  const bool chapter_end = (limit + gst_util_uint64_scale(start_time, 15, GST_SECOND)) % 15 == 0;
+  const GstClockTime short_by = chapter_end ? 1024 * GST_SECOND / 48000 + 1 : GST_SECOND / 48000 + 1;
+  const GstClockTime paired_video_end = src_parent.uri_playlist_paired_video_end;
+  if (!GST_CLOCK_TIME_IS_VALID(paired_video_end) || paired_video_end + GST_MSECOND < video_end ||
+      paired_video_end > video_end + GST_MSECOND || audio_stats.buffers == 0 || audio_stats.eos_events != 1 ||
+      audio_stats.invalid_timestamps != 0 || audio_stats.discontinuities != 0 ||
+      !GST_CLOCK_TIME_IS_VALID(audio_stats.final_end) || audio_stats.final_end > paired_video_end ||
+      audio_stats.final_end + short_by < paired_video_end) {
+    std::cerr << "Bounded audio did not end with the last pair: buffers=" << audio_stats.buffers
+              << ", eos_events=" << audio_stats.eos_events << ", discontinuities=" << audio_stats.discontinuities
+              << ", final_end=" << audio_stats.final_end << ", paired_video_end=" << paired_video_end
+              << ", expected=" << video_end << "\n";
+    return 7;
+  }
+  // The gate recorded that the audio reached the last pair's end. The recording goes on past the bound, so its
+  // audio did not end there by itself, and the bound read as delivered because of this record: an application
+  // waits for it before it retires the readers.
+  const GstClockTime gate_end = src_parent.sub_bins[0].uri_audio_gate_end;
+  if (!GST_CLOCK_TIME_IS_VALID(gate_end) || gate_end < paired_video_end) {
+    std::cerr << "The audio gate did not record the audio's end at the last pair: gate_end=" << gate_end
+              << ", paired_video_end=" << paired_video_end << "\n";
+    return 8;
+  }
+  return 0;
+}
+
 int run_realtime_render_tests() {
   if (const int rc = run_realtime_render_pacing(false, true, true))
     return rc;
@@ -2094,6 +2235,34 @@ int main(int argc, char** argv) {
   }
   if (argc == 2 && std::string(argv[1]) == "--render-video-sink-only")
     return run_headless_render_video_sink();
+  if (argc == 2 && std::string(argv[1]) == "--frame-limit-only") {
+    const fs::path directory = fs::temp_directory_path() / ("uri_frame_limit_test_" + std::to_string(::getpid()));
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    std::vector<std::string> left, right;
+    int result = 0;
+    for (int chapter = 0; chapter < 3 && !result; ++chapter) {
+      const fs::path a = directory / ("left_" + std::to_string(chapter) + ".mp4");
+      const fs::path b = directory / ("right_" + std::to_string(chapter) + ".mp4");
+      if (!make_synthetic_mp4(a, 1, chapter * 30, 440 + 50 * chapter) ||
+          !make_synthetic_mp4(b, 1, 90 + chapter * 30, 587 + 50 * chapter))
+        result = 2;
+      left.push_back(to_file_uri(a));
+      right.push_back(to_file_uri(b));
+    }
+    // Inside the first chapter, on a chapter's last frame, across a chapter change, one pair, and from a start
+    // inside the first chapter. The cameras have 45 pairs.
+    const std::pair<guint64, GstClockTime> cases[] = {
+        {7, 0}, {15, 0}, {20, 0}, {1, 0}, {31, 0}, {20, 400 * GST_MSECOND}};
+    for (const auto& [limit, start] : cases) {
+      if (result)
+        break;
+      std::cout << "Frame limit: " << limit << " pairs from " << start << " ns" << std::endl;
+      result = run_frame_limited_two_camera_mux(left, right, limit, start);
+    }
+    fs::remove_all(directory);
+    return result;
+  }
   const bool mux_inputs_only = argc == 2 && std::string(argv[1]) == "--mux-inputs-only";
   const bool mixed_only = argc == 2 && std::string(argv[1]) == "--mixed-sources-only";
   const bool decoder_matrix_only = argc == 2 && std::string(argv[1]) == "--decoder-matrix-only";
