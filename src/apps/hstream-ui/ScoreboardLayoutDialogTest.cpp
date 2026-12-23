@@ -5,6 +5,7 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
+#include <QtCore/QTimer>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
@@ -14,6 +15,7 @@
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
+#include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
@@ -87,6 +89,54 @@ void key(QWidget* target, Qt::Key code, bool repeat = false) {
   QApplication::sendEvent(target, &press);
   QKeyEvent release(QEvent::KeyRelease, code, Qt::NoModifier, {}, repeat);
   QApplication::sendEvent(target, &release);
+}
+void checkLayoutReload(const QString& helper) {
+  QTemporaryDir installed, external;
+  check(installed.isValid() && external.isValid(), "Cannot create layout directories");
+  const auto arena = installed.filePath("arena.json"), added = installed.filePath("new.json");
+  const auto custom = external.filePath("custom.json");
+  auto writeProfile = [](const QString& path, int x) {
+    QFile file(path);
+    const auto bytes = QString(R"({"schema":"hstream-scoreboard-layout-v1","name":"Arena %1","size":[80,50],)"
+                               R"("fields":{"period":{"number":{"digits":[[%1,5,24,44]]}}}})").arg(x).toUtf8();
+    check(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size(), "Cannot write " + path);
+  };
+  writeProfile(arena, 1);
+  writeProfile(custom, 2);
+  ScoreboardLayoutDialog editor(helper, installed.path(), custom, {}, {}, {});
+  const auto library = widget<QComboBox>(editor, "layoutLibrary");
+  const auto name = widget<QLineEdit>(editor, "layoutName");
+  const auto cell = widget<QComboBox>(editor, "layoutCell");
+  const auto reload = widget<QPushButton>(editor, "layoutReload");
+  writeProfile(custom, 3);
+  writeProfile(arena, 4);
+  writeProfile(added, 5);
+  reload->click();
+  check(editor.libraryChanged() && library->currentData() == custom && cell->currentText().contains("(3, 5)") &&
+            library->itemText(library->findData("arena")) == "Arena 4 (installed)" && library->findData("new") >= 0,
+        "Reload lost the absolute selection or kept outdated installed layouts");
+  check(QFile::remove(custom), "Cannot remove selected custom layout");
+  reload->click();
+  check(library->findData(custom) < 0 && library->currentData() == "arena" &&
+            cell->currentText().contains("(4, 5)") && widget<QLabel>(editor, "layoutStatus")->text().contains("unavailable"),
+        "Reload retained boxes from a deleted selection");
+  widget<QPushButton>(editor, "layoutClone")->click();
+  name->setText("Unsaved clone");
+  check(QFile::remove(arena) && QFile::remove(added), "Cannot remove installed layouts");
+  auto answer = [&](QMessageBox::StandardButton choice) {
+    QTimer::singleShot(0, &editor, [choice] {
+      auto* question = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+      if (question)
+        question->button(choice)->click();
+    });
+    reload->click();
+  };
+  answer(QMessageBox::Cancel);
+  check(name->text() == "Unsaved clone" && cell->currentText().contains("(4, 5)") && library->count() == 2,
+        "Canceling Reload discarded the layout draft");
+  answer(QMessageBox::Discard);
+  check(library->count() == 0 && name->text().isEmpty() && !name->isReadOnly(),
+        "Reload kept stale choices after the last installed layout was removed");
 }
 void checkInteractiveEditing(const QString& helper, const QString& installed, const QString& image) {
   ScoreboardLayoutDialog editor(helper, installed, "managed:home-arena", {}, {}, {});
@@ -189,6 +239,7 @@ int main(int argc, char** argv) {
     check(root.isValid(), "Cannot create test home");
     qputenv("HOME", root.path().toUtf8());
     const QString helper = scoreboardLayoutTool({});
+    checkLayoutReload(helper);
     const QString installed = QFileInfo(argv[1]).dir().filePath("scoreboard-layouts");
     const auto lit = root.filePath("occupied.png"), blank = root.filePath("empty.png");
     makeBoard(lit, true);
@@ -352,7 +403,7 @@ int main(int argc, char** argv) {
     clear->click();
     const auto cleared = scoreboardLayoutCatalog(helper, &error)["catalog"].toObject();
     check(
-        !clear->isEnabled() && names.changedRinkDefault() && cleared["rinks"].toObject().isEmpty() &&
+        !clear->isEnabled() && names.libraryChanged() && cleared["rinks"].toObject().isEmpty() &&
             cleared["layouts"].toObject()["home-arena-copy"].toObject()["name"] == "Home arena copy" &&
             draftName->text() == "Unsaved draft" && widget<QComboBox>(names, "layoutFrames")->count() == 1,
         "Clearing the rink default changed the layout draft or the saved layout");

@@ -174,7 +174,7 @@ std::optional<PausedScoreboardFrame> readPausedScoreboardFrame(
 
 struct ScoreboardLayoutDialog::Editor {
   ScoreboardLayoutDialog* dialog;
-  QString tool, rink, game, result, key, draftRevision;
+  QString tool, installedDirectory, customPath, rink, game, result, key, draftRevision;
   YAML::Node scoreboard;
   QJsonObject catalog, revisionReply, fields;
   QMap<QString, QJsonObject> installedProfiles;
@@ -199,7 +199,7 @@ struct ScoreboardLayoutDialog::Editor {
   quint64 frameSelection = 0;
   std::optional<qint64> playbackStartNs;
   QTemporaryDir captured;
-  bool rinkChanged = false, dirty = false, frozen = false, loading = false, catalogueReady = false;
+  bool libraryChanged = false, dirty = false, frozen = false, loading = false, catalogueReady = false;
   std::atomic<bool> cancelled{false};
   std::thread worker;
 
@@ -215,19 +215,13 @@ struct ScoreboardLayoutDialog::Editor {
       std::optional<PausedScoreboardFrame> pausedFrame)
       : dialog(owner),
         tool(program),
+        installedDirectory(dir),
+        customPath(QDir::isAbsolutePath(selected) ? selected : QString{}),
         rink(arena),
         game(gameDir),
         scoreboard(board),
         playbackStartNs(startNs) {
     build();
-    installedProfiles = installedScoreboardLayouts(dir);
-    const bool custom = QDir::isAbsolutePath(selected);
-    if (custom) {
-      const auto profile = readLayoutProfile(selected);
-      if (!profile.isEmpty())
-        installedProfiles.insert(selected, profile);
-    }
-    const bool available = !custom || installedProfiles.contains(selected);
     reloadLibrary(selected);
     if (pausedFrame) {
       const auto file = captured.filePath("paused.png");
@@ -247,8 +241,6 @@ struct ScoreboardLayoutDialog::Editor {
     } else if (!game.isEmpty()) {
       loadGameFrame();
     }
-    if (!available)
-      status->setText("Could not read the selected custom layout. Choose another layout or create one.");
   }
   ~Editor() {
     cancelled = true;
@@ -339,8 +331,11 @@ void ScoreboardLayoutDialog::Editor::build() {
   head->addWidget(clone);
   auto* reload = button("Reload", ActionIcon::Refresh, "layoutReload");
   QObject::connect(reload, &QPushButton::clicked, dialog, [this] {
-    if (discard())
+    if (discard()) {
       reloadLibrary(key);
+      if (catalogueReady)
+        libraryChanged = true;
+    }
   });
   head->addWidget(reload);
   outer->addLayout(head);
@@ -572,21 +567,27 @@ void ScoreboardLayoutDialog::Editor::build() {
 void ScoreboardLayoutDialog::Editor::reloadLibrary(const QString& selected) {
   QString error;
   const auto response = scoreboardLayoutCatalog(tool, &error);
-  if (!response["catalog"].isObject()) {
-    status->setText(error.isEmpty() ? "Cannot read the scoreboard layout catalog." : error);
-    catalogueReady = false;
+  catalogueReady = response["catalog"].isObject();
+  if (catalogueReady || (profiles->count() == 0 && !dirty)) {
+    installedProfiles = installedScoreboardLayouts(installedDirectory);
+    if (!customPath.isEmpty()) {
+      const auto profile = readLayoutProfile(customPath);
+      if (!profile.isEmpty())
+        installedProfiles.insert(customPath, profile);
+    }
+    revisionReply = response;
+    catalog = response["catalog"].toObject();
+    const auto requested = selected == "@rink" ? catalog["rinks"].toObject()[rink].toString() : selected;
+    dirty = false;
+    reloadProfiles(requested);
+    if (!requested.isEmpty() && profiles->findData(requested) < 0)
+      status->setText("The selected layout is unavailable. Choose another layout or create one.");
+  }
+  if (!catalogueReady) {
     showRinkDefault();
     save->setEnabled(false);
-    if (profiles->count() == 0) {
-      reloadProfiles({});
-      status->setText(error);
-    }
-    return;
+    status->setText(error.isEmpty() ? "Cannot read the scoreboard layout catalog." : error);
   }
-  catalogueReady = true;
-  revisionReply = response;
-  catalog = response["catalog"].toObject();
-  reloadProfiles(selected == "@rink" ? catalog["rinks"].toObject()[rink].toString() : selected);
 }
 void ScoreboardLayoutDialog::Editor::fillProfiles() {
   profiles->clear();
@@ -1024,7 +1025,7 @@ void ScoreboardLayoutDialog::Editor::clearRinkDefault() {
         (!key.startsWith("managed:") ||
          updated["layouts"].toObject().value(id) == catalog["layouts"].toObject().value(id)))
       draftRevision = response["revision"].toString();
-    rinkChanged = true;
+    libraryChanged = true;
     catalog = updated;
     revisionReply = response;
     fillProfiles();
@@ -1136,8 +1137,8 @@ ScoreboardLayoutDialog::~ScoreboardLayoutDialog() = default;
 QString ScoreboardLayoutDialog::selection() const {
   return editor_->result;
 }
-bool ScoreboardLayoutDialog::changedRinkDefault() const {
-  return editor_->rinkChanged;
+bool ScoreboardLayoutDialog::libraryChanged() const {
+  return editor_->libraryChanged;
 }
 void ScoreboardLayoutDialog::reject() {
   if (editor_->discard())

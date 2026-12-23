@@ -36,7 +36,7 @@ class ScoreboardLayoutDialog final : public QDialog {
       std::optional<PausedScoreboardFrame> pausedFrame = {});
   ~ScoreboardLayoutDialog() override;
   QString selection() const;
-  bool changedRinkDefault() const;
+  bool libraryChanged() const;
   void addBoardImages(const QStringList& files);
   void reject() override;
 

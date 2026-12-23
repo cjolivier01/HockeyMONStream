@@ -26,6 +26,9 @@ struct HStreamWindowTestAccess {
     reload(window);
     return previous;
   }
+  static void openLayoutEditor(HStreamWindow& window) {
+    window.openScoreboardLayoutEditor();
+  }
   static bool save(HStreamWindow& window) {
     return window.savePreset();
   }
@@ -354,6 +357,21 @@ int main(int argc, char** argv) {
               layout->findData("blaine-super-rink-1") < 0 && layout->currentData() == "managed:vallco" &&
               layout->currentText() == "Vallco",
           "The installed layout list lost a local name, a deletion or the selected personal layout");
+    layout->setCurrentIndex(layout->findData("vallco"));
+    bool reloaded = false;
+    QTimer::singleShot(0, &window, [&] {
+      auto* editor = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+      if (!editor)
+        return;
+      QDir dir(effectiveRoot + "/scoreboard-layouts");
+      reloaded = dir.rename("vallco.json", "north.json");
+      editor->findChild<QPushButton*>("layoutReload")->click();
+      editor->reject();
+    });
+    HStreamWindowTestAccess::openLayoutEditor(window);
+    Check(reloaded && layout->findData("north") >= 0 && layout->currentData() == "vallco" &&
+              layout->currentText().contains("unavailable"),
+          "Dismissing the reloaded editor lost the pending Program selection or the newly installed arena");
     HStreamWindowTestAccess::replaceConfigRoot(window, originalRoot);
     HStreamWindowTestAccess::defaults(window);
     Check(

@@ -18105,17 +18105,20 @@ void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool res
         qint64(playback_start_time_edit_->time().msecsSinceStartOfDay()) * 1000000,
         std::move(paused));
     const auto accepted = dialog.exec() == QDialog::Accepted;
-    if (accepted || dialog.changedRinkDefault()) {
+    if (accepted || dialog.libraryChanged()) {
       const auto selected = accepted ? dialog.selection() : previous;
       refreshScoreboardLayoutCatalog(selected);
-      if (!accepted) {
-        scoreboard_layout_combo_->setCurrentIndex(scoreboard_layout_combo_->findData(previousItem));
-      } else if (QDir::isAbsolutePath(selected)) {
-        scoreboard_layout_combo_->setCurrentIndex(scoreboard_layout_combo_->findData("custom"));
-        scoreboard_layout_path_->setText(selected);
-      } else {
-        scoreboard_layout_combo_->setCurrentIndex(scoreboard_layout_combo_->findData(selected));
+      const bool absolute = QDir::isAbsolutePath(selected);
+      const auto item = accepted ? (absolute ? QString("custom") : selected) : previousItem.toString();
+      int index = scoreboard_layout_combo_->findData(item);
+      if (index < 0) {
+        // Keep the selection if a package removed it while the editor was open.
+        index = scoreboard_layout_combo_->findData("custom");
+        scoreboard_layout_combo_->insertItem(index, selected + " (unavailable)", item);
       }
+      scoreboard_layout_combo_->setCurrentIndex(index);
+      if (accepted && absolute)
+        scoreboard_layout_path_->setText(selected);
       updateScoreboardControls();
       updatePresetDirtyState();
     }
