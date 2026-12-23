@@ -7,14 +7,33 @@
 #include <QtGui/QTextDocumentFragment>
 #include <QtWidgets/QPlainTextEdit>
 #include <QtWidgets/QScrollBar>
+#include <QtWidgets/QTextEdit>
 
 #include <algorithm>
 #include <functional>
 #include <optional>
 #include <utility>
 
+// The main runtime log is rich text. Qt scrolls a QTextEdit to its editing
+// cursor the first time it is shown, and a log's cursor has travelled with the
+// appended text to the end of the last line. Going down to the newest line is
+// wanted. Going sideways to the end of a line wider than the view is not: only
+// the reader moves a log sideways.
+class RichLogTextEdit : public QTextEdit {
+ public:
+  using QTextEdit::QTextEdit;
+
+ protected:
+  void showEvent(QShowEvent* event) override {
+    const int horizontal = horizontalScrollBar()->value();
+    QTextEdit::showEvent(event);
+    horizontalScrollBar()->setValue(horizontal);
+  }
+};
+
 // Match the main runtime log: follow new output until the reader scrolls away,
-// then resume only when they return to the tail. Document edits are not scrolling.
+// then resume only when they return to the tail. Document edits are not scrolling,
+// down or sideways.
 class LogTextEdit : public QPlainTextEdit {
  public:
   explicit LogTextEdit(QWidget* parent = nullptr) : QPlainTextEdit(parent) {

@@ -256,6 +256,8 @@ else:
   QByteArray output;
   for (int i = 0; i < 350; ++i)
     output += "Processing frame " + QByteArray::number(i) + "\n";
+  // The Program log does not wrap: a line wider than the window lets it move sideways.
+  output += "Processing command " + QByteArray(2000, '-') + "\n";
   write(temp.filePath("processing-log"), output);
   write(temp.filePath("status-fails"), "");
   HStreamWindow window;
@@ -291,6 +293,9 @@ else:
   });
   auto* bar = log->verticalScrollBar();
   check(bar->maximum() > 0 && bar->value() == bar->maximum(), "Reattached log did not open at its tail");
+  check(
+      log->horizontalScrollBar()->maximum() > 0 && log->horizontalScrollBar()->value() == 0,
+      "Reattached log did not open at its left edge");
   bar->setValue(0);
   output += "Selected game still running\n";
   write(temp.filePath("processing-log"), output);

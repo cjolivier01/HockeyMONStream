@@ -8566,7 +8566,7 @@ void HStreamWindow::buildLog(QVBoxLayout* root) {
   header->addWidget(clear);
   root->addLayout(header);
 
-  log_ = new QTextEdit();
+  log_ = new RichLogTextEdit();
   log_->setObjectName("runtimeLog");
   log_->setReadOnly(true);
   log_->setAcceptRichText(true);

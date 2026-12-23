@@ -24247,6 +24247,47 @@ bool test_wheel_routing_log_follow_and_calibration_analysis(HStreamWindow* windo
              "A specific final geometry failure must not be hidden by the generic settings fallback");
 }
 
+// Only the reader moves the runtime log sideways. Its lines are not wrapped, and
+// Qt scrolls a text view to the end of its last line when it first appears.
+bool test_runtime_log_sideways_position() {
+  HStreamWindow window;
+  const QString command =
+      QString("pipeline command ") + QString("--options=pipeline.hmstitcher.enable=1 ").repeated(40);
+  for (int index = 0; index < 80; ++index)
+    HStreamWindowTestAccess::appendLog(&window, QString("startup fixture %1").arg(index));
+  HStreamWindowTestAccess::appendLog(&window, command);
+  window.show();
+  QApplication::processEvents();
+  auto* log = require_child<QTextEdit>(&window, "runtimeLog");
+  auto* clear = require_child<QPushButton>(&window, "clearLogButton");
+  if (!log || !clear)
+    return false;
+  QScrollBar* sideways = log->horizontalScrollBar();
+  QScrollBar* down = log->verticalScrollBar();
+  const bool wider_and_taller_than_view = sideways->maximum() > 0 && down->maximum() > 0;
+  const bool opens_at_left_edge = sideways->value() == 0;
+  const bool opens_at_newest_output = down->value() == down->maximum();
+  HStreamWindowTestAccess::appendLog(&window, command, /*stderr_output=*/true);
+  QApplication::processEvents();
+  const bool output_stays_at_left_edge = sideways->value() == 0;
+  sideways->setValue(sideways->maximum() / 2);
+  const int reading = sideways->value();
+  HStreamWindowTestAccess::appendLog(&window, command);
+  HStreamWindowTestAccess::appendLog(&window, "short line while reading the end of a long one");
+  QApplication::processEvents();
+  const bool keeps_reader_position = reading > 0 && sideways->value() == reading;
+  clear->click();
+  HStreamWindowTestAccess::appendLog(&window, command);
+  QApplication::processEvents();
+  const bool clear_returns_to_left_edge = sideways->maximum() > 0 && sideways->value() == 0;
+  return expect(wider_and_taller_than_view, "Fixture needs runtime log output wider and taller than its view") &&
+      expect(opens_at_left_edge, "The runtime log must not open at the end of a last line wider than its view") &&
+      expect(opens_at_newest_output, "The runtime log must open at its newest output") &&
+      expect(output_stays_at_left_edge, "Runtime log output must not move the log sideways") &&
+      expect(keeps_reader_position, "Runtime log output must keep the reader's sideways position") &&
+      expect(clear_returns_to_left_edge, "Clear Log must return the runtime log to its left edge");
+}
+
 bool test_camera_experiment_initial_controls(HStreamWindow* window) {
   auto* count = require_child<QSpinBox>(window, "cameraSpin_Ignore_Largest_Count");
   auto* launch = require_child<QPushButton>(window, "cameraExperimentsButton");
@@ -26326,6 +26367,10 @@ int main(int argc, char** argv) {
     return test_job_export() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PAUSED_PREVIEW_ONLY"))
     return test_paused_preview_command_order() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_RUNTIME_LOG_ONLY"))
+    return test_runtime_log_sideways_position() ? 0 : 1;
+  if (!test_runtime_log_sideways_position())
+    return 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_SCOREBOARD_DEFAULT_ONLY"))
     return test_scoreboard_prompt_defaults() ? 0 : 1;
   if (!test_scoreboard_prompt_defaults())
