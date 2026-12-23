@@ -550,9 +550,12 @@ desktop capture attempts and records the capture method. This alternative
 qualifies renderer-window presentation; desktop compositor visibility remains
 unqualified. A first-frame acknowledgment alone cannot pass either method.
 The AMD runners answer `capture-preview-frame` as well
-([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)), so this option
-can be used on AMD once the check itself runs there; it has not been run with
-the option on AMD.
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)), but this option
+cannot use their answer as the code stands. Its reader requires the image to
+have the Qt preview window's own size, which is what the NVIDIA capture
+writes. The AMD capture writes the preview's texture, or a level of its
+pyramid, at the picture's size. The option's size check or the AMD image's
+size has to change first, and the option has not been run on AMD.
 Success and failure
 both use ordinary dialog cancellation/close, wait for native process ownership
 to retire, and retain cleanup failures in the report. The test preserves

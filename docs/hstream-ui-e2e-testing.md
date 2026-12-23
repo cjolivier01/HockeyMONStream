@@ -106,14 +106,18 @@ game to check forward/backward seeking and two queued +10-second clicks during
 Pause, followed by one seek on Resume and normal Stop. A recreated source graph
 restarts its local frame PTS at zero: check direction on the acknowledged global
 playback position, and advancing presented frames within each local epoch.
-The check asks the runner for each displayed frame with `@capture-preview-frame`
-and runs on both backends: the AMD runners answer the command too
+The check asks the runner for each displayed frame with `@capture-preview-frame`,
+which the AMD runners answer too
 ([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)). It looks at the
 runner's captures and not at the screen, so on a host without an accelerated
 X11 display it runs with `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, where the AMD runner
-draws into no window. It clicks Play once the game's admission is free: loading
-a game on a shared filesystem holds it for seconds, and a click during that
-opens the ownership dialog. [How far it gets on each AMD GPU](amd-gpu.md#amd-stitching-calibration-graph).
+draws into no window. It plays at normal speed with sound, and on AMD its sound
+device has to keep time: with PipeWire's dummy output as ALSA's `default` it
+passes on the RX 9060 XT and on the Radeon 780M. With ALSA's null device it
+finishes on neither
+([what it does there](amd-gpu.md#amd-stitching-calibration-graph)). It clicks
+Play once the game's admission is free: loading a game on a shared filesystem
+holds it for seconds, and a click during that opens the ownership dialog.
 Both cases reject `HSTREAM_UI_E2E_PREPARE_GAME`; the archive wrapper's synthetic
 fixture preparation cannot establish calibration workflow behavior. Keep the
 CLI, UI and plugins from the same build and route test audio to an explicitly

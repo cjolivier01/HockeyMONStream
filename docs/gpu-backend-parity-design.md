@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 22, 2026.
+Updated December 23, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -334,13 +334,15 @@ the request and time that identify it, and a receipt of its two camera frames
 and crop. The picture is read from the GL texture in the draw that presents
 it, on the command alone. Compared with the camera frames their receipts
 name, decoded on the CPU, the pictures were those frames on both Radeons,
-once the preview sink kept each picture's surface: with GStreamer 1.28.2 a
-picture could show the next one. With the command the desktop's
-saved-calibration seek check runs on both AMD GPUs and verifies the pictures
-after each jump on the RX 9060 XT. It does not finish on AMD yet: a paced run
-with audio ends at its Resume there, and the 780M cannot play the 8K
-reference game at normal speed. [Seen along the way](#seen-along-the-way)
-has all three.
+once the preview's sink kept each picture's surface for as long as it has
+the picture: with GStreamer 1.28.2 a picture in the sink showed the one
+rendered next into its surface. With the command the desktop's
+saved-calibration seek check verifies the pictures after each jump, the
+queued jumps at Resume and the Stop on both AMD GPUs, with the previews
+offscreen and sound to a device that keeps time, PipeWire's dummy output.
+With ALSA's null device it finishes on neither: a paced preview drops the
+pictures that come late there, and the paced output's resume is refused.
+[Seen along the way](#seen-along-the-way) has all three.
 [The capture on AMD](amd-gpu.md#diagnostic-preview-frame-capture) · [The seek check](amd-gpu.md#amd-stitching-calibration-graph)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
@@ -361,63 +363,99 @@ already had them.
   `not-negotiated` under `xvfb-run`. The RX 9060 XT passed desktop
   telemetry capture with preview on and off under GPU-accelerated Xwayland.
   [Desktop telemetry checks on both GPUs](amd-gpu.md#desktop-telemetry-only-qualification)
-- **With GStreamer 1.28.2 a preview picture could show the next one.** The
-  GL side reads a picture's VA surface after the push. The surface went back
-  to the pool while the sink still held the picture, and the next picture was
-  rendered into it. The frame capture found it. On the 780M all 12 captures
-  of the shared-graph runner's playing Program preview, in a window of the
-  run's own, were the pair after the one their time and receipt name, while
-  every frame compared of the Program archive written in the same run was its
-  own pair. It did not show everywhere: with the desktop's three channels in
-  the run all 12 captures were right, and `va_program_sink_test` read frame 5
-  under the time of frame 4 once in four runs. `VaProgramSink` now keeps each
-  pushed preview picture's surface until it draws a newer picture.
-  With that, 36 captures of a playing Program preview on the 780M were all
-  the pairs they name. With GStreamer 1.24.2 on the RX 9060 XT no capture
-  was off, and the sink test's case for the fix passes there without it.
-  The camera tabs' player (`SourceCameraPlayer`) shows VA surfaces through
-  `glimagesink` too and was not looked at.
-- **A paced AMD run with audio often ends at its Resume**, with `Program
-  audio device refused resume`. The lifecycle suite's `preview_realtime` case
-  plays no audio for that reason, and says why: the output restarts the
-  device before the audio sink has reached PLAYING again. The desktop's
-  saved-calibration seek check plays at normal speed with audio and pauses,
-  so on the RX 9060 XT it ends there, after its three seeks have verified.
-  Calibration playback at normal speed with audio to a null ALSA device,
-  paused and resumed by command, ended that way in two of three runs of
-  `master` on the RX 9060 XT. `va_program_sink_test`'s clocked preview fails
-  the same way on the 780M: with a null ALSA device, on `master` too, and
-  in two of about ten runs with the host's own default device.
-- **The 780M shows almost nothing of the 8K reference game at normal speed.**
-  It plays that game's calibration playback at about 11 pairs a second,
-  under a fifth of normal speed. Paced (`--render-realtime`), its preview
-  showed the picture one second into the video and no newer one in the next
-  20 s, with audio and without. Unpaced it showed a newer picture at every
-  look. The desktop's seek check wants a later picture within ten seconds of
-  each jump. On the RX 9060 XT the check saw the same beginning each time,
-  the first picture for most of a second and then the one a second in, and
-  looked no further. Why a paced preview skips its first second was not
-  looked for.
-- **rocky's virtual display shows the preview's first picture and no other.**
-  Under `xvfb-run` Mesa reports a DRI3 error and draws in software, and the
-  calibration preview's window took its first picture and none in the next
-  twelve seconds. Both runners' previews draw into no window with
-  `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, which is how the capture tests and the
-  seek check ran on both hosts.
-- **A bare click on Play can open the ownership dialog.** The desktop's
-  load-time readers hold the game's admission for moments at a time, and for
-  about twenty seconds while a copied game's artifact identity is first bound
-  on a shared filesystem. `run_preview_transitions_e2e` clicked Play directly
-  and then waited on the modal dialog until its time limit, in three of six
-  starts on NFS copies. It now clicks through the test file's `play()`, as
-  the other end-to-end cases do.
+- **With GStreamer 1.28.2 a picture in the preview's sink showed the one
+  rendered next into its surface.** The sink is given a picture the GL colour
+  converter makes from the pushed VA surface, and the GPU runs that
+  conversion as late as the picture's first draw, so the picture reads the
+  surface until then. GStreamer 1.24.2's converter copies its input's metas
+  to its output, the upload's reference to the pushed buffer among them.
+  1.28.2's does not, and the surface went back to the pool while the sink
+  still had the picture. The frame capture found it. On the 780M, at commits
+  whose sink is `master`'s with the capture added, 12 of 12 captures of the
+  shared-graph runner's playing Program preview, launched without the
+  desktop's channels, were the next frame of the Program archive written in
+  the same run, and every archive frame compared was its own pair. By the
+  review's own comparison all 36 captures of three such runs were one frame
+  late. `va_program_sink_test` read frame 5 under the time of frame 4 in one
+  of its four runs there. Right at such commits: the default runner's
+  captures (12 of 12), a launch with the desktop's three channels (12 of
+  Program and 12 of Stitched), and everything on the RX 9060 XT with
+  GStreamer 1.24.2. Nothing was run at `master` itself. `VaProgramSink` now
+  gives the converter's
+  output its input as parent buffer, so the surface is out of the pool for as
+  long as the sink has the picture, and an output that waits for a surface
+  waits for its sink. A first form of the fix, a reference of the output's
+  own that was given back when the pool ran out, covered a preview that is
+  not paced and no paced one whose producer is ahead of its clock: in the
+  review's probe 18 of 21 captures of such a preview showed the picture
+  pushed eight later. At `f18eb5252` the sink test's paced cases and the
+  graph test's run at normal speed pass on both GPUs, and fail on the 780M
+  with the first form's sink. Every picture of a real recording compared was
+  its named frames': 16 a GPU from previews that are not paced, and from a
+  paced Program preview 11 on the RX 9060 XT and 3 on the 780M.
+  The camera tabs' player (`SourceCameraPlayer`) has the same upload and
+  conversion in front of its `glimagesink` and was not run for this.
+- **A paced AMD run with sound to ALSA's null device ends at its Resume**,
+  with `Program audio device refused resume`. It was seen with that device
+  alone, which keeps no time. The desktop's saved-calibration seek check ended
+  there on the RX 9060 XT, after the pictures at its start and after its two
+  seeks had verified. Calibration playback at normal speed, paused and
+  resumed by command, ended that way in two of three runs of `master` on the
+  RX 9060 XT. `va_program_sink_test`'s clocked preview plays to a null device
+  of its own in every run, and on the 780M the refused resume ended one of
+  its two runs at the base, three of fifteen at earlier commits of this
+  change and none of five at `f18eb5252`. The lifecycle suite's
+  `preview_realtime` case plays no sound for
+  that reason, and says why: with sound to this device the output restarts
+  the device before the audio sink has reached PLAYING again. With PipeWire's
+  dummy output, which keeps time, the seek check resumes and passes on both
+  GPUs. The refused resume is being fixed separately.
+- **A paced AMD preview shows almost nothing while its pictures come late.**
+  A video sink drops a picture that comes after its time and tells the
+  elements before it to skip the ones that follow. With sound to the null
+  device every picture is late: on the 780M the paced calibration preview
+  showed its first picture and then the one 1.55 s in for the next 20 s,
+  while the run completed some 200 more pairs; on the RX 9060 XT the seek
+  check saw the first picture for most of a second and then the one a second
+  in, each time. Without sound the 780M's preview stood at the picture one
+  second in:
+  it plays that game's calibration playback at about 11 pairs a second,
+  under a fifth of normal speed. Unpaced it showed a newer picture at every
+  look. The seek check wants a later picture within ten seconds of each
+  jump, and on the 780M with the null device there was none after the
+  forward jump in the 10.5 s it looked. With PipeWire's dummy output the
+  check's pictures advanced at every look on both GPUs. Related PR:
+  https://github.com/cjolivier01/HockeyMONStream/pull/690
+- **The seek check's two window runs on rocky said nothing of its virtual
+  display.** Under `xvfb-run` the calibration preview's window took its
+  first picture and none in the 10.5 and 10.9 s the two runs looked. Both
+  were paced, with sound to the null device, and the offscreen run of the
+  same check stood at one picture the same way. An unpaced window was never
+  run here, and another change's runs have the 780M drawing under Xvfb. Both
+  runners' previews draw into no window with
+  `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, which is how every capture test and
+  seek check of this change ran on both hosts.
+- **A bare click on Play can open the ownership dialog.** `requestPlay` opens
+  the modal dialog when it cannot inspect the game's admission. The window's
+  own load-time readers hold that lock for moments at a time, and for about
+  twenty seconds while a copied game's artifact identity is first bound on a
+  shared filesystem, so a person who clicks then gets the dialog too.
+  `run_preview_transitions_e2e` clicked Play directly and then waited on the
+  dialog: two of six starts on NFS copies ran to their 420 s limit, and a
+  third was ended at 177 s by its hold's budget with the dialog on its
+  screenshot. It now clicks through the test file's `play()`, which waits for
+  the admission, as the other end-to-end cases do. A window that opened the
+  dialog on every first click would now pass this check where it used to
+  hang.
 - **The shared-graph runner's lifecycle preview cases fail on a size.**
   `preview_protocol` and `preview_realtime` of
   `streaming_program_archive_test` want the Stitched preview fitted inside
   Program's size. The RX 9060 XT's run made Program 1192x670 and Stitched
-  1778x468, the 780M's 3840x2160 and 7102x1874. `preview_protocol` fails the
-  same way on `master` on the RX 9060 XT. The default runner's two cases
-  pass on both.
+  1778x468, the 780M's 3840x2160 and 7102x1874. `preview_protocol` failed
+  so on both GPUs, and at `master` on the RX 9060 XT; `preview_realtime` on
+  the 780M, where it was run by itself, since the list stops at its first
+  failure. The default runner's two cases pass on both. Related PR:
+  https://github.com/cjolivier01/HockeyMONStream/pull/682
 - **A game copy got a new generation on another host.** A private copy that
   rocky had played was given a new generation token by a plain CLI run on
   ripper, and its rink mask then counted as stale. The identity file binds each
