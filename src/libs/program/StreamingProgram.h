@@ -189,6 +189,12 @@ struct StreamingProgramRequest {
   // It owns the monitor audio and clock; optional camera previews stay on
   // their source taps. The graph has no Program analytics or cropper.
   bool stitching_only = false;
+  // Called each time the cropper begins to wait for the operator's
+  // scoreboard corners, from the cropper's thread, before the selector is
+  // prepared. The graph plays then: it has brought a picture as far as the
+  // cropper. The pair that picture belongs to, and `progress` with it, waits
+  // for the operator.
+  std::function<void()> selecting;
 };
 
 struct StreamingProgramResult {

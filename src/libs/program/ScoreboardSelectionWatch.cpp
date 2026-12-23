@@ -9,13 +9,19 @@ namespace hm::program {
 struct ScoreboardSelectionWatch::State {
   GstElement* cropper;
   std::string generation;
-  std::atomic<bool> active{false}, expected{false}, cancelled{false};
+  std::function<void()> opened;
+  std::atomic<bool> active{false}, expected{false}, first{false}, cancelled{false};
 };
 
-ScoreboardSelectionWatch::ScoreboardSelectionWatch(GstElement* graph, GstElement* cropper, std::string generation)
+ScoreboardSelectionWatch::ScoreboardSelectionWatch(
+    GstElement* graph,
+    GstElement* cropper,
+    std::string generation,
+    std::function<void()> opened)
     : state_(std::make_shared<State>()) {
   state_->cropper = cropper;
   state_->generation = std::move(generation);
+  state_->opened = std::move(opened);
   if (!cropper)
     return;
   bus_ = gst_element_get_bus(graph);
@@ -36,7 +42,7 @@ bool ScoreboardSelectionWatch::active() const {
 }
 
 bool ScoreboardSelectionWatch::pending() const {
-  return active() || state_->expected.load(std::memory_order_acquire);
+  return active() || state_->expected.load(std::memory_order_acquire) || state_->first.load(std::memory_order_acquire);
 }
 
 void ScoreboardSelectionWatch::Expect() {
@@ -44,12 +50,22 @@ void ScoreboardSelectionWatch::Expect() {
     state_->expected.store(true, std::memory_order_release);
 }
 
+void ScoreboardSelectionWatch::ExpectFirstPicture() {
+  if (state_->cropper && !state_->cancelled.load(std::memory_order_acquire))
+    state_->first.store(true, std::memory_order_release);
+}
+
+void ScoreboardSelectionWatch::FirstPictureLeft() {
+  state_->first.store(false, std::memory_order_release);
+}
+
 void ScoreboardSelectionWatch::Cancel() {
   if (!state_->cropper || state_->cancelled.exchange(true, std::memory_order_acq_rel))
     return;
-  // A cancelled cropper answers a request without opening the selector, and
-  // then posts no phase to end the wait for it.
+  // A cancelled cropper opens no selector, for a request or at its first
+  // picture, and then posts no phase to end the wait for one.
   state_->expected.store(false, std::memory_order_release);
+  state_->first.store(false, std::memory_order_release);
   g_object_set(state_->cropper, "cancel-pending-work", TRUE, nullptr);
 }
 
@@ -63,9 +79,13 @@ GstBusSyncReply ScoreboardSelectionWatch::OnMessage(GstBus*, GstMessage* message
       gst_structure_get_boolean(structure, "active", &active)) {
     // The phase that ends is the one a request was waiting for, or the one
     // the cropper opened by itself: either way none is owed after it.
-    if (!active)
+    if (!active) {
       state.expected.store(false, std::memory_order_release);
+      state.first.store(false, std::memory_order_release);
+    }
     state.active.store(active, std::memory_order_release);
+    if (active && state.opened)
+      state.opened();
   } else if (gst_structure_has_name(structure, "hstream-scoreboard-selected")) {
     // Corners the operator asked to choose again are saved. They are
     // coordinates in the stitched output the cropper's picture belongs to:

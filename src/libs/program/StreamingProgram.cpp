@@ -183,7 +183,9 @@ struct ProgramElements {
   // after the play tracker, where the Stitched preview is asked for. cameras
   // is the tee before the stitcher, where a source channel's preview is.
   GstElement *stitch, *tracker, *camera, *crop, *panorama, *colour, *tracked, *cameras;
-  bool scoreboard_camera;
+  // The scoreboard is a camera's picture, or its corners are nobody's choice
+  // yet and the cropper asks for them at its first picture.
+  bool scoreboard_camera, scoreboard_unselected;
   std::vector<GstElement*> handoffs; // One for each Program output, in the request's order.
 };
 
@@ -530,7 +532,18 @@ ProgramElements AddProgramElements(
   gst_pad_add_probe(meta.get(), GST_PAD_PROBE_TYPE_BUFFER, Observations::OnTracks, &observed, nullptr);
 
   auto* cameras = AttachCameraPreviews(graph, stitch, r);
-  return {stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard.camera, std::move(handoffs)};
+  return {
+      stitch,
+      tracker,
+      camera,
+      crop,
+      panorama,
+      colour,
+      tracked,
+      cameras,
+      scoreboard.camera,
+      scoreboard.unselected,
+      std::move(handoffs)};
 }
 
 StreamingProgramResult Render(const StreamingProgramRequest& r) {
@@ -653,14 +666,19 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
 
     elements = AddProgramElements(graph.get(), r, camera_config, canvas, observed);
   }
-  const auto& [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_camera, handoffs] =
+  const auto& [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_camera, unset, handoffs] =
       elements;
   // The cropper asks the operator for the scoreboard's corners on its own
   // worker: at its first picture where the game has none saved, and when the
   // desktop asks for a selection. No picture leaves the cropper until the
   // operator has answered, so every wait of this run for the graph has to know
   // of it. A scoreboard camera has no corners to choose.
-  ScoreboardSelectionWatch selection(graph.get(), scoreboard_camera ? nullptr : crop, observed.generation);
+  ScoreboardSelectionWatch selection(graph.get(), scoreboard_camera ? nullptr : crop, observed.generation, r.selecting);
+  // Corners nobody has chosen are asked for at the first picture. The run
+  // knows that from here on, before the cropper has a picture to ask at.
+  bool first_picture_owed = unset;
+  if (first_picture_owed)
+    selection.ExpectFirstPicture();
 
   VaStereoSourceConfig source_config{};
   source_config.gpu_id = amd.gpu_id;
@@ -975,9 +993,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       // A Stop drains the run, and the pairs behind the cropper cannot be
       // drained while it waits for the operator: the selection is ended first,
       // as the NVIDIA application ends it before it retires its sources. This
-      // thread sees the Stop wherever the run's own thread is. A run that ends
-      // any other way takes the graph down, and the cropper's own stop ends
-      // its selector.
+      // thread sees the Stop wherever the run's own thread is.
       if (r.drain())
         selection.Cancel();
       GstMessage* message = nullptr;
@@ -1020,6 +1036,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       }
       changed.notify_all();
       if (!status.ok()) {
+        // An abort or a failure of the graph. The run's own thread takes the
+        // graph down for it, and the cropper's stop ends its selector, but
+        // only a thread that is free gets that far: one that waits inside the
+        // cropper for the operator does not. The selector is ended from here.
+        selection.Cancel();
         source->Interrupt();
         r.reader.Cancel();
         cancel_outputs();
@@ -1190,10 +1211,15 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // While the selector is open, or about to be, the cropper takes only its
   // placement and the selection itself, which it reads without its process
   // lock. Any other setting of it would wait inside the element until the
-  // operator has answered, and this thread with it, deaf to a Stop.
+  // operator has answered, and this thread with it, deaf to its commands.
+  const auto is_cropper = [](std::string_view element) {
+    return element == "playcropper0" || element == "playcropper";
+  };
+  const auto takes_cropper_lock = [&](std::string_view element, std::string_view property) {
+    return is_cropper(element) && property != "scoreboard-position" && property != "scoreboard-reselect";
+  };
   const auto held_by_selector = [&](std::string_view element, std::string_view property) {
-    return selection.pending() && (element == "playcropper0" || element == "playcropper") &&
-        property != "scoreboard-position" && property != "scoreboard-reselect";
+    return selection.pending() && takes_cropper_lock(element, property);
   };
   PipelineInspector inspector(graph.get(), 0, [&](std::string_view element, std::string_view property) {
     return r.runtime_property && r.runtime_property(element, property) && !held_by_selector(element, property);
@@ -1366,9 +1392,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // property reads zero until then, whatever the launch asked the cropper to
   // draw, so there is no value to compare a read against before that.
   std::optional<guint> live_layers;
-  // Layers the desktop asked for while the selector was open. The cropper
-  // takes them under the lock the selector holds, so they are given to it
-  // once the selector has closed. No picture is drawn before then.
+  // Layers the desktop asked for while the selector was open, or about to
+  // be. The cropper takes them under the lock the selector holds, so they are
+  // given to it once the selector has closed, at this thread's next turn. The
+  // desktop is answered at once: it holds its other controls back for the
+  // answer, and no picture is drawn while the selector is open.
   std::optional<guint> held_layers;
   // The play tracker freezes its own drawing with the players while its play
   // bit is set, as the NVIDIA application sets it for its Play layer.
@@ -1454,6 +1482,27 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     if (live_layers ? *live_layers == layers : layers == 0)
       return;
     apply_player_drawing(layers);
+  };
+  const auto give_held_layers = [&] {
+    const auto layers = *held_layers;
+    held_layers.reset();
+    apply_player_drawing(layers);
+    g_print("Player drawing layers=%u applied; they were held for the scoreboard selector\n", layers);
+  };
+  // What this thread does about the selection at each of its turns: in the
+  // run's loop, while the run is paused, and while it waits for its last pairs.
+  const auto follow_selection = [&] {
+    // The first picture has left the cropper, whatever the cropper did about
+    // the corners, so nothing is owed for it any more.
+    if (first_picture_owed) {
+      std::lock_guard lock(mutex);
+      if (observed.frames || observed.ended) {
+        first_picture_owed = false;
+        selection.FirstPictureLeft();
+      }
+    }
+    if (held_layers && !selection.pending())
+      give_held_layers();
   };
   const auto set_layers = [&](bool players, bool play, bool rink) -> absl::Status {
     if (play_tracker) {
@@ -1650,9 +1699,17 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
              auto status = !assignments.ok() ? assignments.status()
                  : !r.runtime_property       ? absl::UnimplementedError("this run takes no runtime properties")
                                              : absl::OkStatus();
+             // A command that asks for a selection opens the selector at the
+             // cropper's next picture, which can be before the command's
+             // other assignments are applied. Those are held as by an open
+             // selector, and the command applies nothing.
+             const bool asks = std::any_of(routed.begin(), routed.end(), [&](const PropertyAssignment& assignment) {
+               return is_cropper(assignment.element) && assignment.property == "scoreboard-reselect";
+             });
              for (const auto& assignment : routed)
                if (status.ok() && r.runtime_property(assignment.element, assignment.property) &&
-                   held_by_selector(assignment.element, assignment.property))
+                   (held_by_selector(assignment.element, assignment.property) ||
+                    (asks && takes_cropper_lock(assignment.element, assignment.property))))
                  status = absl::UnavailableError(
                      assignment.element + " " + assignment.property + ": the scoreboard selector is open");
              if (status.ok())
@@ -1674,8 +1731,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                // The cropper took the request and starts the selector at its
                // next picture. From here until that selection has ended the
                // run treats the cropper as held.
-               if (assignment.property == "scoreboard-reselect" &&
-                   (assignment.element == "playcropper0" || assignment.element == "playcropper"))
+               if (assignment.property == "scoreboard-reselect" && is_cropper(assignment.element))
                  selection.Expect();
                g_print(
                    "runtime property %s %s=%s\n",
@@ -1710,6 +1766,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       if (!status.ok())
         return status;
     }
+    // The selector can open, or close, while the run is paused.
+    follow_selection();
     // A picture handed over before the pause can be drawn during it, and the
     // selection waiting for it is answered then.
     return publish_preview_ready();
@@ -1733,6 +1791,17 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   r.reset_rates();
   const char* reason = "source-eos";
   const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
+  // The monitor records why the graph stopped and then interrupts what this
+  // thread may be waiting in: the source's wait for room, its push, and the
+  // reader. Each of those answers that it was interrupted. The run's status
+  // is the graph's, so that is read before any such answer is taken.
+  const auto unless_stopped = [&](auto answer) {
+    {
+      std::lock_guard lock(mutex);
+      Check(pipeline_status);
+    }
+    return Take(std::move(answer));
+  };
   for (;;) {
     // A run with nothing left to play ends, and takes no further command: a
     // pause now would hold a run that has finished. Only a run whose last
@@ -1755,10 +1824,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       reason = "interrupted";
       break;
     }
-    if (held_layers && !selection.pending()) {
-      apply_player_drawing(*held_layers);
-      held_layers.reset();
-    }
+    follow_selection();
     // The graph takes a pair when it has room for one. While it has none the
     // run goes on taking commands: a graph the cropper holds for the
     // operator's scoreboard corners has none for as long as the operator
@@ -1787,17 +1853,6 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     next_preview_time = timing.time - origin + 1;
     Check(publish_preview_ready());
     if (r.clip_end && timing.time >= *r.clip_end) {
-  // The monitor records why the graph stopped and then interrupts what this
-  // thread may be waiting in: the source's wait for room, its push, and the
-  // reader. Each of those answers that it was interrupted. The run's status
-  // is the graph's, so that is read before any such answer is taken.
-  const auto unless_stopped = [&](auto answer) {
-    {
-      std::lock_guard lock(mutex);
-      Check(pipeline_status);
-    }
-    return Take(std::move(answer));
-  };
       reason = "end-boundary";
       break;
     }
@@ -1820,6 +1875,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // scoreboard's corners waits for the operator instead, for as long as that
   // takes, and goes on taking commands meanwhile, a Stop among them.
   for (;;) {
+    follow_selection();
     const auto state = settle([&] { return selection.active(); });
     if (state == Settle::kSettled)
       break;

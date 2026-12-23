@@ -17,6 +17,9 @@ struct ScoreboardCropperProperties {
   // output, and is empty when no saved corners are used. The caller refuses a
   // run that stitches another.
   std::string saved_generation;
+  // Nobody has chosen the corners: the cropper asks the operator at its
+  // first picture.
+  bool unselected = false;
 };
 
 // What the shared play cropper needs to draw this launch's scoreboard, or the

@@ -2,6 +2,7 @@
 
 #include <gst/gst.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -26,7 +27,14 @@ class ScoreboardSelectionWatch {
   // one without a Program path, or one whose scoreboard is a camera. Then
   // nothing is ever open and Cancel does nothing. `generation` names the
   // stitched output the run produces. Both elements outlive the watch.
-  ScoreboardSelectionWatch(GstElement* graph, GstElement* cropper, std::string generation);
+  // `opened`, where given, is called each time the selector opens, on the
+  // cropper's thread and before the cropper prepares the page. It must not
+  // wait for the graph, and it outlives the watch's last message.
+  ScoreboardSelectionWatch(
+      GstElement* graph,
+      GstElement* cropper,
+      std::string generation,
+      std::function<void()> opened = {});
   ~ScoreboardSelectionWatch();
   ScoreboardSelectionWatch(const ScoreboardSelectionWatch&) = delete;
   ScoreboardSelectionWatch& operator=(const ScoreboardSelectionWatch&) = delete;
@@ -34,16 +42,26 @@ class ScoreboardSelectionWatch {
   // The selector is open: the cropper's worker waits for the operator, and
   // with it every pair behind the cropper.
   bool active() const;
-  // The selector is open, or the cropper has been asked for a selection that
-  // has not ended. The cropper starts one at its next picture, and until it
-  // has ended anything that takes the cropper's process lock waits with it.
+  // The selector is open, or the cropper is to start a selection that has
+  // not ended: one it was asked for, which it starts at its next picture, or
+  // the one a game without chosen corners gets at its first. Until that has
+  // ended anything that takes the cropper's process lock waits with it. The
+  // cropper takes that lock, reads the game's configuration and saves a
+  // missing snapshot before it says that a selection has begun, so only what
+  // is known beforehand keeps a caller out of that wait.
   bool pending() const;
   // The cropper accepted `scoreboard-reselect`.
   void Expect();
-  // Ends an open selection and refuses later ones, for a run that drains: the
-  // cropper's `cancel-pending-work`. Any thread, any number of times; the
-  // property is set once. A graph that is taken down needs no call: the
-  // cropper's own stop ends its selector.
+  // The launch has no chosen corners, so the cropper asks at its first
+  // picture. Before the graph plays.
+  void ExpectFirstPicture();
+  // The first picture has left the cropper, with or without a selection: a
+  // detached run asks nobody, and corners saved since the launch are taken.
+  void FirstPictureLeft();
+  // Ends an open selection and refuses later ones: the cropper's
+  // `cancel-pending-work`. For a run that drains, and for one that an abort
+  // or a failure of the graph ends, whose own thread may be waiting on the
+  // cropper. Any thread, any number of times; the property is set once.
   void Cancel();
 
  private:

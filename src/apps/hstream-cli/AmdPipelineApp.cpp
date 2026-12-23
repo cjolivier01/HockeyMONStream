@@ -1608,7 +1608,19 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                                                  [&screen](const hm::pipeline::GstPipelineGraphInfo& graph) {
                                                    screen->setGraphSnapshot(hm::program::ProgressGraphSnapshot(graph));
                                                  })
-                                           : nullptr}));
+                                           : nullptr,
+             /*stitching_only=*/false,
+             // A launch that follows a calibration is acknowledged at its
+             // first completed pair. Where the first picture waits for the
+             // operator's scoreboard corners, the graph plays all the same,
+             // and the pair is the operator's to release: the launch is
+             // acknowledged when the selector opens, so the desktop closes
+             // its calibration dialog before it shows the scoreboard's, and a
+             // selection that fails is not reported as a failed restart.
+             [&] {
+               std::lock_guard<std::mutex> lock(record_mutex);
+               first_output();
+             }}));
     // A stop before the first pair ends the run as cancelled. A run that a seek
     // put at the recording's end completes with no pair, as the default runner's does.
     if (!completed.frames && std::string_view(completed.reason) == "interrupted")
