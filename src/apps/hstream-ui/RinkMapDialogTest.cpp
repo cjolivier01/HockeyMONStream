@@ -546,9 +546,9 @@ int main(int argc, char** argv) {
     environment.insert("HSTREAM_UI_PREVIEW_OVERLAYS", "players");
     environment.insert("HSTREAM_JOB_MANIFEST", run.filePath("manifest.json"));
     const QString application = run.filePath("ds_hockey_app_config.yaml");
-    // The time a stopped run gets is the baseline's, read when the preparation is made. Two more
+    // The time a stopped run gets is the baseline's, read when the preparation is made. More
     // preparations are made here, before any editor works, each under a baseline of its own: one
-    // that gives a second, and one that names no time.
+    // second, ten seconds, and three that give no time a run can have.
     const auto under_baseline = [&](const QByteArray& baseline) {
       QTemporaryDir root;
       ok &= root.isValid() && write(root.filePath("baseline.yaml"), baseline);
@@ -563,7 +563,10 @@ int main(int argc, char** argv) {
       return preparation;
     };
     const auto one_second = under_baseline("workflow:\n  shutdown_timeout_seconds: 1\n");
+    const auto ten_seconds = under_baseline("workflow:\n  shutdown_timeout_seconds: 10\n");
     const auto no_time = under_baseline("workflow:\n  poll_interval_ms: 1000\n");
+    const auto zero_seconds = under_baseline("workflow:\n  shutdown_timeout_seconds: 0\n");
+    const auto over_an_hour = under_baseline("workflow:\n  shutdown_timeout_seconds: 3601\n");
     RinkMapDialog mask(
         game.path(), nullptr, RinkMaskPreparer(runner, run.path(), application, game.path(), environment));
     mask.show();
@@ -654,42 +657,75 @@ int main(int argc, char** argv) {
             table->rowCount() == 0 && !mask.isWindowModified(),
         qPrintable("A mask run that published no valid mask adds no suggestion: " + status->text()));
 
-    {
-      // Under the baseline that gives one second, a run that needs three to stop is killed after
-      // that second. Left alone it would have written `released` three seconds after the Stop.
-      RinkMapDialog impatient(game.path(), nullptr, one_second);
-      impatient.show();
-      ok &= expect(idle(impatient), "Mask run fixture opens under a baseline of one second");
+    // One run of the stand-in that needs three seconds to stop, stopped at its first progress, and
+    // how it ended. Left alone it writes `released` three seconds after the Stop, so the file is
+    // looked for a second later than that.
+    struct Stopped {
+      bool started = false, ended = false, released = false;
+      qint64 waited = 0;
+      QString status;
+      QString text() const {
+        return QString("%1, the editor waited %2 ms and says: %3")
+            .arg(
+                !started       ? "the run never reported its mask stage"
+                    : released ? "the run ended by itself"
+                               : "the run was killed")
+            .arg(waited)
+            .arg(status);
+      }
+    };
+    const auto stop_slow_run = [&](const RinkMaskPreparation& preparation) {
+      Stopped result;
+      RinkMapDialog editor(game.path(), nullptr, preparation);
+      editor.show();
+      ok &= expect(idle(editor), "Mask run fixture opens under a baseline of its own");
       ok &= write(run.filePath("mode"), "stop-slow");
       QFile::remove(run.filePath("released"));
-      impatient.findChild<QPushButton*>("suggestRinkMaskButton")->click();
+      editor.findChild<QPushButton*>("suggestRinkMaskButton")->click();
       QProgressDialog* running = nullptr;
-      const bool started = waitUntil([&] {
-        running = impatient.findChild<QProgressDialog*>("rinkMapMaskProgress");
+      result.started = waitUntil([&] {
+        running = editor.findChild<QProgressDialog*>("rinkMapMaskProgress");
         return running && running->labelText() == "Looking for the ice surface";
       });
-      QElapsedTimer killing;
-      killing.start();
-      if (started)
+      QElapsedTimer stopping;
+      stopping.start();
+      if (result.started) {
         running->findChild<QPushButton*>()->click();
-      const bool ended = started && idle(impatient);
-      const qint64 waited = killing.elapsed();
-      if (const qint64 left = 4000 - killing.elapsed(); left > 0)
-        QTest::qWait(int(left));
-      ok &= expect(
-          ended && waited >= 1000 && waited < 3000 && !QFile::exists(run.filePath("released")) &&
-              impatient.findChild<QLabel*>("rinkMapStatus")->text() == "Stopped. Previous marks are retained.",
-          qPrintable(QString(
-                         "A stopped mask run gets the baseline's time: with one second, a run that needs three is "
-                         "killed (waited %1 ms, the run %2)")
-                         .arg(waited)
-                         .arg(QFile::exists(run.filePath("released")) ? "ended by itself" : "was killed")));
-    }
-    {
-      // A baseline that names no time starts no mask run: there is no time to fall back on.
-      RinkMapDialog untimed(game.path(), nullptr, no_time);
+        result.ended = idle(editor);
+        result.waited = stopping.elapsed();
+        if (const qint64 left = 4000 - stopping.elapsed(); left > 0)
+          QTest::qWait(int(left));
+      }
+      result.released = QFile::exists(run.filePath("released"));
+      result.status = editor.findChild<QLabel*>("rinkMapStatus")->text();
+      return result;
+    };
+    // No one time passes both: the first needs the run gone in under three seconds, and the
+    // second needs it left alone for the three seconds it takes.
+    const Stopped impatient = stop_slow_run(one_second);
+    ok &= expect(
+        impatient.started && impatient.ended && impatient.waited >= 1000 && impatient.waited < 3000 &&
+            !impatient.released && impatient.status == "Stopped. Previous marks are retained.",
+        qPrintable(
+            "A stopped mask run gets the baseline's time: with one second, a run that needs three is killed (" +
+            impatient.text() + ")"));
+    const Stopped patient = stop_slow_run(ten_seconds);
+    ok &= expect(
+        patient.started && patient.ended && patient.waited >= 3000 && patient.released &&
+            patient.status == "Stopped. Previous marks are retained.",
+        qPrintable(
+            "A stopped mask run gets the baseline's time: with ten seconds, the same run ends by itself (" +
+            patient.text() + ")"));
+
+    // A baseline that names no time, or one a run cannot have, starts no mask run: there is no
+    // time to fall back on.
+    for (const auto& [preparation, what] :
+         {std::pair{no_time, "no stop time"},
+          std::pair{zero_seconds, "a stop time of zero"},
+          std::pair{over_an_hour, "a stop time of more than an hour"}}) {
+      RinkMapDialog untimed(game.path(), nullptr, preparation);
       untimed.show();
-      ok &= expect(idle(untimed), "Mask run fixture opens under a baseline without a stop time");
+      ok &= expect(idle(untimed), "Mask run fixture opens under a baseline without a usable stop time");
       ok &= write(run.filePath("mode"), "complete");
       QFile::remove(run.filePath("arguments"));
       untimed.findChild<QPushButton*>("suggestRinkMaskButton")->click();
@@ -697,7 +733,7 @@ int main(int argc, char** argv) {
       const QString said = untimed.findChild<QLabel*>("rinkMapStatus")->text();
       ok &= expect(
           ended && said.contains("workflow.shutdown_timeout_seconds") && !QFile::exists(run.filePath("arguments")),
-          qPrintable("Without the baseline's stop time no mask run is started: " + said));
+          qPrintable(QString("With %1 in the baseline no mask run is started: %2").arg(QString(what), said)));
     }
   }
   rink::RinkMapDocument document;
