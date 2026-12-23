@@ -20,6 +20,17 @@ bool expect(bool condition, const char* message) {
 void write_config(const fs::path& path, const YAML::Node& config) {
   std::ofstream(path) << config;
 }
+
+// Enough of an ONNX file for its external tensors to be found: a length-delimited protobuf field,
+// and a tensor whose data is in another file.
+std::string protobuf_bytes(unsigned field, const std::string& bytes) {
+  // Every length here is under 128, one byte.
+  return std::string(1, static_cast<char>((field << 3) | 2)) + std::string(1, static_cast<char>(bytes.size())) + bytes;
+}
+std::string external_tensor(const std::string& location) {
+  // TensorProto.data_location = EXTERNAL, and an external_data entry that names the file.
+  return std::string("\x70\x01", 2) + protobuf_bytes(13, protobuf_bytes(1, "location") + protobuf_bytes(2, location));
+}
 } // namespace
 
 int main() {
@@ -153,6 +164,30 @@ int main() {
         identity(1, amd_labels, "tiling=off").ok() && *identity(1, amd_labels, "tiling=off") != *model,
         "model bytes are part of the MIGraphX model identity");
     std::ofstream(amd_model, std::ios::binary).write("\x08\x08", 2);
+    {
+      // A model that keeps its weights in a file of their own: those bytes are the model's too.
+      const fs::path split_model = directory / "split-model.onnx";
+      const fs::path weights = directory / "weights/split.bin";
+      fs::create_directories(weights.parent_path());
+      std::ofstream(weights, std::ios::binary) << "weights";
+      // ModelProto.ir_version = 8, and a graph with one initializer.
+      std::ofstream(split_model, std::ios::binary)
+          << std::string("\x08\x08", 2) << protobuf_bytes(7, protobuf_bytes(5, external_tensor("weights/split.bin")));
+      const auto split = [&] {
+        return PlayerFrameMigraphxModelIdentity(amd_config, read(amd_config), 1, split_model, amd_labels, "tiling=off");
+      };
+      const auto with_weights = split();
+      ok &= expect(
+          with_weights.ok() && *with_weights != *model, "a model with an external tensor file has an identity");
+      if (!with_weights.ok())
+        std::cerr << with_weights.status() << '\n';
+      std::ofstream(weights, std::ios::binary) << "other weights";
+      ok &= expect(
+          with_weights.ok() && split().ok() && *split() != *with_weights,
+          "an external tensor file's bytes are part of the MIGraphX model identity");
+      fs::remove(weights);
+      ok &= expect(!split().ok(), "a missing external tensor file fails");
+    }
     shared["property"]["network-mode"] = 2;
     write_config(amd_config, shared);
     ok &= expect(

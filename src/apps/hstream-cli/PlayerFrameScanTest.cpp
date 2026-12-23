@@ -19,6 +19,7 @@
 #include <vector>
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/videoio.hpp>
 
 #include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
 #include "hstream/src/libs/common/StitchingFramePairMeta.h"
@@ -86,14 +87,17 @@ struct Game {
 struct TestGraph final : PlayerFrameScanGraph {
   Elements elements{};
   std::string model = "model", runtime = "runtime";
+  double rotation = 0;
   int describes = 0;
   double RotationDegrees() const override {
-    return 0;
+    return rotation;
   }
   absl::StatusOr<std::string> DetectorModelIdentity() const override {
     return model;
   }
   absl::StatusOr<std::string> DetectorRuntimeIdentity() override {
+    if (runtime.empty())
+      return absl::FailedPreconditionError("the detector has nothing loaded");
     return runtime;
   }
   int DetectorComponentId() const override {
@@ -122,8 +126,16 @@ struct Graph {
   std::string authority = "owner";
   cv::Mat mask;
   int detected = 0;
+  // What the stitcher leaves on the next frames: the pair, its cameras' files and where they are,
+  // the Hugin generation its output names, and the detector's frame width.
+  bool pair = true, positions = true;
+  std::string left = "left.mp4", host, hugin;
+  unsigned pipeline_width = kWidth;
+  // What the filter leaves: its payload, and the revision it gives its mask.
+  bool filter = true;
+  std::string revision;
 
-  explicit Graph(const Game& game) : game(game), mask(game.mask) {
+  explicit Graph(const Game& game) : game(game), mask(game.mask), hugin(game.hugin) {
     pipeline = gst_pipeline_new("scan-test");
     detector = gst_element_factory_make("identity", "detector");
     fieldmask = gst_element_factory_make("identity", "fieldmask");
@@ -179,12 +191,13 @@ struct Graph {
   }
   static GstPadProbeReturn Filter(GstPad*, GstPadProbeInfo* info, gpointer data) {
     auto& self = *static_cast<Graph*>(data);
-    hm::UserApplicationPayload::create_and_add<hm::fieldmask::FieldMaskPayload>(
-        FrameOf(info),
-        cv::Point2f(kWidth / 2, kHeight / 2),
-        cv::Rect2i(0, 0, kWidth, kHeight),
-        self.mask,
-        self.game.output + ":" + self.authority);
+    if (self.filter)
+      hm::UserApplicationPayload::create_and_add<hm::fieldmask::FieldMaskPayload>(
+          FrameOf(info),
+          cv::Point2f(kWidth / 2, kHeight / 2),
+          cv::Rect2i(0, 0, kWidth, kHeight),
+          self.mask,
+          self.revision.empty() ? self.game.output + ":" + self.authority : self.revision);
     return GST_PAD_PROBE_OK;
   }
 
@@ -194,30 +207,38 @@ struct Graph {
     auto* batch = nvds_create_batch_meta(1);
     auto* frame = nvds_acquire_frame_meta_from_pool(batch);
     frame->buf_pts = pts;
-    frame->source_frame_width = frame->pipeline_width = kWidth;
+    frame->source_frame_width = kWidth;
+    frame->pipeline_width = pipeline_width;
     frame->source_frame_height = frame->pipeline_height = kHeight;
     nvds_add_frame_meta_to_batch(batch, frame);
-    gchar* left = g_filename_to_uri((game.game / "left.mp4").c_str(), nullptr, nullptr);
-    gchar* right = g_filename_to_uri((game.game / "right.mp4").c_str(), nullptr, nullptr);
-    const hm::StitchingFramePair pair{
-        {0, position / 1000, g_quark_from_string(left), position},
-        {1, position / 1000, g_quark_from_string(right), position + 1},
+    const char* hostname = host.empty() ? nullptr : host.c_str();
+    gchar* left_uri = g_filename_to_uri((game.game / left).c_str(), hostname, nullptr);
+    gchar* right_uri = g_filename_to_uri((game.game / "right.mp4").c_str(), hostname, nullptr);
+    const hm::StitchingFramePair cameras{
+        {0, position / 1000, positions ? g_quark_from_string(left_uri) : 0, position},
+        {1, position / 1000, positions ? g_quark_from_string(right_uri) : 0, position + 1},
         pts,
         384,
         192,
         256,
         128};
-    g_free(left);
-    g_free(right);
-    Check(hm::add_stitching_frame_pair_meta(frame, pair), "Cannot attach the pair");
+    g_free(left_uri);
+    g_free(right_uri);
+    if (pair)
+      Check(hm::add_stitching_frame_pair_meta(frame, cameras), "Cannot attach the pair");
     Check(
-        stitching::add_stitched_output_generation_meta(frame, game.output, authority, {}, game.hugin),
+        stitching::add_stitched_output_generation_meta(frame, game.output, authority, {}, hugin),
         "Cannot attach the output generation");
     auto* meta =
         gst_buffer_add_nvds_meta(buffer, batch, nullptr, nvds_batch_meta_copy_func, nvds_batch_meta_release_func);
     Check(meta != nullptr, "Cannot attach batch metadata");
     meta->meta_type = NVDS_BATCH_GST_META;
     Check(gst_pad_chain(entry, buffer) == GST_FLOW_OK, "The test graph refused a frame");
+  }
+
+  // A buffer with no batch on it.
+  void PushBare() {
+    Check(gst_pad_chain(entry, gst_buffer_new()) == GST_FLOW_OK, "The test graph refused a bare buffer");
   }
 
   // The scan's failure, as the bus carries it, or empty.
@@ -316,6 +337,7 @@ void Run(const fs::path& root) {
             context.at("rink_mask_revision") == game.output + ":owner" &&
             context.at("rink_mask_sha256") == Take(stitching::PlayerFrameMaskFingerprint(game.mask), "mask") &&
             context.at("baseline_generation") == game.hugin && context.at("output_generation") == game.output &&
+            context.at("output_rotation_degrees") == "0.000000" &&
             context.at("decode_anchor_ns") == std::to_string(anchor) && !context.count("scan_clock"),
         "The report's context is not the scan's");
     std::lock_guard<std::mutex> lock(printed_mutex);
@@ -412,6 +434,101 @@ void Run(const fs::path& root) {
       [](Graph&, TestGraph& described) { described.runtime = "another runtime"; },
       "",
       "loaded detector engine/parser changed before scan completion");
+
+  // What the stitcher must leave on a frame for the gate to place it, each taken away in turn.
+  const auto same = [&](const char* name,
+                        const std::function<void(Graph&, TestGraph&)>& before,
+                        const std::function<void(Graph&, TestGraph&)>& during,
+                        const std::string& failure) { fails(name, before, during, failure, failure); };
+  same(
+      "a buffer without a batch",
+      {},
+      [](Graph& graph, TestGraph&) { graph.PushBare(); },
+      "expected exactly one stitched frame per inference batch");
+  same(
+      "a frame without its camera pair",
+      [](Graph& graph, TestGraph&) { graph.pair = false; },
+      {},
+      "stitcher did not preserve the synchronized raw camera pair");
+  same(
+      "a pair without its cameras' files",
+      [](Graph& graph, TestGraph&) { graph.positions = false; },
+      {},
+      "scan gate lost the physical source positions");
+  same(
+      "a frame from before the last sample",
+      {},
+      [](Graph& graph, TestGraph&) { graph.Push(5 * kFrame, 7 * kSecond + 5 * kFrame); },
+      "source timeline went backwards");
+  // What the detector and the rink filter must leave on a sampled frame.
+  same(
+      "no rink filter",
+      [](Graph& graph, TestGraph&) { graph.filter = false; },
+      {},
+      "the ordinary rink-mask filter did not supply its mask");
+  same(
+      "a mask of another size",
+      [](Graph& graph, TestGraph&) { graph.mask = cv::Mat(kHeight / 2, kWidth / 2, CV_8UC1, cv::Scalar(255)); },
+      {},
+      "rink-mask dimensions do not match the stitched frame");
+  same(
+      "a mask of another output",
+      [](Graph& graph, TestGraph&) { graph.revision = "another-output:owner"; },
+      {},
+      "rink-mask revision does not match the stitched output generation");
+  same(
+      "a frame of other maps",
+      {},
+      [](Graph& graph, TestGraph&) { graph.hugin = "another-generation"; },
+      "baseline geometry changed during the scan");
+  same(
+      "a detector with nothing loaded",
+      [](Graph&, TestGraph& described) { described.runtime.clear(); },
+      {},
+      "the detector has nothing loaded");
+  same(
+      "a frame the detector gave no size",
+      [](Graph& graph, TestGraph&) { graph.pipeline_width = 0; },
+      {},
+      "analysis geometry differs from overlap maps");
+  same(
+      "a camera on another host",
+      [](Graph& graph, TestGraph&) { graph.host = "elsewhere"; },
+      {},
+      "selection requires local file-backed camera sources");
+  same(
+      "a camera file that is gone",
+      [](Graph& graph, TestGraph&) { graph.left = "gone.mp4"; },
+      {},
+      "Cannot resolve player-selection source");
+  same(
+      "more people than a frame may have",
+      [](Graph& graph, TestGraph&) { graph.boxes.assign(257, Box{230, 60, 12, 30}); },
+      {},
+      "too many rink-filtered people in a sampled frame");
+  // The rotation the application answers is the one the overlap is turned by: one that is no
+  // rotation at all is refused where the maps are loaded.
+  same(
+      "a rotation that is none",
+      [](Graph&, TestGraph& described) { described.rotation = 500; },
+      {},
+      "invalid post-stitch rotation");
+  {
+    // A recording that changes under a scan: the file a sample came from is looked at again at the end.
+    const Game changing(root / "changing");
+    Graph graph(changing);
+    graph.boxes = kPeople;
+    auto scan = Take(PlayerFrameScan::Create(Describe(graph), changing.game, Settings(), anchor), "changing");
+    Check(scan->Attach().ok(), "attach");
+    Play(graph, 0, anchor, 0, 60);
+    std::ofstream(changing.game / "left.mp4", std::ios::app) << "more";
+    const auto finished = scan->Finish(report_path);
+    Check(
+        graph.Failure().empty() && !finished.ok() &&
+            finished.ToString().find("source file changed before scan completion") != std::string::npos &&
+            !fs::exists(report_path),
+        "A recording that changed during a scan: Finish said \"" + finished.ToString() + "\"");
+  }
   {
     // A rink filter that would work without the baseline's mask is refused before any frame.
     Graph graph(game);
@@ -448,6 +565,8 @@ void Run(const fs::path& root) {
       Check(!fs::exists(report_path) && session->observations.size() == 3, "The first pass published a report");
     }
     session->second_pass = true;
+    // The session as the first pass left it, for a second pass that must be refused, below.
+    const PlayerFrameScanSession handed_over = *session;
     {
       Graph graph(game);
       // More people than the first pass saw, so a pair of this pass is worth selecting.
@@ -464,6 +583,25 @@ void Run(const fs::path& root) {
       Check(*scan->progress().elapsed_ns == session->window.first_duration_ns + 2 * kSecond, "Progress across passes");
       Check(scan->Finish(report_path).ok(), "The wrapped scan did not publish its report");
     }
+    {
+      // The passes must have read one detector: the session as the first pass left it, given to
+      // a second pass whose application answers another loaded program.
+      auto other = std::make_shared<PlayerFrameScanSession>(handed_over);
+      const auto other_report = root / "other-report.yaml";
+      Graph graph(game);
+      graph.boxes = kPeople;
+      auto described = Describe(graph);
+      described->runtime = "another runtime";
+      auto scan = Take(PlayerFrameScan::Create(described, game.game, settings, 0, other), "another second pass");
+      Check(scan->Attach().ok(), "attach");
+      Play(graph, 0, anchor - 2 * kSecond, 0, 125);
+      const auto finished = scan->Finish(other_report);
+      Check(
+          graph.Failure().empty() && !finished.ok() &&
+              finished.ToString().find("changed across the scan wrap") != std::string::npos &&
+              !fs::exists(other_report),
+          "Two passes with two detectors: Finish said \"" + finished.ToString() + "\"");
+    }
     const auto report = Report(report_path);
     Check(report.observation_count == 7 && report.plan.has_value(), "A wrapped scan lost a pass");
     const auto& context = report.plan->context;
@@ -478,6 +616,100 @@ void Run(const fs::path& root) {
             report.plan->selected.back().pair.timeline_pts_ns >= session->window.first_duration_ns,
         "A wrapped scan's pairs are not in scan time");
   }
+  fs::remove(report_path);
+
+  {
+    // The two passes share one limit on their observations: a session that already holds as many
+    // as the settings allow takes no more.
+    auto session = std::make_shared<PlayerFrameScanSession>();
+    const uint64_t recording = 8 * kSecond + kSecond / 4;
+    session->window = {-1250000000LL, recording, anchor, kSecond, recording - anchor, 3 * kSecond};
+    auto settings = Settings();
+    settings.duration_ns = 5 * kSecond;
+    session->observations.resize(settings.maximum_observations);
+    Graph graph(game);
+    graph.boxes = kPeople;
+    auto scan = Take(PlayerFrameScan::Create(Describe(graph), game.game, settings, 0, session), "a full session");
+    Check(scan->Attach().ok(), "attach");
+    Play(graph, 0, anchor, 0, 30);
+    const auto failure = graph.Failure();
+    Check(failure.find("observation limit exceeded") != std::string::npos, "A full session: \"" + failure + "\"");
+    Check(!scan->Finish(report_path, /*continue_after_eos=*/true).ok(), "A full session handed over");
+  }
+  {
+    // A first pass that scored nothing has no anchor for the second to stop at.
+    auto session = std::make_shared<PlayerFrameScanSession>();
+    const uint64_t recording = 8 * kSecond + kSecond / 4;
+    session->window = {-1250000000LL, recording, anchor, kSecond, recording - anchor, 3 * kSecond};
+    auto settings = Settings();
+    settings.duration_ns = 5 * kSecond;
+    Graph graph(game);
+    auto scan = Take(PlayerFrameScan::Create(Describe(graph), game.game, settings, 0, session), "an empty pass");
+    Check(scan->Attach().ok(), "attach");
+    const auto finished = scan->Finish(report_path, /*continue_after_eos=*/true);
+    Check(
+        !finished.ok() &&
+            finished.ToString().find("the calibration reference did not yield a synchronized inferred anchor") !=
+                std::string::npos,
+        "A first pass without a frame handed over: \"" + finished.ToString() + "\"");
+  }
+  Check(!fs::exists(report_path), "A failed pass left a report");
+}
+
+// The two passes of a wrapped scan as both applications plan them, from a game's own recordings:
+// a reference, which may count back from the recording's end, and the Playback start to go on from.
+void PlanSession(const fs::path& root) {
+  const fs::path game = root / "recorded";
+  fs::create_directories(game / "_hockeymon");
+  {
+    // Four seconds at 25 frames a second, which both cameras are given.
+    cv::VideoWriter writer(
+        (game / "camera.avi").string(),
+        cv::CAP_OPENCV_MJPEG,
+        cv::VideoWriter::fourcc('M', 'J', 'P', 'G'),
+        25.0,
+        cv::Size(64, 48));
+    Check(writer.isOpened(), "Cannot write a recording");
+    for (int frame = 0; frame < 100; ++frame)
+      writer.write(cv::Mat(48, 64, CV_8UC3, cv::Scalar::all(frame)));
+  }
+  std::ofstream(game / "_hockeymon/config.yaml")
+      << "game: {videos: {left: [camera.avi], right: [camera.avi]}, stitching: {frame_offsets: {left: 0, right: 0}}}\n";
+  const auto plan = [&](const char* reference, const char* playback, uint64_t search) {
+    return hm::pipeline::PlanPlayerFrameScanSession(game, reference, playback, search);
+  };
+  const auto is = [](const stitching::PlayerFrameScanWindow& window,
+                     int64_t reference,
+                     uint64_t anchor,
+                     uint64_t playback,
+                     uint64_t first,
+                     uint64_t second) {
+    return window.reference_ns == reference && window.recording_duration_ns == 4 * kSecond &&
+        window.anchor_ns == anchor && window.playback_start_ns == playback && window.first_duration_ns == first &&
+        window.second_duration_ns == second;
+  };
+  // One second before the end, then on from one second in: one second of tail, two before the anchor.
+  auto session = Take(plan("-00:00:01", "00:00:01", 5 * kSecond), "a session from the end");
+  Check(
+      is(session->window, -int64_t(kSecond), 3 * kSecond, kSecond, kSecond, 2 * kSecond) && !session->second_pass &&
+          session->observations.empty() && !session->physical_anchor,
+      "A reference counted from the recording's end");
+  // The reference and the Playback start are not interchangeable: two seconds in, on from half a second.
+  session = Take(plan("00:00:02", "00:00:00.500", 5 * kSecond), "a session from a place");
+  Check(
+      is(session->window, 2 * kSecond, 2 * kSecond, kSecond / 2, 2 * kSecond, kSecond + kSecond / 2),
+      "A reference from the recording's start");
+  session = Take(plan("00:00:00.500", "00:00:02", 5 * kSecond), "the two exchanged");
+  Check(
+      is(session->window, kSecond / 2, kSecond / 2, 2 * kSecond, 3 * kSecond + kSecond / 2, 0),
+      "A Playback start after the reference leaves nothing for a second pass");
+  const auto negative = plan("00:00:02", "-00:00:01", 5 * kSecond);
+  Check(
+      !negative.ok() && negative.status().message() == "Player scan Playback start must be nonnegative",
+      "A Playback start counted from the end: " + negative.status().ToString());
+  Check(
+      !plan("00:00:05", "00:00:00", kSecond).ok() && !plan("00:00:01", "00:00:04", kSecond).ok(),
+      "A reference or a Playback start outside the recording");
 }
 } // namespace
 
@@ -504,6 +736,7 @@ int main(int argc, char** argv) {
   int result = 0;
   try {
     Run(root);
+    PlanSession(root);
   } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';
     result = 1;

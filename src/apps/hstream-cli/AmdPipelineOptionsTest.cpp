@@ -336,7 +336,13 @@ int main() {
           refused(
               with({"--stitching-player-scan-reference=00:00:05", "--stitching-player-scan-playback-start=-00:00:05"}),
               "Player scan Playback start must be nonnegative") &&
-              !with({"--stitching-player-scan-reference=soon", "--stitching-player-scan-playback-start=0"}).ok(),
+              // Each with the other half a time, so that the half under test is what refuses the launch.
+              refused(
+                  with({"--stitching-player-scan-reference=soon", "--stitching-player-scan-playback-start=00:00:00"}),
+                  "Expected HH:MM:SS or HH:MM:SS.mmm: soon") &&
+              refused(
+                  with({"--stitching-player-scan-reference=00:00:05", "--stitching-player-scan-playback-start=0"}),
+                  "Expected HH:MM:SS or HH:MM:SS.mmm: 0"),
           "A wrapped player scan with a time it cannot have");
       // A scan has no output: the sinks its launch names are not looked at, as in the NVIDIA application.
       for (const char* sinks : {"--enable-sinks=RENDER", "--enable-sinks=FAKE,ENCODE_FILE"}) {

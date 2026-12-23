@@ -4891,7 +4891,8 @@ class LogReader {
   QMetaObject::Connection connection_;
 };
 
-// The reader on a log of three lines, written as the dialog writes its own.
+// The reader on a log of three lines. The case appends whole lines where the dialog writes with a
+// cursor; the log drops its oldest lines, and reports that, the same way for both.
 void exercise_log_reader() {
   QPlainTextEdit log;
   log.setMaximumBlockCount(3);
