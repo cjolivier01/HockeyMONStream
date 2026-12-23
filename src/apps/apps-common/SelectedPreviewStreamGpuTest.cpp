@@ -228,7 +228,9 @@ int main(int argc, char** argv) {
   config.surface = {640, 360, 30, 1, 8, 0, 3};
   config.conversion_pool_frames = 8;
   config.bitrate = 1000000;
-  config.idr_interval = 10;
+  // Longer than the fixture: a route or peer change gets no periodic IDR, so
+  // it reaches RTP only if the encoder answers the request it is sent.
+  config.idr_interval = 600;
   config.h264_profile = 0;
   config.encoder_tuning = 3;
   config.rtp_payload = 96;
@@ -430,17 +432,23 @@ int main(int argc, char** argv) {
   success &= eof && next == thresholds.size() && observation.errors == 0 && sources[0].errors == 0 &&
       sources[1].errors == 0 && observation.raw_frames > 40 && observation.encoded_frames > 40 &&
       observation.raw_frames > observation.owned_frames && observation.owned_frames == observation.painted_frames &&
-      observation.encoded_frames <= observation.owned_frames && counters.packetized == observation.encoded_frames &&
-      counters.events_dropped > 0 && counters.keyframe_failures == 0 && observation.keyframe_requests >= 5 &&
-      observation.rtp_operations[1] > 0 && observation.rtp_operations[2] > 0 && observation.rtp_operations[3] > 0 &&
-      observation.rtp_operations[4] == 0 && observation.rtp_operations[5] > 0 && observation.rtp_operations[6] > 0 &&
-      observation.operations[1] > 0 && observation.operations[2] > 0 && observation.operations[3] > 0 &&
-      observation.operations[4] == 0 && observation.operations[5] > 0 && observation.operations[6] > 0;
+      observation.encoded_frames <= observation.owned_frames &&
+      // An IDR encoded while a peer is being replaced is dropped at the closed gate.
+      counters.packetized <= observation.encoded_frames && observation.encoded_frames - counters.packetized <= 16 &&
+      counters.events_dropped > 0 && counters.keyframe_failures == 0 &&
+      // Five requests and four to six rejected frames when each request is
+      // answered on the next frame; at least 86 and 84 when none is.
+      observation.keyframe_requests <= 16 && counters.rejected_encoded <= 16 && observation.rtp_operations[1] > 0 &&
+      observation.rtp_operations[2] > 0 && observation.rtp_operations[3] > 0 && observation.rtp_operations[4] == 0 &&
+      observation.rtp_operations[5] > 0 && observation.rtp_operations[6] > 0 && observation.operations[1] > 0 &&
+      observation.operations[2] > 0 && observation.operations[3] > 0 && observation.operations[4] == 0 &&
+      observation.operations[5] > 0 && observation.operations[6] > 0;
   std::cout << "NVMM frames=" << observation.raw_frames << " encoded=" << observation.encoded_frames
             << " owned=" << observation.owned_frames << " painted=" << observation.painted_frames
             << " RTP=" << counters.packetized << " observed=" << observation.rtp_frames
             << " event-drops=" << counters.events_dropped << " IDR-requests=" << observation.keyframe_requests
-            << " errors=" << observation.errors << " source-errors=" << sources[0].errors << ',' << sources[1].errors
+            << " rejected-encoded=" << counters.rejected_encoded << " errors=" << observation.errors
+            << " source-errors=" << sources[0].errors << ',' << sources[1].errors
             << " source-frames=" << sources[0].frames << ',' << sources[1].frames << " switches=" << next
             << " eof=" << eof << '\n';
   return success ? 0 : 1;

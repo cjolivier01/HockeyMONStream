@@ -209,6 +209,13 @@ bool rtp_gate_is_ready(GstElement* element, std::uint64_t peer) {
   std::lock_guard<std::mutex> lock(self->state->state);
   return self->state->peer == peer && self->state->ready && !self->state->transitioning && !self->state->stopping;
 }
+bool rtp_gate_is_open(GstElement* element) {
+  auto* self = get(element);
+  if (!self)
+    return false;
+  std::lock_guard<std::mutex> lock(self->state->state);
+  return self->state->ready && !self->state->transitioning && !self->state->stopping;
+}
 void rtp_gate_stop(GstElement* element) {
   auto* self = get(element);
   if (!self)
