@@ -99,6 +99,20 @@ cc_test(
 )
 
 cc_library(
+    name = "scoreboard_selection_watch",
+    srcs = ["ScoreboardSelectionWatch.cpp"],
+    hdrs = ["ScoreboardSelectionWatch.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["@gstreamer"],
+)
+
+cc_test(
+    name = "scoreboard_selection_watch_test",
+    srcs = ["ScoreboardSelectionWatchTest.cpp"],
+    deps = [":scoreboard_selection_watch", "@gstreamer"],
+)
+
+cc_library(
     name = "pipeline_inspector",
     srcs = ["PipelineInspector.cpp"],
     hdrs = ["PipelineInspector.h"],
@@ -848,6 +862,21 @@ cc_test(
     deps = [":telemetry_config"],
 )
 
+# HSTREAM_AMD_PROGRAM_RUNNER: the runner one launch of the ROCm CLI is asked for.
+cc_library(
+    name = "runner",
+    srcs = ["ProgramRunner.cpp"],
+    hdrs = ["ProgramRunner.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["@com_google_absl//absl/status:statusor"],
+)
+
+cc_test(
+    name = "runner_test",
+    srcs = ["ProgramRunnerTest.cpp"],
+    deps = [":runner"],
+)
+
 cc_library(
     name = "rink_framing",
     srcs = ["ProgramRinkFraming.cpp"],
@@ -1178,7 +1207,7 @@ cc_library(
         ":amd_graph_plugins", ":archive_interpolation", ":audio_config", ":calibration", ":calibration_graph_settings", ":launch_config", ":output_config",
         ":diagnostic_drawing", ":live_rotation_epoch", ":output_epochs", ":pipeline_inspector", ":program_handoff_sink", ":rink_framing", ":rotation_controls",
         "//src/libs/pipeline_controller:gst_property_service",
-        ":runtime_control", ":runtime_properties", ":scoreboard_cropper_properties",
+        ":runtime_control", ":runtime_properties", ":scoreboard_cropper_properties", ":scoreboard_selection_watch",
         ":tone_controls", ":va_program_bridge",
         ":va_program_sink", ":va_sink_conversion", ":va_stereo_graph_source", ":va_stitched_archive_branch",
         "//src/apps/apps-common:encoder_dimension_fit", "//src/apps/apps-common:hstream_batch_demux",

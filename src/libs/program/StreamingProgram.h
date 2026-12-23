@@ -43,20 +43,23 @@ struct StreamingOutput {
   // An archive of it is the stitched archive: HEVC, taken after the stitcher.
   // width and height are the panorama as the selected encoder takes it, and
   // interpolation is set. A preview of it is the Stitched preview: taken
-  // after the play tracker, with the frame's tracked players, at
-  // FittedPreviewSize. It is shown as it comes and has no audio: the Program
+  // after the play tracker, with the frame's tracked players, at the size
+  // the desktop's preview budget allows (hm::preview::NativePreviewSize with
+  // StreamingPreview::resolution), or at FittedPreviewSize where the caller
+  // gives no budget. It is shown as it comes and has no audio: the Program
   // preview keeps the run's pace and its sound.
   bool panorama = false;
   // A source channel's preview: camera 0's or camera 1's picture as the
-  // stitcher is given it, corrected and in packed RGB, at FittedPreviewSize.
-  // It is shown as it comes, has no audio, and nothing is drawn on it. Not
-  // with `panorama`. Otherwise -1.
+  // stitcher is given it, corrected and in packed RGB, at the size the same
+  // rule gives that picture. It is shown as it comes, has no audio, and
+  // nothing is drawn on it. Not with `panorama`. Otherwise -1.
   int camera = -1;
 };
 
-// A picture as a Stitched or source preview shows it: fitted inside the
-// Program picture's size in the picture's own shape, with even sides, and
-// never enlarged.
+// A picture as a Stitched or source preview shows it where the caller gives
+// no preview budget: fitted inside the Program picture's size in the
+// picture's own shape, with even sides, and never enlarged. With a budget,
+// Program's size does not bound such a preview.
 absl::StatusOr<std::pair<int, int>> FittedPreviewSize(int width, int height, int program_width, int program_height);
 
 // The previews: the outputs of kind kPreview.
@@ -86,6 +89,12 @@ struct StreamingPreview {
   std::array<uintptr_t, 2> camera_windows{};
   std::optional<hm::preview::DesktopResolution> resolution;
   std::optional<std::pair<unsigned, unsigned>> overlay_reference;
+  // The launch may ask for the Players layer alone, as on the default AMD
+  // runner. `@set-preview-overlays` with the Play or the Rink layer is then
+  // answered as that runner answers it, `unsupported-layer`, and changes
+  // nothing. The desktop keeps a layer a run has taken as its choice for the
+  // next launch, which may be one that is refused it.
+  bool players_layer_only = false;
 };
 
 // A run that records the play tracker's DriveGPT database.
@@ -185,6 +194,12 @@ struct StreamingProgramRequest {
   // It owns the monitor audio and clock; optional camera previews stay on
   // their source taps. The graph has no Program analytics or cropper.
   bool stitching_only = false;
+  // Called each time the cropper begins to wait for the operator's
+  // scoreboard corners, from the cropper's thread, before the selector is
+  // prepared. The graph plays then: it has brought a picture as far as the
+  // cropper. The pair that picture belongs to, and `progress` with it, waits
+  // for the operator.
+  std::function<void()> selecting;
 };
 
 struct StreamingProgramResult {

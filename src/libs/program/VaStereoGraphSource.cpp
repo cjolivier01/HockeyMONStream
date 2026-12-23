@@ -125,6 +125,12 @@ absl::StatusOr<bool> VaStereoGraphSource::PushNext(gpu::StereoPairTiming* accept
   return source_->pump().PushNext(reader_, accepted);
 }
 
+absl::StatusOr<bool> VaStereoGraphSource::AwaitRoom(std::chrono::nanoseconds timeout) {
+  if (!failed_.ok())
+    return failed_;
+  return source_->pump().AwaitRoom(timeout);
+}
+
 absl::Status VaStereoGraphSource::Seek(GstClockTime time, guint32 sequence, const MessageHandler& dispatch) {
   if (!failed_.ok())
     return failed_;
