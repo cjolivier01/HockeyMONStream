@@ -203,13 +203,15 @@ a mask pass writes them.
 
 The name has to decide because a mask can be published without a record.
 Changing the rotation during playback publishes the turned output's mask and
-leaves the record at the launch's rotation. When that rotation is not then
-saved, the next launch runs at the saved one. By the record alone it found
-nothing stale: reuse refused the mask, the mask pass that followed could not
-replace a completed output ("Cannot replace a completed stitched-output
-generation outside a pending calibration epoch"), and the launch waited five
-minutes for a restart that could not come and ended with status 13, every
-time until Clean Stitching.
+leaves the record at the launch's rotation. The desktop's next Play in the
+same session passes the turned rotation as a draft, and the record's rule
+makes the mask again. When the rotation is not then saved, a later launch runs
+at the saved one: the game reopened, another session, the command line. By the
+record alone that launch found nothing stale: reuse refused the mask, the mask
+pass that followed could not replace a completed output ("Cannot replace a
+completed stitched-output generation outside a pending calibration epoch"),
+and the launch waited five minutes for a restart that could not come and ended
+with status 13, every time until Clean Stitching.
 
 Three cases stay with the record alone:
 
@@ -219,9 +221,11 @@ Three cases stay with the record alone:
   own comparison does not look for one: where the record differs from the
   launch it drops the saved output and the pending one with it;
 - a launch whose stitcher is given a rotation by its own settings
-  (`pipeline.hmstitcher.properties` or `private-properties`), which outrank
-  the launcher's and which it does not resolve, so it cannot say which output
-  the stitcher makes.
+  (`pipeline.hmstitcher.properties` or `private-properties`), under one of the
+  rotation's four names or as an output epoch. Those outrank the launcher's
+  setting and it does not resolve them, so it cannot say which output the
+  stitcher makes. The names are one list, `kHmStitcherRotationSettings` in
+  `HmStitcherRotation.h`.
 
 A launch at an angle six digits do not hold, with the mask at a selected time,
 still ends without playing, as it did: the stitcher's mask pass publishes the
