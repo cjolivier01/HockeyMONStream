@@ -21286,9 +21286,13 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
 // records up to that point. HSTREAM_UI_E2E_LIVE_ROTATION=1 asks for it, =twice for a second turn once the
 // first one's mask is made, and =0 for the same Play and Stop without the turn. =mask clicks Stop while the
 // turned output's mask is being made: the window must ask there too and ask the runner to finish, and the
-// line says what the runner made of that in the middle of its mask. Whether such a run is published is the
-// runner's, and depends on how long the mask takes: the NVIDIA application gives the end of the stream
-// five seconds. Use a private copy of a calibrated game.
+// line says what the runner made of that in the middle of its mask. A runner that was not asked to finish
+// shows in one of two ways. One that was interrupted says so, which only the NVIDIA application does: the
+// AMD runners print no such line. One that was told nothing it acts on plays on, whichever runner it is,
+// until the window's stop time runs out and the window kills it. =mask requires that neither shows, so that
+// the runner ended by itself; the other modes require its exit 0 and the publication as well. Whether a run
+// stopped during the mask is published is the runner's, and depends on how long the mask takes: the NVIDIA
+// application gives the end of the stream five seconds. Use a private copy of a calibrated game.
 bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
   auto* game = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
@@ -21443,19 +21447,24 @@ bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
   const auto published = [&] { return completed_managed_telemetry_receipt(*receipt, &path, &error); };
   QTest::qWaitFor([&] { return declined() || published(); }, 180000);
   // A runner that is asked to finish ends its stream; one that is interrupted cancels the publication. The
-  // NVIDIA application says so when it is interrupted, and exits with 0 either way.
+  // NVIDIA application says so when it is interrupted, and exits with 0 either way; the AMD runners print no
+  // such line. A runner that is told neither goes on playing, and the window kills it when its stop time has
+  // run out, and says so.
   const bool interrupted = output().contains("User Interrupted");
+  const bool killed = output().contains("pipeline did not exit after terminate; killing");
   const bool drained = output().contains("pipeline finished exit=0 status=normal");
   const bool was_published = !declined() && published();
   std::cout << "LIVE_ROTATION stopped control=" << rotate->value() << " turned=" << turn
-            << " publication-offered=" << publication_offered << " interrupted=" << interrupted
+            << " publication-offered=" << publication_offered << " interrupted=" << interrupted << " killed=" << killed
             << " drained=" << drained << " published=" << was_published << '\n';
-  // A runner asked to finish while its stitcher makes a mask has that mask to wait for first. Whether it
-  // then ends in time is the runner's: the NVIDIA application gives the end of the stream five seconds.
+  // A runner asked to finish while its stitcher makes a mask has that mask to wait for first, and must then
+  // end by itself. Whether it ends in time for its outputs is the runner's: the NVIDIA application gives the
+  // end of the stream five seconds, and exits with 13 when the mask outlasts them.
   if (stop_in_mask)
     return expect(
-        publication_offered && !interrupted,
-        "Stop during a rotation's rink mask must ask about publication and ask the runner to finish");
+        publication_offered && !interrupted && !killed,
+        "Stop during a rotation's rink mask must ask about publication and ask the runner to finish, and the "
+        "runner must end by itself");
   return expect(
       publication_offered && !interrupted && drained && was_published,
       "Stop must ask about publication, ask the runner to finish, and publish the run's outputs");
@@ -25087,6 +25096,42 @@ bool test_live_rotation_rink_mask() {
   if (!expect(
           stop_run(QMessageBox::YesRole, &asked) && !asked && settle(),
           "Stop of that claimed calibration must not offer publication"))
+    return false;
+
+  // The other order: the runner acknowledges the turn, and only then does the run find a calibration. The
+  // acknowledgment lasts until the next launch, so it outlasts that claim: once the calibration has completed
+  // at its playback restart, a rink mask the run's stitcher announces is the rotation's again, with no
+  // further turn.
+  claimed = claims();
+  rotation_masks = left_to_rotation();
+  if (!expect(launch() && !pending(), "The game must play without a calibration before a turn that a claim follows"))
+    return false;
+  if (!expect(
+          runner_prints("after-epoch", mask_pass) && turn_with_records() && !pending() &&
+              left_to_rotation() == rotation_masks + 1,
+          "A turn must be acknowledged, and its rink mask left to it, before the run finds a calibration"))
+    return false;
+  if (!expect(
+          runner_prints(
+              "now", "HSTREAM_CALIBRATION stage=features status=started message=Looking for control points") &&
+              pending() && progress_window() && claims() == claimed + 1,
+          "A calibration the run finds after an acknowledged turn must be claimed"))
+    return false;
+  if (!expect(
+          runner_prints("now", calibration_complete + "|" + playback_restarted) &&
+              QTest::qWaitFor([&] { return !pending() && !progress_window(); }, 5000) &&
+              saved_solve() == "complete from " && saved_mask() == "complete",
+          "A calibration claimed after an acknowledged turn must complete at its playback restart"))
+    return false;
+  settled = saved_calibration();
+  if (!expect(
+          runner_prints("now", mask_pass) && !pending() && !waiting() && !progress_window() &&
+              claims() == claimed + 1 && left_to_rotation() == rotation_masks + 2 && saved_calibration() == settled,
+          "An epoch acknowledged before a calibration was claimed must own the rink mask that follows its restart"))
+    return false;
+  if (!expect(
+          stop_run(QMessageBox::NoRole, &asked) && asked,
+          "Stop must offer publication after a mask that followed a claimed calibration"))
     return false;
 
   // No rotation in this run: the same records are a calibration found in the running pipeline. It is
