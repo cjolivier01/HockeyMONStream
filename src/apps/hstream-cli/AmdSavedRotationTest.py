@@ -374,9 +374,16 @@ def main():
         # A rotation the desktop saved over the calibrated game: the desktop has dropped the old output's mask
         # itself. The next Play makes the mask for the new output with the alignment it has, and plays. It
         # writes the record of that mask before the pass, as the NVIDIA launcher does: a Play stopped as the
-        # pass begins leaves the record and no mask, and none stopped later a mask without its record.
+        # pass begins leaves the record and no mask, and none stopped later a mask without its record. With an
+        # automatic mask the pass that begins is the calibration's first; with a mask of a selected time it is
+        # the mask's own.
         alignment = (state / "stitching_generation_id").read_bytes()
         owner = turned["hstream_ui"]["stitching_calibration"]["invalidation_id"]
+        save_rotation(state, 1.25)
+        stopped_in_mask_pass(cli, game, start, env, "--options=stitching.rink_mask_frame_time=auto")
+        first = yaml.safe_load(config.read_text())
+        assert first["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == 1.25, first["stitching"]
+        assert "stitched_output_generation" not in first.get("rink", {}) and not mask.exists(), first.get("rink")
         save_rotation(state, 1.5)
         stopped_in_mask_pass(cli, game, start, env)
         early = yaml.safe_load(config.read_text())
