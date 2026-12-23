@@ -1,5 +1,7 @@
 #include "PlaybackProgress.h"
 
+#include "hstream/src/libs/common/utils.h"
+
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -237,6 +239,18 @@ int main() {
   ok &= expect(!hm::ClipEndWatchdogSeconds(5, 4, 0).ok(), "Clip before saved start accepted");
   ok &= expect(!hm::ClipEndWatchdogSeconds(4, 6, 1).ok(), "Short explicit time limit accepted");
   ok &= expect(!hm::ClipEndWatchdogSeconds(0, uint64_t(INT32_MAX) * second, 0).ok(), "Watchdog overflow accepted");
+  // A limit only has to cover the clip, whose length comes from its two times read to the nearest nanosecond, as
+  // the runners give them to this comparison. Cut at the nanosecond, as the option parser reads them for seeking,
+  // 0.3 to 1.3 is a nanosecond more than a second, and a limit of that second would be refused.
+  const uint64_t clip_start = hm::hhmmss_to_nearest_nanoseconds("0.3");
+  const uint64_t clip_end = hm::hhmmss_to_nearest_nanoseconds("1.3");
+  ok &= expect(
+      !hm::ClipEndWatchdogSeconds(hm::hhmmss_to_nanoseconds("0.3"), hm::hhmmss_to_nanoseconds("1.3"), second).ok(),
+      "The times cut at the nanosecond no longer make this clip longer than a second");
+  ok &= expect(hm::ClipEndWatchdogSeconds(clip_start, clip_end, second).ok(), "A limit of the clip's own length refused");
+  ok &= expect(
+      !hm::ClipEndWatchdogSeconds(clip_start, clip_end, second - second / 30).ok(),
+      "A limit a frame short of the clip accepted");
   ok &= test_timed_progress_requires_completed_output();
   ok &= test_timed_progress_instances_and_generations_are_independent();
   ok &= test_timed_progress_keeps_frame_count_fallback();

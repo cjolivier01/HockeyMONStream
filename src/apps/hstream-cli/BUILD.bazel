@@ -700,7 +700,7 @@ cc_test(
         "PlaybackProgressTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
-    deps = ["@com_google_absl//absl/status:statusor"],
+    deps = ["//src/libs/common:utils_base", "@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(
@@ -1074,7 +1074,8 @@ py_test(
 # The frames a bounded run publishes (docs/gpu-backend-parity-design.md, "Which frames a bounded run holds"):
 # managed runs through the finalizer, whose published MP4s are read with media/Mp4VideoTrack. The same test runs
 # against the NVIDIA runner and against both AMD runners. It publishes into the game it is given, so that game
-# has to be a private copy: HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, from HSTREAM_CLIP_TEST_START_SECONDS.
+# has to be a private copy: HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, from HSTREAM_CLIP_TEST_START_SECONDS,
+# which has to be past zero.
 py_test(
     name = "clip_length_test",
     srcs = ["ClipLengthTest.py"],

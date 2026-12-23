@@ -433,14 +433,6 @@ hm::pano::BlendSettings StitchBlend(const hm::program::ProgramLaunchConfig& laun
 // Measures synchronized camera pairs through the saved stitcher and, for the
 // detection benchmark, through the selected detector as Program runs it: on
 // every stitched frame, with nothing consuming the detections.
-// A clip's length: its end less the run's start, from the text both were written in where that reads exactly
-// (media/ClipFrames.h). The start is the option's, or else the saved Playback start.
-uint64_t ClipLength(const hm::program::AmdPipelineOptions& args, uint64_t start, const YAML::Node& saved_start) {
-  const std::string text =
-      args.start ? args.start_text : saved_start.IsScalar() ? saved_start.Scalar() : std::string();
-  return hm::media::ClipLengthNanoseconds(text, start, args.clip_end_text, *args.clip_end);
-}
-
 void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
   const bool detection = args.benchmark_detection;
   Require(
@@ -461,10 +453,13 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
   Require(
       !detection || !launch.inference_file.empty(),
       "The detection benchmark needs a detector: turn off historical telemetry reuse");
-  const auto start =
-      args.start ? *args.start : hm::hhmmss_to_nanoseconds(cfg["playback"]["start_seconds"].as<std::string>());
+  const auto saved_start = cfg["playback"]["start_seconds"].as<std::string>();
+  const auto start = args.start ? *args.start : hm::hhmmss_to_nanoseconds(saved_start);
+  // The benchmark's length: its limit, or its clip end less its start, each time read to the nearest nanosecond.
+  const auto start_nearest = args.start ? *args.start_nearest : hm::hhmmss_to_nearest_nanoseconds(saved_start);
   if (args.clip_end)
-    Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, args.limit.value_or(0)));
+    Take(hm::ClipEndWatchdogSeconds(start_nearest, *args.clip_end_nearest, args.limit_nearest.value_or(0)));
+  const uint64_t length = args.clip_end ? *args.clip_end_nearest - start_nearest : *args.limit_nearest;
   const int interval = cfg["pipeline"]["application"]["perf-measurement-interval-sec"].as<int>();
   Require(interval > 0, "Benchmark FPS interval must be positive");
   const auto node = RenderNode(launch.amd.gpu_id);
@@ -536,11 +531,7 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
     if (!frames) {
       // As many pairs as Program delivers for the same limit or clip end.
       const auto& rate = pair->cameras[0].info;
-      const auto count =
-          hm::media::ClipFrameCount(
-              args.clip_end ? ClipLength(args, start, cfg["playback"]["start_seconds"]) : *args.limit,
-              rate.fps_n,
-              rate.fps_d);
+      const auto count = hm::media::ClipFrameCount(length, rate.fps_n, rate.fps_d);
       Require(count.has_value() && *count, "The benchmark's duration has no frame count at the cameras' rate");
       frame_limit = *count;
     }
@@ -807,14 +798,17 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       Take(hm::program::LoadProgramLaunchConfig(args.game, application, args.options, args.settings_overlay, stages));
   auto output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
   const auto start = args.start.value_or(output_config.start_ns);
-  const auto limit = args.limit;
+  // A run's lengths come from times read to the nearest nanosecond: its limit, and its clip end less its start,
+  // which is the option's or else the saved Playback start. The run seeks to `start`, which is cut at the
+  // nanosecond, and both loops count a clip to `clip_end`, which is that start and the clip's length.
+  const auto start_nearest = args.start
+      ? *args.start_nearest
+      : hm::seconds_to_nearest_nanoseconds(launch.configuration.values["playback"]["start_seconds"].as<double>());
+  const auto limit = args.limit_nearest;
   if (args.clip_end)
-    Take(hm::ClipEndWatchdogSeconds(start, *args.clip_end, limit.value_or(0)));
-  // The clip's end as the runners count to it: the start and the clip's exact length.
-  const auto clip_end = args.clip_end
-      ? std::optional<uint64_t>(
-            start + ClipLength(args, start, launch.configuration.values["playback"]["start_seconds"]))
-      : std::nullopt;
+    Take(hm::ClipEndWatchdogSeconds(start_nearest, *args.clip_end_nearest, limit.value_or(0)));
+  const auto clip_end =
+      args.clip_end ? std::optional<uint64_t>(start + (*args.clip_end_nearest - start_nearest)) : std::nullopt;
   ClaimPipelineGame(launch.game, owned_game, owned_token);
   const bool managed = !hm::publication::EnvironmentManifest().empty();
   // Other supervisors also set the parent PID. Desktop Play supplies its
@@ -1287,8 +1281,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     auto end = source->duration();
     if (limit)
       end = std::min(end, start + *limit);
-    if (args.clip_end)
-      end = std::min(end, *args.clip_end);
+    if (clip_end)
+      end = std::min(end, *clip_end);
     launch.telemetry_replay =
         Take(hm::recording::TelemetryReplay::Open({replay_selection, launch.game, args.game, current, start, end}));
     launch.inference = launch.telemetry_replay->detector_configuration();
@@ -1761,7 +1755,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   };
   const uint64_t remaining_source = source->duration() - start;
   const uint64_t horizon =
-      std::min(remaining_source, args.clip_end ? *args.clip_end - start : limit.value_or(remaining_source));
+      std::min(remaining_source, clip_end ? *clip_end - start : limit.value_or(remaining_source));
   uint64_t playback_position = 0;
   bool repositioned = false;
   uint64_t preview_generation = 0;

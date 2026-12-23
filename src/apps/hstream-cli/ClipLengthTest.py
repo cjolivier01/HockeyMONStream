@@ -11,7 +11,9 @@ same file runs against the NVIDIA runner and against both AMD runners, so a coun
 count on each. A last run, started directly and writing nothing, says how its clip ended.
 
 The game is HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, from HSTREAM_CLIP_TEST_START_SECONDS. It must be a private
-copy with a saved calibration: the runs publish into it, and what they publish is removed again.
+copy with a saved calibration: the runs publish into it, and what they publish is removed again. The start has to
+be past zero: from zero the NVIDIA runner does not replace its first graph, and the case that holds the bound of
+the graph which replaces a calibration's would hold nothing.
 """
 import json
 import math
@@ -75,7 +77,8 @@ def run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bou
     before = set(os.listdir(game_directory))
     arguments = [
         finalizer, "--game-dir", str(game_directory), "--new-run", "--",
-        cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks, "--start-time=" + start,
+        cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
+    ] + (["--start-time=" + start] if start else []) + [
         DETECTOR,
         # A managed run records by the shipped switch unless the game's saved job says otherwise. Say both.
         "--options=telemetry.enabled=%d" % telemetry,
@@ -155,12 +158,29 @@ def clip_reason(cli, game_directory, start, bound, work):
     print(json.dumps(dict(case="reason", sinks="FAKE", bound=bound, reason=reasons[0])), flush=True)
 
 
+def cut_at_the_nanosecond(text):
+    """What the runners' time parser makes of a time in seconds: its double, cut at the nanosecond."""
+    return int(Decimal(float(text)) * 10**9)
+
+
+def short_start(after_ms, length_ms):
+    """The first start in milliseconds past `after_ms` that the parser cuts a nanosecond short while it reads the
+    time `length_ms` later whole, as text in seconds."""
+    return next(str(Decimal(ms) / 1000) for ms in range(after_ms + 1, after_ms + 3600000)
+                if cut_at_the_nanosecond(str(Decimal(ms) / 1000)) == ms * 10**6 - 1
+                and cut_at_the_nanosecond(str(Decimal(ms + length_ms) / 1000)) == (ms + length_ms) * 10**6)
+
+
 def main(cli, finalizer, tool):
     game = os.environ.get("HSTREAM_CLIP_TEST_GAME_ID")
     start = os.environ.get("HSTREAM_CLIP_TEST_START_SECONDS")
     if not game or not start:
         print("Set HSTREAM_CLIP_TEST_GAME_ID and HSTREAM_CLIP_TEST_START_SECONDS: a private copy of a saved game "
               "under HM_GAME_DIR. The runs publish into it.", file=sys.stderr)
+        return 2
+    if Decimal(start) <= 0:
+        print("HSTREAM_CLIP_TEST_START_SECONDS must be past zero: from zero the NVIDIA runner does not replace its "
+              "first graph, and the case of the replaced graph would hold nothing.", file=sys.stderr)
         return 2
     game_directory = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos"))) / game
     backend = subprocess.check_output([cli, "--benchmark-backend"], text=True, timeout=60).strip()
@@ -189,13 +209,32 @@ def main(cli, finalizer, tool):
         for case, sinks, bound, length, telemetry in cases:
             counts[case] = run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bound, length,
                                     telemetry, work)
-        # The same from a start in milliseconds. The runners' parser truncates, and reads such a start a
-        # nanosecond short for about three in ten: the clip's length must not gain that nanosecond and a frame.
-        moved = str(Decimal(start) + Decimal("0.077"))
+        # The same from a start in milliseconds that the runners' time parser, which works in floating point and
+        # cuts at the nanosecond, reads a nanosecond short while it reads the clip's end whole: the first such
+        # start past the test's own, which from 60 s is 60.001. The times the run seeks with are then a
+        # nanosecond more than sixty periods apart, and the clip must not gain a frame from that.
+        whole = int(Decimal(start) * 1000)
+        moved = short_start(whole, 1001)
         counts["whole_periods_moved"] = run_case(
             cli, finalizer, tool, game_directory, moved, rate, "whole_periods_moved", "ENCODE_FILE",
             ["--clip-end-time=" + str(Decimal(moved) + Decimal("1.001"))], "1.001", 0, work)
-        extra = 2
+        # The same from the saved Playback start, with no --start-time. The desktop saves the start as a double and
+        # its YAML writer puts seventeen digits: 60.001 is saved as 60.000999999999998. The run is given
+        # that text for playback.start_seconds, the key it reads the saved start from, as configuration.
+        saved = "%.17g" % float(moved)
+        counts["saved_start"] = run_case(
+            cli, finalizer, tool, game_directory, None, rate, "saved_start", "ENCODE_FILE",
+            ["--options=playback.start_seconds=" + saved,
+             "--clip-end-time=" + str(Decimal(moved) + Decimal("1.001"))], "1.001", 0, work)
+        # A limit only has to cover the clip. The first start in milliseconds that the parser cuts a nanosecond
+        # short while it reads the end, one second later, whole: the times it seeks with are a nanosecond more
+        # than a second apart, and a limit of that second must still cover the clip. Two times a second apart
+        # are cut alike unless a power of two lies between them, so the start is the first such past one.
+        short = short_start(whole, 1000)
+        counts["limit_covers_clip"] = run_case(
+            cli, finalizer, tool, game_directory, short, rate, "limit_covers_clip", "ENCODE_FILE",
+            ["--clip-end-time=" + str(Decimal(short) + 1), "--time-limit=1"], "1", 0, work)
+        extra = 4
         if backend == "nvidia":
             # A game with no saved state and an automatic mask. The first graph calibrates and makes the mask,
             # and the graph that replaces it plays the bounded run: its archive holds the run's frames, not the
@@ -210,7 +249,7 @@ def main(cli, finalizer, tool):
                 cli, finalizer, tool, fresh, start, rate, "owed_mask", "ENCODE_PROGRAM_4K_FILE",
                 ["--time-limit=1", "--options=stitching.rink_mask_frame_time=auto",
                  "--options=pipeline.hmplaycropper.show-scoreboard=0"], "1", 0, work)
-            extra = 3
+            extra = 5
         # A limit and a clip end of one length hold the same number of frames.
         assert set(counts["limit"][0].values()) == set(counts["clip"][0].values()), counts
         # A run that delivered its clip's frames says that it reached the boundary.

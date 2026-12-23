@@ -478,6 +478,16 @@ absl::StatusOr<uint64_t> parse_time_option(const char* option, const char* value
   }
 }
 
+// The same time read to the nearest nanosecond: what a run's length is taken from.
+absl::StatusOr<uint64_t> parse_nearest_time_option(const char* option, const char* value) {
+  try {
+    return hm::hhmmss_to_nearest_nanoseconds(value ? value : "");
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(
+        std::string("Invalid ") + option + " value '" + (value ? value : "") + "': " + error.what());
+  }
+}
+
 absl::StatusOr<int64_t> parse_stitch_frame_time_option(const char* option, const char* value) {
   try {
     return hm::stitch_frame_time_to_nanoseconds(value ? value : "");
@@ -1635,7 +1645,7 @@ absl::Status PipelineApplication::configureInstances(
             return absl::InvalidArgumentError("playback.start_seconds must fit nonnegative nanoseconds");
           if (!explicit_start_time_) {
             start_time_ns_ = static_cast<uint64_t>(static_cast<long double>(seconds) * GST_SECOND);
-            start_time_text_ = playback["start_seconds"].Scalar();
+            start_time_nearest_ns_ = hm::seconds_to_nearest_nanoseconds(seconds);
           }
           stage_playback_start_resolved = true;
           if (current_stage_ >= 0) {
@@ -1643,9 +1653,11 @@ absl::Status PipelineApplication::configureInstances(
             ui_preview_realtime_ = ui_preview_realtime_ ||
                 (!encode_job_ && !headless_render_video_ && !benchmark_detection_ && paced_default);
             if (clip_end_time_ns_ > 0) {
+              // The limit has to cover the clip's length, which is taken from the two times read to the
+              // nearest nanosecond.
               const auto watchdog = hm::ClipEndWatchdogSeconds(
-                  start_time_ns_,
-                  clip_end_time_ns_,
+                  start_time_nearest_ns_,
+                  clip_end_time_nearest_ns_,
                   time_limit_seconds_ > 0 ? static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND : 0);
               if (!watchdog.ok())
                 return watchdog.status();
@@ -2149,7 +2161,7 @@ absl::Status PipelineApplication::createPipelines(
             static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND));
     player_scan_session_ = std::make_shared<hm::pipeline::PlayerFrameScanSession>();
     player_scan_session_->window = window;
-    start_time_ns_ = window.anchor_ns;
+    start_time_ns_ = start_time_nearest_ns_ = window.anchor_ns;
   }
   resolved_stitch_frame_positions_.clear();
   if (stitch_frame_time_ns_ < 0) {
@@ -4476,27 +4488,29 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
 
   if (start_time) {
     explicit_start_time_ = true;
-    start_time_text_ = start_time;
     const auto parsed_start_time = parse_time_option("--start-time", start_time);
+    const auto nearest_start_time = parse_nearest_time_option("--start-time", start_time);
     g_free(start_time);
-    if (!parsed_start_time.ok()) {
+    if (!parsed_start_time.ok() || !nearest_start_time.ok()) {
       if (stitch_frame_time)
         g_free(stitch_frame_time);
-      return parsed_start_time.status();
+      return parsed_start_time.ok() ? nearest_start_time.status() : parsed_start_time.status();
     }
     start_time_ns_ = *parsed_start_time;
+    start_time_nearest_ns_ = *nearest_start_time;
   }
   if (clip_end_time) {
-    clip_end_time_text_ = clip_end_time;
     const auto parsed_clip_end_time = parse_time_option("--clip-end-time", clip_end_time);
+    const auto nearest_clip_end_time = parse_nearest_time_option("--clip-end-time", clip_end_time);
     g_free(clip_end_time);
-    if (!parsed_clip_end_time.ok()) {
-      return parsed_clip_end_time.status();
+    if (!parsed_clip_end_time.ok() || !nearest_clip_end_time.ok()) {
+      return parsed_clip_end_time.ok() ? nearest_clip_end_time.status() : parsed_clip_end_time.status();
     }
     if (*parsed_clip_end_time == 0) {
       return absl::InvalidArgumentError("--clip-end-time must be positive");
     }
     clip_end_time_ns_ = *parsed_clip_end_time;
+    clip_end_time_nearest_ns_ = *nearest_clip_end_time;
   }
   if (stitch_frame_time) {
     const auto parsed_stitch_frame_time = parse_stitch_frame_time_option("--stitch-frame-time", stitch_frame_time);
@@ -4737,7 +4751,7 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
         if (cintr_ || player_scan_interrupted_)
           return absl::CancelledError("Player scan cancelled at the recording boundary");
         player_scan_session_->second_pass = true;
-        start_time_ns_ = player_scan_session_->window.playback_start_ns;
+        start_time_ns_ = start_time_nearest_ns_ = player_scan_session_->window.playback_start_ns;
         quit_ = FALSE;
         g_print("HSTREAM_PLAYER_SCAN status=wrapping playback_start_ns=%" G_GUINT64_FORMAT "\n", start_time_ns_);
       } else {
@@ -4939,11 +4953,6 @@ void PipelineApplication::bound_playback_frames(HmApp* app) {
   const auto frames = hm::media::ClipFrameCount(length_ns, clock->camera_fps_n, clock->camera_fps_d);
   if (frames && *frames && set_uri_playlist_frame_limit(&sources, *frames))
     g_print("Bounded run: the cameras deliver %" G_GUINT64_FORMAT " pairs\n", *frames);
-}
-
-// A clip's length, from the text of its start and its end where that reads exactly: media/ClipFrames.h.
-uint64_t PipelineApplication::clip_length_ns() const {
-  return hm::media::ClipLengthNanoseconds(start_time_text_, start_time_ns_, clip_end_time_text_, clip_end_time_ns_);
 }
 
 // The cameras have delivered a bounded run's pairs, and every one of them has reached the outputs. The second

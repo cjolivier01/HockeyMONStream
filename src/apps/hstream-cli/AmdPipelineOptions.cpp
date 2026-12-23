@@ -65,6 +65,9 @@ uint64_t Time(const char* text) {
   Require(time <= uint64_t(INT64_MAX), "Time exceeds the signed video clock");
   return time;
 }
+uint64_t NearestTime(const char* text) {
+  return hhmmss_to_nearest_nanoseconds(text);
+}
 } // namespace
 absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments, bool help) {
   try {
@@ -338,15 +341,16 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     }
     if (raw.start) {
       result.start = Time(raw.start);
-      result.start_text = raw.start;
+      result.start_nearest = NearestTime(raw.start);
     }
     if (raw.clip_end) {
       result.clip_end = Time(raw.clip_end);
-      result.clip_end_text = raw.clip_end;
+      result.clip_end_nearest = NearestTime(raw.clip_end);
       Require(*result.clip_end > 0, "--clip-end-time must be positive");
     }
     if (raw.limit) {
       result.limit = Time(raw.limit);
+      result.limit_nearest = NearestTime(raw.limit);
       Require(*result.limit > 0, "Time limit must be positive");
     }
     result.realtime = raw.realtime;

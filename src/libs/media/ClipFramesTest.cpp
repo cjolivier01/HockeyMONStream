@@ -2,9 +2,12 @@
 
 #include "hstream/src/libs/common/utils.h"
 
+#include <cstdio>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+
+#include "yaml-cpp/yaml.h"
 
 namespace {
 void Check(bool ok, const std::string& message) {
@@ -75,42 +78,62 @@ int main() {
     }
     Check(!ClipFramePlace(kSecond, 0, 1) && !ClipFramePlace(UINT64_MAX, 2000000000, 1), "an unusable place");
 
-    // A clip's length comes from the text of its two times. hhmmss_to_nanoseconds is what both runners' option
-    // parsers call: it truncates, so 60.077 comes out a nanosecond short and the clip a nanosecond long, which
-    // for sixty frame periods would be a sixty-first frame.
-    using hm::media::ClipLengthNanoseconds;
-    using hm::media::ClockTextNanoseconds;
+    // A run's length comes from times read to the nearest nanosecond. hhmmss_to_nanoseconds, which both runners'
+    // option parsers call for the times they seek with, works in floating point and cuts at the nanosecond: it
+    // reads 60.077 a nanosecond short, the clip to 61.078 a nanosecond long, and sixty frame periods would then be
+    // a sixty-first frame. If the first check fails the parser has changed and these starts no longer show it.
+    const auto nearest = [](const std::string& text) { return hm::hhmmss_to_nearest_nanoseconds(text); };
     Check(
-        ClockTextNanoseconds("60.077") == 60077000000ULL && ClockTextNanoseconds("61.078") == 61078000000ULL &&
-            ClockTextNanoseconds("01:02.5") == 62500000000ULL && ClockTextNanoseconds("1:00:00") == 3600 * kSecond &&
-            ClockTextNanoseconds("0.1234567899") == 123456789ULL && ClockTextNanoseconds("60") == 60 * kSecond,
-        "a time's text read in integers");
+        hm::hhmmss_to_nanoseconds("61.078") - hm::hhmmss_to_nanoseconds("60.077") == 1001000001ULL &&
+            hm::hhmmss_to_nanoseconds("1.3") - hm::hhmmss_to_nanoseconds("0.3") == kSecond + 1,
+        "the parser that cuts at the nanosecond no longer makes these two clips a nanosecond long");
     Check(
-        !ClockTextNanoseconds("") && !ClockTextNanoseconds("6e1") && !ClockTextNanoseconds("60.") &&
-            !ClockTextNanoseconds(".5") && !ClockTextNanoseconds("-1") && !ClockTextNanoseconds("1:2:3:4") &&
-            !ClockTextNanoseconds("1:") && !ClockTextNanoseconds("60s"),
-        "text that is not a time read as one");
-    const uint64_t start = hm::hhmmss_to_nanoseconds("60.077"), end = hm::hhmmss_to_nanoseconds("61.078");
-    Check(ClipLengthNanoseconds("60.077", start, "61.078", end) == 1001000000ULL, "sixty periods from their text");
+        nearest("60.077") == 60077000000ULL && nearest("61.078") == 61078000000ULL &&
+            nearest("01:02.5") == 62500000000ULL && nearest("1:00:00") == 3600 * kSecond &&
+            nearest("60") == 60 * kSecond && nearest("0.123456789") == 123456789ULL,
+        "a time read to the nearest nanosecond");
     Check(
-        ClipFrameCount(ClipLengthNanoseconds("60.077", start, "61.078", end), 60000, 1001) == 60,
-        "a clip of sixty periods from a start in milliseconds is 60 frames");
-    for (const char* text : {"60", "60.001", "60.077", "60.123", "61.5", "00:01:00.077", "3599.999"}) {
-      const uint64_t from = hm::hhmmss_to_nanoseconds(text);
-      // The clip's end, written out: the start and 1.001 s.
-      const uint64_t exact = *ClockTextNanoseconds(text) + 1001000000ULL;
-      const std::string whole = std::to_string(exact / kSecond), part = std::to_string(exact % kSecond);
-      const std::string to = whole + "." + std::string(9 - part.size(), '0') + part;
+        ClipFrameCount(nearest("61.078") - nearest("60.077"), 60000, 1001) == 60,
+        "sixty periods from 60.077 are 60 frames");
+    // Every spelling the options take names the same nanosecond.
+    for (const char* text : {"0.077", ".077", "+0.077", " 0.077", "7.7e-2", "00:00:00.077", "0:0.077"}) {
       Check(
-          ClipFrameCount(ClipLengthNanoseconds(text, from, to, hm::hhmmss_to_nanoseconds(to)), 60000, 1001) == 60,
-          std::string("sixty periods from ") + text + " are 60 frames");
+          nearest(text) == 77000000ULL && ClipFrameCount(nearest("1.078") - nearest(text), 60000, 1001) == 60,
+          std::string("sixty periods from the start written '") + text + "' are 60 frames");
     }
-    // Text that does not read, or that is not what the run's times came from, leaves the times' difference.
     Check(
-        ClipLengthNanoseconds("6e1", 60 * kSecond, "61", 61 * kSecond) == kSecond &&
-            ClipLengthNanoseconds("59", 60 * kSecond, "61", 61 * kSecond) == kSecond &&
-            ClipLengthNanoseconds("", 60 * kSecond, "61", 61 * kSecond) == kSecond,
-        "times without their text keep their difference");
+        nearest("60.") == 60 * kSecond && nearest("6.0077e1") == 60077000000ULL &&
+            nearest("+60.077") == 60077000000ULL,
+        "a start without a fraction, with an exponent or with a sign");
+    // A start the desktop saved: milliseconds made a double, which yaml-cpp writes with seventeen digits, so
+    // 00:01:00.077 is saved as 60.076999999999998, and which the runners read back as a double. The text is the
+    // pinned library's own.
+    const auto saved = [](uint64_t milliseconds) {
+      YAML::Emitter out;
+      out << static_cast<double>(milliseconds) / 1000.0;
+      return hm::seconds_to_nearest_nanoseconds(YAML::Load(out.c_str()).as<double>());
+    };
+    Check(
+        saved(60077) == 60077000000ULL && ClipFrameCount(nearest("61.078") - saved(60077), 60000, 1001) == 60,
+        "sixty periods from a saved start of 60.077 are 60 frames");
+    Check(
+        ClipFrameCount(nearest("61.032") - saved(60031), 60000, 1001) == 60,
+        "sixty periods from a saved start of 60.031 are 60 frames");
+    Check(ClipFrameCount(nearest("1.3") - saved(300), 30, 1) == 30, "a second from a saved start of 0.3 is 30 frames");
+    // Every start in milliseconds of the first ten minutes, as an option and as a double the desktop saved.
+    for (uint64_t milliseconds = 0; milliseconds < 600000; ++milliseconds) {
+      char from[32], to[32];
+      std::snprintf(
+          from, sizeof from, "%llu.%03llu", static_cast<unsigned long long>(milliseconds / 1000),
+          static_cast<unsigned long long>(milliseconds % 1000));
+      std::snprintf(
+          to, sizeof to, "%llu.%03llu", static_cast<unsigned long long>((milliseconds + 1001) / 1000),
+          static_cast<unsigned long long>((milliseconds + 1001) % 1000));
+      const uint64_t end = nearest(to);
+      const uint64_t double_start = hm::seconds_to_nearest_nanoseconds(static_cast<double>(milliseconds) / 1000.0);
+      if (ClipFrameCount(end - nearest(from), 60000, 1001) != 60 || ClipFrameCount(end - double_start, 60000, 1001) != 60)
+        throw std::runtime_error(std::string("sixty periods from ") + from + " are not 60 frames");
+    }
   } catch (const std::exception& error) {
     std::cerr << error.what() << "\n";
     return 1;

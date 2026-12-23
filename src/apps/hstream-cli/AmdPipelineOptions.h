@@ -18,8 +18,9 @@ struct AmdPipelineOptions {
   std::vector<std::string> options;
   std::set<std::string> sinks;
   std::optional<uint64_t> start, limit, clip_end;
-  // The start and the clip end as they were written, for the clip's exact length.
-  std::string start_text, clip_end_text;
+  // The same three times read to the nearest nanosecond, where the ones above are cut at it. A run's lengths
+  // come from these: its time limit, and its clip end less its start.
+  std::optional<uint64_t> start_nearest, limit_nearest, clip_end_nearest;
   bool realtime;
   bool calibration_only = false, calibration_with_mask = false, force_reconfigure = false;
   std::optional<double> show_scale;
