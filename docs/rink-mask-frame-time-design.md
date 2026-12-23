@@ -259,11 +259,14 @@ output epoch that was set after them. So:
   setting's name or value, where it refuses `=` and `;`, and the bin reads the
   element's settings back and stops unless they are what it wrote.
 
-Before this, each of those gave the stitcher a rotation the launcher did not
-know: a rotation among the stitcher's own `properties` or `private-properties`
-outranked the launch's. A pipeline that writes a section twice, the stitcher's
-group for one, was and is refused before any of it
-(`Configurator::load_sub_configs`). `stitcher_launch_rotation_test` follows
+Before this, each of the first four could give the stitcher a rotation the
+launcher did not know: a rotation among the stitcher's own `properties` or
+`private-properties` outranked the launch's. A NUL gave it none. The launch's
+rotation was then the seventh of the application's own settings, ahead of
+`private-properties`, so a NUL among those ended the settings behind it. The
+fifth is what the rotation's last place depends on. A pipeline that writes a
+section twice, the stitcher's group for one, was and is refused before any of
+it (`Configurator::load_sub_configs`). `stitcher_launch_rotation_test` follows
 each from the configuration through that check, the mapping, the parser and
 the bin to the element's settings. It runs no `complete_configuration` and
 never starts the element: the order in which the element applies its settings
