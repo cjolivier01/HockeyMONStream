@@ -130,6 +130,16 @@ class PipelineApplication {
   void perf_cb(gpointer context, NvDsAppPerfStruct* str);
   void record_timed_run_progress(uint64_t processed_ns);
   void request_timed_run_stop();
+  // Bound a playback graph's cameras to the pairs its run holds, where the graph plays from its first pair.
+  void bound_playback_frames(HmApp* app);
+  // Every bounded graph of the current stage has delivered its last pair.
+  bool bounded_playback_delivered();
+  // A clip's length: its end less the run's start, each read to the nearest nanosecond. Zero for a run without a
+  // clip: the bound, the stop and the clip's result ask here whether there is one, so that the readings the
+  // length comes from also say whether there is a length.
+  uint64_t clip_length_ns() const {
+    return clip_end_time_nearest_ns_ > start_time_nearest_ns_ ? clip_end_time_nearest_ns_ - start_time_nearest_ns_ : 0;
+  }
   uint64_t playback_horizon_ns(AppCtx* app_ctx) const;
   uint64_t observed_playback_position_ns(guint index);
   hm::PlaybackProgressMetrics collect_progress_metrics(AppCtx* app_ctx);
@@ -377,6 +387,10 @@ class PipelineApplication {
   // Stop conditions
   gint time_limit_seconds_{0};
   uint64_t clip_end_time_ns_{0};
+  // The clip end and the start read to the nearest nanosecond, where clip_end_time_ns_ and start_time_ns_ are
+  // cut at it: a run's length comes from these two, and it seeks and reports with the other two.
+  uint64_t clip_end_time_nearest_ns_{0};
+  uint64_t start_time_nearest_ns_{0};
   std::atomic<bool> clip_end_boundary_reached_{false};
   gboolean quit_;
   gboolean dump_pipeline_dot_;

@@ -1859,6 +1859,14 @@ for line in sys.stdin:
     return window->playback_duration_ns_;
   }
 
+  static bool calibrationPending(HStreamWindow* window) {
+    return window->calibration_pending_;
+  }
+
+  static bool waitingForPlaybackRestart(HStreamWindow* window) {
+    return window->calibration_waiting_for_playback_restart_;
+  }
+
   static quint64 playbackSeekGeneration(HStreamWindow* window) {
     return window->playback_seek_generation_;
   }
@@ -3163,7 +3171,7 @@ bool write_fake_runner(const QString& path) {
       "delayed_seek_generation, timeout_next_seek, reject_next_seek, backend_seek_position, "
       "reject_next_preview_overlays, delay_next_preview_overlays, delayed_preview_overlay_responses, "
       "runtime_control_delay_seconds, "
-      "reject_next_runtime_control\n");
+      "reject_next_runtime_control, epoch_records, epoch_records_first\n");
   file.write("    print('stdin:' + line.rstrip('\\n'), flush=True)\n");
   file.write("    if line.strip() == 'q':\n");
   file.write("        sys.exit(0)\n");
@@ -3196,6 +3204,21 @@ bool write_fake_runner(const QString& path) {
   file.write("    if line.startswith('@test-reject-runtime-control'):\n");
   file.write("        reject_next_runtime_control = True\n");
   file.write("        print('test runtime control rejection armed', flush=True)\n");
+  file.write("        return\n");
+  // '@test-stitcher-records now|after-epoch|before-epoch RECORD|RECORD...' prints
+  // the records at once, or once around the acknowledgment of the next
+  // stitched-output epoch: a stitcher prints its mask pass after the runner's
+  // main loop acknowledges the epoch, and its thread can also get there first.
+  // 'test stitcher records printed' follows the last of them.
+  file.write("    if line.startswith('@test-stitcher-records '):\n");
+  file.write("        _, when, records = line.rstrip('\\n').split(' ', 2)\n");
+  file.write("        if when == 'now':\n");
+  file.write("            for record in records.split('|'): print(record, flush=True)\n");
+  file.write("            print('test stitcher records printed', flush=True)\n");
+  file.write("        else:\n");
+  file.write("            epoch_records = records.split('|')\n");
+  file.write("            epoch_records_first = when == 'before-epoch'\n");
+  file.write("            print('test stitcher records armed', flush=True)\n");
   file.write("        return\n");
   file.write("    if line.startswith('@test-drop-progress-resets'):\n");
   file.write("        drop_progress_resets = True\n");
@@ -3406,9 +3429,18 @@ bool write_fake_runner(const QString& path) {
   file.write("            print('stdin:@set-property ' + update, flush=True)\n");
   file.write("            if not reject and not stall:\n");
   file.write("                if runtime_control_delay_seconds > 0: time.sleep(runtime_control_delay_seconds)\n");
+  file.write("                records = epoch_records if property_name == 'stitched-output-epoch' else []\n");
+  file.write("                if records: epoch_records = []\n");
+  file.write("                if epoch_records_first:\n");
+  file.write("                    for record in records: print(record, flush=True)\n");
   file.write(
       "                print('runtime property ' + element + ' ' + property_name + '=' + runtime_value, flush=True)\n");
+  file.write("                if not epoch_records_first:\n");
+  file.write("                    for record in records: print(record, flush=True)\n");
+  file.write("                if records: print('test stitcher records printed', flush=True)\n");
   file.write("preview_activation_count = 0\n");
+  file.write("epoch_records = []\n");
+  file.write("epoch_records_first = False\n");
   file.write("preview_disable_stalled = False\n");
   file.write("stall_next_progress_reset = False\n");
   file.write("delayed_progress_generation = ''\n");
@@ -21453,6 +21485,201 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
 }
 #endif
 
+// The desktop's Rotation control during a real Program play, with whichever runner this build launches. Play
+// records telemetry and writes no video, which on AMD selects the shared graph. Once frames flow the control
+// is turned by two degrees. The case requires the control to be applied to the running graph, the turned
+// output's rink mask and playback after it; it then clicks Stop and asks for the outputs' publication.
+// The stitcher announces that mask as it announces a launch's calibration, and the case requires the window
+// to leave it to the rotation: no calibration pending, no wait for a playback restart, no progress window,
+// and at Stop the question about publication shown and answered, no interrupt line, the runner's exit 0 and the
+// publication made. Each LIVE_ROTATION line says what the window made of the runner's records up to that point.
+// HSTREAM_UI_E2E_LIVE_ROTATION=1 asks for it, =twice for a second turn once the first one's mask is made, and =0 for
+// the same Play and Stop without the turn. =mask clicks Stop while the turned output's mask is being made, and the line
+// says what the runner made of that in the middle of its mask. Whether that run is published is the runner's, and
+// depends on how long the mask takes: the NVIDIA application gives the end of the stream five seconds. So =mask
+// requires three things of the Stop: the question shown and answered; no interrupt line, which only the NVIDIA
+// application prints (the AMD runners print none); and a runner the window did not have to kill, one that ended within
+// the window's stop time. A runner told nothing it acts on plays on, whichever runner it is, until that time runs out
+// and the window kills it. =mask does not hold that the runner was asked to finish: a window that ends it with a signal
+// passes. test_live_rotation_rink_mask holds that request, the q the window writes; it cannot tell whether the window
+// then gives the runner its stop time, which =mask holds. Use a private copy of a calibrated game.
+bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
+  auto* game = require_child<QLineEdit>(window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(window, "createGameButton");
+  auto* start = require_child<QPushButton>(window, "startPipelineButton");
+  auto* stop = require_child<QPushButton>(window, "stopPipelineButton");
+  auto* mode = require_child<QComboBox>(window, "runModeCombo");
+  auto* render = require_child<QCheckBox>(window, "renderVideoCheck");
+  auto* capture = require_child<QCheckBox>(window, "drivegptCsvCheck");
+  auto* rotate = require_child<QSlider>(window, "cameraSlider_Stitch_Rotate_Degrees");
+  if (!game || !create || !start || !stop || !mode || !render || !capture || !rotate)
+    return false;
+  const auto output = [&] { return window->completeLogText(); };
+  const auto stopped = [&] { return window->pipelineStateText() == "STOPPED"; };
+  const auto position = [&] { return HStreamWindowTestAccess::playbackPositionNs(window); };
+  const auto report = [&](const char* point) {
+    auto* progress = window->findChild<QDialog*>("stitchCalibrationDialog");
+    std::cout << "LIVE_ROTATION " << point << " position-ns=" << position()
+              << " calibration-pending=" << HStreamWindowTestAccess::calibrationPending(window)
+              << " waiting-for-restart=" << HStreamWindowTestAccess::waitingForPlaybackRestart(window)
+              << " progress-window=" << (progress && progress->isVisible()) << '\n';
+  };
+  // What the window must have made of a rotation's rink mask: nothing of a calibration.
+  const auto left_to_rotation = [&] {
+    auto* progress = window->findChild<QDialog*>("stitchCalibrationDialog");
+    return !HStreamWindowTestAccess::calibrationPending(window) &&
+        !HStreamWindowTestAccess::waitingForPlaybackRestart(window) && !(progress && progress->isVisible());
+  };
+  const absl::Cleanup cleanup = [&] {
+    activate(stop);
+    QTest::qWaitFor(stopped, 30000);
+    std::cout << output().toStdString() << '\n';
+  };
+  game->setText(game_id);
+  activate(create);
+  mode->setCurrentIndex(mode->findData("program"));
+  for (const auto* name :
+       {"outputToggle_archive-file",
+        "outputToggle_archive-stitched",
+        "outputToggle_archive-program-4k",
+        "outputToggle_archive-program-mobile",
+        "showPlayerTrackingCheck",
+        "showPlayTrackingCheck",
+        "showRinkMaskCheck"}) {
+    auto* toggle = require_child<QCheckBox>(window, name);
+    if (!toggle)
+      return false;
+    toggle->setChecked(false);
+  }
+  capture->setChecked(true);
+  render->setChecked(false);
+  if (!play(window, start))
+    return false;
+  if (!expect(
+          QTest::qWaitFor([&] { return position() > 0 || stopped(); }, e2e_playback_timeout_ms()) && !stopped(),
+          "Program must process frames before the Rotation control is turned"))
+    return false;
+  std::optional<ManagedTelemetryReceipt> receipt;
+  try {
+    receipt = capture_managed_telemetry_receipt(
+        HStreamWindowTestAccess::managedArchiveManifest(window), window->gameDirectoryText());
+  } catch (const std::exception& error) {
+    return expect(false, error.what());
+  }
+  report("playing");
+  // HSTREAM_UI_E2E_LIVE_ROTATION=0 is the same Play and Stop with the control left alone.
+  const QByteArray requested = qgetenv("HSTREAM_UI_E2E_LIVE_ROTATION");
+  const bool turn = requested != "0";
+  const bool stop_in_mask = requested == "mask";
+  // The stitcher announces the completion of the first mask it makes in a run, and of a later one the start
+  // alone. Its line about the mask's inference and publication follows every one of them.
+  const QString mask_begun = "HSTREAM_CALIBRATION stage=rink-mask status=started";
+  const QRegularExpression mask_made("Rink-mask inference/publication: elapsed-ms=[0-9]+ status=OK");
+  for (int turns = !turn ? 0 : requested == "twice" ? 2 : 1; turns > 0; --turns) {
+    if (!expect(rotate->isEnabled(), "The Rotation control must be enabled during Play"))
+      return false;
+    const int turned = rotate->value() + (rotate->value() + 2 <= rotate->maximum() ? 2 : -2);
+    const QString applied = QString("camera control Stitch_Rotate_Degrees=%1 apply=").arg(turned);
+    const auto begun = output().count(mask_begun);
+    const auto masks = output().count(mask_made);
+    rotate->setValue(turned);
+    if (!expect(
+            QTest::qWaitFor(
+                [&] {
+                  return output().contains(applied + "live") || output().contains(applied + "failed") || stopped();
+                },
+                60000) &&
+                output().contains(applied + "live") && !stopped(),
+            "Play must apply the Rotation control to the running graph"))
+      return false;
+    report("applied");
+    if (!expect(left_to_rotation(), "An applied rotation must not leave a calibration pending"))
+      return false;
+    if (stop_in_mask) {
+      if (!expect(
+              QTest::qWaitFor([&] { return output().count(mask_begun) > begun || stopped(); }, 120000) && !stopped() &&
+                  output().count(mask_made) == masks,
+              "Stop must come while the turned output's rink mask is being made"))
+        return false;
+      report("mask-begun");
+      if (!expect(left_to_rotation(), "A rotation's rink mask must not become a pending calibration when it begins"))
+        return false;
+      break;
+    }
+    if (!expect(
+            QTest::qWaitFor([&] { return output().count(mask_made) > masks || stopped(); }, 120000) && !stopped(),
+            "Play must make the turned output's rink mask"))
+      return false;
+    report("mask-made");
+    if (!expect(left_to_rotation(), "A rotation's rink mask must not become a pending calibration"))
+      return false;
+    const qint64 turned_at = position();
+    if (!expect(
+            QTest::qWaitFor([&] { return position() > turned_at + 500'000'000 || stopped(); }, 120000) && !stopped(),
+            "Play must go on at the turned rotation"))
+      return false;
+    report("playing-turned");
+    if (!expect(left_to_rotation(), "Playback after a rotation must not wait for a restart"))
+      return false;
+  }
+  if (!turn) {
+    const qint64 from = position();
+    if (!expect(
+            QTest::qWaitFor([&] { return position() > from + 500'000'000 || stopped(); }, 120000) && !stopped(),
+            "Play must go on"))
+      return false;
+    report("playing-on");
+  }
+  // Stop, and Publish for an answer where the window asks. What counts as offered is the question itself,
+  // shown and answered, not what the window's state implied before the click.
+  bool publication_offered = false;
+  QTimer question;
+  QObject::connect(&question, &QTimer::timeout, [&] {
+    auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (!dialog || dialog->objectName() != "stopPublicationDialog")
+      return;
+    for (auto* choice : dialog->buttons()) {
+      if (dialog->buttonRole(choice) == QMessageBox::YesRole) {
+        publication_offered = true;
+        question.stop();
+        choice->click();
+        break;
+      }
+    }
+  });
+  question.start(10);
+  activate(stop, false);
+  question.stop();
+  if (!expect(QTest::qWaitFor(stopped, 120000), "Stop must end the run"))
+    return false;
+  QString path, error;
+  const auto declined = [&] { return output().contains("Managed outputs not published"); };
+  const auto published = [&] { return completed_managed_telemetry_receipt(*receipt, &path, &error); };
+  QTest::qWaitFor([&] { return declined() || published(); }, 180000);
+  // A runner that is asked to finish ends its stream; one that is interrupted cancels the publication. The
+  // NVIDIA application says so when it is interrupted, and exits with 0 either way; the AMD runners print no
+  // such line. A runner that is told neither goes on playing, and the window kills it when its stop time has
+  // run out, and says so.
+  const bool interrupted = output().contains("User Interrupted");
+  const bool killed = output().contains("pipeline did not exit after terminate; killing");
+  const bool drained = output().contains("pipeline finished exit=0 status=normal");
+  const bool was_published = !declined() && published();
+  std::cout << "LIVE_ROTATION stopped control=" << rotate->value() << " turned=" << turn
+            << " publication-offered=" << publication_offered << " interrupted=" << interrupted << " killed=" << killed
+            << " drained=" << drained << " published=" << was_published << '\n';
+  // =mask requires the question, no interrupt line and a runner the window did not have to kill: one that ended within
+  // the window's stop time. That it was asked to finish is not held here; the CPU case holds the q. Whether its outputs
+  // are published is the runner's: the NVIDIA application exits with 13 if the mask outlasts its five seconds.
+  if (stop_in_mask)
+    return expect(
+        publication_offered && !interrupted && !killed,
+        "Stop during a rotation's rink mask must ask about publication and ask the runner to finish, and the "
+        "runner must end by itself");
+  return expect(
+      publication_offered && !interrupted && drained && was_published,
+      "Stop must ask about publication, ask the runner to finish, and publish the run's outputs");
+}
+
 // Exercise the real native owner through Qt's transport controls. This runs in
 // the same copied-game sandbox as the archive E2E, but deliberately has no file
 // outputs or telemetry because those correctly prohibit local source seeking.
@@ -24781,6 +25008,449 @@ bool test_stitch_rotation_export_inheritance() {
       "The reopened inherited-rotation test run must retire on ordinary Stop");
 }
 
+// The rink mask of an output the Rotation control turned during Play. The stitcher announces it as it announces
+// a launch's calibration: the mask's start and completion and then the calibration's completion, and of a
+// later turn of the same run the start alone. No runner restarts playback for it. The fake runner prints
+// those records around its acknowledgment of the stitcher's epoch. The window must leave them to the
+// rotation: no pending calibration, no progress window, publication offered at Stop. The same records with no
+// rotation of the run behind them are a calibration found in the running pipeline, as before, and a pending
+// calibration reads its own records whatever the Rotation control did meanwhile.
+bool test_live_rotation_rink_mask() {
+  QTemporaryDir games;
+  QTemporaryDir outputs;
+  QTemporaryDir gate;
+  if (!games.isValid() || !outputs.isValid() || !gate.isValid())
+    return false;
+  const QByteArray original_root = qgetenv("HM_GAME_DIR");
+  const QByteArray original_output = qgetenv("HM_OUTPUT_WORK_DIR");
+  const QByteArray original_completion = qgetenv("HSTREAM_UI_TEST_COMPLETE_CALIBRATION");
+  const QByteArray original_release = qgetenv("HSTREAM_UI_TEST_PLAYBACK_RESTART_RELEASE_FILE");
+  const auto restore_variable = [](const char* name, const QByteArray& value) {
+    if (value.isNull())
+      qunsetenv(name);
+    else
+      qputenv(name, value);
+  };
+  auto restore = absl::MakeCleanup([&] {
+    restore_variable("HM_GAME_DIR", original_root);
+    restore_variable("HM_OUTPUT_WORK_DIR", original_output);
+    restore_variable("HSTREAM_UI_TEST_COMPLETE_CALIBRATION", original_completion);
+    restore_variable("HSTREAM_UI_TEST_PLAYBACK_RESTART_RELEASE_FILE", original_release);
+  });
+  const QString restart_release = gate.filePath("restart");
+  qputenv("HM_GAME_DIR", games.path().toLocal8Bit());
+  qputenv("HM_OUTPUT_WORK_DIR", outputs.path().toLocal8Bit());
+  // The first launch calibrates, and holds its playback restart until the gate file exists.
+  qputenv("HSTREAM_UI_TEST_COMPLETE_CALIBRATION", "1");
+  qputenv("HSTREAM_UI_TEST_PLAYBACK_RESTART_RELEASE_FILE", restart_release.toLocal8Bit());
+  const QString game = "live-rotation-rink-mask";
+  const fs::path directory = fs::path(games.path().toStdString()) / game.toStdString();
+  const fs::path config = directory / "_hockeymon/config.yaml";
+  fs::create_directories(config.parent_path());
+  std::ofstream(config) << "hstream_ui: {show_crop_dialog: false, show_leveling_dialog: false}\n";
+  HStreamWindow window;
+  window.show();
+  window.openGame(game, false);
+  auto* rotate = require_child<QSlider>(&window, "cameraSlider_Stitch_Rotate_Degrees");
+  auto* start = require_child<QPushButton>(&window, "startPipelineButton");
+  auto* stop = require_child<QPushButton>(&window, "stopPipelineButton");
+  auto* mode = require_child<QComboBox>(&window, "runModeCombo");
+  auto* render = require_child<QCheckBox>(&window, "renderVideoCheck");
+  auto* telemetry = require_child<QCheckBox>(&window, "drivegptCsvCheck");
+  auto* exposure = require_child<QSlider>(&window, "cameraSlider_Exposure_x100");
+  if (!rotate || !start || !stop || !mode || !render || !telemetry || !exposure)
+    return false;
+  for (auto* output : window.findChildren<QCheckBox*>())
+    if (output->objectName().startsWith("outputToggle_"))
+      output->setChecked(false);
+  render->setChecked(false);
+  // A run that records telemetry has something to publish, so Stop asks.
+  telemetry->setChecked(true);
+  mode->setCurrentIndex(mode->findData("program"));
+  if (!HStreamWindowTestAccess::savePreset(&window))
+    return false;
+  const int saved_rotation = rotate->value();
+
+  const QString mask_started =
+      "HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface in the stitched panorama";
+  const QString mask_complete =
+      "HSTREAM_CALIBRATION stage=rink-mask status=complete message=Ice surface calibration is ready";
+  const QString calibration_complete =
+      "HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration is complete";
+  const QString calibration_failed =
+      "HSTREAM_CALIBRATION stage=calibration status=failed message=INTERNAL: Rink model inference failed";
+  const QString playback_restarted =
+      "HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted";
+  const QString mask_pass = mask_started + "|" + mask_complete + "|" + calibration_complete;
+  const auto log = [&] { return window.logText(); };
+  const auto pending = [&] { return HStreamWindowTestAccess::calibrationPending(&window); };
+  const auto waiting = [&] { return HStreamWindowTestAccess::waitingForPlaybackRestart(&window); };
+  const auto progress_window = [&] {
+    auto* dialog = window.findChild<QDialog*>("stitchCalibrationDialog");
+    return dialog && dialog->isVisible();
+  };
+  // Counts of lines in the runtime log view, which keeps its last 2000 (this case logs about 1150): the window's claims
+  // of a calibration and its masks left to the rotation, the runner's printed records and its q.
+  const auto claims = [&] { return log().count("running pipeline discovered stitching calibration at stage"); };
+  const auto left_to_rotation = [&] {
+    return log().count(
+        "the pipeline is making the turned output's rink mask; playback goes on when the mask is made, with no "
+        "restart");
+  };
+  const auto printed = [&] { return log().count("test stitcher records printed"); };
+  const auto finishes = [&] {
+    return log().count(QRegularExpression("stdin:q$", QRegularExpression::MultilineOption));
+  };
+  const auto saved_calibration = [&] {
+    return YAML::Dump(YAML::LoadFile(config.string())["hstream_ui"]["stitching_calibration"]);
+  };
+  const auto saved_solve = [&] {
+    const YAML::Node saved = YAML::LoadFile(config.string())["hstream_ui"]["stitching_calibration"];
+    return saved["status"].as<std::string>("") + " from " + saved["stale_from"].as<std::string>("");
+  };
+  const auto saved_mask = [&] {
+    return YAML::LoadFile(config.string())["hstream_ui"]["stitching_calibration"]["rink_mask_status"].as<std::string>(
+        "");
+  };
+  const auto retired = [&] {
+    return HStreamWindowTestAccess::pipelineRetired(&window) && window.pipelineStateText() == "STOPPED";
+  };
+  auto cleanup = absl::MakeCleanup([&] {
+    if (!HStreamWindowTestAccess::pipelineRetired(&window)) {
+      activate(stop);
+      QTest::qWaitFor([&] { return HStreamWindowTestAccess::pipelineRetired(&window); }, 5000);
+    }
+  });
+  // Starts a run at the saved rotation and waits until it has processed frames, which is what lets Stop
+  // finish it with q.
+  const auto launch = [&] {
+    rotate->setValue(saved_rotation);
+    return play(&window, start) &&
+        QTest::qWaitFor(
+               [&] {
+                 return window.pipelineStateText() == "PLAYING" &&
+                     HStreamWindowTestAccess::playbackPositionNs(&window) > 0;
+               },
+               10000);
+  };
+  // Has the runner print records: now, or around its acknowledgment of the next epoch.
+  const auto runner_prints = [&](const QString& when, const QString& records) {
+    auto* process = window.findChild<QProcess*>();
+    const QByteArray command = QString("@test-stitcher-records %1 %2\n").arg(when, records).toUtf8();
+    const QString answer = when == "now" ? "test stitcher records printed" : "test stitcher records armed";
+    const auto answers = log().count(answer);
+    return process && process->write(command) == command.size() &&
+        QTest::qWaitFor([&] { return log().count(answer) > answers; }, 5000);
+  };
+  // Turns the Rotation control by a degree and waits for the outcome of its application.
+  const auto turn = [&](const char* outcome) {
+    const int value = rotate->value() + 1;
+    const QString applied = QString("camera control Stitch_Rotate_Degrees=%1 apply=%2").arg(value).arg(outcome);
+    const auto before = log().count(applied);
+    rotate->setValue(value);
+    return QTest::qWaitFor([&] { return log().count(applied) > before; }, 5000);
+  };
+  // The same, and then the records the runner was told to print around the epoch's acknowledgment.
+  const auto turn_with_records = [&] {
+    const auto before = printed();
+    return turn("live") && QTest::qWaitFor([&] { return printed() > before; }, 5000);
+  };
+  // Clicks Stop, gives `answer` if the window asks whether to publish, and says whether it asked.
+  const auto stop_run = [&](QMessageBox::ButtonRole answer, bool* asked) {
+    *asked = false;
+    QTimer question;
+    QObject::connect(&question, &QTimer::timeout, [&] {
+      auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+      if (!dialog || dialog->objectName() != "stopPublicationDialog")
+        return;
+      for (auto* choice : dialog->buttons()) {
+        if (dialog->buttonRole(choice) == answer) {
+          *asked = true;
+          question.stop();
+          choice->click();
+          break;
+        }
+      }
+    });
+    question.start(10);
+    activate(stop, false);
+    question.stop();
+    return QTest::qWaitFor(retired, 10000);
+  };
+  bool asked = false;
+
+  // A launch that calibrates. Its records are its own while it is pending, and it waits for its restart.
+  if (!expect(
+          launch() && QTest::qWaitFor(waiting, 5000) && pending() && progress_window(),
+          "A calibrating launch must wait for its playback restart behind the progress window"))
+    return false;
+  // The Rotation control during that wait: the runner has not acknowledged the epoch yet.
+  if (!expect(turn("pending"), "The Rotation control must be sent to the runner during a pending calibration"))
+    return false;
+  HStreamWindowTestAccess::calibrationOutput(&window, mask_started);
+  auto* rink_stage = require_child<QLabel>(&window, "stitchCalibrationStage_rink-mask");
+  auto* headline = require_child<QLabel>(&window, "stitchCalibrationHeadline");
+  auto* ok = require_child<QPushButton>(&window, "stitchCalibrationOkButton");
+  if (!rink_stage || !headline || !ok)
+    return false;
+  if (!expect(
+          pending() && progress_window() && left_to_rotation() == 0 &&
+              rink_stage->property("calibrationState").toString() == "active",
+          "A pending calibration must read its own rink-mask record while a rotation is in flight"))
+    return false;
+  QFile release(restart_release);
+  if (!release.open(QIODevice::WriteOnly))
+    return false;
+  release.close();
+  if (!expect(
+          QTest::qWaitFor([&] { return !pending() && !progress_window(); }, 5000),
+          "The launch's calibration must complete at its playback restart and close the progress window") ||
+      !expect(
+          QTest::qWaitFor(
+              [&] { return log().contains(QString("Stitch_Rotate_Degrees=%1 apply=live").arg(rotate->value())); },
+              5000),
+          "The runner must acknowledge the epoch once playback has restarted"))
+    return false;
+  // Later launches of this calibrated game print no calibration of their own.
+  qunsetenv("HSTREAM_UI_TEST_COMPLETE_CALIBRATION");
+  qunsetenv("HSTREAM_UI_TEST_PLAYBACK_RESTART_RELEASE_FILE");
+  int claimed = claims();
+  std::string settled = saved_calibration();
+  // A claim that is stopped leaves the game's calibration or its rink mask pending. This puts the saved
+  // calibration back as the run found it, so that the next launch plays.
+  const auto settle = [&] {
+    YAML::Node saved = YAML::LoadFile(config.string());
+    saved["hstream_ui"]["stitching_calibration"] = YAML::Load(settled);
+    return hm::stitching::publish_game_config(directory, YAML::Dump(saved) + "\n").ok();
+  };
+  // Moves another live control, the exposure, and waits for the outcome of its application.
+  const auto expose = [&](const char* outcome) {
+    const int value = exposure->value() + 1;
+    const QString applied = QString("camera control Exposure_x100=%1 apply=%2").arg(value).arg(outcome);
+    const auto before = log().count(applied);
+    exposure->setValue(value);
+    return QTest::qWaitFor([&] { return log().count(applied) > before; }, 5000);
+  };
+  // The run's stitcher announces the turned output's mask after the restart: that one is the rotation's.
+  const bool mask_announced = runner_prints("now", mask_pass);
+  if (const auto screenshot = qEnvironmentVariable("HSTREAM_UI_TEST_ROTATION_MASK_SCREENSHOT"); !screenshot.isEmpty()) {
+    // What the operator has before them once the turned output's mask is made: the screen where the
+    // platform has one, otherwise the window, and beside it the progress window if that is up.
+    QApplication::processEvents();
+    auto* dialog = window.findChild<QDialog*>("stitchCalibrationDialog");
+    const QFileInfo file(screenshot);
+    if (QGuiApplication::platformName() == "xcb") {
+      QGuiApplication::primaryScreen()->grabWindow(0).save(screenshot);
+    } else {
+      window.grab().save(screenshot);
+      if (dialog && dialog->isVisible())
+        dialog->grab().save(file.path() + "/" + file.completeBaseName() + "-progress." + file.suffix());
+    }
+  }
+  if (!expect(
+          mask_announced && !pending() && !waiting() && !progress_window() && claims() == claimed &&
+              left_to_rotation() == 1 && saved_calibration() == settled,
+          "After the restart the same run's rink mask belongs to the rotation it acknowledged"))
+    return false;
+  if (!expect(stop_run(QMessageBox::NoRole, &asked) && asked, "Stop must offer publication after that mask"))
+    return false;
+
+  // The first turn of a run: the mask's start and completion, then the calibration's completion.
+  int rotation_masks = left_to_rotation();
+  if (!expect(launch() && !pending() && !progress_window(), "A calibrated game must play without a calibration") ||
+      !expect(runner_prints("after-epoch", mask_pass), "The runner must take the records of the first turn"))
+    return false;
+  settled = saved_calibration();
+  if (!expect(
+          turn_with_records() && !pending() && !waiting() && !progress_window() && claims() == claimed &&
+              left_to_rotation() == rotation_masks + 1 && saved_calibration() == settled,
+          "The rink mask of the first turn must not become a calibration found in the running pipeline"))
+    return false;
+  // A second turn: the stitcher announces the mask's start alone, and Stop comes while it is being made.
+  if (!expect(
+          runner_prints("after-epoch", mask_started) && turn_with_records() && !pending() && !progress_window() &&
+              claims() == claimed && left_to_rotation() == rotation_masks + 2 && saved_calibration() == settled,
+          "The rink mask of a second turn must not become a calibration found in the running pipeline"))
+    return false;
+  int finished = finishes();
+  if (!expect(
+          stop_run(QMessageBox::YesRole, &asked) && asked && finishes() == finished + 1 &&
+              log().contains("pipeline finished exit=0 status=normal"),
+          "Stop during a rotation's mask must offer publication and let the runner finish its outputs"))
+    return false;
+
+  // The stitcher's thread can print before the runner's main loop acknowledges the epoch.
+  rotation_masks = left_to_rotation();
+  if (!expect(launch() && !pending(), "The game must play without a calibration again"))
+    return false;
+  settled = saved_calibration();
+  if (!expect(
+          runner_prints("before-epoch", mask_pass) && turn_with_records() && !pending() && !waiting() &&
+              !progress_window() && claims() == claimed && left_to_rotation() == rotation_masks + 1 &&
+              saved_calibration() == settled,
+          "A mask announced before the epoch's acknowledgment must belong to the rotation as well"))
+    return false;
+  // A stage no rotation's mask reports is a calibration found in the running pipeline, turn or no turn.
+  if (!expect(
+          runner_prints(
+              "now", "HSTREAM_CALIBRATION stage=features status=started message=Looking for control points") &&
+              pending() && progress_window() && claims() == claimed + 1 && left_to_rotation() == rotation_masks + 1,
+          "A calibration stage other than the rink mask must still be claimed after a turn"))
+    return false;
+  // It is claimed at the stage its record names: the saved solve is stale from there, not only its mask.
+  if (!expect(
+          log().contains("running pipeline discovered stitching calibration at stage features;") &&
+              saved_solve() == "pending from features",
+          "A calibration found in the running pipeline must be claimed at the stage its record names"))
+    return false;
+  if (!expect(
+          stop_run(QMessageBox::YesRole, &asked) && !asked && settle(),
+          "Stop of that claimed calibration must not offer publication"))
+    return false;
+
+  // The other order: the runner acknowledges the turn, and only then does the run find a calibration. The
+  // acknowledgment lasts until the next launch, so it outlasts that claim: once the calibration has completed
+  // at its playback restart, a rink mask the run's stitcher announces is the rotation's again, with no
+  // further turn.
+  claimed = claims();
+  rotation_masks = left_to_rotation();
+  if (!expect(launch() && !pending(), "The game must play without a calibration before a turn that a claim follows"))
+    return false;
+  if (!expect(
+          runner_prints("after-epoch", mask_pass) && turn_with_records() && !pending() &&
+              left_to_rotation() == rotation_masks + 1,
+          "A turn must be acknowledged, and its rink mask left to it, before the run finds a calibration"))
+    return false;
+  if (!expect(
+          runner_prints(
+              "now", "HSTREAM_CALIBRATION stage=features status=started message=Looking for control points") &&
+              pending() && progress_window() && claims() == claimed + 1,
+          "A calibration the run finds after an acknowledged turn must be claimed"))
+    return false;
+  if (!expect(
+          runner_prints("now", calibration_complete + "|" + playback_restarted) &&
+              QTest::qWaitFor([&] { return !pending() && !progress_window(); }, 5000) &&
+              saved_solve() == "complete from " && saved_mask() == "complete",
+          "A calibration claimed after an acknowledged turn must complete at its playback restart"))
+    return false;
+  settled = saved_calibration();
+  if (!expect(
+          runner_prints("now", mask_pass) && !pending() && !waiting() && !progress_window() &&
+              claims() == claimed + 1 && left_to_rotation() == rotation_masks + 2 && saved_calibration() == settled,
+          "An epoch acknowledged before a calibration was claimed must own the rink mask that follows its restart"))
+    return false;
+  if (!expect(
+          stop_run(QMessageBox::NoRole, &asked) && asked,
+          "Stop must offer publication after a mask that followed a claimed calibration"))
+    return false;
+
+  // No rotation in this run: the same records are a calibration found in the running pipeline. It is
+  // claimed and waits for a playback restart, and Stop from there is the Stop of a calibration.
+  claimed = claims();
+  rotation_masks = left_to_rotation();
+  finished = finishes();
+  if (!expect(launch() && !pending(), "The game must play without a calibration after a claim was stopped"))
+    return false;
+  settled = saved_calibration();
+  // Another live control stands for no rotation, neither acknowledged nor still unanswered.
+  auto* process = window.findChild<QProcess*>();
+  if (!expect(
+          expose("live") && process && process->write("@test-delay-runtime-control 400\n") > 0 &&
+              QTest::qWaitFor([&] { return log().contains("test runtime control delay armed"); }, 5000) &&
+              expose("pending"),
+          "The exposure must be applied to the run, and then wait for the runner's delayed answer"))
+    return false;
+  HStreamWindowTestAccess::calibrationOutput(&window, mask_started);
+  if (!expect(
+          pending() && progress_window() && claims() == claimed + 1 && left_to_rotation() == rotation_masks &&
+              saved_mask() == "pending",
+          "A rink mask no rotation caused must still be claimed, whatever other control is in flight"))
+    return false;
+  if (!expect(
+          runner_prints("now", mask_complete + "|" + calibration_complete) && pending() && waiting() &&
+              progress_window() && left_to_rotation() == rotation_masks,
+          "A claimed calibration must wait for a playback restart"))
+    return false;
+  if (!expect(
+          stop_run(QMessageBox::YesRole, &asked) && !asked && finishes() == finished && settle(),
+          "Stop of a claimed calibration must neither offer publication nor finish the runner's outputs"))
+    return false;
+
+  // A turn the runner rejects leaves nothing of the rotation behind, and neither does another control it
+  // acknowledges: the records are claimed, and the calibration completes at its playback restart.
+  claimed = claims();
+  if (!expect(launch() && !pending(), "The game must play without a calibration after that Stop"))
+    return false;
+  process = window.findChild<QProcess*>();
+  if (!expect(
+          expose("live") && process && process->write("@test-reject-runtime-control\n") > 0 &&
+              QTest::qWaitFor([&] { return log().contains("test runtime control rejection armed"); }, 5000) &&
+              turn("failed"),
+          "The runner must acknowledge the exposure and reject the turn"))
+    return false;
+  if (!expect(
+          runner_prints("now", mask_pass) && pending() && waiting() && progress_window() && claims() == claimed + 1 &&
+              left_to_rotation() == rotation_masks,
+          "A rejected turn must not keep the next rink mask from being claimed"))
+    return false;
+  // The runner's main loop answers a turn while that calibration waits for its restart. The acknowledgment
+  // is kept through the wait.
+  if (!expect(
+          turn("live") && pending() && waiting() && claims() == claimed + 1,
+          "A turn must be applied while a claimed calibration waits for its playback restart"))
+    return false;
+  if (!expect(
+          runner_prints("now", playback_restarted) &&
+              QTest::qWaitFor([&] { return !pending() && !progress_window(); }, 5000) && saved_mask() == "complete",
+          "A claimed calibration must complete at its playback restart"))
+    return false;
+  settled = saved_calibration();
+  if (!expect(
+          runner_prints("now", mask_pass) && !pending() && !waiting() && !progress_window() &&
+              claims() == claimed + 1 && left_to_rotation() == rotation_masks + 1 && saved_calibration() == settled,
+          "An epoch acknowledged while a calibration was pending must own the rink mask that follows its restart"))
+    return false;
+  if (!expect(stop_run(QMessageBox::NoRole, &asked) && asked, "Stop must offer publication once it has completed"))
+    return false;
+
+  // A run left to its end after a turn is a completed run, and the window goes on to publish it. The fake
+  // runner commits no completion receipt, which is where that publication stops.
+  const auto unfinished = log().count("one-pass stitching calibration ended before completion");
+  if (!expect(
+          launch() && !pending() && runner_prints("after-epoch", mask_pass) && turn_with_records() && !pending(),
+          "A turn must be applied before the run ends"))
+    return false;
+  process = window.findChild<QProcess*>();
+  if (!expect(
+          process && process->write("@test-exit\n") > 0 && QTest::qWaitFor(retired, 10000) &&
+              QTest::qWaitFor(
+                  [&] { return log().contains("The archive runner did not commit a managed completion receipt"); },
+                  10000) &&
+              log().count("one-pass stitching calibration ended before completion") == unfinished && !progress_window(),
+          "A run left to its end after a turn must be taken for a completed run and go on to publication"))
+    return false;
+  if (auto* dismiss = window.findChild<QPushButton*>("archiveFinalizeOkButton"))
+    activate(dismiss);
+
+  // The mask of a turn failing is reported as a failure of the mask.
+  rotation_masks = left_to_rotation();
+  if (!expect(
+          launch() && !pending() && runner_prints("after-epoch", mask_started + "|" + calibration_failed) &&
+              turn_with_records(),
+          "A turn must be applied before its mask fails"))
+    return false;
+  if (!expect(
+          left_to_rotation() == rotation_masks + 1 && progress_window() &&
+              headline->text() == "Stitching calibration failed" &&
+              rink_stage->property("calibrationState").toString() == "failed" && ok->isVisible(),
+          "A failed rotation mask must be reported in the progress window, at the rink-mask stage"))
+    return false;
+  if (!stop_run(QMessageBox::NoRole, &asked))
+    return false;
+  activate(ok);
+  return expect(!progress_window(), "The failure report must close on OK");
+}
+
 bool test_rink_map_with_late_render() {
   if (QGuiApplication::platformName() != "xcb")
     return expect(false, "Late Render mini-map regression requires the X11 embedded-preview path");
@@ -25693,6 +26363,8 @@ int main(int argc, char** argv) {
       return 1;
     }
     window.show();
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_LIVE_ROTATION"))
+      return run_live_rotation_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
 #ifdef HSTREAM_USE_HIP
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_PROGRAM"))
       return run_amd_program_preview_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
@@ -25791,6 +26463,8 @@ int main(int argc, char** argv) {
     return 0;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_ROTATION_LAUNCH_ONLY"))
     return test_stitch_rotation_launch_draft() && test_stitch_rotation_export_inheritance() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_ROTATION_MASK_ONLY"))
+    return test_live_rotation_rink_mask() ? 0 : 1;
   // The focused detector suite does not need the unrelated hardware memory probe.
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PRECISION_ONLY"))
     return test_detector_precision() && test_detector_model() && test_tiled_detection() ? 0 : 1;
@@ -25890,6 +26564,10 @@ int main(int argc, char** argv) {
     return 1;
   if (!test_stitch_rotation_launch_draft() || !test_stitch_rotation_export_inheritance())
     return 1;
+  if (!test_live_rotation_rink_mask()) {
+    std::cerr << "test_live_rotation_rink_mask failed\n";
+    return 1;
+  }
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_REALTIME_ONLY"))
     return 0;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_OUTPUT_SELECTION_ONLY")) {

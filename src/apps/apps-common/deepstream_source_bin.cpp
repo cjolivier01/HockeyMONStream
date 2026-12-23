@@ -444,6 +444,12 @@ static gboolean uri_playlist_terminal_locked(const NvDsSrcBin* bin) {
   return !bin || bin->uri_list_permanently_ended || (bin->parent_bin && bin->parent_bin->uri_playlist_terminal);
 }
 
+// A bounded run's last pair is committed: no later pair will be, so the paired frontier is final.
+static gboolean uri_playlist_frame_limit_committed_locked(const NvDsSrcParentBin* parent) {
+  return parent && parent->uri_playlist_frame_limit != 0 &&
+      parent->uri_playlist_next_frame_sequence >= parent->uri_playlist_frame_limit;
+}
+
 static void advance_uri_playlist_base_locked(NvDsSrcBin* bin) {
   GstClockTime stop = bin->uri_list_segment_stop;
   if ((stop == GST_CLOCK_TIME_NONE || (bin->config && bin->config->frame_decimation)) &&
@@ -800,11 +806,13 @@ static GstPadProbeReturn gate_uri_playlist_audio_buffer(
 
   GMutex* mutex = uri_playlist_mutex(bin);
   g_mutex_lock(mutex);
+  // A bounded run's frontier stops at its last pair. Audio past it does not wait for a pair that will not come:
+  // it is clipped there, like decoder padding past a chapter's video.
   const auto awaiting_paired_video = [bin, parent, logical_end]() {
     return !uri_playlist_terminal_locked(bin) &&
         (!GST_CLOCK_TIME_IS_VALID(parent->uri_playlist_paired_video_end) ||
          logical_end > parent->uri_playlist_paired_video_end) &&
-        !bin->uri_list_video_eos_seen;
+        !bin->uri_list_video_eos_seen && !uri_playlist_frame_limit_committed_locked(parent);
   };
   // Most audio buffers are already behind the paired frontier and never wait. Building the
   // monitor eagerly would fold the progress token and scan the environment for every one of
@@ -872,6 +880,14 @@ static GstPadProbeReturn gate_uri_playlist_audio_buffer(
     // paired frontier; a nonterminal next chapter will continue from that same logical timestamp.
     audio_limit =
         GST_CLOCK_TIME_IS_VALID(parent->uri_playlist_paired_video_end) ? parent->uri_playlist_paired_video_end : 0;
+  }
+  if (!terminal || drain_terminal_audio) {
+    // Where the audio that leaves this gate ends: this buffer's end, or the frontier it is clipped or dropped at.
+    // A bounded run reads it to know that its audio has reached the last pair's end.
+    const GstClockTime released = audio_limit == GST_CLOCK_TIME_NONE ? logical_end : std::min(logical_end, audio_limit);
+    if (!GST_CLOCK_TIME_IS_VALID(bin->uri_audio_gate_end) || released > bin->uri_audio_gate_end) {
+      bin->uri_audio_gate_end = released;
+    }
   }
   g_mutex_unlock(mutex);
 
@@ -1490,6 +1506,18 @@ gboolean wait_at_uri_playlist_frame_barrier(NvDsSrcBin* bin, guint64 sequence, G
   if (!parent->uri_playlist_exact_pairing_enabled) {
     g_mutex_unlock(&parent->uri_playlist_barrier_mutex);
     return TRUE;
+  }
+  if (parent->uri_playlist_frame_limit != 0 && sequence >= parent->uri_playlist_frame_limit) {
+    // The run's last pair is committed. Park this camera until the application retires the readers: a later
+    // pair would be one more frame in every output, and the audio gate follows the paired frontier.
+    while (!uri_playlist_terminal_locked(bin)) {
+      g_cond_wait_until(
+          &parent->uri_playlist_barrier_cond,
+          &parent->uri_playlist_barrier_mutex,
+          g_get_monotonic_time() + 100 * G_TIME_SPAN_MILLISECOND);
+    }
+    g_mutex_unlock(&parent->uri_playlist_barrier_mutex);
+    return FALSE;
   }
   bin->uri_list_frame_ready_sequence = sequence;
   bin->uri_list_released_video_end = logical_video_end;
@@ -3208,6 +3236,7 @@ static void init_uri_playlist(NvDsSrcBin* bin, NvDsSourceConfig* config) {
   bin->uri_audio_eos_seen = FALSE;
   bin->uri_terminal_audio_drain_pending = FALSE;
   bin->uri_terminal_audio_cutoff = GST_CLOCK_TIME_NONE;
+  bin->uri_audio_gate_end = GST_CLOCK_TIME_NONE;
   bin->uri_list_video_eos_seen = FALSE;
   bin->uri_list_pads_complete = FALSE;
   bin->uri_list_boundary_handled = FALSE;
@@ -4783,6 +4812,7 @@ gboolean create_multi_source_bin(guint num_sub_bins, NvDsSourceConfig* configs, 
   bin->uri_playlist_barrier_initialized = TRUE;
   bin->uri_playlist_next_frame_sequence = 0;
   bin->uri_playlist_paired_video_end = GST_CLOCK_TIME_NONE;
+  bin->uri_playlist_frame_limit = 0;
   bin->has_uri_playlist = uri_playlist_source_count > 0;
   bin->uri_playlist_exact_pairing_enabled = uri_playlist_source_count == 2;
   bin->uri_playlist_terminal = FALSE;
@@ -5087,6 +5117,63 @@ gboolean configure_uri_playlist_initial_offsets(
     }
   }
   return configured;
+}
+
+gboolean set_uri_playlist_frame_limit(NvDsSrcParentBin* bin, guint64 frames) {
+  if (!bin || !bin->uri_playlist_barrier_initialized || !bin->uri_playlist_exact_pairing_enabled || frames == 0) {
+    return FALSE;
+  }
+  if (bin->bin) {
+    GstState state = GST_STATE_VOID_PENDING;
+    GstState pending = GST_STATE_VOID_PENDING;
+    (void)gst_element_get_state(bin->bin, &state, &pending, 0);
+    if (state > GST_STATE_READY || (pending != GST_STATE_VOID_PENDING && pending > GST_STATE_READY)) {
+      return FALSE;
+    }
+  }
+  g_mutex_lock(&bin->uri_playlist_barrier_mutex);
+  // A bound counts from pair zero, so it is set before the barrier has committed one.
+  const gboolean pristine = !bin->uri_playlist_terminal && bin->uri_playlist_next_frame_sequence == 0;
+  if (pristine) {
+    bin->uri_playlist_frame_limit = frames;
+  }
+  g_mutex_unlock(&bin->uri_playlist_barrier_mutex);
+  return pristine;
+}
+
+UriPlaylistFrameLimitState uri_playlist_frame_limit_state(NvDsSrcParentBin* bin, guint64* frames) {
+  if (frames) {
+    *frames = 0;
+  }
+  if (!bin || !bin->uri_playlist_barrier_initialized) {
+    return URI_PLAYLIST_FRAMES_UNBOUNDED;
+  }
+  g_mutex_lock(&bin->uri_playlist_barrier_mutex);
+  const guint64 limit = bin->uri_playlist_frame_limit;
+  if (frames) {
+    *frames = limit;
+  }
+  UriPlaylistFrameLimitState state = URI_PLAYLIST_FRAMES_UNBOUNDED;
+  if (limit != 0) {
+    // A pair is committed at the barrier while a camera thread may still be between the barrier and its mux
+    // sink pad, and the audio up to the pair's end may not have left its gate. Retiring the readers in that
+    // window could flush one half of the last pair, or cut the audio short of it.
+    const std::vector<NvDsSrcBin*> sources = uri_playlist_sources(bin);
+    const GstClockTime frontier = bin->uri_playlist_paired_video_end;
+    const bool delivered =
+        uri_playlist_frame_limit_committed_locked(bin) && !sources.empty() &&
+        std::all_of(sources.begin(), sources.end(), [limit, frontier](const NvDsSrcBin* source) {
+          const bool video = source->uri_list_mux_delivered_sequence != G_MAXUINT64 &&
+              source->uri_list_mux_delivered_sequence + 1 >= limit;
+          const bool audio = source->uri_audio_link_count == 0 || source->uri_audio_eos_seen ||
+              (source->uri_list_pads_complete && !source->uri_audio_has_pad) ||
+              (GST_CLOCK_TIME_IS_VALID(source->uri_audio_gate_end) && source->uri_audio_gate_end >= frontier);
+          return video && audio;
+        });
+    state = delivered ? URI_PLAYLIST_FRAMES_DELIVERED : URI_PLAYLIST_FRAMES_PENDING;
+  }
+  g_mutex_unlock(&bin->uri_playlist_barrier_mutex);
+  return state;
 }
 
 gboolean configure_uri_playlist_initial_position(NvDsSrcParentBin* bin, guint64 start_time_ns) {

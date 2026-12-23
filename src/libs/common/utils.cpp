@@ -53,7 +53,9 @@ std::tuple<size_t, size_t> resize_to_fit(size_t origWidth, size_t origHeight, si
   return {newWidth, newHeight};
 }
 
-uint64_t hhmmss_to_nanoseconds(const std::string& hhmmss_string) {
+namespace {
+// The seconds a time string names: each field read with std::stod and the fields added up in double.
+long double hhmmss_seconds(const std::string& hhmmss_string) {
   std::vector<std::string> tokens;
   size_t start = 0;
   size_t pos = 0;
@@ -99,7 +101,12 @@ uint64_t hhmmss_to_nanoseconds(const std::string& hhmmss_string) {
   } else {
     throw std::invalid_argument("Invalid time string format: " + hhmmss_string);
   }
+  return seconds;
+}
+} // namespace
 
+uint64_t hhmmss_to_nanoseconds(const std::string& hhmmss_string) {
+  const long double seconds = hhmmss_seconds(hhmmss_string);
   // Convert seconds to nanoseconds.
   constexpr long double kNanosecondsPerSecond = 1000000000.0L;
   const long double nanoseconds = seconds * kNanosecondsPerSecond;
@@ -107,6 +114,18 @@ uint64_t hhmmss_to_nanoseconds(const std::string& hhmmss_string) {
     throw std::out_of_range("Time string is too large: " + hhmmss_string);
   }
   return static_cast<uint64_t>(nanoseconds);
+}
+
+uint64_t seconds_to_nearest_nanoseconds(long double seconds) {
+  const long double nanoseconds = seconds * 1000000000.0L;
+  if (!std::isfinite(nanoseconds) || nanoseconds < 0 || nanoseconds > std::numeric_limits<int64_t>::max()) {
+    throw std::out_of_range("Time is outside the nanosecond clock");
+  }
+  return static_cast<uint64_t>(std::llroundl(nanoseconds));
+}
+
+uint64_t hhmmss_to_nearest_nanoseconds(const std::string& hhmmss_string) {
+  return seconds_to_nearest_nanoseconds(hhmmss_seconds(hhmmss_string));
 }
 
 int64_t stitch_frame_time_to_nanoseconds(const std::string& value) {

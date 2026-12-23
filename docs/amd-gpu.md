@@ -97,8 +97,13 @@ built, in a Program run as in a benchmark, as the shared stitcher element
 does. See [stitching benchmark](stitching-benchmark.md).
 
 AMD Program accepts `--clip-end-time` in seconds or `HH:MM:SS[.fraction]`.
-It resolves the absolute boundary against the explicit start or saved Playback
-start and includes the first completed frame whose timestamp reaches it.
+It resolves the boundary against the explicit start or saved Playback start
+into a length, and delivers what a time limit of that length delivers: the
+pairs whose time from the run's first pair is less than the length, and no
+pair after them. Both AMD runners and the NVIDIA runner count them with
+`media/ClipFrames.h`, so a clip holds the same number of frames on each. The
+rule is under
+[which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds).
 A bounded run reports `HSTREAM_CLIP_RESULT` with `end-boundary`, `source-eos`
 or `interrupted`. If both limits are present, `--time-limit` must cover the
 requested clip. Sources that end earlier drain the available audio and video.
@@ -1500,8 +1505,12 @@ view on the cylindrical recording. All three hosts retained the 159 control
 points and produced the same 2,047×1,114 panorama. The two project files, six
 maps, seam, panorama and both input stills matched byte for byte and kept
 their hashes through a second Stitched playback. Each Radeon played 60 frames
-in one second. The NVIDIA sink rendered 62 and dropped zero. Exact timed-clip
-archive lengths still need qualification. The other saved-view edits follow.
+in one second. The NVIDIA sink rendered 62 and dropped zero. The two counts
+differ because the NVIDIA runner then let the pairs in its graph follow the
+one that reached the limit. The sink counts were not taken again. The
+archives of a bounded run now hold the same frames on both backends
+([which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds)).
+The other saved-view edits follow.
 
 ### Saved-view edits on AMD
 
@@ -2281,6 +2290,38 @@ preview drops old monitor-only PCM when its bounded appsrc fills. Archive audio
 always retains samples. Blocking audio pushes and mux EOS have cancellable
 waits. All PCM work is CPU audio work; video stays GPU-resident.
 
+Paced AMD playback differs from NVIDIA's in what it does with a late picture.
+By the code, every paced NVIDIA sink is told to keep late pictures
+(`max-lateness=-1`, QoS off: `deepstream_sink_bin.cpp`, `PipelineApp.cpp`,
+`PreviewRouteGraph.cpp`); no GStreamer log of an NVIDIA run was taken. The AMD
+preview's `glimagesink` keeps GStreamer's lateness limit, 5 ms with QoS on,
+because `VaProgramSink` sets neither: a picture that is later than that by the
+pipeline's clock when it reaches the renderer is dropped, but for the first
+after a start and for one that comes more than a second after the last one
+drawn, and a picture that reaches the renderer in time is drawn however far
+the clock has run by then. That clock is the sound monitor's. On a monitor
+that keeps no time the difference is total. ALSA's null device takes sound as
+fast as it is written: in a sample with GStreamer's test sources on the 780M's
+host, with GStreamer 1.28.2, it took 6.4 s of sound in 11 ms. Its clock ran
+further still: 58 minutes in that sample's first 27 ms, and 640 to 700 hours
+by the end of a candidate's passage of 20 s. On that host a candidate's paced
+preview on the bare null device drew two pictures and then stood still, in
+each of four logged runs. Three of them played their passage of 1,199 pictures
+to the end and stood on the second picture for 28 to 43 s; the fourth was
+stopped once the second was seen. On an RTX 4090 a null device left the
+preview running ahead of the recording instead: in four runs the two
+front-buffer pictures a run captured, asked for 0.8 s apart, were 1.03 to
+1.08 s of the recording apart, 1.3 to 1.4 times its pace, where fifteen runs
+with a sound output that keeps time gave 0.92 to 0.99 times.
+[Match editing](#match-editing) has the runs. The desktop's telemetry-only
+check writes a null device for itself, behind a linear PCM wrapper, when it is
+given no `ALSA_CONFIG_PATH`; a candidate's paced preview on that text drew two
+pictures as well. That check and the Stitching Experiments dialog test's real
+modes read the runner's records and count frames; neither compares pictures,
+so neither sees a preview that stands still. How often a picture is more than
+5 ms late on a device that keeps time was not measured. Neither sink is
+changed yet.
+
 The shared CPU device regression checks every unique PCM sample across AAC/video
 boundaries, processing stalls, queued pause/resume and READY reconstruction. It
 also verifies exact archive samples/PTS, cancellation and history/device bounds.
@@ -2389,8 +2430,56 @@ positive integer, a new pause advances the generation, and resume must match it.
 A successful output state change precedes the `HSTREAM_PROCESS_PAUSE` acknowledgment.
 All output pipelines pause their clocks, and the producer waits without any
 source/audio/output operation deadline in flight. The desktop may then SIGSTOP
-the process until SIGCONT followed by the matching resume command. Preroll can
-remain pending while paused; resume supplies the remaining input.
+the process until SIGCONT followed by the matching resume command. Each
+output's pipeline has finished changing state when the pause is acknowledged,
+and again when the resume is, whatever its sink holds.
+
+No sink of an output changes state asynchronously, and `VaProgramSink` asks its
+pipeline for a state only when none is pending. A GStreamer pipeline with a
+state change pending only notes a request for the state that change is going
+to, for a higher one or for its next one, and does nothing else. A request for
+a state below the one the change is passing through is carried out at once,
+which is why READY and NULL always got an output out. The first kind lost a
+pause in two ways. A renderer answered a pause asynchronously, and with no
+picture in it the pause stayed pending until one came. The resume then left
+the sound sink paused, where its device may not start, and a paced preview with
+sound ended at `Program audio device refused resume`. A sound device that keeps
+no time made that the usual case, because every picture leaves the renderer as
+it comes. A device that keeps time loses the run the same way once the last
+picture given has been shown, as master's sink did in the sink test. No paused
+run of either runner on such a device was lost; that they pause within moments
+of giving a pair would explain it, and was not measured. The other way was a
+pause between the arrival of an output's first picture and the pipeline's own
+step from its asynchronous start to PLAYING: it was never carried out, the sink
+went on waiting in PAUSED, and the output ended at `Program output did not
+finish EOS`.
+
+So an output's own sink has `async` off, as its sound sink always had: for a
+preview, the discard output and the archives alike. Its pipeline waits in
+PAUSED until its timeline's first picture is in that sink, or the end of a
+stream that has none, and plays from the owner's next call that looks at the
+pipeline, which a call that only reads the preview's counters or hides it does
+not; an owner that is waiting is woken for it. So the clock still starts with
+the first picture, at the output's creation and after a seek. For a runner
+that call is the next pair's, where the sink's own preroll used to start the
+clock as the picture came. A first picture that came to a clock already
+running would be late by its way to the sink, and a renderer that drops late
+pictures would drop it and every late picture after it: its rule of one late
+picture a second needs a picture it has rendered. A pause or a resume before
+the timeline's first picture is in the sink changes nothing in the pipeline. A
+state change that does not complete in its call ends the output with `Program
+output left a state change pending`.
+
+`va_program_sink_test` makes each of the two happen. It gives a preview its
+pictures one at a time, each when the one before has left the graph, then
+pauses and resumes it: unpaced, paced to the system clock, and paced to a sound
+device without a clock. And it asks for a pause while the thread that posts a
+pipeline's ASYNC_DONE is held. A pipeline whose sinks are not asynchronous
+posts one only when a sink commits a state from its streaming thread while the
+pipeline is changing it, and the test lets that poster go after two seconds.
+With the sink as it was, the first ends at the refused resume and the second
+with the pause left pending. The lifecycle harness's `preview_realtime` plays
+a paced run with its audio to that device through two pauses on both runners.
 
 `@set-render-audio-muted 0|1` changes only preview volume and emits the existing
 `HSTREAM_RENDER_AUDIO` acknowledgment with its branch count. Archive PCM and
@@ -2453,6 +2542,271 @@ preserves the caller's VA/MIGraphX search paths; the CLI then selects the privat
 VA runtime and MIGraphX core itself. It does not stage
 DeepStream plugins/libraries and uses a separate GStreamer registry. Installed
 runtime packaging remains pending.
+
+### Stitching Experiments candidates
+
+The ROCm desktop's **Stitching experiments…** dialog is the NVIDIA desktop's.
+None of it is compiled out, and its runner is the AMD CLI. It starts the same
+two launches in both builds:
+
+- A candidate's solve is `hstream-cli --stitching-calibration-only
+  --enable-sinks=FAKE -t=1` on the candidate's private game, with the
+  candidate's owner (`--clean-expected-invalidation-id` and
+  `HSTREAM_CALIBRATION_INVALIDATION_ID`) and its reference
+  (`--stitch-frame-time`). The AMD CLI resumes the pending generation the
+  dialog staged, cleans from the control points and runs the calibration graph
+  of [AMD stitching calibration graph](#amd-stitching-calibration-graph), then
+  plays one second into the fake sink.
+- A candidate's moving comparison is the same mode with `RENDER`,
+  `--render-realtime` and the dialog's window as the Stitched channel
+  (`--ui-preview-windows=stitched:XID --ui-preview-active=stitched`). The
+  completed alignment is reused: the launch runs no matching and no map
+  render.
+
+Promotion, the experiment store, frame inspection and the saved still are CPU
+code in the desktop. `stitching_experiment_dialog_test` parses the solve and
+the preview it captured from the dialog with the AMD option parser
+(`AmdPipelineOptions`), in every build that has the test, and fails on an
+option that parser does not know or reads differently.
+
+A game the AMD CLI calibrated by itself holds a completed calibration whose
+generation claim records the feature size, and no
+`stitching.control_point_resolution` of its own. The dialog's row for the
+main calibration failed on such a game in either build of the desktop
+(`Unable to inspect the main calibration: invalid node`), which left the
+editor disabled. It now reports the size the claim records. The NVIDIA CLI by
+itself records no completed calibration, so a game it calibrated has no Main
+row and never met the failure.
+
+The dialog test's real modes read either runner's records. A run that
+completed says `App run successful` on NVIDIA and `HSTREAM_AMD_COMPLETE
+frames=N` here, and the Stitched channel's first picture is `HSTREAM_PREVIEW
+channel=stitched status=ready ... message=First GPU frame presented`, where
+NVIDIA writes the message in lower case. `docs/stitching-experiments.md` has
+the commands.
+
+On the Radeon 780M and the RX 9060 XT the test's `--gpu-smoke` mode solved two
+one-frame candidates of a two-chapter recording in their private games (60
+frames each into the fake sink), replayed five seconds of each with pacing on
+(300 frames), promoted one, after which each of the game's 13 stitching
+artifacts, the generation identity apart, was the selected candidate's file,
+and then played five seconds of
+Program on the promoted maps without capturing or matching again: 300 frames,
+with 7,054 and 7,065 track observations. The game had been calibrated
+by the AMD CLI alone, with a 2,048-pixel canvas limit. On the 780M the two
+previews were drawn in the dialog's own window on a virtual X11 display, the
+second at 1904×624; the saved log begins after the first one's size. The RX
+9060 XT host's virtual display takes none of the AMD
+preview's pictures (the preview's source ends as `not-negotiated`, as the
+desktop check there does), so its previews ran with
+`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, at 1586×512 and 1588×512: a preview is
+fitted to its candidate's canvas.
+An unattended run also needs a null ALSA device that suits the host's
+GStreamer, as [Desktop Program preview](#desktop-program-preview) describes:
+with the bare `null` device the preview on the RX 9060 XT host never showed a
+picture. The 780M's previews here ran with that bare device. These modes read
+the runner's records and count the frames they name; they compare no
+pictures. [Match editing](#match-editing) later found that a paced preview on
+that device, on that host, draws two pictures of its passage and then stands
+still.
+
+`--gpu-preview-recovery`, `--gpu-browse` and `--gpu-cancel` passed on both
+GPUs. A second candidate selected during a preview did not replace the
+running one, Stop cleared the candidate's process owner, and a looped passage
+restarted under a new owner. Stop and Close end a preview with the runner's
+`q` command, which the dialog writes with its newline: the AMD runner
+executes a command when its line ends. A passage stopped while it played
+ended with the runner's own `HSTREAM_AMD_COMPLETE`, 0.34 and 0.35 s after
+Stop on the 780M and 0.86 and 0.59 s after it on the RX 9060 XT. Without the
+newline the picture went on for the dialog's three seconds and the runner was
+then killed. A finished candidate's saved panorama, its
+captured pair and its runner log opened while the next candidate solved, and
+Edit matches became available once the batch was idle. Cancel batch during
+the first solve ended the AMD runner with `CANCELLED: Stitching calibration
+cancelled` and exit status 130; nothing stayed claimed, and both candidates
+solved when the batch was started again. The NVIDIA runner on an RTX 4090
+was still alive after the dialog's three seconds in four of six runs, was
+killed, and its candidate was kept as `Process group still active; workspace
+retained`; in the other two it ended in time. Those are counts and no rate:
+the last runs were repeated until the runner was killed. `--gpu-cancel` fails
+on the retained row, and `--gpu-cancel-accept-retained` accepts it once no
+game stays claimed. `--gpu-cancel` also reads the dialog's line for the
+cancelled candidate, because a row reads Cancelled for a killed runner too
+when the dialog confirms its stop. At first the mode took either runner's
+interrupt status, 130 or 0. So it passed on both Radeons with `Candidate 1:
+Cancelled; Runner exited 130`, and on the RTX 4090 in four runs, two of each
+cancel mode, with `Runner exited 0`. It now requires the status of the runner
+its build has, 130 in a ROCm build and 0 in an NVIDIA one. With that it passed
+on the 780M (130) and on the RTX 4090 once in each cancel mode (0); the RX
+9060 XT was not run again. Since the mode reads the line it has run six times
+on the RTX 4090, three times in each cancel mode, and the runner ended in time
+in each. With a dialog that kills its solving runner instead of interrupting
+it, the row on the 780M still read Cancelled, with `Runner exited 137`: the
+mode failed there and `--gpu-cancel-accept-retained` passed.
+
+With the same Hugin 2023.0.0 binaries and libraries, the two Radeons produced
+the same bytes for both candidates: both stills, both projects with their
+control points, the six maps, the seam and the panorama. The RTX 4090's
+candidates differ from them: from the start of a recording the NVIDIA
+source's first synchronized pair is one frame earlier than the AMD source's
+in both cameras, so the solve matches other stills. The 100-point candidate
+has 100 control points on all three GPUs, the 150-point candidate 147 on the
+RTX 4090 and 150 on the Radeons. The panorama line is the same (2047×619,
+207°). The cameras' pitch differs by at most 0.08° and their yaw by at most
+0.73°; their roll is zero in all six projects.
+
+What is still refused or unchecked on AMD:
+
+- **The moving comparison is slower than the recording.** Pacing keeps a
+  passage from running ahead of the recording, and neither GPU keeps up with
+  it: five seconds of the 59.94-frame recording played at about 28 frames a
+  second on the 780M, in its window (11 s), and at about 49 on the RX 9060
+  XT, offscreen (6.3 s).
+- **Closing the dialog during a preview** is held by the dialog test's CPU
+  case alone; no real mode closes during a passage.
+- **Stop while a preview's runner is still starting** has no hardware run
+  here. By the code, the command waits in the runner's input until its command
+  loop begins; the runner then ends with `HSTREAM_AMD_COMPLETE frames=0`, as
+  `amd_stitched_playback_test` requires of a command queued before a run, and
+  also prints `HSTREAM_CALIBRATION stage=playback-restart status=failed
+  message=Playback did not start`, which the dialog does not read for a
+  preview. A runner more than three seconds from that loop is killed by the
+  dialog first, as before. The dialog test holds the dialog's side of both
+  with a fixture runner that sleeps before it reads its command.
+- **The player frame scan.** The AMD CLI has none of
+  `--stitching-player-scan-*` and no `--stitching-materialize-selected-frames`.
+  With **Prefer player-rich frames** checked, which is the dialog's default
+  for more than one frame, the ordinary baseline row completes with its ice
+  mask and the Players row fails at its scan with the runner's own words,
+  `INVALID_ARGUMENT: Unknown option --stitching-player-scan-output=...`.
+  Uncheck it, or solve from one frame, to queue ordinary candidates only.
+- **The distributed workflow.** `hstream-experiment-task` still refuses
+  every GPU stage on a ROCm profile, as the paragraph on distributed
+  Stitching Experiments above says. The dialog's own local batch does not go
+  through that task.
+
+### Match editing
+
+`stitching_match_editor_e2e`, the match editor's real-media check, builds for
+ROCm, and `GPU_TYPE=amd scripts/test_stitching_match_editor_e2e.sh GAME` runs
+it with the AMD CLI as its runner. `docs/stitching-experiments.md` has the
+command, the backend selection and what the check reads. Nothing in the
+workflow is AMD's own code: the editor, the match sets and the edited
+candidate are the desktop's CPU code, and an edited set's recalibration is one
+more candidate solve. The AMD CLI resumes the generation the dialog staged,
+and the shared `hmstitcher` loads the candidate's retained pairs with the
+saved matches (`reusing 2 retained frame pairs with manual matches; automatic
+matching is bypassed`) and captures no frame.
+
+On the Radeon 780M and the RX 9060 XT the check passed, at a calibration
+reference of one minute into a two-chapter recording. The AMD CLI solved an
+automatic candidate of two pairs. The check opened its matches, moved one
+endpoint by 1.25 pixels, deleted a match of each pair through the editor's
+controls and saved the Manual candidate, and the AMD CLI recalibrated that in
+its private game from the same four stills: 198 control points for 99 and 99
+matches. The candidate's preview then showed three different pictures in the
+dialog's window by the default screen capture, each more than half a second
+after the one before (582 and 555 ms on the 780M, 721 and 570 ms on the RX
+9060 XT). Stop ended the runner with its own `HSTREAM_AMD_COMPLETE` (46 and
+87 frames into the passage), the candidate was promoted, the promoted Main
+reopened in the editor with the saved set, and the leveling preview rendered.
+The 780M's run was the script's, given no `GPU_TYPE` (`Passed; logs and
+screenshots: ...`). The RX 9060 XT's was the check by itself, on a game on
+the NFS home; the script had passed there, with `GPU_TYPE=amd`, when the
+check still asked for two pictures. The check's `main` mode, which edits the
+matches a promoted Main already has, passed on the 780M (196 control points
+for 98 and 98 matches), and on the RX 9060 XT before that same change.
+
+With the same Hugin 2023.0.0 binaries and libraries the two Radeons made the
+same edit of the same stills and solved it to the same bytes: both stills,
+both projects, the six maps, the seam and the panorama. The two sets'
+fingerprints differ all the same, also where the two games were at the same
+path and their source contexts therefore the same: a set names its input
+bundle, the bundle's manifest records each still's source file by its path in
+the candidate's private game, and that game lies under a session directory
+with a random name.
+
+One edit of one saved game gave the same on all three GPUs. An RTX 4090
+promoted an edited candidate; that game's saved state was restored at the same
+local path on each host, and the `main` mode edited the promoted Main there.
+The RTX 4090, the 780M and the RX 9060 XT saved the same set, by fingerprint,
+and solved it to the same twelve files. In the default scenario the RTX 4090's
+automatic candidate is of other stills, as for any fresh solve: at a reference
+of one minute its two pairs are the frames at 60.010 and 59.993 s (left and
+right) and at 60.027 and 60.010 s, and the Radeons' are those at 60.027 and
+60.010 s and at 60.043 and 60.027 s, one frame later in both cameras. A
+candidate that is edited captures nothing, so that difference reaches a
+Manual candidate only through the automatic set it was edited from.
+
+What an unattended run needs of its host:
+
+- **A display whose root window holds what its clients draw.** The default
+  capture asks the X server for the root window's pixels at the dialog's
+  window. Xvfb is such a display on the 780M's host (GStreamer 1.28.2, Mesa
+  26.0). On the RX 9060 XT's host (GStreamer 1.24.2, Mesa 25.2) Xvfb takes
+  none of the preview's pictures, and the check ends at `Preview retired
+  before changing pixels were captured`. An accelerated X11 display on that
+  host is sway on its headless backend, with the GLES2 renderer on the AMD
+  render node and its own Xwayland forced. That Xwayland is rootless: it keeps
+  nothing in its root window, a read of it with `xwd` fails, and the check was
+  not run on it. The check passed there on a second Xwayland started without
+  `-rootless` inside the same sway, which is one Wayland window with a root of
+  its own, accelerated by the Radeon. That server has to load the system's
+  Mesa: with the loader's first choice on that host, the vendor package's, it
+  aborts at its start.
+- **A sound device that keeps time.** A candidate's passage is paced, its
+  clock is the sound device's (`common/PacedPlayback`), and the AMD preview
+  drops a late picture ([Program audio on AMD](#program-audio-on-amd)).
+  PipeWire's default device, a dummy output on both hosts, keeps time. The
+  dialog starts every runner muted (`HSTREAM_RENDER_AUDIO_MUTED=1`), so by the
+  code the stream on ALSA's default device is silent; with PipeWire the
+  session manager records the stream all the same, as an entry for
+  `PipeWire ALSA [hstream-cli]` at default values in WirePlumber's saved state
+  (`~/.local/state/wireplumber/`). ALSA's bare `null` device keeps no time. It
+  takes sound as fast as it is written: a sample with GStreamer's test sources
+  on the 780M's host, with GStreamer 1.28.2, had it take 6.4 s of sound in
+  11 ms. GStreamer's own logs of four previews on that device there agree on
+  the clock. The pipeline's is the sound sink's, and it ran far ahead even of
+  the sound: 23 hours four seconds into one process, 640 to 700 hours by the
+  end of a passage. The window's renderer drew the first picture and dropped
+  what came next as late, one picture in three runs and 39 in the fourth.
+  Seconds later one more picture reached it, between one and 29 hours late by
+  that clock, and was drawn all the same. GStreamer's base sink draws a late
+  picture when the last one it drew is more than a second older, and three of
+  the four logs have its warning for that, `A lot of buffers are being
+  dropped.` That picture's quality-of-service message put the mark hours past
+  the passage's end, and `glupload`, upstream of the renderer, skipped every
+  picture after it. Three of the four runs played their passage to the end: of
+  its 1,199 pictures the renderer drew two, 4 to 15 s apart, and stood on the
+  second for 28 to 43 s, while the runner's Program output took all 1,199. The
+  fourth was stopped 175 pictures in by the check, which then still passed on
+  two pictures. A fifth logged run, on the null device behind a linear PCM
+  wrapper, which is the text the desktop's telemetry-only check writes for
+  itself, went the way of the three: the clock read 93 hours at the end, and
+  the renderer drew two pictures, 2 s apart. In two earlier runs on the bare
+  device, whose GStreamer logs were not kept, the check's first and last
+  captures of the window were the same file. The check asks a screen capture
+  for three different pictures, so it fails such a preview once the passage is
+  over, at whichever of its ownership checks first sees the runner gone:
+  `Preview retired before changing pixels were captured`, `Preview PID no
+  longer has its exact native process token` or `Preview runner retired or
+  changed under its process guard`. When it asked for two, it passed one such
+  run.
+  The 780M previews of
+  [Stitching Experiments candidates](#stitching-experiments-candidates) ran
+  with the bare device; that record counts the frames the runner's outputs
+  took and compares no pictures.
+
+What the check does not hold on AMD:
+
+- **The `native-gl-front` capture** is the NVIDIA runner's. It reads the
+  renderer's front buffer through `@capture-preview-frame`, which no AMD
+  runner answers, so an AMD run has the default screen capture alone and
+  needs the display above. A ROCm build of the check refuses the capture at
+  its start and says why.
+- **The reviewed-matches and failed-candidate routes** of the check
+  (`HSTREAM_MATCH_EDITOR_REVIEWED_MATCHES`, `automatic-failed`) were not run
+  with the AMD runner.
 
 ### Desktop Program preview
 
@@ -2519,7 +2873,10 @@ which resumes the pending solve it finds; no shipped application file does that.
 control-point limit that neither the stamp nor the game's
 `stitching.control_point_limit` holds is then refused, and a frame count that neither
 the stamp nor the game's `stitching.calibration_frame_count` holds is read as the
-baseline's. A cleanup without an owner does not compare a value that neither holds,
+baseline's.
+That is so beside a promoted frame selection too: the count is not taken to be the
+size of the selection's plan.
+A cleanup without an owner does not compare a value that neither holds,
 and the user's Defaults do not contest one that is recorded. Both cleaners make
 these comparisons before they publish anything.
 The cleaner takes the artifact and
@@ -2541,6 +2898,13 @@ them against this cleaner and `pipeline_clean_only_test` against the NVIDIA
 one. `amd_clean_only_test` adds what only this cleaner has: a command line that
 is no valid cleanup, a stop while it waits for the artifact lock, the stage
 files it passes by, and its claim on the game.
+`pipeline_clean_only_test` runs as four shards. Its `main` takes the checks of
+that header by `TEST_SHARD_INDEX` and keeps its own cases, with the ordinary
+launches, in the first shard. Each process checks that the rule gives every check
+to exactly one shard, and prints the checks it ran.
+Bazel refuses `bazelisk run` for a test with shards: run this one with
+`bazelisk test`, or with `bazelisk run --test_sharding_strategy=disabled`, which
+runs all of it in one process.
 Camera discovery and synchronization emit the shared startup timing records on
 both backends.
 
@@ -2591,7 +2955,10 @@ check plays to ALSA's `default` device. Where PipeWire is installed, its
 file that includes the system configuration says, and the check then needs a
 logged-in session with an output: without one it ends at `Unable to set hw
 params for playback`. A file that holds only `pcm.!default { type null }` and
-`ctl.!default { type null }` worked on rocky. On ripper the unrestricted
+`ctl.!default { type null }` worked on rocky for this check, which reads the
+runner's records and compares no pictures;
+[Program audio on AMD](#program-audio-on-amd) says what a paced preview draws
+on a device without a clock. On ripper the unrestricted
 null device stalls in GStreamer 1.24's DSD rate probe, including with a single
 `audiotestsrc` buffer. The telemetry-only check uses a PCM-only ALSA null
 device when `ALSA_CONFIG_PATH` is unset. An explicit audio configuration
@@ -3581,9 +3948,10 @@ front of.
 The answer gives the place of the first pair found, which lies up to one
 frame after the place asked for. A new place with no pair is the recording's
 end, and the answer gives the run's horizon. A seek starts a new run of
-pairs. A time limit without a clip end counts the video of every run of
-pairs, before and after the seeks, on the recording's clock. A clip end ends
-the run at the first pair at or past it, whatever the run has played. A
+pairs. A time limit without a clip end counts the pairs of every run of
+pairs, before and after the seeks. A clip end is a place: the run ends
+before the pair that lies the clip's length or more after the run's first
+pair, whatever the run has played. A
 forward seek can so take a run with a time limit past its horizon: its
 record then shows the horizon, and its rates go on counting. A run that a
 seek puts at the recording's end completes with the pairs it had before the

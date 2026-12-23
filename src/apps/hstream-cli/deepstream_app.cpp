@@ -1363,6 +1363,7 @@ static GstPadProbeReturn gie_processing_done_buf_prob(GstPad* pad, GstPadProbeIn
   if (appCtx->processed_output_cb) {
     appCtx->processed_output_cb(appCtx, buf, gst_buffer_get_nvds_batch_meta(buf));
   }
+  appCtx->completed_output_pictures.fetch_add(1, std::memory_order_release);
   if (gst_buffer_is_writable(buf))
     process_buffer(buf, appCtx, index);
   gst_clear_buffer(&shared_for_test);
@@ -2134,6 +2135,7 @@ gboolean create_pipeline(
   appCtx->bbox_generated_post_analytics_cb = bbox_generated_post_analytics_cb;
   appCtx->overlay_graphics_cb = overlay_graphics_cb;
   appCtx->processed_output_cb = processed_output_cb;
+  appCtx->completed_output_pictures.store(0, std::memory_order_release);
   appCtx->sensorInfoHash = g_hash_table_new(NULL, NULL);
   appCtx->perf_struct.FPSInfoHash = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, NULL);
 
