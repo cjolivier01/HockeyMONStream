@@ -1118,7 +1118,8 @@ that a loaded module and the host enforce the same admission rules.
 Both columns describe the default ROCm CLI. Where the opt-in
 `hstream-cli-streaming` has a row's remaining item whole, the row says so.
 It has part of some of the others — the stitched archive sink, the stitcher's
-three tone properties, and the live controls less the three it refuses — and
+three tone properties, and the live controls less the scoreboard selector's
+two, which it refuses — and
 the feature table in
 [the parity design](gpu-backend-parity-design.md#feature-ownership) is what
 separates the two runners item by item.
@@ -1127,7 +1128,7 @@ separates the two runners item by item.
 | --- | --- | --- |
 | Decode and encode | VA H.264/HEVC stereo readers and HEVC/MP4 output in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
 | Allocation and pairing | Bounded VA DMA-BUF pools, HIP imports and exact stereo clock | Broader codec/device qualification |
-| Stitching | Fresh or saved alignment, saved leveling and projection edits, a saved post-stitch rotation, a rotation during Play on the shared graph, timed ice mask and HIP `hm-cupano` playback | Other saved-view edits |
+| Stitching | Fresh or saved alignment, saved leveling and projection edits, a saved post-stitch rotation, a rotation during Play on the shared graph, timed ice mask and HIP `hm-cupano` playback | Other saved-view edits; a rotation during Play on the default runner's own graph, which plays an unrotated game that records no telemetry |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
 | Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
 | Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
@@ -1467,8 +1468,10 @@ CLI run reopened the same kind of preview with its mask model unavailable. The A
 test covers source selection and display scaling. The saved-calibration Qt seek
 test still needs the on-demand diagnostic frame capture to verify the displayed
 frame after a jump. Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched
-archive in the desktop prevents that launch. Stitched archive output in this mode,
-live Program rotation, and scoreboard polygon selection remain open.
+archive in the desktop prevents that launch. Stitched archive output in this mode
+and scoreboard polygon selection remain open. A rotation during Play is the
+shared graph's ([Rotation during Play](#rotation-during-play)); the default
+runner has none.
 
 A Qt Save on a private, completed 14-chapter recording requested a −1.25°
 pitch adjustment. The shipped CLI applied the saved edit on the Radeon 780M
@@ -1765,14 +1768,15 @@ run with the drop where it is now and 44 to 50 s in the run before it, 30 to
 that last host took four to five minutes, and its launch that makes no mask a
 minute where this one took 17 s: there the rink model runs on eight cores and
 the game is on the network home, so the wait follows what else the host does.
-The desktop itself was not run on a rotated game. The hardware test makes the
-launches for the rotation and for the desktop's pending mark, with a discarding
-sink, no telemetry and the overlay off but for one launch, and makes Save
-Preset's edit by hand; the desktop's AMD end-to-end test expects the default
-runner's records.
+The desktop's Save Preset was not run on a rotation. The hardware test makes
+the launches for the rotation and for the desktop's pending mark, with a
+discarding sink, no telemetry and the overlay off but for one launch, and makes
+Save Preset's edit by hand; the desktop's AMD end-to-end test expects the
+default runner's records. The desktop itself played a game saved at 3 degrees
+for its Rotation control alone ([Rotation during Play](#rotation-during-play)).
 
-Checked on 2026-12-22 on `rocky` (Radeon 780M) and on 2026-12-23 on `ripper`
-(RX 9060 XT).
+Checked on 2026-12-23 on `rocky` (Radeon 780M) and on `ripper` (RX 9060 XT),
+the day the limits' step and the cropper's key were added to the test.
 `amd_saved_rotation_test` takes the one-pass calibration test's environment
 (`HM_GAME_DIR`, `HSTREAM_AMD_TEST_GAME_ID`, `HSTREAM_AMD_TEST_START_SECONDS`)
 and makes a private game of the two cameras whose settings ask for 2.5 degrees.
@@ -2034,13 +2038,19 @@ the completed output, a turn back before the first mask is published, are taken
 as the authorization fixed them. The desktop sends an epoch without an
 authorization, and without corners, where nothing has to be made, and that is
 admitted where the rotation is the completed output's and no authorization is
-pending. The settings are all the check reads.
-`stitching::validate_live_output_epoch`, the check a browser's request gets,
+pending. The check reads the game's settings, and for a mask of a selected
+time the kept frame's description (its directory and `manifest.yaml`), under
+the settings' lock alone.
+`stitching::validate_live_output_epoch`, the check
+`hstream-calibration-export --validate-epoch` makes for HockeyMON's Python
+runner (its one caller outside tests),
 also takes the artifacts' lock and hashes the calibration's files again: the
 stitcher's worker holds that lock for as long as a mask takes, and the hashing
 alone took 4 to 5 s on the Radeon 780M's host, where the desktop gives a
-command three seconds. The stitcher makes those checks under that lock when it
-comes to the epoch. The NVIDIA application sets the property unchecked. This
+command three seconds. Program's one-pass stitcher makes those checks under
+that lock when it comes to the epoch; Stitched playback's stitcher binds
+nothing to its output and checks nothing more. The NVIDIA application sets the
+property unchecked. This
 runner counts every pair it gives the cameras and has to know the output it is
 about to produce, so it refuses a stale epoch instead of stalling on it. A
 refusal answers `runtime command failed: hmstitcher0 stitched-output-epoch:`
@@ -2069,8 +2079,10 @@ puts out a frame of it. While one is pending:
 
 - The run keeps answering. It gives the cameras a pair only while they have
   room for it, so a full graph behind the busy stitcher cannot hold the loop
-  that reads commands. The desktop stops a run that leaves a property command
-  unanswered for three seconds, or a resume for five.
+  that reads commands. The desktop gives a property command three seconds and
+  a resume five. It stops a run that leaves a resume unanswered, or a command
+  that carries a rotation; another command that goes unanswered fails, and the
+  run goes on.
 - A pause is acknowledged once every frame the stitcher has put out has been
   taken. The worker goes on making the mask. A frame it puts out before the
   resume waits for the outputs: a paused output takes none, and so waits for
@@ -2081,21 +2093,45 @@ puts out a frame of it. While one is pending:
   Asked again once the changed output plays, it moves, and the turned output
   and its mask stay current after it.
 - A Stop, a time limit or the recording's end lets the pass finish: the mask is
-  published, and the stream's end waits for it without a deadline
-  (`runtime.amd.operation_timeout_ms` counts from there). The pairs that waited
-  behind the mask are not played. The cameras' end reaches the outputs ahead of
-  them, so their frames stop at the stitcher's source pad, before the tracker
-  and a recording see them, the outputs end at the last frame of the output the
-  run was on, and the pairs are counted as dropped. The desktop itself ends a
-  run that has not stopped after thirty seconds.
+  published, and the stream's end waits for it without a deadline. The changed
+  output's first frame says that the mask is made (`HSTREAM_AMD_ROTATION
+  status=ending`), and `runtime.amd.operation_timeout_ms` counts from there:
+  for the pairs behind that frame, which are stitched and not played, and for
+  each output's end. The cameras' end reaches the outputs ahead of the pairs
+  that waited behind the mask, so their frames stop at the stitcher's source
+  pad, before the tracker and a recording see them, the outputs end at the
+  last frame of the output the run was on, and the pairs are counted as
+  dropped. The desktop itself ends a run that has not stopped after thirty
+  seconds.
 - A newer epoch is admitted like any other. Where the first one's publication
   is superseded the stitcher drops the pairs it is given until the newer epoch
   reaches it, on both backends. The runner counts them (`HSTREAM_AMD_ROTATION
-  status=dropped pairs=N` at the end), and an archive has no frame for them.
+  status=dropped pairs=N` at the end), and an archive has no picture for them.
+  Each picture of an archive is at its own pair's time, so the dropped pairs'
+  time is a gap between two pictures, the sound goes on through it, and
+  picture and sound stay together after it. `VaProgramSink` gives every packet
+  the time its picture was pushed with: the VA encoders of GStreamer 1.24,
+  which the RX 9060 XT's host runs, stamp their packets by their count, closed
+  the gap and showed everything after it one frame early for each dropped
+  pair. Those of 1.28, on the Radeon 780M's host, keep the pictures' times.
   `NativeTracker` takes sequential frames only, so the runner ends and starts
   the tracker's stream ahead of the first frame after dropped pairs, in the
   stream's own order, as it does at a seek: the tracks begin again and object
-  ids go on counting. NVIDIA's tracker carries its tracks over the gap.
+  ids go on counting. NVIDIA's tracker carries its tracks over the gap, by its
+  code; that was not run.
+
+The stitcher is given an epoch once every frame it has put out has passed the
+Program path. The first frame of a changed output takes that output's mask
+from the game when it reaches `hmfieldmask`, and the stitcher's worker
+replaces the saved mask when it comes to the next epoch. With a stitched
+archive a queue stands between the stitcher and the detector, so that frame
+could still be on its way then: its read would wait out the next mask, find
+the mask of another output and end the run. The wait is for the frames in the
+graph, and for the first frame of a changed output whose mask is published
+while the frame has yet to leave the stitcher, which is when the game names an
+output the run has pending and has not played. A change whose mask is still
+being made is not waited for: the new epoch's authorization has superseded it,
+and the epoch is answered while the worker works.
 
 What is read for one output is not used on another. `hmfieldmask` loads the
 mask saved for the frame's generation. The cropper takes the scoreboard value
@@ -2115,7 +2151,15 @@ fingerprint of the mask a restart selected at every load. A frame that carries
 an authorization now takes the mask saved for its generation, as NVIDIA's
 reader does for every frame, and the fingerprint is the first load's. A frame
 without an authorization is ordinary playback and reads no mask while one is
-pending, as before.
+pending, as before: that is the rule of a load, a context's first or the first
+of another output. A frame of the output whose mask the context holds takes
+that mask, whatever authorization it carries, and the game is not read for it.
+The stitcher makes no second mask for the output whose mask is the saved one,
+the desktop asks for the angle the completed output has without an
+authorization, and it can have authorized the next change before such a frame
+reaches the reader. Until this was so, the control set to the angle the output
+had and then to another ended the run (`hmfieldmask0: ABORTED: A live
+stitched-output authorization owns artifact publication`).
 
 A launch reconciles an authorization its desktop left behind, as the NVIDIA
 launcher does (`reconcile_inactive_live_stitched_output_authorization`): the
@@ -2140,7 +2184,7 @@ well, and with it the launch at the saved rotation makes the mask and plays.
 Until that is merged, an NVIDIA launch at the turned rotation, by the option or
 by the control left where it was, finds the record stale and makes the mask
 again, and `hstream-cli --clean`, the command line's Clean Stitching, is the
-way out otherwise.
+way out otherwise: both by that launcher's code, and neither was run.
 
 Checked on 2026-12-23 on `ripper` (RX 9060 XT) and `rocky` (Radeon 780M).
 `amd_live_rotation_test` takes the one-pass calibration test's environment
@@ -2159,11 +2203,25 @@ GPUs:
   output's mask, the corners were retired and the game's own rotation was
   left.
 - An epoch the game does not back, and one that is not the last assignment of
-  its command, were refused and changed nothing.
+  its command, were refused and changed nothing. An epoch the game backs, in a
+  command whose other assignment could not be applied, was forgotten again:
+  the seek asked next moved.
 - A second rotation asked for while the first one's mask was on its way: the
   run ended on the second.
 - A Stop while the mask was being made: the mask was published and the pairs
-  behind it were not played.
+  behind it were not played. A time limit and the recording's end take the
+  same path and were not run.
+- The same Stop with `runtime.amd.operation_timeout_ms` at three seconds. Stood
+  still for four seconds while the mask was being made (its processes stopped
+  by a signal), the run ended normally. Stood still for as long after
+  `HSTREAM_AMD_ROTATION status=ending`, it ended with "Timed out draining
+  streaming Program graph".
+- The control set to the angle the output had, and then to another, at once
+  and 0.4 s after its authorization: the run played on to the second mask.
+- Two rotations with a stitched archive, the second asked for as the first
+  one's mask was published: both archives hold every played frame.
+- A rotation of a game whose mask is of the first frame, not of a selected
+  time: the mask was made from the frame being stitched.
 - Stitched playback turned its picture and made no mask.
 - The rotation the game already had needed no authorization and made nothing.
 - A desktop that ended in the middle of a rotation: the next launch put the
@@ -2175,7 +2233,10 @@ GPUs:
   the run was on then.
 - A newer authorization written while the first mask was being made: its epoch
   was answered at once, the first publication was superseded, the dropped pairs
-  were counted and the archive held the rest.
+  were counted and the archive held the rest, each picture at its own pair's
+  time and the sound as long as the pictures with their gap.
+- The same without an archive, and a seek after it: the pairs dropped before
+  the seek were counted at the run's end.
 - The default runner refused the epoch and the run went on.
 
 The same rotation, from 3 to 5 degrees during a Play of the game NVIDIA saved
@@ -2192,8 +2253,10 @@ runner that refuses the epoch that case fails where it requires the control
 to be applied.
 
 Limits. The default runner (`AmdProgramGraph`) has no rotation during Play. It
-answers the desktop's command as one it does not have, the desktop rolls its
-authorization back and puts the control back, and the run goes on. That runner
+answers the desktop's command as one it does not have, and the run goes on;
+the desktop then rolls its authorization back and puts the control back, by
+the window's code: no window was run on that runner, and the test's stand-in
+takes the authorization back. That runner
 plays an unrotated game that records no telemetry; the desktop's Play with
 DriveGPT capture, and any rotated launch, run the shared graph. After a
 rotation the scoreboard corners are gone on either backend, and AMD cannot
@@ -2218,16 +2281,20 @@ the window's behaviour at `master` with either runner. It is not changed
 here:
 [https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692)
 changes the window, which then leaves a rotation's mask pass to the rotation.
-With that window, tried on the RX 9060 XT with that change's window put on
-this code locally, a turn of the control leaves no calibration pending and
-opens no progress window, and the Stop after one turn and after two is offered
-its publication and published. A Stop while the turned output's mask is being
-made was published too: the runner lets the mask finish before the stream's
-end, 12.8 s after the Stop in that run, where the NVIDIA application gives the
-end of the stream five seconds and such a run is not published. The window
-kills a run that has not ended thirty seconds after Stop
-(`hstream_ui.runtime_controls.stop_timeout_ms`), so a mask that takes longer
-than that ends unpublished on AMD as well.
+With that window, tried on the RX 9060 XT with that change's window as it
+stood at `c917697c0` put on this code locally, a turn of the control leaves no
+calibration pending and opens no progress window, and the Stop after one turn
+and after two is offered its publication and published. A Stop while the
+turned output's mask is being made was published too. The AMD runner has no
+deadline for the mask and lets it finish before the stream's end: in that run,
+with the game on the network home, the mask took 11.7 s and the run ended
+12.8 s after the Stop. The NVIDIA application gives the end of the stream five
+seconds. A mask that ends within them is drained and the run is published, and
+where the game is stored decides it: in that pull request's review the mask
+took 3 to 4 s on the RTX 4090 with the game on its local disk and the Stop was
+published, and 7 to 13 s with the game on the network home, where it was not.
+The window kills a run that has not ended thirty seconds after Stop
+(`hstream_ui.runtime_controls.stop_timeout_ms`), which bounds both backends.
 
 `hstream_ui_test`'s `HSTREAM_UI_E2E_LIVE_ROTATION=1` case plays a private copy
 of a calibrated game through the real window with DriveGPT capture and no
@@ -3976,7 +4043,9 @@ Five other canonical switches ask for drawing that no native code makes:
 is on. `plot.plot_tracking_circles` and `plot.plot_referees` have no reader
 either and ship on, so neither runner can refuse them.
 
-A graceful Stop drains the accepted pairs. An abort while the archives are
+A graceful Stop drains the accepted pairs, but for the ones behind the mask of
+a rotation during Play that is still pending
+([Rotation during Play](#rotation-during-play)). An abort while the archives are
 still uncommitted retires them. A standalone run then links its archives one at a
 time, as the default runner does, but every one of them is attempted: an
 archive whose commit or registration fails does not end the sequence, since
@@ -3992,7 +4061,9 @@ The runner takes `@process-pause N` and `@process-resume N` as the default
 runner does, on any run. The acknowledgement of a pause is the last step of
 it. The runner first waits until every output has taken every pair the source
 was given: its bridge has handed what the output takes of the pair to the
-output's own pipeline. An archive, `FAKE` and the Program preview take the
+output's own pipeline. While a rotation during Play is pending the pairs behind
+its mask cannot be taken, and the runner waits for the frames the stitcher has
+put out. An archive, `FAKE` and the Program preview take the
 picture and the pair's audio. A Stitched or source preview takes the picture
 alone, and lets it go without converting it while it shows nothing. An archive's muxer may still hold the last picture
 then, until the next one gives it its length. A run with no Program output
@@ -4004,7 +4075,8 @@ a pause fails, the pause is not acknowledged, and the error ends the run. A
 resume starts the outputs and the clock again in the same order.
 
 A Stop that arrives while a paused run has been given a pair resumes the
-outputs and drains them, so the archive keeps every accepted pair. A Stop
+outputs and drains them, so the archive keeps every accepted pair but those
+behind a pending rotation's mask. A Stop
 before the first pair ends the run as interrupted, paused or not. An abort
 ends a paused run without an archive. So does the loss of the command stream,
 unless a Stop is already pending when the run looks at it: the Stop then has
@@ -4039,7 +4111,8 @@ whether or not it records. A run that records its telemetry answers
 `recording-telemetry`: its database holds one run from start to end. A place
 named outright that lies past the run's horizon answers
 `position-out-of-range`. A jump is not refused for its place: a target
-outside the run is moved to the nearer end of it.
+outside the run is moved to the nearer end of it. Last, a run whose rotation
+during Play is still pending answers `rotation-pending`.
 
 A seek that moves the run ends the parser's turn, in both AMD runners: the
 run looks at where the seek put it before the next queued command is taken. A
@@ -4246,20 +4319,24 @@ either; a Rink tint already on it stays. On stderr
 
 The Rink layer tints the ice green, 28% where the saved field mask covers
 it, as the NVIDIA preview does. It needs the mask and no tracked player. The
-runner reads the mask when the layer is first asked for. It is
-`rink_mask_0.png` of the stitched output the run produces, read under the
+runner reads the mask once for each stitched output the run is on: when the
+layer is first asked for, and again when an output the Rotation control turned
+the run to plays ([Rotation during Play](#rotation-during-play)). It is
+`rink_mask_0.png` of that output, read under the
 calibration's locks against that output's generation, with the NVIDIA
 preview's loader and its bounds. A mask that cannot be read is said once
 for each of Program and Stitched the run has, as
 `HSTREAM_PREVIEW_OVERLAY channel=CHANNEL rink-mask=FILE
-status=validation-failed`, and the layer then draws nothing for the rest of
-the run. A preview's bridge copies the mask to the GPU at the first picture it
-tints, which is one it converts with the layer on and whose canvas is the
-mask's, and keeps the copy also while the layer is off. `program/MaskTint`
+status=validation-failed`, and the layer then draws nothing while the run is
+on that output. A preview's bridge copies a mask to the GPU at the first
+picture it tints with it, which is one of that mask's output that it converts
+with the layer on, and keeps the copy also while the layer is off.
+`program/MaskTint`
 blends the tint on the preview's VA surface, under the other layers, through
 the cropper's transform or over the whole panorama. A preview prints
-`HSTREAM_PREVIEW_OVERLAY channel=CHANNEL rink-mask=FILE status=loaded` once,
-when it has made that copy. Program converts every picture, shown or not.
+`HSTREAM_PREVIEW_OVERLAY channel=CHANNEL rink-mask=FILE status=loaded` once
+for each mask, when it has made that copy. Program converts every picture,
+shown or not.
 Stitched converts the ones it shows. A GPU that cannot take the copy leaves the pictures
 without their tint and is asked again after the NVIDIA preview's delays, 2 s
 at first and up to 30 s; `status=texture-upload-failed retry=Ns` says so,

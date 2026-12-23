@@ -620,7 +620,7 @@ refusal. It prints what the window made of the runner's records at each point:
 waiting-for-restart=0|1 progress-window=0|1` for `playing`, `applied`,
 `mask-made` and `playing-turned`, and `LIVE_ROTATION stopped control=N
 turned=0|1 publication-offered=0|1 drained=0|1 published=0|1`. `=0` is the
-same Play and Stop without the turn. At `master` the window takes a rotation's
+same Play and Stop without the turn, and prints `playing` and `playing-on`. At `master` the window takes a rotation's
 mask pass for a calibration found in the running pipeline and publishes
 nothing at that Stop, with either runner
 ([Rotation during Play](amd-gpu.md#rotation-during-play)); the case reports

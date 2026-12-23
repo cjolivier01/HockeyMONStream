@@ -343,7 +343,8 @@ same detections but for one at the threshold, and AMD's camera leaves the
 widest window within two seconds. The
 desktop's Save Preset drops the mask when a saved rotation changes. With that
 edit made by hand in a hardware test, the next AMD Play makes the mask again
-with the alignment kept; the desktop itself was not run on a rotated game. A
+with the alignment kept; the desktop's own Save Preset was not run on a
+rotation. A
 launch option or an unsaved Rotation control that differs from the saved mask's
 rotation does the same at the launch, as the NVIDIA launcher does: the CLI
 drops the saved output's mask and scoreboard polygon under the game's claim and
@@ -584,6 +585,14 @@ already had them.
   change of its own,
   [https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692).
   [Rotation during Play](amd-gpu.md#rotation-during-play)
+- **GStreamer 1.24's VA encoders close a gap between two pictures.** They
+  stamp each packet by its count, one frame length after the one before,
+  whatever time its picture came with; 1.28's keep the pictures' times. No
+  AMD archive had a gap between two pictures until a superseded rotation
+  during Play dropped pairs: on the RX 9060 XT's host, which runs 1.24, every
+  picture after the dropped pair was one frame early against the sound.
+  `VaProgramSink` gives each packet its picture's time on the encoder's own
+  scale. [Rotation during Play](amd-gpu.md#rotation-during-play)
 - **Four lifecycle cases fail at `master` on an unrotated game.** With
   `hstream-cli-streaming` on the Radeon 780M at `ae015b6d8`,
   `preview_protocol`, `preview_realtime` and `preview_rink_map` stop where
