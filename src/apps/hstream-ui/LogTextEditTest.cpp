@@ -126,8 +126,9 @@ void streamWindows() {
 }
 
 // Only the reader moves a log sideways. Output, a selection put back after an
-// update, showing and resizing leave it at the left edge, or where they put it,
-// and a different source starts at the left edge.
+// update, showing and resizing leave it at the left edge, or where they put it
+// while the lines in view reach that far, and a different source starts at the
+// left edge.
 void sideways() {
   const QString wide = QString(400, 'x') + " end";
   const auto at = [](QAbstractScrollArea& log, int position, const char* step) {
@@ -217,6 +218,82 @@ void sideways() {
   stream.horizontalScrollBar()->setValue(50);
   feed("Stream output while reading the end of a line " + wide + "\n");
   at(stream, 50, "stream update after the reader scrolled sideways");
+
+  // Qt measures a QPlainTextEdit's lines as it draws them and sizes the sideways
+  // range from those. A new width or a replaced text starts that over from the
+  // newest lines, which are short here. The reader is at the one wide line, away
+  // from the tail and halfway along it.
+  QString mixed_text;
+  for (int line = 0; line < 30; ++line)
+    mixed_text += QString("Short line %1\n").arg(line);
+  mixed_text += "The one wide line " + wide + "\n";
+  for (int line = 0; line < 30; ++line)
+    mixed_text += QString("Short line after %1\n").arg(line);
+  const auto reading = [](QPlainTextEdit& view, int position, const char* step) {
+    pump();
+    if (view.horizontalScrollBar()->value() != position ||
+        !view.cursorForPosition({2, 2}).block().text().startsWith("The one wide line"))
+      throw std::runtime_error(std::string("Log left the line the reader was on: ") + step);
+  };
+  LogTextEdit mixed;
+  mixed.setReadOnly(true);
+  mixed.setLineWrapMode(QPlainTextEdit::NoWrap);
+  mixed.resize(500, 180);
+  mixed.setLogText(mixed_text, "mixed");
+  mixed.show();
+  pump();
+  mixed.verticalScrollBar()->setValue(30);
+  const int range = mixed.horizontalScrollBar()->maximum();
+  const int halfway = range / 2;
+  require(halfway > 200, "Fixture needs a line much wider than its view");
+  mixed.horizontalScrollBar()->setValue(halfway);
+  reading(mixed, halfway, "fixture");
+  mixed.resize(600, 180);
+  reading(mixed, halfway, "a wider view");
+  require(mixed.horizontalScrollBar()->maximum() == range - 100, "A wider view left a range that is not the text's");
+  mixed.resize(450, 180);
+  reading(mixed, halfway, "a narrower view");
+  require(mixed.horizontalScrollBar()->maximum() == range + 50, "A narrower view left a range that is not the text's");
+  mixed.hide();
+  mixed.resize(600, 180);
+  mixed.show();
+  reading(mixed, halfway, "shown again wider");
+  // A view wide enough for the wide line has no sideways range. The log is then
+  // at its left edge, and stays there when the view is narrow again.
+  mixed.resize(mixed.horizontalScrollBar()->maximum() + mixed.width() + 200, 180);
+  pump();
+  require(
+      mixed.horizontalScrollBar()->value() == 0 && mixed.horizontalScrollBar()->minimum() == 0 &&
+          mixed.horizontalScrollBar()->maximum() == 0,
+      "A view wide enough for every line kept a sideways position");
+  mixed.resize(500, 180);
+  pump();
+  require(mixed.horizontalScrollBar()->value() == 0, "A narrower view moved the log away from its left edge");
+  // A replaced text, read from its top, where the wide line is the second in view.
+  const QString top = "Short line above\nThe one wide line " + wide + "\n";
+  mixed.setLogText(top + mixed_text, "mixed");
+  mixed.verticalScrollBar()->setValue(0);
+  pump();
+  require(mixed.horizontalScrollBar()->maximum() >= halfway, "Fixture needs the wide line in view");
+  mixed.horizontalScrollBar()->setValue(halfway);
+  mixed.setLogText(top + "Short line between\n" + mixed_text, "mixed");
+  pump();
+  require(
+      mixed.horizontalScrollBar()->value() == halfway &&
+          mixed.cursorForPosition({2, 2}).block().text() == "Short line above",
+      "A replaced snapshot left the place the reader was at");
+
+  LogWindowTextEdit mixed_stream(512 * 1024);
+  mixed_stream.setLineWrapMode(QPlainTextEdit::NoWrap);
+  mixed_stream.resize(500, 180);
+  mixed_stream.show();
+  mixed_stream.updateWindow("job", "one", window(mixed_text.toUtf8()), "Waiting", format);
+  pump();
+  mixed_stream.verticalScrollBar()->setValue(30);
+  mixed_stream.horizontalScrollBar()->setValue(halfway);
+  reading(mixed_stream, halfway, "stream fixture");
+  mixed_stream.resize(600, 180);
+  reading(mixed_stream, halfway, "a wider stream view");
 }
 } // namespace
 

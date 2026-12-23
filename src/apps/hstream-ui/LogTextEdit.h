@@ -2,6 +2,7 @@
 
 #include <QtCore/QJsonObject>
 #include <QtCore/QScopedValueRollback>
+#include <QtGui/QAbstractTextDocumentLayout>
 #include <QtGui/QTextBlock>
 #include <QtGui/QTextCursor>
 #include <QtGui/QTextDocumentFragment>
@@ -32,8 +33,7 @@ class RichLogTextEdit : public QTextEdit {
 };
 
 // Match the main runtime log: follow new output until the reader scrolls away,
-// then resume only when they return to the tail. Document edits are not scrolling,
-// down or sideways.
+// then resume only when they return to the tail. Document edits are not scrolling.
 class LogTextEdit : public QPlainTextEdit {
  public:
   explicit LogTextEdit(QWidget* parent = nullptr) : QPlainTextEdit(parent) {
@@ -148,10 +148,27 @@ class LogTextEdit : public QPlainTextEdit {
     change();
     const int restore = reader.isNull() ? vertical : reader.block().firstLineNumber() + withinBlock;
     verticalScrollBar()->setValue(follows_tail_ ? verticalScrollBar()->maximum() : restore);
-    horizontalScrollBar()->setValue(reset ? 0 : horizontal);
+    restoreSideways(reset ? 0 : horizontal);
   }
 
  private:
+  // Qt measures the lines of a QPlainTextEdit as it draws them and sizes the
+  // sideways range from the lines measured so far. A new width or a replaced
+  // text starts that over from the newest lines, so the range can stop short of
+  // a position the lines in view still reach. Measure those lines first, and
+  // give the bar the range Qt gives it from what is measured.
+  void restoreSideways(int position) {
+    QScrollBar* bar = horizontalScrollBar();
+    if (position > bar->maximum()) {
+      const int bottom = viewport()->height();
+      for (QTextBlock block = firstVisibleBlock(); block.isValid(); block = block.next())
+        if (blockBoundingGeometry(block).translated(contentOffset()).top() > bottom)
+          break;
+      bar->setRange(0, int(document()->documentLayout()->documentSize().width()) - viewport()->width());
+    }
+    bar->setValue(position);
+  }
+
   void scrollToTail() {
     if (!follows_tail_)
       return;
