@@ -443,6 +443,12 @@ in all of them:
   operation it queued on that buffer has completed. The shared videoprep
   completion fence enforces this for the stitcher, play tracker and cropper;
   the AMD edge elements follow the same rule.
+- An element releases an input it refuses. `GstBaseTransform` hands
+  `submit_input_buffer` the buffer for good, and an algorithm that turns one
+  down, as every videoprep algorithm does once it has failed, has not kept
+  it: the shared videoprep element releases it. A refused input that is kept
+  holds its source's pool buffers, and a source that waits for its own pool
+  cannot be stopped.
 
 The `videoprep_element_test` gate loads a compatible worker DSO by path in
 the real element. A missing library or an incompatible algorithm fails the
@@ -451,6 +457,11 @@ preserves the input GPU memory and timestamp across in-place processing, and
 a READY restart creates a fresh worker. The stopped algorithm remains
 available for the CLI's post-NULL telemetry commit until a new run starts
 or the element is destroyed. Its destructor runs before the DSO is closed.
+A second case has no source element: the test thread gives the element's sink
+pad its stream's events and an input that fails the worker, then one more
+input, and requires the element to have released that one when the call
+returns. A source would answer the failed push with EOS, which waits in a sink
+that never prerolled while it holds the pad's stream lock.
 
 **Graceful stop** drains. Sources stop admitting new pairs and send EOS.
 Everything already admitted flows through; nothing is flushed and nothing is
@@ -967,10 +978,16 @@ Audio against video:
 - The bridge supplies audio through the end of each video frame before it
   takes the next video buffer, as the CLI does today
   (`AmdPipelineApp.cpp:702-727`). The sink's compressed queues are sized for
-  that interleaving and keep their sizes.
+  that interleaving and keep their sizes. "Through the end" is the sample
+  nearest that end for every output but a paced preview with audio, which is
+  given every sample that begins before the frame ends
+  (`media/AudioCoverage.h`): the paced mapping presents a picture only once
+  it has the audio up to the picture's end.
 - At a graceful stop it supplies audio up to the end of the last video frame,
   then calls `Finish`.
-- Today one loop reads audio once and pushes it to every output. With a bridge
+- Today one loop reads audio once and pushes it to every output; beside a
+  paced preview with audio it then reads the one sample more that the preview
+  takes at once and an archive with the next pair. With a bridge
   for each sink, either each bridge has its reader or one bridge serves all
   sinks. Milestone 7 chooses.
 
@@ -1277,6 +1294,11 @@ The shared `StitcherPriv` algorithm builds on HIP. Its existing test now drives
 the HIP worker through an allocation failure after a queued input read and
 checks that pooled inputs stay protected until the stream completes. A padded
 RGBA fixture checks the production post-stitch rotation on CUDA and HIP.
+That is the eight-bit canvas. The high-bit canvas is turned by its two
+conversion kernels and by the calibration image's, and
+`high_bit_stitch_kernel_test` holds them on both backends to the same
+rotation about the canvas's middle: quarter and half turns, and turns by a
+few degrees with their empty corners.
 The AMD `saved_stitcher_graph_test` links the built-in `hmstitcher` factory
 to the shared element and both camera bins. With 384×192/25 and 256×128/50
 inputs, it checks each camera's independently predicted BT.2020 pixel in the

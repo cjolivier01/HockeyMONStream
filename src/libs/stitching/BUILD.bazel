@@ -1287,17 +1287,16 @@ cc_test(
   deps = [":game_config", ":player_frame_input_store"],
 )
 
+# Reads the published maps and nothing of a GPU: the player frame scan of either backend uses it.
 cc_library(
   name = "player_frame_overlap",
-  tags = ["nvidia-only"],
-  target_compatible_with = NVIDIA_ONLY,
   srcs = ["PlayerFrameOverlap.cpp"],
   hdrs = ["PlayerFrameOverlap.h"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
   linkopts = ["-ltiff"],
   deps = [
-    ":stitching",
+    ":stitching_core",
     "@opencv_linux//:opencv",
     "@com_google_absl//absl/status:status",
     "@com_google_absl//absl/status:statusor",
@@ -1306,10 +1305,11 @@ cc_library(
 
 cc_test(
   name = "player_frame_overlap_test",
-  tags = ["nvidia-only"],
-  target_compatible_with = NVIDIA_ONLY,
   srcs = ["PlayerFrameOverlapTest.cpp"],
-  deps = cuda_dependencies("player_frame_overlap_test", [":player_frame_overlap"], testonly = True),
+  deps = select({
+    "//:use_hip": [":player_frame_overlap"],
+    "//conditions:default": cuda_dependencies("player_frame_overlap_test", [":player_frame_overlap"], testonly = True),
+  }),
 )
 
 cc_library(

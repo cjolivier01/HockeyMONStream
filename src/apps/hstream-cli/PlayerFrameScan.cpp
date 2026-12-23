@@ -9,12 +9,11 @@
 #include <sstream>
 #include <tuple>
 
-#include "PlayerFrameDetectorIdentity.h"
-#include "deepstream_app.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
-#include "hstream/src/libs/common/Status.h"
+#include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/StitchingFramePairMeta.h"
-#include "hstream/src/libs/stitching/ConfigureStitching.h"
+#include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
@@ -24,7 +23,7 @@ namespace {
 namespace fs = std::filesystem;
 
 absl::Status error(const std::string& message) {
-  return absl::FailedPreconditionError("Player frame scan: " + message);
+  return PlayerFrameScanError(message);
 }
 
 absl::StatusOr<NvDsFrameMeta*> single_frame(GstBuffer* buffer) {
@@ -35,15 +34,6 @@ absl::StatusOr<NvDsFrameMeta*> single_frame(GstBuffer* buffer) {
   if (!frame || !GST_CLOCK_TIME_IS_VALID(frame->buf_pts))
     return error("missing stitched frame timestamp");
   return frame;
-}
-
-absl::StatusOr<std::string> detector_identity(const NvDsGieConfig& config) {
-  if (!config.enable || !config.config_file_path || config.plugin_type != NV_DS_GIE_PLUGIN_INFER || config.interval)
-    return error("requires the ordinary nvinfer primary detector with interval zero");
-  return PlayerFrameDetectorModelIdentity(
-      config.config_file_path,
-      config.unique_id,
-      config.model_engine_file_path ? fs::path(config.model_engine_file_path) : fs::path{});
 }
 
 absl::StatusOr<YAML::Node> game_config(const fs::path& directory) {
@@ -62,20 +52,13 @@ absl::StatusOr<std::string> generation(const fs::path& directory) {
   return stitching::HuginProject::GenerationId(directory, **lock);
 }
 
-std::string mask_settings(GstElement* element) {
-  gfloat raise = 0, lower = 0;
-  gboolean strict = FALSE;
-  g_object_get(
-      element,
-      "raise-bbox-center-by-height-ratio",
-      &raise,
-      "lower-bbox-bottom-by-height-ratio",
-      &lower,
-      "require-existing-mask",
-      &strict,
-      nullptr);
+// The report's record of the rink filter, in the spelling the scan has always
+// written: both offsets as single-precision numbers, and the flag as a number.
+std::string mask_settings(const PlayerFrameScanGraph::Elements& elements) {
   std::ostringstream result;
-  result << std::setprecision(9) << "raise=" << raise << ";lower=" << lower << ";strict=" << strict;
+  result << std::setprecision(9) << "raise=" << elements.raise_bbox_center_by_height_ratio
+         << ";lower=" << elements.lower_bbox_bottom_by_height_ratio
+         << ";strict=" << static_cast<int>(elements.require_existing_mask);
   return result.str();
 }
 
@@ -103,38 +86,64 @@ absl::StatusOr<stitching::PlayerFramePairIdentity> pair_identity(const hm::Stitc
 }
 } // namespace
 
+absl::Status PlayerFrameScanError(const std::string& message) {
+  return absl::FailedPreconditionError("Player frame scan: " + message);
+}
+
+absl::StatusOr<std::shared_ptr<PlayerFrameScanSession>> PlanPlayerFrameScanSession(
+    const fs::path& game_directory,
+    const char* reference_time,
+    const char* playback_start,
+    uint64_t search_duration_ns) {
+  const auto config = YAML::LoadFile((game_directory / "_hockeymon/config.yaml").string());
+  stitching::CalibrationRecordingTimeline timeline;
+  HM_ASSIGN_OR_RETURN(timeline, stitching::ReadCalibrationRecordingTimeline(game_directory, config));
+  const int64_t reference = hm::stitch_frame_time_to_nanoseconds(reference_time);
+  const int64_t playback = hm::stitch_frame_time_to_nanoseconds(playback_start);
+  if (playback < 0)
+    return absl::InvalidArgumentError("Player scan Playback start must be nonnegative");
+  stitching::PlayerFrameScanWindow window;
+  HM_ASSIGN_OR_RETURN(
+      window,
+      stitching::PlanPlayerFrameScanWindow(
+          reference, timeline.duration_ns, timeline.frame_interval_ns, playback, search_duration_ns));
+  auto session = std::make_shared<PlayerFrameScanSession>();
+  session->window = window;
+  return session;
+}
+
 PlayerFrameScan::PlayerFrameScan(
-    AppCtx* app,
+    std::shared_ptr<PlayerFrameScanGraph> graph,
     fs::path game_directory,
     stitching::PlayerFrameSelectionSettings settings,
     std::shared_ptr<PlayerFrameScanSession> session)
-    : app_(app),
+    : graph_(std::move(graph)),
       game_directory_(std::move(game_directory)),
       settings_(settings),
       session_(std::move(session)),
       timing_(session_ ? session_->pass_duration() : settings.duration_ns, settings.interval_ns) {}
 
 absl::StatusOr<std::unique_ptr<PlayerFrameScan>> PlayerFrameScan::Create(
-    AppCtx* app,
+    std::shared_ptr<PlayerFrameScanGraph> graph,
     const fs::path& game_directory,
     const stitching::PlayerFrameSelectionSettings& settings,
     uint64_t decode_anchor_ns,
     std::shared_ptr<PlayerFrameScanSession> session) {
   HM_RETURN_IF_ERROR(stitching::ValidatePlayerFrameSelectionSettings(settings));
-  if (!app)
+  if (!graph)
     return error("missing pipeline");
-  auto result = std::unique_ptr<PlayerFrameScan>(new PlayerFrameScan(app, game_directory, settings, session));
+  auto result = std::unique_ptr<PlayerFrameScan>(new PlayerFrameScan(graph, game_directory, settings, session));
   if (session)
     decode_anchor_ns = session->window.anchor_ns;
   result->decode_anchor_ns_ = decode_anchor_ns;
-  result->rotation_degrees_ = app->config.hmsticher_config.post_stitch_rotate_degrees;
+  result->rotation_degrees_ = graph->RotationDegrees();
   HM_ASSIGN_OR_RETURN(result->initial_generation_, generation(game_directory));
   HM_ASSIGN_OR_RETURN(
       result->expected_output_generation_, stitching::current_stitched_output_generation_id(game_directory));
   cv::Mat mask;
   HM_ASSIGN_OR_RETURN(mask, stitching::load_field_mask(game_directory, result->expected_output_generation_));
   HM_ASSIGN_OR_RETURN(result->expected_mask_fingerprint_, stitching::PlayerFrameMaskFingerprint(mask));
-  HM_ASSIGN_OR_RETURN(result->detector_identity_, detector_identity(app->config.primary_gie_config));
+  HM_ASSIGN_OR_RETURN(result->detector_identity_, graph->DetectorModelIdentity());
   YAML::Node config;
   HM_ASSIGN_OR_RETURN(config, game_config(game_directory));
   HM_ASSIGN_OR_RETURN(
@@ -162,23 +171,18 @@ PlayerFrameScan::~PlayerFrameScan() {
 }
 
 absl::Status PlayerFrameScan::Attach() {
-  auto* detector = app_->pipeline.common_elements.primary_gie_bin.bin;
-  auto* fieldmask = app_->pipeline.dsfieldmask_bin.bin;
-  auto* filter = app_->pipeline.dsfieldmask_bin.elem_dsfieldmask;
-  auto* stitcher = app_->pipeline.hmstitcher_bin.elem_hmstitcher;
-  if (!detector || !fieldmask || !filter || !stitcher)
+  PlayerFrameScanGraph::Elements elements;
+  HM_ASSIGN_OR_RETURN(elements, graph_->Describe());
+  if (!elements.pipeline || !elements.detector || !elements.fieldmask)
     return error("analysis graph is missing inference, rink mask or stitching");
-  guint width = 0;
-  g_object_get(stitcher, "max-output-width", &width, nullptr);
-  max_output_width_ = width;
-  gboolean strict = FALSE;
-  g_object_get(filter, "require-existing-mask", &strict, nullptr);
-  if (!strict)
+  pipeline_ = elements.pipeline;
+  max_output_width_ = elements.max_output_width;
+  if (!elements.require_existing_mask)
     return error("rink masking must require an existing mask");
-  context_["fieldmask_settings"] = mask_settings(filter);
+  context_["fieldmask_settings"] = mask_settings(elements);
   for (const auto& [element, name, callback] :
-       {std::tuple<GstElement*, const char*, GstPadProbeCallback>{detector, "sink", Gate},
-        std::tuple<GstElement*, const char*, GstPadProbeCallback>{fieldmask, "src", Observe}}) {
+       {std::tuple<GstElement*, const char*, GstPadProbeCallback>{elements.detector, "sink", Gate},
+        std::tuple<GstElement*, const char*, GstPadProbeCallback>{elements.fieldmask, "src", Observe}}) {
     GstPad* pad = gst_element_get_static_pad(element, name);
     if (!pad)
       return error(std::string("missing analysis pad ") + name);
@@ -198,8 +202,7 @@ GstPadProbeReturn PlayerFrameScan::Fail(GstPad*, const absl::Status& status) {
     failure_ = status;
     GError* cause = g_error_new_literal(GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED, status.ToString().c_str());
     gst_element_post_message(
-        app_->pipeline.pipeline,
-        gst_message_new_error(GST_OBJECT(app_->pipeline.pipeline), cause, "Player frame scan failed"));
+        pipeline_, gst_message_new_error(GST_OBJECT(pipeline_), cause, "Player frame scan failed"));
     g_error_free(cause);
   }
   return GST_PAD_PROBE_DROP;
@@ -259,16 +262,10 @@ absl::Status PlayerFrameScan::ObserveFrame(GstBuffer* buffer) {
   if (output->generation() != expected_output_generation_ || output->hugin_generation() != initial_generation_)
     return error("baseline geometry changed during the scan");
   if (runtime_detector_identity_.empty()) {
-    // Engine construction during preroll is expected. Bind the actual loaded
-    // engine only after inference, then require these same bytes at shutdown.
-    gchar* engine = nullptr;
-    g_object_get(app_->pipeline.common_elements.primary_gie_bin.primary_gie, "model-engine-file", &engine, nullptr);
-    if (engine)
-      runtime_engine_path_ = engine;
-    g_free(engine);
-    HM_ASSIGN_OR_RETURN(
-        runtime_detector_identity_,
-        PlayerFrameDetectorRuntimeIdentity(app_->config.primary_gie_config.config_file_path, runtime_engine_path_));
+    // The detector can build or load what it runs while the graph starts. Bind
+    // what it actually loaded only after inference, then require the same at
+    // shutdown.
+    HM_ASSIGN_OR_RETURN(runtime_detector_identity_, graph_->DetectorRuntimeIdentity());
     context_["detector_model_identity"] = detector_identity_;
     context_["detector_runtime_identity"] = runtime_detector_identity_;
     const std::string material = detector_identity_ + ":" + runtime_detector_identity_;
@@ -324,10 +321,10 @@ absl::Status PlayerFrameScan::ObserveFrame(GstBuffer* buffer) {
   std::vector<stitching::PlayerFrameBox> boxes;
   const double sx = static_cast<double>(frame->source_frame_width) / frame->pipeline_width;
   const double sy = static_cast<double>(frame->source_frame_height) / frame->pipeline_height;
+  const int detector = graph_->DetectorComponentId();
   for (auto* item = frame->obj_meta_list; item; item = item->next) {
     const auto* object = static_cast<NvDsObjectMeta*>(item->data);
-    if (!object || object->unique_component_id != static_cast<int>(app_->config.primary_gie_config.unique_id) ||
-        object->class_id != 0)
+    if (!object || object->unique_component_id != detector || object->class_id != 0)
       continue;
     auto box = object->detector_bbox_info.org_bbox_coords;
     if (box.width <= 0 || box.height <= 0)
@@ -357,13 +354,11 @@ absl::Status PlayerFrameScan::Finish(const fs::path& report_path, bool continue_
   HM_ASSIGN_OR_RETURN(current, stitching::PlayerFrameMaskFingerprint(mask));
   if (current != expected_mask_fingerprint_)
     return error("rink mask changed before scan completion");
-  HM_ASSIGN_OR_RETURN(current, detector_identity(app_->config.primary_gie_config));
+  HM_ASSIGN_OR_RETURN(current, graph_->DetectorModelIdentity());
   if (current != detector_identity_)
     return error("detector inputs changed before scan completion");
   if (!runtime_detector_identity_.empty()) {
-    HM_ASSIGN_OR_RETURN(
-        current,
-        PlayerFrameDetectorRuntimeIdentity(app_->config.primary_gie_config.config_file_path, runtime_engine_path_));
+    HM_ASSIGN_OR_RETURN(current, graph_->DetectorRuntimeIdentity());
     if (current != runtime_detector_identity_)
       return error("loaded detector engine/parser changed before scan completion");
   }

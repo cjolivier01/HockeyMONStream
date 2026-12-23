@@ -1,11 +1,15 @@
 #include "AmdPipelineOptions.h"
+#include "PlayerFrameScanTiming.h"
 #include "hstream/src/libs/common/OutputLabel.h"
 
 #include <glib.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <sstream>
@@ -18,7 +22,10 @@ namespace hm::program {
 namespace {
 struct RawOptions {
   gchar *game{}, *sources{}, *sinks{}, *start{}, *limit{}, *clip_end{}, *preview_windows{}, *preview_active{};
-  gchar *output_label{}, *stitch_time{}, *invalidation{}, *settings_overlay{};
+  gchar *output_label{}, *stitch_time{}, *invalidation{}, *settings_overlay{}, *rotation{};
+  // The scan's two numbers are read as text, like the screen's below.
+  gchar *scan_output{}, *scan_reference{}, *scan_playback{}, *scan_interval{}, *scan_count{};
+  gboolean materialize{false};
   gchar **applications{}, **options{};
   gboolean realtime{false}, show{false}, benchmark_stitching{false}, benchmark_detection{false};
   gboolean require_telemetry_replay{false}, calibration_only{false}, calibration_with_mask{false},
@@ -47,6 +54,12 @@ struct RawOptions {
           stitch_time,
           invalidation,
           settings_overlay,
+          rotation,
+          scan_output,
+          scan_reference,
+          scan_playback,
+          scan_interval,
+          scan_count,
           progress_lines,
           progress_alias_lines,
           progress_refresh_ms,
@@ -64,6 +77,9 @@ uint64_t Time(const char* text) {
   const auto time = hhmmss_to_nanoseconds(text);
   Require(time <= uint64_t(INT64_MAX), "Time exceeds the signed video clock");
   return time;
+}
+uint64_t NearestTime(const char* text) {
+  return hhmmss_to_nearest_nanoseconds(text);
 }
 } // namespace
 absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments, bool help) {
@@ -127,6 +143,13 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
         {"render-realtime", 0, 0, G_OPTION_ARG_NONE, &raw.realtime, "Pace preview to source time", nullptr},
         {"render-window-id", 0, 0, G_OPTION_ARG_INT64, &raw.window, "Native preview window", "XID"},
         {"stitch-frame-time", 0, 0, G_OPTION_ARG_STRING, &raw.stitch_time, "Saved calibration reference", "TIME"},
+        {"stitch-rotate-degrees",
+         0,
+         0,
+         G_OPTION_ARG_STRING,
+         &raw.rotation,
+         "Rotate the stitched panorama about its center after stitching",
+         "DEGREES"},
         {"clean", 0, 0, G_OPTION_ARG_NONE, &raw.clean, "Clean stitching artifacts and exit", nullptr},
         {"clean-from-control-points",
          0,
@@ -170,6 +193,48 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
          &raw.calibration_with_mask,
          "Prepare the rink mask in stitching-only mode",
          nullptr},
+        {"stitching-materialize-selected-frames",
+         0,
+         0,
+         G_OPTION_ARG_NONE,
+         &raw.materialize,
+         "Capture and verify a frozen selected-frame bundle without solving calibration",
+         nullptr},
+        {"stitching-player-scan-output",
+         0,
+         0,
+         G_OPTION_ARG_FILENAME,
+         &raw.scan_output,
+         "Analyze rink-filtered people and write a frame-selection report",
+         "PATH"},
+        {"stitching-player-scan-reference",
+         0,
+         0,
+         G_OPTION_ARG_STRING,
+         &raw.scan_reference,
+         "Signed calibration reference for a bounded player scan that wraps at EOS",
+         "TIME"},
+        {"stitching-player-scan-playback-start",
+         0,
+         0,
+         G_OPTION_ARG_STRING,
+         &raw.scan_playback,
+         "Frozen Playback start to resume at after the player scan reaches EOS",
+         "TIME"},
+        {"stitching-player-scan-interval-ms",
+         0,
+         0,
+         G_OPTION_ARG_STRING,
+         &raw.scan_interval,
+         "Player scan sample cadence in milliseconds",
+         "MS"},
+        {"stitching-player-scan-frame-count",
+         0,
+         0,
+         G_OPTION_ARG_STRING,
+         &raw.scan_count,
+         "Number of reference pairs to select, including the anchor",
+         "COUNT"},
         {"force-reconfigure", 'f', 0, G_OPTION_ARG_NONE, &raw.force_reconfigure, "Force reconfiguration", nullptr},
         {"show-scaled", 0, 0, G_OPTION_ARG_DOUBLE, &raw.show_scale, "Scale the external stitched preview", "RATIO"},
         {"show", 0, 0, G_OPTION_ARG_NONE, &raw.show, "Show the selected render output", nullptr},
@@ -227,6 +292,9 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     g_clear_error(&error);
     g_option_context_free(context);
     Require(parsed && argc == 1, detail.empty() ? "Unexpected positional argument" : detail);
+    // Materialization is a stitching-only launch, as in the NVIDIA application.
+    if (raw.materialize)
+      raw.calibration_only = TRUE;
     const bool clean_only = raw.clean || raw.clean_from_points;
     if (clean_only)
       Require(raw.game && *raw.game, "--game-id is required");
@@ -254,6 +322,10 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     Require(
         !(raw.calibration_only || raw.force_reconfigure) || !(raw.benchmark_stitching || raw.benchmark_detection),
         "Benchmarks require a saved calibration");
+    // A benchmark measures the default runner's stitch stage, which does not rotate.
+    Require(
+        !raw.rotation || !(raw.benchmark_stitching || raw.benchmark_detection),
+        "Benchmarks measure the unrotated stitch and take no --stitch-rotate-degrees");
     if (raw.show_scale != -1) {
       Require(
           std::isfinite(raw.show_scale) && raw.show_scale >= 0 && raw.calibration_only,
@@ -284,6 +356,21 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
         result.options.emplace_back(*option);
     if (raw.output_label)
       result.options.emplace_back("output.label=" + hm::output_label::Normalize(raw.output_label));
+    if (raw.rotation) {
+      // The NVIDIA application's reading of the number, and the two settings
+      // it makes of it, after every --options group and printed as it prints
+      // them.
+      errno = 0;
+      char* end = nullptr;
+      const double degrees = std::strtod(raw.rotation, &end);
+      bool read = *raw.rotation && end != raw.rotation && errno != ERANGE && std::isfinite(degrees);
+      while (read && *end && std::isspace(static_cast<unsigned char>(*end)))
+        ++end;
+      Require(read && !*end, std::string("Invalid --stitch-rotate-degrees value: ") + raw.rotation);
+      const auto text = std::to_string(degrees);
+      result.options.emplace_back(
+          "stitching.post_stitch_rotate_degrees=" + text + ",pipeline.hmstitcher.post-stitch-rotate-degrees=" + text);
+    }
     const std::string sinks = raw.sinks ? raw.sinks : "";
     Require(!raw.sinks || (!sinks.empty() && sinks.back() != ','), "Empty Program sink");
     std::istringstream names(sinks);
@@ -336,18 +423,88 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
           result.preview_active == "none" || result.preview_windows.count(result.preview_active),
           "Initial preview channel must have a window");
     }
-    if (raw.start)
+    if (raw.start) {
       result.start = Time(raw.start);
+      result.start_nearest = NearestTime(raw.start);
+    }
     if (raw.clip_end) {
       result.clip_end = Time(raw.clip_end);
+      result.clip_end_nearest = NearestTime(raw.clip_end);
       Require(*result.clip_end > 0, "--clip-end-time must be positive");
     }
     if (raw.limit) {
       result.limit = Time(raw.limit);
+      result.limit_nearest = NearestTime(raw.limit);
       Require(*result.limit > 0, "Time limit must be positive");
     }
     result.realtime = raw.realtime;
     result.window = raw.window;
+    // The player frame scan and the selected-frame materialization of
+    // Stitching Experiments. Their refusals are the NVIDIA application's, in
+    // its words. Neither has an output. A scan uses none of the sinks its
+    // launch names, as in that application. A materialization runs through
+    // calibration, where this runner takes RENDER for a preview, so it takes
+    // FAKE alone. A scan refuses what cannot mean anything to it here: a clip
+    // end, and required telemetry reuse.
+    const bool scan = raw.scan_output != nullptr;
+    if (raw.materialize) {
+      Require(
+          !raw.calibration_with_mask && !scan && !raw.force_reconfigure && !clean_only && !raw.preview_windows &&
+              !raw.show && raw.show_scale == -1 && result.sinks == std::set<std::string>{"FAKE"},
+          "Frame materialization cannot run previews, publication, scans, masks or cleanup");
+      Require(
+          result.expected_invalidation.has_value(), "Frame materialization requires --clean-expected-invalidation-id");
+      result.materialize_selected_frames = true;
+    }
+    if (raw.scan_reference || raw.scan_playback) {
+      Require(
+          scan && raw.scan_reference && raw.scan_playback,
+          "A wrapped player scan requires reference, Playback start and report path");
+      (void)hm::stitch_frame_time_to_nanoseconds(raw.scan_reference);
+      Require(
+          hm::stitch_frame_time_to_nanoseconds(raw.scan_playback) >= 0,
+          "Player scan Playback start must be nonnegative");
+      result.player_scan_reference = raw.scan_reference;
+      result.player_scan_playback_start = raw.scan_playback;
+    }
+    Require(
+        scan || (!raw.scan_interval && !raw.scan_count),
+        "The player scan's interval and frame count require --stitching-player-scan-output");
+    if (scan) {
+      const auto whole = [](const gchar* text, const char* option) {
+        std::optional<int> given;
+        if (!text)
+          return given;
+        const std::string_view said(text);
+        int value = 0;
+        const auto read = std::from_chars(said.data(), said.data() + said.size(), value);
+        // A number too large for an int is out of every range the scan has.
+        Require(
+            read.ec == std::errc::result_out_of_range ||
+                (read.ec == std::errc{} && read.ptr == said.data() + said.size()),
+            std::string(option) + " must be a whole number");
+        given = read.ec == std::errc{} ? value : std::numeric_limits<int>::max();
+        return given;
+      };
+      result.player_scan_interval_ms = whole(raw.scan_interval, "--stitching-player-scan-interval-ms");
+      result.player_scan_frame_count = whole(raw.scan_count, "--stitching-player-scan-frame-count");
+      constexpr uint64_t second = 1000000000;
+      // The NVIDIA application takes its time limit in whole seconds.
+      Require(
+          *raw.scan_output && !raw.calibration_only && !raw.force_reconfigure && !clean_only && !raw.invalidation &&
+              !raw.stitch_time && !raw.preview_windows && result.limit && *result.limit % second == 0 &&
+              hm::pipeline::PlayerFrameScanArgumentsInRange(
+                  static_cast<int64_t>(*result.limit / second),
+                  result.player_scan_interval_ms,
+                  result.player_scan_frame_count),
+          "Invalid player scan arguments: use a completed baseline, 2..16 frames and -t=1..300");
+      Require(!result.clip_end, "A player scan ends by its search duration: --clip-end-time does not apply");
+      Require(
+          !raw.require_telemetry_replay,
+          "A player scan runs the detector itself: --require-telemetry-replay does not apply");
+      Require(!raw.benchmark_stitching && !raw.benchmark_detection, "Benchmarks cannot run a player scan");
+      result.player_scan_output = raw.scan_output;
+    }
     // The screen's options mean something only with the screen. Each number is
     // read from its own text, so an option that was not given is a null
     // pointer and no value can stand in for one.

@@ -1,4 +1,5 @@
 #include "src/apps/hstream-ui/StitchingExperimentDialog.h"
+#include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-ui/ActionIcons.h"
 #include "src/apps/hstream-ui/CalibrationFrameView.h"
 #include "src/apps/hstream-ui/MatchEditorDialog.h"
@@ -9,6 +10,8 @@
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/stitching/CalibrationMatchImages.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
@@ -4035,6 +4038,140 @@ void exercise_preview_and_promotion_failure(const QString& game, const QString& 
   reopened.reject();
 }
 
+// A ROCm desktop starts the same launches, and its runner is the AMD application. That parser must
+// take every option of them: one it does not know ends a candidate before it claims its game.
+hm::program::AmdPipelineOptions amd_launch(const QString& arguments) {
+  std::vector<std::string> words{"hstream-cli"};
+  for (const auto& word : arguments.split(' ', Qt::SkipEmptyParts))
+    words.push_back(word.toStdString());
+  const auto parsed = hm::program::ParseAmdPipelineOptions(words, /*help=*/false);
+  if (!parsed.ok())
+    throw std::runtime_error("The AMD runner refuses a launch of the dialog: " + parsed.status().ToString());
+  return *parsed;
+}
+
+// What the fake runner of exercise_player_scan_launch leaves in a baseline's game once it has copied
+// the artifacts there: the rink mask a Players row's scan requires, bound to the output those
+// artifacts give, as an automatic mask.
+int publish_fixture_rink_mask(const QString& game) {
+  const std::string directory = game.toStdString();
+  if (!cv::imwrite(directory + "/_hockeymon/rink_mask_0.png", cv::Mat(8, 8, CV_8UC1, cv::Scalar(255))))
+    return 3;
+  const auto generation = hm::stitching::current_stitched_output_generation_id(directory);
+  if (!generation.ok()) {
+    std::cerr << "Rink mask fixture: " << generation.status() << '\n';
+    return 4;
+  }
+  auto config = YAML::LoadFile(directory + "/_hockeymon/config.yaml");
+  config["stitching"]["rink_mask_frame_time"] = "auto";
+  config["rink"]["stitched_output_generation"] = *generation;
+  write(game + "/_hockeymon/config.yaml", QByteArray::fromStdString(YAML::Dump(config)));
+  return 0;
+}
+
+// A Players row's scan is one more launch of the runner. No other case here reaches it: their
+// baselines fail or have no rink mask. Here a fake runner completes the baseline with its mask, so
+// the dialog starts the scan, and a ROCm desktop's runner must take that launch as it takes a solve.
+void exercise_player_scan_launch(const QString& game, const QString& root) {
+  const QString fixtures = root + "/scan-launch-artifacts";
+  require(QDir().mkpath(fixtures), "Cannot create scan launch artifacts");
+  for (const char* name :
+       {"mapping_0000.tif",
+        "mapping_0000_x.tif",
+        "mapping_0000_y.tif",
+        "mapping_0001.tif",
+        "mapping_0001_x.tif",
+        "mapping_0001_y.tif"})
+    require(
+        cv::imwrite((fixtures + "/" + name).toStdString(), cv::Mat(8, 8, CV_16UC1, cv::Scalar(1))),
+        "Cannot write scan launch TIFF fixture");
+  for (const char* name : {"mapping_0000.tif", "mapping_0001.tif"}) {
+    TIFF* tiff = TIFFOpen((fixtures + "/" + name).toStdString().c_str(), "r+");
+    require(tiff != nullptr, "Cannot open a scan launch TIFF fixture");
+    TIFFSetField(tiff, TIFFTAG_XRESOLUTION, 1.0f);
+    TIFFSetField(tiff, TIFFTAG_YRESOLUTION, 1.0f);
+    TIFFSetField(tiff, TIFFTAG_XPOSITION, 0.0f);
+    TIFFSetField(tiff, TIFFTAG_YPOSITION, 0.0f);
+    const bool written = TIFFRewriteDirectory(tiff);
+    TIFFClose(tiff);
+    require(written, "Cannot place a scan launch TIFF fixture");
+  }
+  require(
+      cv::imwrite((fixtures + "/seam_file.png").toStdString(), cv::Mat(8, 8, CV_8UC1, cv::Scalar(255))),
+      "Cannot write scan launch seam fixture");
+  write(fixtures + "/hm_project.pto", "scan launch fixture geometry");
+  write(fixtures + "/autooptimiser_out.pto", "scan launch fixture geometry");
+  const QString captured = root + "/scan-launch-args";
+  const QString runner = root + "/scan-launch-runner.sh";
+  // The scan is recorded and fails; the baseline before it is completed with its rink mask.
+  write(
+      runner,
+      "#!/bin/sh\ncase \" $* \" in\n*' --stitching-player-scan-output='*)\n"
+      "printf '%s' \"$*\" > \"$HSTREAM_TEST_CAPTURED_ARGS\"\nexit 7;;\nesac\n"
+      "printf '%s' \"$*\" > \"$HSTREAM_TEST_CAPTURED_ARGS.baseline\"\n"
+      "cp \"$HSTREAM_TEST_ARTIFACTS\"/* \"$HM_GAME_DIR/$2/_hockeymon/\"\n"
+      "exec \"$HSTREAM_TEST_BINARY\" --publish-fixture-rink-mask \"$HM_GAME_DIR/$2\"\n");
+  require(
+      QFile::setPermissions(runner, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner),
+      "Cannot prepare scan launch runner");
+  auto environment = QProcessEnvironment::systemEnvironment();
+  environment.insert("HM_OUTPUT_WORK_DIR", root + "/scan-launch-output");
+  environment.insert("HSTREAM_TEST_ARTIFACTS", fixtures);
+  environment.insert("HSTREAM_TEST_CAPTURED_ARGS", captured);
+  environment.insert("HSTREAM_TEST_BINARY", QCoreApplication::applicationFilePath());
+  StitchingExperimentDialog dialog(
+      game, runner, root, root + "/_hockeymon/config.yaml", environment, 100, 2, "00:00:00");
+  dialog.show();
+  QCoreApplication::processEvents();
+  auto* players = widget<QCheckBox>(dialog, "stitchExperimentPreferPlayerFrames");
+  auto* duration = widget<QSpinBox>(dialog, "stitchExperimentPlayerScanDuration");
+  require(players->isChecked(), "The scan launch fixture needs player selection");
+  duration->setValue(45);
+  widget<QLineEdit>(dialog, "stitchExperimentStartFrames")->setText("-00:00:03");
+  add_options(dialog);
+  auto* table = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
+  auto* status = widget<QLabel>(dialog, "stitchExperimentStatus");
+  require(
+      table->rowCount() == 2 && table->item(0, 0)->text().startsWith("Baseline") &&
+          table->item(1, 0)->text().startsWith("Players"),
+      "The scan launch fixture queues a baseline and its Players row");
+  widget<QPushButton>(dialog, "startStitchExperimentBatchButton")->click();
+  require(
+      wait_until([&] { return status->text().startsWith("Batch complete."); }, 30000),
+      "The scan launch batch did not finish");
+  require(
+      table->item(0, 5)->text() == "Ready",
+      ("The fixture baseline did not complete with its rink mask: " + table->item(0, 5)->text()).toStdString().c_str());
+  require(
+      QFile::exists(captured) && table->item(1, 5)->text().contains("Runner exited 7"),
+      ("The Players row did not start its scan: " + table->item(1, 5)->text()).toStdString().c_str());
+  const QString launch = read(captured);
+  require(!root.contains(' '), "The launch fixture needs paths without spaces");
+  require(
+      !launch.contains("--stitching-calibration-only") && !launch.contains("--clean-expected-invalidation-id") &&
+          !launch.contains("--stitch-frame-time") && launch.contains("--enable-sinks=FAKE"),
+      "A scan reads a completed baseline: it is no calibration and names no owner");
+  const auto scan = amd_launch(launch);
+  require(
+      scan.player_scan_output && QString::fromStdString(*scan.player_scan_output).contains("/player-scan-") &&
+          scan.player_scan_interval_ms == 500 && scan.player_scan_frame_count == 2 &&
+          scan.limit == uint64_t{45} * 1000000000 && scan.sinks == std::set<std::string>{"FAKE"} &&
+          !scan.calibration_only && !scan.materialize_selected_frames && !scan.expected_invalidation &&
+          !scan.saved_stitch_time && scan.preview_windows.empty() && !scan.realtime,
+      "The AMD runner must read a Players row's scan as a bounded scan of two pairs into a report");
+  // The dialog always freezes a Playback start, so its scans are the wrapping kind.
+  require(
+      scan.player_scan_reference == "-00:00:03" && scan.player_scan_playback_start.has_value() && !scan.start,
+      "The AMD runner must read the scan's reference and its frozen Playback start");
+  const auto baseline = amd_launch(read(captured + ".baseline"));
+  require(
+      baseline.calibration_only && baseline.calibration_with_mask && !baseline.player_scan_output,
+      "The AMD runner must read the scan's baseline as a stitching-only solve with its ice mask");
+  table->selectRow(0);
+  answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
+  require(wait_until([&] { return !dialog.isVisible(); }, 5000), "Scan launch dialog did not close");
+}
+
 // Seam blend is a render-time choice, so the dialog offers it as a preview control rather than a
 // matrix axis: switching it replays the selected candidate against the calibration it already has.
 void exercise_blend_preview(const QString& game, const QString& root) {
@@ -4117,6 +4254,21 @@ void exercise_blend_preview(const QString& game, const QString& root) {
       alpha_args.contains("--options=stitching.blend_mode=alpha,stitching.blend_feather_fraction=0.3"),
       "Alpha must carry both the mode and its width");
 
+  // The fixture's paths hold no space, so each launch splits back into its arguments.
+  require(!root.contains(' '), "The launch fixture needs paths without spaces");
+  const auto solve = amd_launch(read(captured + ".calibration"));
+  require(
+      solve.calibration_only && solve.sinks == std::set<std::string>{"FAKE"} && solve.expected_invalidation &&
+          solve.saved_stitch_time && solve.limit == uint64_t{1000000000} && !solve.realtime &&
+          solve.preview_windows.empty(),
+      "The AMD runner must read a candidate solve as an owned stitching-only run of one second into a fake sink");
+  const auto replay = amd_launch(alpha_args);
+  require(
+      replay.calibration_only && replay.sinks == std::set<std::string>{"RENDER"} && replay.realtime &&
+          replay.preview_windows.count("stitched") == 1 && replay.preview_active == "stitched" && replay.start &&
+          replay.limit && !replay.expected_invalidation,
+      "The AMD runner must read a candidate preview as paced stitching-only playback in the Stitched window");
+
   answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
   require(wait_until([&] { return !dialog.isVisible(); }, 5000), "Blend dialog did not close");
 
@@ -4140,6 +4292,153 @@ void exercise_blend_preview(const QString& game, const QString& root) {
       !widget<QComboBox>(invalid, "stitchExperimentBlendMode")->isEnabled() &&
           widget<QLabel>(invalid, "stitchExperimentStatus")->text().contains("Cannot load seam blend"),
       "Invalid blend values must be reported rather than clamped to another preview setting");
+}
+
+// Stop and Close ask a running preview to end on its standard input. The AMD application executes
+// a command when its line ends, where the NVIDIA one takes each byte, so this runner waits for the
+// line. A command it never gets leaves it running until the dialog's forced stop three seconds
+// later, which kills it before it can say how it ended.
+void exercise_line_command_stop(const QString& game, const QString& root) {
+  const QString started = root + "/line-runner-started";
+  const QString ended = root + "/line-runner-ended";
+  const QString runner = root + "/line-runner.sh";
+  write(
+      runner,
+      "#!/bin/sh\ncase \" $* \" in\n*' --enable-sinks=RENDER '*)\n"
+      ": > \"$HSTREAM_TEST_LINE_STARTED\"\n"
+      "if IFS= read -r command && [ \"$command\" = q ]; then : > \"$HSTREAM_TEST_LINE_ENDED\"; fi\n"
+      "exit 0;;\nesac\n"
+      "cp \"$HSTREAM_TEST_ARTIFACTS\"/* \"$HM_GAME_DIR/$2/_hockeymon/\"\n");
+  require(
+      QFile::setPermissions(runner, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner),
+      "Cannot prepare the line-command runner");
+  auto environment = QProcessEnvironment::systemEnvironment();
+  environment.insert("HM_OUTPUT_WORK_DIR", root + "/line-command-output");
+  environment.insert("HSTREAM_TEST_ARTIFACTS", root + "/synthetic-artifacts");
+  environment.insert("HSTREAM_TEST_LINE_STARTED", started);
+  environment.insert("HSTREAM_TEST_LINE_ENDED", ended);
+  StitchingExperimentDialog dialog(
+      game, runner, root, root + "/_hockeymon/config.yaml", environment, 100, 1, "00:00:00");
+  dialog.show();
+  add_options(dialog);
+  widget<QPushButton>(dialog, "startStitchExperimentBatchButton")->click();
+  auto* status = widget<QLabel>(dialog, "stitchExperimentStatus");
+  require(
+      wait_until([&] { return status->text().startsWith("Batch complete."); }, 10000), "Line-command batch stalled");
+  auto* table = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
+  require(
+      table->rowCount() == 1 && table->item(0, 5)->text() == "Ready",
+      "The line-command fixture must produce one ready candidate");
+  table->selectRow(0);
+  widget<QCheckBox>(dialog, "stitchExperimentLoop")->setChecked(false);
+  auto* play = widget<QPushButton>(dialog, "previewStitchExperimentButton");
+  auto* stop = widget<QPushButton>(dialog, "stopStitchExperimentPreviewButton");
+  const auto start_preview = [&] {
+    QFile::remove(started);
+    QFile::remove(ended);
+    play->click();
+    // The forced stop counts from the command, so send it to a runner that is already reading.
+    require(
+        wait_until([&] { return QFile::exists(started) && stop->isEnabled(); }, 10000),
+        "Line-command preview did not start");
+  };
+  start_preview();
+  stop->click();
+  require(
+      wait_until([&] { return play->isEnabled() && !stop->isEnabled(); }, 10000), "Line-command preview did not stop");
+  require(
+      QFile::exists(ended) && table->item(0, 5)->text() == "Ready",
+      "Stop must end a preview runner that takes its commands by the line, not leave it to the forced stop");
+
+  start_preview();
+  answer_close_guard(dialog, "stitchExperimentCloseDiscard", false);
+  require(wait_until([&] { return !dialog.isVisible(); }, 10000), "Closing during a line-command preview stalled");
+  require(
+      QFile::exists(ended),
+      "Close must end a preview runner that takes its commands by the line, not leave it to the forced stop");
+  const auto store = OpenStitchingExperimentStore(game.toStdString());
+  require(store.ok(), "Cannot open the line-command history");
+  const auto saved = LoadStitchingExperimentStore(*store);
+  require(
+      saved.ok() && saved->experiments.size() == 1 && saved->experiments.front().state == "complete" &&
+          saved->experiments.front().failure.empty() && saved->experiments.front().process_session_id == 0 &&
+          saved->experiments.front().process_token.empty(),
+      "Closing during a preview must keep the completed candidate and no process owner");
+}
+
+// A stop written while a preview's runner is still starting is not lost: it waits in the runner's
+// standard input until the runner reads its commands. This runner sleeps before it reads. The dialog
+// asks for a runner to be killed three seconds after Stop, and the process guard acts on that within
+// its poll interval of one second. So a runner that starts for a second and a half ends by the
+// command, and one that starts for eight has been killed, four seconds earlier, before it read
+// anything.
+void exercise_starting_runner_stop(const QString& game, const QString& root) {
+  const QString started = root + "/starting-runner-started";
+  const QString ended = root + "/starting-runner-ended";
+  const QString startup = root + "/starting-runner-startup";
+  const QString runner = root + "/starting-runner.sh";
+  write(
+      runner,
+      "#!/bin/sh\ncase \" $* \" in\n*' --enable-sinks=RENDER '*)\n"
+      ": > \"$HSTREAM_TEST_LINE_STARTED\"\n"
+      "sleep \"$(cat \"$HSTREAM_TEST_STARTUP\")\"\n"
+      "if IFS= read -r command && [ \"$command\" = q ]; then : > \"$HSTREAM_TEST_LINE_ENDED\"; fi\n"
+      "exit 0;;\nesac\n"
+      "cp \"$HSTREAM_TEST_ARTIFACTS\"/* \"$HM_GAME_DIR/$2/_hockeymon/\"\n");
+  require(
+      QFile::setPermissions(runner, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner),
+      "Cannot prepare the starting runner");
+  auto environment = QProcessEnvironment::systemEnvironment();
+  environment.insert("HM_OUTPUT_WORK_DIR", root + "/starting-runner-output");
+  environment.insert("HSTREAM_TEST_ARTIFACTS", root + "/synthetic-artifacts");
+  environment.insert("HSTREAM_TEST_LINE_STARTED", started);
+  environment.insert("HSTREAM_TEST_LINE_ENDED", ended);
+  environment.insert("HSTREAM_TEST_STARTUP", startup);
+  StitchingExperimentDialog dialog(
+      game, runner, root, root + "/_hockeymon/config.yaml", environment, 100, 1, "00:00:00");
+  dialog.show();
+  add_options(dialog);
+  widget<QPushButton>(dialog, "startStitchExperimentBatchButton")->click();
+  auto* status = widget<QLabel>(dialog, "stitchExperimentStatus");
+  require(
+      wait_until([&] { return status->text().startsWith("Batch complete."); }, 10000), "Starting-runner batch stalled");
+  auto* table = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
+  require(
+      table->rowCount() == 1 && table->item(0, 5)->text() == "Ready",
+      "The starting-runner fixture must produce one ready candidate");
+  table->selectRow(0);
+  widget<QCheckBox>(dialog, "stitchExperimentLoop")->setChecked(false);
+  auto* play = widget<QPushButton>(dialog, "previewStitchExperimentButton");
+  auto* stop = widget<QPushButton>(dialog, "stopStitchExperimentPreviewButton");
+  struct Startup {
+    const char* seconds;
+    bool reads_in_time;
+  };
+  for (const auto& [seconds, reads_in_time] : {Startup{"1.5", true}, Startup{"8", false}}) {
+    write(startup, seconds);
+    QFile::remove(started);
+    QFile::remove(ended);
+    play->click();
+    // The runner says it started before it sleeps: the command below is written while it starts.
+    require(
+        wait_until([&] { return QFile::exists(started) && stop->isEnabled(); }, 10000),
+        "Starting-runner preview did not start");
+    stop->click();
+    require(
+        wait_until([&] { return play->isEnabled() && !stop->isEnabled(); }, 20000),
+        "Starting-runner preview did not stop");
+    require(table->item(0, 5)->text() == "Ready", "Stopping a preview must keep its candidate ready");
+    if (reads_in_time)
+      require(
+          QFile::exists(ended),
+          "A stop written while a preview's runner starts must wait for the runner to read it, not be lost");
+    else
+      require(
+          !QFile::exists(ended),
+          "A preview runner that has not read its stop command four seconds after Stop must have been killed");
+  }
+  answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
+  require(wait_until([&] { return !dialog.isVisible(); }, 10000), "Starting-runner dialog did not close");
 }
 
 void exercise_completed_dependency_removal(const QString& game, const QString& root) {
@@ -4592,6 +4891,249 @@ QImage inspect_finished_candidate(StitchingExperimentDialog& dialog, int row, bo
   return image;
 }
 
+// The real modes read two facts from the runner's output, which each backend's runner states in
+// its own words. The NVIDIA application ends a run with "App run successful"; the AMD application
+// ends one with the number of frames every output took.
+bool runner_completed(const QString& output) {
+  static const QRegularExpression amd("HSTREAM_AMD_COMPLETE frames=[1-9]");
+  return output.contains("App run successful") || amd.match(output).hasMatch();
+}
+
+// The Stitched channel's first picture. The message begins with a capital on AMD.
+bool preview_presented(const QString& output) {
+  static const QRegularExpression ready(
+      "HSTREAM_PREVIEW channel=stitched status=ready generation=\\d+ message=[Ff]irst GPU frame presented");
+  return ready.match(output).hasMatch();
+}
+
+// A passage the dialog showed: its runner reported the first picture and ended the run itself.
+// A progress record is no evidence of a picture. The AMD runner prints one for every frame its
+// outputs take, whether or not a window showed it.
+bool preview_passage_presented(const QString& passage) {
+  return preview_presented(passage) && runner_completed(passage);
+}
+
+// The dialog's log keeps its last 4,000 lines and drops the oldest. An offset into its text is
+// where a passage began only while it has dropped none. Past that the checks of a passage would
+// start at some later line, so they stop here with a reason of their own.
+QString log_since(const QPlainTextEdit* log, qsizetype offset) {
+  if (log->maximumBlockCount() > 0 && log->blockCount() >= log->maximumBlockCount())
+    throw std::runtime_error(
+        "The dialog's log is at its " + std::to_string(log->maximumBlockCount()) +
+        " lines, where it drops the oldest; the text since a passage began can no longer be told");
+  return log->toPlainText().mid(offset);
+}
+
+// How a cancelled candidate's runner ended, by the dialog's line for it: "Candidate N: Cancelled;
+// Runner exited S", with " (crashed)" after it when the process the dialog started died itself. The
+// row reads Cancelled for a runner that ended by the interrupt, and also for one that ignored it, was
+// killed and was then confirmed stopped. A runner that ended by the interrupt left with a status of
+// its own, which is this build's runner's: 130 from the AMD application, 0 from the NVIDIA one. A
+// killed runner has 128 plus its signal. A batch's first such line is its solving candidate's: a
+// queued row is cancelled without one.
+#ifdef HSTREAM_USE_HIP
+constexpr const char* kInterruptedRunnerStatus = "130";
+#else
+constexpr const char* kInterruptedRunnerStatus = "0";
+#endif
+
+struct CancelledRunner {
+  QString line;
+  bool by_interrupt{false};
+};
+
+CancelledRunner cancelled_runner(const QString& log) {
+  static const QRegularExpression cancelled_line(
+      "^Candidate \\d+: Cancelled; Runner exited (\\d+)( \\(crashed\\))?$", QRegularExpression::MultilineOption);
+  const auto ending = cancelled_line.match(log);
+  return {
+      ending.captured(0),
+      ending.hasMatch() && ending.captured(2).isEmpty() && ending.captured(1) == kInterruptedRunnerStatus};
+}
+
+// A reading of the dialog's log that goes on across its 4,000 lines. The log drops its oldest lines
+// in an edit of its own, at its start. This counts the characters dropped, so a place in the log is
+// the number of characters written before it, and the text since a place is whole until the log has
+// dropped part of it. A batch with a player scan and three shown passages writes more than 4,000
+// lines through the AMD runner, which prints a record for every frame.
+class LogReader {
+ public:
+  explicit LogReader(const QPlainTextEdit* log) : log_(log) {
+    connection_ = QObject::connect(
+        log->document(), &QTextDocument::contentsChange, log, [this](int from, int removed, int added) {
+          if (from == 0 && removed > added)
+            dropped_ += removed - added;
+        });
+  }
+  ~LogReader() {
+    QObject::disconnect(connection_);
+  }
+  LogReader(const LogReader&) = delete;
+  LogReader& operator=(const LogReader&) = delete;
+
+  // Where the log ends now.
+  qsizetype place() const {
+    return dropped_ + log_->toPlainText().size();
+  }
+  // Whether the log still holds everything written since `place`.
+  bool holds(qsizetype place) const {
+    return place >= dropped_;
+  }
+  QString since(qsizetype place) const {
+    if (!holds(place))
+      throw std::runtime_error(
+          "The dialog's log has dropped lines written since a passage began: one passage wrote more than its " +
+          std::to_string(log_->maximumBlockCount()) + " lines");
+    return log_->toPlainText().mid(place - dropped_);
+  }
+
+ private:
+  const QPlainTextEdit* log_;
+  qsizetype dropped_ = 0;
+  QMetaObject::Connection connection_;
+};
+
+// The reader on a log of three lines. The case appends whole lines where the dialog writes with a
+// cursor; the log drops its oldest lines, and reports that, the same way for both.
+void exercise_log_reader() {
+  QPlainTextEdit log;
+  log.setMaximumBlockCount(3);
+  const LogReader reader(&log);
+  log.appendPlainText("one");
+  log.appendPlainText("two");
+  const qsizetype after_two = reader.place();
+  require(reader.since(after_two).isEmpty(), "Nothing was written since the place just taken");
+  log.appendPlainText("three");
+  require(reader.since(after_two) == "\nthree", "The text since a place is what was written after it");
+  // The log now drops a line for each one written. A place after the dropped lines still reads whole.
+  log.appendPlainText("four");
+  require(
+      log.toPlainText() == "two\nthree\nfour" && reader.holds(after_two) && reader.since(after_two) == "\nthree\nfour",
+      "The text since a place is whole after the log dropped an older line");
+  log.appendPlainText("five\nsix");
+  require(
+      log.toPlainText() == "four\nfive\nsix" && !reader.holds(after_two),
+      "A place the log has dropped is no longer held");
+  const qsizetype after_six = reader.place();
+  log.appendPlainText("seven");
+  log.appendPlainText("eight");
+  require(
+      reader.holds(after_six) && reader.since(after_six) == "\nseven\neight",
+      "The text since a place survives the log dropping older lines");
+  log.appendPlainText("nine");
+  log.appendPlainText("ten");
+  log.appendPlainText("eleven");
+  bool refused = false;
+  try {
+    reader.since(after_six);
+  } catch (const std::runtime_error&) {
+    refused = true;
+  }
+  require(!reader.holds(after_six) && refused, "A passage longer than the log must be refused");
+  log.clear();
+  log.appendPlainText("twelve");
+  require(reader.since(reader.place()).isEmpty() && reader.place() > after_six, "A cleared log keeps counting");
+}
+
+// The real modes need a GPU and run by hand, so what they read from a runner is held here on each
+// runner's own lines.
+void exercise_runner_records() {
+  const QString amd_progress =
+      "HSTREAM_PROGRESS processed_ns=399354171 total_ns=5000000000 remaining_ns=4600645829 eta_ns=9773269880 "
+      "speed_x=0.470738 fps=28.216041 fps_avg=21.038588 fraction=0.079871 stage=0 instance=aggregate instances=1 "
+      "generation=0\n";
+  const QString amd_picture =
+      "HSTREAM_PREVIEW channel=stitched status=ready generation=1 message=First GPU frame presented "
+      "resolution=1904x624\n";
+  const QString amd_end = "HSTREAM_AMD_COMPLETE frames=300 track-observations=0\n";
+  const QString nvidia_picture =
+      "HSTREAM_PREVIEW channel=stitched status=ready generation=1 message=first GPU frame presented "
+      "resolution=1920x628\n";
+  const QString nvidia_progress = "**PERF:  59.94 (59.90)\t\n";
+  const QString nvidia_end = "App run successful\n";
+  require(
+      preview_passage_presented(amd_picture + amd_progress + amd_end) &&
+          preview_passage_presented(nvidia_picture + nvidia_progress + nvidia_end),
+      "A passage with its first picture and its runner's end record must read as presented");
+  require(
+      !preview_passage_presented(amd_progress + amd_end) && !preview_passage_presented(nvidia_progress + nvidia_end),
+      "A passage whose runner reported no first picture must not read as presented");
+  require(
+      !preview_passage_presented(amd_picture + amd_progress) &&
+          !preview_passage_presented(nvidia_picture + nvidia_progress),
+      "A passage whose runner printed no end record must not read as presented");
+  require(
+      !preview_presented(QString(amd_picture).replace("channel=stitched", "channel=program")) &&
+          !preview_presented(QString(amd_picture).replace("status=ready", "status=activated")),
+      "Only the Stitched channel's ready record is a candidate's first picture");
+  require(
+      !runner_completed("HSTREAM_AMD_COMPLETE frames=0 track-observations=0\n"),
+      "An AMD run that took no frame must not read as complete");
+  QPlainTextEdit log;
+  log.setMaximumBlockCount(3);
+  log.appendPlainText("one");
+  log.appendPlainText("two");
+  require(log_since(&log, 4) == "two", "The text since an offset starts there while the log has dropped no line");
+  log.appendPlainText("three");
+  log.appendPlainText("four");
+  bool refused = false;
+  try {
+    log_since(&log, 4);
+  } catch (const std::runtime_error&) {
+    refused = true;
+  }
+  require(refused, "The text since an offset must be refused once the log drops lines");
+  const auto cancelled = [](const QString& status) -> QString {
+    return "HSTREAM_CALIBRATION stage=features status=started\nCandidate 2: Cancelled; Runner exited " + status +
+        "\nBatch cancelled.\n";
+  };
+  const QString own = kInterruptedRunnerStatus;
+  const QString other = own == "130" ? "0" : "130";
+  require(
+      cancelled_runner(cancelled(own)).by_interrupt &&
+          cancelled_runner(cancelled(own)).line == "Candidate 2: Cancelled; Runner exited " + own,
+      "A cancelled runner that left with this build's interrupt status ended by the interrupt");
+  require(
+      !cancelled_runner(cancelled(other)).by_interrupt,
+      "The other backend's interrupt status is not this build's runner's");
+  require(
+      !cancelled_runner(cancelled("137")).by_interrupt && !cancelled_runner(cancelled("143")).by_interrupt &&
+          cancelled_runner(cancelled("137")).line == "Candidate 2: Cancelled; Runner exited 137",
+      "A cancelled runner that was killed did not end by the interrupt");
+  require(
+      !cancelled_runner(cancelled(own + " (crashed)")).by_interrupt,
+      "A process that died itself did not end by the interrupt");
+  require(
+      !cancelled_runner("Batch cancelled.\n").by_interrupt && cancelled_runner("Batch cancelled.\n").line.isEmpty() &&
+          !cancelled_runner("Candidate 1: Process group still active; workspace retained; Runner exited " + own + "\n")
+               .by_interrupt &&
+          !cancelled_runner("note Candidate 1: Cancelled; Runner exited " + own + "\n").by_interrupt,
+      "Only the dialog's own line for a cancelled candidate says how its runner ended");
+  require(
+      cancelled_runner(cancelled("137") + cancelled(own)).line == "Candidate 2: Cancelled; Runner exited 137" &&
+          !cancelled_runner(cancelled("137") + cancelled(own)).by_interrupt,
+      "The first line for a cancelled candidate is the solving one's");
+}
+
+// After a cancelled batch: no candidate's private game and not the selected game is claimed; with
+// `processes`, no candidate records a process owner either.
+bool experiment_games_released(const QString& game, bool processes) {
+  const auto store = OpenStitchingExperimentStore(game.toStdString());
+  require(store.ok(), "Cannot read the cancelled workspace");
+  const auto saved = LoadStitchingExperimentStore(*store);
+  if (!saved.ok())
+    return false;
+  for (const auto& candidate : saved->experiments) {
+    const auto owner = hm::game_operation::Inspect(candidate.workspace.game_directory);
+    if (!owner.ok() || owner->has_value())
+      return false;
+    if (processes && (candidate.process_session_id != 0 || !candidate.process_token.empty()))
+      return false;
+  }
+  const auto selected = hm::game_operation::Inspect(game.toStdString());
+  return selected.ok() && !selected->has_value();
+}
+
 void exercise(
     const QString& game,
     const QString& runner,
@@ -4600,7 +5142,10 @@ void exercise(
     const QString& log_path,
     bool player_selection = false,
     bool browse = false,
-    bool preview_recovery = false) {
+    bool preview_recovery = false,
+    bool cancel_solve = false,
+    bool accept_retained_cancel = false,
+    bool cancel_scan = false) {
   const QString anchor = player_selection ? qEnvironmentVariable("HSTREAM_TEST_PLAYER_ANCHOR", "00:00:00") : "00:00:00";
   const QByteArray original_config = read(game + "/_hockeymon/config.yaml");
   const QStringList original_files = QDir(game).entryList(QDir::Files);
@@ -4641,6 +5186,8 @@ void exercise(
       save();
     }
   } save_log{log, log_path};
+  // Declared after the dialog and before any runner writes: it counts what the log drops from here on.
+  const LogReader log_reader(log);
   QTimer log_timer;
   QObject::connect(&log_timer, &QTimer::timeout, &dialog, [&] { save_log.save(); });
   if (!log_path.isEmpty())
@@ -4678,6 +5225,165 @@ void exercise(
   require(read(game + "/_hockeymon/config.yaml") == original_config, "Queue changed source config");
   start->click();
   auto* status = widget<QLabel>(dialog, "stitchExperimentStatus");
+  if (cancel_scan) {
+    // Stop the batch while the player scan's runner holds the baseline's private game and the
+    // GPU, then start the batch again: a cancelled scan reports no selection and writes no report,
+    // its baseline stays ready, and nothing stays claimed or blocks a retry.
+    require(player_selection, "Only a batch that prefers player-rich frames scans");
+    auto* cancel = widget<QPushButton>(dialog, "cancelStitchExperimentsButton");
+    const int scanning_row = initial_rows + 1;
+    const qsizetype batch_began = log_reader.place();
+    qsizetype scan_began = -1;
+    require(
+        wait_until(
+            [&] {
+              if (scan_began < 0 && table->item(scanning_row, 5)->text() == "Scanning players…")
+                scan_began = log_reader.place();
+              // The stitcher names itself once it has loaded the baseline's maps: the scan's graph
+              // is then built.
+              return scan_began >= 0 && cancel->isEnabled() &&
+                  log_reader.since(scan_began).contains("HSTREAM_STITCHER class=");
+            },
+            900000),
+        "The player scan never began");
+    // Two seconds on, the graph has left its preroll and the recording is being read through it.
+    wait_until([] { return false; }, 2000);
+    require(
+        !log_reader.since(scan_began).contains("HSTREAM_PLAYER_FRAME_SCAN observations="),
+        "The player scan finished before it could be cancelled: give it a longer search");
+    cancel->click();
+    require(
+        wait_until([&] { return status->text().startsWith("Batch cancelled."); }, 120000),
+        "Cancellation did not stop the scan's runner");
+    const auto reports = [&] {
+      QStringList found;
+      QDirIterator walk(
+          game + "/_hockeymon/stitching-experiments", QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+      while (walk.hasNext()) {
+        walk.next();
+        // A report, or the temporary file one is written to: the same name with a suffix.
+        if (walk.fileName().startsWith("player-scan-"))
+          found << walk.filePath();
+      }
+      return found;
+    };
+    require(
+        !log_reader.since(batch_began).contains("HSTREAM_PLAYER_FRAME_SCAN observations=") && reports().isEmpty(),
+        "A cancelled scan must report no selection and leave no report, whole or partial");
+    require(
+        table->item(initial_rows, 5)->text() == "Ready" && table->item(initial_rows + 2, 5)->text() == "Cancelled",
+        "A cancelled scan must keep its baseline ready and cancel the candidate that was queued behind it");
+    const auto released = [&](bool processes) { return experiment_games_released(game, processes); };
+    // A runner that is still alive three seconds after the interrupt is killed. Where the dialog
+    // cannot then confirm that its whole process group stopped, it keeps the workspace and says so
+    // in the row. That outcome passes only for a caller that said it expects it.
+    const QString scanned = table->item(scanning_row, 5)->text();
+    if (scanned.startsWith("Process group still active")) {
+      require(
+          accept_retained_cancel,
+          "The scan's runner outlived the dialog's stop and was killed, and its workspace is retained. "
+          "--gpu-player-cancel-accept-retained accepts that outcome");
+      require(
+          wait_until([&] { return released(false); }, 60000),
+          "A scan that was killed left the baseline's game or the selected game claimed");
+      require(read(game + "/_hockeymon/config.yaml") == original_config, "Cancellation changed source config");
+      std::cout << "The scan's runner outlived the dialog's stop and was killed; its workspace is retained and "
+                   "no game stays claimed"
+                << std::endl;
+      return;
+    }
+    require(scanned == "Cancelled", "A cancelled batch must cancel the candidate whose scan was running");
+    require(
+        wait_until([&] { return released(true); }, 60000), "A cancelled scan left a process owner or a claimed game");
+    require(read(game + "/_hockeymon/config.yaml") == original_config, "Cancellation changed source config");
+    std::cout << "Cancelled the player scan; no report, no process owner and no claim remain" << std::endl;
+    require(start->isEnabled(), "Cancelled candidates must be retryable");
+    start->click();
+    require(
+        wait_until([&] { return status->text().startsWith("Batch complete."); }, 900000),
+        "The retried batch did not finish");
+    for (int row = initial_rows; row < expected_rows; ++row)
+      require(table->item(row, 5)->text() == "Ready", "A cancelled scan's candidates must solve on the retry");
+    require(
+        log_reader.since(batch_began).count("HSTREAM_PLAYER_FRAME_SCAN observations=") == 1 && reports().size() == 1,
+        "The retried batch must scan once and keep that scan's report");
+    require(
+        wait_until([&] { return released(true); }, 60000), "The retried batch left a process owner or a claimed game");
+    require(read(game + "/_hockeymon/config.yaml") == original_config, "The retried batch changed source config");
+    std::cout << "Scanned once and solved both Players candidates on the retry" << std::endl;
+    answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
+    require(wait_until([&] { return !dialog.isVisible(); }, 10000), "Keeping the retried results did not close");
+    return;
+  }
+  if (cancel_solve) {
+    // Stop the batch while the first candidate's runner holds its private game and the GPU, then
+    // start the batch again: a cancelled solve leaves nothing claimed and nothing that blocks a
+    // retry.
+    auto* cancel = widget<QPushButton>(dialog, "cancelStitchExperimentsButton");
+    require(
+        wait_until(
+            [&] {
+              return cancel->isEnabled() && table->item(initial_rows, 5)->text() == "Calibrating…" &&
+                  log->toPlainText().contains("HSTREAM_CALIBRATION stage=features status=started");
+            },
+            900000),
+        "The first solve never began");
+    cancel->click();
+    require(
+        wait_until([&] { return status->text().startsWith("Batch cancelled."); }, 120000),
+        "Cancellation did not stop the runner");
+    const auto released = [&](bool processes) { return experiment_games_released(game, processes); };
+    const auto unowned = [&] { return released(true); };
+    // A runner that is still alive three seconds after the interrupt is killed. Where the dialog
+    // cannot then confirm that its whole process group stopped, it keeps the candidate's workspace
+    // and says so in the row, instead of marking the candidate cancelled. That outcome passes only
+    // for a caller that said it expects it.
+    const QString first = table->item(initial_rows, 5)->text();
+    const bool retained = first.startsWith("Process group still active");
+    require(table->item(initial_rows + 1, 5)->text() == "Cancelled", "A cancelled batch must cancel its queued row");
+    if (retained) {
+      require(
+          accept_retained_cancel,
+          "The first runner outlived the dialog's stop and was killed, and its workspace is retained. "
+          "--gpu-cancel-accept-retained accepts that outcome");
+      require(
+          wait_until([&] { return released(false); }, 60000),
+          "A solve that was killed left its private game or the selected game claimed");
+      require(read(game + "/_hockeymon/config.yaml") == original_config, "Cancellation changed source config");
+      std::cout << "The first runner outlived the dialog's stop and was killed; its workspace is retained "
+                   "and no game stays claimed"
+                << std::endl;
+      return;
+    }
+    require(first == "Cancelled", "A cancelled batch must cancel the candidate that was solving");
+    // The row reads Cancelled for a killed runner too; the dialog's line for the candidate says how
+    // this one ended.
+    const auto ending = cancelled_runner(log->toPlainText());
+    const std::string killed = "The first runner did not end by the interrupt: the dialog says \"" +
+        ending.line.toStdString() + "\", where this build's runner leaves \"Candidate N: Cancelled; Runner exited " +
+        kInterruptedRunnerStatus +
+        "\" when it does. --gpu-cancel-accept-retained accepts a runner the dialog had to kill";
+    require(ending.by_interrupt || accept_retained_cancel, killed.c_str());
+    require(wait_until(unowned, 60000), "A cancelled solve left a process owner or a claimed game");
+    require(read(game + "/_hockeymon/config.yaml") == original_config, "Cancellation changed source config");
+    std::cout << "Cancelled the first solve (" << ending.line.toStdString() << "); "
+              << (ending.by_interrupt ? "the runner ended by the interrupt" : "the runner did not end by the interrupt")
+              << "; no process owner and no claim remain" << std::endl;
+    require(start->isEnabled(), "Cancelled candidates must be retryable");
+    start->click();
+    require(
+        wait_until([&] { return status->text().startsWith("Batch complete."); }, 900000),
+        "The retried batch did not finish");
+    require(
+        table->item(initial_rows, 5)->text() == "Ready" && table->item(initial_rows + 1, 5)->text() == "Ready",
+        "Cancelled candidates must solve when the batch starts again");
+    require(wait_until(unowned, 60000), "The retried batch left a process owner or a claimed game");
+    require(read(game + "/_hockeymon/config.yaml") == original_config, "The retried batch changed source config");
+    std::cout << "Solved both cancelled candidates on the retry" << std::endl;
+    answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
+    require(wait_until([&] { return !dialog.isVisible(); }, 10000), "Keeping the retried results did not close");
+    return;
+  }
   QImage busy_panorama;
   if (browse) {
     require(
@@ -4737,9 +5443,7 @@ void exercise(
       require(play->isEnabled(), "Cannot start the next preview");
       play->click();
       require(
-          wait_until(
-              [&] { return stop->isEnabled() && log->toPlainText().mid(offset).contains("message=first GPU frame presented"); },
-              120000),
+          wait_until([&] { return stop->isEnabled() && preview_presented(log_since(log, offset)); }, 120000),
           "No GPU preview presentation");
       const auto first = token(row);
       require(!first.empty(), "Preview lacks a process owner");
@@ -4757,11 +5461,31 @@ void exercise(
                 },
                 120000),
             "Loop did not restart with a fresh owner");
+        // Stop a passage that is playing, as in the first pass. A runner that is still starting
+        // takes the command when its command loop begins. The AMD one then ends with frames=0,
+        // which is no end record here, and a runner more than three seconds from that loop is
+        // killed first.
+        const auto restarted_at = log->toPlainText().size();
+        require(
+            wait_until([&] { return stop->isEnabled() && preview_presented(log_since(log, restarted_at)); }, 120000),
+            "The restarted passage presented no picture");
       }
+      // Stop asks the runner to end and kills it three seconds later. A runner that took the
+      // command lets its outputs finish and prints the record it ends every run with: "App run
+      // successful" from the NVIDIA application, HSTREAM_AMD_COMPLETE from the AMD one. A runner
+      // that was killed prints neither, and the dialog reads Ready all the same.
+      const auto stopped_at = log->toPlainText().size();
+      QElapsedTimer stopping;
+      stopping.start();
       stop->click();
       require(
           wait_until([&] { return play->isEnabled() && !stop->isEnabled(); }, 60000),
           "Preview did not stop");
+      const qint64 stopped_ms = stopping.elapsed();
+      require(
+          runner_completed(log_since(log, stopped_at)),
+          "Stop did not end the preview's runner: it printed no end record of its own after the command");
+      require(stopped_ms < 3000, "Stop ended the preview only after the dialog's forced stop");
       const auto saved = LoadStitchingExperimentStore(*store);
       require(
           saved.ok() &&
@@ -4769,7 +5493,8 @@ void exercise(
                 return candidate.process_session_id == 0 && candidate.process_token.empty();
               }),
           "Stop retained a preview owner");
-      std::cout << "Stopped " << (pass ? "restarted loop" : "first passage after selection change") << std::endl;
+      std::cout << "Stopped " << (pass ? "restarted loop" : "first passage after selection change") << " in "
+                << stopped_ms << " ms; the runner printed its end record" << std::endl;
     }
     answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
     require(wait_until([&] { return !dialog.isVisible(); }, 10000), "Keeping previews did not close the dialog");
@@ -4781,7 +5506,7 @@ void exercise(
   if (gpu) {
     if (player_selection)
       require(
-          log->toPlainText().count("HSTREAM_PLAYER_FRAME_SCAN observations=") == 1,
+          log_reader.since(0).count("HSTREAM_PLAYER_FRAME_SCAN observations=") == 1,
           "Control-point variants must perform exactly one player scan for their shared frame count");
     widget<QCheckBox>(dialog, "stitchExperimentLoop")->setChecked(false);
     widget<QSpinBox>(dialog, "stitchExperimentPreviewDuration")->setValue(5);
@@ -4797,7 +5522,7 @@ void exercise(
         continue;
       QCoreApplication::processEvents();
       require(play->isEnabled(), "Ready candidate cannot preview");
-      const int log_offset = log->toPlainText().size();
+      const qsizetype passage_began = log_reader.place();
       QElapsedTimer playback;
       playback.start();
       play->click();
@@ -4808,7 +5533,7 @@ void exercise(
               [&] {
                 // One bounded display capture per passage is test evidence only; the
                 // production preview never reads video surfaces back to the CPU.
-                if (!captured && log->toPlainText().mid(log_offset).contains("message=first GPU frame presented") &&
+                if (!captured && preview_presented(log_reader.since(passage_began)) &&
                     QGuiApplication::primaryScreen()) {
                   if (!first_presented.isValid())
                     first_presented.start();
@@ -4825,23 +5550,13 @@ void exercise(
               120000),
           "Preview did not finish");
       require(playback.elapsed() >= 4250, "Five-second preview was not clock paced");
-      const QString passage_log = log->toPlainText().mid(log_offset);
+      const QString passage_log = log_reader.since(passage_began);
       require(
           !passage_log.contains("HSTREAM_CALIBRATION stage=features status=started") &&
               !passage_log.contains("HSTREAM_CALIBRATION stage=canvas status=started") &&
               !passage_log.contains("Removed "),
           "Preview regenerated the selected calibration");
-      const QRegularExpression fps("(?:\\*\\*PERF:\\s+|\\bfps=)([0-9]+(?:\\.[0-9]+)?)");
-      auto matches = fps.globalMatch(passage_log);
-      bool processed_frames = false;
-      while (matches.hasNext())
-        processed_frames |= matches.next().captured(1).toDouble() > 0;
-      // Five-second passages can finish before the default five-second PERF
-      // timer. The renderer's acknowledgement proves GPU presentation in that case.
-      require(
-          (processed_frames || passage_log.contains("message=first GPU frame presented")) &&
-              passage_log.contains("App run successful"),
-          "Preview did not present frames");
+      require(preview_passage_presented(passage_log), "Preview did not present frames");
     }
     require(read(game + "/_hockeymon/config.yaml") == original_config, "Preview changed source config");
     require(
@@ -4908,14 +5623,51 @@ void exercise(
     }
     auto* apply = widget<QPushButton>(dialog, "applyStitchExperimentButton");
     require(apply->isEnabled(), "Ready candidate cannot be selected");
+    // A row is named for its sequence number, which is how the saved history knows it.
+    const int promoted_sequence = table->item(table->currentRow(), 0)->text().section(' ', -1).toInt();
+    QElapsedTimer promotion;
+    promotion.start();
     answer_close_guard(dialog, "stitchExperimentCloseUse", true);
-    require(wait_until([&] { return selected || apply->isEnabled(); }, 60000), "Candidate promotion timed out");
+    // Promotion copies and identifies the candidate's generation and, for a player selection, the
+    // selected stills it retained: several hundred megabytes, and more than a minute where the game
+    // is on a network file system and the host is slow.
+    require(wait_until([&] { return selected || apply->isEnabled(); }, 300000), "Candidate promotion timed out");
+    std::cout << "Promotion took " << promotion.elapsed() << " ms" << std::endl;
     if (!selected)
       throw std::runtime_error("Candidate promotion failed: " + status->text().toStdString());
     require(read(game + "/_hockeymon/config.yaml") != original_config, "Explicit selection did not publish config");
     require(
         wait_until([&] { return !dialog.isVisible(); }, 1000) && dialog.result() == QDialog::Accepted,
         "Successful publication must close the dialog and accept the selection");
+    {
+      // Promotion gives the selected candidate's generation a new identity in the game. Every
+      // other artifact the game now holds is that candidate's file, byte for byte.
+      const auto store = OpenStitchingExperimentStore(game.toStdString());
+      require(store.ok(), "Cannot open the promoted history");
+      const auto history = LoadStitchingExperimentStore(*store);
+      require(history.ok(), "Cannot read the promoted history");
+      // A history appends: the newest row of that number is this batch's.
+      const auto source =
+          std::find_if(history->experiments.rbegin(), history->experiments.rend(), [&](const auto& candidate) {
+            return candidate.sequence == promoted_sequence && candidate.state == "complete";
+          });
+      require(source != history->experiments.rend(), "The promoted row is not in the saved history");
+      const QString candidate_state = QString::fromStdString(
+          (ResolvedStitchingExperimentWorkspace(*source).game_directory / "_hockeymon").string());
+      int compared = 0;
+      for (const std::string& artifact : hm::stitching::stitch_artifact_names()) {
+        if (artifact == hm::stitching::kStitchGenerationArtifact)
+          continue;
+        const QString name = QString::fromStdString(artifact);
+        const bool published = QFile::exists(game + "/_hockeymon/" + name);
+        if (published != QFile::exists(candidate_state + "/" + name) ||
+            (published && read(game + "/_hockeymon/" + name) != read(candidate_state + "/" + name)))
+          throw std::runtime_error("Promotion published another " + artifact + " than the selected candidate's");
+        compared += published;
+      }
+      require(compared > 0, "Promotion published no stitching artifact");
+      std::cout << "Promotion published " << compared << " artifacts, each the selected candidate's own" << std::endl;
+    }
     const QByteArray promoted_provenance = read(game + "/_hockeymon/stitching_canvas_provenance");
     QProcess program;
     QProcessEnvironment program_environment = QProcessEnvironment::systemEnvironment();
@@ -4946,8 +5698,7 @@ void exercise(
         wait_until([&] { return program.state() == QProcess::NotRunning; }, 180000), "Main Program startup timed out");
     program_output += QString::fromLocal8Bit(program.readAllStandardOutput());
     require(
-        program.exitStatus() == QProcess::NormalExit && program.exitCode() == 0 &&
-            program_output.contains("App run successful") &&
+        program.exitStatus() == QProcess::NormalExit && program.exitCode() == 0 && runner_completed(program_output) &&
             QRegularExpression("\\bfps(?:_avg)?=[1-9][0-9]*(?:\\.[0-9]+)?").match(program_output).hasMatch(),
         "Main Program must process video after promotion");
     require(
@@ -5084,6 +5835,8 @@ int main(int argc, char** argv) {
     return 0;
   }
 #endif
+  if (argc == 3 && QString::fromLocal8Bit(argv[1]) == "--publish-fixture-rink-mask")
+    return publish_fixture_rink_mask(QString::fromLocal8Bit(argv[2]));
   QApplication application(argc, argv);
   install_button_icon_style();
   try {
@@ -5110,7 +5863,9 @@ int main(int argc, char** argv) {
     // Real mode requires a disposable game copy: explicit selection changes it.
     if (argc == 5 &&
         (QString(argv[1]) == "--gpu-smoke" || QString(argv[1]) == "--gpu-player-smoke" ||
-         QString(argv[1]) == "--gpu-browse" || QString(argv[1]) == "--gpu-preview-recovery")) {
+         QString(argv[1]) == "--gpu-browse" || QString(argv[1]) == "--gpu-preview-recovery" ||
+         QString(argv[1]) == "--gpu-cancel" || QString(argv[1]) == "--gpu-cancel-accept-retained" ||
+         QString(argv[1]) == "--gpu-player-cancel" || QString(argv[1]) == "--gpu-player-cancel-accept-retained")) {
       const QString repo = QString::fromLocal8Bit(argv[3]);
       exercise(
           QString::fromLocal8Bit(argv[2]),
@@ -5118,9 +5873,12 @@ int main(int argc, char** argv) {
           repo,
           true,
           QString::fromLocal8Bit(argv[4]),
-          QString(argv[1]) == "--gpu-player-smoke",
+          QString(argv[1]).startsWith("--gpu-player-"),
           QString(argv[1]) == "--gpu-browse",
-          QString(argv[1]) == "--gpu-preview-recovery");
+          QString(argv[1]) == "--gpu-preview-recovery",
+          QString(argv[1]).startsWith("--gpu-cancel"),
+          QString(argv[1]).endsWith("-accept-retained"),
+          QString(argv[1]).startsWith("--gpu-player-cancel"));
     } else {
       QTemporaryDir fixture;
       require(fixture.isValid(), "Cannot create test workspace");
@@ -5178,7 +5936,16 @@ int main(int argc, char** argv) {
         exercise_preview_and_promotion_failure(make_game("promotion"), fixture.path());
         exercise_completed_workflow_preview(make_game("workflow-preview"), fixture.path());
         exercise_blend_preview(make_game("blend-preview"), fixture.path());
+        exercise_line_command_stop(make_game("line-command-stop"), fixture.path());
+        exercise_starting_runner_stop(make_game("starting-runner-stop"), fixture.path());
+        exercise_runner_records();
         std::cout << "Stitching experiment blend checks passed\n";
+        return 0;
+      }
+      if (qEnvironmentVariableIntValue("HSTREAM_TEST_SCAN_LAUNCH_ONLY") != 0) {
+        exercise_player_scan_launch(make_game("scan-launch"), fixture.path());
+        exercise_log_reader();
+        std::cout << "Stitching player scan launch checks passed\n";
         return 0;
       }
       if (qEnvironmentVariableIntValue("HSTREAM_TEST_WORKFLOW_SELECTION_ONLY") != 0) {
@@ -5254,6 +6021,11 @@ int main(int argc, char** argv) {
       exercise_completed_workflow_preview(make_game("workflow-preview"), fixture.path());
       exercise_workflow_frame_selection(make_game("workflow-selection"), fixture.path());
       exercise_blend_preview(make_game("blend-preview"), fixture.path());
+      exercise_line_command_stop(make_game("line-command-stop"), fixture.path());
+      exercise_starting_runner_stop(make_game("starting-runner-stop"), fixture.path());
+      exercise_runner_records();
+      exercise_player_scan_launch(make_game("scan-launch"), fixture.path());
+      exercise_log_reader();
       exercise_completed_dependency_removal(make_game("completed-dependencies"), fixture.path());
       exercise_shared_queue_capacity(make_game("queue-capacity"), fixture.path());
       exercise_stale_completed_removal(make_game("stale-completed"), fixture.path());
