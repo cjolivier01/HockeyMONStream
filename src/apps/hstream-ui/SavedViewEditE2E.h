@@ -78,14 +78,18 @@ struct Hooks {
 //   timeout_ms: 600000
 //   expect_save / expect_play        the outcome the case must report, or it fails
 // It writes, into the new directory HSTREAM_UI_E2E_ARTIFACT_DIR names: config-before.yaml,
-// config-after-save.yaml, config-after-play.yaml, window.log and result.json.
+// config-after-save.yaml, config-after-play.yaml, window.log and result.json. It edits the game
+// it is given, so it wants the game's root named in HM_GAME_DIR, and it reads a genuine
+// calibration, so it refuses HSTREAM_UI_E2E_PREPARE_GAME.
 inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hooks) {
   const QString plan_path = qEnvironmentVariable("HSTREAM_UI_E2E_VIEW_EDIT");
   const QString output = qEnvironmentVariable("HSTREAM_UI_E2E_ARTIFACT_DIR");
   QStringList problems;
+  // A problem ends the case as failed. The suite's own run also asks for some on purpose, so the
+  // line names the case and not a failed check.
   const auto problem = [&](const QString& text) {
     problems << text;
-    std::cerr << "FAIL: " << text.toStdString() << '\n';
+    std::cerr << "Saved-view edit: " << text.toStdString() << '\n';
     return false;
   };
   if (output.isEmpty() || QFileInfo::exists(output) || !QDir().mkpath(output))
@@ -117,6 +121,16 @@ inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hook
     write("result.json", QJsonDocument(result).toJson());
     return passed && problems.isEmpty();
   };
+  // The case edits, saves and reframes the game it is given. Without HM_GAME_DIR the window's
+  // root is the account's own, and a prepared game is no longer the one that was calibrated.
+  if (qEnvironmentVariableIsEmpty("HM_GAME_DIR")) {
+    problem("A saved-view edit needs a private game root in HM_GAME_DIR");
+    return finish(false);
+  }
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_PREPARE_GAME")) {
+    problem("A saved-view edit reads a genuine calibration and cannot use HSTREAM_UI_E2E_PREPARE_GAME");
+    return finish(false);
+  }
   YAML::Node loaded;
   try {
     loaded = YAML::LoadFile(plan_path.toStdString());
@@ -135,6 +149,23 @@ inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hook
     return finish(false);
   }
   result["name"] = text(plan["name"]);
+  // The plan's own scalars, read before anything is touched: a malformed one is a problem of
+  // the plan and not an exception that ends the process.
+  bool save_requested = true, render_requested = false;
+  int play_ms = 1000, timeout_ms = 600000;
+  try {
+    if (plan["save"])
+      save_requested = plan["save"].as<bool>();
+    if (plan["render"])
+      render_requested = plan["render"].as<bool>();
+    if (plan["play_ms"])
+      play_ms = plan["play_ms"].as<int>();
+    if (plan["timeout_ms"])
+      timeout_ms = plan["timeout_ms"].as<int>();
+  } catch (const std::exception& error) {
+    problem(QString("The plan is malformed: %1").arg(error.what()));
+    return finish(false);
+  }
 
   const auto find = [&](const char* name) {
     auto* widget = window->findChild<QWidget*>(name);
@@ -325,8 +356,11 @@ inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hook
       bool accepted = false;
       QString refusal;
       // The dialog takes a snapshot of the calibration when it opens and says to try again
-      // where the window's own readers hold it: a few attempts, as an operator would make.
-      for (int attempt = 0; level && !accepted && attempt < 10; ++attempt) {
+      // where the window's own readers hold it: a few attempts, as an operator would make,
+      // and ten minutes for all of them.
+      QElapsedTimer allowed;
+      allowed.start();
+      for (int attempt = 0; level && !accepted && attempt < 10 && allowed.elapsed() < 600000; ++attempt) {
         if (!QTest::qWaitFor([&] { return level->isEnabled(); }, 20000))
           break;
         refusal.clear();
@@ -341,14 +375,15 @@ inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hook
             return;
           auto* status = dialog->findChild<QLabel*>("rinkLevelingStatus");
           const QString said = status ? status->text() : QString();
-          if (said.contains("being updated") || said.contains("Reopen the dialog")) {
+          if (said.contains("being updated") || said.contains("reopen", Qt::CaseInsensitive)) {
             refusal = said;
             retry = true;
             dialog->reject();
             return;
           }
-          // A dialog that takes no step for two minutes will not take the next one either.
-          if (waited.elapsed() - acted_at > 120000) {
+          // A dialog that takes no step for two minutes will not take the next one either, and
+          // one whose preview fails offers Next again for as long as it is asked.
+          if (waited.elapsed() - acted_at > 120000 || allowed.elapsed() > 600000) {
             refusal = said.isEmpty() ? QString("the dialog stopped taking steps") : said;
             dialog->reject();
             return;
@@ -377,10 +412,12 @@ inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hook
           auto* pages = dialog->findChild<QTabWidget*>("rinkLevelingTabs");
           if (!entered || !accept || !next || !pages)
             return;
-          // Use angles enables once the dialog has rendered its own preview of them.
+          // Use angles enables once the dialog has rendered its own preview of them. It closes
+          // the dialog, or the dialog says why it cannot, which the next look reads.
           if (accept->isEnabled()) {
-            accepted = true;
             accept->click();
+            accepted = !dialog->isVisible();
+            acted_at = waited.elapsed();
           } else if (next->isEnabled() && pages->currentIndex() != 2) {
             next->click();
             acted_at = waited.elapsed();
@@ -406,13 +443,13 @@ inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hook
       auto* button = qobject_cast<QAbstractButton*>(control("projectionCropButton"));
       bool accepted = false;
       // The editor refuses while the still preview's worker holds the calibration, and asks
-      // to be reopened: a few attempts, as an operator would make.
-      for (int attempt = 0; button && !accepted && attempt < 10; ++attempt) {
+      // to be reopened: a few attempts, as an operator would make, and ten minutes for all.
+      QElapsedTimer allowed;
+      allowed.start();
+      for (int attempt = 0; button && !accepted && attempt < 10 && allowed.elapsed() < 600000; ++attempt) {
         if (!QTest::qWaitFor([&] { return button->isEnabled(); }, 20000))
           break;
         bool adjusted = false;
-        QElapsedTimer waited;
-        waited.start();
         QTimer poll;
         QObject::connect(&poll, &QTimer::timeout, window, [&]() {
           auto* dialog = window->findChild<QDialog*>("projectionCropDialog");
@@ -422,8 +459,8 @@ inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hook
           auto* accept = dialog->findChild<QPushButton*>("acceptProjectionCropButton");
           auto* blend = dialog->findChild<QCheckBox*>("projectionCropBlendPreview");
           auto* choice = dialog->findChild<QComboBox*>("projectionCropMode");
-          if (!status || !accept || !blend || !choice || choice->findData(crop_mode) < 0 || waited.elapsed() > 600000 ||
-              status->text().startsWith("Stitching calibration is being updated")) {
+          if (!status || !accept || !blend || !choice || choice->findData(crop_mode) < 0 ||
+              allowed.elapsed() > 600000 || status->text().startsWith("Stitching calibration is being updated")) {
             dialog->reject();
             return;
           }
@@ -514,7 +551,7 @@ inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hook
       lines.append(line);
     return lines;
   };
-  if (!plan["save"] || plan["save"].as<bool>()) {
+  if (save_requested) {
     const QString before = log_mark();
     // Save Preset is offered for a preset that differs from the saved one, and not while the
     // window's last look at the game's admission found its lock taken: the next poll offers it.
@@ -548,7 +585,7 @@ inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hook
     }
     // The run under test: no archive, no telemetry database, and a preview only where the plan asks.
     mode->setCurrentIndex(mode_index);
-    render->setChecked(plan["render"] && plan["render"].as<bool>());
+    render->setChecked(render_requested);
     tabs->setCurrentIndex(play_mode == "program" ? 0 : 1);
     for (auto* toggle : window->findChildren<QCheckBox*>())
       if (toggle->objectName().startsWith("outputToggle_") || toggle->objectName() == "drivegptCsvCheck")
@@ -558,8 +595,6 @@ inline bool Run(HStreamWindow* window, const QString& game_id, const Hooks& hook
       return finish(false);
     }
     const QString log_at_play = log_mark();
-    const int play_ms = plan["play_ms"] ? plan["play_ms"].as<int>() : 1000;
-    const int timeout_ms = plan["timeout_ms"] ? plan["timeout_ms"].as<int>() : 600000;
     const QString stop_at = text(plan["stop_at"]);
     driven_dialog = "gameOwnershipDialog";
     const bool clicked = hooks.play(start);
