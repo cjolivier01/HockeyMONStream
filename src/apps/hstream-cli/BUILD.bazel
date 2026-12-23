@@ -1061,7 +1061,8 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
-# A game whose settings rotate the stitched output: calibration, Program, Stitched, and the rotations refused.
+# A game whose settings rotate the stitched output: calibration, Program, Stitched, and a launch at another
+# rotation than the saved mask's.
 py_test(
     name = "amd_saved_rotation_test",
     srcs = ["AmdSavedRotationTest.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
