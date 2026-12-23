@@ -2697,19 +2697,20 @@ void activate(
 }
 
 // Clicks Play. Play inspects the game's admission and then claims it, and
-// waits for its lock neither time. Where it cannot inspect the admission, or
-// finds an owner, it opens a modal ownership dialog, and nothing here answers
-// that dialog: the click would block until the suite's time limit. It opens
-// the same dialog while the window's last poll found the lock taken (see
-// await_admission_poll). Where the claim finds the lock taken, it logs "Game
-// admission is busy" and starts nothing. The window's own work holds the
-// admission's lock for moments at a time: a load starts background readers
-// that take it, and a save restarts them. Neither claims an owner; the window
-// claims one only for camera playback, Clean Stitching and Play, and an owner
-// seen here is an earlier run that is still retiring. So this waits until the
-// window's poll shows Play and the admission can be inspected and has no
-// owner, and only then clicks. A reader can still take
-// the lock after the wait. That click started nothing: this closes the dialog,
+// waits for its lock neither time. Where the inspection finds an owner, or
+// fails for another reason than a taken lock, it opens a modal ownership
+// dialog, and nothing here answers that dialog: the click would block until
+// the suite's time limit. It opens the same dialog while the window's last
+// poll found the lock taken (see await_admission_poll). Where the inspection
+// or the claim finds the lock taken, Play queues its start, which a later
+// poll launches. The window's own work holds the admission's lock for moments
+// at a time: a load starts background readers that take it, and a save
+// restarts them. Neither claims an owner; the window claims one only for
+// camera playback, Clean Stitching and Play, and an owner seen here is an
+// earlier run that is still retiring. So this waits until the window's poll
+// shows Play and the admission can be inspected and has no owner, and only
+// then clicks. A reader can still take the lock after the wait. A click that
+// queued its start is left alone. One that started nothing closes the dialog,
 // if one opened, and clicks again. An admission that stays busy fails the case.
 bool play(HStreamWindow* window, QAbstractButton* start) {
   const std::string game = HStreamWindowTestAccess::playGame(window);
@@ -6660,6 +6661,18 @@ bool test_deferred_play_validation(HStreamWindow* window) {
       return false;
     if (outcome == "stop")
       stop->click();
+    if (outcome == "play") {
+      // The reader stays for more than two admission polls. Each finds the claim Play has not launched still
+      // waiting behind it, and has to leave the queued Play where it is.
+      QElapsedTimer held;
+      held.start();
+      while (held.elapsed() < 2500)
+        QTest::qWait(20);
+      if (!expect(HStreamWindowTestAccess::pipelineStartPending(window) && stop->isEnabled() &&
+                      window->completeLogText().count("pipeline command ") == commands,
+                  "A queued Play must outlast the polls that find its unlaunched claim behind a late reader"))
+        return false;
+    }
     retire_reader();
     if (!expect(!reader_timed_out && HStreamWindowTestAccess::pipelineStartPending(window) == (outcome != "stop"),
                 "Waiting for a late snapshot must leave the UI free to process Stop"))
