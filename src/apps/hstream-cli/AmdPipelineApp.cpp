@@ -837,6 +837,15 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         "Historical telemetry requires its original completed calibration");
     try {
       calibration = Calibrate(args, launch, start);
+    } catch (const Failure& failure) {
+      // A calibration this launch was told to stop has not failed. The stitcher reports no
+      // failure for a cancellation and neither does the NVIDIA application, and the desktop
+      // presents a failed record as a failed calibration to the operator who pressed Stop.
+      const bool stopped = absl::IsCancelled(failure.status) &&
+          (interrupted.load(std::memory_order_relaxed) || hm::game_operation::CancellationRequested());
+      if (!stopped)
+        g_print("HSTREAM_CALIBRATION stage=calibration status=failed message=%s\n", failure.what());
+      throw;
     } catch (const std::exception& error) {
       g_print("HSTREAM_CALIBRATION stage=calibration status=failed message=%s\n", error.what());
       throw;
