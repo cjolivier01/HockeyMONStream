@@ -41,7 +41,6 @@
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QScopeGuard>
-#include <QtCore/QScopedValueRollback>
 #include <QtCore/QSemaphore>
 #include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
@@ -936,8 +935,16 @@ for line in sys.stdin:
   static quint64 pipelineRunGeneration(HStreamWindow* window) {
     return window->pipeline_run_generation_;
   }
+  // Keeps the window's complete log for the caller's scope. A reader of the log takes the
+  // complete one wherever the window has any, so what a scope captured goes with it.
   static auto captureCompleteLog(HStreamWindow* window) {
-    return QScopedValueRollback<bool>(window->capture_complete_log_, true);
+    const bool capturing = window->capture_complete_log_;
+    window->capture_complete_log_ = true;
+    return qScopeGuard([window, capturing] {
+      window->capture_complete_log_ = capturing;
+      if (!capturing)
+        window->complete_log_.clear();
+    });
   }
   static bool pipelineStartPending(HStreamWindow* window) {
     return window->deferred_play_requested_ || window->deferred_restart_requested_;
@@ -13626,6 +13633,60 @@ bool test_clean_stitching_calibration(HStreamWindow* window) {
       return false;
   }
   {
+    // A reader of the game holds the admission's lock for a moment. The window's own scoreboard
+    // check is one: it runs after every save and whenever the window is raised. Clean Stitching
+    // is one click with no queue behind it, so it waits for the reader, for as long as one
+    // admission poll. A reader that stays longer is reported, nothing is deleted, and the next
+    // click cleans.
+    auto* poll = require_child<QTimer>(window, "gameOperationPoll");
+    if (!poll)
+      return false;
+    const fs::path artifact = game_dir / "_hockeymon/hm_project.pto";
+    const QString busy = "Game admission is busy";
+    for (const bool stays : {false, true}) {
+      std::ofstream(artifact) << "manual clean fixture\n";
+      std::unique_ptr<const hm::game_operation::Lock> reader;
+      const bool held = QTest::qWaitFor(
+          [&] {
+            if (auto lock = hm::game_operation::Lock::TryAcquireRead(game_dir); lock.ok())
+              reader = std::move(*lock);
+            return reader != nullptr;
+          },
+          30000);
+      if (!expect(held, "Hold a reader's admission during Clean Stitching"))
+        return false;
+      const int cleans_completed = window->logText().count("stitching calibration clean complete");
+      const int refusals = window->logText().count(busy);
+      std::thread leaves;
+      if (!stays)
+        leaves = std::thread([&reader, wait = poll->interval() / 4] {
+          std::this_thread::sleep_for(std::chrono::milliseconds(wait));
+          reader.reset();
+        });
+      activate(clean_stitching);
+      if (leaves.joinable())
+        leaves.join();
+      const auto cleaned = [&] {
+        return window->logText().count("stitching calibration clean complete") == cleans_completed + 1 &&
+            !fs::exists(artifact);
+      };
+      if (!stays) {
+        if (!expect(
+                cleaned() && window->logText().count(busy) == refusals,
+                "Clean Stitching must wait for a reader that holds the game's admission for a moment"))
+          return false;
+        continue;
+      }
+      const bool refused = !cleaned() && fs::exists(artifact) && window->logText().count(busy) == refusals + 1;
+      reader.reset();
+      if (!expect(refused, "Clean Stitching behind a reader that stays must say so and delete nothing"))
+        return false;
+      activate(clean_stitching);
+      if (!expect(cleaned(), "Clean Stitching must work once the reader has left"))
+        return false;
+    }
+  }
+  {
     // Clean Stitching under an admission the window already holds, here as a
     // camera tab holds one while it plays. Another desktop asks that owner to
     // stop, as its ownership dialog does, and Clean is clicked before this
@@ -17994,6 +18055,8 @@ bool test_stitching_iteration_controls(const QString& source_game_directory) {
   const int launched_before = window.logText().count("pipeline started pid=");
   const int conflicts_before = window.logText().count("Cannot change the reference time");
   activate(start);
+  // A Play that found a reader of the game queues its start, and answers when a later poll takes it up.
+  QTest::qWaitFor([&] { return !HStreamWindowTestAccess::pipelineStartPending(&window); }, 30000);
   if (!expect(
           YAML::Dump(YAML::LoadFile(config_path.string())) == saved_config && window.pipelineStateText() == "STOPPED" &&
               window.logText().count("pipeline started pid=") == launched_before &&

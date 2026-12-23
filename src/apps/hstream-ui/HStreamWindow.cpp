@@ -66,6 +66,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
+#include <QtCore/QDeadlineTimer>
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
 #include <QtCore/QEvent>
@@ -12338,6 +12339,20 @@ bool HStreamWindow::beginGameOperation(const std::string& kind, bool* busy) {
   const std::filesystem::path game =
       std::filesystem::canonical(gameDirectory(game_id_edit_->text().trimmed()).toStdString());
   auto lock = hm::game_operation::Lock::Acquire(game, false);
+  if (!lock.ok() && !busy && absl::IsUnavailable(lock.status())) {
+    // A caller with no queue behind it is one click: Clean Stitching, or Play on a camera tab.
+    // Readers hold the admission's lock for moments at a time, and this window's own checks are
+    // among them: its scoreboard check runs after every save and every time the window is
+    // raised. A click that finds one must not be dropped. The check is asked to stop, and the
+    // claim is tried again for as long as the window would wait for its next look at the game.
+    if (scoreboard_layout_probe_)
+      scoreboard_layout_probe_->requestInterruption();
+    QDeadlineTimer deadline(baseline_config_["workflow"]["poll_interval_ms"].as<int>());
+    while (!lock.ok() && absl::IsUnavailable(lock.status()) && !deadline.hasExpired()) {
+      QThread::msleep(10);
+      lock = hm::game_operation::Lock::Acquire(game, false);
+    }
+  }
   if (!lock.ok()) {
     if (busy && absl::IsUnavailable(lock.status()))
       *busy = true;

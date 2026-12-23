@@ -162,13 +162,14 @@ game's admission every `workflow.poll_interval_ms` and does not wait for its
 lock, and the window's own work holds that lock for moments at a time: a load
 starts background readers that take it, and a save restarts them. Neither
 claims an owner; the window claims one only for camera playback, Clean
-Stitching and Play. A poll that finds the lock taken shows the game as
-locked until the next poll: `BUSY: game locked`, Review ownership where Play
-was, and Create / Load, Save and most controls disabled. A click made then
-does nothing, or opens the ownership dialog. So where the window shows the
-game locked, and the admission can be inspected and has no owner,
-`activate()` waits for the next poll before it clicks, for up to 10 s, and
-prints a line when it has waited.
+Stitching and Play. Readers share the lock with the poll's own inspection. A
+poll that lands during an exclusive transaction, or before an owner has
+released its claim, shows the game as locked until the next poll: `BUSY: game
+locked`, Review ownership where Play was, and Create / Load, Save and most
+controls disabled. A click made then does nothing, or opens the ownership
+dialog. So where the window shows the game locked, and the admission can be
+inspected and has no owner, `activate()` waits for the next poll before it
+clicks, for up to 10 s, and prints a line when it has waited.
 
 The Play clicks of `test_nonzero_user_stitch_frame_default`, where the
 cleanup cases live, the three Plays that follow a save in
@@ -178,13 +179,15 @@ inspects the admission and then claims it, and waits for the lock neither
 time. So `play()` waits,
 for up to 30 s, until the window shows Play and the admission can be
 inspected and has no owner, and only then clicks. A reader can still take
-the lock after the wait. Play then opens the ownership dialog, which `play()`
-closes, or logs `Game admission is busy` where its claim found the lock
-taken. Either way it started nothing, and `play()` waits and clicks again,
-five clicks at most. An admission that stays busy fails with "The game's
+the lock after the wait. Play then queues its start, which a later poll
+launches, and `play()` leaves that click alone. Where the inspection found
+an owner instead, Play opens the ownership dialog, which `play()` closes.
+That click started nothing, and `play()` waits and clicks again, five clicks
+at most. An admission that stays busy fails with "The game's
 admission stayed busy when Play was clicked" instead of blocking in the
 dialog until the suite's time limit. The suite's other Play clicks have
-`activate()`'s wait only.
+`activate()`'s wait only, and a check that reads Play's answer at once
+waits for a queued start first.
 
 For the focused Drawing/source-seek regression, use
 `HSTREAM_UI_E2E_EFFECTS_OBSERVE_ONLY=1` and an explicit
@@ -826,6 +829,14 @@ that check and retries busy game admission or stitching artifacts on the
 admission poll. It reserves its calibration lock before opening a managed run.
 Repeated Play cannot create another launch, and Stop, closing the window, a game
 change or a newer pipeline generation cancels the pending request.
+
+Clean Stitching and a camera tab's Play are one click with no queue behind
+it. Their claim asks the scoreboard check to stop and tries the admission
+again for up to one `workflow.poll_interval_ms`, so a reader that holds the
+lock for a moment does not drop the click. A reader that stays longer is
+logged as `Game admission is busy`, and the click does nothing.
+`test_clean_stitching_calibration` holds a reader for a quarter of that
+interval and for all of it.
 
 `rink_framing_controls_test` holds a real temporary artifact lock past cancellation
 and checks that readiness retains ownership while the GUI continues processing
