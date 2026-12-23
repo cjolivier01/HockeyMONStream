@@ -47,7 +47,7 @@ NVIDIA application sources stay outside the AMD build.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. The shipped FP32 hockey-roles detector passed full-frame and tiled comparisons on both AMD GPUs across two 32-frame corpora. All nine full-frame and eight tiled goalie boxes agreed with the RTX 5090. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | Both AMD GPUs missed the low-memory NVIDIA hockey-roles reference in both modes at stock FP32 and explicit FP16. The person-only CrowdHuman FP16 model misses the 99% gate in both modes. Ground-truth goalie accuracy remains unmeasured. Stitched-game cross-backend tracking still needs qualification. |
-| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Desktop Play and the default CLI record with the shared play tracker. Managed runs publish the database alone or with the selected archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The [cutover gate](#feature-ownership), which is every feature row with an M of 8 or less and not only the ones AMD has. Of those, six are still refused: single-panorama playback, post-stitch rotation, other detector output contracts, other codecs and containers, independent audio, and running with a mandatory stage off. Then the desktop cases against the streaming CLI, exact timed-clip archive lengths across backends, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
+| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Desktop Play and the default CLI record with the shared play tracker. Managed runs publish the database alone or with the selected archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The [cutover gate](#feature-ownership), which is every feature row with an M of 8 or less and not only the ones AMD has. Of those, six are still refused: single-panorama playback, post-stitch rotation, other detector output contracts, other codecs and containers, independent audio, and running with a mandatory stage off. Then the desktop cases against the streaming CLI, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
 | 9–12 — calibration, analytics, services and retirement | AMD Play calibrates fresh stereo recordings and restarts Program or Stitched playback. Both AMD GPUs passed automatic and separately timed rink-mask generation, saved leveling and Cylindrical projection edits, and a fixed 150° field of view. The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | [Remaining calibration and editing workflows](#stitching-calibration-on-amd), streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 With **DriveGPT database** checked and video exports off, AMD desktop Play
@@ -136,6 +136,25 @@ NVIDIA encoder drained 27 video packets. Both reported `end-boundary`.
 The RTX 4090 reference measured 57.097 fps before the AMD clip change and
 57.100 fps after, with 8,316 MiB peak above idle on both revisions.
 [https://github.com/cjolivier01/HockeyMONStream/pull/546](https://github.com/cjolivier01/HockeyMONStream/pull/546)
+
+That difference is closed. A time limit and a clip end are one length now,
+and every runner delivers the first `ceil(length × rate)` frames from the
+run's first frame: [which frames a bounded run holds](#which-frames-a-bounded-run-holds).
+From 60 seconds into the reference recording, one second is 60 frames and a
+quarter of a second 15 on the RTX 4090, the Jetson Orin, the RX 9060 XT and
+the Radeon 780M. On the three desktop GPUs `clip_length_test` reads those
+counts from the archives each runner publishes, Program's and its 4K and
+mobile copies, and the stitched archive where the runner has one, with 60
+telemetry samples for the second. The reference run's archive, which held
+3,599 to 3,646 frames in six runs on the RTX 4090 at `master`, holds 3,597
+in each of six. Before, both AMD runners gave a clip end the first pair at
+or past it as well, which for most starts is one frame more than a time limit
+of its length. The NVIDIA runner gave either of them the pair that reached
+the length and every pair its graph then held: 70 to 73 frames for one second
+under the standard memory profile, a count that moved from run to run. Its
+archives of a bounded run are shorter than they were by those pairs, and no
+longer lose the last picture the cropper rendered.
+[https://github.com/cjolivier01/HockeyMONStream/pull/683](https://github.com/cjolivier01/HockeyMONStream/pull/683)
 
 The opt-in streaming CLI published a 16-frame HEVC archive with 14 AAC
 packets on the RX 9060 XT. Managed finalization produced the recording and
@@ -344,7 +363,7 @@ the RTX 4090 produced identical projects, maps, seam and panorama from that
 edit. The one-second run delivered 60 frames on each Radeon and 63 at the
 NVIDIA sink. Saving a fixed 150° horizontal field of view on that recording
 also produced identical projects, maps and a 2,047×1,114 panorama on all three
-GPUs. Exact clip lengths, other saved-view edits, diagnostic frame capture for
+GPUs. Other saved-view edits, diagnostic frame capture for
 Qt seek verification, live rotation and map assistance remain open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
 Stitching Experiments' candidates run in a ROCm desktop. On both Radeons the
@@ -389,6 +408,66 @@ already had them.
 
 ### Seen along the way
 
+- **The two backends begin a run on neighbouring source frames.** For a start
+  between two frames the AMD runners take the first pair at or after it:
+  left frame `ceil(S + Lo)` and right frame `left - round(Lo - Ro)`, for a
+  start of `S` frames and saved camera offsets `Lo` and `Ro`
+  (`media/StereoFramePlan`). The NVIDIA runner, for cameras of one rate, trims
+  each camera to the frame that contains its target
+  (`trim_initial_uri_playlist_buffer`): left `floor(S + Lo)`, right
+  `floor(S + Ro)`. From 60 s into the reference recording, whose left offset
+  is 1.0627 frames, the AMD runners' first pair is left frame 3598 with right
+  frame 3597, and the NVIDIA runner's targets of 60.017729161 s and 60 s give
+  left 3597 with right 3596: the same pairing, one frame earlier. A bounded
+  run holds the same number of frames on both. The rest is read from the two
+  sources' code and was not measured: a run to the end of a recording has one
+  more pair on NVIDIA, the NVIDIA pairing moves by a frame for the starts
+  whose fraction of a frame is 0.9373 or more on this recording, and cameras
+  of two rates start alike on both, the first pair at or after the start,
+  each camera from the frame that contains its trim.
+- **On NVIDIA a camera's end can pass the last picture.** When a camera ends
+  the mux sends a per-source end (`nv-stream-eos`) ahead of EOS. The video
+  stages (`hmstitcher`, `vpplaytracker`, `playcropper`) wait for their worker
+  before they hand EOS on, and hand this event on at once. The batch demux
+  ends its source pad when the event arrives and refuses the picture that
+  follows. With the cameras bounded to 60 pairs and nothing else changed, the
+  cropper rendered 60 pictures and the Program and stitched archives held 59.
+  At `master` the cropper's count is one more than the archive's as well: in
+  the three one-second runs the review of that change made, it rendered 72,
+  72 and 71 pictures for 71, 71 and 70 packets. In a GStreamer debug log of
+  such a run, which was not kept, the last picture reaches the stitcher, the
+  event passes it there and reaches the demux 15 ms before the picture does.
+  A bounded run now retires its cameras only after every picture has reached
+  the outputs, so it loses none. The end of a recording still can, and more
+  than one: in the review's run to the end of the recording the cropper
+  rendered 34 pictures and the archive held 29, at `master` and with the
+  bound. By the same mechanism a Stop can too; no run of one was counted.
+  Keeping that event behind the pictures queued in a video stage, as EOS is
+  kept, would close it for both.
+- **A timed NVIDIA run whose detector engine takes more than a minute to
+  build ends with nothing and exits 0.** The no-progress watchdog of a timed
+  run is armed before the models are prepared, so the first check after a
+  78-second TensorRT build stopped the run: "Timed run saw no video-time
+  progress for 60 wall-clock seconds", a 336-byte Matroska file and "App run
+  successful". The next start, with the engine cached, ran. The Jetson Orin
+  did the same after a ten-minute build.
+- **The NVIDIA runner's published MP4 carries the working file's clock.** Its
+  working container is Matroska, whose tick is a millisecond, and the
+  finalizer's stream copy keeps those times: 60 frames of a 60000/1001
+  recording publish as a track of one second with a header rate of 60/1. The
+  AMD archives carry the recording's own rate.
+- **On the Jetson a run that writes Program and the stitched archive stops
+  at its first frame.** At `master`, `--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE`
+  on the Orin ends with `cudaGraphicsEGLRegisterImage failed: invalid
+  argument` from `hmstitcher`, exit 13 and two empty files, on the reference
+  recording and its saved calibration. Program's archive alone is written.
+- **A first NVIDIA start with an automatic mask and the full Program archive
+  fails when playback restarts.** Seen in the review of the clip length
+  change, at `master` and with it: a game without saved state,
+  `stitching.rink_mask_frame_time=auto` and `ENCODE_FILE` calibrates, makes
+  its mask, and then stops with "Call to S_FMT failed for YM12 @ 16507x5322",
+  `playback-restart status=failed` and exit 13. With the 4K copy as the only
+  archive the same start plays.
 - **The default AMD runner's preview holds the run to the display.** With the
   screen blanked in a Wayland session, frames came about once a second. The
   streaming runner's side previews do not wait for a surface; its Program
@@ -1642,6 +1721,92 @@ hosts:
 | Telemetry | Identical schema. Replay through `playtracker_replay` within the 0.02 pixels `ReplaySession` already accepts; extends `ReplaySessionTest` and `PlayTrackerTelemetryDbTest` with AMD recordings |
 | Archives | The MP4s a named run produces on each backend, read with `media/Mp4VideoTrack` and the audio reader. Equal frame count, dimensions and colour tags. First PTS zero, and frame n within one container tick of n divided by the frame rate. Audio length within one AAC frame of the video's, and audio starting within one AAC frame of the video after the priming edit. The AMD bridge and graph tests reopen HEVC archives, and the bridge test verifies decoded audio. The named full Program comparison across backends remains open |
 
+<a id="which-frames-a-bounded-run-holds"></a>
+
+**Which frames a bounded run holds.** The archive row's equal frame count
+needs one answer to what a time limit and a clip end deliver, and every
+runner gives this one:
+
+- A run is bounded by a length. `--time-limit=T` is the length `T`.
+  `--clip-end-time=B` is the length `B` less the run's start, which is
+  `--start-time` or else the saved Playback start; with both options the clip
+  end decides, and the limit only has to cover it. A length comes from times
+  read to the nearest nanosecond, so times written with at most nine
+  decimals give their exact difference. A start the desktop saved does too:
+  it saves a double, which its YAML writer puts out with seventeen digits,
+  and the reading is the millisecond that was set. A time written with ten
+  or more decimals is read to the nearest nanosecond; one that lies halfway
+  between two can read differently on x86-64 and on the Jetson, and times in
+  milliseconds read the same on both. The times a run seeks with are cut at
+  the nanosecond instead, by a parser that works in floating point, and
+  their difference can be a nanosecond long. Whether a clip end lies after
+  the start is read from the nearest readings too: one that reads no later
+  is refused. Whether a clip end, or an AMD time limit, is positive is still
+  asked of the time cut at the nanosecond: a clip end that is cut to zero is
+  refused whatever it reads, so from a start of zero, which is the shipped
+  Playback start, there is no clip under a nanosecond. On NVIDIA
+  `--time-limit` takes whole seconds; the AMD runners take fractions.
+- A bounded run delivers the frames whose time, counted from its first frame,
+  is less than its length, and no frame after them. That is the first
+  `ceil(length × rate)` frames, where the rate is the one the camera pairs
+  are delivered at. One second at 60000/1001 is 60 frames and 0.25 s is 15.
+  A length of a whole number of frame periods holds that many frames: the
+  frame at its end is the next clip's first. `media/ClipFrames.h` is the
+  count, in integers, and the three runners call it.
+- Every output of the run holds those frames and no other: the Program, 4K,
+  mobile and stitched archives, and one telemetry sample for each. The audio
+  ends within one AAC frame of the last frame's end.
+- A recording that ends first ends the run. The AMD runners deliver every
+  pair up to the end of its shorter camera. The NVIDIA runner loses the
+  pictures its graph holds when the cameras end: in the review's run to the
+  end of the recording the cropper rendered 34 pictures and the archive held
+  29 ([Seen along the way](#seen-along-the-way)).
+- `HSTREAM_CLIP_RESULT`, which a run with a clip end prints, says
+  `end-boundary` when the run delivered that many frames, `source-eos` when
+  the recording ended first and `interrupted` when it was stopped.
+
+The AMD runners stop reading camera pairs at that count. A seek, which only
+a run that writes nothing takes, leaves a time limit counting the pairs
+delivered before and after it, and makes a clip end a place: the run ends
+before the pair that lies that many frames or more after its first pair.
+With historical telemetry reuse they do not hold the count: both loops end
+first at the replay's own end, which is a time, the start plus the length,
+so a run whose first pair lies late after its start holds one pair less, 59
+for one second at 60000/1001 where the first pair lies 15.7 ms or more after
+the start. That is by reading, and `master` has the same line; no run of
+this change reuses telemetry. The
+NVIDIA runner bounds its source instead, because its graph holds pairs
+between the cameras and the encoders, 2 to 13 over the count in the runs
+measured and 49 in one reference run: the exact-pair barrier of
+`deepstream_source_bin.cpp` commits no pair past the count, parks each camera
+there, and clips the audio at the last pair's end. The application retires
+the readers once both frames of the last pair are in the mux, the audio has
+reached their end, and every picture of the run has arrived at the outputs.
+It waits for the last of those because a camera's end, sent while a picture
+is still in the graph, can pass that picture and cost it
+([Seen along the way](#seen-along-the-way)). A bounded run whose bound never
+reads as delivered is ended by the timed run's 60-second no-progress
+watchdog, with exit 0 and no result of its own. That holds for a graph that
+plays the run from its first pair. A graph that still calibrates or makes its
+rink mask before it plays keeps the earlier stop, and the graph that
+replaces it is bounded. Cameras that are not paired exactly, which is
+anything but two recorded playlists, cameras that no stitcher joins, and a
+graph a seek rebuilt keep the earlier stop too: the application asks for it
+when the pair that reaches the length arrives at the outputs, and that pair
+and the pairs then in the graph follow it to the encoders. The pictures
+that have arrived are counted where a processing instance ends. A sink
+linked to the batch demux (`link-to-demux`) adds an instance beside it,
+where each pair would count twice and the readers could retire at half the
+run's pictures; no shipped configuration has such a sink, and nothing
+refuses a bound there.
+
+The count does not depend on which source frame the run begins with, and the
+two backends do not begin with the same one. For a start between two frames
+the AMD runners take the first pair at or after it (`media/StereoFramePlan`)
+and the NVIDIA runner, for cameras of one rate, takes for each camera the
+frame that contains it. [Seen along the way](#seen-along-the-way) has what
+follows from that.
+
 **The reference run** for budgets is one frozen manifest: the recording by
 hash, the calibration generation, the model and precision, the overlays, the
 bitrate, the audio selection and the memory profile. `docs/reference-run.md`
@@ -1880,7 +2045,7 @@ separate options.
 | --- | --- |
 | `version`, `version-all`, `dump-pipeline-dot`, `gpu-id` | 7 |
 | `settings-overlay`, which applies a bounded YAML overlay | 7, available in the shipped AMD runner |
-| `clip-end-time`, which stops at an absolute source time | 7, available in the shipped AMD runner |
+| `clip-end-time`, a source time whose distance from the start is the run's length | 7, available in the shipped AMD runner |
 | `input-uri` | 7 for a single panorama; 11 for a live source |
 | `stitch-rotate-degrees` | 7, when it equals the saved rotation; a different value drops the rink mask and the scoreboard polygon and needs 9b and 9d |
 | `show-stitching`, `show-playtracker`, `show-scaled`, `ui-preview-realtime`, `source-render-window-ids` | 8 |

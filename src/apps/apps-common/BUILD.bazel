@@ -1046,6 +1046,17 @@ cc_test(
     deps = [":deepstream_apps_common", ":webrtc_endpoint", "@gstreamer"],
 )
 
+# A bounded run's cameras: exactly the pairs of the bound and the audio up to their end, on real decoders.
+cc_test(
+    name = "uri_playlist_frame_limit_test",
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["UriMultiplePipelineTest.cpp"],
+    args = ["--frame-limit-only"],
+    size = "medium",
+    tags = ["local", "manual", "no-cache", "requires-deepstream-hw", "nvidia-only"],
+    deps = [":deepstream_apps_common", ":webrtc_endpoint", "@gstreamer"],
+)
+
 cc_test(
     name = "uri_playlist_frame_barrier_test",
     tags = ["nvidia-only"],

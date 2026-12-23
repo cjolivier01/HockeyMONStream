@@ -97,8 +97,13 @@ built, in a Program run as in a benchmark, as the shared stitcher element
 does. See [stitching benchmark](stitching-benchmark.md).
 
 AMD Program accepts `--clip-end-time` in seconds or `HH:MM:SS[.fraction]`.
-It resolves the absolute boundary against the explicit start or saved Playback
-start and includes the first completed frame whose timestamp reaches it.
+It resolves the boundary against the explicit start or saved Playback start
+into a length, and delivers what a time limit of that length delivers: the
+pairs whose time from the run's first pair is less than the length, and no
+pair after them. Both AMD runners and the NVIDIA runner count them with
+`media/ClipFrames.h`, so a clip holds the same number of frames on each. The
+rule is under
+[which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds).
 A bounded run reports `HSTREAM_CLIP_RESULT` with `end-boundary`, `source-eos`
 or `interrupted`. If both limits are present, `--time-limit` must cover the
 requested clip. Sources that end earlier drain the available audio and video.
@@ -1501,7 +1506,11 @@ points and produced the same 2,047×1,114 panorama. The two project files, six
 maps, seam, panorama and both input stills matched byte for byte and kept
 their hashes through a second Stitched playback. Each Radeon played 60 frames
 in one second. The NVIDIA sink rendered 62 and dropped zero. Other saved-view
-edits and exact timed-clip archive lengths still need qualification.
+edits still need qualification. The two counts differ because the NVIDIA
+runner then let the pairs in its graph follow the one that reached the limit.
+The sink counts were not taken again. The archives of a bounded run now hold
+the same frames on both backends
+([which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds)).
 
 ## Shared Program configuration
 
@@ -3676,9 +3685,10 @@ front of.
 The answer gives the place of the first pair found, which lies up to one
 frame after the place asked for. A new place with no pair is the recording's
 end, and the answer gives the run's horizon. A seek starts a new run of
-pairs. A time limit without a clip end counts the video of every run of
-pairs, before and after the seeks, on the recording's clock. A clip end ends
-the run at the first pair at or past it, whatever the run has played. A
+pairs. A time limit without a clip end counts the pairs of every run of
+pairs, before and after the seeks. A clip end is a place: the run ends
+before the pair that lies the clip's length or more after the run's first
+pair, whatever the run has played. A
 forward seek can so take a run with a time limit past its horizon: its
 record then shows the horizon, and its rates go on counting. A run that a
 seek puts at the recording's end completes with the pairs it had before the
