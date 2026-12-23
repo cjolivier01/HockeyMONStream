@@ -109,23 +109,33 @@ void Run(const char* module, const char* incompatible) {
 // An algorithm that has failed turns down the input that still arrives. The element releases
 // what is turned down: kept, a buffer holds its source's pool buffers, and a source that waits
 // for its own pool cannot be stopped.
+//
+// This case has no source element. The test thread gives the element's sink pad its stream's
+// events and both inputs itself, so no other thread ever holds that pad's stream lock. A source
+// whose push fails posts an error of its own and sends EOS, and that EOS waits in the sink,
+// which has no buffer to preroll on, with the lock held.
 void RunRefusal(const char* module) {
   using namespace hm;
   GstElement* graph = gst_pipeline_new(nullptr);
-  GstElement* source = gst_element_factory_make("appsrc", nullptr);
   GstElement* prep = GST_ELEMENT(g_object_new(videoprep::gst_videoprep_get_type(), nullptr));
   GstElement* sink = gst_element_factory_make("appsink", nullptr);
-  g_object_set(source, "format", GST_FORMAT_TIME, nullptr);
   g_object_set(sink, "sync", FALSE, "enable-last-sample", FALSE, nullptr);
-  gst_bin_add_many(GST_BIN(graph), source, prep, sink, nullptr);
-  g_assert_true(gst_element_link_many(source, prep, sink, nullptr));
+  gst_bin_add_many(GST_BIN(graph), prep, sink, nullptr);
+  g_assert_true(gst_element_link(prep, sink));
   g_object_set(prep, "plugin-type", module, "output-width", 32u, "output-height", 16u, nullptr);
   auto* caps = gst_caps_from_string(
       "video/x-raw(memory:NVMM),format=RGBA,width=32,height=16,framerate=30/1,pixel-aspect-ratio=1/1");
-  gst_app_src_set_caps(GST_APP_SRC(source), caps);
   gst_app_sink_set_caps(GST_APP_SINK(sink), caps);
-  gst_caps_unref(caps);
+  // No buffer reaches the sink, so the graph stays on its way to PAUSED. The element is there
+  // when this call returns, with its pads active.
   g_assert_cmpint(gst_element_set_state(graph, GST_STATE_PLAYING), !=, GST_STATE_CHANGE_FAILURE);
+  GstPad* input_pad = gst_element_get_static_pad(prep, "sink");
+  GstSegment segment;
+  gst_segment_init(&segment, GST_FORMAT_TIME);
+  g_assert_true(gst_pad_send_event(input_pad, gst_event_new_stream_start("refusal")));
+  g_assert_true(gst_pad_send_event(input_pad, gst_event_new_caps(caps)));
+  g_assert_true(gst_pad_send_event(input_pad, gst_event_new_segment(&segment)));
+  gst_caps_unref(caps);
   // The fixture fails on anything but one in-place GPU surface, and this header describes none.
   const auto invalid = [](std::atomic<int>* released, GstClockTime pts) {
     const NvBufSurface none{};
@@ -140,23 +150,18 @@ void RunRefusal(const char* module) {
     return input;
   };
   std::atomic<int> failed{0}, late{0};
-  g_assert_cmpint(gst_app_src_push_buffer(GST_APP_SRC(source), invalid(&failed, GST_SECOND)), ==, GST_FLOW_OK);
-  // The element reports the failure itself. The source may report one of its own beside it, when
-  // the worker failed before the first buffer's flow was read.
+  // The worker takes this input and fails on it. Where it has failed before the element reads
+  // the input's flow, the failure is already this call's answer.
+  const GstFlowReturn first = gst_pad_chain(input_pad, invalid(&failed, GST_SECOND));
+  g_assert_true(first == GST_FLOW_OK || first == GST_FLOW_ERROR);
   auto* bus = gst_element_get_bus(graph);
-  bool reported = false;
-  for (const gint64 until = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
-       !reported && g_get_monotonic_time() < until;) {
-    if (auto* error = gst_bus_timed_pop_filtered(bus, 100 * GST_MSECOND, GST_MESSAGE_ERROR)) {
-      reported = GST_MESSAGE_SRC(error) == GST_OBJECT(prep);
-      gst_message_unref(error);
-    }
-  }
-  g_assert_true(reported);
+  auto* error = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, GST_MESSAGE_ERROR);
+  g_assert_nonnull(error);
+  g_assert_true(GST_MESSAGE_SRC(error) == GST_OBJECT(prep));
+  gst_message_unref(error);
   gst_object_unref(bus);
-  // The next input goes to the element's own pad, so that it arrives whether or not the source
-  // has stopped. The element refuses it, and the reference it was given is gone when it returns.
-  GstPad* input_pad = gst_element_get_static_pad(prep, "sink");
+  // The element refuses the next input, and the reference it was given is gone when the call
+  // returns.
   g_assert_cmpint(gst_pad_chain(input_pad, invalid(&late, 2 * GST_SECOND)), ==, GST_FLOW_ERROR);
   gst_object_unref(input_pad);
   g_assert_cmpint(late, ==, 1);
