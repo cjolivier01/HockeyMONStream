@@ -10,6 +10,17 @@
 
 namespace hm::pipeline {
 
+// The bounds both applications' command lines hold a scan to: its search
+// duration in whole seconds, its sampling interval and the pairs it selects.
+// A number that is not known yet is not judged.
+inline bool PlayerFrameScanArgumentsInRange(
+    int64_t seconds,
+    std::optional<int64_t> interval_ms,
+    std::optional<int64_t> frame_count) {
+  return seconds >= 1 && seconds <= 300 && (!interval_ms || (*interval_ms >= 100 && *interval_ms <= 10000)) &&
+      (!frame_count || (*frame_count >= 2 && *frame_count <= 16));
+}
+
 // Source URI quarks are process-wide identities and survive graph recreation.
 struct PlayerFrameScanSourcePosition {
   uint32_t source_uri;

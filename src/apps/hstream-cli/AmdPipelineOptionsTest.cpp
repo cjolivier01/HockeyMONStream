@@ -314,6 +314,165 @@ int main() {
              {"--progress-ui", "--progress-bar-lines=7", "--progress-ui-lines=7"},
              {"--progress-ui", "--progress-ui-graph", "--progress-ui-no-graph"}})
       Check(!parse(extra).ok(), "A malformed progress screen launch was accepted");
+    {
+      // The player frame scan of Stitching Experiments, and the materialization of its selected frames.
+      const std::vector<std::string> scan{
+          "--stitching-player-scan-output=/tmp/report.yaml",
+          "--stitching-player-scan-interval-ms=500",
+          "--stitching-player-scan-frame-count=2",
+          "-t=10"};
+      const auto with = [&](std::vector<std::string> extra) {
+        extra.insert(extra.begin(), scan.begin(), scan.end());
+        return parse(extra);
+      };
+      const auto refused = [](const absl::StatusOr<hm::program::AmdPipelineOptions>& parsed, const char* message) {
+        if (parsed.ok() || parsed.status().message() != message)
+          std::cerr << "expected \"" << message << "\", got "
+                    << (parsed.ok() ? "an accepted launch" : parsed.status().ToString()) << '\n';
+        return !parsed.ok() && parsed.status().message() == message;
+      };
+      result = with({"--start-time=60"});
+      Check(
+          result.ok() && result->player_scan_output == "/tmp/report.yaml" && result->player_scan_interval_ms == 500 &&
+              result->player_scan_frame_count == 2 && result->limit == 10000000000 && result->start == 60000000000 &&
+              !result->player_scan_reference && !result->player_scan_playback_start && !result->calibration_only &&
+              !result->materialize_selected_frames,
+          "A player scan from a start time was lost");
+      result = with({"--stitching-player-scan-reference=-00:00:03", "--stitching-player-scan-playback-start=00:00:10"});
+      Check(
+          result.ok() && result->player_scan_reference == "-00:00:03" &&
+              result->player_scan_playback_start == "00:00:10",
+          "The dialog's wrapped player scan was lost");
+      // A number the launch does not give is left for the configuration.
+      result = parse({"--stitching-player-scan-output=/tmp/report.yaml", "-t=300"});
+      Check(
+          result.ok() && !result->player_scan_interval_ms && !result->player_scan_frame_count,
+          "A scan's missing interval or frame count was made up");
+      for (const auto& bounds : std::vector<std::vector<std::string>>{
+               {"--stitching-player-scan-interval-ms=100", "--stitching-player-scan-frame-count=16", "-t=1"},
+               {"--stitching-player-scan-interval-ms=10000", "--stitching-player-scan-frame-count=2", "-t=300"}}) {
+        auto edge = bounds;
+        edge.insert(edge.begin(), "--stitching-player-scan-output=/tmp/report.yaml");
+        Check(parse(edge).ok(), "A scan at the edge of its bounds was refused");
+      }
+      // The NVIDIA application's refusals, in its words.
+      constexpr char invalid[] = "Invalid player scan arguments: use a completed baseline, 2..16 frames and -t=1..300";
+      for (const auto& extra : std::vector<std::vector<std::string>>{
+               {"--stitching-calibration-only"},
+               {"--force-reconfigure"},
+               {"--clean"},
+               {"--clean-from-control-points"},
+               {"--clean-expected-invalidation-id=owner"},
+               {"--stitch-frame-time=00:00:05"},
+               {"-t=301"},
+               {"-t=1.5"},
+               {"--stitching-player-scan-interval-ms=99"},
+               {"--stitching-player-scan-interval-ms=10001"},
+               {"--stitching-player-scan-interval-ms=-500"},
+               {"--stitching-player-scan-interval-ms=99999999999"},
+               {"--stitching-player-scan-frame-count=1"},
+               {"--stitching-player-scan-frame-count=17"},
+               {"--stitching-player-scan-output="},
+               {"--enable-sinks=RENDER", "--ui-preview-windows=program:11", "--ui-preview-active=program"}})
+        Check(refused(with(extra), invalid), "An invalid player scan was accepted or refused in other words");
+      Check(
+          refused(
+              parse({"--stitching-player-scan-output=/tmp/report.yaml", "--stitching-player-scan-frame-count=2"}),
+              invalid),
+          "A player scan without a search duration");
+      constexpr char wrapped[] = "A wrapped player scan requires reference, Playback start and report path";
+      Check(
+          refused(with({"--stitching-player-scan-reference=00:00:05"}), wrapped) &&
+              refused(with({"--stitching-player-scan-playback-start=00:00:05"}), wrapped) &&
+              refused(
+                  parse(
+                      {"--stitching-player-scan-reference=00:00:05",
+                       "--stitching-player-scan-playback-start=00:00:05",
+                       "-t=10"}),
+                  wrapped),
+          "Half of a wrapped player scan");
+      Check(
+          refused(
+              with({"--stitching-player-scan-reference=00:00:05", "--stitching-player-scan-playback-start=-00:00:05"}),
+              "Player scan Playback start must be nonnegative") &&
+              // Each with the other half a time, so that the half under test is what refuses the launch.
+              refused(
+                  with({"--stitching-player-scan-reference=soon", "--stitching-player-scan-playback-start=00:00:00"}),
+                  "Expected HH:MM:SS or HH:MM:SS.mmm: soon") &&
+              refused(
+                  with({"--stitching-player-scan-reference=00:00:05", "--stitching-player-scan-playback-start=0"}),
+                  "Expected HH:MM:SS or HH:MM:SS.mmm: 0"),
+          "A wrapped player scan with a time it cannot have");
+      // A scan has no output: the sinks its launch names are not looked at, as in the NVIDIA application.
+      for (const char* sinks : {"--enable-sinks=RENDER", "--enable-sinks=FAKE,ENCODE_FILE"}) {
+        result = parse({sinks, "--stitching-player-scan-output=/tmp/report.yaml", "-t=10"});
+        Check(result.ok() && result->player_scan_output == "/tmp/report.yaml", "A scan was refused for its sinks");
+      }
+      // This runner's own: what cannot mean anything to a scan here.
+      Check(
+          refused(
+              with({"--clip-end-time=00:00:20"}),
+              "A player scan ends by its search duration: --clip-end-time does not apply") &&
+              refused(
+                  with({"--require-telemetry-replay"}),
+                  "A player scan runs the detector itself: --require-telemetry-replay does not apply") &&
+              refused(with({"--benchmark-stitching"}), "Benchmarks cannot run a player scan") &&
+              refused(with({"--benchmark-detection"}), "Benchmarks cannot run a player scan") &&
+              refused(
+                  with({"--stitching-player-scan-interval-ms=half"}),
+                  "--stitching-player-scan-interval-ms must be a whole number") &&
+              refused(
+                  with({"--stitching-player-scan-frame-count=2.5"}),
+                  "--stitching-player-scan-frame-count must be a whole number") &&
+              refused(
+                  parse({"--stitching-player-scan-interval-ms=500", "-t=10"}),
+                  "The player scan's interval and frame count require --stitching-player-scan-output") &&
+              refused(
+                  parse({"--stitching-player-scan-frame-count=2", "-t=10"}),
+                  "The player scan's interval and frame count require --stitching-player-scan-output"),
+          "A player scan this runner cannot run was accepted");
+      // Materialization is a stitching-only launch under its owner.
+      const std::vector<std::string> materialize{
+          "--stitching-materialize-selected-frames",
+          "--clean-expected-invalidation-id=owner",
+          "--stitch-frame-time=00:00:05",
+          "--start-time=00:00:10",
+          "-t=1"};
+      result = parse(materialize);
+      Check(
+          result.ok() && result->materialize_selected_frames && result->calibration_only &&
+              result->expected_invalidation == "owner" && result->saved_stitch_time == "00:00:05" &&
+              !result->player_scan_output,
+          "Selected-frame materialization was lost");
+      Check(
+          refused(
+              parse({"--stitching-materialize-selected-frames", "-t=1"}),
+              "Frame materialization requires --clean-expected-invalidation-id"),
+          "Materialization without its owner");
+      for (const auto& extra : std::vector<std::vector<std::string>>{
+               {"--stitching-calibration-with-ice-mask"},
+               {"--stitching-player-scan-output=/tmp/report.yaml"},
+               {"--force-reconfigure"},
+               {"--clean"},
+               {"--clean-from-control-points"},
+               {"--show-scaled=0"},
+               {"--enable-sinks=RENDER"},
+               {"--enable-sinks=RENDER", "--show"},
+               {"--enable-sinks=RENDER", "--ui-preview-windows=stitched:11", "--ui-preview-active=stitched"}}) {
+        auto launch = materialize;
+        launch.insert(launch.end(), extra.begin(), extra.end());
+        Check(
+            refused(parse(launch), "Frame materialization cannot run previews, publication, scans, masks or cleanup"),
+            "Materialization beside what it cannot run");
+      }
+      // A materialization is a calibration-only launch, and a benchmark requires a saved calibration.
+      // The launch has its owner, so that the benchmark is what refuses it.
+      for (const char* benchmark : {"--benchmark-stitching", "--benchmark-detection"}) {
+        auto launch = materialize;
+        launch.emplace_back(benchmark);
+        Check(refused(parse(launch), "Benchmarks require a saved calibration"), "Materialization beside a benchmark");
+      }
+    }
     Check(!hm::program::ParseAmdPipelineOptions({"hstream-cli", "--enable-sinks=FAKE"}).ok(), "Missing game accepted");
     // GLib's own help prints the usage and ends the process with 0. Without it --help is an option
     // nobody knows. The parse runs in a child, so that an exit from inside it is seen as one.

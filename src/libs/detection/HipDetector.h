@@ -38,6 +38,8 @@ class HipDetector {
   // Synchronous on success and error: queued reads of the borrowed image are
   // drained before returning, so the caller may then release/recycle it.
   absl::StatusOr<std::vector<Proposal>> Detect(const Image& image, hipStream_t stream);
+  // The compiled model's key in the model cache, or empty without a cache.
+  const std::string& program_key() const;
 
  private:
   struct Impl;

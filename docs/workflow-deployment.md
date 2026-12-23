@@ -77,8 +77,10 @@ Keep those pins in the local admission profile, which identifies the controller
 installation used by Qt and exported workflows. Native task dependencies (including
 Python used by a native preparation tool) remain part of their own runtime. Profile
 readiness must enumerate every allowed target, including backend and architecture.
-Current automatic calibration/player scanning requires the qualified NVIDIA
-runtime; an AMD allocation does not imply support for those existing CLI gaps.
+The workflow's calibration and player-scan stages require the qualified NVIDIA
+runtime. The AMD CLI has both launches, but the task refuses every GPU stage on a
+ROCm profile until that workflow is qualified there, so an AMD allocation does not
+imply support.
 
 Slurm must expose working `sacct`, `accounting_storage/slurmdbd`,
 `proctrack/cgroup`, `task/cgroup` and device containment. CPU-only preparation does

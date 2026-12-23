@@ -32,6 +32,7 @@
 #include "AmdCalibrationAssets.h"
 #include "AmdPipelineOptions.h"
 #include "AmdPlaybackRecord.h"
+#include "AmdPlayerFrameScan.h"
 #include "AmdProgressScreen.h"
 #include "PipelineRuntimePaths.h"
 #include "PlaybackProgress.h"
@@ -373,6 +374,10 @@ hm::program::ProgramCalibrationRequest Calibrate(
     Require(bool(maps.artifact_lock), "The retained alignment no longer matches the saved artifacts");
     completed.hugin_generation = std::move(maps.generation_id);
   }
+  // Materialization captures the frozen frames of a generation that is still to be solved.
+  Require(
+      !args.materialize_selected_frames || !reserved.alignment_complete,
+      "Selected-frame materialization requires a pending one-pass selection");
   if (reserved.alignment_complete) {
     if (!make_mask) {
       Status(
@@ -444,6 +449,7 @@ hm::program::ProgramCalibrationRequest Calibrate(
           reader->duration(),
           rate.fps_n,
           rate.fps_d));
+  std::string materialized;
   const auto run = [&](AmdCalibrationPass pass, GstClockTime position) {
     const auto token = Take(hm::game_operation::NewToken());
     Status(
@@ -460,8 +466,9 @@ hm::program::ProgramCalibrationRequest Calibrate(
              cancelled,
              completed.hugin_generation,
              &completed.hugin_generation,
-             &completed.mask_fingerprint}));
-    if (pass == AmdCalibrationPass::kAlignment)
+             &completed.mask_fingerprint,
+             args.materialize_selected_frames ? &materialized : nullptr}));
+    if (pass == AmdCalibrationPass::kAlignment && !args.materialize_selected_frames)
       Status(
           hm::program::CompleteProgramAlignment(
               launch, reserved.owner, completed.hugin_generation, completed.camera_fingerprint, !make_mask));
@@ -506,6 +513,9 @@ hm::program::ProgramCalibrationRequest Calibrate(
   // none. Everywhere else this writes nothing too.
   record();
   check();
+  // The NVIDIA application's record of a verified, retained bundle.
+  if (args.materialize_selected_frames)
+    g_print("HSTREAM_MATERIALIZATION status=complete selection=%s\n", materialized.c_str());
   return playback;
 }
 
@@ -840,6 +850,57 @@ void CleanStitching(
   throw Failure(absl::FailedPreconditionError("No active hmstitcher configuration is eligible for cleaning"));
 }
 
+// The player frame scan of Stitching Experiments: a completed baseline, sampled
+// through the detector and its saved rink mask into a report. It calibrates
+// nothing and has no output but the report.
+void RunPlayerScan(
+    const hm::program::AmdPipelineOptions& args,
+    const std::filesystem::path& application,
+    std::filesystem::path& owned_game,
+    std::string& owned_token) {
+  // A scan belongs to no calibration run. Its stitcher and its rink filter
+  // read a calibration's owner from the environment, and an owner left over
+  // from another launch would fail the baseline's own mask as superseded. The
+  // NVIDIA application drops the same three for a scan.
+  for (const char* name :
+       {"HSTREAM_CALIBRATION_PENDING", "HSTREAM_CALIBRATION_START_STAGE", "HSTREAM_CALIBRATION_INVALIDATION_ID"})
+    ::unsetenv(name);
+  // The scan reads the detector itself whatever the game says of historical
+  // telemetry, as the NVIDIA application's scan does.
+  auto options = args.options;
+  options.emplace_back("telemetry.reuse.mode=off");
+  using hm::program::LaunchStages;
+  const auto launch = Take(
+      hm::program::LoadProgramLaunchConfig(
+          args.game, application, options, args.settings_overlay, LaunchStages::kProgramOrCalibration));
+  ClaimPipelineGame(launch.game, owned_game, owned_token);
+  // What ordinary Play would calibrate first, a scan refuses.
+  Require(launch.stages == LaunchStages::kProgram, "Player frame scanning requires a completed baseline calibration");
+  const auto start = args.start ? *args.start : Take(hm::program::ResolveProgramPlaybackStart(launch.configuration));
+  // An interrupt or a termination, and the game owner's stop, which is looked
+  // for at the workflow's interval: the graph asks far more often than that.
+  std::mutex owner_mutex;
+  auto next_owner_check = std::chrono::steady_clock::time_point{};
+  const auto owner_poll =
+      std::chrono::milliseconds(launch.configuration.values["workflow"]["poll_interval_ms"].as<int64_t>());
+  const auto cancelled = [&] {
+    if (interrupted.load(std::memory_order_relaxed) == 0) {
+      std::lock_guard<std::mutex> lock(owner_mutex);
+      const auto now = std::chrono::steady_clock::now();
+      if (now >= next_owner_check) {
+        next_owner_check = now + owner_poll;
+        if (hm::game_operation::CancellationRequested())
+          Stop(SIGTERM);
+      }
+    }
+    return interrupted.load(std::memory_order_relaxed) != 0;
+  };
+  const auto node = RenderNode(launch.amd.gpu_id);
+  Status(hm::gpu::SetVaImportMode(launch.amd.va_import));
+  auto reader = OpenProgramCameras(launch, node, true, cancelled);
+  Status(hm::program::RunAmdPlayerFrameScan({args, launch, *reader, start, cancelled}));
+}
+
 void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& owned_game, std::string& owned_token) {
   hm::publication::ValidatePipelineStart(true);
   // The terminal screen `--progress-ui` asks for, the NVIDIA application's
@@ -892,6 +953,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const auto application = args.applications.empty()
       ? root / (kStreamingByDefault ? "amd_streaming_archive.yaml" : "ds_hockey_app_config.yaml")
       : std::filesystem::path(args.applications.front());
+  if (args.player_scan_output) {
+    RunPlayerScan(args, application, owned_game, owned_token);
+    return;
+  }
   const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
   using hm::program::LaunchStages;
   const auto stages = args.force_reconfigure || args.calibration_only || (pending && std::string_view(pending) == "1")
@@ -984,6 +1049,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       g_print("HSTREAM_CALIBRATION stage=calibration status=failed message=%s\n", error.what());
       throw;
     }
+    // The selected frames are retained and the calibration stays pending for its solve: nothing plays.
+    if (args.materialize_selected_frames)
+      return;
     g_print("HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration complete\n");
     restarting = true;
     g_print("HSTREAM_CALIBRATION stage=playback-restart status=started message=Starting playback\n");
