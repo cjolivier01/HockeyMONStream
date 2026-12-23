@@ -2038,9 +2038,9 @@ the completed output, a turn back before the first mask is published, are taken
 as the authorization fixed them. The desktop sends an epoch without an
 authorization, and without corners, where nothing has to be made, and that is
 admitted where the rotation is the completed output's and no authorization is
-pending. The check reads the game's settings, and for a mask of a selected
-time the kept frame's description (its directory and `manifest.yaml`), under
-the settings' lock alone.
+pending. The check reads the game's settings under their lock and, for a mask
+of a selected time, the kept frame's description (its directory and
+`manifest.yaml`) once that lock is released, under none.
 `stitching::validate_live_output_epoch`, the check
 `hstream-calibration-export --validate-epoch` makes for HockeyMON's Python
 runner (its one caller outside tests),
@@ -2056,16 +2056,21 @@ about to produce, so it refuses a stale epoch instead of stalling on it. A
 refusal answers `runtime command failed: hmstitcher0 stitched-output-epoch:`
 with the reason and changes nothing. An epoch that was given to the stitcher is
 acknowledged in the desktop's form, after `HSTREAM_AMD_ROTATION status=admitted
-degrees=D authorization=ID checked-ms=N`, which says how long the check took.
+degrees=D authorization=ID checked-ms=N waited-ms=M`, which says how long the
+check took and how long the answer then waited for a frame
+([below](#when-the-stitcher-is-given-an-epoch)).
 Refused by name: an epoch that is not the last assignment of its command, an
 epoch while the run is paused, an epoch the game does not back, a changed
 rotation in a run that replays a recording, whose detections are of the output
 it was recorded from, a rotation of Program that NVIDIA's stitcher is not given
 unchanged, for which no mask is made at a launch either
 ([Saved post-stitch rotation](#saved-post-stitch-rotation); Stitched playback
-makes no mask and is turned to it), and a changed rotation where the mask is of
+makes no mask and is turned to it), a changed rotation where the mask is of
 a selected time and the game kept no frame for it, or one of another
-calibration, canvas or precision. The last check reads the kept frame's
+calibration, canvas or precision, an epoch whose wait for a frame ran out
+("the frames before it did not reach the rink mask's reader in time"), and an
+epoch asked of a graph that has failed or ended ("the Program graph has
+stopped"). The check of the kept frame reads its
 description and not the frame: the stitcher's own check hashes it, which takes
 seconds on a network filesystem. Such a game gets its frame from a launch at
 the new rotation. The NVIDIA launcher prepares it at every launch that finds
@@ -2101,8 +2106,17 @@ puts out a frame of it. While one is pending:
   that waited behind the mask, so their frames stop at the stitcher's source
   pad, before the tracker and a recording see them, the outputs end at the
   last frame of the output the run was on, and the pairs are counted as
-  dropped. The desktop itself ends a run that has not stopped after thirty
-  seconds.
+  dropped. Where no frame of the changed output comes, no deadline counts: a
+  mask that fails is the stitcher's error and ends the wait through the bus,
+  and a publication that is superseded at the run's end, with no newer epoch
+  at the stitcher, has the stitcher drop the pairs, so that the wait ends at
+  the stream's end and the drain is never timed (both by the code; the second
+  needs the Stop between a superseding authorization and its epoch). The
+  desktop itself ends a run that has not stopped after thirty seconds. An
+  abort leaves the game as a Stop does: in this change's review a SIGTERM
+  while the mask was being made ended the run with status 143 once the worker
+  had published the mask, 5.4 s after the signal on the Radeon 780M and 7.7 s
+  on the RX 9060 XT, with the asked output's mask saved and nothing pending.
 - A newer epoch is admitted like any other. Where the first one's publication
   is superseded the stitcher drops the pairs it is given until the newer epoch
   reaches it, on both backends. The runner counts them (`HSTREAM_AMD_ROTATION
@@ -2120,18 +2134,38 @@ puts out a frame of it. While one is pending:
   ids go on counting. NVIDIA's tracker carries its tracks over the gap, by its
   code; that was not run.
 
-The stitcher is given an epoch once every frame it has put out has passed the
-Program path. The first frame of a changed output takes that output's mask
-from the game when it reaches `hmfieldmask`, and the stitcher's worker
-replaces the saved mask when it comes to the next epoch. With a stitched
-archive a queue stands between the stitcher and the detector, so that frame
-could still be on its way then: its read would wait out the next mask, find
-the mask of another output and end the run. The wait is for the frames in the
-graph, and for the first frame of a changed output whose mask is published
-while the frame has yet to leave the stitcher, which is when the game names an
-output the run has pending and has not played. A change whose mask is still
-being made is not waited for: the new epoch's authorization has superseded it,
-and the epoch is answered while the worker works.
+#### When the stitcher is given an epoch
+
+Given another epoch, the stitcher's worker makes that output's mask when it
+begins its next pair, and holds the game's artifacts for as long as that
+takes. `hmfieldmask` reads a frame's mask from the game for the first frame of
+an output and for the run's first, and holds it for the frames behind. A frame
+that has that read ahead of it when the worker goes on would wait out the
+mask, find the mask of another output and end the run. So the runner gives the
+stitcher an epoch once no such frame is on its way (`OutputEpochs::Unread`):
+
+- At the start of a run, the run's first frame: once a pair has been given to
+  the cameras, the epoch waits until a frame has passed the reader, a pair on
+  its way to the stitcher or inside it included, because the stitcher reads
+  its epoch when it begins a pair. An epoch that is here before the run's
+  first pair is given at once, and the first frame is the changed output's.
+- After a change, the changed output's first frame, from the publication of
+  its mask (the game then names an output the run has pending and has not
+  played) until that frame has passed the reader. With a stitched archive a
+  queue stands between the stitcher and the detector, and the frame is on its
+  way while the worker goes on.
+
+A playing run whose reader holds its output's mask answers at once: the frames
+behind the first read nothing. A change whose mask is still being made is not
+waited for either: the new epoch's authorization has superseded it, and the
+epoch is answered while the worker works. The wait is on the thread that reads
+commands, which reads no other command and no Stop meanwhile, and is for one
+frame's way from the cameras through the detector: 0.2 to 1.3 s for a run's
+first frame in the runs here. Its bound is
+`runtime.amd.operation_timeout_ms`, after which the epoch is refused and
+nothing was given to the stitcher; the desktop's three seconds come first, and
+it then stops the run. Where the graph fails or ends during the wait the epoch
+is refused too, and the run ends with the graph's own error.
 
 What is read for one output is not used on another. `hmfieldmask` loads the
 mask saved for the frame's generation. The cropper takes the scoreboard value
@@ -2150,16 +2184,31 @@ pending one, which the mask's publication has just retired, and it compared the
 fingerprint of the mask a restart selected at every load. A frame that carries
 an authorization now takes the mask saved for its generation, as NVIDIA's
 reader does for every frame, and the fingerprint is the first load's. A frame
-without an authorization is ordinary playback and reads no mask while one is
-pending, as before: that is the rule of a load, a context's first or the first
-of another output. A frame of the output whose mask the context holds takes
-that mask, whatever authorization it carries, and the game is not read for it.
-The stitcher makes no second mask for the output whose mask is the saved one,
-the desktop asks for the angle the completed output has without an
-authorization, and it can have authorized the next change before such a frame
-reaches the reader. Until this was so, the control set to the angle the output
-had and then to another ended the run (`hmfieldmask0: ABORTED: A live
-stitched-output authorization owns artifact publication`).
+of the output whose mask the context holds takes that mask, whatever
+authorization it carries, and the game is not read for it. The stitcher makes
+no second mask for the output whose mask is the saved one, the desktop asks
+for the angle the completed output has without an authorization, and it can
+have authorized the next change before such a frame reaches the reader. Until
+this was so, the control set to the angle the output had and then to another
+ended the run (`hmfieldmask0: ABORTED: A live stitched-output authorization
+owns artifact publication`).
+
+A frame without an authorization that has to read the game, which is the
+run's first, is ordinary playback. It was refused while any live authorization
+was pending. The desktop writes its authorization when the control is turned
+and asks only that the run's process is there, so a control turned as the run
+started ended the run with the same words. Such a frame is now held up only by
+an authorization for its own output, whose mask then has another owner (the
+reader's test of a reauthorization of the same output stands). An
+authorization for another output does not own this output's mask: the load
+refuses a saved mask that is not the frame's output's, and NVIDIA's reader
+takes the frame. What is pending is read before the mask and after it, under
+the settings' lock, and the mask is taken where both reads agree; where an
+authorization was written in between, the mask is read again. The window
+writes its next authorization only once the command before it is answered
+(`flushScheduledRuntimeControls`), and the first command's answer waits for
+the run's first frame, so a control turned away and back as the run starts
+cannot name that frame's own output before the frame has its mask.
 
 A launch reconciles an authorization its desktop left behind, as the NVIDIA
 launcher does (`reconcile_inactive_live_stitched_output_authorization`): the
@@ -2218,6 +2267,14 @@ GPUs:
   streaming Program graph".
 - The control set to the angle the output had, and then to another, at once
   and 0.4 s after its authorization: the run played on to the second mask.
+- A rotation asked for as the run started, with its authorization written at
+  the run's `HSTREAM_AMD_PREPARATION state=ready`: the epoch right behind it,
+  0.3 s later, and with a Program and a stitched archive. The run turned each
+  time. With the saved mask's reads slowed by a second and a half
+  (`HM_TEST_FIELD_MASK_PRE_DECODE_DELAY_MS`, the stitching library's own test
+  delay), the epoch's answer waited for the run's first frame to have its
+  mask. With those reads at four seconds and the run's deadline at two, the
+  epoch was refused by name, nothing was made, and the run played on.
 - Two rotations with a stitched archive, the second asked for as the first
   one's mask was published: both archives hold every played frame.
 - A rotation of a game whose mask is of the first frame, not of a selected
