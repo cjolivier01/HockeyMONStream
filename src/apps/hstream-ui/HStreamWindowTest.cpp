@@ -73,6 +73,7 @@
 #include <QtWidgets/QMenuBar>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QProgressBar>
+#include <QtWidgets/QProgressDialog>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QRadioButton>
 #include <QtWidgets/QScrollArea>
@@ -85,6 +86,7 @@
 #include <QtWidgets/QStyleOptionSlider>
 #include <QtWidgets/QTabBar>
 #include <QtWidgets/QTabWidget>
+#include <QtWidgets/QTableWidget>
 #include <QtWidgets/QTextEdit>
 #include <QtWidgets/QTimeEdit>
 #include <QtWidgets/QToolButton>
@@ -20853,6 +20855,114 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
   return passed;
 }
 
+// Opt-in: the Rink map editor's mask assistance through the real window and the matching
+// runner, on a private copy whose saved ice mask is missing or stale. The editor starts the
+// runner's mask run, shows what it reports and suggests the boards from the mask it published.
+// HSTREAM_UI_E2E_RINK_MAP_MASK=stop presses Stop when the runner reports its mask stage instead.
+// No map is saved: leaving the editor discards the suggestions.
+bool run_rink_map_mask_e2e(HStreamWindow* window, const QString& game_id) {
+  const bool stop = qEnvironmentVariable("HSTREAM_UI_E2E_RINK_MAP_MASK") == "stop";
+  auto* game = require_child<QLineEdit>(window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(window, "createGameButton");
+  auto* open = require_child<QPushButton>(window, "selectRinkMapButton");
+  if (!game || !create || !open)
+    return false;
+  game->setText(game_id);
+  activate(create);
+  if (!expect(
+          QTest::qWaitFor([&] { return open->isEnabled(); }, 30000), "The saved game must enable Rink map and goals"))
+    return false;
+  bool opened = false, passed = false;
+  QString refusal;
+  QTimer poll;
+  QObject::connect(&poll, &QTimer::timeout, [&] {
+    // The window says in a message box why it does not open the editor.
+    if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()); box && !opened) {
+      refusal = box->text();
+      poll.stop();
+      box->close();
+      return;
+    }
+    auto* dialog = window->findChild<QDialog*>("rinkMapDialog");
+    if (opened || !dialog || !dialog->isVisible())
+      return;
+    opened = true;
+    poll.stop();
+    QTimer discard;
+    QObject::connect(&discard, &QTimer::timeout, [&] {
+      if (auto* choice = dialog->findChild<QPushButton*>("rinkMapDiscardChanges"))
+        choice->click();
+    });
+    const auto leave = absl::MakeCleanup([&] {
+      discard.start(50);
+      dialog->reject();
+    });
+    auto* running = dialog->findChild<QPushButton*>("stopRinkMapButton");
+    auto* suggest = dialog->findChild<QPushButton*>("suggestRinkMaskButton");
+    auto* status = dialog->findChild<QLabel*>("rinkMapStatus");
+    auto* table = dialog->findChild<QTableWidget*>("rinkMapObservationsTable");
+    if (!running || !suggest || !status || !table ||
+        !expect(
+            QTest::qWaitFor([&] { return !running->isEnabled() && suggest->isEnabled(); }, 120000),
+            "The editor must load the saved calibration"))
+      return;
+    const int marks = table->rowCount();
+    suggest->click();
+    QString shown;
+    bool stopped = false;
+    QElapsedTimer waited;
+    waited.start();
+    while (running->isEnabled() && waited.elapsed() < 900000) {
+      QTest::qWait(20);
+      auto* progress = dialog->findChild<QProgressDialog*>("rinkMapMaskProgress");
+      if (!progress || progress->labelText() == shown)
+        continue;
+      shown = progress->labelText();
+      std::cerr << "rink map mask progress: " << shown.toStdString() << '\n';
+      if (stop && !stopped && shown.contains("Looking for the ice surface")) {
+        stopped = true;
+        progress->findChild<QPushButton*>()->click();
+      }
+    }
+    std::cerr << "rink map mask status: " << status->text().toStdString() << '\n';
+    if (!expect(!running->isEnabled(), "The mask run must end"))
+      return;
+    passed = stop
+        ? expect(
+              stopped && status->text() == "Stopped. Previous marks are retained." && table->rowCount() == marks,
+              "Stopping the mask run must keep the marks as they were")
+        : expect(
+              status->text().contains("added unchecked") && table->rowCount() > marks,
+              "The prepared mask must add a board suggestion for review");
+  });
+  // The window's own readers hold the calibration's lock for moments after a game is loaded. A
+  // click in one of those says so and opens nothing; an operator clicks again.
+  for (int attempt = 0; attempt < 20 && !opened; ++attempt) {
+    refusal.clear();
+    poll.start(100);
+    activate(open);
+    poll.stop();
+    if (!refusal.contains("Calibration is changing"))
+      break;
+    QTest::qWait(500);
+  }
+  if (!expect(opened, "Rink map and goals must open the editor on the saved calibration: " + refusal.toStdString()))
+    return false;
+  // The mask run claims the game for itself. A run that ends, or that is stopped and ends by
+  // itself, gives it back. The NVIDIA runner has no handler for the signal a Stop sends and
+  // leaves its claim; see "Seen along the way" in docs/gpu-backend-parity-design.md.
+  const auto owner = hm::game_operation::Inspect(window->gameDirectoryText().toStdString());
+  const std::string found = !owner.ok() ? owner.status().ToString()
+      : owner->has_value()              ? (**owner).kind + " " + (**owner).id
+                                        : "none";
+  std::cerr << "rink map mask owner: " << found << '\n';
+#ifndef HSTREAM_USE_HIP
+  if (stop)
+    return passed;
+#endif
+  return passed && expect(owner.ok() && !owner->has_value(), "The mask run must leave the game without an owner");
+}
+
 // Opt-in real saved-leveling workflow. The input contains reviewed original-image
 // pixels; only ordinary controls and mouse clicks may change the saved game.
 bool run_saved_leveling_e2e(HStreamWindow* window, const QString& game_id) {
@@ -26157,6 +26267,8 @@ int main(int argc, char** argv) {
 #endif
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_SAVED_LEVELING_POINTS"))
       return run_saved_leveling_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_RINK_MAP_MASK"))
+      return run_rink_map_mask_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_CALIBRATION_COMPLETION_ONLY"))
       return run_real_calibration_completion_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_PREVIEW_TRANSITIONS_ONLY") ||

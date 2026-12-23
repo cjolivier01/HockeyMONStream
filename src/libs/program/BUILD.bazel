@@ -524,6 +524,27 @@ cc_test(
 )
 
 cc_library(
+    name = "output_rotation",
+    srcs = ["ProgramOutputRotation.cpp"],
+    hdrs = ["ProgramOutputRotation.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        "//src/libs/common:config_path",
+        "//src/libs/common:game_storage",
+        "//src/libs/stitching:game_config",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "output_rotation_test",
+    srcs = ["ProgramOutputRotationTest.cpp"],
+    deps = [":output_rotation", "//src/libs/stitching:stitching_core"],
+)
+
+cc_library(
     name = "calibration_graph_settings",
     srcs = ["CalibrationGraphSettings.cpp"],
     hdrs = ["CalibrationGraphSettings.h"],
@@ -666,8 +687,8 @@ cc_library(
     hdrs = ["AmdProgramAdmission.h"],
     include_prefix = "hstream/src/libs/program",
     deps = [
-        ":diagnostic_drawing", "//src/libs/common:config_layers", "//src/libs/common:config_path",
-        "//src/libs/detection:tile_inference_config",
+        ":calibration_graph_settings", ":diagnostic_drawing", "//src/libs/common:config_layers",
+        "//src/libs/common:config_path", "//src/libs/detection:tile_inference_config",
     ],
 )
 cc_library(

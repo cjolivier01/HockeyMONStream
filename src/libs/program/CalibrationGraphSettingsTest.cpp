@@ -77,6 +77,76 @@ void CheckRotation() {
                                       {"pipeline.hmstitcher.post-stitch-rotate-degrees=.inf"}))
            .ok(),
       "Nonfinite native rotation accepted");
+  // An option's value is text, and `null` or `~` there clears a saved rotation as a null in a file does.
+  for (const auto* cleared : {"null", "~"}) {
+    Check(
+        ResolveCalibrationRotation(Config(
+                                       "stitching: {post_stitch_rotate_degrees: 10}",
+                                       "{}",
+                                       {std::string("stitching.post_stitch_rotate_degrees=") + cleared}))
+                .value() == 0.,
+        "An option did not clear a saved rotation");
+    // The native property cleared the same way leaves the canonical angle, as a null one in a file does.
+    Check(
+        ResolveCalibrationRotation(Config(
+                                       "stitching: {post_stitch_rotate_degrees: 2.5}",
+                                       "{}",
+                                       {std::string("pipeline.hmstitcher.post-stitch-rotate-degrees=") + cleared}))
+                .value() == 2.5,
+        "An option that clears the native rotation hid the canonical angle");
+  }
+  Check(
+      !ResolveCalibrationRotation(Config("{}", "{}", {"stitching.post_stitch_rotate_degrees=none"})).ok(),
+      "A rotation that is no number was read");
+  // The rotation is not read from the stitcher's own maps. The element takes four keys as this setting
+  // under `private-properties` and one typed property under `properties`, and the NVIDIA application hands
+  // it each one, so a key that names another angle than the resolved one is refused, by its path and with
+  // the setting to use: under either map, either name, with `-` or `_`.
+  for (const auto* map : {"properties", "private-properties"})
+    for (const auto* key :
+         {"post-stitch-rotate-degrees", "post_stitch_rotate_degrees", "stitch-rotate-degrees", "stitch_rotate_degrees"}) {
+      const std::string path = std::string("pipeline.hmstitcher.") + map + "." + key;
+      const auto refused = [&path](const hm::config::ProgramConfiguration& config) {
+        const auto angle = ResolveCalibrationRotation(config);
+        return absl::IsInvalidArgument(angle.status()) && angle.status().message().find(path) != std::string::npos &&
+            angle.status().message().find("stitching.post_stitch_rotate_degrees") != std::string::npos;
+      };
+      const std::string rotated = "stitching.post_stitch_rotate_degrees=3,";
+      Check(refused(Config("{}", "{}", {path + "=90"})), ("An unread rotation was dropped: " + path).c_str());
+      Check(refused(Config("{}", "{}", {rotated + path + "=90"})), ("Another unread rotation: " + path).c_str());
+      // Zero there is another angle too, where the stitcher is given a rotation, and so is a null.
+      Check(refused(Config("{}", "{}", {rotated + path + "=0"})), ("An unread zero beside a rotation: " + path).c_str());
+      Check(refused(Config("{}", "{}", {rotated + path + "=null"})), ("An unread null beside one: " + path).c_str());
+      // A value that is no finite number is no angle, and one that is no number is refused by its path.
+      for (const auto* text : {".nan", ".inf"})
+        Check(refused(Config("{}", "{}", {path + "=" + text})), ("An unread rotation that is no angle: " + path).c_str());
+      const auto unread = ResolveCalibrationRotation(Config("{}", "{}", {path + "=sideways"}));
+      Check(
+          absl::IsInvalidArgument(unread.status()) && unread.status().message().find(path) != std::string::npos,
+          ("An unread rotation that is no number: " + path).c_str());
+      // From the game's settings and from the structural file as from an option.
+      const std::string nested = std::string("hmstitcher: {") + map + ": {" + key + ": 12}}";
+      Check(
+          refused(Config("{}", ("pipeline: {" + nested + "}").c_str(), {})) &&
+              refused(Config("{}", "{}", {}, nested.c_str())),
+          ("An unread rotation in a file was dropped: " + path).c_str());
+      // The angle the stitcher is given, repeated there, asks for nothing else, and zero is no rotation.
+      Check(
+          ResolveCalibrationRotation(Config("{}", "{}", {rotated + path + "=3"})).value() == 3. &&
+              ResolveCalibrationRotation(Config("{}", "{}", {path + "=0"})).value() == 0. &&
+              ResolveCalibrationRotation(Config("{}", "{}", {path + "=null"})).value() == 0.,
+          ("A repeated rotation was refused: " + path).c_str());
+    }
+  // Another key of those maps is not this setting.
+  Check(
+      ResolveCalibrationRotation(Config(
+                                     "{}",
+                                     "{}",
+                                     {"pipeline.hmstitcher.private-properties.rotate-degrees=9,"
+                                      "pipeline.hmstitcher.private-properties.blend-mode=alpha,"
+                                      "pipeline.hmstitcher.properties.post-stitch=9"}))
+              .value() == 0.,
+      "A key that is not the rotation's was read as one");
 }
 
 void CheckRenderer() {
