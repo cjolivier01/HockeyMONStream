@@ -210,15 +210,20 @@ The failure analyzer (`stitching/CalibrationFailure`) is not changed. It keeps
 a `rink-mask started` that no completion follows, which is every mask after a
 stitcher's first and a first one that is cut short. The two interfaces use it
 differently, so they differ when a run ends failed after such a record,
-whatever made it fail: a mask that ends its runner with no `failed` record, a
-Stop with publication that the runner does not finish, the web's processing
-time limit. The window reports a calibration's failure only for one it has
-claimed, and here it has claimed none: the operator has the transport's error
-state and the log. The web supervisor runs the analyzer over the whole log of
-an interactive run that ends failed and was not cancelled, and the page then
-reports a failed calibration at "Find the ice surface". A stitcher that
-announced nothing of a calibration for a mask made by a playback instance
-would end that difference, and leave the two readers' rules nothing to match.
+whatever made it fail: a mask that ends its runner with no `failed` record,
+the web's processing time limit, and, for a mask after a stitcher's first, a
+Stop with publication that the runner does not finish. For a stitcher's first
+mask that Stop is no such end: in the runs made, the stitcher finished the
+mask and announced its completion before the runner exited, and the analyzer
+then finds no failed calibration. The window reports a calibration's failure
+only for one it has claimed, and here it has claimed none: the operator has
+the log, and the transport's error state unless the run ended on the
+operator's own Stop, after which the transport reads STOPPED. The web
+supervisor runs the analyzer over the whole log of an interactive run that
+ends failed and was not cancelled, and the page then reports a failed
+calibration at "Find the ice surface". A stitcher that announced nothing of a
+calibration for a mask made by a playback instance would end that difference,
+and leave the two readers' rules nothing to match.
 
 `PreviewRouteOwner` owns logical route selection and its operation generation.
 The desktop CLI registers its existing gates and renderer callbacks, retaining
