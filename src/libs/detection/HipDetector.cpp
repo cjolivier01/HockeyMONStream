@@ -74,6 +74,9 @@ struct HipDetector::Impl {
 };
 HipDetector::HipDetector(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 HipDetector::~HipDetector() = default;
+const std::string& HipDetector::program_key() const {
+  return impl_->session->cache_key();
+}
 
 absl::StatusOr<std::unique_ptr<HipDetector>> HipDetector::Create(const DetectorConfig& config) {
   if (config.width <= 0 || config.height <= 0 || config.classes <= 0 || config.maximum_detections <= 0 ||

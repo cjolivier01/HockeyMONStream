@@ -234,6 +234,11 @@ void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest
   // replace that number with one rounded to six decimals.
   if (std::abs(rotation) <= 360)
     g_object_set(stitch, "post-stitch-rotate-degrees", gdouble(rotation), nullptr);
+  // A capture's receipt names the two camera frames of the picture it shows. The stitcher leaves them on each
+  // panorama when a run that has a preview was launched for such receipts, as the NVIDIA application's
+  // configuration asks its stitcher to.
+  if (r.preview && PreviewCaptureMetadataEnabled())
+    stitch_properties << ";emit-frame-pair-meta=1";
   const auto stage = launch.configuration.values["pipeline"];
   g_object_set(
       stitch,
@@ -1560,6 +1565,32 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     }
     return absl::OkStatus();
   };
+  // `@capture-preview-frame`: one diagnostic picture of what a channel's window presents, answered as the
+  // NVIDIA application answers it. `main` is the run's main channel. The outputs first take every pair the
+  // source was given, as before a pause: a capture taken straight after a seek then finds the new place's
+  // first picture on its way to the window, and the preview waits for its draw. The identity is given under
+  // the request that armed the shown channel; a window launched without the desktop's channels has request
+  // zero. A channel that is not the shown one presents nothing, and its capture has no picture to identify.
+  // A run with no preview of the channel says so, by the channel's name.
+  const auto capture_frame = [&](const std::string& channel, const std::string& path) -> absl::Status {
+    const auto found = channels.find(channel == "main" ? main_channel : channel);
+    if (found == channels.end()) {
+      g_print("%s", PreviewFrameUnavailable(channel, path, "This run has no preview of that channel").c_str());
+      return absl::OkStatus();
+    }
+    {
+      std::unique_lock lock(mutex);
+      if (!changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || settled(); }))
+        return absl::DeadlineExceededError("Timed out waiting for the Program outputs before a capture");
+      if (!pipeline_status.ok())
+        return pipeline_status;
+    }
+    std::optional<preview::CaptureMetadata> metadata;
+    const auto captured = found->second.bridge->CapturePresented(kMaximumPreviewFrameCaptureBytes, &metadata);
+    for (const auto& record : AnswerPreviewFrameCapture(channel, path, captured, desktop ? preview_armed : 0, metadata))
+      g_print("%s", record.c_str());
+    return absl::OkStatus();
+  };
   auto shutdown = absl::MakeCleanup([&] {
     stop_monitor();
     gst_object_unref(bus);
@@ -1695,7 +1726,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
              g_print("%s", inspector.Answer(line).c_str());
              adopt_player_drawing();
              return absl::OkStatus();
-           }}));
+           },
+           capture_frame}));
   // While the run is paused no picture comes, and nothing else looks at an
   // output's own pipeline: an encoder can reject a packet it was handed
   // before the pause. Its failure ends the wait for a command, and the run.

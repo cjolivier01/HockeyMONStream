@@ -25,6 +25,7 @@
 #include "src/libs/common/Status.h"
 /* clang-format on */
 
+#include "DeepStreamPlayerFrameScan.h"
 #include "DetectionBenchmark.h"
 #include "InputPoll.h"
 #include "PipelineApp.h"
@@ -2143,26 +2144,14 @@ absl::Status PipelineApplication::createPipelines(
   // as offline sample extraction. The live first pair/preview must show that
   // reference too; extra calibration pairs are extracted independently.
   if (stitching_player_scan_reference_ && !player_scan_session_) {
-    const auto game = hm::Configurator::get_game_dir(game_id_ && *game_id_ ? *game_id_ : "");
-    const auto config = YAML::LoadFile((std::filesystem::path(game) / "_hockeymon/config.yaml").string());
-    hm::stitching::CalibrationRecordingTimeline timeline;
-    HM_ASSIGN_OR_RETURN(timeline, hm::stitching::ReadCalibrationRecordingTimeline(game, config));
-    const int64_t reference = hm::stitch_frame_time_to_nanoseconds(stitching_player_scan_reference_);
-    const int64_t playback = hm::stitch_frame_time_to_nanoseconds(stitching_player_scan_playback_start_);
-    if (playback < 0)
-      return absl::InvalidArgumentError("Player scan Playback start must be nonnegative");
-    hm::stitching::PlayerFrameScanWindow window;
     HM_ASSIGN_OR_RETURN(
-        window,
-        hm::stitching::PlanPlayerFrameScanWindow(
-            reference,
-            timeline.duration_ns,
-            timeline.frame_interval_ns,
-            playback,
+        player_scan_session_,
+        hm::pipeline::PlanPlayerFrameScanSession(
+            hm::Configurator::get_game_dir(game_id_ && *game_id_ ? *game_id_ : ""),
+            stitching_player_scan_reference_,
+            stitching_player_scan_playback_start_,
             static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND));
-    player_scan_session_ = std::make_shared<hm::pipeline::PlayerFrameScanSession>();
-    player_scan_session_->window = window;
-    start_time_ns_ = start_time_nearest_ns_ = window.anchor_ns;
+    start_time_ns_ = start_time_nearest_ns_ = player_scan_session_->window.anchor_ns;
   }
   resolved_stitch_frame_positions_.clear();
   if (stitch_frame_time_ns_ < 0) {
@@ -2324,7 +2313,7 @@ absl::Status PipelineApplication::createPipelines(
       HM_ASSIGN_OR_RETURN(
           player_frame_scan_,
           hm::pipeline::PlayerFrameScan::Create(
-              app_contexts[i].get(),
+              hm::pipeline::DeepStreamPlayerFrameScanGraph(app_contexts[i].get()),
               hm::Configurator::get_game_dir(game_id_ && *game_id_ ? *game_id_ : ""),
               settings,
               start_time_ns_,
@@ -4406,9 +4395,8 @@ absl::Status PipelineApplication::run(int argc, char* argv[]) {
     if (!*stitching_player_scan_output_ || stitching_calibration_only_ || force_reconfigure_ ||
         clean_stitching_artifacts_ || clean_stitching_from_control_points_ ||
         clean_stitching_expected_invalidation_id_ || stitch_frame_time || !ui_preview_window_ids_.empty() ||
-        time_limit_seconds_ <= 0 || time_limit_seconds_ > 300 || stitching_player_scan_interval_ms_ < 100 ||
-        stitching_player_scan_interval_ms_ > 10000 || stitching_player_scan_frame_count_ < 2 ||
-        stitching_player_scan_frame_count_ > 16)
+        !hm::pipeline::PlayerFrameScanArgumentsInRange(
+            time_limit_seconds_, stitching_player_scan_interval_ms_, stitching_player_scan_frame_count_))
       return absl::InvalidArgumentError(
           "Invalid player scan arguments: use a completed baseline, 2..16 frames and -t=1..300");
     for (const char* key :

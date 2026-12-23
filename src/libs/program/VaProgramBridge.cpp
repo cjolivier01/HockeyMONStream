@@ -54,6 +54,9 @@ struct VaProgramBridge::Impl {
   // lives on the worker with the stream.
   bool players_layer = false, play_layer = false;
   std::optional<playcropper::VaPreviewLayers> layers;
+  // What the metadata said of each picture handed to a preview, for a capture
+  // of it, where the launch asked for that. Worker only.
+  std::optional<PresentedFrames> presented;
   // The Rink layer's mask and its drawer, which lives on the worker too.
   std::shared_ptr<const gpu_preview::RinkMaskImage> rink_image;
   std::optional<playcropper::VaPreviewRinkMask> rink_tint;
@@ -285,6 +288,10 @@ struct VaProgramBridge::Impl {
       }
       rink_frame = draw_display::ReadRinkMapFrame(meta, width, height);
     }
+    // What a capture of this picture will say of it: scalars, read while the frame is still here.
+    std::optional<preview::CaptureMetadata> shown;
+    if (presented)
+      shown = preview::ReadCaptureMetadata(buffer);
     auto dest = Convert(
         buffer, rink_frame ? &*rink_frame : nullptr, players_layer || play_layer || rink_layer ? meta : nullptr);
     if (!dest.ok())
@@ -306,6 +313,8 @@ struct VaProgramBridge::Impl {
     }
     if (!pushed.ok() && !kept(pushed))
       return pushed;
+    if (shown && pushed.ok())
+      presented->Remember(pts - first, *shown);
     ++frames;
     while (audio) {
       auto pcm = audio->ReadUntil(pts + duration + offset);
@@ -473,6 +482,9 @@ struct VaProgramBridge::Impl {
       if (panorama)
         watermark.emplace(
             nullptr, config.kind == VaProgramSinkKind::kPreview ? config.overlay_reference : std::nullopt);
+      // The pictures between this thread and the window: the output's surfaces, and those the GL stages hold.
+      if (config.kind == VaProgramSinkKind::kPreview && PreviewCaptureMetadataEnabled())
+        presented.emplace(config.pool_frames + 8);
       if (rink_config)
         rink_map.emplace(
             rink_config->map, rink_config->options, rink_config->preview_run, rink_config->preview_channel);
@@ -789,6 +801,30 @@ absl::Status VaProgramBridge::SetPreviewLayers(
     return absl::OkStatus();
   });
 }
+absl::StatusOr<PreviewFrameCapture> VaProgramBridge::CapturePresented(
+    size_t maximum_bytes,
+    std::optional<preview::CaptureMetadata>* metadata) {
+  absl::StatusOr<PreviewFrameCapture> picture = absl::NotFoundError("GPU preview has not presented a frame");
+  if (metadata)
+    metadata->reset();
+  const auto status = impl_->Control([&]() -> absl::Status {
+    if (impl_->config.kind != VaProgramSinkKind::kPreview)
+      return absl::FailedPreconditionError("Only a preview has a picture to capture");
+    if (impl_->Failed())
+      return impl_->FailedAnswer();
+    // The output's own failure is the branch's, as with any command; a Stitched
+    // or source preview keeps its own. Why a capture has no picture is neither.
+    const auto output = impl_->sink->CapturePresented(maximum_bytes, &picture);
+    if (!output.ok())
+      return impl_->Soft(output);
+    if (picture.ok() && impl_->presented && metadata)
+      *metadata = impl_->presented->Find(picture->time);
+    return absl::OkStatus();
+  });
+  if (!status.ok())
+    return status;
+  return picture;
+}
 absl::StatusOr<bool> VaProgramBridge::PreviewReady() {
   {
     std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -866,6 +902,9 @@ absl::Status VaProgramBridge::BeginSeek(guint32 flush_sequence) {
         // The timeline starts again, and a selection shows it from its start.
         impl_->visible_from = 0;
         impl_->drawn_from = 0;
+        // No picture of the old timeline can be captured under a time of the new one.
+        if (impl_->presented)
+          impl_->presented->Clear();
         if (impl_->rink_map)
           impl_->rink_map->Reset();
         return absl::OkStatus();

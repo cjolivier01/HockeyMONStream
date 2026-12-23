@@ -106,6 +106,21 @@ game to check forward/backward seeking and two queued +10-second clicks during
 Pause, followed by one seek on Resume and normal Stop. A recreated source graph
 restarts its local frame PTS at zero: check direction on the acknowledged global
 playback position, and advancing presented frames within each local epoch.
+The check asks the runner for each displayed frame with `@capture-preview-frame`,
+which the AMD runners answer too
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)). It looks at the
+runner's captures and not at the screen, so on a host without an accelerated
+X11 display it runs with `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, where the AMD runner
+draws into no window. It plays at normal speed with sound. With PipeWire's
+dummy output as ALSA's `default`, a device that keeps time, it passes on the
+RX 9060 XT and on the Radeon 780M. With ALSA's null device, which keeps none,
+it finished on neither in the runs made when the AMD runners first answered
+the command ([what it did there](amd-gpu.md#amd-stitching-calibration-graph));
+two other changes are about that (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/690, Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/693). It clicks
+Play once the game's admission is free: loading a game on a shared filesystem
+holds it for seconds, and a click during that opens the ownership dialog.
 Both cases reject `HSTREAM_UI_E2E_PREPARE_GAME`; the archive wrapper's synthetic
 fixture preparation cannot establish calibration workflow behavior. Keep the
 CLI, UI and plugins from the same build and route test audio to an explicitly
@@ -218,8 +233,11 @@ Compare bound source file hashes and original physical PTS across interfaces;
 staging URI strings and local playback PTS can differ. Tone comparisons also
 require equal finite crop geometry, actual native descriptors/acknowledgments,
 and repeated-neutral images to measure capture noise. Missing or mismatched
-frames remain incomplete evidence. These diagnostics currently use the NVIDIA
-preview implementation; they do not establish AMD or compositor scanout parity.
+frames remain incomplete evidence. Qt's capture command and its receipt are
+answered by both backends; on AMD the image is the GL texture a draw presents
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)). The strict
+frame-pair comparison's observer and the browser plan use the NVIDIA preview
+implementation. None of these establishes compositor scanout parity.
 
 For preview-only mini-map qualification, use `HSTREAM_UI_E2E_RINK_MAP_ONLY=1`
 and `HSTREAM_UI_E2E_RINK_MAP_EXPECTED=ready` or `unavailable`, with a genuinely
@@ -412,7 +430,9 @@ For timestamp-qualified comparisons, the explicit runner command
 `runtime preview frame identity` line with the renderer generation and
 `pipeline-pts-ns`. This is the rendered buffer's PTS after native playlist/seek
 rebasing, not a raw chapter-local timestamp. The image and identity are captured
-under the same render lock.
+under the same render lock. The AMD runners answer the same command, for the
+channels each can show; there the image and the identity come from the one
+draw that presents the picture.
 The identity is omitted if the current window, generation or size differs from
 the last render, or while the window is hidden. Native WebRTC's accepted
 `sourcePts` is also the buffer PTS before transport rebasing. Compare these only
@@ -732,6 +752,64 @@ landmarks; the hook does not establish their physical accuracy. It rejects
 Pin `HM_CONFIG_ROOT` to the exact product configuration and include all tracked
 configs when freezing a Bazel-shaped runtime; a test binary alone can otherwise
 resolve installed configuration.
+
+`HSTREAM_UI_E2E_VIEW_EDIT=<plan.yaml>` makes one saved-view edit on a completed
+game and plays it, with the real runner of either GPU backend
+(`SavedViewEditE2E.h`). The plan names the edit, and the case makes it through
+the Stitched controls an operator uses: the projection, its parameters, Fit
+panorama to camera coverage and the fixed field of view, Auto projection canvas,
+Auto crop, Adjust crop (Auto, Full canvas, or Manual with four trims), Max
+stitched width, the rink, its pitch and roll, Reset to rink defaults, Level rink
+(posts, the three angles typed, the dialog's own Preview, Use angles), the ice
+mask frame and Reset Controls. A control that is disabled or not shown fails the
+case. It then presses Save Preset, selects the plan's run mode with no archive,
+no DriveGPT database and Render video unchecked unless the plan says `render:
+true`, presses Play, lets `play_ms` of the recording go by once any calibration
+the run needed has completed, and presses Stop. `stop_at` names a text of the
+run's log at which the case presses Stop calibration instead, and
+`expect_status: pending` starts from a saved request, for the Play after a
+stopped or failed one. The header lists the plan's keys.
+
+The case needs `HSTREAM_UI_E2E_GAME_ID`, a private `HM_GAME_DIR` and a new
+`HSTREAM_UI_E2E_ARTIFACT_DIR`. It refuses an unset `HM_GAME_DIR`, with which the
+window would open the account's own game of that name, and
+`HSTREAM_UI_E2E_PREPARE_GAME`, which rewrites the game's metadata. Both are
+refused before a window exists. The plan is read once the window has started,
+so a malformed one leaves in the root's game what any start of the desktop
+leaves there, the window's own empty lock files. Into the
+artifact directory it writes the game's configuration before the edit, after
+Save and after Play, the window's run log and `result.json`: what each control
+held after the edit, what Save did, how the run ended, the files the game held
+after Save and every dialog the window opened that the plan did not ask for.
+
+Save is one of `reframe` (an edited view of the saved alignment was staged),
+`saved` (saved without one), `refused` (the window's reason is in `save_log`),
+`not-saved` (Save Preset was pressed and the window logged nothing),
+`nothing-to-save` (Save Preset was not offered) and `not-requested`. Play is one
+of `played`, `calibration-failed`, `stopped-in-calibration`,
+`stop-reported-as-failure` (a stop the window then logged as a failed
+calibration: the runner reported its operator's Stop as a failure), `ended` (the
+run ended by itself before it had played `play_ms`), `no-progress` (two minutes
+after the calibration the run needed, or after Play where it needed none, it had
+not played `play_ms`; a position that still advances does not renew the two
+minutes), `timeout` (the plan's `timeout_ms`), `not-started` and
+`not-requested`. A problem of the plan or of the window, a malformed plan
+included, fails the case and is listed in `problems`.
+
+The case runs with `QT_QPA_PLATFORM=offscreen`, where the runner gets a fake
+sink and no host needs a display. Give it a private `XDG_CONFIG_HOME` and
+`XDG_STATE_HOME`: the window writes its settings under the first, and its
+runner opens a diagnostics session under the second, where retention keeps
+the newest 24. Give an NVIDIA run a private `HSTREAM_RUNTIME_CACHE_DIR` as
+well: a run by hand without one stages `launch-*` directories of links under
+the account's `~/.hstream`, one for the window and one for its runner in each
+of `gst-plugin-path` and `runtime-lib-path`, and rewrites the plugin registry
+there. It does not judge the calibration:
+compare the game's projects, maps, seam and panorama before and after. A saved
+view that is kept reuses the alignment only while the game's solve settings are
+the saved ones, so the case changes nothing else before Save.
+[Saved-view edits on AMD](amd-gpu.md#saved-view-edits-on-amd) is the table it
+was written for.
 
 ### Saved-map readiness and Play ownership
 

@@ -1,5 +1,6 @@
 #include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/common/PackedFrameColor.h"
+#include "hstream/src/libs/common/StitchingFramePairMeta.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
@@ -12,10 +13,12 @@
 #include <fcntl.h>
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <future>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace {
@@ -496,6 +499,60 @@ void PreviewEnd() {
   }
 }
 
+// A capture says of its picture what the bridge read of that picture's frame.
+// The bridge keeps that by the preview's own time, which starts at zero
+// whatever the graph's time was at the timeline's first picture, and it
+// forgets a timeline's pictures at a seek.
+void CapturedPicture() {
+  const auto display = Take(VaOffscreenDisplay::Create(Take(hm::gpu::VaOutputPool::RenderNodeForDevice(0))));
+  auto config = Config();
+  config.kind = VaProgramSinkKind::kPreview;
+  config.gl_context = display->context();
+  const std::pair<int, int> panorama{768, 384};
+  Graph graph;
+  std::atomic<size_t> taken{0};
+  auto bridge = Take(
+      VaProgramBridge::CreateStitchedPreview(
+          graph.branch, config, hm::gpu::RgbResizeFilter::kArea, panorama, [&](uint64_t, GstClockTime, GstClockTime) {
+            ++taken;
+          }));
+  graph.Play(panorama.first, panorama.second);
+  Ok(bridge->SetPreviewVisible(true, 0));
+  // Three pictures from `start` in the graph's time, each with a camera pair
+  // that names its picture's time there, and a capture once all are taken.
+  const auto capture = [&](GstClockTime start) {
+    const size_t before = taken;
+    for (int i = 0; i < 3; ++i) {
+      auto* frame = Frame(start + i * 40 * GST_MSECOND, &kRgb709, panorama.first, panorama.second);
+      hm::StitchingFramePair pair;
+      pair.left.source_pts = pair.right.source_pts = start + i * 40 * GST_MSECOND;
+      Check(
+          hm::add_stitching_frame_pair_meta(
+              static_cast<NvDsFrameMeta*>(gst_buffer_get_nvds_batch_meta(frame)->frame_meta_list->data), pair),
+          "name a picture's camera pair");
+      graph.Push(frame);
+    }
+    for (int i = 0; i < 500 && taken < before + 3; ++i)
+      std::this_thread::sleep_for(10ms);
+    Check(taken == before + 3, "the preview did not take its pictures");
+    std::optional<hm::preview::CaptureMetadata> metadata;
+    const auto picture = Take(bridge->CapturePresented(kMaximumPreviewFrameCaptureBytes, &metadata));
+    Check(
+        picture.width == 384 && picture.height == 192 && picture.current && picture.time <= 80 * GST_MSECOND,
+        "a capture is not one of its timeline's pictures");
+    Check(
+        metadata && metadata->pair && metadata->pair->left.source_pts == start + picture.time,
+        "a capture does not name the camera pair of the picture at its time");
+  };
+  capture(2 * GST_SECOND);
+  const auto sequence = gst_util_seqnum_next();
+  Ok(bridge->BeginSeek(sequence));
+  graph.Flush(sequence);
+  capture(5 * GST_SECOND);
+  graph.Event(gst_event_new_eos());
+  Ok(bridge->Wait());
+}
+
 void ConfiguredMobile(const hm::config::ProgramConfiguration& effective) {
   hm::media::test::Directory dir;
   const auto program = Take(ResolveProgramOutputConfig(effective));
@@ -532,6 +589,8 @@ int main(int argc, char** argv) {
   g_setenv("GST_GL_WINDOW", "surfaceless", TRUE);
   g_setenv("GST_GL_PLATFORM", "egl", TRUE);
   g_setenv("GST_GL_API", "gles2", TRUE);
+  // The previews keep what a capture says of a picture.
+  g_setenv("HSTREAM_PREVIEW_CAPTURE_METADATA", "1", TRUE);
   gst_init(&argc, &argv);
   try {
     Check(argc == 2, "Expected baseline YAML");
@@ -557,6 +616,7 @@ int main(int argc, char** argv) {
       HiddenPreview(true);
       HiddenPreview(false);
       PreviewEnd();
+      CapturedPicture();
       return 0;
     });
   } catch (const std::exception& error) {

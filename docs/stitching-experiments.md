@@ -490,11 +490,15 @@ and the dialog test with `--config=opt --config=rocm`, and pass a directory that
 the checkout's `configs` where the command above passes the checkout. The modes read either runner's records: a
 run that completed is NVIDIA's `App run successful` or AMD's `HSTREAM_AMD_COMPLETE frames=N`, and the Stitched
 channel's first picture is `HSTREAM_PREVIEW channel=stitched status=ready ... message=first GPU frame presented`,
-which the AMD runner writes with a capital F. `--gpu-smoke`, `--gpu-browse`, `--gpu-preview-recovery` and
-`--gpu-cancel` pass on AMD. `--gpu-player-smoke` does not yet: the AMD CLI has no player scan, and the Players row fails at
-`--stitching-player-scan-output`. On a host whose virtual X11 display takes none of the AMD preview's pictures,
+which the AMD runner writes with a capital F. `--gpu-smoke`, `--gpu-browse`, `--gpu-preview-recovery`,
+`--gpu-cancel`, `--gpu-player-smoke` and `--gpu-player-cancel` pass on AMD. On a host whose virtual X11 display
+takes none of the AMD preview's pictures,
 `HSTREAM_AMD_PREVIEW_OFFSCREEN=1` makes the runner draw into no window and keeps the preview's records and pace.
-See `docs/amd-gpu.md`, "Stitching Experiments candidates".
+See `docs/amd-gpu.md`, "Stitching Experiments candidates" and "The player frame scan of Stitching Experiments".
+
+On NVIDIA, with the passages shown in a window, `--gpu-player-smoke` failed three of fifteen runs on an RTX 4090 at
+"Preview did not present frames": in one five-second passage of each the runner showed no picture. Run the mode
+again when it fails there. `docs/gpu-backend-parity-design.md`, "Seen along the way", has what is known of it.
 
 A passage counts as presented when its runner printed the Stitched channel's first-picture record and its own end
 record. A frame rate in a progress record does not count: the AMD runner prints one for every frame its outputs
@@ -560,6 +564,17 @@ calibration, scanning, inspection, promotion, Program playback through a fake si
 `HSTREAM_TEST_PLAYER_ANCHOR=[-]HH:MM:SS[.mmm]` selects the action passage for that mode. The input must contain enough
 on-ice people for the requested pair count; unavailable coverage is intentionally a failed smoke test.
 
+For a cancelled player scan use `--gpu-player-cancel` with the same three arguments, a fresh game copy and a
+search long enough to be interrupted (`HSTREAM_TEST_PLAYER_SCAN_SECONDS=120`); it needs no display. The test
+waits for the Players row to read **Scanning players…**, for the stitcher's `HSTREAM_STITCHER class=` record
+after that, which is when the scan's graph has loaded the baseline's maps, and two seconds more, so that the
+graph is past its preroll; then it presses **Cancel batch**. The
+runner must print no `HSTREAM_PLAYER_FRAME_SCAN` record and leave no `player-scan-*` file, the baseline row must
+still read Ready, the Players row that was queued must read Cancelled, and nothing may stay claimed. The test
+then presses **Start batch** again and requires all three rows to solve from one scan and its one report.
+`--gpu-player-cancel-accept-retained` accepts a runner that outlived the dialog's three seconds, as
+`--gpu-cancel-accept-retained` does for a solve.
+
 Re-leveling remains available for completed calibration, including version-10 automatic and version-11 manual-match
 metadata. Saving revised angles retains the selected frame plan, input bundle, and optimized NONA alignment. Rebuilding the view runs only
 projection, maps, seam, panorama, and dependent rink work. Cancel/retry keeps that source alignment; it cannot fall
@@ -612,6 +627,13 @@ presentation timestamps and different nonblack pixels. The report retains the
 desktop capture attempts and records the capture method. This alternative
 qualifies renderer-window presentation; desktop compositor visibility remains
 unqualified. A first-frame acknowledgment alone cannot pass either method.
+The AMD runners answer `capture-preview-frame` as well
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)), but this option
+cannot use their answer as the code stands. Its reader requires the image to
+have the Qt preview window's own size, which is what the NVIDIA capture
+writes. The AMD capture writes the preview's texture, or a level of its
+pyramid, at the picture's size. The option's size check or the AMD image's
+size has to change first, and the option has not been run on AMD.
 Success and failure
 both use ordinary dialog cancellation/close, wait for native process ownership
 to retire, and retain cleanup failures in the report. The test preserves
@@ -650,10 +672,11 @@ root changed while synchronizing its protocol marker`) when that directory
 changes while its transaction verifies it. A promotion that fails ends the
 test with the dialog's reason.
 
-`native-gl-front` is the NVIDIA runner's: the AMD runners have no
-`@capture-preview-frame` command yet, so an AMD run uses the default capture,
-and a ROCm build of the test refuses `native-gl-front` at its start with that
-reason. The default capture asks the X server for the root window's pixels at
+`native-gl-front` is the NVIDIA runner's: the option cannot use the AMD
+runners' answer to `@capture-preview-frame` as the code stands (above), so an
+AMD run uses the default capture, and a ROCm build of the test refuses
+`native-gl-front` at its start. Its message still gives the reason from before
+the AMD runners answered the command. The default capture asks the X server for the root window's pixels at
 the dialog's window, so an unattended AMD run needs two things of its display.
 It must hold in its root window what clients draw, and its GL must
 take the preview's pictures: Xvfb does both where the software GL imports

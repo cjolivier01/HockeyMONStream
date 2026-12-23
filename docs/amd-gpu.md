@@ -166,11 +166,15 @@ immutable workspace preparation, portable artifact receipts, durable game
 admission and retained-result adoption. The task's `--capabilities` reports
 `gpu_backend` and `gpu_operations_supported`; ROCm builds reject baseline, player
 scan, selected-frame materialization and solve before launching GPU work. The
-NVIDIA decoder/materialization graph does not provide an AMD fallback. Qt and
+AMD CLI has each of those launches
+([Stitching Experiments candidates](#stitching-experiments-candidates),
+[The player frame scan of Stitching Experiments](#the-player-frame-scan-of-stitching-experiments)),
+but nothing has qualified the task's workflow on a ROCm profile, so the task
+does not start them there. Qt and
 the browser must reject a GPU stage on a profile that lacks this capability.
-The NVIDIA player scan's required-mask authority check waits through metadata
-lock contention and revalidates ownership afterward. This does not enable the
-unsupported AMD player-scan stage.
+The player scan's required-mask authority check waits through metadata
+lock contention and revalidates ownership afterward, on either backend: the
+scan is one implementation.
 Program admission and frozen user-configuration loading are shared with AMD.
 CPU tests exercise both the NVIDIA Configurator and AMD ProgramLaunchConfig
 after live Defaults change, including relative native-file provenance; they do
@@ -1132,7 +1136,7 @@ separates the two runners item by item.
 | --- | --- | --- |
 | Decode and encode | VA H.264/HEVC stereo readers and HEVC/MP4 output in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
 | Allocation and pairing | Bounded VA DMA-BUF pools, HIP imports and exact stereo clock | Broader codec/device qualification |
-| Stitching | Fresh or saved alignment, saved leveling and projection edits, a saved post-stitch rotation, timed ice mask and HIP `hm-cupano` playback | Live rotation and other saved-view edits |
+| Stitching | Fresh or saved alignment, every saved-view edit the desktop saves, a saved post-stitch rotation, timed ice mask and HIP `hm-cupano` playback | Live rotation |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
 | Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
 | Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
@@ -1470,8 +1474,40 @@ reopened in the embedded Stitched surface, retained its maps, and stopped normal
 after 121 frames. The game recorded the optional mask as omitted. A separate
 CLI run reopened the same kind of preview with its mask model unavailable. The AMD render
 test covers source selection and display scaling. The saved-calibration Qt seek
-test still needs the on-demand diagnostic frame capture to verify the displayed
-frame after a jump. Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched
+test verifies the displayed frame after each jump with the
+[diagnostic frame capture](#diagnostic-preview-frame-capture). It plays at
+normal speed with sound, and what it does on AMD depends on the sound device.
+Every AMD run of it that verified a picture after a jump had the runner's
+previews offscreen (`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`). It was started four
+times in a window under Xvfb and got past its first stage, the pictures at
+the start, in none; a window was not tried with a sound device that keeps
+time. With sound to the system's default
+device, which on both hosts is PipeWire's dummy output and keeps time, it
+passes on both GPUs, in 21 s on the RX 9060 XT and 24 s on
+the Radeon 780M: advancing pictures at the start, after a forward jump and
+after a backward jump, two jumps queued during Pause, one seek at Resume
+with advancing pictures behind it, and an ordinary Stop. It passed in both
+of its runs on each GPU. On the 780M a run can still end at a capture
+straight behind a seek, where the command reaches the runner before the new
+place's second pair: [the capture's wait](#diagnostic-preview-frame-capture)
+has why.
+With sound to ALSA's null device, which keeps no time, the check finished on
+neither GPU in the runs made for this capture. On the RX 9060 XT the pictures
+at the start and after both jumps verified, and Resume ended the runner with
+`Program audio device refused resume`. At `599f93a0c` each of the three
+places gave a first picture and then the one a second in. With the preview's
+sink as it is now, the start gave the pictures 16.7 ms and 617 ms in, and
+each jump a first picture and the one 1.001 s in. On the Radeon 780M, at
+`599f93a0c`, the start verified, and after the forward jump the preview
+stood at the new place's first picture for the 10.5 s the check looked; the
+null device was not tried there with the sink as it is now. Neither stop is
+in the capture. The paced preview dropped a picture that came late, and with
+a device that keeps no time every picture is late (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/690). The refused resume
+has a change of its own (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/693). The same test
+passes on the RTX 4090.
+Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched
 archive in the desktop prevents that launch. Stitched archive output in this mode,
 live Program rotation, and scoreboard polygon selection remain open.
 
@@ -1517,12 +1553,227 @@ view on the cylindrical recording. All three hosts retained the 159 control
 points and produced the same 2,047×1,114 panorama. The two project files, six
 maps, seam, panorama and both input stills matched byte for byte and kept
 their hashes through a second Stitched playback. Each Radeon played 60 frames
-in one second. The NVIDIA sink rendered 62 and dropped zero. Other saved-view
-edits still need qualification. The two counts differ because the NVIDIA
-runner then let the pairs in its graph follow the one that reached the limit.
-The sink counts were not taken again. The archives of a bounded run now hold
-the same frames on both backends
+in one second. The NVIDIA sink rendered 62 and dropped zero. The two counts
+differ because the NVIDIA runner then let the pairs in its graph follow the
+one that reached the limit. The sink counts were not taken again. The
+archives of a bounded run now hold the same frames on both backends
 ([which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds)).
+The other saved-view edits follow.
+
+### Saved-view edits on AMD
+
+A saved view is the panorama's projection and its parameters, the projection
+framing (the field of view, the canvas, the crop and the three leveling
+angles) and the width limit. On a completed NONA calibration Save Preset
+stages a change of any of them as a pending reframe, and the next Play
+regenerates the view from the saved alignment
+([design](preserve-stitching-alignment-design.md)). Every edit of that kind
+that the Projection and Rink tabs of the Stitched controls offer was made
+through its control, saved and played on the RX 9060 XT, the Radeon 780M and
+the RTX 4090. The desktop's opt-in case `HSTREAM_UI_E2E_VIEW_EDIT` drove
+them, offscreen and with the fake sink
+([what it does](hstream-ui-e2e-testing.md)).
+
+The game is a private copy of a completed 14-chapter recording from two
+7,680×4,320 cameras, whose solve pooled 798 control points from four frame
+pairs. Unless its row says otherwise, an edit starts from one set of files,
+the same on every host: the game's view under a 2,048-pixel width limit with
+the full canvas. Each host also made that start itself, with the two edits
+that head the width and crop rows. The rows that end in "again" start from
+the row before them, and the last width row from the first one's result. All
+three hosts ran Hugin 2023.0.0: ripper and monster their installed tools, and
+rocky, whose own are 2025.0.1, a copy of them named through `HM_PANO_MODIFY`
+and the other tool variables. That is true of every tool that wrote a
+compared file. The Adjust crop editor's own preview takes `pano_modify` and
+`nona` from the `PATH` and not from those variables, which by the code and
+the hosts' `PATH` was Hugin 2025.0.1 on rocky and a 2024.0.1 build in
+`/usr/local/bin` on monster and ripper. The crop it saves is the typed trims,
+the same on the three hosts.
+
+On each of the three hosts, for every row of the table, Save logged "Saved
+view changes will reuse the existing stitching alignment" and left the
+calibration `pending` from `canvas` with its reframe request. Play ran the
+`canvas` and `projection` stages and no stage of the solver, with
+`pano_modify` and neither `pto_gen` nor `autooptimiser`. It kept the 798
+control points, the lens lines, the input project and both camera stills,
+wrote a new optimized project, six maps, seam, panorama and canvas
+provenance, completed the calibration and played a second of Stitched
+playback. The last two columns count how many of thirteen files have the RTX
+4090's SHA-256: the two projects, the six maps, the seam, the panorama, the
+two stills and the canvas provenance. Where the count is nine or ten, the
+others are `nona`'s two remapped pictures, the panorama and, in the nines,
+the seam.
+
+| Edit | Rendered by | Canvas | RX 9060 XT | Radeon 780M |
+| --- | --- | --- | --- | --- |
+| Panorama projection: Rectilinear | nona, enblend | 2,047×37 | 10 of 13 | 10 of 13 |
+| Panorama projection: Cylindrical | in process | 1,997×1,388 | 13 of 13 | 13 of 13 |
+| Panorama projection: Equirectangular | in process | 1,998×860 | 13 of 13 | 13 of 13 |
+| Panorama projection: Full-frame fisheye | nona, enblend | 1,910×1,012 | 9 of 13 | 9 of 13 |
+| Panorama projection: Stereographic | in process | 1,834×748 | 13 of 13 | 13 of 13 |
+| Panorama projection: Mercator | in process | 1,997×1,060 | 13 of 13 | 13 of 13 |
+| Panorama projection: Transverse Mercator | in process | 2,047×424 | 13 of 13 | 13 of 13 |
+| Panorama projection: Sinusoidal | in process | 1,931×860 | 13 of 13 | 13 of 13 |
+| Panorama projection: Lambert cylindrical equal-area | in process | 1,997×732 | 13 of 13 | 13 of 13 |
+| Panorama projection: Lambert azimuthal equal-area | nona, enblend | 1,945×1,092 | 9 of 13 | 9 of 13 |
+| Panorama projection: Albers equal-area conic | nona, enblend | 1,308×576 | 9 of 13 | 9 of 13 |
+| Panorama projection: Miller cylindrical | in process | 1,997×969 | 13 of 13 | 13 of 13 |
+| Panorama projection: Panini | in process | 1,942×970 | 13 of 13 | 13 of 13 |
+| Panorama projection: Architectural | in process | 1,997×760 | 13 of 13 | 13 of 13 |
+| Panorama projection: Orthographic | nona, enblend | 2,047×1,484 | 9 of 13 | 9 of 13 |
+| Panorama projection: Equisolid | nona, enblend | 1,945×1,114 | 9 of 13 | 9 of 13 |
+| Panorama projection: Equirectangular Panini | in process | 1,943×1,025 | 13 of 13 | 13 of 13 |
+| Panorama projection: Biplane | nona, enblend | 215×40 | 10 of 13 | 10 of 13 |
+| Panorama projection: Triplane | nona, enblend | 1,933×1,076 | 9 of 13 | 9 of 13 |
+| Panorama projection: Thoby | nona, enblend | 1,990×1,263 | 9 of 13 | 9 of 13 |
+| Panorama projection: Hammer-Aitoff | in process | 1,946×881 | 13 of 13 | 13 of 13 |
+| General Panini, compression 100 to 70 | in process | 2,047×462 | 13 of 13 | 13 of 13 |
+| General Panini, top squeeze 20 and bottom squeeze −20 | nona, enblend | 1,945×1,328 | 9 of 13 | 9 of 13 |
+| Albers equal-area conic, parallels 10° and 50° | nona, enblend | 1,376×565 | 9 of 13 | 9 of 13 |
+| Biplane, angle 60° with rounded corners | in process | 1,482×254 | 13 of 13 | 13 of 13 |
+| Triplane, angle 45° | nona, enblend | 1,854×783 | 9 of 13 | 9 of 13 |
+| Fit panorama to camera coverage off, Panorama horizontal FOV 150° | in process | 2,047×2,044 | 13 of 13 | 13 of 13 |
+| Fit panorama to camera coverage on again | in process | 1,942×1,025 | 13 of 13 | 13 of 13 |
+| Max stitched width, Auto to 2048 (the game's manual crop kept) | in process | 1,089×291 | 13 of 13 | 13 of 13 |
+| Max stitched width, 2048 to 1536 | in process | 1,456×768 | 13 of 13 | 13 of 13 |
+| Max stitched width, 2048 to 3072 | in process | 2,914×1,537 | 13 of 13 | 13 of 13 |
+| Max stitched width, 2048 to Auto | in process | 11,932×3,186 | 13 of 13 | 13 of 13 |
+| Adjust crop: Full canvas | in process | 1,942×1,025 | 13 of 13 | 13 of 13 |
+| Adjust crop: Manual, 10%, 12%, 20% and 25% trimmed from the left, right, top and bottom | in process | 1,596×693 | 13 of 13 | 13 of 13 |
+| Auto crop to ice and scoreboard on | nona, enblend | 2,047×1,328 | 9 of 13 | 9 of 13 |
+| Auto crop to ice and scoreboard off again | in process | 1,942×1,025 | 13 of 13 | 13 of 13 |
+| Rink pitch, −33.968° to −30° | in process | 1,946×961 | 13 of 13 | 13 of 13 |
+| Rink roll, 4.298° to 2.5° | in process | 1,981×1,016 | 13 of 13 | 13 of 13 |
+| Level rink: yaw 5° typed, Preview, Use angles | in process | 1,782×912 | 13 of 13 | 13 of 13 |
+| Rink: TV Dublin, then Reset to rink defaults | in process | 1,980×910 | 13 of 13 | 13 of 13 |
+| Reset to rink defaults with no rink selected | in process | 1,911×625 | 13 of 13 | 13 of 13 |
+
+With Auto crop on, the crop's detectors found neither ice nor scoreboard on
+this full view and kept the whole canvas, which `nona` writes as 2,047×1,328.
+The optimized project is the same file with it on and off, so those two rows
+made nine files again and not ten. For Rectilinear, and for Biplane with its
+default angle, `pano_modify` fits this view to a sliver, 2,047×37 and 215×40.
+Every host made and played the same sliver.
+
+`nona` and `enblend` render thirteen of these rows. Twelve are views the
+in-process renderer declines: nine of the projections and three of the other
+edits. The thirteenth, Auto crop on, never reaches that renderer, because a
+content crop always goes to the two tools. For the thirteen, both projects
+and the four coordinate maps (`mapping_000N_x.tif`, `_y.tif`) are the RTX
+4090's byte for byte, and the pictures are not, because the two tools do not
+repeat their own output. `nona` rounds with a dither: between two hosts its
+remapped camera pictures differ by one count of 65,535 in a tenth to two
+fifths of their samples, and between two runs on one host in a quarter.
+`enblend` searches its seam differently each time. Between two hosts the
+seam differs in eleven of the thirteen rows, in at most 0.22% of its pixels
+(the two slivers have the RTX 4090's seam byte for byte), and the panorama
+in at most 29% of its pixels by more than one count. Two runs on one host
+are as far apart:
+six runs of the Orthographic row's project on the RTX 4090's host differ from
+each other by 0.010% to 0.032% of the seam and 4% to 18% of the panorama, one
+of four on the RX 9060 XT's host differs from the other three by 0.17% and
+26%, and two runs of the Triplane row's project on one host by 0.32% and 30%.
+
+Four edits of the two tabs do not become a reframe, and did the same on the
+three hosts:
+
+- **Auto projection canvas off** is refused at Save, "Reframing this saved
+  alignment requires projection_framing.auto_canvas=true", and nothing is
+  written.
+- **Reset Controls** is not a view edit: it also returns the solver's inputs
+  to their defaults. On this game Save refuses it, because the default
+  reference time would leave the retained frame selection behind ("Cannot
+  change the reference time while keeping the selected calibration frames").
+- **A rink with the game's own angles kept** (TV Dublin selected, pitch and
+  roll left as saved) is saved without a reframe, and Stitched plays from the
+  same files. The rink's angles apply once **Reset to rink defaults** makes
+  them inherited, which is a row of the table.
+- **The ice mask frame** is saved without a reframe. The next Program Play
+  makes the mask again at that time and leaves the projects and maps alone.
+
+The two tabs also hold controls that are no part of a view and were left
+alone: the camera's profile, field of view and lens, which are inputs of the
+solve; the two switches that open the crop and leveling dialogs during a
+calibration; the ice mask's review; and the rink map and mini-map.
+
+Program makes the ice mask again where the view or the mask time changed. A
+reframe retires the mask and the stitched snapshot when it publishes. Played
+after the two base edits, Program ran the `rink-mask` stage, wrote the mask
+at the default time, one second before the recording's end
+(5,246,457,837,505 ns), and played. A Rink pitch edit played in Program ran
+`canvas`, `projection` and `rink-mask` in one run. A Rink roll edit played in
+Stitched and then in Program reframed in the first run, which leaves the mask
+`omitted` on AMD and `pending` on NVIDIA, and made it in the second. Each of
+the three ice-mask choices, saved on a game that had a mask, made the mask
+again and changed no project or map: Custom time −00:00:02 at
+5,245,457,837,505 ns, Automatic at the calibration's reference frame, and
+Rink default at one second before the end. The two Radeons wrote the same
+mask byte for byte in every one of these runs. The RTX 4090's differs from
+theirs in 96 to 1,352 of its two million pixels: the backends decode, stitch
+and run the rink model differently, and the pair the AMD pass takes for a
+mask time is a frame later than NVIDIA's.
+
+On AMD a Program run after any of these Saves needs a step the desktop
+cannot make yet. A Save that changes the output geometry or the mask time
+nulls the saved scoreboard corners, on both backends. The NVIDIA Program
+then opens the selector. The AMD Program makes the view and the mask and
+ends with "AMD scoreboard requires a saved polygon; select it before
+playback", until
+[https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)
+gives it the selector. Where an AMD run ended there, its row wrote the
+selector's **No scoreboard** answer, four zero corners, into the saved game
+by script and pressed Play again, and Program played. The NVIDIA rows gave
+the selector that answer with `HM_NO_SCOREBOARD=1`. The two rows that play
+Program with no Save of their own start from those scripted corners on all
+three hosts.
+
+A reframe that fails keeps what the design says it keeps, on the three
+hosts. With `pano_modify` replaced by a tool that exits 1, Play ended at
+"stitching calibration failed: INTERNAL: Command failed with exit code 1",
+no file changed, the generation's token stayed the saved one and the record
+stayed `pending` from `canvas` with its request. The next Play completed the
+view, with the Rink pitch row's canvas. A reframe its operator stopped, with
+**Stop calibration** while a wrapper held `pano_modify` for twenty seconds,
+ended the tool in about a second (0.5 to 1.0 s) and left the same state, and
+the next Play completed that one too.
+
+The AMD launcher used to report such a stop as a failure. It printed
+`HSTREAM_CALIBRATION stage=calibration status=failed message=CANCELLED:
+Stitching calibration cancelled` for every error of its calibration step,
+where the shared stitcher reports no failure for a cancellation and the
+NVIDIA application prints nothing. The desktop takes that record for a failed
+calibration: it logged "stitching calibration failed: CANCELLED" and showed
+the failure until the runner had gone. The launcher now prints no record for
+a calibration it was told to stop, by a signal or through the game's owner;
+every other error is reported as it was. Its exit status is what it was: 130
+for SIGINT, which is the desktop's Stop and Stop calibration, 143 for SIGTERM
+and for the death of its parent, and 1 for a stop recorded with the game's
+owner, which the calibration reads and no signal carries.
+
+`amd_one_pass_calibration_test` stops a fresh calibration both ways once its
+first record is out, with SIGINT and with a stop recorded with the game's
+owner, and wants status 130 and 1, no failed record and the game released.
+The stopped row above expects a stop that the window does not log as a
+failure. On the RX 9060 XT the test and the row fail with the launcher's
+condition put back, and the test's owner step fails when the launcher no
+longer keeps the stop its calibration read, because the handler then knows
+of no stop. The launcher keeps it because the owner's record is read through
+a lock that does not wait, and a second look in the handler could miss a stop
+the calibration had acted on. No run holds that lock busy: the test records
+the stop itself, without the lock, so by the code a handler that looked a
+second time would pass it too. Also by the code alone: SIGTERM, the parent's
+death, and the two limits of the handler's condition, that an error whose
+status is not a cancellation is reported whatever stop is pending, and that a
+cancellation nobody asked this launch for is reported as a failure.
+
+Not covered here: a post-stitch rotation, which has its own pull requests
+([https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678),
+[https://github.com/cjolivier01/HockeyMONStream/pull/684](https://github.com/cjolivier01/HockeyMONStream/pull/684));
+the browser's view operations (`calibration-view-save`,
+`calibration-view-reset`), whose adapter `hstream-web-job` is built for
+NVIDIA alone; and a reset of the view alone from the desktop, which has
+none. A calibration made with an OpenCV mapping backend has no reframe on
+either backend, by the design, and none was run here.
 
 ### Saved post-stitch rotation
 
@@ -1558,105 +1809,243 @@ for Program and for a `--stitching-calibration-only` launch, with or without
 `--stitching-calibration-with-ice-mask`.
 
 The rotation a game's mask was saved for is the one inside
-`rink.stitched_output_generation`. A launch that makes no mask must ask for
-that rotation. Another one, from a launch option or from a Rotation control the
-desktop has not saved, is refused before any output opens, with both angles and
-the ways out: play at the saved rotation, save the new one in the desktop
-(Save Preset) and play, or calibrate again with `--force-reconfigure`. Where
-the launch's rotation is already the game's own saved setting, as in a
-settings file edited by hand, Save Preset finds nothing to save, and the
-refusal names Clean Stitching in its place. The NVIDIA launcher drops the mask
-and the scoreboard corners at such a launch and makes the mask again, and AMD
-does not yet (that goes with live rotation).
-A rotation the desktop saves is not that case. Save Preset drops the old
-output's mask and scoreboard corners itself and marks the mask pending, and
-the next Play makes the mask for the new output with the alignment it has.
+`rink.stitched_output_generation`. A launch at another one, from a launch
+option or from a Rotation control the desktop has not saved, makes the mask
+again, as the NVIDIA launcher does at such a launch. The launch takes the
+calibration's way in, which makes the mask for the launch's output with the
+alignment and its owner kept and restarts Program. On that way, under the
+game's claim and its artifact and settings locks, the CLI makes the edit the
+desktop's Save Preset makes
+(`stitching::invalidate_rotation_dependent_artifacts`): the saved output's
+name, its snapshot and the scoreboard polygon go, the mask is marked pending
+and its files are removed. The same edit writes the record below for the mask
+that is about to be made, as the NVIDIA launcher's does. The same launch a
+second time finds its mask and calibrates nothing. The launch's angle
+is not saved: `stitching.post_stitch_rotate_degrees` keeps the game's own, and
+a later launch without the option makes the mask again for that one.
+One key goes with that edit that the NVIDIA launcher's own list keeps until the
+new mask is published: `rink.mask_frame`, the description of the frame the old
+mask was made from. Nothing reads it in between, and an NVIDIA launch on a game
+without it makes the mask ("Field mask was generated with a different rink mask
+frame time").
+
+The drop is made in one place: in the calibration, once the launch has
+reserved it, prepared its models, opened the cameras and planned its
+positions, just ahead of the record's first write and the passes. A Play of a
+game whose calibration is complete gets there after checks that write nothing,
+and a launch that is already on the calibration's way in (the desktop's
+pending mark, a pending or omitted mask) gets there the same way.
+The drop takes the calibration the launch has reserved, complete or pending:
+where the desktop invalidated the rink mask alone the calibration is pending,
+still names the old output, and is this launch's to finish. Two states need no
+drop. A calibration that goes through a cleanup has the output removed by the
+cleanup. A saved view edit that is still pending is carried out by the
+calibration's first pass from the game as the edit found it, and its commit
+drops the output, so the launch leaves that game alone until then, as the
+NVIDIA launcher skips its own rule while a view edit is pending.
+
+So everything of the launch's own that can turn it down comes before the drop,
+and leaves the saved output as it was, but for a setting only a pass reads
+(below). At Play: an angle NVIDIA cannot name; a game
+that does not record a completed calibration and its owner, with both angles
+(the mask pass keeps the alignment only of such a calibration, and would
+otherwise solve the game again); and what the launch's own settings and sinks
+rule out, a Laplacian blend of other than eleven levels on the shared graph
+and the stitched archive on the default runner. On the calibration's way in: a
+launch that must replay a recording (`--require-telemetry-replay`, or a reuse
+mode in the settings), which needs the calibration the recording was made
+with; owners in the launch that conflict, and a control-point limit or a
+frame count in the environment that is not the settings'; what the
+reservation refuses, which is another calibration's expected owner and a
+reference time, sampling controls or backend choices of the launch's own that
+are not the completed calibration's; the rink model's store; the cameras; and
+the calibration's positions, which a `--start-time` past the end of the
+recording has none of. The hardware test runs the angle, the game without an
+owner, the blend, the sink, the replay, a reference of the launch's own and a
+start past the end; the rest are other refusals of the same calls, read and
+not run. The reservation writes what it binds when it succeeds, in the
+calibration's own state and `stitching.auto_input_lens_frozen`, so a launch
+turned down behind it can leave that much changed; the saved output, its mask,
+the polygon and the record are as they were. A live rotation begun since the
+reservation is refused by the drop itself, which leaves the game as it was, or,
+where there is nothing to drop, by the record's write, which writes nothing
+either. What can still fail between the drop and the mask is a pass: it can
+fail on the machine or be stopped, and one setting of the launch's own is read
+only there, the byte limits of the retained mask input
+(`stitching.rink_mask_input.max_raw_bytes` and `max_file_bytes`), which the
+pass of a mask of a selected time refuses where either is not a positive
+number (by the code; not run). Such a launch leaves no mask and the record of
+the one it was making, and the next launch makes it. What Program refuses once
+it restarts comes after the mask is made, as on any launch that calibrates;
+the scoreboard's polygon, below, is the case a launch at another rotation
+meets.
+
+A rotation the desktop saves is the same edit made earlier. Save Preset drops
+the old output's mask and scoreboard corners itself and marks the mask pending,
+and the next Play makes the mask for the new output with the alignment it has.
 `--force-reconfigure` calibrates the whole game again at the launch's angle.
 
 A fresh game whose settings ask for a rotation calibrates through ordinary
 Play: the calibration graph was already given the angle, so its mask is the
-rotated output's, and Program then restarts on that output. After a calibration
-made a mask, the CLI records the angle in
+rotated output's, and Program then restarts on that output. Before a
+calibration makes a mask, the CLI records the angle in
 `stitching.generated_field_mask_post_stitch_rotate_degrees` by the NVIDIA
 launcher's own rule. That launcher compares its rotation with this record at
 every launch and makes the mask again where they differ, so without it a
 rotated mask made on AMD would be discarded by the game's first NVIDIA launch,
-with its scoreboard corners. The record is a second write, after the mask's
-own publication. A launch stopped between the two leaves the old record or
-none. An NVIDIA launch at the mask's rotation then makes the mask again; the
-last limit below says what other NVIDIA launches can meet.
+with its scoreboard corners. The record is written where that launcher writes
+its own, when the launch commits to the mask and before the pass: a launch
+stopped later leaves the record with no mask yet, or the mask and its record.
+What a published mask without its record costs was run on the RTX 4090, on
+states made by hand. With a 3 degree
+mask, no record and the game's own rotation null, two unrotated NVIDIA launches
+in a row each made a mask pass, were refused the mask's publication ("Cannot
+replace a completed stitched-output generation outside a pending calibration
+epoch"), waited five minutes for a restart and failed, and `hstream-cli
+--clean`, the command line's Clean Stitching, was the way out. With a record of
+1.5 beside the 3 degree mask, a launch at 1.5 failed the same way. That was the
+NVIDIA launcher before
+[https://github.com/cjolivier01/HockeyMONStream/pull/688](https://github.com/cjolivier01/HockeyMONStream/pull/688),
+when it trusted the record alone; it now reads the rotation from the saved
+mask's own output name too, which ends both failures. A record
+ahead of its mask would be harmful only beside a mask of another rotation, so
+none is written there, nor beside a saved output whose name does not read,
+whose mask may be one. One calibration reaches its first pass naming a mask of
+another rotation, a saved view edit's. Every calibration writes the record
+again before a mask pass of its own and after its passes, and those writes
+change nothing in any other state. A view edit's alignment pass commits the
+edit and leaves no output named, so where its mask is of a selected time, as
+the baseline's is, the record is written ahead of that mask's pass like any
+other. Where the mask is automatic the pass that commits the edit makes the
+mask too, and the record is the write after the passes: a launch stopped
+between that mask's publication and the write leaves the mask beside the old
+record, or beside none. That window is the one in which a stopped AMD launch
+can leave a mask its record does not describe, but for a saved name that does
+not read: a calibration pending for its mask alone whose saved output's name
+does not read, launched with an automatic mask, gets no drop and no record
+ahead of its pass either (by the code; only a damaged file has such a name).
+The write is not made on the
+way out of a stopped launch, where it would close that window to all but a
+kill: it would be the launch's only write on a failure path, and no run here
+reaches the one state it serves. None of the view edit's states is run here: a
+saved view edit is staged by the desktop.
 
-The record is written only for an angle NVIDIA's stitcher is given unchanged.
+Where the AMD launch decides otherwise than the NVIDIA launcher, for the same
+game and rotation:
+
+- By the saved output's name alone, exactly, where NVIDIA also decides by its
+  record, within a millionth of a degree. A mask whose name is the launch's and
+  whose record is another's, or missing at a rotated launch or in a game whose
+  own setting rotates, NVIDIA makes again and records; AMD plays it and writes
+  nothing, because a launch that makes no mask writes no record.
+- A launch that makes no mask, Stitched playback and a calibration-only launch
+  without an ice mask, at another rotation: NVIDIA's rule runs for every launch
+  whose pipeline has the stitcher, and drops the mask, its files and the
+  polygon; AMD drops nothing there (by the code of both; not run).
+- A live rotation in progress in a running Play: AMD refuses a launch that
+  would make the mask, where NVIDIA leaves the game to its record (by the code
+  of both; no launch met a live rotation on either backend).
+- A saved output's name with a damaged trailer: NVIDIA's reader refuses the
+  name and the record decides, since
+  [https://github.com/cjolivier01/HockeyMONStream/pull/688](https://github.com/cjolivier01/HockeyMONStream/pull/688);
+  before it that launcher read no name. AMD's reader stops at the rotation's
+  line and reads it (by the code of both; not run).
+- An angle beyond six digits, `rink.mask_frame`, a game without a completed
+  calibration and owner, a launch that must replay, and a pending view edit:
+  above and below. A rotation among the stitcher's own `properties` or
+  `private-properties` is with `--stitch-rotate-degrees` above: AMD refuses
+  it, and NVIDIA gives the launch's rotation the last word since
+  [https://github.com/cjolivier01/HockeyMONStream/pull/688](https://github.com/cjolivier01/HockeyMONStream/pull/688),
+  where its stitcher used to take what those maps gave.
+
+No rink mask is made for an angle NVIDIA's stitcher is not given unchanged.
 That application hands its stitcher the angle as a `float` printed with six
 significant digits, so at 12.345678 its frames name the output turned by
-12.3457, and a mask AMD made for the configured number does not load there.
-After a mask for such an angle the game carries no record: none is written and
-the one it had is removed. That gives NVIDIA no launch that plays; the limits
-say what each of its launches then does.
+12.3457. With a mask of a selected time, which is the baseline's, NVIDIA
+itself plays no such angle, with any game. Its launch at 12.345678 was run
+three times on a game it had calibrated itself, on the RTX 4090: the mask is
+published for the output named 12.3457, the launcher's own check names the
+output with the configured number and finds the mask not reusable, and the
+launch makes the mask three times and ends "Rink mask preparation did not
+produce a reusable mask" without a frame (exit 10). With a first-frame mask
+(`stitching.rink_mask_frame_time: auto`) it plays the output of the six-digit
+angle:
+[https://github.com/cjolivier01/HockeyMONStream/pull/688](https://github.com/cjolivier01/HockeyMONStream/pull/688)
+measured that on the RTX 4090 before its change and with it, three launches
+each of a game whose own rotation is 3.0000001, each ending 0 after playback.
+There the two launchers
+part: NVIDIA plays the output of the six-digit angle, and AMD refuses the
+launch. The refusal's reason is the same with either mask: no NVIDIA frame
+names the output of the configured angle, so a mask made for it is a mask no
+NVIDIA launch plays. So wherever a mask
+would be made for one the launch is refused by name, with the angle NVIDIA
+would be given in its place, before anything is dropped or reserved: at Play
+on a game that has no mask of that output, at a launch at another rotation than
+the saved mask's, at `--force-reconfigure`, also over a saved mask that is of
+such an angle already, and at a calibration-only launch that makes the ice
+mask. Stitched playback without an ice mask makes none and
+plays at any angle. AMD refuses nothing there that NVIDIA plays.
 
 Limits. `--benchmark-stitching` and `--benchmark-detection` measure the default
-runner's stitch stage. They refuse `--stitch-rotate-degrees`, and a rotation
-in a benchmark's `--options` is not applied, as before. By the code, and not
-run here, they refuse a game saved with a rotation: that stage takes only the
-unrotated output. The standard
-CLI's structural file names no scaling filter for the stitched archive, so
-`ENCODE_STITCHED_FILE` on a rotated game needs
-`pipeline.sink5.interpolation-method` in its launch, as it does on a run that
-records telemetry; `hstream-cli-streaming`'s own file names one.
+runner's stitch stage, which does not rotate. They refuse
+`--stitch-rotate-degrees`, and a rotation their settings resolve to, the same
+way: neither is measured as if it were not there. The hardware test runs both
+benchmarks with the game's own setting; a rotation in `--options` reaches the
+same resolver and was not run. The standard CLI's structural file names no
+scaling filter for the stitched archive, so `ENCODE_STITCHED_FILE` on a rotated
+game needs `pipeline.sink5.interpolation-method` in its launch, as it does on a
+run that records telemetry; `hstream-cli-streaming`'s own file names one.
 NVIDIA's six digits cut both ways. A game NVIDIA saved at an angle they do not
-hold is refused on AMD, with both angles, until the launch names NVIDIA's.
+hold names the output turned by the six-digit angle, so the AMD launch at the
+configured number would make the mask again and is refused, with NVIDIA's
+angle in its message. At that angle the launch's output is the one the saved
+mask names (by the two names; not run).
 The option prints six decimals on both backends, so below 0.1 degrees that
 takes `--options=stitching.post_stitch_rotate_degrees=`.
-NVIDIA itself plays no such angle, with any game. In the review of this
-change its launch at 12.345678 was run three times on a game it had calibrated
-itself, on the RTX 4090. The mask is published for the output named 12.3457,
-the launcher's own check names the output with the configured number and finds
-the mask not reusable, and the launch makes the mask three times and ends
-"Rink mask preparation did not produce a reusable mask" without a frame.
-So on a game AMD calibrated at such an angle the NVIDIA launch at the angle
-fails whatever the record says. The record decides how it fails, and whether
-the unrotated launch plays:
+By the code, and not run, since no game holds such a mask: a game whose mask an
+AMD build from before this refusal made for such an angle still plays that mask
+on AMD, and a launch that has to make that mask again without
+`--force-reconfigure` is refused where the record is written, after the
+calibration is reserved and before a pass. With `--force-reconfigure` it is
+refused before it reserves, which the hardware test runs on a saved output
+whose name it edits by hand. No NVIDIA launch at the angle plays such a game's
+mask.
+A rotation that changes drops the scoreboard polygon on either backend, and AMD
+cannot select one again yet. The launch says so where it drops it and names
+the ways on: the overlay off (`pipeline.hmplaycropper.show-scoreboard=0`), or
+the scoreboard camera, which was not run here. With the overlay on, as the
+shipped settings have it, a launch at another rotation of a game that has
+corners makes the mask and then ends where Program asks for them (`AMD
+scoreboard requires a saved polygon; select it before playback`), and so does
+a later launch of that game with the overlay on. The game is left whole: the
+new mask, its record, no corners. The polygon goes under either of its keys,
+the canonical one and the cropper's own, and a polygon of zeros, which is how
+a scoreboard is switched off, goes with it: such a game played and drew no
+scoreboard, and after a launch at another rotation it ends at the same refusal
+until the overlay is turned off (by the code; not run).
+A `--stitching-calibration-only` launch that makes the ice mask, at another
+rotation NVIDIA names, drops as Program does (by the code; the test runs that
+kind of launch only at an angle that is refused).
+The drop has no last look for a stop ahead of it. A SIGTERM or a desktop Stop
+that arrives after the cameras opened, or while the drop waits for a lock, is
+honoured only once the mask and the polygon are gone, and the next launch
+makes the mask.
+A launch that makes the mask again waits for the mask pass, and a desktop Play
+with a Rotation control it has not saved waits as long. For one second of the
+full-size game such a launch took 37 to 38 s on the RX 9060 XT's host in the
+run with the drop where it is now and 44 to 50 s in the run before it, 30 to
+34 s on the RTX 4090's and 31 to 33 s on the Radeon 780M's. An earlier run on
+that last host took four to five minutes, and its launch that makes no mask a
+minute where this one took 17 s: there the rink model runs on eight cores and
+the game is on the network home, so the wait follows what else the host does.
+The desktop itself was not run on a rotated game. The hardware test makes the
+launches for the rotation and for the desktop's pending mark, with a discarding
+sink, no telemetry and the overlay off but for one launch, and makes Save
+Preset's edit by hand; the desktop's AMD end-to-end test expects the default
+runner's records.
 
-- Without a record, as AMD leaves the game, the unrotated launch fails where
-  the game's own setting is unrotated because the angle was only a launch
-  option: the launcher finds nothing stale. The state was made by hand on the
-  RTX 4090, from a 3 degree mask with its record removed and the game's own
-  rotation set to null. Two unrotated launches in a row did the same: a mask
-  pass, the mask's publication refused ("Cannot replace a completed
-  stitched-output generation outside a pending calibration epoch"), five
-  minutes of waiting for a restart, and a failed run. The first left the mask
-  marked pending in the saved settings. After `hstream-cli --clean`, the
-  command line's Clean Stitching, the same launch calibrated the game again,
-  made its mask and played. By the launcher's code, and not run in that
-  state, the launch at the angle drops AMD's mask and scoreboard corners and
-  then ends as on NVIDIA's own game.
-- With a record of the angle, which this change first wrote, the review ran
-  both on a state made by hand. The unrotated launch drops the mask, makes its
-  own and plays. The launch at the angle takes the mask for reusable, is
-  refused the mask's publication every four seconds and plays no frame, with
-  the game unchanged.
-
-So leaving such a game without a record buys no NVIDIA launch that plays: it
-changes how the launch at the angle fails, and it costs the unrotated launch,
-which the record serves. Nothing serves the launch at the angle. No UI can
-save such an angle. The change that takes up launches at another rotation
-([https://github.com/cjolivier01/HockeyMONStream/pull/684](https://github.com/cjolivier01/HockeyMONStream/pull/684))
-is to refuse one on AMD wherever a mask is about to be made, and to write the
-record before the mask pass.
-A launch stopped between the mask's publication and the record leaves the
-first of those states too, for any angle that was only a launch option, and
-it can leave an older record beside the new mask: an NVIDIA launch at that
-record's angle then fails the same way as the unrotated one above, run with
-a record of 1.5 beside the 3 degree mask. Writing the record before the pass
-closes that window.
-A rotation that changes drops the scoreboard corners on either backend, and AMD
-cannot select them again yet: until the selector is on AMD such a game plays
-with the overlay off or with the scoreboard camera.
-The desktop itself was not run on a rotated game. The hardware test makes
-Save Preset's edit by hand, and the desktop's AMD end-to-end test expects the
-default runner's records.
-
-Checked on 2026-12-22 on `ripper` (RX 9060 XT) and `rocky` (Radeon 780M).
+Checked on 2026-12-22 on `rocky` (Radeon 780M) and on 2026-12-23 on `ripper`
+(RX 9060 XT).
 `amd_saved_rotation_test` takes the one-pass calibration test's environment
 (`HM_GAME_DIR`, `HSTREAM_AMD_TEST_GAME_ID`, `HSTREAM_AMD_TEST_START_SECONDS`)
 and makes a private game of the two cameras whose settings ask for 2.5 degrees.
@@ -1665,27 +2054,75 @@ On both GPUs, at the last code commit:
 - Ordinary Play calibrated it, made its mask for the turned output and played
   Program through the shared graph. A second Play calibrated nothing, and
   `--stitch-rotate-degrees=2.5` played.
-- At Play, 4, 0, `null` and -2.5 were each refused with both angles and left
-  the saved game byte for byte.
-- A rotation of 4 under the stitcher's own keys was refused with the key's
-  path and left the saved game byte for byte: three spellings by Program, a
-  fourth by a calibration-only launch and a fifth by one that makes the ice
-  mask.
-- On the calibration's way in the same four rotations were refused before the
-  mask pass, with the mask, its output's name and both statuses kept. That
-  launch reserves its calibration before it is refused, and the reservation
-  wrote one setting into the saved game, `stitching.auto_input_lens_frozen`.
+- With corners written into the calibrated game, `--stitch-rotate-degrees=4
+  --require-telemetry-replay` was refused and left the game byte for byte. So
+  were `--stitch-rotate-degrees=4` with `stitching.max_blend_levels=5`
+  ("Streaming Program supports eleven Laplacian blend levels"), an unrotated
+  launch with `ENCODE_STITCHED_FILE` ("AMD Program has no stitched archive
+  sink"), and `--stitch-rotate-degrees=4 --stitch-frame-time=00:00:45`, which
+  the calibration turns down when it reserves ("Calibration reference time
+  changed for the current generation").
+- `--stitch-rotate-degrees=4` with a `--start-time` past the end of the
+  recording was turned down behind the reservation, with its cameras open
+  ("First calibration frame is outside the synchronized recording"), and left
+  the saved output, its mask, the corners and the record as they were. The
+  step lets the reservation's own settings change, `stitching.auto_input_lens_frozen`
+  and the calibration's state; in a trial of it on the Radeon 780M the first
+  was the one setting that changed.
+- `--stitch-rotate-degrees=4` then nulled the corners, made another mask with
+  `stitching_generation_id` and the calibration's owner unchanged, wrote the
+  record for 4, left the saved rotation at 2.5 and played through the shared
+  graph. The same launch again calibrated nothing and changed nothing.
+- `--stitch-rotate-degrees=7`, ended by SIGTERM as its mask pass began, left
+  the game without a mask, with the mask marked pending and the record for 7.
+  The same launch again made the mask with the alignment and its owner
+  unchanged.
+- With corners written again and the scoreboard overlay on,
+  `--stitch-rotate-degrees=5` said that the polygon is dropped and how to
+  play on, made the mask for 5 with its record, and ended at `AMD scoreboard
+  requires a saved polygon` without a frame. The game held the new mask, its
+  record and no corners.
+- A launch the desktop marks as calibrating (`HSTREAM_CALIBRATION_PENDING=1`)
+  whose settings ask for no rotation did the same for 0 degrees, on the
+  calibration's way in, and played on the default runner. With the saved
+  output unrotated and the game's own setting still 2.5,
+  `--benchmark-stitching` and `--benchmark-detection` were refused by name
+  before a frame was read: nothing else stops a benchmark there, and without
+  the refusal it would have measured the unrotated stitch.
+- With the calibration's owner removed from the settings the launch at 4 was
+  refused with both angles and changed nothing. A launch without an option then
+  made the mask again for 2.5.
+- A rotation of 4 under the stitcher's own keys was refused with the key's path
+  and left the saved game byte for byte: three spellings by Program, a fourth
+  by a calibration-only launch and a fifth by one that makes the ice mask.
 - The stitcher's property read 2.5, and Stitched playback ran no analytics.
-- `--force-reconfigure --stitch-rotate-degrees=4` calibrated the game again
-  for 4 degrees. Plain Play, whose own setting still said 2.5, was then
-  refused naming Clean Stitching.
-- With Save Preset's edit for a saved 1.5 degrees, made by the test's
-  `save_rotation`, the next Play made the mask again with the alignment and
-  its owner unchanged.
-- With the same edit for 2.4999999 degrees the output was named for exactly
-  that number and played. Every frame is checked against that name, and a
+- `--force-reconfigure --stitch-rotate-degrees=4` calibrated the game again for
+  4 degrees.
+- With Save Preset's edit for a saved 1.25 degrees, made by the test's
+  `save_rotation`, and an automatic mask, a Play ended by SIGTERM as its first
+  pass began to look for the ice had already written the record for 1.25 and
+  left no mask. With the edit for 1.5 degrees and a mask of a selected time, a
+  Play ended as its mask pass began had written the record for 1.5. The next
+  Play made the mask with the alignment and its owner unchanged.
+- `--stitch-rotate-degrees=12.345678` over that game was refused with the angle
+  NVIDIA would be given, 12.3457, and left the game byte for byte.
+- With the saved output's name edited by hand to be of 2.4999999 degrees,
+  `--force-reconfigure` with that angle in `--options` was refused with 2.5
+  before it reserved or cleaned anything, and left the game byte for byte.
+- With the game put back and Save Preset's edit for 2.4999999 degrees, Play
+  was refused the same way, with
+  2.5, before the calibration reserved anything, and so was Stitched playback
+  that makes the ice mask. Stitched playback without an ice mask played at that
+  angle: every frame is checked against the output the launch names, and a
   stitcher given the angle through a stream's six digits would have turned by
-  2.5. The game was left without a record.
+  2.5. No mask was made.
+
+`amd_one_pass_calibration_test` holds the pending calibration. It makes the
+mask-only state by hand, as the desktop leaves it when it invalidates the rink
+mask alone, with the unrotated output still named, and launches it at 3 degrees
+with a mask of a selected time and at 5 with an automatic one. On both GPUs
+each launch dropped the old output, made the mask, recorded its rotation and
+played, with the alignment and its owner kept.
 
 The NVIDIA CLI saved a copy of `caha-golden-bears` at 3 degrees on the RTX
 4090 with the scoreboard off. Corners were then written into its saved
@@ -1758,8 +2195,50 @@ against 0.9982 for an unrotated control. The NVIDIA launcher then played the
 game without a mask pass and left its settings byte for byte; with the record
 line removed from its own game it makes the mask again.
 
-The lifecycle harness ran on the rotated copy on both GPUs. With the standard
-CLI the limit, quit, three-archive, saved-scoreboard, rink-framing, seek,
+A launch at another rotation was given to both backends on copies of that game,
+saved by NVIDIA at 3 degrees with its corners: `--stitch-rotate-degrees=1.5`,
+the same again, `=0`, and no option, one second each from 60 s with the overlay
+off. On the RTX 4090 and on both Radeons the first, third and fourth made the
+mask again and the second calibrated nothing. After each launch either Radeon's
+saved settings agree with the RTX 4090's in 175 of 180 leaves. Among those are
+the output's generation, the record, the nulled corners, the calibration's
+state and owner, and `stitching.post_stitch_rotate_degrees` and
+`rink.stitched_output_persisted_rotation_degrees`, which keep 3. The maps kept
+their bytes on all three. `stitching_generation_id` kept its token, and each
+host's first launch rewrote the file bindings in it, as it does for any copy of
+a game. The two Radeons made the same three masks byte for byte. Four of the
+five leaves that differ describe the mask's pixels and the frame it was made
+from (`rink.ice_contours_combined_bbox`, `rink.ice_contours_mask_centroid`,
+`rink.mask_frame.input_id`, `rink.mask_frame.sources`). At the same recording
+time the two backends' timed mask passes do not take the same pair of camera
+frames: AMD's are 633.883 and 633.867 s into the two chapters, one frame apart,
+and NVIDIA's 633.867 and 633.833 s, two frames apart, so AMD's frame is one
+later for one camera and two for the other. That pairing is the mask pass's own
+and older than this launch. The fifth is
+`hstream_ui.stitching_calibration.backend_generation.stitch_frame_time`, which
+AMD's calibration entry writes into every game it reserves.
+
+A launch stopped in its mask pass was followed across the backends as well. The
+AMD launch at 7 degrees on the RX 9060 XT, ended by SIGTERM as its mask pass
+began, left no output name, no mask, the mask pending, the alignment and its
+owner, and the record 7. On that state the launch at 7 and the launch at the
+game's own 3 each made the mask and played, with the AMD CLI on the RX 9060 XT
+and with the NVIDIA CLI on the RTX 4090, and after each the two backends' saved
+settings agree in 176 of 180 leaves, the four being the mask's own description.
+
+The lifecycle harness ran on the rotated copy on both GPUs with the change
+that brought the saved rotation to the shared graph
+([https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678)).
+With a launch at another rotation making the mask,
+`amd_program_lifecycle_test` ran there again. With that change's first form in
+place, and the beginnings of the rotation during Play: on the RX 9060 XT its
+two lists on the rotated copy and its list on the unrotated one, and on the
+Radeon 780M the two on the rotated copy. And at that change's last code: the
+two lists on the rotated copy on the RX 9060 XT. The same cases passed and
+failed each time. `streaming_program_archive_test` ran again once, with the
+first form, on the RX 9060 XT alone, and `decode_benchmark_test` was not run
+in this work. With the
+standard CLI the limit, quit, three-archive, saved-scoreboard, rink-framing, seek,
 runtime-control, telemetry and rink-map cases pass, and with
 `hstream-cli-streaming` the stitched archive's cases as well. The rink-framing
 case passes there without an adjustment (`"apart": 0.0`), so it shows the
@@ -1778,10 +2257,12 @@ The preview cases fail on the size they expect of the Stitched preview, as
 they do on an unrotated game
 ([Seen along the way](gpu-backend-parity-design.md#seen-along-the-way)).
 
-`amd_one_pass_calibration_test`, `amd_managed_telemetry_test` and
-`amd_calibration_graph_test` build sources this change touches and passed on
-both GPUs at the same commit. So did `amd_stitched_playback_test`, which plays
-Stitched at 7.5 degrees, inside `make test-amd-video`.
+`amd_one_pass_calibration_test` and `amd_managed_telemetry_test` run the CLI's
+calibration entry and its launch, and passed on both GPUs with the launch at
+another rotation in place. `amd_calibration_graph_test`, and
+`amd_stitched_playback_test`, which plays Stitched at 7.5 degrees inside
+`make test-amd-video`, passed on both GPUs with the change named above; the
+launch at another rotation changes nothing they build.
 
 ## Shared Program configuration
 
@@ -2652,6 +3133,275 @@ acknowledgment and generation fencing; resume/seek also clear rate history.
 The shared rate estimator reports an unknown ETA if an extremely slow rate
 would overflow its nanosecond clock, on either backend.
 
+### Diagnostic preview frame capture
+
+`@capture-preview-frame CHANNEL /absolute/path/frame.png` writes one picture
+of what a preview channel presents and says which picture it was. Both AMD
+runners answer it in the NVIDIA application's records, each printed by itself:
+
+```text
+runtime preview frame channel=C path=P width=W height=H
+runtime preview frame identity channel=C path=P generation=G pipeline-pts-ns=T
+HSTREAM_PREVIEW_CAPTURE {"version":1,"interface":"qt",...}
+```
+
+The default runner has one preview and answers `program` and `main`. The
+streaming runner, and calibration playback in either CLI, answer every channel
+the launch gave a window: `program`, `stitched`, `sourceN`, and `main` for the
+run's main channel, which is `stitched` in calibration playback. A channel the
+run has no preview of is refused by its name:
+`runtime preview frame unavailable channel=C path=P message=This run has no
+preview of that channel`. A channel whose window shows nothing has the message
+`GPU preview has not presented a frame`: a channel that is not the selected
+one, a selection before its first picture, a run before its first pair. A path
+that is not absolute or whose directory is missing is answered `failed`, and
+so is an image that cannot be written. A run with no preview at all refuses
+every channel by its name.
+
+`G` is the request the channel was shown under: 1 for `--ui-preview-active`,
+then the generation of the `@set-preview-active` that selected it, and 0 for a
+window launched without the desktop's channels. `T` is the picture's time on
+the preview's own timeline, which starts at zero with the run's first pair and
+again at every seek. A window keeps the picture it held until a newer one
+comes, so a capture straight after a selection can find a picture older than
+the selection: it gets the first record alone.
+
+The picture and its time are one draw's. The command arms one request and
+asks the sink to draw the picture it holds once more. The sink's draw callback
+(`VaProgramSink`, `client-draw`) reads the GL texture of the sample it is
+about to present and takes that sample's time in the same call. A draw that
+clears the window instead, for a hidden preview or for a picture older than
+the selection draws, answers that there is no picture. Only when the sink
+holds no picture at all, at the run's start and after a seek, and one has
+been pushed, does the capture wait: for that picture's draw, up to
+`runtime.amd.operation_timeout_ms`. The streaming runner first lets its
+outputs take every pair the source was given, as it does before a pause.
+That is a wait of its own, on the thread that feeds the graph and up to the
+same bound, and where it runs out the run ends with `Timed out waiting for
+the Program outputs before a capture`. By reading it needs no pair that the
+source has not been given. A
+capture behind `HSTREAM_SEEK status=ok` therefore shows a picture of the new
+place, its first pair at `pipeline-pts-ns=0` when the command comes with the
+seek, and never a picture from before the seek: the sink's `ResetTimeline`
+leaves it holding none. The capture's own wait holds the thread that feeds
+the run, for up to the operation timeout, which is 30 s in the baseline. No
+test of this change reaches the bound; a paced run with sound can. The paced
+mapping
+(`common/PacedPlayback`, which both backends share) lets a picture through
+to the sink once sound up to the picture's end has been admitted, and a
+runner gives each pair the recorded sound up to the pair's end in whole
+samples: 801 or 800 of them at 48 kHz and 59.94 pictures a second. A
+timeline's first picture whose pair got 800 is 16.7 µs short of sound and
+goes through with the next pair's, and the next pair cannot come while the
+thread that feeds the run waits in the capture. A capture that reaches the
+runner between such a first pair and the second therefore waits out the
+bound and gets no picture, and at this change alone the run ends with it.
+The paced mapping waits for the same sound, with a bound of its own,
+`runtime.local_playback.mapping_timeout_ms`, which the baseline also sets to
+30 s. The two waits begin within milliseconds of each other, and when the
+mapping's runs out the output fails: `Could not preserve paced audio/video
+presentation ... Monitor audio mapping is invalid, unavailable or exceeded
+its bounded history`, at the capture's own call or straight behind its
+answer. By the runners' code the run then ends: the default runner on that
+status or at its next surface, the shared graph when the preview's branch
+fails. That was read, not run. The review's two probes measured the output
+at the sink on the RX 9060 XT. One gave a first pair of 800 samples with
+both bounds at 30 s: no picture after 30.000 s, and 40 ms later the output
+had failed, 3 of 3; with 801 samples the picture came in 5 to 7 ms. The
+other, with a first pair one sample short of another length, ended the same
+way in its run at 30 s and in seven with both bounds at 3 s. The
+mapping's bound stands still while the output's pipeline is asked to be
+PAUSED, and another change keeps an output there until its timeline's first
+picture has come (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/693). With it only the
+capture's bound runs: on the three changes merged the first probe had no
+picture after 30.000 s, an output that went on and took the second pair, and
+the picture in a second capture, 3 of 3. That change's runs of the desktop's
+seek check on such a merge met it on the Radeon 780M in 2 of 10 runs, each a
+capture behind a seek: no picture after 30 s, and the run ended normally at
+the check's Stop. In this change's own seek runs 3 of 17
+seeks began with such a pair, and so did every run's own start, 7 of 7; each
+time the second pair reached the output before a capture did. The cause is
+being removed in a separate change, which gives each pair the sound up to
+its picture's end. In a paced preview the redraw presents the picture the
+sink has prepared for its next interval, up to one interval early
+(`gst_glimage_sink_redisplay`): the capture is that picture's, pixels and
+time. `va_program_sink_test` holds which picture that is, with a picture due
+four seconds after the one on the window: a capture asked for a second after
+it was pushed has to be that picture's, on both GPUs. It does not check when
+the capture is answered: one answered by that picture's own draw at four
+seconds would pass too. In the review's trace on the 780M it was answered
+8 ms after it was asked, 2.99 s before the picture's time. The review's
+probe looked at a paced preview
+with two surfaces straight after each push and was given the picture before
+the pushed one in every look: the one the sink had just shown, since with
+two surfaces a picture gets a surface only once the one before it is on the
+window. Those looks were not early.
+
+A preview's sink is not given the pushed VA surface. It is given a picture
+that the GL colour converter makes from it, and the GPU runs that conversion
+only when something makes it: nothing on the way waits for it, and a draw at
+the picture's time need not. In the tests' display, which has no surface, a
+picture that had been drawn at its time was still made from its VA surface
+when it was next read: the readback made the GPU run the conversion, the
+draw had not. The review's probe saw that under a sink edited to give a
+shown picture's surface back once its converter had the next picture: a
+capture named picture 1, which had been drawn, and showed frame 3, rendered
+into that surface since. So a picture reads its surface for as long as the
+sink has it, drawn or not, and it is its buffer's picture only if nothing
+else is rendered into the surface in all that time. `VaProgramSink`
+sees to that for a preview: two pad probes on the preview's `glcolorconvert`
+give the converter's output the converter's input as its parent buffer, and
+the input holds the pushed surface. The surface is then out of the pool for as
+long as the sink has the picture, waiting for its time or on the window, and
+goes back when the sink lets the picture go: for a newer one, when it drops
+the picture, or when the timeline is reset. An output that waits for a surface
+(`Acquire`) waits for its sink where every surface is out, which is how a
+paced preview holds its producer to the clock. One that does not wait
+(`TryAcquire`) leaves a picture out. There is no GL call and no lock in this:
+a picture costs two probe calls and one meta.
+
+With GStreamer 1.24.2 a picture kept its surface before this. Its converter
+copies its input's metas to its output, the upload's reference to the pushed
+buffer among them (`gst_gl_color_convert`, `_do_convert`), so its output
+names the pushed buffer, and with the probes the converter's input as well.
+1.28.2's converter no longer copies
+them, and the base transform never copies a meta tagged `memory-reference`.
+On the RX 9060 XT with 1.24.2 the converter's output named the pushed buffer
+as its parent, and with a picture in the sink the pool gave another surface.
+On the Radeon 780M with 1.28.2 the output named none and the pool gave the
+pushed surface again. The converter converts on both: the upload gives it one
+external-OES texture on the RX 9060 XT and the surface's two planes on the
+780M.
+
+What that did on the 780M, at commits whose sink is `master`'s with the
+capture added: each of 12 captures of the shared-graph runner's playing
+Program preview, launched without the desktop's channels, was the next frame
+of the Program archive written in the same run, while each of those archive
+frames was its own pair. The default runner's captures, those of a launch
+with the desktop's channels and every capture on the RX 9060 XT were right at
+such commits. `master` has no capture, so none was taken at `master` itself.
+A first form of the fix
+kept a reference of the output's own to each pushed surface until a newer
+picture was drawn, and gave the oldest back when the pool had none. That
+covered a preview that is not paced. A paced preview whose producer is ahead
+of its clock has every surface out all the time, and there the reference
+given back was that of the picture waiting in the sink: in the review's probe
+18 of 21 captures of such a preview showed the picture pushed eight later.
+
+Nothing waits for the GPU to have finished a window's draw before the surface
+is given again: the surface goes back when the sink shows the next picture,
+as it does with GStreamer 1.24.2. A capture is not touched by that, since its
+readback is done before the call returns. The camera tabs' player
+(`SourceCameraPlayer`) has the same upload and conversion in front of its
+`glimagesink` and was not run for this. Its decoder, upload, converter and
+sink share one streaming thread, so the decoder is not asked for its next
+frame before the sink has been handed the picture.
+
+With `HSTREAM_PREVIEW_CAPTURE_METADATA=1` at launch the third record follows.
+Each preview's owner then keeps, for its newest pictures and by their time
+`T`, the two camera frames and the Program crop of each picture it handed
+over (`program/PreviewFrameCapture`, `PresentedFrames`): chapter URI, frame
+PTS and size for each camera, and the cropper's transform. These are scalars,
+the pool's frames plus eight entries, and a seek clears them. The streaming
+runner asks its stitcher for `emit-frame-pair-meta=1` in such a launch and
+copies the pair and the cropper's transform from each frame's metadata; an
+NVIDIA launch names that property in its evidence configuration. The default
+runner has both at hand: the pair it submitted and the crop its renderer
+computed, in the cropper's form (`ProgramCaptureCrop`). A source channel's
+receipt names no pair and no crop, as on NVIDIA.
+
+Nothing is read back, mapped or copied for a frame that is not captured. A
+draw pays one atomic load. The one transfer to the host is what the command
+asks for: its answer is an image file, which the desktop's check and the
+comparison with decoded camera frames read on the CPU, and no path writes
+such a file from a GPU surface without it. One capture costs one
+`glReadPixels` of at most
+32 MiB of RGBA on the GL thread, the bound of the NVIDIA preview's capture,
+and one PNG or JPEG encode on the thread that feeds the run, which stands
+still meanwhile. A texture over the bound is read at the first level of the
+mip pyramid the preview already builds for its filter, which needs OpenGL 3
+or OpenGL ES 3: a 3840x2160 Program picture (33.2 MB) is read whole, a
+7680x4320 one at half its size. From the command to its last record a capture
+of a paused run took 25 to 55 ms on the RX 9060 XT, whose previews are
+1192x670 (Program) and 1778x468 (Stitched), and 0.09 to 0.20 s on the Radeon
+780M, whose Program preview is 3840x2160 and whose 7102x1874 Stitched texture
+is read at level 1, 3551x937.
+
+`preview_frame_capture_test` and `runtime_control_test` hold the records, the
+image, the bound, the table and the command's parse on both backends, without
+a GPU. `va_program_sink_test` captures synthetic pictures whose pixels name
+their frame, in NV12 and P010: the first picture, a run of them, the bound,
+pause, hidden and fenced selections, a seek and the end of the stream. It
+also holds the surface fix. With the smallest pool, a picture in the sink,
+shown or taken while hidden, and the other surface out, the output has none
+to give; what is rendered into the other surface leaves the sink's picture as
+it was; and the picture's surface comes back when a newer picture has taken
+the window. A paced preview with two surfaces, its first picture shown and
+its second due four seconds later, has no surface to give while the second
+waits, at every look in the first second of the four, and both after a
+flush: an output that kept only the surface of the picture its converter was
+given last gives the shown picture's back there. A host that stalls for
+three seconds in that case, between the first picture's draw and the last
+look, fails it with a message that is then not true: the second picture's
+time has come. And a
+paced preview is pushed ahead of its clock, with the
+runners' pool of eight in both formats and with the smallest pool, and
+captured at every fourth picture: each capture's pixels must be the picture
+its time names. With GStreamer 1.24.2 these cases pass without the fix, so
+they can fail only where the converter does not keep its input.
+`va_program_bridge_test` captures from a preview whose pictures' time in the
+graph starts two seconds in, and again behind a seek: each capture must name
+the camera pair of the picture at its time.
+`preview_capture_graph_test` runs calibration playback on two synthetic
+cameras whose every frame is one grey, and compares each captured picture's
+two sides with the frames its receipt names, across two seeks and a channel
+change. Its last run plays at normal speed, which these small pictures leave
+the graph far ahead of, and is captured as it plays. `amd_preview_capture_test`
+and `streaming_preview_capture_test` run
+either CLI on a real recording, offscreen: they decode the frames each receipt
+names on the CPU, put them through the game's saved maps and the receipt's
+crop, and require the captured image to be those frames and no neighbour's.
+Their case `paced`, which is not among the default cases, does the same for a
+Program preview at normal speed without sound. The launches of one run of
+either test share a state directory inside the test's temporary directory,
+so that a launch's diagnostics session does not replace one of the account's.
+`make test-amd-video` runs the first three hardware tests. The recording
+tests take a saved, unrotated, calibrated game as the lifecycle suite does:
+
+```bash
+HSTREAM_AMD_TEST_GAME_ID=<game> HSTREAM_AMD_TEST_START_SECONDS=60 HM_GAME_DIR=<games root> \
+  bazelisk test --config=opt --config=rocm --local_test_jobs=1 --test_output=all \
+  //src/apps/hstream-cli:amd_preview_capture_test //src/apps/hstream-cli:streaming_preview_capture_test
+```
+
+On December 23, 2026 these tests passed at `f18eb5252` on the RX 9060 XT
+with GStreamer 1.24.2 and on the Radeon 780M with GStreamer 1.28.2, the
+previews drawn into no window. Every picture compared was its named frames'
+and no neighbour's: 16 a GPU from previews that are not paced, with a
+correlation of 0.99 or more (1.0 for a camera's picture) and the nearest
+neighbour's error 2.5 to 47 times the named frames', and from a paced Program
+preview 11 on the RX 9060 XT and 3 on the 780M. At that commit a paced
+preview without sound drew about one picture for each second of this
+recording on either GPU, since both play it slower than it was recorded and
+the sink dropped late pictures (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/690), so few looks found
+a picture the run still named. With the first
+fix's sink under these tests, the sink test's paced case and the graph
+test's run at normal speed fail on the 780M: the capture shows the picture
+pushed eight later. On the RX 9060 XT they pass with the fix taken out.
+
+The sink test's case of a shown picture and one waiting came after those
+runs. The review had found an edit that every other case passed on the 780M:
+an output that keeps only the surface of the picture its converter was given
+last. At `a9af13c18` the sink test passed three times on each GPU and the
+graph test once. With that edit the sink test fails in the new case on the
+780M, `a surface was given while the sink had a shown picture and one
+waiting for its time`, and the graph test still passes. On the RX 9060 XT
+the edit passes the new case, since GStreamer 1.24.2's converter keeps the
+surface itself, and ends the test in its clocked preview with `Program
+output pool stalled`.
+
 ### Desktop build boundary
 
 `//src/apps/hstream-ui:hstream-ui` now builds with `--config=rocm` and
@@ -2800,17 +3550,165 @@ What is still refused or unchecked on AMD:
   preview. A runner more than three seconds from that loop is killed by the
   dialog first, as before. The dialog test holds the dialog's side of both
   with a fixture runner that sleeps before it reads its command.
-- **The player frame scan.** The AMD CLI has none of
-  `--stitching-player-scan-*` and no `--stitching-materialize-selected-frames`.
-  With **Prefer player-rich frames** checked, which is the dialog's default
-  for more than one frame, the ordinary baseline row completes with its ice
-  mask and the Players row fails at its scan with the runner's own words,
-  `INVALID_ARGUMENT: Unknown option --stitching-player-scan-output=...`.
-  Uncheck it, or solve from one frame, to queue ordinary candidates only.
 - **The distributed workflow.** `hstream-experiment-task` still refuses
   every GPU stage on a ROCm profile, as the paragraph on distributed
   Stitching Experiments above says. The dialog's own local batch does not go
   through that task.
+
+### The player frame scan of Stitching Experiments
+
+With **Prefer player-rich frames** checked, which is the dialog's default for
+more than one frame, a batch calibrates an ordinary baseline with its ice
+mask, scans that baseline for frames with players in the cameras' overlap,
+and solves its Players candidates from the pairs the scan selected. The scan
+and the selected-frame materialization are launches of the CLI, and the ROCm
+CLI has both:
+
+- `hstream-cli --stitching-player-scan-output=REPORT -t=SECONDS`, with
+  `--stitching-player-scan-interval-ms`, `--stitching-player-scan-frame-count`
+  and either `--start-time` or the desktop's pair
+  `--stitching-player-scan-reference` and
+  `--stitching-player-scan-playback-start`. It reads a completed baseline and
+  writes the report. It calibrates nothing: a launch that ordinary Play would
+  calibrate first is refused with `Player frame scanning requires a completed
+  baseline calibration`, in the NVIDIA application's words.
+- `hstream-cli --stitching-materialize-selected-frames` under a candidate's
+  owner captures a frozen plan's frames into the game's retained inputs,
+  prints `HSTREAM_MATERIALIZATION status=complete selection=FINGERPRINT` and
+  ends with the calibration still pending for its solve. Only the distributed
+  workflow and an exported job start it; the desktop's own batch does not.
+
+The option checks are the NVIDIA application's, with its messages. Both
+command lines hold a scan to the same bounds through one function
+(`PlayerFrameScanArgumentsInRange`: 1 to 300 whole seconds, 100 to 10,000 ms,
+2 to 16 pairs). A scan uses none of the sinks its launch names, as on NVIDIA,
+where a fake sink replaces them, but the AMD launch still has to name some:
+`--enable-sinks` is required of every launch that is not a cleanup. The AMD
+CLI refuses two options that the NVIDIA application lets a scan have,
+`--clip-end-time` and `--require-telemetry-replay`, and an interval or a
+frame count without the report option, which that application ignores. A
+materialization launch takes `--enable-sinks=FAKE` alone, where the NVIDIA
+application replaces whatever sinks it is given, and it prepares the
+calibration's assets, which the NVIDIA launch skips. A number the launch
+does not give comes from the launch's configuration,
+`hstream_ui.stitching_experiments.scan_interval_ms` and the effective
+calibration frame count; the NVIDIA application has 500 ms and 4 compiled in,
+which are the baseline's values. A game whose saved count is 1 is therefore
+refused when the launch names none, where the NVIDIA application would scan
+for 4; the desktop always names both.
+
+The scan itself is one implementation. `PlayerFrameScan` (the sampling gate
+on the detector's input, the observer after the rink filter, the mask
+authority check, the scoring, the report and the identity checks at the end)
+no longer reads the NVIDIA application's context. It asks a
+`PlayerFrameScanGraph` for five things: the stitcher's rotation, the
+detector's two identities, the detector's component, and a description of
+the built graph (pipeline, detector, rink filter, canvas limit, the filter's
+two box offsets and whether it requires the saved mask).
+`DeepStreamPlayerFrameScan` answers for the NVIDIA application from its
+elements' properties, and `AmdPlayerFrameScan` for this one. The wrapped
+search window (`PlanPlayerFrameScanSession`) is shared as well.
+
+The AMD graph is `program/AmdPlayerScanGraph`: the paired VA source, the
+shared `hmstitcher` on the saved maps with Program's tone and the saved
+rotation, `hminfer` at interval zero, `hmfieldmask` and a fake sink. The
+stitcher leaves each pair's identity on its frame (`emit-frame-pair-meta`)
+and is given the Hugin generation the launch looked at, so maps that changed
+in between are refused. The launch resolves as ordinary Play would, with
+telemetry reuse off: a scan is the detector's own reading whatever the game
+says of historical telemetry. It also drops `HSTREAM_CALIBRATION_PENDING`,
+`HSTREAM_CALIBRATION_START_STAGE` and `HSTREAM_CALIBRATION_INVALIDATION_ID`
+from its environment, as the NVIDIA application does for a scan: the
+stitcher and the rink filter read a calibration run's owner there, and one
+left over from another launch would have the filter refuse the baseline's
+own mask as superseded. A wrapped scan that reaches the recording's end
+prints `HSTREAM_PLAYER_SCAN status=wrapping playback_start_ns=N` and builds
+the graph again at Playback start, in the same process. An interrupt ends it
+with `CANCELLED: Player frame scan cancelled before completion` and no
+report, whole or partial; the exit status is 130, as for a cancelled
+calibration. The game owner's stop takes the same way out in the code, with
+status 143, a termination's; every cancellation that ran was an interrupt.
+
+A report names its detector by two identities, and they are of another kind
+here than on NVIDIA. The model identity hashes the inference file, the
+detector's component, the ONNX with its external tensors, the label file and
+the launch's tiling; the inference file must still hold the text the launch
+read. The runtime identity is the compiled MIGraphX program's key in the
+model cache, which names the parsed weights and shapes, the precision, the
+GPU and the loaded runtime libraries. The key is a cautious one: it also
+takes the kernel release and the launch's `LD_LIBRARY_PATH`, `LD_PRELOAD` and
+every `MIGRAPHX_`, `HIP_`, `ROCM_`, `ROCR_`, `HSA_`, `MIOPEN_`, `ROCBLAS_`,
+`HIPBLASLT_` and `AMD_` variable, so a second launch writes the same report
+only from the same environment. A launch with
+`runtime.amd.model_cache.enable: false` has no such key and is refused by
+name. Both materials begin with their runtime's name, so the identities a
+report records on one backend are never the other's, whatever files the two
+share. Nothing compares a detector identity between launches, so by the
+code a plan selected on one backend is still solved by the other; no run did
+that. The model identity is the same on the two Radeons, and the runtime
+identity is not: each GPU compiles its own program.
+
+On the RX 9060 XT and the Radeon 780M the launch scanned ten seconds of a
+two-chapter recording from one minute in, by `--start-time` and in the
+desktop's wrapped form: 20 observations at 500 ms and two pairs selected.
+With its reference three seconds before the recording's end it read to the
+end, printed the wrapping record, built its graph again at Playback start
+and reported 16 observations. A ten-second scan took between 24 and 47 s on
+the RX 9060 XT and between 32 and 53 s on the 780M, on hosts that other jobs
+were loading, and 16 s on the RTX 4090. `amd_player_frame_scan_test` holds
+the launch on hardware: it calibrates a private game by ordinary Play, scans
+it in both forms, and requires a second launch, a launch under
+`telemetry.reuse.mode=detections` and a launch under another calibration
+run's environment to write the first one's report byte for byte. Each
+report's runtime identity must be the one of the program key that the
+launch's model cache printed. It also checks an interval taken from the
+configuration, the model-cache refusal, an interrupt with its exit status,
+and a launch for another canvas limit, which is refused and calibrates
+nothing.
+
+The dialog test's `--gpu-player-smoke` passed on both GPUs: a baseline with
+its mask, one scan, two Players candidates solved from the two selected
+pairs, frame inspection, promotion, five seconds of Program on the promoted
+maps without capturing again, and a third variant that the reopened dialog
+solved from the retained stills with no scan. It passed with its three
+passages shown as well: in the dialog's window under a virtual display on
+the 780M host, and with the runner's offscreen preview on the RX 9060 XT
+host. Such a batch writes more lines than the dialog's log keeps, so the
+test reads the log through a reader that counts what the log drops.
+
+`--gpu-player-cancel` pressed Cancel batch two seconds after the scan's
+graph had loaded its maps. On both GPUs the AMD runner ended with
+`CANCELLED: Player frame scan cancelled before completion` and exit status
+130, inside the dialog's three seconds; there was no report, the baseline
+stayed ready and nothing stayed claimed, and the batch scanned once and
+solved both candidates when started again. The NVIDIA runner on an RTX
+4090, cancelled the same way, printed the same message and ended with
+status 1, and its batch went the same way. With a runner that first gives a
+Players candidate a `--stitching-materialize-selected-frames` launch, as the
+distributed task does, that launch retained the two selected pairs and the
+solve after it said `reusing 2 retained calibration frame pairs ... without
+recapture`, on the RX 9060 XT as on the RTX 4090.
+
+On one game that the NVIDIA application had calibrated and masked, the AMD
+launch read the same baseline, output and mask identities on both Radeons
+and made the RTX 4090's number of observations in all three scans (20, 20,
+16). The two Radeons' reports agree in every pair, cell and size band. The
+AMD anchor pair is one frame later in both cameras (60.009950 s and
+60.026633 s against 59.993267 s and 60.009950 s), which is the two sources'
+first pair at a seek, so every sample is one frame later. The people the
+AMD scan counted by size band over a ten-second scan's samples were
+[4, 144, 6] against [6, 143, 5]. The second pair was the same sample in the
+scan across the recording's end and the next one, half a second later, in
+the two ten-second scans. The selection takes the sample that adds most to
+the anchor: one for each coverage cell the anchor lacks and four for each
+size band it lacks. On the RTX 4090 sample 11 gains 15 and sample 12 gains
+11, because its frame of sample 12 has no person of the nearest band. On
+the Radeons sample 11 gains 9 and sample 12 gains 16: their frame of sample
+11, one frame later than the RTX 4090's, has nobody of the farthest band,
+and their frame of sample 12 has people of all three. Each backend's
+observations and the gains the shared rule gives them are measured. Why the
+observations differ is not: the frame is another and so is the detector's
+runtime, and no run separates the two.
 
 ### Match editing
 
@@ -2930,10 +3828,14 @@ What an unattended run needs of its host:
 What the check does not hold on AMD:
 
 - **The `native-gl-front` capture** is the NVIDIA runner's. It reads the
-  renderer's front buffer through `@capture-preview-frame`, which no AMD
-  runner answers, so an AMD run has the default screen capture alone and
-  needs the display above. A ROCm build of the check refuses the capture at
-  its start and says why.
+  renderer's front buffer through `@capture-preview-frame`. The AMD runners
+  answer that command now
+  ([Diagnostic preview frame capture](#diagnostic-preview-frame-capture)), but
+  the check's reader wants an image of the Qt preview window's own size, which
+  the AMD capture does not write, so an AMD run has the default screen capture
+  alone and needs the display above. A ROCm build of the check refuses the
+  capture at its start, with the reason it had before the AMD runners
+  answered.
 - **The reviewed-matches and failed-candidate routes** of the check
   (`HSTREAM_MATCH_EDITOR_REVIEWED_MATCHES`, `automatic-failed`) were not run
   with the AMD runner.

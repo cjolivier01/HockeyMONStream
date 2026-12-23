@@ -52,6 +52,17 @@ absl::Status ProgramRuntimeControl::Command(const std::string& line) {
     return callbacks_.properties(line.substr(line.find(command) + command.size()), command == "@set-properties");
   if (command.rfind("@inspect-", 0) == 0 && callbacks_.inspect)
     return callbacks_.inspect(line.substr(line.find('@') + 1));
+  if (command == "@capture-preview-frame" && callbacks_.capture) {
+    // The channel, and then the path: the rest of the line without the blanks around it. The path begins
+    // at a character that is not a blank, so it is never empty.
+    std::string channel, path;
+    if (input >> channel && std::getline(input >> std::ws, path)) {
+      path.erase(path.find_last_not_of(" \t\r\n\v\f") + 1);
+      return callbacks_.capture(channel, path);
+    }
+    callbacks_.emit("runtime command failed: unsupported or malformed AMD Program command\n");
+    return absl::OkStatus();
+  }
   // A runner that draws nothing answers this as it answers any command it
   // does not have, and the desktop leaves its selection alone. The typed
   // refusal below is for a runner that does draw and found no target on this

@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
 import yaml
 
@@ -28,6 +29,52 @@ def run(cli, game, start, env, *extra, succeeds=True, width=2048):
         raise AssertionError((result.returncode, result.stdout[-6000:]))
     assert not (game / "_hockeymon/game-operation.yaml").exists(), "Game still owned after CLI exit"
     return result.stdout
+
+
+def request_owner_stop(game):
+    # What the ownership dialog's Stop records with the game's owner: the same owner, asked to stop, one
+    # revision on. No signal follows it; the calibration reads the record.
+    record = game / "_hockeymon/game-operation.yaml"
+    owner = yaml.safe_load(record.read_text())
+    owner.update(cancel_requested=True, revision=owner["revision"] + 1)
+    pending = record.with_name(".game-operation-test-stop")
+    pending.write_text(yaml.safe_dump(owner, sort_keys=False))
+    pending.replace(record)
+
+
+def check_stopped_calibration(cli, game, start, env, by_owner=False):
+    # The desktop's Stop calibration is SIGINT. A calibration stopped that way, or by a stop recorded with
+    # the game's owner, has not failed: the launch prints no failed record, which the desktop would show as a
+    # failure, and ends with the signal's status, or with 1 where no signal came.
+    command = [cli, "-g", game.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+               "--start-time=" + start, "-t=0.25",
+               "--options=stitching.control_point_matcher=akaze-hamming,pipeline.hmstitcher.calibration-frame-count=1,"
+               "stitching.max_output_width=2048,stitching.rink_mask_frame_time=-00:00:01,telemetry.enabled=0,"
+               "pipeline.hmplaycropper.show-scoreboard=0",
+               "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml"]
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, env=env)
+    watchdog = threading.Timer(600, process.kill)
+    watchdog.start()
+    lines, stopped = [], False
+    try:
+        for line in process.stdout:
+            lines.append(line)
+            if not stopped and line.startswith("HSTREAM_CALIBRATION stage="):
+                if by_owner:
+                    request_owner_stop(game)
+                else:
+                    process.send_signal(signal.SIGINT)
+                stopped = True
+        code = process.wait()
+    finally:
+        watchdog.cancel()
+    log = "".join(lines)
+    assert stopped, "The launch ended before its calibration printed a record: " + log[-4000:]
+    assert code == (1 if by_owner else 128 + signal.SIGINT), (code, log[-4000:])
+    assert not re.search(r"^HSTREAM_CALIBRATION stage=\S+ status=failed", log, re.M), log[-4000:]
+    assert "CANCELLED" in log, log[-4000:]
+    assert not (game / "_hockeymon/game-operation.yaml").exists(), "Game still owned after a stopped calibration"
 
 
 def check_restart(log):
@@ -135,6 +182,14 @@ def main():
         env = clean_environment()
         env.update(HM_GAME_DIR=str(root), HM_OUTPUT_WORK_DIR=str(root / "output"),
                    HSTREAM_USER_CONFIG_SNAPSHOT=snapshot)
+        # Each stopped calibration has a game of its own, so that the checks after them start from two cameras.
+        for name, by_owner in (("stopped-game", False), ("owner-stopped-game", True)):
+            stopped_game = root / name
+            for path in game.rglob("*"):
+                if path.is_symlink():
+                    (stopped_game / path.relative_to(game)).parent.mkdir(parents=True, exist_ok=True)
+                    (stopped_game / path.relative_to(game)).symlink_to(path.resolve(strict=True))
+            check_stopped_calibration(cli, stopped_game, start, env, by_owner)
         state = game / "_hockeymon"
         config = state / "config.yaml"
         # A launch that is refused creates nothing. A rotation is refused where the stitcher would not be given it.
@@ -211,6 +266,31 @@ def main():
         final = yaml.safe_load(config.read_text())["hstream_ui"]["stitching_calibration"]
         assert final["invalidation_id"] == owner and final["status"] == "complete" and final["rink_mask_status"] == "omitted"
         assert (state / "stitching_generation_id").read_bytes() == generation, "Cached playback replaced the maps"
+
+        # That mask-only state again, launched at another rotation than the output the game still names. The
+        # calibration is pending, so it is this launch's to finish, and its passes replace that output. The
+        # launch drops it first and records the mask it is about to make: the mask of a selected time is then
+        # published over no completed output, and neither kind of mask is left beside the old one's record.
+        # The alignment and its owner stay.
+        for angle, mask_time in ((3, "-00:00:01"), (5, "auto")):
+            saved_text = config.read_text()
+            named = yaml.safe_load(saved_text)["rink"]["stitched_output_generation"]
+            assert "\npost-stitch-rotate-degrees:%d\n" % angle not in named, named
+            for key, value in (("status", "pending"), ("rink_mask_status", "pending"), ("stale_from", "rink-mask"),
+                               ("artifacts_invalidated", "true")):
+                saved_text = set_saved_scalar(saved_text, ["hstream_ui", "stitching_calibration", key], value)
+            config.write_text(saved_text)
+            turned = run(cli, game, start, env, "--stitch-rotate-degrees=%d" % angle,
+                         "--options=stitching.rink_mask_frame_time=" + mask_time, width=1536)
+            assert "rotated by %d degrees and the game's rink mask was made for" % angle in turned, turned[-4000:]
+            assert check_restart(turned) > 0, "A pending mask's game did not play at another rotation"
+            now = yaml.safe_load(config.read_text())
+            assert "\npost-stitch-rotate-degrees:%d\n" % angle in now["rink"]["stitched_output_generation"], now["rink"]
+            assert now["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == angle, now["stitching"]
+            calibration = now["hstream_ui"]["stitching_calibration"]
+            assert calibration["invalidation_id"] == owner, calibration
+            assert calibration["status"] == calibration["rink_mask_status"] == "complete", calibration
+            assert (state / "stitching_generation_id").read_bytes() == generation, "The launch replaced the maps"
 
 
 if __name__ == "__main__":

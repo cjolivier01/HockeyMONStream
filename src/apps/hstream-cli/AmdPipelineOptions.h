@@ -31,6 +31,19 @@ struct AmdPipelineOptions {
   std::map<std::string, uintptr_t> preview_windows;
   std::string preview_active;
   std::optional<std::string> saved_stitch_time, expected_invalidation;
+  // The player frame scan of Stitching Experiments: where its report goes.
+  // With it the launch samples a completed baseline through the detector and
+  // the saved rink mask, and writes nothing but that report.
+  std::optional<std::string> player_scan_output;
+  // A scan that starts at a signed calibration reference and wraps to Playback
+  // start at the recording's end. Both or neither.
+  std::optional<std::string> player_scan_reference, player_scan_playback_start;
+  // The scan's sampling interval and the pairs it selects. A value the launch
+  // did not give is the configuration's.
+  std::optional<int> player_scan_interval_ms, player_scan_frame_count;
+  // Capture and verify the frozen selected frames of a pending calibration
+  // without solving it. Sets calibration_only.
+  bool materialize_selected_frames = false;
   // The terminal progress screen, `--progress-ui`, and what a launch said of
   // it. A number that was not given is the screen's own.
   bool progress_ui = false, progress_graph = true, progress_capture = true;

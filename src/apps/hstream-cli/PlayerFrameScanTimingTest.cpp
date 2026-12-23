@@ -130,11 +130,33 @@ bool cancellation_before_first_frame() {
           hm::pipeline::PlayerFrameScanCompletedCleanly(pending, false, true),
       "only uninterrupted natural EOS can finish a scan before its inferred boundary");
 }
+
+bool observation_outside_the_timeline() {
+  hm::pipeline::PlayerFrameScanTiming timing(2 * kSecond, kSecond / 2);
+  const uint64_t anchor = 582 * kSecond;
+  constexpr char outside[] = "Player frame scan: observed frame has no matching scan timeline";
+  // The timeline begins with the first selected frame: before one there is none, and a frame from
+  // before it is not the scan's.
+  const auto unselected = timing.Observe(anchor);
+  bool ok = expect(
+      !unselected.ok() && unselected.message() == outside,
+      "an observation before any selected frame must be refused as outside the timeline");
+  const auto first = timing.Select(anchor);
+  ok &= expect(first.ok() && *first, "the first frame must enter inference");
+  const auto earlier = timing.Observe(anchor - 1);
+  ok &= expect(
+      !earlier.ok() && earlier.message() == outside,
+      "an observation from before the first selected frame must be refused as outside the timeline");
+  ok &= expect(
+      !timing.progress().elapsed_ns && !timing.progress().boundary_observed,
+      "a refused observation cannot start scan progress");
+  return ok;
+}
 } // namespace
 
 int main() {
   return cold_start_at_nonzero_seek() && boundary_waits_for_inference() && physical_wrap_boundary() &&
-          cancellation_before_first_frame()
+          cancellation_before_first_frame() && observation_outside_the_timeline()
       ? 0
       : 1;
 }

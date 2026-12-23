@@ -47,6 +47,12 @@ class ProgramRuntimeControl {
     std::function<absl::StatusOr<bool>(uint32_t)> player_drawing;
     // An `@inspect-` line without its `@`. The callback answers it.
     std::function<absl::Status(const std::string&)> inspect;
+    // A runner's choice too, answered the same way without it:
+    // `@capture-preview-frame CHANNEL PATH`, one diagnostic picture of what a
+    // preview channel shows, written to PATH, which is the rest of the line
+    // and may hold spaces. The callback answers the command, in the NVIDIA
+    // application's `runtime preview frame` records.
+    std::function<absl::Status(const std::string&, const std::string&)> capture;
   };
   static absl::StatusOr<std::unique_ptr<ProgramRuntimeControl>> Create(
       int input_fd,

@@ -62,6 +62,8 @@ class AmdDetector {
   ~AmdDetector();
   absl::StatusOr<std::vector<detection::Proposal>> Process(const AmdPanoramaFrame& frame);
   absl::StatusOr<std::vector<detection::Proposal>> Process(const gpu::Image& image, int device);
+  // The compiled model's key in the model cache, or empty without a cache.
+  const std::string& program_key() const;
 
  private:
   struct Impl;
