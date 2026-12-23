@@ -175,12 +175,18 @@ absl::StatusOr<ReadingLayout> ReadingLayout::Parse(const std::string& text) {
     const bool red_only = keys.erase("illumination");
     if (red_only)
       Require(doc.Text("illumination") == "red", "Unknown scoreboard illumination");
+    const bool register_clock = keys.erase("clock_registration_radius");
     Require(
         keys == std::set<std::string>{"schema", "name", "size", "fields"} &&
             doc.Text("schema") == "hstream-scoreboard-layout-v1",
         "Unknown scoreboard layout schema");
     ReadingLayout layout;
     layout.red_only = red_only;
+    if (register_clock) {
+      const auto radius = doc.Get("clock_registration_radius").Integer();
+      Require(radius >= 0 && radius <= 32, "Clock registration radius must be an integer from 0 to 32");
+      layout.registration.radius = static_cast<int>(radius);
+    }
     layout.name = doc.Text("name");
     Require(!layout.name.empty() && layout.name.size() <= 128, "Invalid scoreboard layout name");
     const auto size = Integers(doc.Get("size"), 2, 2, 4096);
@@ -209,6 +215,22 @@ absl::StatusOr<ReadingLayout> ReadingLayout::Parse(const std::string& text) {
         } catch (const std::exception& error) {
           return absl::InvalidArgumentError(label + ": " + error.what());
         }
+      }
+    }
+    const auto clock = layout.fields.find("game_clock");
+    if (layout.registration.radius && clock != layout.fields.end()) {
+      const auto& formats = clock->second;
+      const bool colon = std::any_of(formats.begin(), formats.end(), [](const auto& f) { return f.dots.size() == 2; });
+      for (const auto& format : formats) {
+        // A lone lamp can be a partial colon. Require the separate unused
+        // digit when both kinds of punctuation are available for registration.
+        if (format.dots.empty() || (colon && format.dots.size() == 1 && format.blank_digits.empty()))
+          continue;
+        auto& anchor = layout.registration.formats[layout.registration.count++];
+        anchor.dot_count = static_cast<int>(format.dots.size());
+        std::copy(format.dots.begin(), format.dots.end(), anchor.dots);
+        anchor.blank_count = static_cast<int>(format.blank_digits.size());
+        std::copy(format.blank_digits.begin(), format.blank_digits.end(), anchor.blanks);
       }
     }
     return layout;

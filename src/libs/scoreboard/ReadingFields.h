@@ -26,6 +26,7 @@ struct ReadingLayout {
   std::string name;
   int width, height;
   bool red_only{false};
+  ClockRegistration registration;
   std::vector<ReadingCell> cells;
   std::map<std::string, std::vector<ReadingFormat>> fields;
   static absl::StatusOr<ReadingLayout> Parse(const std::string& json);

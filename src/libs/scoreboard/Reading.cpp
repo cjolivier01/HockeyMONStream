@@ -166,6 +166,7 @@ struct Reader::Impl {
   uchar4* board{nullptr};
   ReadingCell* cells{nullptr};
   int8_t* results{nullptr};
+  int* registration_scratch{nullptr};
   std::vector<int8_t> host;
   bool uploaded{false};
   // Every Observe drains all submitted work, on error as well as success.
@@ -189,15 +190,18 @@ struct Reader::Impl {
       return absl::OkStatus();
     device = current;
     size_t pixels = size_t(layout.width) * layout.height, count = layout.cells.size();
+    const int diameter = 2 * layout.registration.radius + 1;
+    const size_t scratch_bytes = layout.registration.count ? (diameter * diameter + 2) * sizeof(int) : 0;
     if (!board)
       error = cudaMallocAsync(
           reinterpret_cast<void**>(&board),
-          pixels * sizeof(uchar4) + count * (sizeof(ReadingCell) + sizeof(int8_t)),
+          pixels * sizeof(uchar4) + count * (sizeof(ReadingCell) + sizeof(int8_t)) + scratch_bytes,
           stream);
     if (error != cudaSuccess)
       return Gpu(error);
     cells = reinterpret_cast<ReadingCell*>(board + pixels);
-    results = reinterpret_cast<int8_t*>(cells + count);
+    registration_scratch = scratch_bytes ? reinterpret_cast<int*>(cells + count) : nullptr;
+    results = reinterpret_cast<int8_t*>(cells + count) + scratch_bytes;
     error = cudaMemcpyAsync(cells, layout.cells.data(), count * sizeof(ReadingCell), cudaMemcpyHostToDevice, stream);
     uploaded = error == cudaSuccess;
     return Gpu(error);
@@ -272,6 +276,8 @@ absl::Status Reader::Observe(
         p.layout.height,
         p.cells,
         p.layout.cells.size(),
+        p.layout.registration,
+        p.registration_scratch,
         p.results,
         stream));
   if (status.ok())

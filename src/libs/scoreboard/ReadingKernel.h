@@ -4,6 +4,7 @@
 
 namespace hm::scoreboard {
 struct ReadingCell;
+struct ClockRegistration;
 cudaError_t ClassifyCells(
     uchar4* board,
     bool red_only,
@@ -11,6 +12,8 @@ cudaError_t ClassifyCells(
     int height,
     const ReadingCell* cells,
     int cell_count,
+    const ClockRegistration& registration,
+    int* registration_scratch,
     int8_t* result,
     cudaStream_t stream);
 } // namespace hm::scoreboard

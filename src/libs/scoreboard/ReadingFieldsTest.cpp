@@ -43,6 +43,14 @@ void CheckFields() {
   digits[home.digits[1]] = hm::scoreboard::kBlank;
   Check(!layout->Decode(0, digits).fields.at("home_score"), "Accepted trailing blank");
   auto doc = Json::Parse(kLayout);
+  doc.Set("clock_registration_radius", int64_t(32));
+  auto no_clock = ReadingLayout::Parse(doc.Dump());
+  Check(no_clock.ok() && !no_clock->registration.count, "A penalty clock must not anchor a board");
+  for (const char* invalid : {"-1", "33", "true", "1.5", "null"}) {
+    auto text = std::string(kLayout);
+    text.insert(1, std::string(R"("clock_registration_radius":)") + invalid + ",");
+    Check(!ReadingLayout::Parse(text).ok(), "Accepted an invalid clock registration radius");
+  }
   doc.Set("name", false);
   Check(!ReadingLayout::Parse(doc.Dump()).ok(), "Accepted a non-string layout name");
   auto digits_outside = std::string(kLayout);

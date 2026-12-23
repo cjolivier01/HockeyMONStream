@@ -99,6 +99,31 @@ void Synthetic() {
     auto fields = test.reader->latest()->fields;
     Check(fields["home_score"] == std::to_string(i) && fields["game_clock"] == "8.0", "Wrong numeral or clock tenths");
   }
+  auto registered_layout = layout;
+  registered_layout.insert(1, R"("clock_registration_radius":12,)");
+  Fixture registered(registered_layout);
+  // Shift the entire synthetic board. Both lamps and digits use the same
+  // relative coordinates. The last digit moves beyond the image boundary.
+  cv::Mat shifted;
+  const cv::Mat translation = (cv::Mat_<double>(2, 3) << 1, 0, 11, 0, 1, 0);
+  cv::warpAffine(board, shifted, translation, board.size());
+  registered.Set(shifted);
+  registered.Observe(quad, 0);
+  Check(registered.reader->latest()->fields.at("home_score") == "9", "Shifted game-clock lamp lost the score");
+  Check(!registered.reader->latest()->fields.at("game_clock"), "Accepted a digit cropped by the registration offset");
+  // Remove the clock completely. An independent score still reads at its
+  // nominal position, including after a previous displaced observation.
+  cv::Mat no_clock = board.clone();
+  no_clock.colRange(34, no_clock.cols).setTo(cv::Scalar::all(10));
+  registered.Set(no_clock);
+  registered.Observe(quad, 100000000);
+  Check(registered.reader->latest()->fields.at("home_score") == "9", "Missing anchor lost the nominal score");
+  cv::Mat competing = no_clock.clone();
+  competing(cv::Rect(63, 39, 4, 4)).setTo(cv::Scalar::all(230));
+  competing(cv::Rect(81, 39, 4, 4)).setTo(cv::Scalar::all(230));
+  registered.Set(competing);
+  registered.Observe(quad, 200000000);
+  Check(registered.reader->latest()->fields.at("home_score") == "9", "Ambiguous lamps displaced an independent score");
   const std::string red_profile =
       R"({"schema":"hstream-scoreboard-layout-v1","name":"red clock","illumination":"red","size":[110,58],)"
       R"("fields":{"game_clock":{"s.t":{"implicit_decimal":true,"digits":[[44,5,24,44],[80,5,24,44]],)"

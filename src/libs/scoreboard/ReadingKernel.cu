@@ -175,9 +175,131 @@ __device__ void classify_dot(const uchar4* board, int width, int height, Reading
   if (threadIdx.x == 0)
     *output = percentile(s.hist[0], cell.w * cell.h, .65f) >= 28;
 }
-__global__ void classify_kernel(const uchar4* board, int w, int h, const ReadingCell* cells, int8_t* output) {
+constexpr int kNoAnchor = -999999;
+
+__device__ int lamp_light(const uchar4* board, int w, int h, int x, int y) {
+  const uchar4 p = board[bound(y, h) * w + bound(x, w)];
+  return (p.x * p.x + p.y * p.y + p.z * p.z + 382) / 765;
+}
+__device__ int smoothed_lamp(const uchar4* board, int w, int h, int x, int y, int sx, int sy) {
+  constexpr int weights[] = {1, 4, 6, 4, 1};
+  int sum = 0;
+  for (int j = -2; j <= 2; ++j)
+    for (int i = -2; i <= 2; ++i)
+      sum += weights[j + 2] * weights[i + 2] * lamp_light(board, w, h, x + i * sx, y + j * sy);
+  return (sum + 128) / 256;
+}
+__device__ int lamp_contrast(const uchar4* board, int w, int h, ReadingCell dot, int dx, int dy) {
+  const int x = dot.x + (dot.w - 1) / 2 + dx, y = dot.y + (dot.h - 1) / 2 + dy;
+  const int sx = max(1, (dot.w + 2) / 5), sy = max(1, (dot.h + 2) / 5);
+  const auto sample = [&](int u, int v) { return smoothed_lamp(board, w, h, u, v, sx, sy); };
+  return 4 * sample(x, y) - sample(x - dot.w, y) - sample(x + dot.w, y) - sample(x, y - dot.h) - sample(x, y + dot.h);
+}
+__device__ bool has_stroke(const uchar4* board, int w, int h, ReadingCell blank, int dx, int dy) {
+  const auto grid = [&](int x, int y) {
+    return lamp_light(
+        board, w, h, blank.x + dx + ((blank.w - 1) * x + 8) / 16, blank.y + dy + ((blank.h - 1) * y + 8) / 16);
+  };
+  const int ceiling = (grid(8, 5) + grid(8, 11)) / 2 + 32;
+  return grid(8, 2) > ceiling || grid(3, 5) > ceiling || grid(13, 5) > ceiling || grid(8, 8) > ceiling ||
+      grid(3, 11) > ceiling || grid(13, 11) > ceiling || grid(8, 14) > ceiling;
+}
+__global__ void registration_scores(
+    const uchar4* board,
+    int w,
+    int h,
+    const ReadingCell* cells,
+    ClockRegistration anchors,
+    int* scores) {
+  const int index = blockIdx.x * blockDim.x + threadIdx.x, side = 2 * anchors.radius + 1;
+  if (index >= side * side)
+    return;
+  const int dx = index % side - anchors.radius, dy = index / side - anchors.radius;
+  int best = kNoAnchor;
+  for (int i = 0; i < anchors.count; ++i) {
+    const auto& format = anchors.formats[i];
+    const int first = lamp_contrast(board, w, h, cells[format.dots[0]], dx, dy);
+    if (first < 48)
+      continue;
+    if (format.dot_count == 2) {
+      const int second = lamp_contrast(board, w, h, cells[format.dots[1]], dx, dy);
+      if (second >= 48)
+        best = max(best, 5 * (first + second) + 2 * min(first, second));
+    } else {
+      bool blank = true;
+      for (int j = 0; j < format.blank_count && blank; ++j)
+        blank = !has_stroke(board, w, h, cells[format.blanks[j]], dx, dy);
+      if (blank)
+        best = max(best, 9 * first);
+    }
+  }
+  scores[index] = best;
+}
+// Every thread uses the same total order: strength, distance from nominal,
+// then row and column. Repeated punctuation must have a distinct winning peak.
+__global__ void choose_registration(const int* scores, int radius, int* offset) {
+  __shared__ int indices[kThreads];
+  const int lane = threadIdx.x, side = 2 * radius + 1;
+  const auto rank = [&](int i) {
+    const int dx = i % side - radius, dy = i / side - radius;
+    return scores[i] * 2049LL - dx * dx - dy * dy;
+  };
+  const auto better = [&](int a, int b) {
+    if (a < 0)
+      return b;
+    if (b < 0)
+      return a;
+    const auto ar = rank(a), br = rank(b);
+    return ar == br ? min(a, b) : ar > br ? a : b;
+  };
+  int best = -1;
+  for (int i = lane; i < side * side; i += kThreads)
+    best = better(best, i);
+  indices[lane] = best;
+  __syncthreads();
+  for (int stride = kThreads / 2; stride; stride >>= 1) {
+    if (lane < stride)
+      indices[lane] = better(indices[lane], indices[lane + stride]);
+    __syncthreads();
+  }
+  const int peak = indices[0], x = peak % side, y = peak / side;
+  int runner = kNoAnchor;
+  for (int i = lane; i < side * side; i += kThreads)
+    if (max(abs(i % side - x), abs(i / side - y)) >= 7)
+      runner = max(runner, scores[i]);
+  __syncthreads();
+  indices[lane] = runner;
+  __syncthreads();
+  for (int stride = kThreads / 2; stride; stride >>= 1) {
+    if (lane < stride)
+      indices[lane] = max(indices[lane], indices[lane + stride]);
+    __syncthreads();
+  }
+  if (lane == 0) {
+    const bool accept = scores[peak] > 0 && (scores[peak] - indices[0]) * 8 >= scores[peak];
+    offset[0] = accept ? x - radius : 0;
+    offset[1] = accept ? y - radius : 0;
+  }
+}
+
+__global__ void classify_kernel(
+    const uchar4* board,
+    int w,
+    int h,
+    const ReadingCell* cells,
+    const int* offset,
+    int8_t* output) {
   __shared__ Scratch s;
   auto cell = cells[blockIdx.x];
+  if (offset) {
+    cell.x += offset[0];
+    cell.y += offset[1];
+    if (cell.x < 0 || cell.y < 0 || cell.x + cell.w > w || cell.y + cell.h > h) {
+      if (threadIdx.x == 0)
+        output[blockIdx.x] = kUnreadable;
+      return;
+    }
+  }
   if (cell.dot) {
     classify_dot(board, w, h, cell, s, output + blockIdx.x);
     return;
@@ -298,8 +420,24 @@ cudaError_t ClassifyCells(
     int height,
     const ReadingCell* cells,
     int count,
+    const ClockRegistration& registration,
+    int* registration_scratch,
     int8_t* result,
     cudaStream_t stream) {
+  int* offset = nullptr;
+  if (registration.count) {
+    const int side = 2 * registration.radius + 1, n = side * side;
+    offset = registration_scratch + n;
+    registration_scores<<<(n + kThreads - 1) / kThreads, kThreads, 0, stream>>>(
+        board, width, height, cells, registration, registration_scratch);
+    auto status = cudaGetLastError();
+    if (status != cudaSuccess)
+      return status;
+    choose_registration<<<1, kThreads, 0, stream>>>(registration_scratch, registration.radius, offset);
+    status = cudaGetLastError();
+    if (status != cudaSuccess)
+      return status;
+  }
   if (red_only) {
     const int pixels = width * height;
     isolate_red<<<(pixels + 255) / 256, 256, 0, stream>>>(board, pixels);
@@ -307,7 +445,7 @@ cudaError_t ClassifyCells(
     if (status != cudaSuccess)
       return status;
   }
-  classify_kernel<<<count, kThreads, 0, stream>>>(board, width, height, cells, result);
+  classify_kernel<<<count, kThreads, 0, stream>>>(board, width, height, cells, offset, result);
   return cudaGetLastError();
 }
 } // namespace hm::scoreboard
