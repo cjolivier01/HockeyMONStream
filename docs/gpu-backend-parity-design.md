@@ -601,13 +601,16 @@ resumed, a Stop and an abort ended the run cleanly, and the operator took 32 s
 at the first picture, in the middle of an archive and at the end of a run. A
 cropper setting repeated from the launch of a game without corners was refused
 every time before the page opened, a Save the selector refused ended the run
-with the cropper's refusal, and an aborted run with its own status. One
-sequence remains in which a cropper setting waits inside the cropper for a
-whole page: a selection asked for by a command before the first picture of a
-game without corners, and declined. The desktop cannot send it; the section
-linked below says what ends such a run and how the window can be closed. A
-game with saved corners that records nothing, on an unrotated output and
-without the variable's request, still plays on the default runner, which
+with the cropper's refusal, and an aborted run with its own status. A
+selection asked for by a command before the first picture of a game without
+corners, and declined, is followed by the first picture's own page; the
+cropper counts as held across both, so a setting sent between them is refused
+by name as at any open page. The desktop cannot send that sequence. A rotation
+during Play retires the corners of the output the run leaves, and the footer
+chooses them again on the turned output; an epoch behind a pending selection
+and a request for a selection while the output is being turned are refused by
+name. A game with saved corners that records nothing, on an unrotated output
+and without the variable's request, still plays on the default runner, which
 refuses the footer's two commands by name.
 [Scoreboard selection on AMD](amd-gpu.md#scoreboard-selection-on-amd)
 [https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)

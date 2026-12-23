@@ -1852,7 +1852,14 @@ the drop since the scoreboard is selected on AMD: a launch at no rotation of a
 game saved at another, with the overlay on, saved corners and a Laplacian
 blend of other than eleven levels, is the default runner's until its corners
 are dropped, plays on the shared graph for the selector after that, and is
-refused for the blend once the mask is made (by the code; not run). On the
+refused for the blend once the mask is made. The game is then left whole: the
+new output, its mask and record, the alignment, and no corners. The check is
+not made ahead of the calibration. Whether the Program that follows needs the
+selector is asked of the settings the calibration leaves, and corners the
+launch itself brings, in an option or the settings overlay, stay through the
+drop and keep that Program on the default runner, where the eleven levels are
+not asked for; a check ahead would have to resolve the scoreboard's settings
+without the game's layer. On the
 calibration's way in: a
 launch that must replay a recording (`--require-telemetry-replay`, or a reuse
 mode in the settings), which needs the calibration the recording was made
@@ -2082,12 +2089,12 @@ On both GPUs, at the last code commit:
   the game without a mask, with the mask marked pending and the record for 7.
   The same launch again made the mask with the alignment and its owner
   unchanged.
-- With corners written again and the scoreboard overlay on,
-  `--stitch-rotate-degrees=5` said that the polygon is dropped and how to
-  play on, made the mask for 5 with its record, and ended at `AMD scoreboard
-  requires a saved polygon` without a frame. The game held the new mask, its
-  record and no corners. That was before the shared graph could select: such
-  a launch now goes on to ask for the corners at its first picture.
+- With corners written again, the scoreboard overlay on and nobody to answer
+  (`HM_NO_SCOREBOARD=1`), `--stitch-rotate-degrees=5` said that the polygon is
+  dropped and that the Program that follows asks for the corners again, made
+  the mask for 5 with its record, and played on the shared graph, which is
+  that launch's by its rotation. The game held the new mask, its record and
+  the four zeros of a scoreboard switched off.
 - A launch the desktop marks as calibrating (`HSTREAM_CALIBRATION_PENDING=1`)
   whose settings ask for no rotation did the same for 0 degrees, on the
   calibration's way in, and played on the default runner. With the saved
@@ -2104,8 +2111,17 @@ On both GPUs, at the last code commit:
   and left the saved game byte for byte: three spellings by Program, a fourth
   by a calibration-only launch and a fifth by one that makes the ice mask.
 - The stitcher's property read 2.5, and Stitched playback ran no analytics.
+- With corners written into the game saved at 2.5, the overlay on and nobody
+  to answer, a launch at no rotation was the default runner's until its
+  calibration had dropped the corners. The Program that followed played on
+  the shared graph, for the selector alone, and the four zeros were saved.
 - `--force-reconfigure --stitch-rotate-degrees=4` calibrated the game again for
   4 degrees.
+- With corners written into that game, the same unrotated launch with
+  `stitching.max_blend_levels=5` made the mask for 0 and was then refused
+  ("Streaming Program supports eleven Laplacian blend levels") without a
+  frame. The game held the new output, its mask and record, the alignment and
+  its owner, and no corners.
 - With Save Preset's edit for a saved 1.25 degrees, made by the test's
   `save_rotation`, and an automatic mask, a Play ended by SIGTERM as its first
   pass began to look for the ice had already written the record for 1.25 and
@@ -2372,6 +2388,11 @@ puts out a frame of it. While one is pending:
 - A seek is refused, `HSTREAM_SEEK status=failed ... reason=rotation-pending`.
   Asked again once the changed output plays, it moves, and the turned output
   and its mask stay current after it.
+- `@capture-preview-frame` waits as a pause does, for the frames the stitcher
+  has put out and not for the mask, and is answered while the worker works
+  with the picture the window shows.
+- A request for a scoreboard selection is refused by name
+  ([below](#the-scoreboards-corners-and-a-rotation)).
 - A Stop, a time limit or the recording's end lets the pass finish: the mask is
   published, and the stream's end waits for it without a deadline. The changed
   output's first frame says that the mask is made (`HSTREAM_AMD_ROTATION
@@ -2408,6 +2429,65 @@ puts out a frame of it. While one is pending:
   stream's own order, as it does at a seek: the tracks begin again and object
   ids go on counting. NVIDIA's tracker carries its tracks over the gap, by its
   code; that was not run.
+
+The run's thread has one wait for its outputs, which a pause, a seek, a
+capture of the preview and the run's last pairs share (`settle` in
+`program/StreamingProgram`). It ends when the graph has stopped or the run is
+quiet: while a rotation is pending, once the outputs have taken every frame
+the stitcher has put out, and otherwise once they have taken every pair given
+to the cameras, less the dropped ones. A caller names what holds the graph
+without a bound, which is the open scoreboard selector, and the wait ends for
+that too. The loop asks the cameras for room ahead of each pair
+(`VaStereoSourcePump::AwaitRoom`, which answers within one
+`runtime.amd.cancellation_poll_ms`), counts the pair directly ahead of its push
+and takes the count back where the push gave nothing.
+
+#### The scoreboard's corners and a rotation
+
+Saved corners are coordinates in one stitched output. A rotation retires them
+with the output the run leaves, through the shared authorization, on both
+backends: the authorization takes them out of the game's settings, where a
+rollback or the next launch after an abandoned one puts them back, the cropper
+drops them at the changed output's first frame, and Program shows no board.
+They are dropped and not kept and refused: corners of another output name a
+wrong place, a launch refuses a game whose corners are of another output than
+the one it stitches, and the NVIDIA run drops them. The desktop's footer
+chooses them again, in the same run. **Select scoreboard** sends `playcropper0
+scoreboard-reselect=1`, the cropper opens the selector at its next picture,
+which is the turned output's, and the page shows the turned output's snapshot,
+which the mask's pass saved. `ScoreboardSelector::Save` takes the corners for
+the game's output, now the turned one. The cropper reads them back and draws
+them, and the run prints `HSTREAM_SCOREBOARD_SELECTION status=committed
+generation=G` when G is the output it was on when the selection was asked for
+(`ScoreboardSelectionWatch::Expect` takes that output with each request). The
+cropper applies the scoreboard value an epoch carries once, at the first frame
+of its output, so corners chosen after that frame stay.
+
+A rotation and a selection do not overlap. Whichever comes second is refused by
+name and changes nothing:
+
+- An epoch while a selection is pending: from an accepted request, or from the
+  launch of a game without corners, until that selection has ended. `hmstitcher0
+  stitched-output-epoch: the stitched output is not turned while the
+  scoreboard's corners are being chosen`. An epoch in one command with the
+  request is refused the same way. The page shows one output, and
+  `ScoreboardSelector::Save` refuses corners for another (`Stitched output
+  changed while the scoreboard selector was open`), which is an error of the
+  cropper and ends the run; behind an open page the frames an epoch's answer
+  waits for do not pass either. The refusal stands among the admission's
+  others, ahead of its check of the game and of its wait. The desktop rolls
+  its authorization back and puts the control back, as after any refusal, and
+  the page stays open with the corners it started from.
+- A request for a selection while the output is being turned: from the epoch
+  until the outputs have taken every frame of the output the run left.
+  `playcropper0 scoreboard-reselect: the stitched output is being turned`. The
+  cropper would open the selector at its next picture, which can still be one
+  of the output the run is leaving, whose corners the turn retires. The footer
+  shows the refusal, and the request is taken once the turned output plays.
+
+Program's property commands now refuse `scoreboard-perspective-polygon` alone:
+the corners are the selector's to save. Stitched playback, which has no
+cropper, refuses the request for a selection too.
 
 #### When the stitcher is given an epoch
 
@@ -2552,6 +2632,19 @@ GPUs:
   and neither set nor acknowledged ahead of the run's end.
 - Two rotations with a stitched archive, the second asked for as the first
   one's mask was published: both archives hold every played frame.
+- A rotation asked for while the scoreboard selector's page stood open: the
+  epoch was refused by name, the page still served the corners it had started
+  from, and once it was cancelled the run played on with the game as it was.
+- A scoreboard selection after a rotation, in a run with a Program archive. A
+  request sent while the mask was being made was refused by name. Asked again
+  ten frames into the turned output, the page showed the turned output's
+  snapshot, the corners saved there were reported for the turned output, and
+  the archive shows the board from the very picture the cropper had held: from
+  that frame on its board is within one 8-bit level of the board in an archive
+  of the same pairs launched at the turned rotation with those corners, and
+  before it 68 levels and more away.
+- A capture of the preview asked for while the mask was being made: answered
+  within a fifth of a second, ahead of the mask.
 - A rotation of a game whose mask is of the first frame, not of a selected
   time: the mask was made from the frame being stitched.
 - Stitched playback turned its picture and made no mask.
@@ -2590,8 +2683,8 @@ the window's code: no window was run on that runner, and the test's stand-in
 takes the authorization back. That runner
 plays an unrotated game that records no telemetry; the desktop's Play with
 DriveGPT capture, and any rotated launch, run the shared graph. After a
-rotation the scoreboard corners are gone on either backend, and AMD cannot
-select them again until its selector is in.
+rotation the scoreboard corners are gone on either backend, until the footer's
+Select chooses them again on the turned output.
 
 The desktop's window leaves a rotation's mask pass to the rotation, with
 either backend's runner
@@ -3211,12 +3304,14 @@ refuses them unless the game's Hugin generation, its
 the ones the page was opened on. The cropper then reads them back and draws
 them from that picture on, and the run prints the NVIDIA application's record,
 `HSTREAM_SCOREBOARD_SELECTION status=committed generation=G`, when G is the
-output it stitches. Cancel leaves the game and the picture as they were.
+output it stitched when the selection was asked for. Cancel leaves the game
+and the picture as they were.
 **Position** sends `playcropper0 scoreboard-position`, which moves the board
 at once. **Scale** and the flips are settings of the next Play on both
 backends. `scoreboard-perspective-polygon` stays refused: corners are the
 selector's to save, and nothing replays them, since a seek here keeps the
-cropper.
+cropper. What a rotation during Play does to the corners and to a selection
+is in [Rotation during Play](#the-scoreboards-corners-and-a-rotation).
 
 No picture leaves the cropper while the selector is open, so the graph behind
 it fills and stands still for as long as the operator takes; the page itself
@@ -3257,29 +3352,29 @@ the run.
   a selection, and from an accepted `scoreboard-reselect` until that selection
   has ended. One command that asks for a selection and also sets the cropper
   applies neither, since the selector can open before the second assignment.
-  What remains is a sequence the desktop cannot send, because its footer is
-  enabled by the first completed pair. A selection asked for by a command
-  before the first picture of a game without corners, and declined on the
-  page, is followed at once by the first picture's own page: the cropper
-  serves the request and then, in the same call and for the same picture,
-  asks as it does at a first picture, so no picture leaves it in between. The
-  watch forgets the first picture when any selection ends, so while the
-  cropper reads the game's configuration between the two pages the run takes
-  it for free. A cropper setting that reaches the run then waits inside the
-  cropper until the second page has closed, however long the operator takes,
-  and the run reads no command until then. A Stop ends such a run, and so do
-  an abort and a failure of the graph, through the cancellation described
-  next. The window can be closed and is not closed here: when the second page
-  opens the run itself still knows that the first picture is owed, and a
-  watch that forgot only the request when a requested selection ends would
-  stay pending across both pages.
+  One sequence has two pages with no picture between them, and the desktop
+  cannot send it, because its footer is enabled by the first completed pair.
+  A selection asked for by a command before the first picture of a game
+  without corners, and declined on the page, is followed at once by the first
+  picture's own page: the cropper serves the request and then, in the same
+  call and for the same picture, asks as it does at a first picture. When a
+  selection ends the watch forgets the request where one was pending, and the
+  first picture only where none was, so the cropper counts as held across
+  both pages and a setting that reaches the run between them is refused by
+  name like any other. The watch used to forget the first picture when any
+  selection ended; a setting sent between the pages then waited inside the
+  cropper for the second, and the run read no command until that page had
+  closed.
 - A Stop first sets the cropper's `cancel-pending-work`, as the NVIDIA
   application does before it retires its sources: the selection ends unsaved
   and the pairs behind the cropper drain. An abort, the owner's cancellation
   and a failure of the graph set it too, from the thread that watches the
   graph. The run's own thread takes the graph down for those, and the
   cropper's stop would end its selector, but only a thread that is free gets
-  that far.
+  that far. With the cropper held across both pages no sequence is known in
+  which the run's thread waits inside the cropper, so no state of the run
+  needs the cancellation from the watching thread any more. It stays, for a
+  wait nobody has found.
 - A run that fails while the graph stands still ends with the failure's own
   status. A Save the selector refuses, because the snapshot or the canvas
   changed under the page, and a page that expires are errors of the cropper,
@@ -3323,9 +3418,11 @@ the first picture gets the run without a scoreboard and nothing saved. With
 the snapshot removed as well, the first picture waits 32 s for the operator,
 longer than the 30 s the run gives each of its own waits, and the corners are
 on every frame.
-`scoreboard_reselect`: a capture of the preview asked for while the page is
-open is answered with a picture, and the run plays on when the page is
-answered. With the page open a seek and a cropper setting are
+`scoreboard_reselect`: a capture of the preview asked for a second after the
+page has opened is answered with the picture of the last pair the run
+completed, under the request that armed the channel; no pair is completed
+from that answer until the page is answered two seconds later, and the run
+then plays on. With the page open a seek and a cropper setting are
 refused by name, the setting also when it comes in one write with the
 request; the placement and the players' drawing are taken, a pause is
 prepared and resumed, and a Stop ends the run with the corners as they were,
@@ -3340,7 +3437,10 @@ Save the selector refuses, because the snapshot's time changed under the
 page, ends with the cropper's refusal as its one status line; neither says
 `Camera source generation interrupted`. A cropper setting sent over and over
 from the launch of a game without corners or snapshot is refused by name
-every time until the page is open, and an abort then ends the run. A run with
+every time until the page is open, and an abort then ends the run. With a
+selection asked for before that first picture and declined, the first
+picture's own page follows, and the setting is refused by name across both
+pages, twenty times and more while the second stands open. A run with
 `HSTREAM_PROGRAM_BATCH=1` asks nobody, saves nothing, and takes the cropper's
 settings after its first picture. With saved corners, one command that asks
 and sets applies neither; with the page open the Pipeline tab's edit of the
@@ -3348,8 +3448,9 @@ cropper is refused and a second request opens no second page; the drawing
 asked for then is given to the cropper in a paused run, and in a run of a few
 pairs that waits at its end. With the standard CLI, a game without corners is
 refused the Play and the Rink layer at launch in the default runner's words,
-its run answers both `unsupported-layer`, and with the desktop's Rink checkbox
-on it prepares no preview rink map.
+whether the desktop's selection names the layer or the launch's own
+`preview_overlays` setting does, its run answers both `unsupported-layer`,
+and with the desktop's Rink checkbox on it prepares no preview rink map.
 
 `amd_one_pass_calibration_test` answers the selector at the first picture of
 the Program that follows a calibration, and only once the restart has been
@@ -3406,26 +3507,23 @@ an unrotated output and with no request for the shared graph, plays on the
 default runner, where the footer's two commands are refused; it takes
 the cutover of [the default runner](gpu-backend-parity-design.md#feature-ownership)
 to end that. The selector is not offered in Stitched calibration playback,
-which has no cropper. A run's stitched output is fixed when it launches on
-AMD, so nothing here retires corners for an output that changes while a run
-plays. Of the ways a selection ends with the page open, a Stop, an abort and
-an error of the cropper were run; the owner's cancellation, which reaches the
-run as an abort, and the page's expiry after 30 minutes were read. In the
-sequence above that leaves a setting waiting inside the cropper, a Stop was
-run, on the RX 9060 XT: a setting sent over and over was refused by name
-until the first page was declined and was not answered from then on, a SIGINT
-four seconds into the second page ended the run in under a second with exit
-0, and the setting that had waited was applied then. An abort there depends
-on the cancellation from the thread that watches the graph, and no case holds
-that cancellation: every case passes without it, because in each of them the
-run's own thread is free. It was run in a build that reaches the same wait by
-another edit, where the abort ended the run and, with the cancellation
-removed as well, the run hung; a failure of the graph there was read. A
-drawing held for the selector can replace a newer one: only
-`@set-player-drawing` forgets what is held, so layers set by a property
-command or by the Pipeline tab in the turn of the loop in which the selector
-closed are applied and acknowledged, and the held layers are then given over
-them. The desktop sets its layers by one route.
+which has no cropper. A rotation during Play changes the output a run
+stitches, and retires the corners with the output it leaves
+([Rotation during Play](#the-scoreboards-corners-and-a-rotation)). Of the ways
+a selection ends with the page open, a Stop, an abort and an error of the
+cropper were run; the owner's cancellation, which reaches the run as an
+abort, and the page's expiry after 30 minutes were read. No case holds the
+cancellation from the thread that watches the graph: every case passes
+without it, because in each of them the run's own thread is free, and since
+the cropper counts as held across the two pages of a request before the first
+picture no sequence is known that needs it. Before that rule a Stop was run
+in that sequence, on the RX 9060 XT: a setting sent over and over was refused
+by name until the first page was declined and was not answered from then on,
+and a SIGINT four seconds into the second page ended the run in under a
+second. A drawing held for the selector no longer replaces a newer one:
+layers that reach the cropper by a property command or the Pipeline tab
+forget what is held, as `@set-player-drawing` does (by the code; no case sets
+the layers by two routes in one turn, and the desktop sets them by one).
 
 
 ## Program audio on AMD
