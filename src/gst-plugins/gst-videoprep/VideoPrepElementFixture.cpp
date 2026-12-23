@@ -1,5 +1,7 @@
 #include "hstream/src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h"
 
+#include <string>
+
 namespace {
 class MarkInput final : public hm::CustomAlgorithmBase {
  public:
@@ -8,6 +10,15 @@ class MarkInput final : public hm::CustomAlgorithmBase {
   bool SetProperty(const hm::Property& property) override {
     if (property.key == "finalize-telemetry")
       return property.value == "1";
+    // Stand-ins for the stitcher's rotation and for the scoreboard corners it leaves ungraded,
+    // which it takes as belonging to the rotation it was given before them: corners here have
+    // to name the rotation this algorithm was last given.
+    if (property.key == "post-stitch-rotate-degrees") {
+      rotation_ = property.value;
+      return true;
+    }
+    if (property.key == "scoreboard-ungraded-polygon")
+      return property.value == rotation_;
     return CustomAlgorithmBase::SetProperty(property);
   }
 
@@ -19,6 +30,9 @@ class MarkInput final : public hm::CustomAlgorithmBase {
       result = cudaStreamSynchronize(cuda_stream_);
     return hm::to_status(result);
   }
+
+ private:
+  std::string rotation_;
 };
 } // namespace
 

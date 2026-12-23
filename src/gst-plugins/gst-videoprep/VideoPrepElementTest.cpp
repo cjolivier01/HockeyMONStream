@@ -173,6 +173,34 @@ void RunRefusal(const char* module) {
   g_assert_cmpint(gst_element_set_state(graph, GST_STATE_NULL), !=, GST_STATE_CHANGE_FAILURE);
   gst_object_unref(graph);
 }
+
+// The stitcher takes the scoreboard corners it leaves ungraded as belonging to the rotation in
+// force when it is given them. The NVIDIA launch gives the rotation as the last of the private
+// settings and the corners by the element's own property. So an element that starts gives its
+// algorithm every private setting before its own corners, whichever of the two it was given
+// first. The fixture refuses corners that do not name the rotation it was last given.
+void RunSettingsOrder(const char* module) {
+  using namespace hm;
+  const auto starts = [module](bool corners_first, const char* corners) {
+    GstElement* prep = GST_ELEMENT(g_object_new(videoprep::gst_videoprep_get_type(), nullptr));
+    gst_object_ref_sink(prep);
+    g_object_set(prep, "plugin-type", module, "output-width", 32u, "output-height", 16u, nullptr);
+    if (corners_first)
+      g_object_set(prep, "scoreboard-ungraded-polygon", corners, nullptr);
+    g_object_set(prep, "plugin-private-config", "scale-factor=1;post-stitch-rotate-degrees=2.5", nullptr);
+    if (!corners_first)
+      g_object_set(prep, "scoreboard-ungraded-polygon", corners, nullptr);
+    const bool started = gst_element_set_state(prep, GST_STATE_READY) != GST_STATE_CHANGE_FAILURE;
+    gst_element_set_state(prep, GST_STATE_NULL);
+    gst_object_unref(prep);
+    return started;
+  };
+  for (const bool corners_first : {false, true}) {
+    g_assert_true(starts(corners_first, "2.5"));
+    // The fixture does tell them apart: corners that name another rotation stop the element.
+    g_assert_false(starts(corners_first, "0"));
+  }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -180,4 +208,5 @@ int main(int argc, char** argv) {
   g_assert_cmpint(argc, ==, 3);
   Run(std::filesystem::absolute(argv[1]).c_str(), std::filesystem::absolute(argv[2]).c_str());
   RunRefusal(std::filesystem::absolute(argv[1]).c_str());
+  RunSettingsOrder(std::filesystem::absolute(argv[1]).c_str());
 }
