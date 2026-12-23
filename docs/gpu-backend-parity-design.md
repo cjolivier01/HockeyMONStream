@@ -347,10 +347,14 @@ with the alignment kept; the desktop itself was not run on a rotated game. A
 launch option or an unsaved Rotation control that differs from the saved mask's
 rotation does the same at the launch, as the NVIDIA launcher does: the CLI
 drops the saved output's mask and scoreboard corners under the game's claim and
-locks and makes the mask again with the alignment kept. The rotation controls
-during Play are the next delivery.
+locks and makes the mask again with the alignment kept, whether the game's
+calibration is complete or pending. A saved view edit that is still pending is
+carried out first, and its mask is made for the launch's rotation. No mask is
+made for an angle NVIDIA's six digits do not hold: such a launch is refused by
+name. The rotation controls during Play are the next delivery.
 [Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
 [https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678)
+[https://github.com/cjolivier01/HockeyMONStream/pull/684](https://github.com/cjolivier01/HockeyMONStream/pull/684)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer

@@ -1544,20 +1544,40 @@ its artifact and settings locks the CLI makes the edit the desktop's Save
 Preset makes (`stitching::invalidate_rotation_dependent_artifacts`): the saved
 output's name, its snapshot and the scoreboard corners go, the mask is marked
 pending and its files are removed. The same edit writes the record below for
-the mask that is about to be made, as the NVIDIA launcher's does, so that a
-launch stopped at any point leaves no mask whose record is another's. The
-launch then takes the calibration's way in, which makes the mask for the
-launch's output with the alignment and its owner kept and restarts Program. The
-same launch a second time finds its mask and calibrates nothing. The launch's
-angle is not saved: `stitching.post_stitch_rotate_degrees` keeps the game's
-own, and a later launch without the option makes the mask again for that one.
+the mask that is about to be made, as the NVIDIA launcher's does. The launch
+then takes the calibration's way in, which makes the mask for the launch's
+output with the alignment and its owner kept and restarts Program. The same
+launch a second time finds its mask and calibrates nothing. The launch's angle
+is not saved: `stitching.post_stitch_rotate_degrees` keeps the game's own, and
+a later launch without the option makes the mask again for that one.
+One key goes with that edit that the NVIDIA launcher's own list keeps until the
+new mask is published: `rink.mask_frame`, the description of the frame the old
+mask was made from. Nothing reads it in between, and an NVIDIA launch on a game
+without it makes the mask ("Field mask was generated with a different rink mask
+frame time").
 
-Two launches are refused before anything is dropped. A game that does not
-record a completed calibration and its owner is refused with both angles: the
-mask pass keeps the alignment only of such a calibration, and would otherwise
-solve the game again. A launch that must replay a recording
-(`--require-telemetry-replay`, or a reuse mode in the settings) needs the
-calibration the recording was made with.
+The drop is made in two places. A Play of a game whose calibration is complete
+drops the output and then calibrates. A launch that is already on the
+calibration's way in drops it once it has reserved the calibration, before its
+passes, whether that calibration is complete or pending: where the desktop
+invalidated the rink mask alone the calibration is pending, still names the old
+output, and is this launch's to finish. Two states need no drop. A calibration
+that goes through a cleanup has the output removed by the cleanup. A saved view
+edit that is still pending is carried out by the calibration's first pass from
+the game as the edit found it, and its commit drops the output, so the launch
+leaves that game alone until then, as the NVIDIA launcher skips its own rule
+while a view edit is pending.
+
+Refused before anything is dropped: at Play, a game that does not record a
+completed calibration and its owner, with both angles (the mask pass keeps the
+alignment only of such a calibration, and would otherwise solve the game
+again); a launch that must replay a recording (`--require-telemetry-replay`, or
+a reuse mode in the settings), which needs the calibration the recording was
+made with; and what the launch's own settings and sinks rule out, a Laplacian
+blend of other than eleven levels on the shared graph and the stitched archive
+on the default runner. What Program refuses once it restarts comes after the
+mask is made, as on any launch that calibrates; the scoreboard's corners,
+below, are the case a launch at another rotation meets.
 
 A rotation the desktop saves is the same edit made earlier. Save Preset drops
 the old output's mask and scoreboard corners itself and marks the mask pending,
@@ -1574,18 +1594,27 @@ every launch and makes the mask again where they differ, so without it a
 rotated mask made on AMD would be discarded by the game's first NVIDIA launch,
 with its scoreboard corners. The record is written where that launcher writes
 its own, when the launch commits to the mask and before the pass: a launch
-stopped at any point leaves the record with no mask yet, or the mask and its
-record, and never a published mask the record does not describe. What such a
-mask costs was run on the RTX 4090, on states made by hand. With a 3 degree
+stopped later leaves the record with no mask yet, or the mask and its record.
+What a published mask without its record costs was run on the RTX 4090, on
+states made by hand. With a 3 degree
 mask, no record and the game's own rotation null, two unrotated NVIDIA launches
 in a row each made a mask pass, were refused the mask's publication ("Cannot
 replace a completed stitched-output generation outside a pending calibration
 epoch"), waited five minutes for a restart and failed, and `hstream-cli
 --clean`, the command line's Clean Stitching, was the way out. With a record of
-1.5 beside the 3 degree mask, a launch at 1.5 failed the same way. A record
-ahead of its mask would be harmful only beside a completed mask of another
-rotation, and no mask pass starts in that state: the launch has dropped that
-mask, or a cleanup or the desktop's Save Preset has.
+1.5 beside the 3 degree mask, a launch at 1.5 failed the same way. That is the
+NVIDIA launcher as it is at `master`, where it trusts the record alone;
+[https://github.com/cjolivier01/HockeyMONStream/pull/688](https://github.com/cjolivier01/HockeyMONStream/pull/688)
+makes it read the rotation from the saved mask's own output name too, which
+ends both failures. A record
+ahead of its mask would be harmful only beside a mask of another rotation, so
+none is written there. One calibration reaches its first pass naming such a
+mask, a saved view edit's. Its record is written after its passes, where the
+game names the new mask: every calibration makes that second write, and it
+changes nothing in any other state. A launch stopped between a view edit's new
+mask and that write leaves the mask beside the old record. That window is the
+one in which a stopped AMD launch can leave a mask its record does not
+describe, and it is not run here: a saved view edit is staged by the desktop.
 
 No rink mask is made for an angle NVIDIA's stitcher is not given unchanged.
 That application hands its stitcher the angle as a `float` printed with six
@@ -1606,12 +1635,13 @@ plays at any angle. AMD refuses nothing there that NVIDIA plays.
 
 Limits. `--benchmark-stitching` and `--benchmark-detection` measure the default
 runner's stitch stage, which does not rotate. They refuse
-`--stitch-rotate-degrees`, and a rotation their settings resolve to, the game's
-own or one in `--options`, the same way: neither is measured as if it were not
-there. The standard CLI's structural file names no scaling filter for the
-stitched archive, so `ENCODE_STITCHED_FILE` on a rotated game needs
-`pipeline.sink5.interpolation-method` in its launch, as it does on a run that
-records telemetry; `hstream-cli-streaming`'s own file names one.
+`--stitch-rotate-degrees`, and a rotation their settings resolve to, the same
+way: neither is measured as if it were not there. The hardware test runs both
+benchmarks with the game's own setting; a rotation in `--options` reaches the
+same resolver and was not run. The standard CLI's structural file names no
+scaling filter for the stitched archive, so `ENCODE_STITCHED_FILE` on a rotated
+game needs `pipeline.sink5.interpolation-method` in its launch, as it does on a
+run that records telemetry; `hstream-cli-streaming`'s own file names one.
 NVIDIA's six digits cut both ways. A game NVIDIA saved at an angle they do not
 hold names the output turned by the six-digit angle, so the AMD launch at the
 configured number would make the mask again and is refused, with NVIDIA's
@@ -1619,19 +1649,32 @@ angle in its message. At that angle the launch's output is the one the saved
 mask names (by the two names; not run).
 The option prints six decimals on both backends, so below 0.1 degrees that
 takes `--options=stitching.post_stitch_rotate_degrees=`.
-A game whose mask an AMD build from before this refusal made for such an angle
-still plays that mask on AMD. A launch that has to make that mask again is
-refused where the record is written, after the calibration is reserved and
-before a pass. No NVIDIA launch at the angle plays such a game, as none plays
-NVIDIA's own.
+By the code, and not run, since no game holds such a mask: a game whose mask an
+AMD build from before this refusal made for such an angle still plays that mask
+on AMD, and a launch that has to make that mask again is refused where the
+record is written, after the calibration is reserved and before a pass. No
+NVIDIA launch at the angle plays such a game, as none plays NVIDIA's own.
 A rotation that changes drops the scoreboard corners on either backend, and AMD
-cannot select them again yet: until the selector is on AMD such a game plays
-with the overlay off or with the scoreboard camera. With the overlay on, a
-launch at another rotation makes the mask and then ends where Program asks for
-the corners (`AMD scoreboard requires a saved polygon`).
-The desktop itself was not run on a rotated game. The hardware test makes Save
-Preset's edit by hand, and the desktop's AMD end-to-end test expects the
-default runner's records.
+cannot select them again yet. The launch says so where it drops them and names
+the ways on: the overlay off (`pipeline.hmplaycropper.show-scoreboard=0`), or
+the scoreboard camera, which was not run here. With the overlay on, as the
+shipped settings have it, a launch at another rotation of a game that has
+corners makes the mask and then ends where Program asks for them (`AMD
+scoreboard requires a saved polygon; select it before playback`), and so does
+every later launch of that game with the overlay on. The game is left whole:
+the new mask, its record, no corners.
+A launch that makes the mask again waits for the mask pass, and a desktop Play
+with a Rotation control it has not saved waits as long. For one second of the
+full-size game such a launch took 44 to 50 s on the RX 9060 XT's host, 30 to
+34 s on the RTX 4090's and 31 to 33 s on the Radeon 780M's. An earlier run on
+that last host took four to five minutes, and its launch that makes no mask a
+minute where this one took 17 s: there the rink model runs on eight cores and
+the game is on the network home, so the wait follows what else the host does.
+The desktop itself was not run on a rotated game. The hardware test makes the
+launches for the rotation and for the desktop's pending mark, with a discarding
+sink, no telemetry and the overlay off but for one launch, and makes Save
+Preset's edit by hand; the desktop's AMD end-to-end test expects the default
+runner's records.
 
 Checked on 2026-12-22 on `ripper` (RX 9060 XT) and `rocky` (Radeon 780M).
 `amd_saved_rotation_test` takes the one-pass calibration test's environment
@@ -1642,10 +1685,12 @@ On both GPUs, at the last code commit:
 - Ordinary Play calibrated it, made its mask for the turned output and played
   Program through the shared graph. A second Play calibrated nothing, and
   `--stitch-rotate-degrees=2.5` played.
-- `--benchmark-stitching` of that game, whose settings rotate, was refused
-  before a frame was read.
 - With corners written into the calibrated game, `--stitch-rotate-degrees=4
-  --require-telemetry-replay` was refused and left the game byte for byte.
+  --require-telemetry-replay` was refused and left the game byte for byte. So
+  were `--stitch-rotate-degrees=4` with `stitching.max_blend_levels=5`
+  ("Streaming Program supports eleven Laplacian blend levels") and an unrotated
+  launch with `ENCODE_STITCHED_FILE` ("AMD Program has no stitched archive
+  sink").
 - `--stitch-rotate-degrees=4` then nulled the corners, made another mask with
   `stitching_generation_id` and the calibration's owner unchanged, wrote the
   record for 4, left the saved rotation at 2.5 and played through the shared
@@ -1654,9 +1699,18 @@ On both GPUs, at the last code commit:
   the game without a mask, with the mask marked pending and the record for 7.
   The same launch again made the mask with the alignment and its owner
   unchanged.
+- With corners written again and the scoreboard overlay on,
+  `--stitch-rotate-degrees=5` said that the corners are dropped and how to
+  play on, made the mask for 5 with its record, and ended at `AMD scoreboard
+  requires a saved polygon` without a frame. The game held the new mask, its
+  record and no corners.
 - A launch the desktop marks as calibrating (`HSTREAM_CALIBRATION_PENDING=1`)
   whose settings ask for no rotation did the same for 0 degrees, on the
-  calibration's way in, and played on the default runner.
+  calibration's way in, and played on the default runner. With the saved
+  output unrotated and the game's own setting still 2.5,
+  `--benchmark-stitching` and `--benchmark-detection` were refused by name
+  before a frame was read: nothing else stops a benchmark there, and without
+  the refusal it would have measured the unrotated stitch.
 - With the calibration's owner removed from the settings the launch at 4 was
   refused with both angles and changed nothing. A launch without an option then
   made the mask again for 2.5.
@@ -1673,10 +1727,18 @@ On both GPUs, at the last code commit:
 - `--stitch-rotate-degrees=12.345678` over that game was refused with the angle
   NVIDIA would be given, 12.3457, and left the game byte for byte.
 - With the same edit for 2.4999999 degrees Play was refused the same way, with
-  2.5, before the calibration reserved anything. Stitched playback without an
-  ice mask played at that angle: every frame is checked against the output the
-  launch names, and a stitcher given the angle through a stream's six digits
-  would have turned by 2.5. No mask was made.
+  2.5, before the calibration reserved anything, and so was Stitched playback
+  that makes the ice mask. Stitched playback without an ice mask played at that
+  angle: every frame is checked against the output the launch names, and a
+  stitcher given the angle through a stream's six digits would have turned by
+  2.5. No mask was made.
+
+`amd_one_pass_calibration_test` holds the pending calibration. It makes the
+mask-only state by hand, as the desktop leaves it when it invalidates the rink
+mask alone, with the unrotated output still named, and launches it at 3 degrees
+with a mask of a selected time and at 5 with an automatic one. On both GPUs
+each launch dropped the old output, made the mask, recorded its rotation and
+played, with the alignment and its owner kept.
 
 The NVIDIA CLI saved a copy of `caha-golden-bears` at 3 degrees on the RTX
 4090 with the scoreboard off. Corners were then written into its saved
@@ -1764,15 +1826,27 @@ a game. The two Radeons made the same three masks byte for byte. Four of the
 five leaves that differ describe the mask's pixels and the frame it was made
 from (`rink.ice_contours_combined_bbox`, `rink.ice_contours_mask_centroid`,
 `rink.mask_frame.input_id`, `rink.mask_frame.sources`). At the same recording
-time AMD's timed mask pass takes the camera pair one frame later than NVIDIA's,
-633.883 and 633.867 s into the chapters against 633.867 and 633.833 s, which is
-that pass's own difference and was there before this launch could reach it. The
-fifth is
+time the two backends' timed mask passes do not take the same pair of camera
+frames: AMD's are 633.883 and 633.867 s into the two chapters, one frame apart,
+and NVIDIA's 633.867 and 633.833 s, two frames apart, so AMD's frame is one
+later for one camera and two for the other. That pairing is the mask pass's own
+and older than this launch. The fifth is
 `hstream_ui.stitching_calibration.backend_generation.stitch_frame_time`, which
 AMD's calibration entry writes into every game it reserves.
 
-The lifecycle harness ran on the rotated copy on both GPUs. With the standard
-CLI the limit, quit, three-archive, saved-scoreboard, rink-framing, seek,
+A launch stopped in its mask pass was followed across the backends as well. The
+AMD launch at 7 degrees on the RX 9060 XT, ended by SIGTERM as its mask pass
+began, left no output name, no mask, the mask pending, the alignment and its
+owner, and the record 7. On that state the launch at 7 and the launch at the
+game's own 3 each made the mask and played, with the AMD CLI on the RX 9060 XT
+and with the NVIDIA CLI on the RTX 4090, and after each the two backends' saved
+settings agree in 176 of 180 leaves, the four being the mask's own description.
+
+The lifecycle harness ran on the rotated copy on both GPUs with the change
+that brought the saved rotation to the shared graph
+([https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678)),
+and not again since a launch at another rotation makes the mask. With the
+standard CLI the limit, quit, three-archive, saved-scoreboard, rink-framing, seek,
 runtime-control, telemetry and rink-map cases pass, and with
 `hstream-cli-streaming` the stitched archive's cases as well. The rink-framing
 case passes there without an adjustment (`"apart": 0.0`), so it shows the
@@ -1791,10 +1865,12 @@ The preview cases fail on the size they expect of the Stitched preview, as
 they do on an unrotated game
 ([Seen along the way](gpu-backend-parity-design.md#seen-along-the-way)).
 
-`amd_one_pass_calibration_test`, `amd_managed_telemetry_test` and
-`amd_calibration_graph_test` build sources this change touches and passed on
-both GPUs at the same commit. So did `amd_stitched_playback_test`, which plays
-Stitched at 7.5 degrees, inside `make test-amd-video`.
+`amd_one_pass_calibration_test` and `amd_managed_telemetry_test` run the CLI's
+calibration entry and its launch, and passed on both GPUs with the launch at
+another rotation in place. `amd_calibration_graph_test`, and
+`amd_stitched_playback_test`, which plays Stitched at 7.5 degrees inside
+`make test-amd-video`, passed on both GPUs with the change named above; the
+launch at another rotation changes nothing they build.
 
 ## Shared Program configuration
 
