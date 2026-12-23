@@ -97,6 +97,9 @@ constexpr bool kStreamingByDefault = false;
 #endif
 static_assert(std::atomic<int>::is_always_lock_free, "Signal cancellation requires lock-free atomics");
 std::atomic<int> interrupted{0};
+// A stop the calibration read from the game's owner. It stays read: the owner's record is asked
+// through a lock that does not wait, and a later look can find it busy.
+std::atomic<bool> owner_stop_read{false};
 void Stop(int signal) {
   // SIGINT is the desktop's graceful Stop. SIGTERM (including parent death)
   // always cancels, and a later SIGINT must never downgrade that cancellation.
@@ -260,7 +263,12 @@ hm::program::ProgramCalibrationRequest Calibrate(
   using hm::program::AmdCalibrationPass;
   using Cleanup = hm::stitching::StitchingCalibrationCleanup;
   const auto cancelled = [] {
-    return interrupted.load(std::memory_order_relaxed) || hm::game_operation::CancellationRequested();
+    if (interrupted.load(std::memory_order_relaxed) || owner_stop_read.load(std::memory_order_relaxed))
+      return true;
+    if (!hm::game_operation::CancellationRequested())
+      return false;
+    owner_stop_read.store(true, std::memory_order_relaxed);
+    return true;
   };
   const auto check = [&] {
     if (cancelled())
@@ -842,7 +850,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       // failure for a cancellation and neither does the NVIDIA application, and the desktop
       // presents a failed record as a failed calibration to the operator who pressed Stop.
       const bool stopped = absl::IsCancelled(failure.status) &&
-          (interrupted.load(std::memory_order_relaxed) || hm::game_operation::CancellationRequested());
+          (interrupted.load(std::memory_order_relaxed) || owner_stop_read.load(std::memory_order_relaxed));
       if (!stopped)
         g_print("HSTREAM_CALIBRATION stage=calibration status=failed message=%s\n", failure.what());
       throw;
