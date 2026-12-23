@@ -96,7 +96,7 @@ rest is from the configuration and the code that reads it:
 | Detector precision | FP32, a TensorRT engine for batch 2 | FP32, a MIGraphX program, cache entry `231111c86a5242f8c4a0932666753e058644bc91f0f38ab89038462aca874e2b` |
 | Memory profile | `runtime.gpu_memory_profile: auto` gives the standard profile on a 24 GB card. A card of 8 GB or less gets the low one: an FP16 detector at batch 1 and smaller pools | Not read. The stitch workspace is the compact one, which is the baseline's `runtime.amd.compact_stitch_workspace` |
 | Object tracker | NvDCF, the SDK's `config_tracker_NvDCF_perf.yml` | `NativeTracker`, tuned by `runtime.amd.tracker` |
-| Archive video | HEVC Main, 8 bits, limited range, 29,505.5 kbit/s asked for, 3,608 to 3,610 frames | HEVC Main 10, 10 bits, full range, 29,372 kbit/s asked for, 3,597 frames |
+| Archive video | HEVC Main, 8 bits, limited range, 29,505.5 kbit/s asked for, 3,597 frames | HEVC Main 10, 10 bits, full range, 29,372 kbit/s asked for, 3,597 frames |
 | Archive file | `program_4k_output-with-audio.mkv`, the working file that publication would turn into an MP4 | `program_4k_output.mp4` |
 | Archive audio | AAC-LC, stereo, 48 kHz | AAC-LC, stereo, 48 kHz, 192 kbit/s, from the camera with the smaller synchronisation offset, which is the right one |
 | Drawn into the picture | The watermark | Nothing |
@@ -312,9 +312,9 @@ inference, tracking, cropping, audio and encoding use the full Program gate.
   read 94 °C under them, so heat is the likely reason; nothing here isolates
   it. Start a set on a host that has settled, and measure a base and a head
   one after the other.
-- `-t 60` ends the AMD run after 3,597 frames and the NVIDIA run after 3,608
-  to 3,610, so the two archives are not the same length, and NVIDIA's is not
-  the same length each time.
+- `-t 60` ends both runs after 3,597 frames. Before a bounded run held its
+  count, the NVIDIA run ended after 3,599 to 3,646, and not after the same
+  number each time.
 
 ## Native configurator comparison
 

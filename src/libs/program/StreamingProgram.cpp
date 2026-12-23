@@ -27,6 +27,7 @@
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/gst-plugins/gst-telemetry-replay/TelemetryReplayElement.h"
+#include "hstream/src/libs/media/ClipFrames.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/PipelineInspector.h"
@@ -1140,12 +1141,26 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     };
     Require(routes.register_route(name, std::move(route)), "Cannot register the preview route of " + name);
   }
-  // A seek ends one run of pairs and starts another. These are the pairs and
-  // the video time of the runs before the current one, and the video time of
-  // the current one: from its first pair to the end of the last pair the
-  // source was given, on the recording's clock.
+  // A seek ends one run of pairs and starts another. These are the pairs of
+  // the runs before the current one.
   uint64_t earlier_frames = 0;
-  GstClockTime earlier_video = 0, covered = 0;
+  // Which frames a bounded run holds: docs/gpu-backend-parity-design.md. A
+  // time limit counts the pairs the run delivers, before and after its seeks.
+  // A clip end is a place: the run delivers no pair that lies as many frames
+  // or more after its first pair.
+  const auto bounded_frames = [&](GstClockTime length) {
+    const auto count = media::ClipFrameCount(length, pair_rate_n, pair_rate_d);
+    Require(count.has_value() && *count, "The run's length has no frame count at the cameras' rate");
+    return *count;
+  };
+  // Zero where the run has no such bound.
+  const uint64_t limit_frames = !r.clip_end && r.limit ? bounded_frames(*r.limit) : 0;
+  const uint64_t clip_frames = r.clip_end ? bounded_frames(*r.clip_end - r.start) : 0;
+  const auto clip_place = [&](GstClockTime time) {
+    const auto place = media::ClipFramePlace(time - first_time, pair_rate_n, pair_rate_d);
+    Require(place.has_value(), "A pair has no place on the run's frame clock");
+    return *place;
+  };
   // Where the run stands, from its start, on the recording's clock: the end
   // of the last pair the source was given, or the place a seek answered. A
   // jump counts from here. The outputs report a pair's end on their own
@@ -1211,9 +1226,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     {
       std::unique_lock lock(mutex);
       earlier_frames += observed.frames;
-      earlier_video += covered;
       observed.frames = observed.ended = observed.discarded = submitted = 0;
-      covered = 0;
       std::fill(accepted.begin(), accepted.end(), 0);
       bus_reserved = true;
       changed.wait(lock, [&] { return !bus_read; });
@@ -1701,6 +1714,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       reason = "end-boundary";
       break;
     }
+    // A seek can put the run at or past its clip's last frame.
+    if (clip_frames && clip_place(next_pair->time) >= clip_frames) {
+      reason = "end-boundary";
+      break;
+    }
     auto next = source->PushNext(&timing);
     {
       std::lock_guard lock(mutex);
@@ -1708,17 +1726,16 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     }
     if (!Take(std::move(next)))
       break;
-    covered = timing.time - origin + timing.duration;
     stands = timing.time + timing.duration - r.start;
-    const auto completed = earlier_video + covered;
     ++submitted;
     next_preview_time = timing.time - origin + 1;
     Check(publish_preview_ready());
-    if (r.clip_end && timing.time >= *r.clip_end) {
+    // This pair was the clip's last, or the last the time limit allows.
+    if (clip_frames && clip_place(timing.time) + 1 >= clip_frames) {
       reason = "end-boundary";
       break;
     }
-    if (!r.clip_end && r.limit && completed >= *r.limit) {
+    if (limit_frames && earlier_frames + submitted >= limit_frames) {
       reason = "time-limit";
       break;
     }

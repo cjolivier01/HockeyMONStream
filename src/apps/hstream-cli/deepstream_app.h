@@ -43,6 +43,7 @@
 
 #include "configurator.h"
 
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -238,6 +239,10 @@ struct _AppCtx {
   // Observes CPU metadata for every completed output, including shared buffers
   // whose metadata cannot be modified by the overlay callbacks.
   processed_output_callback processed_output_cb{nullptr};
+  // Pictures that have reached this pipeline's outputs since it was created: one for each buffer at the
+  // completed-output probe, whether or not the application accounts for it. A bounded run ends its sources
+  // only once every picture it delivered is counted here.
+  std::atomic<guint64> completed_output_pictures{0};
   element_message_callback element_message_cb{nullptr};
   // Selection receipts outlive their bus so reconstruction cannot discard an
   // accepted operator change before the main context records its replay state.

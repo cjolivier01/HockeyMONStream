@@ -249,6 +249,12 @@ gboolean append_plugin_properties_from_yaml_impl(
         std::cerr << "Private plugin property value for '" << property.name << "' must not contain '=' or ';'\n";
         return FALSE;
       }
+      // The settings are handed to the element as one C string: a NUL would end them there, ahead of everything
+      // written after it.
+      if (property.name.find('\0') != std::string::npos || property.value.find('\0') != std::string::npos) {
+        std::cerr << "Private plugin property '" << property.name.c_str() << "' must not contain a NUL character\n";
+        return FALSE;
+      }
     }
     properties->push_back(std::move(property));
   }
