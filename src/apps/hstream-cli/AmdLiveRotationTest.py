@@ -924,39 +924,61 @@ def main():
             assert waited >= slow_ms, ("The epoch did not wait for the run's first frame to read its mask", waited)
             times["u4"] = dict(answer_s=answered, checked_ms=checked, waited_ms=waited)
 
+            def refused_waiting(name, degrees, words, slow_ms, mark, abort_after=None):
+                """An epoch sent 0.3 s after `ready` into a run whose first frame is `slow_ms` in the stitcher
+                and as long at the mask's reader. The epoch is refused with `words` while it waits, the stitcher
+                is given nothing, and the desktop takes its authorization back. `mark` is an option of the
+                launch's own, by which the run is found where it is to be aborted, `abort_after` seconds on."""
+                before, rotation = game.picture(), game.rotation()
+                desk, state = Desk(desk_tool, game.directory, env), {}
+
+                def turn(_):
+                    state["epoch"], authorized = desk.authorize(degrees, name)
+                    assert authorized, state
+                    time.sleep(0.3)
+                    if abort_after:
+                        state["abort"] = threading.Timer(
+                            abort_after, lambda: os.kill(started_with(mark)[0], signal.SIGTERM))
+                        state["abort"].start()
+                    return "@set-properties " + EPOCH + state["epoch"]
+
+                def taken_back(line):
+                    assert words in line, line
+                    assert desk.ask("rollback " + name) == "rolled-back %s restored=none" % name
+                    return None
+
+                steps = [
+                    ("HSTREAM_AMD_PREPARATION state=ready", turn),
+                    (line_starting("runtime command failed: hmstitcher0 stitched-output-epoch: "), taken_back),
+                ] + ([] if abort_after else [(after_frames(10), "@quit")])
+                try:
+                    code, log, taken = dialogue(
+                        launch(mark), dict(env, HM_TEST_FIELD_MASK_PRE_DECODE_DELAY_MS=str(slow_ms)), steps)
+                finally:
+                    if "abort" in state:
+                        state["abort"].join()
+                    desk.close()
+                text = "".join(log)
+                assert taken == len(steps), (name, "stopped at step", taken, text[-5000:])
+                assert code == (143 if abort_after else 0) and SHARED_GRAPH in text, (name, code, text[-5000:])
+                assert game.rotation() == rotation and game.picture() == before and not game.pending(), (
+                    name, game.saved()["rink"])
+                assert not masks_made(log) and not said(log, "HSTREAM_AMD_ROTATION "), (
+                    name, "A refused epoch did something", said(log, MASK_MADE), said(log, "HSTREAM_AMD_ROTATION "))
+                assert "runtime property " + EPOCH not in text, (name, "A refused epoch was acknowledged")
+                return frames(log)
+
             # The wait has the run's deadline for an operation. With that at two seconds and the first load at
-            # four, the epoch is refused by name when the deadline has run out, the stitcher was given nothing,
-            # the desktop takes its authorization back, and the run plays on.
-            before, rotation = game.picture(), game.rotation()
-            desk, state = Desk(desk_tool, game.directory, env), {}
-
-            def turn(_):
-                state["epoch"], authorized = desk.authorize(11, "u5")
-                assert authorized, state
-                time.sleep(0.3)
-                return "@set-properties " + EPOCH + state["epoch"]
-
-            def taken_back(line):
-                assert "the frames before it did not reach the rink mask's reader in time" in line, line
-                assert desk.ask("rollback u5") == "rolled-back u5 restored=none"
-                return None
-
-            steps = [
-                ("HSTREAM_AMD_PREPARATION state=ready", turn),
-                (line_starting("runtime command failed: hmstitcher0 stitched-output-epoch: "), taken_back),
-                (after_frames(10), "@quit"),
-            ]
-            try:
-                log = played(dialogue(launch("--options=runtime.amd.operation_timeout_ms=2000"),
-                                      dict(env, HM_TEST_FIELD_MASK_PRE_DECODE_DELAY_MS="4000"), steps),
-                             steps, "an epoch whose wait ran out")
-            finally:
-                desk.close()
-            assert game.rotation() == rotation and game.picture() == before and not game.pending(), game.saved()["rink"]
-            assert not masks_made(log) and not said(log, "HSTREAM_AMD_ROTATION "), (
-                "A refused epoch did something", said(log, MASK_MADE), said(log, "HSTREAM_AMD_ROTATION "))
-            assert "runtime property " + EPOCH not in "".join(log), "A refused epoch was acknowledged"
-            times["u5"] = dict(frames=frames(log))
+            # four, the epoch is refused by name when the deadline has run out, and the run plays on.
+            times["u5"] = dict(frames=refused_waiting(
+                "u5", 11, "the frames before it did not reach the rink mask's reader in time", 4000,
+                "--options=runtime.amd.operation_timeout_ms=2000"))
+            # A run that is aborted while the epoch waits: the epoch is refused, and neither set nor acknowledged
+            # ahead of the run's end. The first load is three seconds here, and the signal comes 4.5 s after
+            # `ready`, between the frame's leaving the stitcher and its mask.
+            times["u6"] = dict(frames=refused_waiting(
+                "u6", 13, "the Program graph has stopped", 3000,
+                "--options=runtime.amd.operation_timeout_ms=30002", abort_after=4.2))
             return times
 
         def end_deadline():

@@ -2535,7 +2535,9 @@ GPUs:
   (`HM_TEST_FIELD_MASK_PRE_DECODE_DELAY_MS`, the stitching library's own test
   delay), the epoch's answer waited for the run's first frame to have its
   mask. With those reads at four seconds and the run's deadline at two, the
-  epoch was refused by name, nothing was made, and the run played on.
+  epoch was refused by name, nothing was made, and the run played on. With
+  the run aborted by a signal while the epoch waited, the epoch was refused
+  and neither set nor acknowledged ahead of the run's end.
 - Two rotations with a stitched archive, the second asked for as the first
   one's mask was published: both archives hold every played frame.
 - A rotation of a game whose mask is of the first frame, not of a selected
