@@ -48,7 +48,8 @@ cc_library(
 cc_library(
     name = "audio_playlist",
     srcs = ["AudioPlaylist.cpp"],
-    hdrs = ["AudioPlaylist.h"],
+    # AudioCoverage.h is the arithmetic of a watermark for this playlist. Only the AMD runners include it.
+    hdrs = ["AudioPlaylist.h", "AudioCoverage.h"],
     include_prefix = "hstream/src/libs/media",
     deps = [":mp4_audio_reader", ":mp4_video_track"],
 )
@@ -56,6 +57,19 @@ cc_library(
 cc_test(
     name = "audio_playlist_test",
     srcs = ["AudioPlaylistTest.cpp"],
+    deps = [":audio_playlist", ":test_mp4"],
+)
+
+cc_test(
+    name = "audio_coverage_test",
+    srcs = ["AudioCoverageTest.cpp"],
+    deps = [":audio_playlist"],
+)
+
+# The same watermarks read from a playlist of recordings ffmpeg makes.
+cc_test(
+    name = "audio_coverage_playlist_test",
+    srcs = ["AudioCoveragePlaylistTest.cpp"],
     deps = [":audio_playlist", ":test_mp4"],
 )
 

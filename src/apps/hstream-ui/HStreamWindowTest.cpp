@@ -21632,10 +21632,26 @@ int e2e_playback_timeout_ms() {
 }
 
 #ifdef HSTREAM_USE_HIP
-// The ordinary AMD runner answers these controls in its Program preview.
+// HSTREAM_AMD_PROGRAM_RUNNER=streaming asks the CLI the desktop starts for the shared graph: the desktop hands
+// its environment to that CLI. The same variable selects what this case expects of the runner.
+bool amd_streaming_runner_requested() {
+  return qEnvironmentVariable("HSTREAM_AMD_PROGRAM_RUNNER") == "streaming";
+}
+
+// Either AMD runner answers these controls in its Program preview. The default runner has no other channel.
+// The shared graph shows the panorama on Stitched and a camera's picture on its tab.
 bool exercise_amd_program_preview_controls(
-    HStreamWindow* window, QCheckBox* render, QTabWidget* tabs, QWidget* surface) {
+    HStreamWindow* window,
+    QCheckBox* render,
+    QTabWidget* tabs,
+    QWidget* surface,
+    bool streaming) {
   const auto ready = [&] { return surface->property("previewRendererState").toString() == "ready"; };
+  // A selection is answered ready by a picture newer than it, drawn after the pictures the runner already held.
+  // Software GL on a virtual display draws about two a second, and the shared graph holds more of them than the
+  // default runner: its answer took 10.5 s there, the default runner's 6.3 s. The shared graph gets the 30 s
+  // the desktop itself waits for a first frame before it asks again; the default runner keeps its 10 s.
+  const int first_frame_ms = streaming ? 30000 : 10000;
   auto* boxes = require_child<QCheckBox>(window, "showPlayerTrackingCheck");
   if (!boxes)
     return false;
@@ -21652,7 +21668,7 @@ bool exercise_amd_program_preview_controls(
           "Render off must receive its native acknowledgment"))
     return false;
   render->setChecked(true);
-  if (!expect(QTest::qWaitFor(ready, 10000), "Render on must present a fresh Program frame"))
+  if (!expect(QTest::qWaitFor(ready, first_frame_ms), "Render on must present a fresh Program frame"))
     return false;
   const auto before_boxes_off = window->completeLogText().size();
   boxes->setChecked(false);
@@ -21666,12 +21682,62 @@ bool exercise_amd_program_preview_controls(
               10000),
           "Player boxes off must reconcile without a timeout"))
     return false;
+  if (streaming) {
+    // The shared graph also draws the play tracker's own drawing and the ice mask, each when the desktop asks.
+    auto* play = require_child<QCheckBox>(window, "showPlayTrackingCheck");
+    auto* rink = require_child<QCheckBox>(window, "showRinkMaskCheck");
+    if (!play || !rink)
+      return false;
+    const auto applied = [&](const char* layers) {
+      const auto from = window->completeLogText().size();
+      return [window, from, text = QString("preview overlays %1 apply=live").arg(layers)] {
+        return window->completeLogText().mid(from).contains(text);
+      };
+    };
+    const auto play_on = applied("players=0 play=1 rink=0");
+    play->setChecked(true);
+    if (!expect(QTest::qWaitFor(play_on, 10000), "The shared graph must apply the Play layer live"))
+      return false;
+    const auto rink_on = applied("players=0 play=1 rink=1");
+    rink->setChecked(true);
+    if (!expect(
+            QTest::qWaitFor(rink_on, 10000) &&
+                QTest::qWaitFor(
+                    [&] { return window->completeLogText().contains("rink mask overlay loaded channel=program"); },
+                    30000),
+            "The shared graph must apply the Rink layer live and load the saved mask"))
+      return false;
+    const auto both_off = applied("players=0 play=0 rink=0");
+    play->setChecked(false);
+    rink->setChecked(false);
+    if (!expect(QTest::qWaitFor(both_off, 10000), "The shared graph must take the Play and Rink layers off again"))
+      return false;
+  }
   tabs->setCurrentIndex(1);
-  if (!expect(
+  if (streaming) {
+    const auto presents = [&](int tab, const char* name, const char* channel) {
+      auto* shown = require_child<QWidget>(window, name);
+      if (!shown)
+        return false;
+      tabs->setCurrentIndex(tab);
+      return expect(
           QTest::qWaitFor(
-              [&] { return window->logText().contains("GPU preview unavailable channel=stitched"); }, 10000),
-          "Unported preview channels must report unavailable"))
+              [&] {
+                return shown->property("previewRendererState").toString() == "ready" &&
+                    window->logText().contains(QString("GPU preview ready channel=%1 ").arg(channel));
+              },
+              first_frame_ms) &&
+              !window->logText().contains(QString("GPU preview unavailable channel=%1").arg(channel)),
+          std::string("The shared graph must present a native frame on ") + channel);
+    };
+    if (!presents(1, "stitchedPreviewSurface", "stitched") || !presents(2, "camera1PreviewSurface", "source0"))
+      return false;
+  } else if (!expect(
+                 QTest::qWaitFor(
+                     [&] { return window->logText().contains("GPU preview unavailable channel=stitched"); }, 10000),
+                 "Unported preview channels must report unavailable")) {
     return false;
+  }
   const auto previous_generation = surface->property("previewRendererGeneration").toULongLong();
   tabs->setCurrentIndex(0);
   if (!expect(
@@ -21679,7 +21745,7 @@ bool exercise_amd_program_preview_controls(
               [&] {
                 return ready() && surface->property("previewRendererGeneration").toULongLong() > previous_generation;
               },
-              10000),
+              first_frame_ms),
           "Returning to Program must restore a newly acknowledged native frame"))
     return false;
   return true;
@@ -21717,6 +21783,7 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
   const bool archives = qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_ARCHIVES");
   const bool capture = qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_TELEMETRY");
   const bool render_preview = !qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_NO_PREVIEW");
+  const bool streaming = amd_streaming_runner_requested();
   if (!expect(render_preview || capture, "AMD playback without a preview must exercise telemetry capture"))
     return false;
   // On GStreamer 1.24 an unrestricted ALSA null device can hang while probing DSD rates.
@@ -21820,12 +21887,15 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
                 frame_count() > frames_at_cancel && !window->completeLogText().contains("pipeline stop requested"),
             "Canceling Stop must keep checked Play processing frames"))
       return false;
-  } else if (!exercise_amd_program_preview_controls(window, render, tabs, surface)) {
+  } else if (!exercise_amd_program_preview_controls(window, render, tabs, surface, streaming)) {
     return false;
   }
+  // The default runner counts the tracks of each frame in its record. The shared graph's record has no count:
+  // its run says how many track observations it made when it completes, below.
   if (!expect(
           (!render_preview || target->geometry() == target->parentWidget()->rect()) &&
-              (capture || QRegularExpression("HSTREAM_AMD_FRAME .* tracks=[1-9]").match(window->logText()).hasMatch()),
+              (capture || streaming ||
+               QRegularExpression("HSTREAM_AMD_FRAME .* tracks=[1-9]").match(window->logText()).hasMatch()),
           "AMD desktop playback must fill its native target and retain detected tracks"))
     return false;
   activate(stop, true, capture || archives ? QMessageBox::YesRole : QMessageBox::NoRole);
@@ -21833,6 +21903,13 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
           QTest::qWaitFor([&] { return window->pipelineStateText() == "STOPPED"; }, 30000) &&
               window->completeLogText().contains("pipeline finished exit=0 status=normal"),
           "AMD desktop Stop must drain successfully"))
+    return false;
+  if (streaming && !capture &&
+      !expect(
+          QRegularExpression("HSTREAM_AMD_COMPLETE frames=[1-9][0-9]* track-observations=[1-9]")
+              .match(window->completeLogText())
+              .hasMatch(),
+          "The shared graph must complete with frames and track observations"))
     return false;
   if (archives) {
     const auto finished = [&] {

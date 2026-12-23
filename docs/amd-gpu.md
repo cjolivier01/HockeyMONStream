@@ -2253,9 +2253,12 @@ it. Every box is where the recording says. The figure is the first of the two
 foreground people above, tracked from the sample after its score first
 reaches 0.7. On the unrotated copy the case passes through the shared graph
 on both GPUs.
-The preview cases fail on the size they expect of the Stitched preview, as
-they do on an unrotated game
-([Seen along the way](gpu-backend-parity-design.md#seen-along-the-way)).
+The preview cases failed on the size they expected of the Stitched preview,
+as they did on an unrotated game
+([Seen along the way](gpu-backend-parity-design.md#seen-along-the-way)). The
+cases were given the runner's sizes since
+([the desktop's cases on the shared graph](gpu-backend-parity-design.md#the-desktops-cases-on-the-shared-graph))
+and have not been run on a rotated game again.
 
 `amd_one_pass_calibration_test` and `amd_managed_telemetry_test` run the CLI's
 calibration entry and its launch, and passed on both GPUs with the launch at
@@ -2795,9 +2798,101 @@ copies a video surface.
 the same video-track origins/durations as `VaVideoPlaylist`. It trims audio tails,
 fills gaps inside a valid audio track with silence, and rounds each video-clock
 boundary once to the nearest audio sample (at most half a sample of error).
-The CLI drains it only through the completed pair's end. Seeks discard pending
+The CLI drains it pair by pair, no further than the completed pair needs; the
+next paragraphs say to which sample. Seeks discard pending
 PCM and rebind the selected chapter; errors retire the owner. Audio enabled
 without an audio track is an error, rather than a silently muted output.
+
+A pair is given the track up to the sample nearest its picture's end. A
+timeline's audio therefore runs to within half a sample of each picture's
+end, on either side. At 60000/1001 pairs a second and 48 kHz a picture is
+800.8 samples long: a timeline's first pair is given 800 at one position in
+five, which end 16.7 µs before its picture does. How many of a timeline's
+pictures end after the audio given so far goes with where the timeline
+begins: none to four in five, by the five places a first pair can have on
+the sample clock, and two in five over those places. From 15,637,505 ns,
+where a run from the reference recording's start begins, it is four in five;
+from the pair at 60,008,904,171 ns it is none. An archive
+holds the same samples either way, since the next pair begins with the sample
+that was left. A paced preview did not show them alike: `common/PacedPlayback`
+presents a picture once audio up to the picture's end has been admitted, so
+such a picture waited for the next pair's audio. In playback that cost one
+pair's time. An owner that waits for a picture's draw before it gives the
+next pair waits for audio only it could give. The diagnostic frame capture
+(`@capture-preview-frame`, `program/PreviewFrameCapture`) waits that way.
+Where a timeline began on such a position, at a run's first pair or after a
+seek, a capture that came before the second pair had no picture for the
+thirty seconds of its bound. With the sink as it was before an output waited
+in PAUSED for its timeline's first picture, the mapping's own bound
+(`runtime.local_playback.mapping_timeout_ms`, thirty seconds as well) ran
+too and could end the output in the same moment with `Could not preserve
+paced audio/video presentation`.
+
+A paced preview with audio is now given, with each pair, every sample that
+begins before the pair's picture ends: the timeline's samples up to the first
+sample boundary at or past that end. `media/AudioCoverage.h` has the count
+(`CoveringAudioSamples`) and the `AudioPlaylist::ReadUntil` watermark that
+reads to it (`CoveringAudioWatermark`). The count is taken from the
+timeline's first sample, so it is the nearest sample's or one more, it never
+drifts by a sample, and no sample is given twice. The shared graph's bridge
+has a playlist of its own and reads to that watermark when its output is a
+paced preview with audio. The default runner has one playlist for all its
+outputs. It reads to the nearest sample for all of them, as before, and then
+the one sample more where there is one: the preview and a discard output take
+it at once, and an archive takes it with the next pair. Every archive
+therefore still ends at the sample nearest its last picture's end, with a
+paced preview beside it or without, and its last AAC packet and its edit are
+what they were. An unpaced preview, an archive and a discard output of the
+shared graph, and a run without audio read as before.
+
+`audio_coverage_test` holds the count and the watermark for 60000/1001,
+30000/1001, 25, 30, 50 and 60 pairs a second at 8, 44.1, 48 and 96 kHz, over
+more than a minute of pairs from thirteen origins, as each runner times its
+pairs: the audio ends at or past its picture's end and less than a sample
+past it, the watermark reads to exactly that count and never goes back, and
+the block the mapping is given last ends at or past the picture's end as the
+mapping reads it. `audio_coverage_playlist_test` reads the same watermarks
+from a real playlist. `va_program_bridge_test` gives a paced preview one
+picture at such a position and no second one, at a timeline's start and
+after a seek, and the picture is drawn. The lifecycle case `paced_audio`
+plays a paced preview with a discard output beside it through five seeks to
+five pair positions in a row, on either runner, and reads the mapping's own
+log (`GST_DEBUG=paced-playback:6`): every picture but a timeline's last
+three, whose audio a seek can flush on its way, has an admitted end of audio
+at or past its own end and within a sample of it. It then writes an
+archive of six pairs from the position that was short, alone and beside the
+paced preview: both end before their pictures do, as the nearest sample
+leaves them, and hold the same audio packets. The run beside the preview
+starts on that position, and all six of its pictures are held to the same
+rule.
+
+Two cases are left in which a paced picture's own pair does not let it
+through. The
+mapping admits audio where it reaches the device's sink, after the conversion
+to the device's format and rate. A device that does not take the track's
+sample rate puts a resampler there, which keeps back the end of what it was
+given until more arrives, and then every picture waits, at any position.
+ALSA's null device, the `default` device through its `plug` layer and
+PipeWire take the track's rate as it is; a raw `hw:` device of another rate
+would not, and nothing in the runners makes up for it. The other is the last
+picture of a recording: `AudioPlaylist::ReadUntil` stops at the playlist's
+duration, so where the covering sample lies past the recording's end that
+picture has none to take and goes through at the stream's end, as before.
+
+On the shared graph a pair's last sample can still wait for the next
+picture, where a picture no longer does. Where a picture's end, cut at the
+nanosecond, lies less than a nanosecond past a sample's start, the covering
+count takes that sample, and in the bridge's single block the mapping gives
+it a time equal to the picture's end and keeps it for the next picture. The
+picture is drawn, and a capture gets it. An owner that then gives no pair
+for `runtime.local_playback.mapping_timeout_ms` while it plays ends the
+output with `Could not preserve paced audio/video presentation`; a pause
+extends that bound. This is not new: with the nearest sample the same stall
+ended the output behind every short picture. The default runner gives that
+sample as a block of its own, whose time is the sample's own start, and does
+not wait there; the bridge could do the same. The review of this change
+counted 707,052 such samples among 39,252,960 pictures in the bridge's
+order, over eight frame rates and twelve sample rates.
 
 `ProgramAudioConfig` resolves generic/numbered native audio fields and underscore
 aliases by layer. It currently requires one source-linked block (`src=2`,
@@ -3185,24 +3280,27 @@ place, its first pair at `pipeline-pts-ns=0` when the command comes with the
 seek, and never a picture from before the seek: the sink's `ResetTimeline`
 leaves it holding none. The capture's own wait holds the thread that feeds
 the run, for up to the operation timeout, which is 30 s in the baseline. No
-test of this change reaches the bound; a paced run with sound can. The paced
+test of this change reaches the bound. A paced run with sound could, until
+a paced preview was given the audio that covers its picture
+([Program audio on AMD](#program-audio-on-amd)). The paced
 mapping
 (`common/PacedPlayback`, which both backends share) lets a picture through
 to the sink once sound up to the picture's end has been admitted, and a
-runner gives each pair the recorded sound up to the pair's end in whole
-samples: 801 or 800 of them at 48 kHz and 59.94 pictures a second. A
-timeline's first picture whose pair got 800 is 16.7 µs short of sound and
-goes through with the next pair's, and the next pair cannot come while the
-thread that feeds the run waits in the capture. A capture that reaches the
-runner between such a first pair and the second therefore waits out the
-bound and gets no picture, and at this change alone the run ends with it.
-The paced mapping waits for the same sound, with a bound of its own,
+runner gave each pair the recorded sound up to the sample nearest the pair's
+end: 801 or 800 of them at 48 kHz and 59.94 pictures a second. A
+timeline's first picture whose pair got 800 was 16.7 µs short of sound and
+went through with the next pair's, and the next pair could not come while the
+thread that feeds the run waited in the capture. A capture that reached the
+runner between such a first pair and the second therefore waited out the
+bound and got no picture, and with the sink as it was then the run ended
+with it.
+The paced mapping waited for the same sound, with a bound of its own,
 `runtime.local_playback.mapping_timeout_ms`, which the baseline also sets to
-30 s. The two waits begin within milliseconds of each other, and when the
-mapping's runs out the output fails: `Could not preserve paced audio/video
+30 s. The two waits began within milliseconds of each other, and when the
+mapping's ran out the output failed: `Could not preserve paced audio/video
 presentation ... Monitor audio mapping is invalid, unavailable or exceeded
 its bounded history`, at the capture's own call or straight behind its
-answer. By the runners' code the run then ends: the default runner on that
+answer. By the runners' code the run then ended: the default runner on that
 status or at its next surface, the shared graph when the preview's branch
 fails. That was read, not run. The review's two probes measured the output
 at the sink on the RX 9060 XT. One gave a first pair of 800 samples with
@@ -3211,19 +3309,19 @@ had failed, 3 of 3; with 801 samples the picture came in 5 to 7 ms. The
 other, with a first pair one sample short of another length, ended the same
 way in its run at 30 s and in seven with both bounds at 3 s. The
 mapping's bound stands still while the output's pipeline is asked to be
-PAUSED, and another change keeps an output there until its timeline's first
-picture has come (Related PR:
+PAUSED, and the pause protocol keeps an output there until its timeline's
+first picture has come (Related PR:
 https://github.com/cjolivier01/HockeyMONStream/pull/693). With it only the
-capture's bound runs: on the three changes merged the first probe had no
+capture's bound ran: on the three changes merged the first probe had no
 picture after 30.000 s, an output that went on and took the second pair, and
 the picture in a second capture, 3 of 3. That change's runs of the desktop's
 seek check on such a merge met it on the Radeon 780M in 2 of 10 runs, each a
 capture behind a seek: no picture after 30 s, and the run ended normally at
 the check's Stop. In this change's own seek runs 3 of 17
 seeks began with such a pair, and so did every run's own start, 7 of 7; each
-time the second pair reached the output before a capture did. The cause is
-being removed in a separate change, which gives each pair the sound up to
-its picture's end. In a paced preview the redraw presents the picture the
+time the second pair reached the output before a capture did. The cause was
+removed by giving a paced preview, with each pair, the sound up to its
+picture's end. In a paced preview the redraw presents the picture the
 sink has prepared for its next interval, up to one interval early
 (`gst_glimage_sink_redisplay`): the capture is that picture's, pixels and
 time. `va_program_sink_test` holds which picture that is, with a picture due
@@ -3981,7 +4079,10 @@ than cached startup; a private virtual X11 display and null ALSA device are
 sufficient for protocol qualification on a host whose software GL takes the
 preview's DMA-BUF pictures. rocky's does, with GStreamer 1.28.2 and Mesa 26.0.
 On ripper, with GStreamer 1.24.2 and Mesa 25.2, the preview's own pipeline ends
-as `not-negotiated` on such a display, and the check gets no picture. The
+as `not-negotiated` on such a display, and the check gets no picture. A
+headless compositor that renders on the card gives it one there: sway on its
+headless backend, with the GLES2 renderer on the AMD render node and Xwayland
+forced, whose X11 display the check is then given. The
 check plays to ALSA's `default` device. Where PipeWire is installed, its
 `alsa.conf.d` file makes itself `default` after anything an `ALSA_CONFIG_PATH`
 file that includes the system configuration says, and the check then needs a
@@ -3995,6 +4096,38 @@ null device stalls in GStreamer 1.24's DSD rate probe, including with a single
 `audiotestsrc` buffer. The telemetry-only check uses a PCM-only ALSA null
 device when `ALSA_CONFIG_PATH` is unset. An explicit audio configuration
 takes precedence.
+
+The same check runs against the shared graph.
+`HSTREAM_AMD_PROGRAM_RUNNER=streaming` in the desktop's environment reaches
+the CLI the desktop starts, which then runs the shared graph for that Play
+([how](#asking-the-standard-cli-for-the-shared-graph)). The check reads the
+same variable and expects what that runner answers. The Play and Rink layers
+are applied live, and the Rink layer loads the saved mask. The Stitched tab
+and the first camera's tab each present a native frame, where the default
+runner answers `unavailable`. The track observations are taken from the run's
+completion record, because the shared graph's frame record carries no count.
+Without the variable the check is the default runner's, as above. That holds
+for a game saved without a rotation: the check reads the variable alone, and
+the standard CLI gives a rotated game's launches to the shared graph, whose
+answers the check would then take for the default runner's (by the code; not
+run).
+
+On December 22 the check passed with the variable and without it on the
+RX 9060 XT, on the headless compositor above, and on the Radeon 780M, on a
+virtual display, each with five selections of outputs: the preview and its
+controls alone, both archives, the database alone, the database with both
+archives, and the database with Render off. The three selections with the
+database run the shared graph either way, so without the variable the default
+runner played the first two and the shared graph the other three. A
+selection is answered `ready` by a picture newer than it, drawn after the
+pictures the runner already held. On the virtual display, where software GL
+draws about two pictures a second for either runner, Render on was answered
+after 6.3 s and eleven frame records by the default runner, and after 10.5 s
+and nineteen by the shared graph, which holds more pairs; on the RX 9060 XT's
+accelerated display the shared graph answered in 0.24 to 0.37 s and the
+default runner in 0.07 to 0.12 s. The check waits 30 s for the shared graph's
+answer, which is the desktop's own wait before it asks again, and 10 s for the
+default runner's.
 
 The native NVIDIA CLI's typed `set-tone-controls` transaction and
 `query-tone-controls` capability/readback are not implemented
@@ -4778,7 +4911,10 @@ game, the requested start, the time of the first sample, and the three
 configuration files the launch read. The application adds `referenced-files`,
 the text of the configuration files the settings name. It reads them during
 startup, before the mask review, and stores those three as the launch parsed
-them. The archive differs from the NVIDIA application's:
+them. Where the list also holds one of the three under another path and the
+same file name, as a tree of links gives it, that entry is taken out: a reader
+that looks a configuration up by its file name refuses two. The archive
+differs from the NVIDIA application's:
 
 - The first-party reader keeps the structural file's settings under the
   baseline's as one layer, archived as `defaults`. The NVIDIA application
@@ -5117,8 +5253,13 @@ runtime commands below describes: it answers every command the desktop
 sends, where the default runner answers most of them as commands it does not
 have. The NVIDIA CLI's typed `set-tone-controls` and `query-tone-controls`
 transaction, which the desktop does not use — its tone sliders are property
-commands — is still not implemented here. The desktop itself cannot yet start this runner for
-playback: it names an application YAML, which this entry point refuses. The cases that
+commands — is still not implemented here. The desktop cannot start this binary for
+playback: it names an application YAML, which this entry point refuses. It
+reaches the shared graph through the standard CLI, which takes that file: for
+a run that records telemetry or whose stitched output is rotated after
+stitching, and for any run when `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks
+for it
+([below](#asking-the-standard-cli-for-the-shared-graph)). The cases that
 qualify the previews launch the runner with the desktop's arguments and
 without that file.
 
@@ -5261,9 +5402,12 @@ The Stitched channel shows the whole panorama, where the desktop gave it a
 window. Its branch takes the picture the play tracker passes on, behind a tee,
 a queue of one and a batch demux, as the NVIDIA application's Stitched preview
 takes its picture there. The cropper reads the same picture, and neither
-writes to it or to its metadata. `FittedPreviewSize` fits the panorama inside
-the Program picture's size, in the panorama's shape and with even sides:
-3840x1012 for a 12348x3258 panorama beside a 3840x2160 Program picture. The
+writes to it or to its metadata. The panorama is shown in its own shape, as
+large as the desktop's budget for one preview allows
+(`hm::preview::NativePreviewSize` with `desktop_preview`, the low-memory
+budget on a card of 8 GiB or less) and with even sides: 7032x1900 for a
+12050x3258 panorama under the ordinary 512 MiB, and 1778x468 for a 12348x3258
+one under the low-memory 32 MiB. Program's size does not bound it. The
 branch's bridge averages the panorama down to that size on a P010 VA surface
 of its own. It draws the layers scaled to the whole panorama, and over them
 the brand mark and the mini-map, since the panorama carries neither. A second
@@ -5281,7 +5425,7 @@ packed RGB. A tee before the stitcher gives the pair of pictures to each
 channel's branch, which takes its camera's picture of the pair behind a queue
 of one and a batch demux. The stitcher reads the same pair, and neither writes
 to it or to its metadata. `VaProgramBridge::CreateCameraPreview` fits the
-picture inside the Program picture's size with `FittedPreviewSize`, on a VA
+picture inside the same preview budget, on a VA
 surface and a `VaProgramSink` of its own, in the channel's window. The
 picture has its camera's own size: the caps of the branch are the pair's, and
 name one size for two cameras that may differ. Nothing is
@@ -5463,6 +5607,77 @@ and again after a seek. The default runner's screen has no graph panel.
 
 Live input and alternate application YAMLs are outside this entry point. The
 default runner has the Program channel and the Players layer alone.
+
+### Asking the standard CLI for the shared graph
+
+`HSTREAM_AMD_PROGRAM_RUNNER` asks one launch of the ROCm CLI for a Program
+runner. `streaming` selects the shared graph. The standard CLI prints
+`HSTREAM_AMD_RUNNER runner=streaming
+selected-by=HSTREAM_AMD_PROGRAM_RUNNER` once, as soon as it has read that
+value, so that an export someone forgot shows in the run's output. Every
+launch of the standard CLI that reads `streaming` prints it: a Program
+launch, also one that telemetry or a rotated output would have sent to the
+shared graph anyway, a calibration-only launch and a player frame scan, which
+run no Program runner, and a launch that is refused afterwards. The opt-in binary never prints it. `default`, an empty
+value and no variable ask for nothing, and none of them forces the default
+runner: the opt-in binary runs
+the shared graph, and the standard CLI runs it where the run records
+telemetry or its stitched output is rotated after stitching, and the default
+runner otherwise. Any other value fails a Program
+launch, a calibration-only one and a player frame scan, by the variable's
+name, in either binary, before the launch reads the game or claims it
+(`program/ProgramRunner`, `runner_test`; the scan's launch was tried by hand
+and no case holds it). The lifecycle case `runner_variable` holds the game's
+ownership lock for that launch, which a launch needs to read the saved
+configuration and to claim, and fails if the launch is seen at the lock. The
+cleaner and the benchmarks never read the variable. The desktop hands its
+environment to the CLI it starts, so one build serves both runners: the
+desktop's check above, and
+`//src/apps/hstream-cli:amd_program_lifecycle_streaming_test`, which is the
+lifecycle harness with `--request-streaming`. On a game that sends its
+launches to the shared graph by itself, one saved with a post-stitch rotation,
+the harness takes `--shared-graph` instead: the streaming runner's cases
+through the standard CLI with nothing asked for in the environment, so that
+the game is what selects the runner. That mode has no rule of its own: it is
+given to `amd_program_lifecycle_test` as a test argument
+(`--test_arg=--shared-graph`), on a copy of a game saved with a rotation, and
+with more time than the rule's own limit (`--test_timeout`). The variable is a
+switch for qualification. Which runner the standard CLI runs by default does not change.
+
+A launch the variable sends to the shared graph is the standard CLI's in
+everything else. It takes `-c`, as the desktop's launch needs, and without
+one reads `configs/ds_hockey_app_config.yaml`, where the opt-in binary refuses
+`-c` and reads `configs/amd_streaming_archive.yaml`. The two files sit under
+every other layer, the baseline included, and give the shared graph different
+settings where no layer above names one. The detector is not one of them: the
+baseline names `pipeline.primary-gie.config-file`
+(`config_infer_yolov8m_hockey_roles.yaml`, FP32), so a launch that names no
+detector, for a game that saves none, runs that one with either file. Both
+ROCm CLIs carry that file beside the two the structural files name.
+
+| Setting | `ds_hockey_app_config.yaml` | `amd_streaming_archive.yaml` |
+| --- | --- | --- |
+| `primary-gie.config-file` | names `config_infer_yolov8_hockey.yaml`, to no effect: the baseline's name outranks it | names `config_infer_yolov8_hockey_fp16.yaml`, to no effect likewise |
+| `hmstitcher.num-output-buffers` | 2 | 1 |
+| `hmplaycropper.num-output-buffers` | 3 | 1 |
+| `sink5.interpolation-method`, the stitched archive's filter | none | `default` |
+| `sink6.bitrate`, the 4K copy where the cameras state no bitrate | 45 Mbit/s | none |
+| Archive file names where no layer above names one | `program_8k_output.mkv` and its like, each written with `.mp4` in place of its extension; `container: 2` is not read from this layer | `program_output.mp4` and its like |
+
+The stitched archive is the row that refuses a launch. Its filter is the
+sink's own and nothing assumes one, so `ENCODE_STITCHED_FILE` through the
+standard CLI ends with `The stitched archive needs a scaling filter:
+pipeline.sink5.interpolation-method` until a launch, the user or the game
+names one. This was shown at the CLI: on the RX 9060 XT a launch with a
+telemetry directory named, which is what the desktop's **DriveGPT database**
+gives a launch, and a launch under the variable were each refused with that
+message, and the second wrote the archive once it named the filter. No
+desktop case selects the stitched archive. The desktop names neither the sink
+nor a filter, so its **Stitched archive** output with the database checked
+should end the same way, and if it does that is a defect of today's desktop.
+The lifecycle list holds both sides through the standard CLI: its stitched
+cases name the filter, and one launch without it is refused by that message
+before it plays a pair.
 
 ### Low-memory desktop preview budget
 
