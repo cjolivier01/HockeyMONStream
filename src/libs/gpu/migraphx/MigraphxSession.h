@@ -47,6 +47,10 @@ class MigraphxSession {
 
   size_t input_count() const;
   bool cache_hit() const;
+  // The compiled program's key in the model cache: a digest of the parsed
+  // model with its weights, the precision, the GPU and the loaded runtime
+  // libraries. Empty for a session compiled without a cache.
+  const std::string& cache_key() const;
   const Tensor& input(size_t index) const;
   size_t output_count() const;
   // Valid after a successful Enqueue; output storage may alias an input for

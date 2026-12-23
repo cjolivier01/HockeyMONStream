@@ -692,16 +692,17 @@ def picture_levels(archive):
     return mean, (sum((value - mean) ** 2 for value in pixels) / len(pixels)) ** 0.5
 
 
-def pause_and_resume(args):
+def pause_and_resume(args, env=None):
     """A launch that is paused at its twelfth pair, stopped for a second and resumed. Ten pairs on it is paused
-    again and, when it acknowledges that, resumed and asked to end in one write.
+    again and, when it acknowledges that, resumed and asked to end in one write. `env` is the launch's
+    environment where it is not the clean one.
 
     Returns its exit status, what it printed, the pairs it reported, how far the exchange got, which is
     `ending` once the run was asked to end, and the pairs it had reported when it acknowledged the second
     pause. The runner prints that acknowledgement after the record of every pair the source was given, so
     the count is the run's own and not how far this reader had come.
     """
-    process = subprocess.Popen(args, env=clean_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    process = subprocess.Popen(args, env=env or clean_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, bufsize=1)
     lines = queue.Queue()
 
@@ -1701,6 +1702,284 @@ def rink_map_case(cli, game, start, directory, case, streaming):
     print(json.dumps(dict(case=case, **measured)), flush=True)
 
 
+def recording_audio(game):
+    """The recorded audio a run of the saved game plays: its sample rate, and its camera's start in frames.
+
+    The track is the camera's whose saved synchronization offset is the smaller, as a launch that names no
+    audio source takes it, and the rate is that of the camera's first chapter.
+    """
+    import yaml  # Only the hardware suite reads a saved game.
+    root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos"))) / game
+    saved = yaml.safe_load((root / "_hockeymon" / "config.yaml").read_text())["game"]
+    offsets = saved["stitching"]["frame_offsets"]
+    side = "left" if offsets["left"] <= offsets["right"] else "right"
+    rate = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate",
+         "-of", "csv=p=0", str(root / saved["videos"][side][0])], text=True, timeout=30).strip().split(",")[0]
+    return int(rate), Fraction(str(offsets[side]))
+
+
+def paced_mapping_log(directory):
+    """What the paced mapping wrote of one run into GStreamer's log: its pictures and the audio admitted for them.
+
+    The run was launched with GST_DEBUG=paced-playback:6 and GST_DEBUG_FILE under `directory`. For each
+    timeline, in the run's order, the pictures the mapping recorded as (start, end) and the ends of the audio
+    it admitted, all in nanoseconds on the timeline. A timeline is an epoch of the mapping that recorded a
+    picture; a seek starts a new one.
+    """
+    pictures, admitted = {}, {}
+    for path in sorted(directory.iterdir()):
+        for line in path.read_text(errors="replace").splitlines():
+            if " record epoch=" in line:
+                words = dict(word.split("=", 1) for word in line.split(" record ", 1)[1].split())
+                pictures.setdefault(int(words["epoch"]), []).append((int(words["start"]), int(words["end"])))
+            elif " admit epoch=" in line:
+                words = dict(word.split("=", 1) for word in line.split(" admit ", 1)[1].split())
+                admitted.setdefault(int(words["epoch"]), []).append(int(words["audio-end"]))
+    return [(pictures[epoch], admitted.get(epoch, [])) for epoch in sorted(pictures)]
+
+
+def audio_packets(path):
+    """An archive's audio as its container holds it: the stream's length, and each packet's times, size and hash."""
+    probe = json.loads(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+         "stream=sample_rate,time_base,duration_ts,duration,nb_frames:packet=pts,dts,duration,size,data_hash",
+         "-show_data_hash", "sha256", "-of", "json", str(path)], text=True, timeout=60))
+    return probe["streams"][0], probe["packets"]
+
+
+def paced_audio_case(cli, game, start, directory, case):
+    """A paced preview shows each picture with that picture's own audio, and an archive keeps the audio it had.
+
+    A paced preview with audio presents a picture once it has the audio up to the picture's end. Read to the
+    sample nearest that end, a pair's audio can stop a part of a sample short of its picture: at 60000/1001
+    pairs a second and 48 kHz one pair position in five is given 800 samples for a picture of 800.8. That
+    picture then waited for the next pair's audio, and an owner that waited for the picture before it gave the
+    next pair waited for good. The paced preview is now given every sample that begins before the picture
+    ends. Every other output keeps the nearest sample.
+
+    The first launch plays a paced preview with the recorded audio, offscreen, to the null device
+    `preview_case` describes, with a discard output beside it that takes the same track. It seeks five times,
+    to five pair positions one after the other, and plays ten pairs at each. GStreamer's log of the paced
+    mapping (GST_DEBUG=paced-playback:6) has every picture the preview was given and every end of audio it
+    admitted. For each picture but the last three of a timeline, whose audio a seek can flush on its way,
+    there is an admitted end at or past the picture's end and no more than a sample past it: the picture's own
+    audio let it through. The case works out, from each timeline's first pair and the track's start, which
+    pictures the nearest sample would have left short; where the game's rates repeat every five pairs, at
+    least one of the five seeks landed on such a place as its first picture. An output refuses audio that
+    does not follow what it holds, so the run ends without an error only if the preview and the discard
+    output beside it each took every sample once. The case also says, for each seek, whether the preview had
+    drawn its first picture before the run reported the second pair; that is not held, since the draw races
+    the pair's work.
+
+    Two more launches write an archive of six pairs from the first place the case worked out as short, where
+    the sixth pair is short again: one alone, and one beside the paced preview, where the archive takes the
+    sample the preview was given early with the pair after it, and after the last pair not at all. Each
+    archive's audio ends before its pictures do, as the nearest sample leaves it, which also shows that the
+    place is a short one; and the two hold the same audio packets with the same times. The run beside the
+    preview is one that starts on a short place, as every run of the desktop's seek check does: the mapping's
+    log of it has each of its six pictures let through by its own audio.
+    """
+    fps = recording_rate(game)
+    period = Fraction(10**9) / fps
+    sample_rate, track_start = recording_audio(game)
+    sample = Fraction(10**9, sample_rate)
+    track_start = round(track_start * period)
+
+    def nearest(at):
+        """The sample the recorded track is read to for a time on its clock: the nearest, a half rounded up."""
+        return (at * sample_rate + 500000000) // 10**9
+
+    def let_through(timelines, firsts, unheld):
+        """Holds the mapping's log of a run to the rule: each picture's own audio let it through.
+
+        `firsts` has the source time of each timeline's first pair, and the last `unheld` pictures of a
+        timeline are left out. Returns how many pictures were held, how many of them the nearest sample would
+        have left short, and which timelines began with such a picture.
+        """
+        assert len(timelines) == len(firsts), (case, "the mapping's log has other timelines", len(timelines))
+        window = sample + 2
+        held = short = 0
+        began_short = []
+        for index, (pictures, admitted) in enumerate(timelines):
+            assert len(pictures) > unheld, (case, "a timeline has too few pictures in the mapping's log", index, pictures)
+            # Where the timeline's audio begins on the track's clock.
+            begins = firsts[index] + track_start
+            for start_ns, end in pictures[:len(pictures) - unheld]:
+                covering = [at for at in admitted if end <= at <= end + window]
+                assert covering, (case, "a picture's own audio did not let it through", index, start_ns, end,
+                                  [at for at in admitted if abs(at - end) < 4 * period][:6])
+                held += 1
+                # The samples up to the one nearest the picture's end, against those that begin before it.
+                if nearest(begins + end) - nearest(begins) < -(-end * sample_rate // 10**9):
+                    short += 1
+                    if start_ns == 0:
+                        began_short.append(index)
+        return held, short, began_short
+
+    # Whether five pair positions in a row hold every way a pair can lie on the sample clock, and some lie short.
+    repeats = (5 * sample_rate * fps.denominator) % fps.numerator == 0
+    fractional = (sample_rate * fps.denominator) % fps.numerator != 0
+    env = clean_environment()
+    env["HSTREAM_AMD_PREVIEW_OFFSCREEN"] = "1"
+    devices = directory / "paced-asound.conf"
+    devices.write_text("</usr/share/alsa/alsa.conf>\n"
+                       "pcm.hstream_null { type linear slave { pcm null format S16_LE } }\n")
+    env["ALSA_CONFIG_PATH"] = str(devices)
+    common = ["-g", game, "--enable-sources=URI-MULTIPLE",
+              "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"]
+    preview = ["--render-realtime", "--ui-preview-windows=program:1001", "--ui-preview-active=program",
+               "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"]
+    mapping = directory / "paced-mapping"
+    mapping.mkdir()
+    logged = dict(env, GST_DEBUG="paced-playback:6", GST_DEBUG_NO_COLOR="1", GST_DEBUG_FILE=str(mapping / "%p.log"))
+    args = [cli] + common + ["--enable-sinks=RENDER,FAKE", "--start-time=" + start, "-t=60"] + preview
+    process = subprocess.Popen(args, env=logged, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, bufsize=1)
+    lines = queue.Queue()
+
+    def read():
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    log, began = [], time.monotonic()
+    ready = "HSTREAM_PREVIEW channel=program status=ready generation=1 "
+
+    def wait_for(found, what):
+        """Reads the run until a line for which `found` holds, or fails saying what the case waited for."""
+        while time.monotonic() - began < 240:
+            try:
+                line = lines.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            assert line is not None, (case, "the run ended while the case waited for", what)
+            log.append(line)
+            assert "HSTREAM_SEEK status=failed" not in line, (case, line.strip())
+            if found(line):
+                return
+        raise AssertionError((case, "the run did not say", what))
+
+    def pair_time(line):
+        return int(next(word[8:] for word in line.split() if word.startswith("time-ns=")))
+
+    def timeline(begins):
+        """Plays ten pairs of the timeline whose records begin at log[begins] and waits for its first drawn picture.
+
+        Returns its first pair's time, and whether the preview had drawn a picture before the second pair was
+        reported.
+        """
+        wait_for(lambda line: line.startswith("HSTREAM_AMD_FRAME sequence=9 "), "ten pairs of a timeline")
+        if not any(ready in line for line in log[begins:]):
+            wait_for(lambda line: ready in line, "that the preview drew a picture of the timeline")
+        said = log[begins:]
+        first_pair = next(line for line in said if line.startswith("HSTREAM_AMD_FRAME sequence=0 "))
+        drawn = next(index for index, line in enumerate(said) if ready in line)
+        second = next(index for index, line in enumerate(said) if line.startswith("HSTREAM_AMD_FRAME sequence=1 "))
+        return pair_time(first_pair), drawn < second
+
+    try:
+        first, _ = timeline(0)
+        # Five places one pair apart, two seconds into the run. A seek goes to the first pair at or after its
+        # position, so each is asked for half a pair early. Each timeline plays ten pairs, so that its first
+        # pictures' audio has been admitted before the next seek flushes what is still on its way.
+        origin = Fraction(start) * 10**9
+        landed, drawn_first = [], []
+        for seek in range(5):
+            place = first + (120 + seek) * period
+            process.stdin.write("@seek %d %d\n" % (round(place - period / 2 - origin), seek + 1))
+            process.stdin.flush()
+            wait_for(lambda line: line.startswith("HSTREAM_SEEK status=ok generation=%d " % (seek + 1)), "the seek")
+            at, drawn = timeline(len(log) - 1)
+            assert abs(at - place) < period / 4, (case, "the seek landed on another pair", seek, at, float(place))
+            landed.append(at)
+            drawn_first.append(drawn)
+        process.stdin.write("@quit\n")
+        process.stdin.flush()
+        while True:
+            try:
+                line = lines.get(timeout=120)
+            except queue.Empty:
+                raise AssertionError((case, "the run did not end after its stop"))
+            if line is None:
+                break
+            log.append(line)
+        code = process.wait(timeout=60)
+        # A sample given to an output twice, or not at all, ends the run with an error.
+        assert code == 0 and any(line.startswith("HSTREAM_AMD_COMPLETE ") for line in log), (case, code)
+        # The start and the five seeks, each with its first pictures: a seek can flush the audio of the last ones.
+        checked, short, began_short = let_through(paced_mapping_log(mapping), [first] + landed, 3)
+        short_first = [index - 1 for index in began_short if index]
+        if repeats and fractional:
+            assert short_first, (case, "none of five pair positions in a row was short", landed)
+        result = dict(case=case, exit=code, pictures=checked, short=short, short_first=short_first,
+                      drawn_before_second_pair=drawn_first)
+        game_root = Path(env.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+        assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+    except BaseException:
+        print("".join(log), file=sys.stderr)
+        raise
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        reader.join(timeout=2)
+        process.stdout.close()
+        if not process.stdin.closed:
+            process.stdin.close()
+    if not short_first:
+        # The game's rates leave no first pair short within five places: there is no such place to archive.
+        print(json.dumps(result), flush=True)
+        return
+    # Six pairs from the short place: the limit ends the run at the pair that completes five and a half.
+    place = landed[short_first[0]]
+    clip = ["--start-time=%.9f" % float((place - period / 2) / 10**9), "-t=%.9f" % float(5.5 * period / 10**9)]
+    archives = {}
+    started = directory / "paced-mapping-start"
+    started.mkdir()
+    for name, sinks, extra, environment in (
+            ("alone", "ENCODE_FILE", [], clean_environment()),
+            ("beside", "RENDER,ENCODE_FILE", preview, dict(logged, GST_DEBUG_FILE=str(started / "%p.log")))):
+        path = directory / ("paced-audio-" + name + ".mp4")
+        run = subprocess.Popen(
+            [cli] + common + ["--enable-sinks=" + sinks, "--options=video_out.output_video_path=" + str(path)] +
+            clip + extra, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True)
+        try:
+            output, _ = run.communicate(timeout=300)
+        except subprocess.TimeoutExpired:
+            # Asked to end, a run releases its claim on the game.
+            run.terminate()
+            output, _ = run.communicate(timeout=120)
+            raise AssertionError((case, name, "the archive run did not end", output[-2000:]))
+        pairs = [pair_time(line) for line in output.splitlines() if line.startswith("HSTREAM_AMD_FRAME ")]
+        assert run.returncode == 0 and path.exists(), (case, name, run.returncode, output[-2000:])
+        assert len(pairs) == 6 and pairs[0] == place, (case, name, "not six pairs from the short place", pairs, place)
+        video = verify_clip(path, 6)
+        stream, packets = audio_packets(path)
+        # The nearest sample to the sixth picture's end is short of it, and the archive's audio ends there.
+        if repeats and fractional:
+            assert Fraction(stream["duration"]) < Fraction(video["duration"]), (
+                case, name, "the archive's audio does not end before its pictures: an archive past the nearest "
+                "sample, or a place the case took for short that is not", stream, video["duration"])
+        archives[name] = (stream, packets)
+    # The run beside the preview began on the short place: its first picture, and every one of the six, was let
+    # through by its own audio.
+    at_start = let_through(paced_mapping_log(started), [place], 0)
+    assert at_start[0] == 6 and at_start[2] == [0], (case, "the run that starts on the short place", at_start)
+    assert archives["alone"] == archives["beside"], (
+        case, "an archive beside a paced preview does not hold the audio of one made alone",
+        archives["alone"][0], archives["beside"][0])
+    result["archive"] = dict(audio=archives["alone"][0]["duration"], packets=len(archives["alone"][1]))
+    print(json.dumps(result), flush=True)
+
+
 def seek_case(cli, game, start, directory, case):
     """A run that writes nothing goes back to its start, then forward, and counts its limit over all it played.
 
@@ -1851,6 +2130,63 @@ def seek_case(cli, game, start, directory, case):
             process.stdin.close()
 
 
+def seek_clip_case(cli, game, start, directory, case):
+    """A clip end is a place on the frame grid from the run's first pair, also for a run a seek has moved.
+
+    Three launches that write nothing. The first shows where the run's first pair lies. The second seeks, before
+    its first pair, to a second into a clip of a second and a half: it delivers the pairs from there to the
+    clip's last place and none after it. The third seeks to the clip's very end, where no pair of the clip is
+    left: it ends at the boundary without delivering one.
+    """
+    rate = recording_rate(game)
+    period = Fraction(10**9) / rate
+    length = Decimal("1.5")
+    count = math.ceil(Fraction(length) * rate)
+    base = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start,
+            "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"]
+    logs = []
+
+    def launch(bound, commands=""):
+        run = subprocess.run(base + [bound], env=clean_environment(), input=commands, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, timeout=600)
+        logs.append(run.stdout)
+        assert run.returncode == 0, (case, bound, commands, run.returncode)
+        times = [int(next(word[8:] for word in line.split() if word.startswith("time-ns=")))
+                 for line in run.stdout.splitlines() if line.startswith("HSTREAM_AMD_FRAME ")]
+        return run.stdout, times
+
+    try:
+        _, first = launch("-t=0.001")
+        assert len(first) == 1, (case, "a run of one pair", first)
+        origin = first[0]
+        clip = "--clip-end-time=" + str(Decimal(start) + length)
+        log, moved = launch(clip, "@seek 1000000000 1\n")
+        assert "HSTREAM_SEEK status=ok generation=1 position_ns=" in log, (case, "the seek into the clip")
+        assert moved, (case, "no pair after the seek into the clip")
+        # The seek lands inside the clip, on the grid of the run's first pair.
+        place = round(Fraction(moved[0] - origin) / period)
+        assert 0 < place < count, (case, place, count, moved[0], origin)
+        for index, moment in enumerate(moved):
+            assert abs(moment - (origin + (place + index) * period)) <= 1000, (case, index, moment, origin, place)
+        # The clip's last pair lies count - 1 places after the run's first pair, wherever the seek began.
+        assert place + len(moved) == count, (case, place, len(moved), count)
+        assert "HSTREAM_CLIP_RESULT reason=end-boundary\n" in log, (case, "the moved run's clip result")
+        log, last = launch(clip, "@seek %d 1\n" % int(length * 10**9))
+        assert "HSTREAM_SEEK status=ok generation=1 position_ns=" in log, (case, "the seek to the clip's end")
+        # The seek finds the first pair at or after the clip's end. For a start on the frame grid, and for most
+        # others, that pair lies at the clip's count or past it and is not delivered.
+        end_place = math.ceil((Fraction(start) * 10**9 + Fraction(length) * 10**9 - origin) / period)
+        assert len(last) == max(0, count - end_place), (case, "pairs at the clip's end", last, end_place, count)
+        assert "HSTREAM_CLIP_RESULT reason=end-boundary\n" in log, (case, "the clip result at the clip's end")
+        game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+        assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), (case, "claim left")
+        print(json.dumps(dict(case=case, clip_frames=count, seek_place=place, delivered=len(moved),
+                              end_place=end_place, at_end=len(last))), flush=True)
+    except BaseException:
+        print("".join(logs), file=sys.stderr)
+        raise
+
+
 def fitted_preview_size(picture, program):
     """A picture as a Stitched or source preview shows it: fitted inside Program's size, with even sides."""
     scale = min(1.0, program[0] / picture[0], program[1] / picture[1])
@@ -1895,10 +2231,14 @@ def preview_case(cli, game, start, directory, case, streaming):
     steps' own, one for one and in their order: an answer too many, or one under another request, fails the case.
 
     `preview_realtime` paces the pictures to the source clock, as the desktop's normal-speed playback asks, and
-    plays no audio. With audio to this device a paced run stops at its resume with "Program audio device
-    refused resume": the output restarts the device before the audio sink has reached PLAYING again. On the
+    plays no audio: the device above keeps no time, and a run that follows its clock is not paced. On the
     streaming runner this case starts on Stitched, so Program keeps the pace from the start without being shown.
-    The case holds the pace: over its pairs, no more video than the time that passed.
+    The case holds the pace: over its pairs, no more video than the time that passed. Before that run a
+    shorter one plays the same way with its audio, to that device, and is paused, stopped and resumed, and
+    paused and resumed again: it acknowledges each and ends when it is asked to. On a device without a clock
+    every picture has left the preview's renderer when the pause comes. Such a run used to end at its resume
+    with "Program audio device refused resume", because the output restarted the device before the audio sink
+    had reached PLAYING again.
 
     `preview_rink_map` is the streaming runner's: the desktop's Rink checkbox, for a game with a reviewed rink
     map. The run says the map is ready for the run the desktop named. Each of Program and Stitched says once
@@ -1943,6 +2283,14 @@ def preview_case(cli, game, start, directory, case, streaming):
     paced = case == "preview_realtime"
     if paced:
         args[-1:] = ["--render-realtime", "--options=pipeline.hmaudio.enable=0"]
+        # The paced playback with its audio, to the device that keeps no time, through two pauses.
+        status, text, pairs, state, _ = pause_and_resume(
+            args[:-1] + ["--options=pipeline.hmaudio.alsa-dest-device=hstream_null"], env)
+        if status != 0 or state != "ending":
+            print("".join(text), file=sys.stderr)
+        assert status == 0 and state == "ending", (
+            case, "the paced run with audio did not take its pauses", status, state)
+        assert pairs >= 22 and not any("refused resume" in line for line in text), (case, pairs)
     # The preview is the one branch that plays the recorded audio, where the run has any.
     branches = 0 if paced else 1
     shown = "HSTREAM_PREVIEW channel=%s status=ready generation=%d message=First GPU frame presented resolution="
@@ -2310,10 +2658,15 @@ def run_case(cli, game, start, directory, case, streaming=False):
                 "limit_one", "discard", "source_eos", "video_only", "queued_end_seek"):
             # A limit also bounds where a seek can go, so the queued seek to the end runs without one.
             args.append("-t=20")
+    clip_frames = None
     if clip:
         # Start is the synchronized source time, including when supplied by the game.
         endpoint = Decimal(start) + (Decimal("0.251") if boundary or case == "clip_drain_abort" else 86400)
         args.append("--clip-end-time=" + str(endpoint))
+        if boundary or case == "clip_drain_abort":
+            # A clip holds as many pairs as a time limit of its length: the pairs whose time from the first
+            # pair is less than the length, and none after them.
+            clip_frames = math.ceil(Fraction("0.251") * recording_rate(game))
         if case == "clip_boundary":
             args.remove("--start-time=" + start)
             args.extend(["--options=playback.start_seconds=" + start, "-t=0.251"])
@@ -2389,7 +2742,8 @@ def run_case(cli, game, start, directory, case, streaming=False):
             if line.startswith("HSTREAM_AMD_FRAME "):
                 frames += 1
                 frame_times.append(int(next(word[8:] for word in line.split() if word.startswith("time-ns="))))
-                if case == "clip_drain_abort" and not acted and frame_times[-1] >= int(endpoint * 10**9):
+                if case == "clip_drain_abort" and not acted and frames >= clip_frames:
+                    # The clip's last pair is reported and the outputs are being finished.
                     acted = True
                     process.terminate()
                 if case != "clip_drain_abort" and not acted and frames >= (1 if case in ("quit_one", "archive_controls") else 20):
@@ -2468,8 +2822,12 @@ def run_case(cli, game, start, directory, case, streaming=False):
             reason = "end-boundary" if boundary else "source-eos" if seek else "interrupted"
             assert clip_result == [reason], (case, clip_result)
             if boundary:
-                boundary_ns = int(endpoint * 10**9)
-                assert len(frame_times) >= 2 and frame_times[-2] < boundary_ns <= frame_times[-1], frame_times
+                # The last pair lies less than the clip's length after the first, and the next one would not.
+                length_ns = Fraction("0.251") * 10**9
+                period = Fraction(10**9) / recording_rate(game)
+                assert frames == clip_frames, (case, frames, clip_frames)
+                covered = frame_times[-1] - frame_times[0]
+                assert covered < length_ns <= covered + period + 1, (case, frame_times)
         published = code == 0 and not seek and not discard
         assert path.exists() == published, (case, "publication")
         for kind, (filename, _) in archives.items():
@@ -2596,9 +2954,10 @@ if __name__ == "__main__":
             requested = ["queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit",
                          "paused_desktop_quit",
                          "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos",
-                         "clip_queued_quit", "seek_discard", "preview_protocol", "preview_realtime",
+                         "clip_queued_quit", "seek_discard", "seek_clip", "preview_protocol", "preview_realtime",
                          "preview_rink_map", "preview_start", "preview_window",
                          "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
+                         "paced_audio",
                          "archive_controls", "clip_drain_abort",
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
                          "scoreboard_saved", "scoreboard_camera", "telemetry", "telemetry_abort",
@@ -2607,8 +2966,9 @@ if __name__ == "__main__":
                          "progress_screen"]
         for case in requested or [
             "queued_end_seek", "limit_one", "quit_one", "desktop_quit", "sigint", "paused_quit", "paused_desktop_quit",
+            "paced_audio",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
-            "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
+            "seek_clip", "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
             "archive_codecs", "rink_map", "preview_protocol", "preview_realtime", "telemetry", "telemetry_abort",
         ]:
             if case.startswith("scoreboard_"):
@@ -2623,6 +2983,8 @@ if __name__ == "__main__":
                 player_drawing_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "runtime_controls":
                 runtime_controls_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "paced_audio":
+                paced_audio_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "seek_camera":
                 seek_camera_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case == "detector_interval":
@@ -2631,6 +2993,8 @@ if __name__ == "__main__":
                 progress_screen_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case == "seek_discard":
                 seek_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+            elif case == "seek_clip":
+                seek_clip_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("preview_"):
                 preview_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)
             elif case == "rink_map":

@@ -98,6 +98,8 @@ absl::Status ConfigureStitcher(GstElement* stitch, const AmdCalibrationGraphRequ
              << ";compact-workspace=" << r.launch.amd.compact_stitch_workspace
              << ";use-cuda-pano-n=" << r.launch.use_cuda_pano_n;
   properties << ";calibration-camera-fingerprint=" << r.camera_fingerprint;
+  if (r.materialized_selection)
+    properties << ";materialize-selected-frames-only=1";
   if (r.pass != AmdCalibrationPass::kAlignment)
     properties << ";emit-calibration-mask-fingerprint=1";
   if (!r.expected_hugin_generation.empty())
@@ -183,6 +185,8 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
     return status;
   if (r.camera_fingerprint.empty())
     return absl::FailedPreconditionError("Calibration requires the reserved camera fingerprint");
+  if (r.materialized_selection && r.pass != AmdCalibrationPass::kAlignment)
+    return absl::InvalidArgumentError("Selected-frame materialization solves no alignment and makes no mask");
   status = stitching::ValidateCalibrationCameraFingerprint(**saved, r.camera_fingerprint);
   if (!status.ok())
     return status;
@@ -325,6 +329,7 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
   std::atomic<bool> done{false}, source_failed{false};
   std::string hugin;
   std::string mask_fingerprint;
+  std::string materialized;
   bool completed = false;
   std::thread monitor([&] {
     bool active = false;
@@ -350,7 +355,21 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
       if (message && GST_MESSAGE_TYPE(message.get()) == GST_MESSAGE_ELEMENT &&
           GST_MESSAGE_SRC(message.get()) == GST_OBJECT(stitch.get())) {
         const auto* record = gst_message_get_structure(message.get());
-        if (record && gst_structure_has_name(record, "hstream-stitching-calibration-complete")) {
+        if (record && r.materialized_selection &&
+            gst_structure_has_name(record, "hstream-stitching-frames-materialized")) {
+          // The stitcher has published the retained inputs of this owner's selection and solves nothing.
+          const char* selection = gst_structure_get_string(record, "selection-fingerprint");
+          const char* invalidation = gst_structure_get_string(record, "invalidation-id");
+          if (selection && *selection && invalidation && r.invalidation_id == invalidation) {
+            materialized = selection;
+            completed = true;
+          } else {
+            status = absl::AbortedError("Stitcher materialized frames for a different calibration generation");
+          }
+          break;
+        }
+        if (record && !r.materialized_selection &&
+            gst_structure_has_name(record, "hstream-stitching-calibration-complete")) {
           status = CheckCompletion(r, record, hugin, mask_fingerprint);
           completed = status.ok();
           break;
@@ -394,6 +413,12 @@ absl::Status Run(const AmdCalibrationGraphRequest& r) {
     return status;
   if (!input.ok() && !(completed && absl::IsAborted(input)))
     return input;
+  if (r.materialized_selection) {
+    if (!completed)
+      return absl::FailedPreconditionError("Selected-frame materialization stopped without a verified complete bundle");
+    *r.materialized_selection = std::move(materialized);
+    return absl::OkStatus();
+  }
   if (!completed)
     return absl::DataLossError("Stitcher did not confirm calibration completion");
   if (r.validated_hugin_generation)

@@ -18,4 +18,18 @@ absl::StatusOr<GstElement*> CreatePanoramaInfer(
     std::optional<detection::TileInferenceSettings> tiling,
     const std::function<bool()>& cancelled);
 
+// What a prepared element detects with, for a caller that records it.
+struct PanoramaInferModel {
+  // The ONNX model the inference configuration resolved to.
+  std::filesystem::path onnx;
+  // The primary detector's component: its objects carry this ID.
+  int component_id;
+  // The compiled program's key in the model cache, which names the parsed
+  // model with its weights, the precision, the GPU and the loaded runtime.
+  // Empty where the launch compiled without a cache.
+  std::string program_key;
+};
+// Fails for an element CreatePanoramaInfer did not make.
+absl::StatusOr<PanoramaInferModel> DescribePanoramaInfer(GstElement* infer);
+
 } // namespace hm::program

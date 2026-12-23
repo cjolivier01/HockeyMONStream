@@ -29,6 +29,7 @@
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/gst-plugins/gst-telemetry-replay/TelemetryReplayElement.h"
+#include "hstream/src/libs/media/ClipFrames.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/LiveRotationEpoch.h"
@@ -357,6 +358,11 @@ void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest
   // replace that number with one rounded to six decimals.
   if (std::abs(rotation) <= 360)
     g_object_set(stitch, "post-stitch-rotate-degrees", gdouble(rotation), nullptr);
+  // A capture's receipt names the two camera frames of the picture it shows. The stitcher leaves them on each
+  // panorama when a run that has a preview was launched for such receipts, as the NVIDIA application's
+  // configuration asks its stitcher to.
+  if (r.preview && PreviewCaptureMetadataEnabled())
+    stitch_properties << ";emit-frame-pair-meta=1";
   const auto stage = launch.configuration.values["pipeline"];
   g_object_set(
       stitch,
@@ -1311,12 +1317,27 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     };
     Require(routes.register_route(name, std::move(route)), "Cannot register the preview route of " + name);
   }
-  // A seek ends one run of pairs and starts another. These are the pairs and
-  // the video time of the runs before the current one, and the video time of
-  // the current one: from its first pair to the end of the last pair the
-  // source was given, on the recording's clock.
+  // A seek ends one run of pairs and starts another. These are the pairs of
+  // the runs before the current one, and the pairs the stitcher dropped in
+  // them.
   uint64_t earlier_frames = 0, earlier_dropped = 0;
-  GstClockTime earlier_video = 0, covered = 0;
+  // Which frames a bounded run holds: docs/gpu-backend-parity-design.md. A
+  // time limit counts the pairs the run delivers, before and after its seeks.
+  // A clip end is a place: the run delivers no pair that lies as many frames
+  // or more after its first pair.
+  const auto bounded_frames = [&](GstClockTime length) {
+    const auto count = media::ClipFrameCount(length, pair_rate_n, pair_rate_d);
+    Require(count.has_value() && *count, "The run's length has no frame count at the cameras' rate");
+    return *count;
+  };
+  // Zero where the run has no such bound.
+  const uint64_t limit_frames = !r.clip_end && r.limit ? bounded_frames(*r.limit) : 0;
+  const uint64_t clip_frames = r.clip_end ? bounded_frames(*r.clip_end - r.start) : 0;
+  const auto clip_place = [&](GstClockTime time) {
+    const auto place = media::ClipFramePlace(time - first_time, pair_rate_n, pair_rate_d);
+    Require(place.has_value(), "A pair has no place on the run's frame clock");
+    return *place;
+  };
   // Where the run stands, from its start, on the recording's clock: the end
   // of the last pair the source was given, or the place a seek answered. A
   // jump counts from here. The outputs report a pair's end on their own
@@ -1389,11 +1410,9 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     {
       std::unique_lock lock(mutex);
       earlier_frames += observed.frames;
-      earlier_video += covered;
       observed.frames = observed.ended = observed.discarded = submitted = 0;
       earlier_dropped += observed.epochs->dropped();
       observed.epochs->Sought();
-      covered = 0;
       std::fill(accepted.begin(), accepted.end(), 0);
       bus_reserved = true;
       changed.wait(lock, [&] { return !bus_read; });
@@ -1705,6 +1724,32 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     }
     return absl::OkStatus();
   };
+  // `@capture-preview-frame`: one diagnostic picture of what a channel's window presents, answered as the
+  // NVIDIA application answers it. `main` is the run's main channel. The outputs first take every pair the
+  // source was given, as before a pause: a capture taken straight after a seek then finds the new place's
+  // first picture on its way to the window, and the preview waits for its draw. The identity is given under
+  // the request that armed the shown channel; a window launched without the desktop's channels has request
+  // zero. A channel that is not the shown one presents nothing, and its capture has no picture to identify.
+  // A run with no preview of the channel says so, by the channel's name.
+  const auto capture_frame = [&](const std::string& channel, const std::string& path) -> absl::Status {
+    const auto found = channels.find(channel == "main" ? main_channel : channel);
+    if (found == channels.end()) {
+      g_print("%s", PreviewFrameUnavailable(channel, path, "This run has no preview of that channel").c_str());
+      return absl::OkStatus();
+    }
+    {
+      std::unique_lock lock(mutex);
+      if (!changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || settled(); }))
+        return absl::DeadlineExceededError("Timed out waiting for the Program outputs before a capture");
+      if (!pipeline_status.ok())
+        return pipeline_status;
+    }
+    std::optional<preview::CaptureMetadata> metadata;
+    const auto captured = found->second.bridge->CapturePresented(kMaximumPreviewFrameCaptureBytes, &metadata);
+    for (const auto& record : AnswerPreviewFrameCapture(channel, path, captured, desktop ? preview_armed : 0, metadata))
+      g_print("%s", record.c_str());
+    return absl::OkStatus();
+  };
   auto shutdown = absl::MakeCleanup([&] {
     stop_monitor();
     gst_object_unref(bus);
@@ -1927,7 +1972,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
              g_print("%s", inspector.Answer(line).c_str());
              adopt_player_drawing();
              return absl::OkStatus();
-           }}));
+           },
+           capture_frame}));
   // While the run is paused no picture comes, and nothing else looks at an
   // output's own pipeline: an encoder can reject a packet it was handed
   // before the pause. Its failure ends the wait for a command, and the run.
@@ -2009,6 +2055,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       reason = "end-boundary";
       break;
     }
+    // A seek can put the run at or past its clip's last frame.
+    if (clip_frames && clip_place(next_pair->time) >= clip_frames) {
+      reason = "end-boundary";
+      break;
+    }
     // The stitcher can put out this pair's frame before the push returns.
     {
       std::lock_guard lock(mutex);
@@ -2024,17 +2075,16 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     }
     if (!Take(std::move(next)))
       break;
-    covered = timing.time - origin + timing.duration;
     stands = timing.time + timing.duration - r.start;
-    const auto completed = earlier_video + covered;
     ++submitted;
     next_preview_time = timing.time - origin + 1;
     Check(publish_preview_ready());
-    if (r.clip_end && timing.time >= *r.clip_end) {
+    // This pair was the clip's last, or the last the time limit allows.
+    if (clip_frames && clip_place(timing.time) + 1 >= clip_frames) {
       reason = "end-boundary";
       break;
     }
-    if (!r.clip_end && r.limit && completed >= *r.limit) {
+    if (limit_frames && earlier_frames + submitted >= limit_frames) {
       reason = "time-limit";
       break;
     }

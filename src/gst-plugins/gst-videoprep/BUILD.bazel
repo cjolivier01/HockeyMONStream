@@ -179,7 +179,10 @@ cc_library(
         ],
         "//conditions:default": ["-L/usr/local/cuda/targets/x86_64-linux/lib"],
     }) + ["-lnppig"],
-    visibility = ["//src/apps/apps-common:__pkg__"],
+    visibility = [
+        "//src/apps/apps-common:__pkg__",
+        "//src/apps/hstream-cli:__pkg__",
+    ],
     deps = [
         "//src/gst-plugins/gst-videoprep/algorithm-base",
         "//src/gst-plugins/gst-videoprep/playtracker",

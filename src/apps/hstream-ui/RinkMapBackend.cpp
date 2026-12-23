@@ -545,6 +545,23 @@ absl::StatusOr<std::vector<rink::RinkMapObservation>> MaskIntersections(
   }
   return result;
 }
+
+// How long a mask run that was asked to stop gets to end by itself: the time the runners give
+// their own helpers. The run has claimed the game, and a run that is killed leaves it claimed.
+absl::StatusOr<std::chrono::milliseconds> MaskRunStopTime() {
+  const auto baseline = hm::baseline_config::load();
+  if (!baseline.ok())
+    return baseline.status();
+  try {
+    const auto seconds = baseline->values["workflow"]["shutdown_timeout_seconds"].as<int64_t>();
+    if (seconds <= 0 || seconds > 3600)
+      return absl::InvalidArgumentError("Baseline workflow.shutdown_timeout_seconds is not a time in seconds");
+    return std::chrono::milliseconds(std::chrono::seconds(seconds));
+  } catch (const YAML::Exception& error) {
+    return absl::InvalidArgumentError(
+        "Invalid baseline workflow.shutdown_timeout_seconds: " + std::string(error.what()));
+  }
+}
 } // namespace
 
 RinkMaskPreparation RinkMaskPreparer(
@@ -575,9 +592,12 @@ RinkMaskPreparation RinkMaskPreparer(
       "--stitching-calibration-only",
       "--stitching-calibration-with-ice-mask",
       "--time-limit=1"};
-  return [arguments, env, working_directory](const auto& cancelled, const auto& progress) -> absl::Status {
+  const auto stop_time = MaskRunStopTime();
+  return [arguments, env, working_directory, stop_time](const auto& cancelled, const auto& progress) -> absl::Status {
     if (arguments.front().empty() || !QFileInfo(QString::fromStdString(arguments.front())).isExecutable())
       return absl::NotFoundError("The hstream-cli runner is unavailable; cannot prepare the rink mask");
+    if (!stop_time.ok())
+      return stop_time.status();
     std::string tail;
     const int result = hm::run_command(
         arguments,
@@ -594,7 +614,8 @@ RinkMaskPreparation RinkMaskPreparer(
               progress(QString::fromStdString(line.substr(message + 8, 1000)));
           }
         },
-        cancelled);
+        cancelled,
+        *stop_time);
     if (cancelled && cancelled())
       return absl::CancelledError("Rink mask preparation stopped. Your marks are retained.");
     if (result != 0)

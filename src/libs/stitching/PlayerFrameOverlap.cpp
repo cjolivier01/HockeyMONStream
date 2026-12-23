@@ -9,7 +9,7 @@
 #include <memory>
 #include <vector>
 
-#include "hstream/src/libs/stitching/ConfigureStitching.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 
 namespace hm::stitching {
 namespace {

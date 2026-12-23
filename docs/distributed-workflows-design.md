@@ -18,8 +18,9 @@ resource profiles and diagnostics so another native job family can use them late
 Normal Program publication, automatic result ranking, arbitrary user-supplied
 commands, and a new general-purpose workflow language are outside this change.
 
-The supported first GPU tasks use qualified NVIDIA deployments. Automatic
-calibration/player scanning is an existing AMD CLI gap. Both desktop builds and
+The supported first GPU tasks use qualified NVIDIA deployments. The AMD CLI has
+automatic calibration and the player scan, but this workflow is not qualified on
+a ROCm profile and its task refuses every GPU stage there. Both desktop builds and
 the browser expose the same workflow controls and explicit capability failures;
 an AMD allocation must never silently execute an unsupported task or CPU fallback.
 

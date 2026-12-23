@@ -13,7 +13,7 @@ HSTREAM_CLI_SRCS = glob(
         "*.cpp",
         "*.h",
     ],
-    exclude = ["*Test.cpp", "*Test.h", "PlayerModelCache.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
+    exclude = ["*Test.cpp", "*Test.h", "PlayerModelCache.cpp", "AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "AmdPipelineApp.cpp", "AmdPipelineOptions.cpp", "AmdPlaybackRecord.h", "AmdPlayerFrameScan.cpp", "AmdPlayerFrameScan.h", "AmdProgressScreen.cpp", "AmdProgressScreen.h", "WebPreviewOptions.cpp", "WebPreviewOptions.h", "WebRotationTransaction.cpp", "WebRotationTransaction.h"],
 )
 
 HSTREAM_CLI_COPTS = [
@@ -53,6 +53,7 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/scoreboard:camera_clock",
     "//src/libs/stitching:video_discovery",
     "//src/libs/media:stereo_frame_plan",
+    "//src/libs/media:clip_frames",
     "//src/apps/int8-calib-builder:bf16_engine",
     "//src/libs/stitching:calibration_failure_protocol",
     "//src/libs/stitching:calibration_backend_config",
@@ -216,17 +217,57 @@ cc_test(
 
 # What the application compiles from this directory, for each backend. The NVIDIA
 # sources include files with NVIDIA's proprietary tag, which a ROCm build names nowhere.
+# What the AMD application itself compiles from this directory, for its two executables.
+HSTREAM_AMD_CLI_SRCS = [
+    "AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "AmdPlayerFrameScan.cpp", "AmdPlayerFrameScan.h",
+    "PlaybackProgress.cpp", "PlaybackProgress.h",
+    "PipelineRuntimePaths.cpp", "PipelineRuntimePaths.h",
+    "RuntimePropertyAllowlist.h", "StitcherOnePassConfig.h", "TelemetryConfiguration.h",
+]
+
 HSTREAM_CLI_BACKEND_SRCS = select({
-    "//:use_hip": ["AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
-        "PipelineRuntimePaths.cpp", "PipelineRuntimePaths.h",
-        "RuntimePropertyAllowlist.h", "StitcherOnePassConfig.h", "TelemetryConfiguration.h"],
+    "//:use_hip": HSTREAM_AMD_CLI_SRCS,
     "//conditions:default": HSTREAM_CLI_SRCS,
 })
+
+# The player frame scan of Stitching Experiments, as both applications run it: the gate, the
+# observer, the report and the detector identities. The NVIDIA application compiles these
+# sources itself, among HSTREAM_CLI_SRCS. The AMD application and the scan's own test take
+# them from here.
+PLAYER_FRAME_SCAN_SRCS = ["PlayerFrameScan.cpp", "PlayerFrameDetectorIdentity.cpp", "OnnxExternalData.cpp"]
+PLAYER_FRAME_SCAN_HDRS = [
+    "PlayerFrameScan.h", "PlayerFrameScanMask.h", "PlayerFrameScanTiming.h",
+    "PlayerFrameDetectorIdentity.h", "OnnxExternalData.h",
+]
+
+cc_library(
+    name = "player_frame_scan",
+    srcs = PLAYER_FRAME_SCAN_SRCS,
+    hdrs = PLAYER_FRAME_SCAN_HDRS,
+    linkopts = ["-lcrypto", "-ldl"],
+    deps = [
+        "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
+        "//src/libs/common:status_macros",
+        "//src/libs/common:stitching_frame_pair_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:hugin_project",
+        "//src/libs/stitching:player_frame_overlap",
+        "//src/libs/stitching:player_frame_selection",
+        "//src/libs/stitching:stitched_output_generation_meta",
+        "//src/libs/stitching:stitching_core",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@gstreamer",
+        "@yaml-cpp",
+    ],
+)
 
 filegroup(
     name = "runtime_sources",
     srcs = HSTREAM_CLI_BACKEND_SRCS + select({
-        "//:use_hip": ["AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "PipelineAssetOptions.h", "StitchingCalibrationMode.h"],
+        "//:use_hip": ["AmdCalibrationAssets.cpp", "AmdCalibrationAssets.h", "PipelineAssetOptions.h",
+            "StitchingCalibrationMode.h"] + PLAYER_FRAME_SCAN_SRCS + PLAYER_FRAME_SCAN_HDRS,
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],
@@ -260,6 +301,7 @@ HSTREAM_AMD_CLI_DEPS = [
     "//src/libs/program:output_rotation",
     "//src/libs/stitching:game_config", "//src/libs/common:step_timing", "//src/libs/stitching:stitching_reframe",
     "//src/libs/media:stereo_frame_plan",
+    "//src/libs/media:clip_frames",
     "//src/libs/program:recorded_seek_camera", "//src/libs/program:streaming_program", "//src/libs/program:telemetry_config",
     "//src/libs/program:amd_video_stages",
     "//src/apps/hstream-cli/benchmark:decode_benchmark",
@@ -270,6 +312,7 @@ HSTREAM_AMD_CLI_DEPS = [
     "//src/libs/program:calibration", "//src/libs/program:preview_overlay_config",
     "//src/libs/program:archive_config", "//src/libs/publication", "//src/libs/common:user_config",
     "//src/gst-plugins/gst-amd-program:graph", "//src/libs/program:launch_config",
+    ":player_frame_scan", "//src/libs/program:amd_player_scan_graph",
     "//src/libs/program:detector_settings", "//src/libs/program:output_config",
     "//src/libs/program:scoreboard_config", "//src/libs/program:runtime_control",
     "//src/libs/program:audio_config", "//src/libs/media:audio_playlist",
@@ -315,11 +358,7 @@ cc_binary(
 
 cc_binary(
     name = "hstream-cli-streaming",
-    srcs = [
-        "AmdPipelineApp.cpp", "AmdPlaybackRecord.h", "PlaybackProgress.cpp", "PlaybackProgress.h",
-        "PipelineRuntimePaths.cpp", "PipelineRuntimePaths.h",
-        "RuntimePropertyAllowlist.h", "StitcherOnePassConfig.h", "TelemetryConfiguration.h",
-    ],
+    srcs = HSTREAM_AMD_CLI_SRCS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_STREAMING_PROGRAM"],
     data = [
         "//configs:baseline.yaml", "//configs:amd_streaming_archive.yaml",
@@ -403,6 +442,36 @@ cc_test(
     ),
 )
 
+# From a launch's configuration to the stitcher's element: the configurator, the application's parser,
+# create_hmstitcher_bin and the element's settings read back. The element is made and never started.
+cc_test(
+    name = "stitcher_launch_rotation_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "StitcherLaunchRotationTest.cpp",
+        "StitcherOnePassConfig.h",
+        "StitchingCalibrationMode.h",
+        "configurator.cpp",
+        "configurator.h",
+        "deepstream_app.h",
+        "deepstream_app_config_parser_yaml.cpp",
+    ],
+    args = ["$(location //src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = cuda_dependencies(
+        "stitcher_launch_rotation_test",
+        HSTREAM_CLI_DEPS + [
+            "//src/gst-plugins/gst-videoprep:test_headers",
+            "//src/libs/stitching:player_frame_input_store",
+            "//src/libs/stitching:source_identity",
+        ],
+        testonly = True,
+    ),
+)
+
 cc_test(
     name = "archive_codec_policy_gpu_test",
     tags = ["manual", "local", "nvidia-only"],
@@ -453,8 +522,12 @@ cc_test(
 
 cc_test(
     name = "pipeline_clean_only_test",
-    # Some five hundred launches of the CLI: about seven minutes alone, and more beside a suite.
+    # Some five hundred launches of the CLI, about seven minutes in one process. The test picks
+    # its checks by shard; the limit is each shard's, and still covers a run without shards.
+    # Bazel refuses `run` for a test with shards: use `bazelisk test`, or
+    # `bazelisk run --test_sharding_strategy=disabled`, which runs all of it in one process.
     timeout = "long",
+    shard_count = 4,
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["CleanSelectedFramesTest.h", "PipelineCleanOnlyTest.cpp"],
@@ -700,7 +773,7 @@ cc_test(
         "PlaybackProgressTest.cpp",
     ],
     copts = HSTREAM_CLI_COPTS,
-    deps = ["@com_google_absl//absl/status:statusor"],
+    deps = ["//src/libs/common:utils_base", "@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(
@@ -906,6 +979,25 @@ cc_test(
     ],
 )
 
+# The scan as both applications run it, on stand-ins for the detector and the rink filter.
+cc_test(
+    name = "player_frame_scan_test",
+    srcs = ["PlayerFrameScanTest.cpp"],
+    deps = [
+        ":player_frame_scan",
+        "//src/gst-plugins/gst-fieldmask:fieldmask_payload",
+        "//src/libs/common:stitching_frame_pair_meta",
+        "//src/libs/dsbase:deepstream",
+        "//src/libs/program:saved_stitcher_test_game",
+        "//src/libs/stitching:hugin_project",
+        "//src/libs/stitching:player_frame_selection",
+        "//src/libs/stitching:stitched_output_generation_meta",
+        "//src/libs/stitching:stitching_core",
+        "@gstreamer",
+        "@opencv_linux//:opencv",
+    ],
+)
+
 cc_test(
     name = "player_frame_scan_timing_test",
     srcs = ["PlayerFrameScanTiming.h", "PlayerFrameScanTimingTest.cpp"],
@@ -984,14 +1076,17 @@ py_test(
 
 cc_library(
     name = "amd_pipeline_options",
-    srcs = ["AmdPipelineOptions.cpp"],
+    srcs = ["AmdPipelineOptions.cpp", "PlayerFrameScanTiming.h"],
     hdrs = ["AmdPipelineOptions.h"],
+    # The desktop's experiment dialog test holds the launches it starts to this parser.
+    # The desktop's rink map test reads the command line its mask run starts through this parser.
+    visibility = ["//src/apps/hstream-ui:__pkg__"],
     deps = ["//src/libs/common:output_label", "//src/libs/common:utils_base", "@gstreamer", "@com_google_absl//absl/status:statusor"],
 )
 cc_test(
     name = "amd_pipeline_options_test",
     srcs = ["AmdPipelineOptionsTest.cpp"],
-    deps = [":amd_pipeline_options"],
+    deps = [":amd_pipeline_options", "//src/libs/media:clip_frames"],
 )
 
 # The terminal progress screen as the AMD application feeds it. The screen's
@@ -1013,6 +1108,22 @@ py_test(
     name = "amd_one_pass_calibration_test",
     srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
     main = "AmdOnePassCalibrationTest.py",
+    imports = ["."],
+    args = ["$(location :hstream-cli)", "$(location //scripts:reference_run_user_config.yaml)"],
+    data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The player frame scan of Stitching Experiments by command line: a baseline it calibrates, then the scan's
+# two forms, its refusals and an interrupt.
+py_test(
+    name = "amd_player_frame_scan_test",
+    srcs = ["AmdPlayerFrameScanTest.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdPlayerFrameScanTest.py",
     imports = ["."],
     args = ["$(location :hstream-cli)", "$(location //scripts:reference_run_user_config.yaml)"],
     data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
@@ -1094,6 +1205,37 @@ py_test(
     main = "AmdProgramLifecyclePictureTest.py",
 )
 
+# `@capture-preview-frame` on a real recording, for each runner: the records, and the captured picture against
+# the camera frames its receipt names, decoded on the CPU. Needs numpy and Pillow beside the lifecycle suite's
+# tools, and a game whose saved maps are in its `_hockeymon`.
+py_test(
+    name = "amd_preview_capture_test",
+    srcs = ["AmdPreviewCaptureTest.py"],
+    main = "AmdPreviewCaptureTest.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_CAPTURE_KEEP",
+        "HSTREAM_AMD_CAPTURE_REPORT_ONLY", "HSTREAM_AMD_CAPTURE_DEFER_COMPARE"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+py_test(
+    name = "streaming_preview_capture_test",
+    srcs = ["AmdPreviewCaptureTest.py"],
+    main = "AmdPreviewCaptureTest.py",
+    args = ["$(location :hstream-cli-streaming)", "--streaming"],
+    data = [":hstream-cli-streaming"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_CAPTURE_KEEP",
+        "HSTREAM_AMD_CAPTURE_REPORT_ONLY", "HSTREAM_AMD_CAPTURE_DEFER_COMPARE"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
 py_test(
     name = "streaming_program_archive_test",
     srcs = ["AmdProgramLifecycleTest.py"],
@@ -1105,6 +1247,44 @@ py_test(
     tags = ["manual", "local", "gpu", "amd-only"],
     # The whole list on real hardware: about twenty-five minutes on an RX 9060 XT, and more on a smaller GPU.
     timeout = "eternal",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The frames a bounded run publishes (docs/gpu-backend-parity-design.md, "Which frames a bounded run holds"):
+# managed runs through the finalizer, whose published MP4s are read with media/Mp4VideoTrack. The same test runs
+# against the NVIDIA runner and against both AMD runners. It publishes into the game it is given, so that game
+# has to be a private copy: HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, from HSTREAM_CLIP_TEST_START_SECONDS,
+# which has to be past zero.
+py_test(
+    name = "clip_length_test",
+    srcs = ["ClipLengthTest.py"],
+    main = "ClipLengthTest.py",
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli", "//src/apps/hstream-finalize:hstream-finalize", "//src/libs/media:clip_probe"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_CLIP_TEST_GAME_ID", "HSTREAM_CLIP_TEST_START_SECONDS", "HSTREAM_USER_CONFIG_SNAPSHOT"],
+    tags = ["manual", "local", "gpu"],
+    timeout = "long",
+)
+
+py_test(
+    name = "clip_length_streaming_test",
+    srcs = ["ClipLengthTest.py"],
+    main = "ClipLengthTest.py",
+    args = [
+        "$(location :hstream-cli-streaming)",
+        "$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli-streaming", "//src/apps/hstream-finalize:hstream-finalize", "//src/libs/media:clip_probe"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_CLIP_TEST_GAME_ID", "HSTREAM_CLIP_TEST_START_SECONDS", "HSTREAM_USER_CONFIG_SNAPSHOT"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
     target_compatible_with = AMD_ONLY,
 )
 
