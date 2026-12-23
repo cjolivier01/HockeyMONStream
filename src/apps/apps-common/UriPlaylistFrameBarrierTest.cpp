@@ -711,6 +711,21 @@ bool frame_limit_parks_cameras_after_the_last_pair() {
     std::cerr << "Cameras that are not paired took a pair bound\n";
     return false;
   }
+  // A bound is set before the pipeline leaves READY: a source bin that is past it refuses one.
+  BarrierFixture playing;
+  GstElement* bin = gst_bin_new(nullptr);
+  playing.parent()->bin = bin;
+  const bool paused = gst_element_set_state(bin, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS;
+  const bool refused = !set_uri_playlist_frame_limit(playing.parent(), 5);
+  gst_element_set_state(bin, GST_STATE_NULL);
+  const bool taken = set_uri_playlist_frame_limit(playing.parent(), 5);
+  playing.parent()->bin = nullptr;
+  gst_object_unref(bin);
+  if (!paused || !refused || !taken) {
+    std::cerr << "A source bin past READY took a bound, or one in NULL refused it: paused=" << paused
+              << " refused=" << refused << " taken=" << taken << "\n";
+    return false;
+  }
   return true;
 }
 
