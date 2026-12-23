@@ -376,6 +376,18 @@ already had them.
   after that edit was published. The AMD launcher takes both spellings. The
   NVIDIA cleaner now refuses `enable: 2`, which master's cleaner and the AMD
   one read as enabled.
+- **The NVIDIA launcher trusted its record of a mask's rotation over the
+  mask's own output.** It dropped a saved rink mask only where the launch's
+  rotation differed from the one it had recorded in
+  `stitching.generated_field_mask_post_stitch_rotate_degrees`. A rotation
+  during Play publishes the turned output's mask and writes no record. After
+  one that was not saved, the next launch at the saved rotation kept the
+  mask, could not reuse it and could not replace it: it waited five minutes
+  and ended with status 13, at every launch until Clean Stitching. A mask
+  without its record, or beside an older one, ended the same way. The
+  launcher now also reads the rotation from the name of the saved output and
+  makes the mask again:
+  [a saved mask of another rotation](rink-mask-frame-time-design.md#a-saved-mask-of-another-rotation).
 - **The NVIDIA cleaner reads a pending solve's `status`, `stale_from`, cleanup
   mark and view edit from the launch's configuration**, so an option or overlay
   that names those stamp keys changes what it cleans, and so do user Defaults

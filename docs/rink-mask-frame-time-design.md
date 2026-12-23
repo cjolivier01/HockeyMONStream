@@ -165,6 +165,43 @@ The synthetic GPU fixture uses AKAZE/OpenCV mapping and a deterministic test
 rink profile; it exercises actual decoding, GPU stitching, and publication
 without requiring rink segmentation model inference.
 
+## A saved mask of another rotation
+
+The name of the stitched output a mask was made for,
+`rink.stitched_output_generation`, carries that output's post-stitch rotation.
+Reuse compares the whole name with the output the launch is about to stitch,
+so a mask of another rotation is never played. The NVIDIA launcher drops such
+a mask before that check
+(`Configurator::invalidate_rotation_dependent_cache_if_needed`): the output's
+name, the saved scoreboard corners, the mask's files and the stitched
+snapshot go, and a launch that uses the mask prepares it again at the selected
+time. It finds one in two ways:
+
+- The rotation in the saved output's name is not the launch's. The two numbers
+  are compared exactly, as the names are.
+- Its record of the rotation it last dropped a mask for,
+  `stitching.generated_field_mask_post_stitch_rotate_degrees`, differs from
+  the launch's rotation by more than 1e-6. Without a record a rotated launch
+  drops the mask, and an unrotated launch does where the game's own rotation
+  is not zero. The record is all the launcher has for a game that names no
+  output.
+
+Either way it writes the launch's rotation as the record.
+
+The name has to decide because a mask can be published without a record.
+Changing the rotation during playback publishes the turned output's mask and
+leaves the record at the launch's rotation. When that rotation is not then
+saved, the next launch runs at the saved one. By the record alone it found
+nothing stale: reuse refused the mask, the mask pass that followed could not
+replace a completed output ("Cannot replace a completed stitched-output
+generation outside a pending calibration epoch"), and the launch waited five
+minutes for a restart that could not come and ended with status 13, every
+time until Clean Stitching.
+
+Two cases stay with the record alone: a name that does not read as one, and a
+game whose rotation is being changed in a running Play, where that
+authorization owns the output until it is committed or retired.
+
 
 ## Editing the rink mask
 
