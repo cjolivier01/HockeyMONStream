@@ -39,6 +39,9 @@ struct HStreamWindowTestAccess {
     window.applyScoreboardLayoutAvailability(status);
     return window.scoreboard_layout_probe_due_;
   }
+  static bool layoutProbeRunning(const HStreamWindow& window) {
+    return window.scoreboard_layout_probe_ != nullptr;
+  }
   static bool editActiveBoard(HStreamWindow& window) {
     // Drive the regular Qt pause/ack path with a live child that echoes its
     // control input. Runtime tests independently verify the pixels it publishes.
@@ -190,6 +193,17 @@ int main(int argc, char** argv) {
     auto* manage = Find<QPushButton>(window, "scoreboardManageLayouts");
     game->setCurrentIndex(game->findText("two"));
     Check(QTest::qWaitFor([&] { return manage->isEnabled(); }), "Saved scoreboard frame did not enable Manage");
+    const auto hoverManage = [&] {
+      const auto center = manage->rect().center();
+      QEvent leave(QEvent::Leave);
+      QEnterEvent enter(center, manage->mapTo(&window, center), manage->mapToGlobal(center));
+      for (int pass = 0; pass < 3; ++pass) {
+        QApplication::sendEvent(manage, &leave);
+        QApplication::sendEvent(manage, &enter);
+        Check(!HStreamWindowTestAccess::layoutProbeRunning(window), "Hovering over Manage started a calibration check");
+      }
+    };
+    hoverManage();
     Check(
         HStreamWindowTestAccess::layoutProbeDueAfter(window, absl::UnavailableError("Calibration is busy")),
         "An unavailable calibration lock should be polled again");
@@ -197,10 +211,11 @@ int main(int argc, char** argv) {
         !HStreamWindowTestAccess::layoutProbeDueAfter(window, absl::AbortedError("Saved canvas dimensions changed")) &&
             !manage->isEnabled() && manage->toolTip().contains("dimensions changed"),
         "A mismatched generation should show its reason and wait for a change before reading the maps again");
-    const auto center = manage->rect().center();
-    QEnterEvent enter(center, manage->mapTo(&window, center), manage->mapToGlobal(center));
-    QApplication::sendEvent(manage, &enter);
-    Check(QTest::qWaitFor([&] { return manage->isEnabled(); }), "Hover must recheck a previously mismatched frame");
+    hoverManage();
+    Check(!manage->isEnabled() && manage->toolTip().contains("dimensions changed"), "Hover lost the cached reason");
+    QEvent activate(QEvent::WindowActivate);
+    QApplication::sendEvent(&window, &activate);
+    Check(QTest::qWaitFor([&] { return manage->isEnabled(); }), "Returning to the window did not refresh Manage");
     Check(scale->value() == 1, "Fresh game must read baseline scale 1");
     game->setCurrentIndex(game->findText("one"));
     Check(!manage->isEnabled(), "A new game inherited the previous game's ready state");

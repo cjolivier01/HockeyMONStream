@@ -5566,11 +5566,8 @@ HStreamWindow::~HStreamWindow() {
 }
 
 bool HStreamWindow::eventFilter(QObject* watched, QEvent* event) {
-  // A network filesystem can miss local watch notifications. Recheck when the
-  // operator approaches the button or returns to this window.
-  if (scoreboard_manage_layouts_ &&
-      ((watched == scoreboard_manage_layouts_ && event->type() == QEvent::Enter) ||
-       (watched == this && event->type() == QEvent::WindowActivate)))
+  // Returning to the window catches changes the network filesystem watcher missed.
+  if (watched == this && event->type() == QEvent::WindowActivate && scoreboard_manage_layouts_)
     checkScoreboardLayoutAvailability();
   if (watched == start_button_) {
     const auto type = event->type();
@@ -18048,8 +18045,7 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
 void HStreamWindow::applyScoreboardLayoutAvailability(const absl::Status& status) {
   scoreboard_layout_reason_ = QString::fromStdString(std::string(status.message()));
   // A held calibration lock needs another poll when its owner releases it.
-  // A generation mismatch persists until the inputs change. The watcher,
-  // game selection and hover each request a fresh check independently.
+  // A generation mismatch can wait for an input change or window activation.
   scoreboard_layout_probe_due_ = absl::IsUnavailable(status);
   updateScoreboardControls();
 }
