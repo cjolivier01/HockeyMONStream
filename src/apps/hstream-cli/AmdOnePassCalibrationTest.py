@@ -15,19 +15,16 @@ import yaml
 from AmdProgramLifecycleTest import clean_environment, telemetry_run
 
 
-def arguments(cli, game, start, *extra, width=2048):
-    return [cli, "-g", game.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
-            "--start-time=" + start, "-t=0.25",
-            "--options=stitching.control_point_matcher=akaze-hamming,stitching.control_point_filtering.epipolar_ransac=true,"
-            "stitching.control_point_filtering.homography_consistency=true,pipeline.hmstitcher.calibration-frame-count=1,"
-            f"stitching.max_output_width={width},stitching.rink_mask_frame_time=-00:00:01,telemetry.enabled=0,"
-            "pipeline.hmplaycropper.show-scoreboard=0",
-            "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml", *extra]
-
-
 def run(cli, game, start, env, *extra, succeeds=True, width=2048):
-    result = subprocess.run(arguments(cli, game, start, *extra, width=width), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, timeout=900)
+    command = [cli, "-g", game.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+               "--start-time=" + start, "-t=0.25",
+               "--options=stitching.control_point_matcher=akaze-hamming,stitching.control_point_filtering.epipolar_ransac=true,"
+               "stitching.control_point_filtering.homography_consistency=true,pipeline.hmstitcher.calibration-frame-count=1,"
+               f"stitching.max_output_width={width},stitching.rink_mask_frame_time=-00:00:01,telemetry.enabled=0,"
+               "pipeline.hmplaycropper.show-scoreboard=0",
+               "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml", *extra]
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, env=env, timeout=900)
     if (result.returncode == 0) != succeeds:
         raise AssertionError((result.returncode, result.stdout[-6000:]))
     assert not (game / "_hockeymon/game-operation.yaml").exists(), "Game still owned after CLI exit"
@@ -37,8 +34,14 @@ def run(cli, game, start, env, *extra, succeeds=True, width=2048):
 def check_stopped_calibration(cli, game, start, env):
     # The desktop's Stop calibration is SIGINT. A calibration stopped that way has not failed: the launch
     # ends with the signal's status and prints no failed record, which the desktop would show as a failure.
-    process = subprocess.Popen(arguments(cli, game, start), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, text=True, env=env)
+    command = [cli, "-g", game.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+               "--start-time=" + start, "-t=0.25",
+               "--options=stitching.control_point_matcher=akaze-hamming,pipeline.hmstitcher.calibration-frame-count=1,"
+               "stitching.max_output_width=2048,stitching.rink_mask_frame_time=-00:00:01,telemetry.enabled=0,"
+               "pipeline.hmplaycropper.show-scoreboard=0",
+               "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml"]
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, env=env)
     watchdog = threading.Timer(600, process.kill)
     watchdog.start()
     lines, stopped = [], False
@@ -155,18 +158,21 @@ def main():
     with tempfile.TemporaryDirectory(prefix="amd-one-pass-calibration-") as tmp:
         root = Path(tmp)
         game = root / "fresh-game"
-        # The stopped calibration has a game of its own, so that the checks after it start from two cameras.
-        stopped_game = root / "stopped-game"
-        for directory in (game, stopped_game):
-            for side in ("left", "right"):
-                for chapter in cameras[side]:
-                    path = source / chapter
-                    destination = directory / (path.relative_to(source) if path.is_relative_to(source) else path.name)
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    destination.symlink_to(path.resolve(strict=True))
+        for side in ("left", "right"):
+            for chapter in cameras[side]:
+                path = source / chapter
+                destination = game / (path.relative_to(source) if path.is_relative_to(source) else path.name)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.symlink_to(path.resolve(strict=True))
         env = clean_environment()
         env.update(HM_GAME_DIR=str(root), HM_OUTPUT_WORK_DIR=str(root / "output"),
                    HSTREAM_USER_CONFIG_SNAPSHOT=snapshot)
+        # The stopped calibration has a game of its own, so that the checks after it start from two cameras.
+        stopped_game = root / "stopped-game"
+        for path in game.rglob("*"):
+            if path.is_symlink():
+                (stopped_game / path.relative_to(game)).parent.mkdir(parents=True, exist_ok=True)
+                (stopped_game / path.relative_to(game)).symlink_to(path.resolve(strict=True))
         check_stopped_calibration(cli, stopped_game, start, env)
         state = game / "_hockeymon"
         config = state / "config.yaml"
