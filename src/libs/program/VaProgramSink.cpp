@@ -63,6 +63,10 @@ struct PreviewState {
   // What the GL callback has done since the sink was made: let a picture be
   // drawn, or cleared the window instead.
   std::atomic<uint64_t> pictures{0}, cleared{0};
+  // How many of the pictures drawn had another time than the one drawn before
+  // it on the same timeline, and that one's time.
+  std::atomic<uint64_t> different{0};
+  std::atomic<GstClockTime> last_drawn{GST_CLOCK_TIME_NONE};
   std::atomic<bool> sampling_failed{false};
 };
 gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpointer data) noexcept {
@@ -85,6 +89,8 @@ gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpoi
   if (current)
     epoch->observed.store(true, std::memory_order_release);
   state->pictures.fetch_add(1, std::memory_order_relaxed);
+  if (timed && state->last_drawn.exchange(GST_BUFFER_PTS(buffer), std::memory_order_relaxed) != GST_BUFFER_PTS(buffer))
+    state->different.fetch_add(1, std::memory_order_relaxed);
   return FALSE; // Let glimagesink render the imported GPU texture.
 }
 void FencePreview(GstElement* sink) {
@@ -309,6 +315,15 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
   g_object_set(
       impl->input, "block", FALSE, "max-bytes", guint64(0), "max-buffers", guint64(config.pool_frames), nullptr);
   g_object_set(impl->sink, "sync", config.realtime, nullptr);
+  if (config.kind == VaProgramSinkKind::kPreview && config.realtime) {
+    // A paced preview draws every picture it is given, a late one late, as
+    // the paced NVIDIA sinks do. A video sink's own settings drop a picture
+    // that comes more than 5 ms after its interval has ended and tell the GL
+    // elements before it to skip the pictures that follow, by times that do
+    // not have the paced mapping in them. A sound device that keeps no time
+    // makes every picture late. glimagesink hands both on to its renderer.
+    g_object_set(impl->sink, "max-lateness", gint64{-1}, "qos", FALSE, nullptr);
+  }
   if (config.audio) {
     impl->audio_input = gst_bin_get_by_name(GST_BIN(impl->pipeline), "audio");
     if (!impl->audio_input)
@@ -695,7 +710,9 @@ absl::StatusOr<VaProgramSink::PreviewDraws> VaProgramSink::PreviewDrawn() {
   if (!impl.preview)
     return absl::FailedPreconditionError("Draw counts require a Program preview");
   return PreviewDraws{
-      impl.preview->pictures.load(std::memory_order_relaxed), impl.preview->cleared.load(std::memory_order_relaxed)};
+      impl.preview->pictures.load(std::memory_order_relaxed),
+      impl.preview->cleared.load(std::memory_order_relaxed),
+      impl.preview->different.load(std::memory_order_relaxed)};
 }
 absl::Status VaProgramSink::SetPaused(bool paused) {
   auto& impl = *impl_;
@@ -748,6 +765,8 @@ absl::Status VaProgramSink::ResetTimeline() {
     const auto epoch = std::atomic_load(&impl.preview->epoch);
     // The new timeline starts at zero, and the sink holds no picture of the old one.
     std::atomic_store(&impl.preview->epoch, std::make_shared<PreviewEpoch>(epoch->visible, 0, 0));
+    // Its first picture is another one, whatever time the last one drawn had.
+    impl.preview->last_drawn.store(GST_CLOCK_TIME_NONE, std::memory_order_relaxed);
   }
   impl.previous = GST_CLOCK_TIME_NONE;
   impl.audio_samples = 0;

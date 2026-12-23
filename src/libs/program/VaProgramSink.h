@@ -22,6 +22,9 @@ struct VaProgramSinkConfig {
   GstVideoInfo video;
   unsigned pool_frames; // Preview needs at least two: displayed frame and replacement.
   GstClockTime operation_timeout, cancellation_poll;
+  // Paces the output to its clock, which is the sound device's when the
+  // preview plays paced audio. A paced preview draws every picture it is
+  // given, a late one late, and so holds its producer to what it can draw.
   bool realtime;
   // Encode mode duplicates this empty regular file's writable descriptor at
   // offset zero. No other writer may use it during this owner. Its caller owns
@@ -88,9 +91,13 @@ class VaProgramSink {
   // What the preview's GL draws have done since the sink was made: how many
   // let a picture be drawn, and how many cleared the window instead, because
   // the preview was hidden or fenced against the picture. A draw can repeat
-  // a picture. For qualification; it may be read from any thread.
+  // a picture: `different` counts the draws of a picture whose time is not
+  // that of the picture drawn before it, so a preview that shows every
+  // picture it is given once counts each of them, and one that stands at a
+  // picture counts it once however often it is drawn. For qualification; it
+  // may be read from any thread.
   struct PreviewDraws {
-    uint64_t pictures, cleared;
+    uint64_t pictures, cleared, different;
   };
   absl::StatusOr<PreviewDraws> PreviewDrawn();
   // Call between submissions. PAUSED freezes the shared audio/video clock;
