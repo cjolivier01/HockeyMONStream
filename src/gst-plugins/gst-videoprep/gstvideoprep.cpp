@@ -907,6 +907,10 @@ static GstFlowReturn gst_videoprep_submit_input_buffer(GstBaseTransform* btrans,
       return GstFlowReturn::GST_FLOW_OK;
     case BufferResult::Buffer_Error:
     default:
+      // The base class gave this function the buffer, and an algorithm that turns one down has
+      // not kept it. Unreleased, it holds its source's pool buffers, and a source that waits for
+      // its own pool cannot be stopped.
+      gst_buffer_unref(inbuf);
       return GST_FLOW_ERROR;
   }
   assert(false);

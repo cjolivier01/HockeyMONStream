@@ -358,6 +358,7 @@ class HStreamWindow : public QMainWindow {
   bool isArchiveFinalizing() const;
   void showStitchingCalibrationDialog();
   bool beginObservedStitchingCalibration(const QString& reported_stage, bool terminal_failure = false);
+  bool liveRotationOwnsRinkMaskPass() const;
   void handleStitchingCalibrationOutput(const QString& line);
   void setStitchingCalibrationStage(const QString& stage, const QString& status, const QString& message);
   void completeStitchingCalibration();
@@ -1312,6 +1313,10 @@ class HStreamWindow : public QMainWindow {
   bool publishing_playtracker_force_all_targets_{false};
   quint64 next_runtime_control_batch_id_{0};
   quint64 pipeline_run_generation_{0};
+  // The run whose runner has acknowledged a stitched-output epoch from this
+  // window. Its stitcher makes the turned output's rink mask in the running
+  // graph and no runner restarts playback for it.
+  quint64 live_rotation_epoch_run_generation_{0};
   quint64 scheduled_rotation_control_generation_{0};
   quint64 scheduled_playtracker_control_generation_{0};
   quint64 scheduled_playcropper_control_generation_{0};

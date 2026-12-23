@@ -1,12 +1,12 @@
 #include "hstream/src/libs/program/AmdProgramAdmission.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <stdexcept>
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/detection/TileInferenceConfig.h"
+#include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramDiagnosticDrawing.h"
 
 namespace hm::program {
@@ -20,15 +20,12 @@ int Rank(const config::ProgramConfiguration& config, const std::string& path) {
   const auto found = config.ranks.find(path);
   return found == config.ranks.end() ? 0 : found->second;
 }
-YAML::Node Choice(
-    const config::ProgramConfiguration& config,
-    const std::vector<std::string>& paths,
-    bool include_null = false) {
+YAML::Node Choice(const config::ProgramConfiguration& config, const std::vector<std::string>& paths) {
   YAML::Node selected;
   int rank = -1;
   for (const auto& path : paths) {
     const auto value = get_node(config.values, path);
-    if (value && (include_null || !value->IsNull()) && Rank(config, path) >= rank) {
+    if (value && !value->IsNull() && Rank(config, path) >= rank) {
       selected.reset(YAML::Clone(*value));
       rank = Rank(config, path);
     }
@@ -41,7 +38,8 @@ absl::Status ValidateAmdProgramAdmission(
     bool shared_play_tracker,
     bool frames_by_rink_map,
     bool draws_diagnostics,
-    bool detects_at_intervals) {
+    bool detects_at_intervals,
+    bool rotates_output) {
   try {
     const auto reuse = get_node(config.values, "telemetry.reuse.mode");
     const bool recorded_detections =
@@ -50,29 +48,15 @@ absl::Status ValidateAmdProgramAdmission(
     const auto stitching = Choice(config, {"stitching.enabled", "pipeline.hmstitcher.enable"});
     if (stitching.IsNull() || !Flag(stitching))
       return absl::UnimplementedError("AMD Program currently requires stitching.enabled=true");
-    const auto rotation = Choice(
-        config,
-        {"game.stitching.stitch-rotate-degrees",
-         "game.stitching.stitch_rotate_degrees",
-         "game.stitching.post_stitch_rotate_degrees",
-         "stitching.stitch-rotate-degrees",
-         "stitching.stitch_rotate_degrees",
-         "stitching.post_stitch_rotate_degrees",
-         "pipeline.hmstitcher.post_stitch_rotate_degrees",
-         "pipeline.hmstitcher.post-stitch-rotate-degrees",
-         "pipeline.hmstitcher.properties.post-stitch-rotate-degrees",
-         "pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees"},
-        true);
-    // Null means no post-projection rotation, as in the native configurator.
-    // The processor independently verifies that the saved output is unrotated.
-    const bool cleared_rotation =
-        rotation.IsNull() || (rotation.IsScalar() && (rotation.Scalar() == "null" || rotation.Scalar() == "~"));
-    if (!cleared_rotation) {
-      if (!std::isfinite(rotation.as<double>()))
-        return absl::InvalidArgumentError("AMD Program post-stitch rotation must be finite");
-      if (rotation.as<double>() != 0)
-        return absl::UnimplementedError("AMD Program currently requires unrotated saved output geometry");
-    }
+    // The angle every AMD graph gives its stitcher. Null means no post-projection rotation, as in the
+    // native configurator. The same reading refuses an angle named under the stitcher's own maps, where
+    // no AMD runner reads the rotation: it would be stitched at another.
+    const auto applied = ResolveCalibrationRotation(config);
+    if (!applied.ok())
+      return applied.status();
+    // The default runner's stitch stage independently verifies that the saved output is unrotated.
+    if (*applied != 0 && !rotates_output)
+      return absl::UnimplementedError("AMD Program currently requires unrotated saved output geometry");
     for (const auto* stage : {"primary-gie", "ds-fieldmask", "tracker", "ds-playtracker", "hmplaycropper"}) {
       if ((recorded_detections && std::string(stage) == "primary-gie") ||
           (recorded_tracks && std::string(stage) == "tracker"))

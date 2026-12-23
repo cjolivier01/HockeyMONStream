@@ -95,6 +95,22 @@ private-properties:
     std::cerr << "Expected private property delimiter to fail\n";
     return 1;
   }
+  // A NUL in a private property's name or value would end the string the element is handed. YAML reads "\0" in a
+  // double-quoted scalar as that character.
+  for (const char* text :
+       {"private-properties:\n  good-key: \"bad\\0value\"\n", "private-properties:\n  \"bad\\0key\": value\n"}) {
+    const YAML::Node with_nul = YAML::Load(text);
+    bool has_nul = false;
+    for (const auto& item : with_nul["private-properties"]) {
+      has_nul = has_nul || item.first.as<std::string>().find('\0') != std::string::npos ||
+          item.second.as<std::string>().find('\0') != std::string::npos;
+    }
+    hm::gst::PluginProperties refused;
+    if (!has_nul || hm::gst::append_plugin_private_properties_from_yaml(with_nul, "private-properties", &refused)) {
+      std::cerr << "Expected a NUL character in a private property to fail\n";
+      return 1;
+    }
+  }
 
   identity = gst_element_factory_make("identity", "identity-invalid-properties");
   if (!expect_true(identity != nullptr, "Could not create second identity element")) {

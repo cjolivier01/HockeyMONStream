@@ -1048,8 +1048,11 @@ absl::StatusOr<std::optional<StitchingExperimentWorkspace>> MainStitchingExperim
       HM_ASSIGN_OR_RETURN(mode, hm::stitching::ParseControlPointSelection(saved_mode.as<std::string>()));
       settings.control_point_selection = hm::stitching::ControlPointSelectionName(mode);
     }
-    YAML::Node saved_resolution =
-        stitching && stitching.IsMap() ? stitching["control_point_resolution"] : YAML::Node(YAML::NodeType::Undefined);
+    // A missing key read from a const node is a node that cannot be reset. A game the CLI
+    // calibrated alone has no size of its own beside the one its claim records.
+    YAML::Node saved_resolution(YAML::NodeType::Undefined);
+    if (stitching && stitching.IsMap() && stitching["control_point_resolution"])
+      saved_resolution.reset(stitching["control_point_resolution"]);
     if (calibration["status"].as<std::string>("") == "complete" && claim && claim.IsMap() &&
         claim["invalidation_id"].as<std::string>("") == calibration["invalidation_id"].as<std::string>("") &&
         claim["control_point_resolution"]) {

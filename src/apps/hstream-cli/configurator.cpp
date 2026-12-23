@@ -1,5 +1,6 @@
 #include "configurator.h"
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
+#include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameStorage.h"
@@ -41,6 +42,7 @@
 #include <array>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -507,6 +509,29 @@ std::optional<double> get_optional_double(const YAML::Node& node, const std::str
 double get_rotation_or_default(const YAML::Node& node, const std::string& key, double default_value) {
   std::optional<double> value = get_optional_double(node, key);
   return value.value_or(default_value);
+}
+
+// The rotation of the stitched output a game's saved rink mask was made for: the one
+// rink.stitched_output_generation names. Empty where the game names no output, or one that does not read.
+std::optional<double> saved_mask_output_rotation(const YAML::Node& config) {
+  const std::optional<YAML::Node> saved = get_node(config, "rink.stitched_output_generation");
+  if (!saved.has_value() || !saved->IsScalar())
+    return std::nullopt;
+  const std::string& name = saved->Scalar();
+  // A name holds its Hugin generation, by length, ahead of the rotation. Which alignment the mask belongs to
+  // is the artifact preflight's question and takes the artifacts. Here that part is stepped over by its
+  // length and handed to the library's reader as the generation to expect.
+  constexpr std::string_view header = "hstream-stitched-output-v1\nhugin-bytes:";
+  if (name.compare(0, header.size(), header) != 0)
+    return std::nullopt;
+  const char* const end = name.data() + name.size();
+  size_t length = 0;
+  const auto digits = std::from_chars(name.data() + header.size(), end, length);
+  if (digits.ec != std::errc() || digits.ptr == end || *digits.ptr != '\n')
+    return std::nullopt;
+  const size_t start = static_cast<size_t>(digits.ptr - name.data()) + 1;
+  const auto rotation = stitching::stitched_output_generation_rotation(name, name.substr(start, length));
+  return rotation.ok() ? std::optional<double>(*rotation) : std::nullopt;
 }
 
 absl::StatusOr<bool> get_yaml_bool_value(const YAML::Node& node, const std::string& key, bool default_value) {
@@ -5487,6 +5512,23 @@ absl::Status Configurator::map_common_config_keys() {
         }
       }
     }
+    // One reader for the rotation. The mapping above leaves the stitcher's own key as it is where that key
+    // outranks the canonical one, a null included. The launcher steps over a null to the canonical rotation
+    // (effective_stitch_output_rotation); the application's parser reads this group alone and would give the
+    // stitcher no rotation. So where neither spelling here holds a rotation and the canonical key does, the
+    // stitcher's key takes what the launcher resolves.
+    const auto holds_rotation = [&stitcher](const char* key) {
+      return stitcher[key].IsDefined() && !stitcher[key].IsNull();
+    };
+    const std::optional<YAML::Node> canonical_rotation = get_node(config_, canonical_rotation_path);
+    if (!holds_rotation("post-stitch-rotate-degrees") && !holds_rotation("post_stitch_rotate_degrees") &&
+        canonical_rotation.has_value() && !canonical_rotation->IsNull()) {
+      const auto launch_rotation = configurator_internal::effective_stitch_output_rotation(config_);
+      if (launch_rotation.ok()) {
+        stitcher.remove("post_stitch_rotate_degrees");
+        stitcher["post-stitch-rotate-degrees"] = *launch_rotation;
+      }
+    }
   }
 
   // Drawing preferences preserve normal explicit-layer precedence and never
@@ -6127,6 +6169,27 @@ absl::Status Configurator::invalidate_rotation_dependent_cache_if_needed(const f
     const std::optional<double> previous_rotation =
         get_optional_double(private_config_, "stitching.post_stitch_rotate_degrees");
     should_invalidate = previous_rotation.has_value() && std::abs(*previous_rotation) > kRotationEpsilon;
+  }
+  if (!should_invalidate) {
+    // The record is this launcher's note, and a rotation during Play publishes a mask of another output
+    // without writing it. The mask preflight compares the launch's output with the saved output's own name,
+    // rotation and all, and the mask pass it then asks for cannot replace a completed output. So where the
+    // game names the output of its mask, a rotation there that is not this launch's is stale whatever the
+    // record says. A launch has two rotations: the configured one, by which the preflight names its output,
+    // and the one the stitcher is given for it and names what it makes by. They differ where six digits do
+    // not hold the angle, and a saved output of either is this launch's. Each comparison is exact, as the
+    // names' is. The second is known here for every launch: create_hmstitcher_bin gives the stitcher this
+    // rotation last, whatever else the stitcher's group says. A rotation in progress owns its output.
+    const std::optional<double> saved_rotation = saved_mask_output_rotation(private_config_);
+    if (saved_rotation.has_value() && *saved_rotation != desired_rotation &&
+        *saved_rotation != hm::gst::HmStitcherRotationGiven(desired_rotation)) {
+      bool live_rotation = false;
+      HM_ASSIGN_OR_RETURN(live_rotation, stitching::live_stitched_output_authorization_is_active(private_config_));
+      should_invalidate = !live_rotation;
+      if (should_invalidate)
+        std::cout << "Dropping the saved rink mask: it is of another rotation of the stitched output than this launch's"
+                  << std::endl;
+    }
   }
   if (!should_invalidate) {
     return absl::OkStatus();

@@ -170,16 +170,23 @@ def check_timed_runs(cli, root, env):
 def check_amd_stitching_bounds(cli, configs, root, env):
     state = root / "n2/_hockeymon"
     state.mkdir()
-    (state / "config.yaml").write_text(
-        "game:\n  videos: {left: [cam1/GX010001.MP4], right: [cam2/GX010002.MP4]}\n"
-        "  stitching: {frame_offsets: {left: 0, right: 0}}\n")
+    saved = ("game:\n  videos: {left: [cam1/GX010001.MP4], right: [cam2/GX010002.MP4]}\n"
+             "  stitching: {frame_offsets: {left: 0, right: 0}}\n")
+    (state / "config.yaml").write_text(saved)
     cmd = [cli, "--benchmark-stitching", "--game-id=n2", "--enable-sinks=FAKE",
            "--options=stitching.enabled=false"]
     for start, options, expected in [
         ("0", ["--time-limit=0.1"], 3),
         ("0.01", ["--time-limit=0.05"], 2),
-        ("0", ["--clip-end-time=0.1"], 4),
-        ("0", ["--clip-end-time=0.1", "--time-limit=0.1", "-c", str(configs / "ds_hockey_app_config.yaml")], 4),
+        # A clip end is a length from the start, and holds as many pairs as a time limit of that length.
+        ("0", ["--clip-end-time=0.1"], 3),
+        ("0", ["--clip-end-time=0.1", "--time-limit=0.1", "-c", str(configs / "ds_hockey_app_config.yaml")], 3),
+        ("0.01", ["--clip-end-time=0.06"], 2),
+        # Three frame periods from a start the time parser cuts a nanosecond short: 0.03 is 29,999,999 ns cut at
+        # the nanosecond and 30,000,000 ns read to the nearest one. A length comes from the nearest readings, so
+        # the clip is three pairs and not four, and a limit of the clip's own length covers it.
+        ("0.03", ["--clip-end-time=0.13"], 3),
+        ("0.03", ["--clip-end-time=0.13", "--time-limit=0.1"], 3),
     ]:
         run = subprocess.run(cmd + [f"--start-time={start}"] + options, env=env, capture_output=True,
                              text=True, timeout=60)
@@ -191,6 +198,12 @@ def check_amd_stitching_bounds(cli, configs, root, env):
     ]:
         run = subprocess.run(cmd + options, env=env, capture_output=True, text=True, timeout=60)
         assert run.returncode and expected in run.stderr, run
+    # The same clip from the saved Playback start, with no --start-time. The desktop saves the start as a double
+    # and its YAML writer puts seventeen digits, so 0.03 is saved as 0.029999999999999999.
+    (state / "config.yaml").write_text(saved + "playback: {start_seconds: %.17g}\n" % float("0.03"))
+    run = subprocess.run(cmd + ["--clip-end-time=0.13"], env=env, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    assert "HSTREAM_STITCH_BENCHMARK_COMPLETE frames=3\n" in run.stdout, run.stdout
 
 
 def main(cli, configs):

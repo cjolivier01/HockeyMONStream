@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -24,6 +25,7 @@
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
+#include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -2442,6 +2444,189 @@ int main() {
   ok &= expect(
       draft_output_invalidated,
       "An unsaved CLI rotation must drive native output and retire masks/scoreboard while retaining the saved null preference");
+
+  {
+    // The startup rule itself, a row for each decision. A saved mask belongs to the stitched output
+    // rink.stitched_output_generation names, and the mask preflight compares that name with the launch's
+    // output exactly. The record is only the launcher's note: a rotation during Play publishes a mask of
+    // another output and writes none. So a named output of another rotation than the launch's is stale
+    // whatever the record says, and the record's own comparison stays for everything else. The launch's
+    // rotation is the configured one or the one the stitcher is given for it, the float at six digits. No
+    // setting of the stitcher's own changes that: stitcher_launch_rotation_test holds what the stitcher is given.
+    namespace st = hm::stitching;
+    // The Hugin generation is stepped over by its length: the rotation is the field after it, not this one.
+    const std::string hugin = "fixture-hugin\npost-stitch-rotate-degrees:91\n";
+    const auto output_of = [&](double rotation) {
+      const auto name = st::stitched_output_generation_id(hugin, rotation, 12050, 3258);
+      return name.ok() ? *name : std::string();
+    };
+    const auto live_owner = st::current_live_stitched_output_owner_process();
+    ok &= expect(live_owner.ok(), "The test process must have a live-output identity for the rotation rule");
+    // What the rule does with the saved mask: keeps it, drops it by its record, or drops it by the saved
+    // output's rotation, which is the drop it says the reason for.
+    enum Verdict { kKept, kByRecord, kByOutput };
+    const char* const musts[] = {
+        "keep the saved mask",
+        "drop the saved mask by its record and say no more",
+        "drop the saved mask and say it is of another rotation",
+    };
+    // The stitcher's own group in the game's configuration: a rotation of 5 among its private or its typed
+    // settings, and its own rotation key written null.
+    const char* const kPrivate5 = "{private-properties: {post-stitch-rotate-degrees: 5}}";
+    const char* const kTyped5 = "{properties: {post-stitch-rotate-degrees: 5}}";
+    const char* const kNull = "{post_stitch_rotate_degrees: ~}";
+    const char* const kBothNull = "{post-stitch-rotate-degrees: ~, post_stitch_rotate_degrees: ~}";
+    struct Row {
+      std::string name;
+      const char* own; // the game's saved rotation, as YAML
+      const char* record; // the launcher's record, or none
+      std::string output; // the saved mask's output, or none
+      const char* option; // a rotation given at launch, or none
+      double launch; // the rotation the launch must resolve, and record where it drops the mask
+      bool live; // a rotation is in progress in a running Play
+      Verdict verdict;
+      const char* group{nullptr}; // the game's own pipeline.hmstitcher, as YAML, or none
+    };
+    std::vector<Row> rows = {
+        // The record and the saved output are both of the launch's rotation.
+        {"record-and-output-agree", "3", "3", output_of(3), nullptr, 3, false, kKept},
+        // An unrotated game, which has no record, launched unrotated.
+        {"unrotated-game", "~", nullptr, output_of(0), nullptr, 0, false, kKept},
+        // A game that names no output yet is left to the record, which agrees.
+        {"no-output-named", "3", "3", "", nullptr, 3, false, kKept},
+        // So is a name that does not read as one.
+        {"output-name-unread", "3", "3", output_of(5) + "damaged", nullptr, 3, false, kKept},
+        // A rotation during Play left the mask of another output, and the record agrees with the launch.
+        {"output-of-live-rotation", "3", "3", output_of(5), nullptr, 3, false, kByOutput},
+        // A rotated output's mask without a record, in a game whose own rotation is none, launched unrotated.
+        {"output-without-record", "~", nullptr, output_of(3), nullptr, 0, false, kByOutput},
+        // A launch at the rotation an older record names, beside a mask of another output.
+        {"output-beside-older-record", "3", "1.5", output_of(3), "1.5", 1.5, false, kByOutput},
+        // An output turned by less than the record's tolerance is still another output.
+        {"output-within-record-tolerance", "~", "0", output_of(5e-7), nullptr, 0, false, kByOutput},
+        // So is one a single step of a double from the launch's: the comparison has no tolerance.
+        {"output-one-step-from-launch", "3", "3", output_of(std::nextafter(3.0, 4.0)), nullptr, 3, false, kByOutput},
+        // The stitcher is given the launch's rotation as a float: at 2.4999999 it makes the output of 2.5.
+        {"launch-given-as-float", "2.4999999", "2.4999999", output_of(2.5), nullptr, 2.4999999, false, kKept},
+        // And at six digits: at 12.345678 it makes the output of 12.3457.
+        {"launch-given-at-six-digits", "12.345678", "12.345678", output_of(12.3457), nullptr, 12.345678, false, kKept},
+        // The float comes first: 2.000005 is the float 2.00000501, so the output of 2.00001, where the six digits of
+        // the number itself are 2.
+        {"float-before-six-digits", "2.000005", "2.000005", output_of(2.00001), nullptr, 2.000005, false, kKept},
+        // At such an angle an output of any other rotation is still stale.
+        {"given-as-float-other-output", "2.4999999", "2.4999999", output_of(2.4), nullptr, 2.4999999, false, kByOutput},
+        // An output named by the configured rotation itself, as the mask preflight names the launch's, stays.
+        {"output-by-configured", "12.345678", "12.345678", output_of(12.345678), nullptr, 12.345678, false, kKept},
+        // A rotation in progress owns its output: the launcher does not drop it for its rotation.
+        {"live-rotation-in-progress", "3", "3", output_of(5), nullptr, 3, true, kKept},
+        // The record's own comparison stays: a record of another rotation is stale beside an output that agrees.
+        {"record-disagrees-output-agrees", "3", "1.5", output_of(3), nullptr, 3, false, kByRecord},
+        // And it does not look for a rotation in progress: it drops that rotation's output with the saved one.
+        {"record-disagrees-rotation-in-progress", "3", "1.5", output_of(5), nullptr, 3, true, kByRecord},
+        // A rotation among the stitcher's own settings changes no decision: the stitcher is given the launch's
+        // rotation after it, so each saved output is judged as it is without the setting.
+        {"stitcher-setting-unrotated-launch", "~", nullptr, output_of(3), nullptr, 0, false, kByOutput, kPrivate5},
+        {"stitcher-setting-rotated-launch", "3", "3", output_of(5), nullptr, 3, false, kByOutput, kTyped5},
+        {"stitcher-setting-output-agrees", "3", "3", output_of(3), nullptr, 3, false, kKept, kPrivate5},
+        {"stitcher-setting-names-the-output", "3", "3", output_of(5), nullptr, 3, false, kByOutput, kPrivate5},
+        {"stitcher-setting-record-disagrees", "3", "1.5", output_of(3), nullptr, 3, false, kByRecord, kTyped5},
+        // The stitcher's own rotation key, null, where it outranks the game's rotation. The launcher steps over
+        // it to the game's rotation, and the mapping writes that rotation into the key: the application's parser
+        // reads the stitcher's group alone and gave the stitcher none. So a saved output of the game's rotation
+        // stays, and an unrotated one, which is what such a launch made before, is stale.
+        {"null-stitcher-key", "3", "3", output_of(3), nullptr, 3, false, kKept, kNull},
+        {"null-stitcher-key-both-spellings", "3", "3", output_of(3), nullptr, 3, false, kKept, kBothNull},
+        {"null-stitcher-key-unrotated-output", "3", "3", output_of(0), nullptr, 3, false, kByOutput, kNull},
+    };
+    for (const Row& row : rows) {
+      const std::string game = "rotation-rule-" + row.name;
+      const fs::path state = games / game / "_hockeymon";
+      fs::create_directories(state);
+      YAML::Node saved(YAML::NodeType::Map);
+      saved["stitching"]["enabled"] = true;
+      saved["stitching"]["post_stitch_rotate_degrees"] = YAML::Load(row.own);
+      if (row.record)
+        saved["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = YAML::Load(row.record);
+      if (!row.output.empty())
+        saved["rink"]["stitched_output_generation"] = row.output;
+      saved["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[1, 2], [3, 4], [5, 6], [7, 8]]");
+      if (row.group)
+        saved["pipeline"]["hmstitcher"] = YAML::Load(row.group);
+      if (row.live && live_owner.ok()) {
+        saved["rink"]["stitched_output_pending_generation"] = output_of(row.launch);
+        saved["rink"]["stitched_output_pending_authorization_id"] = "rotation-rule";
+        saved["rink"]["stitched_output_pending_owner_process"] = *live_owner;
+      }
+      std::ofstream(state / "config.yaml") << YAML::Dump(saved) << '\n';
+      std::ofstream(state / "rink_mask_0.png") << "saved output mask";
+      std::ofstream(state / "s.png") << "saved output still";
+      const auto contents = [&] {
+        std::ifstream file(state / "config.yaml", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+      };
+      const auto native_polygon = [](const hm::Configurator& launch) {
+        return hm::get_node(launch.config(), "pipeline.hmplaycropper.scoreboard-perspective-polygon").has_value();
+      };
+      hm::Configurator launch(game, baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      absl::Status status = launch.configure();
+      if (status.ok() && !launch.underlay_config("pipeline", stale_runtime_structure_path.string()))
+        status = absl::InternalError("rotation rule fixture pipeline did not load");
+      if (status.ok() && row.option)
+        status = launch.apply_config_item("stitching.post_stitch_rotate_degrees", row.option);
+      if (status.ok())
+        status = launch.apply_supported_baseline_mappings();
+      const auto rotation = hm::configurator_internal::effective_stitch_output_rotation(launch.config());
+      const YAML::Node stitcher = launch.config()["pipeline"]["hmstitcher"];
+      // A row's bag must have reached the launch with its rotation.
+      const auto among_settings = [&] {
+        for (const auto& bag : YAML::Load(row.group)) {
+          if (bag.second.IsMap() && !stitcher[bag.first.Scalar()]["post-stitch-rotate-degrees"].IsDefined())
+            return false;
+        }
+        return true;
+      };
+      // What the application's parser reads for the stitcher's rotation: the group's own key in either
+      // spelling, stepping over a null, and no rotation without one (parse_hmstitcher_yaml). The bin is handed
+      // that, so it has to be the rotation the launcher resolves.
+      const auto parser_rotation = [&] {
+        for (const char* key : {"post-stitch-rotate-degrees", "post_stitch_rotate_degrees"}) {
+          if (stitcher[key].IsDefined() && !stitcher[key].IsNull())
+            return stitcher[key].as<double>(-1000.0);
+        }
+        return 0.0;
+      };
+      const bool ready = status.ok() && rotation.ok() && *rotation == row.launch && native_polygon(launch) &&
+          (row.live ? live_owner.ok() : true) && (!row.group || among_settings()) && parser_rotation() == row.launch;
+      const std::string before = contents();
+      // The launcher says why it drops a mask its record did not find stale, on its standard output.
+      std::ostringstream said;
+      std::streambuf* const console = std::cout.rdbuf(said.rdbuf());
+      if (status.ok())
+        status = hm::ConfiguratorTestAccess::invalidate_rotation_dependent_cache(&launch);
+      std::cout.rdbuf(console);
+      const bool says = said.str().find(
+                            "Dropping the saved rink mask: it is of another rotation of the stitched output than "
+                            "this launch's\n") != std::string::npos;
+      const std::string after_text = contents();
+      const YAML::Node after = YAML::Load(after_text);
+      const bool files = fs::exists(state / "rink_mask_0.png") && fs::exists(state / "s.png");
+      const bool kept = after_text == before && files && native_polygon(launch);
+      const bool dropped = !after["rink"]["stitched_output_generation"] &&
+          !after["rink"]["stitched_output_pending_generation"] &&
+          after["rink"]["scoreboard"]["perspective_polygon"].IsNull() && !native_polygon(launch) &&
+          !fs::exists(state / "rink_mask_0.png") && !fs::exists(state / "s.png") &&
+          after["stitching"]["generated_field_mask_post_stitch_rotate_degrees"].as<double>(-1000.0) == row.launch &&
+          YAML::Dump(after["stitching"]["post_stitch_rotate_degrees"]) == YAML::Dump(YAML::Load(row.own));
+      const bool decided = (row.verdict == kKept ? kept : dropped) && says == (row.verdict == kByOutput);
+      if (!ready || !status.ok() || !decided)
+        std::cerr << "rotation rule " << row.name << ": ready=" << ready << " status=" << status << " kept=" << kept
+                  << " dropped=" << dropped << " says=" << says << "\nsaved game after:\n"
+                  << after_text << '\n';
+      const std::string verdict =
+          std::string("The rotation rule must ") + musts[row.verdict] + " in the row " + row.name;
+      ok &= expect(ready && status.ok() && decided, verdict.c_str());
+    }
+  }
 
   const fs::path canonical_null_game_dir = games / "mapping-canonical-null";
   fs::create_directories(canonical_null_game_dir);

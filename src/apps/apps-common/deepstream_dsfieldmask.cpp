@@ -1,6 +1,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
+#include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #include "hstream/src/apps/apps-common/ProgramWatchPlayout.h"
 #include "hstream/src/apps/apps-common/deepstream_common.h"
@@ -668,6 +669,51 @@ void setup_rgb_nvvm_caps_filter(GstCaps* caps, GstElement* cap_filter) {
   g_object_set(G_OBJECT(cap_filter), "caps", caps, NULL);
   gst_caps_unref(caps);
 }
+
+// Whether the stitcher's private settings name an output epoch, split as the element splits them
+// (VideoPrepPriv::SetPrivateConfig): at ';', the key up to the first '='.
+bool hmstitcher_settings_name_epoch(const std::string& settings) {
+  for (size_t begin = 0; begin <= settings.size();) {
+    const size_t end = std::min(settings.find(';', begin), settings.size());
+    const std::string key = settings.substr(begin, std::min(settings.find('=', begin), end) - begin);
+    if (key == "stitched-output-epoch" || key == "stitched_output_epoch")
+      return true;
+    begin = end + 1;
+  }
+  return false;
+}
+
+// The stitcher's `properties` as the element is given them: all but a rotation, which is the launch's to give.
+// False for an output epoch or the private settings whole, which are the application's. A key is taken for the
+// property GObject finds for it, so every spelling GObject accepts is the property's.
+bool hmstitcher_typed_properties(
+    GstElement* stitcher,
+    const hm::gst::PluginProperties& configured,
+    hm::gst::PluginProperties* given) {
+  GObjectClass* const element = G_OBJECT_GET_CLASS(stitcher);
+  GParamSpec* const rotation = g_object_class_find_property(element, "post-stitch-rotate-degrees");
+  GParamSpec* const epoch = g_object_class_find_property(element, "stitched-output-epoch");
+  GParamSpec* const settings = g_object_class_find_property(element, "plugin-private-config");
+  if (!rotation || !epoch || !settings) {
+    NVGSTDS_ERR_MSG_V("'hmstitcher0' lacks a property its rotation is given by");
+    return false;
+  }
+  for (const hm::gst::PluginProperty& property : configured) {
+    GParamSpec* const found =
+        property.name.empty() ? nullptr : g_object_class_find_property(element, property.name.c_str());
+    if (found && (found == epoch || found == settings)) {
+      NVGSTDS_ERR_MSG_V("hmstitcher.properties.%s is the application's to give", property.name.c_str());
+      return false;
+    }
+    if (found && found == rotation) {
+      NVGSTDS_WARN_MSG_V(
+          "hmstitcher.properties.%s is not applied: the stitcher's rotation is the launch's", property.name.c_str());
+      continue;
+    }
+    given->push_back(property);
+  }
+  return true;
+}
 } // namespace
 
 gboolean create_hmstitcher_bin(
@@ -681,6 +727,12 @@ gboolean create_hmstitcher_bin(
   const char* pre_converter = nullptr;
   std::stringstream ppc;
   std::string private_config;
+  hm::gst::PluginProperties typed_properties;
+  // The stitcher's private properties but for the scoreboard corners, which the element's own property carries.
+  static constexpr char kScoreboardUngradedPolygon[] = "scoreboard-ungraded-polygon";
+  hm::gst::PluginProperties private_properties;
+  std::string ungraded_corners;
+  bool has_ungraded_corners = false;
 
   bin->bin = gst_bin_new("hmstitcher_bin");
   if (!bin->bin) {
@@ -714,14 +766,20 @@ gboolean create_hmstitcher_bin(
   ppc << ";one-pass-mode=" << config->one_pass_mode;
   ppc << ";show=" << config->show;
   ppc << ";force-scoreboard-config=" << config->force_scoreboard_config;
-  ppc << ";post-stitch-rotate-degrees=" << config->post_stitch_rotate_degrees;
   ppc << ";use-cuda-pano-n=" << config->use_cuda_pano_n;
   ppc << ";calibration-frame-count=" << (config->calibration_frame_count ? config->calibration_frame_count : 4);
   if (config->calibration_sample_span_ns > 0) {
     ppc << ";calibration-sample-span-ns=" << config->calibration_sample_span_ns;
   }
   if (config->stitch_compute_precision[0] != '\0') {
-    ppc << ";stitch-compute-precision=" << config->stitch_compute_precision;
+    // The same separators as blend-mode below: a `;` would add a setting of its own, and a `=` would make a pair
+    // the element refuses when it starts.
+    const std::string precision_value(config->stitch_compute_precision);
+    if (precision_value.find_first_of(";=") != std::string::npos) {
+      NVGSTDS_ERR_MSG_V("Invalid stitch-compute-precision value: %s", config->stitch_compute_precision);
+      goto done;
+    }
+    ppc << ";stitch-compute-precision=" << precision_value;
   }
   if (config->blend_mode[0] != '\0') {
     // plugin-private-config is ';'-separated and '='-delimited, and the native property path can
@@ -746,15 +804,57 @@ gboolean create_hmstitcher_bin(
     }
     ppc << ";canvas-renderer=" << canvas_renderer_value;
   }
+  // The stitcher starts with the launch's rotation whatever else its group says. When the element starts it
+  // applies the private settings in order, and the stitcher keeps the last rotation it is given; then it
+  // applies a typed rotation that was set after the private settings, or that they do not name, and a typed
+  // output epoch likewise (gst_videoprep_change_state, gst_videoprep_apply_typed_properties). So the launch's
+  // rotation is the last key of the private settings, after the application's own and after
+  // `private-properties`; the typed rotation is set here, ahead of them, and is not set again; and among
+  // `properties` a rotation is not applied and an epoch or the private settings whole are refused. An epoch
+  // among the private settings would keep its authorization past the rotation that follows it, and is refused
+  // too. The launcher decides which output a saved rink mask is of from this rotation alone
+  // (HmStitcherRotation.h).
   g_object_set(
       G_OBJECT(bin->elem_hmstitcher),
       "post-stitch-rotate-degrees",
       static_cast<gdouble>(config->post_stitch_rotate_degrees),
       NULL);
-  // The private properties follow the entries above. The stitcher reads them in order, and takes
-  // `scoreboard-ungraded-polygon` as belonging to the rotation it was given before it.
-  private_config = hm::gst::serialize_plugin_properties(config->private_properties, ppc.str());
+  // The private properties follow the entries above, all but the scoreboard corners the stitcher leaves
+  // untoned. The stitcher takes those as belonging to the rotation in force when it is given them, and the
+  // launch's rotation is the last private setting. So the corners are no private setting here: the element
+  // is given them by its own property below, and when it starts it gives them to the stitcher after every
+  // private setting (gst_videoprep_apply_typed_properties).
+  for (const auto& property : config->private_properties) {
+    if (property.name == kScoreboardUngradedPolygon) {
+      // The last one named, as the stitcher would keep the last of its private settings.
+      ungraded_corners = property.value;
+      has_ungraded_corners = true;
+    } else {
+      private_properties.push_back(property);
+    }
+  }
+  private_config = hm::gst::serialize_plugin_properties(private_properties, ppc.str());
+  if (hmstitcher_settings_name_epoch(private_config)) {
+    NVGSTDS_ERR_MSG_V("hmstitcher: a stitched-output epoch is the application's to give, not a private setting");
+    goto done;
+  }
+  private_config +=
+      ";post-stitch-rotate-degrees=" + hm::gst::HmStitcherRotationSetting(config->post_stitch_rotate_degrees);
   g_object_set(G_OBJECT(bin->elem_hmstitcher), "plugin-private-config", private_config.c_str(), NULL);
+  {
+    // The element keeps the settings as a C string, which a NUL among them would end ahead of the launch's
+    // rotation. So what it holds is read back: it has to be what was written here, whole.
+    gchar* held = nullptr;
+    g_object_get(G_OBJECT(bin->elem_hmstitcher), "plugin-private-config", &held, NULL);
+    const bool whole = held && private_config == held;
+    g_free(held);
+    if (!whole) {
+      NVGSTDS_ERR_MSG_V("hmstitcher: the element does not hold the private settings it was given");
+      goto done;
+    }
+  }
+  if (has_ungraded_corners)
+    g_object_set(G_OBJECT(bin->elem_hmstitcher), kScoreboardUngradedPolygon, ungraded_corners.c_str(), NULL);
 
   g_object_set(G_OBJECT(bin->elem_hmstitcher), "gpu-id", config->gpu_id, NULL);
   g_object_set(G_OBJECT(bin->elem_hmstitcher), "plugin-type", "hmstitcher", NULL);
@@ -773,7 +873,8 @@ gboolean create_hmstitcher_bin(
   if (config->output_height) {
     g_object_set(G_OBJECT(bin->elem_hmstitcher), "output-height", config->output_height, NULL);
   }
-  if (!hm::gst::apply_plugin_properties(G_OBJECT(bin->elem_hmstitcher), config->plugin_properties)) {
+  if (!hmstitcher_typed_properties(bin->elem_hmstitcher, config->plugin_properties, &typed_properties) ||
+      !hm::gst::apply_plugin_properties(G_OBJECT(bin->elem_hmstitcher), typed_properties)) {
     goto done;
   }
 

@@ -1,6 +1,8 @@
 // What the stitcher's bin makes of the section's private properties: entries of the element's
-// private settings, after the bin's own. The stitcher reads them in that order, and takes the
-// scoreboard corners it leaves ungraded as belonging to the rotation set before them.
+// private settings, after the bin's own and before the launch's rotation, which is the last. The
+// stitcher takes the scoreboard corners it leaves ungraded as belonging to the rotation in force
+// when it is given them, so the bin leaves the corners out of the private settings and gives them
+// to the element by its own property, which the element applies after every private setting.
 //
 // And what the element makes of corners it is given by its own `scoreboard-ungraded-polygon`
 // property, which the application sets while the stitcher runs: they reach the stitcher there
@@ -201,14 +203,21 @@ int main(int argc, char** argv) {
   g_object_get(G_OBJECT(bin.elem_hmstitcher), "plugin-private-config", &resolved, nullptr);
   const std::string settings = resolved ? resolved : "";
   g_free(resolved);
+  const std::string given_corners = Corners(bin.elem_hmstitcher);
   gst_object_unref(bin.bin);
 
-  const size_t rotation = settings.find(";post-stitch-rotate-degrees=2.5;");
-  const size_t polygon = settings.find(";scoreboard-ungraded-polygon=" + corners + ";");
-  const size_t generation = settings.find(";calibration-run-generation=7");
-  if (rotation == std::string::npos || polygon == std::string::npos || generation == std::string::npos ||
-      rotation > polygon) {
-    std::cerr << "The stitcher's private properties did not follow its rotation whole: " << settings << '\n';
+  // The other private property is a private setting, the rotation is the last of them, and the
+  // corners are none of them: the element has them as its own.
+  const std::string last = ";post-stitch-rotate-degrees=2.5";
+  const size_t generation = settings.find(";calibration-run-generation=7;");
+  if (generation == std::string::npos || settings.find(kCorners) != std::string::npos ||
+      settings.size() < last.size() || settings.compare(settings.size() - last.size(), last.size(), last) != 0) {
+    std::cerr << "The stitcher's private settings are not its private properties and then its rotation: "
+              << settings << '\n';
+    return 1;
+  }
+  if (given_corners != corners) {
+    std::cerr << "The stitcher's element was not given the launch's corners: " << given_corners << '\n';
     return 1;
   }
   const std::string given = CheckCornersGivenToTheElement();

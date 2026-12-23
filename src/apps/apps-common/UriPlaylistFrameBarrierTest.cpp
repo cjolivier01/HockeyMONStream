@@ -57,6 +57,7 @@ class BarrierFixture {
       source.uri_list_frame_ready_sequence = G_MAXUINT64;
       source.uri_list_released_video_end = GST_CLOCK_TIME_NONE;
       source.uri_list_mux_delivered_sequence = G_MAXUINT64;
+      source.uri_audio_gate_end = GST_CLOCK_TIME_NONE;
     }
   }
 
@@ -578,6 +579,156 @@ bool mismatched_sequences_fail_without_deadlock() {
   return true;
 }
 
+// A bounded run delivers its pairs and nothing after them. The bound reads as delivered only once both frames
+// of the last pair are in the mux and the selected audio has left its gate up to that pair's end, each camera
+// that comes with a later frame is parked without counting as a stall, and the application's stop releases both.
+bool frame_limit_parks_cameras_after_the_last_pair() {
+  ScopedStallBudget budget("1");
+  BarrierFixture fixture;
+  NvDsSrcParentBin* parent = fixture.parent();
+  const auto reached_mux = [&](guint source_id, guint64 sequence) {
+    g_mutex_lock(&parent->uri_playlist_barrier_mutex);
+    fixture.source(source_id)->uri_list_mux_delivered_sequence = sequence;
+    g_mutex_unlock(&parent->uri_playlist_barrier_mutex);
+  };
+  const auto audio_left_gate = [&](GstClockTime end) {
+    g_mutex_lock(&parent->uri_playlist_barrier_mutex);
+    fixture.source(0)->uri_audio_gate_end = end;
+    g_mutex_unlock(&parent->uri_playlist_barrier_mutex);
+  };
+  // The left camera's audio is the run's: a linked branch with a decoded pad.
+  fixture.source(0)->uri_audio_link_count = 1;
+  fixture.source(0)->uri_audio_has_pad = TRUE;
+  if (uri_playlist_frame_limit_state(parent) != URI_PLAYLIST_FRAMES_UNBOUNDED ||
+      set_uri_playlist_frame_limit(parent, 0) || !set_uri_playlist_frame_limit(parent, 2)) {
+    std::cerr << "A pristine exact-pair playlist did not take a bound of two pairs\n";
+    return false;
+  }
+  for (guint64 sequence = 0; sequence < 2; ++sequence) {
+    auto first = std::async(std::launch::async, [&fixture, sequence] {
+      return wait_at_uri_playlist_frame_barrier(fixture.source(0), sequence, (sequence + 1) * GST_SECOND);
+    });
+    if (!fixture.waitUntilReady(0, sequence, std::chrono::seconds(2))) {
+      cancel_uri_playlist_frame_barrier(parent);
+      std::cerr << "A camera inside the bound did not enter the frame barrier\n";
+      return false;
+    }
+    const bool second = wait_at_uri_playlist_frame_barrier(fixture.source(1), sequence, (sequence + 1) * GST_SECOND);
+    if (!second || !first.get()) {
+      std::cerr << "A pair inside the bound was not committed\n";
+      return false;
+    }
+    // The pair is committed, and one of its frames is still on its way to the mux.
+    reached_mux(0, sequence);
+    if (uri_playlist_frame_limit_state(parent) != URI_PLAYLIST_FRAMES_PENDING) {
+      std::cerr << "The bound read as delivered before both frames of pair " << sequence << " reached the mux\n";
+      return false;
+    }
+    reached_mux(1, sequence);
+    if (uri_playlist_frame_limit_state(parent) != URI_PLAYLIST_FRAMES_PENDING) {
+      std::cerr << "The bound read as delivered after pair " << sequence << " without its audio\n";
+      return false;
+    }
+  }
+  // Both frames of the last pair are in the mux. The audio is still one sample short of the pair's end.
+  audio_left_gate(2 * GST_SECOND - 1);
+  if (uri_playlist_frame_limit_state(parent) != URI_PLAYLIST_FRAMES_PENDING) {
+    std::cerr << "The bound read as delivered before its audio reached the last pair's end\n";
+    return false;
+  }
+  // Audio that ended by itself has nothing more to deliver: the bound does not wait for it.
+  const auto audio_ended = [&](gboolean ended) {
+    g_mutex_lock(&parent->uri_playlist_barrier_mutex);
+    fixture.source(0)->uri_audio_eos_seen = ended;
+    g_mutex_unlock(&parent->uri_playlist_barrier_mutex);
+  };
+  audio_ended(TRUE);
+  if (uri_playlist_frame_limit_state(parent) != URI_PLAYLIST_FRAMES_DELIVERED) {
+    std::cerr << "The bound waited for audio that had ended before the last pair's end\n";
+    return false;
+  }
+  audio_ended(FALSE);
+  if (uri_playlist_frame_limit_state(parent) != URI_PLAYLIST_FRAMES_PENDING) {
+    std::cerr << "The bound read as delivered with its audio neither ended nor at the last pair's end\n";
+    return false;
+  }
+  audio_left_gate(2 * GST_SECOND);
+  guint64 bound = 0;
+  if (uri_playlist_frame_limit_state(parent, &bound) != URI_PLAYLIST_FRAMES_DELIVERED || bound != 2) {
+    std::cerr << "The bound did not read as delivered with both frames in the mux and the audio at their end\n";
+    return false;
+  }
+  // The audio alone does not deliver the pair: with one of its frames short of the mux it is pending again.
+  reached_mux(1, 0);
+  if (uri_playlist_frame_limit_state(parent) != URI_PLAYLIST_FRAMES_PENDING) {
+    std::cerr << "The bound read as delivered with the last pair's right frame short of the mux\n";
+    return false;
+  }
+  reached_mux(1, 1);
+
+  auto left = std::async(std::launch::async, [&fixture] {
+    return wait_at_uri_playlist_frame_barrier(fixture.source(0), 2, 3 * GST_SECOND);
+  });
+  auto right = std::async(std::launch::async, [&fixture] {
+    return wait_at_uri_playlist_frame_barrier(fixture.source(1), 2, 3 * GST_SECOND);
+  });
+  // Longer than the stall budget: a parked camera is not a wedged one.
+  std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+  const bool parked = left.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready &&
+      right.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready;
+  g_mutex_lock(&parent->uri_playlist_barrier_mutex);
+  const bool nothing_committed = parent->uri_playlist_next_frame_sequence == 2 &&
+      parent->uri_playlist_paired_video_end == 2 * GST_SECOND && !parent->uri_playlist_terminal &&
+      !parent->uri_playlist_barrier_failed;
+  g_mutex_unlock(&parent->uri_playlist_barrier_mutex);
+  const auto stopped_at = std::chrono::steady_clock::now();
+  cancel_uri_playlist_frame_barrier(parent);
+  const bool released = left.wait_for(std::chrono::seconds(2)) == std::future_status::ready &&
+      right.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+  const auto latency = std::chrono::steady_clock::now() - stopped_at;
+  if (!parked || !nothing_committed || !released || left.get() || right.get() || latency > std::chrono::seconds(1) ||
+      parent->uri_playlist_barrier_failed || fixture.hasStreamError() ||
+      uri_playlist_frame_limit_state(parent) != URI_PLAYLIST_FRAMES_DELIVERED) {
+    std::cerr << "The cameras were not parked after the bound's last pair and released by the stop\n";
+    return false;
+  }
+
+  // A bound counts from pair zero: it is refused once a pair is committed, and for cameras that are not paired.
+  BarrierFixture started;
+  auto first = std::async(
+      std::launch::async, [&started] { return wait_at_uri_playlist_frame_barrier(started.source(0), 0, GST_SECOND); });
+  if (!started.waitUntilReady(0, 0, std::chrono::seconds(2)) ||
+      !wait_at_uri_playlist_frame_barrier(started.source(1), 0, GST_SECOND) || !first.get() ||
+      set_uri_playlist_frame_limit(started.parent(), 5) ||
+      uri_playlist_frame_limit_state(started.parent()) != URI_PLAYLIST_FRAMES_UNBOUNDED) {
+    cancel_uri_playlist_frame_barrier(started.parent());
+    std::cerr << "A playlist that had committed a pair took a bound\n";
+    return false;
+  }
+  BarrierFixture independent;
+  independent.parent()->uri_playlist_exact_pairing_enabled = FALSE;
+  if (set_uri_playlist_frame_limit(independent.parent(), 5)) {
+    std::cerr << "Cameras that are not paired took a pair bound\n";
+    return false;
+  }
+  // A bound is set before the pipeline leaves READY: a source bin that is past it refuses one.
+  BarrierFixture playing;
+  GstElement* bin = gst_bin_new(nullptr);
+  playing.parent()->bin = bin;
+  const bool paused = gst_element_set_state(bin, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS;
+  const bool refused = !set_uri_playlist_frame_limit(playing.parent(), 5);
+  gst_element_set_state(bin, GST_STATE_NULL);
+  const bool taken = set_uri_playlist_frame_limit(playing.parent(), 5);
+  playing.parent()->bin = nullptr;
+  gst_object_unref(bin);
+  if (!paused || !refused || !taken) {
+    std::cerr << "A source bin past READY took a bound, or one in NULL refused it: paused=" << paused
+              << " refused=" << refused << " taken=" << taken << "\n";
+    return false;
+  }
+  return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -594,7 +745,7 @@ int main(int argc, char** argv) {
       !released_calibration_suspension_restores_stall_detection() ||
       !operator_selection_preserves_overlapping_suspensions() || !released_operator_selection_restores_stall_detection() ||
       !operator_selection_does_not_block_cancellation() || !cancellation_wakes_waiter_promptly() ||
-      !mismatched_sequences_fail_without_deadlock()) {
+      !mismatched_sequences_fail_without_deadlock() || !frame_limit_parks_cameras_after_the_last_pair()) {
     return 1;
   }
   return 0;

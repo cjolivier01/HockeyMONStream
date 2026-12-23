@@ -22,6 +22,9 @@ struct VaProgramSinkConfig {
   GstVideoInfo video;
   unsigned pool_frames; // Preview needs at least two: displayed frame and replacement.
   GstClockTime operation_timeout, cancellation_poll;
+  // Paces the output to its clock, which is the sound device's when the
+  // preview plays paced audio. A paced preview draws every picture it is
+  // given, a late one late, and so holds its producer to what it can draw.
   bool realtime;
   // Encode mode duplicates this empty regular file's writable descriptor at
   // offset zero. No other writer may use it during this owner. Its caller owns
@@ -46,6 +49,12 @@ struct VaProgramSinkConfig {
 // and destruction except concurrent Cancel and InterruptTimeline; driver calls are not interruptible.
 class VaProgramSink {
  public:
+  // The output's pipeline waits in PAUSED until its timeline's first picture
+  // has reached its sink, or the end of a stream that has none, and plays
+  // from the owner's next call on: its clock starts with that picture, at
+  // its creation and after a timeline reset alike, and sound given before
+  // waits for it. No sink of the output changes state asynchronously, so
+  // every state change is complete when the call that asks for it returns.
   static absl::StatusOr<std::unique_ptr<VaProgramSink>> Create(const VaProgramSinkConfig& config);
   ~VaProgramSink();
   VaProgramSink(const VaProgramSink&) = delete;
@@ -90,17 +99,26 @@ class VaProgramSink {
   // What the preview's GL draws have done since the sink was made: how many
   // let a picture be drawn, and how many cleared the window instead, because
   // the preview was hidden or fenced against the picture. A draw can repeat
-  // a picture. For qualification; it may be read from any thread.
+  // a picture: `different` counts the draws of a picture whose time is not
+  // that of the picture drawn before it, so a preview that shows every
+  // picture it is given once counts each of them, and one that stands at a
+  // picture counts it once however often it is drawn. For qualification; it
+  // may be read from any thread.
   struct PreviewDraws {
-    uint64_t pictures, cleared;
+    uint64_t pictures, cleared, different;
   };
   absl::StatusOr<PreviewDraws> PreviewDrawn();
   // Call between submissions. PAUSED freezes the shared audio/video clock;
-  // preroll may remain pending until resume supplies the next input. No waits
+  // the pause, and the resume, are complete when this returns, whatever the
+  // sink holds and whenever it is asked: with a picture waiting for its time,
+  // with none, before the first picture or straight after it. No waits
   // or application operation deadlines remain active after this returns.
   absl::Status SetPaused(bool paused);
-  // Looks at this output's own pipeline for a failure it has reported. Every
-  // other call does so too. A paused run makes none of them, and calls this.
+  // Looks at this output's own pipeline: for a failure it has reported, and to
+  // play it once its timeline's first picture is in the sink. Every other call
+  // does so too but PreviewDrawn, HidePreview, ReleaseOutputDescriptor, Cancel,
+  // InterruptTimeline and video_info, so "the owner's next call" is its next
+  // call that looks. A paused run makes none of them, and calls this.
   absl::Status Poll();
   absl::Status SetAudioMuted(bool muted);
   // Local preview/discard only. Flush queued audio/video through READY and

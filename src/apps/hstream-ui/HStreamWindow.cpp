@@ -11505,6 +11505,22 @@ void HStreamWindow::setStitchingCalibrationStage(const QString& stage, const QSt
     calibration_detail_->setText(message.isEmpty() ? calibration_stage_caption(stage, status) : message);
 }
 
+// Whether a rink-mask pass the runner announces now is the one this window's
+// Rotation control caused. The stitcher makes that mask in the running graph
+// once it has the stitched-output epoch, and goes on making it for every later
+// epoch of the run, so the answer holds from the runner's acknowledgment until
+// the next launch. The stitcher's thread can print its first record before
+// the runner's main loop prints the acknowledgment, so an epoch that is
+// written and not yet answered counts as well; a rejected one never does.
+bool HStreamWindow::liveRotationOwnsRinkMaskPass() const {
+  if (pipeline_run_generation_ != 0 && live_rotation_epoch_run_generation_ == pipeline_run_generation_)
+    return true;
+  return std::any_of(
+      pending_runtime_controls_.begin(), pending_runtime_controls_.end(), [](const PendingRuntimeControl& control) {
+        return control.property == "stitched-output-epoch";
+      });
+}
+
 void HStreamWindow::handleStitchingCalibrationOutput(const QString& line) {
   static const QRegularExpression event_pattern(
       R"(^HSTREAM_CALIBRATION\s+stage=([a-z0-9-]+)\s+status=(started|complete|failed)(?:\s+message=(.*))?$)");
@@ -11525,11 +11541,25 @@ void HStreamWindow::handleStitchingCalibrationOutput(const QString& line) {
     return;
   }
   if (!calibration_pending_) {
+    // The stitcher announces the rink mask of an output this window turned
+    // during the run as it announces a launch's: started, complete, then the
+    // calibration's completion. That mask belongs to the rotation. No runner
+    // restarts playback for it, so claiming it would hold the run behind the
+    // progress window and keep its outputs from being published. A failure is
+    // still claimed and reported, as a failure of the mask.
+    const bool rotation_mask = (stage == "rink-mask" || stage == "calibration") && liveRotationOwnsRinkMaskPass();
+    if (rotation_mask && status == "started")
+      appendLog(
+          "the pipeline is making the turned output's rink mask; playback goes on when the mask is made, with no "
+          "restart");
+    if (rotation_mask && status != "failed")
+      return;
     // Recreated stitchers can repeat terminal milestones after playback has
     // restarted. Completion is not evidence of a new calibration: reclaiming
     // the saved state here would leave the dialog waiting for another restart
     // that the backend correctly rejects as stale.
-    if (status == "complete" || !beginObservedStitchingCalibration(stage, status == "failed"))
+    if (status == "complete" ||
+        !beginObservedStitchingCalibration(rotation_mask ? QString("rink-mask") : stage, status == "failed"))
       return;
   }
   if (status == "started" && calibration_dialog_)
@@ -25563,6 +25593,8 @@ void HStreamWindow::handleRuntimeControlResponse(const QString& line) {
     }
     const PendingRuntimeControl acknowledged = *pending;
     pending_runtime_controls_.erase(pending);
+    if (!failed && acknowledged.property == "stitched-output-epoch")
+      live_rotation_epoch_run_generation_ = pipeline_run_generation_;
     if (failed) {
       for (auto other = pending_runtime_controls_.begin(); other != pending_runtime_controls_.end();) {
         if (other->batch_id != acknowledged.batch_id) {

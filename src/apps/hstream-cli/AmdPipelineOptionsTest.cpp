@@ -1,5 +1,7 @@
 #include "AmdPipelineOptions.h"
 
+#include "hstream/src/libs/media/ClipFrames.h"
+
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -61,6 +63,36 @@ int main() {
             !parse({"--stitching-calibration-only", "--enable-sinks=ENCODE_FILE"}).ok(),
         "Invalid calibration mode was accepted");
     {
+      // `--stitch-rotate-degrees` is the NVIDIA application's option: its reading of the number, and the two
+      // settings that application makes of it, after the launch's own option groups so that it wins over them.
+      const std::string canonical = "stitching.post_stitch_rotate_degrees=";
+      const std::string native = ",pipeline.hmstitcher.post-stitch-rotate-degrees=";
+      auto turned = parse({"--stitch-rotate-degrees=-2.5", "--options=stitching.post_stitch_rotate_degrees=1"});
+      Check(
+          turned.ok() && turned->options.size() == 2 && turned->options.front() == canonical + "1" &&
+              turned->options.back() == canonical + "-2.500000" + native + "-2.500000",
+          "The stitched output's rotation was lost or does not win over an option group");
+      turned = parse({"--stitch-rotate-degrees", " 3 ", "--label", "tilted"});
+      Check(
+          turned.ok() && turned->options.size() == 2 &&
+              turned->options.back() == canonical + "3.000000" + native + "3.000000",
+          "A rotation with spaces around it was not read as the NVIDIA application reads it");
+      Check(parse({}).ok() && parse({})->options.empty(), "A launch without a rotation named one");
+      for (const auto* unread : {"", "three", "3x", "3 degrees", "nan", "inf", "-inf", "1e999"})
+        Check(
+            !parse({std::string("--stitch-rotate-degrees=") + unread}).ok(),
+            "A rotation that is no finite number was accepted");
+      // A benchmark measures the default runner's stitch stage, which does not rotate, so it takes no
+      // rotation: one it accepted would be measured as if it were not there.
+      for (const auto* benchmark : {"--benchmark-stitching", "--benchmark-detection"}) {
+        Check(parse({benchmark, "-t", "5"}).ok(), "A benchmark without a rotation was refused");
+        for (const auto* angle : {"3", "0"})
+          Check(
+              !parse({benchmark, "-t", "5", std::string("--stitch-rotate-degrees=") + angle}).ok(),
+              "A benchmark took a rotation it does not apply");
+      }
+    }
+    {
       // A cleanup opens no sink and takes every application stage; Play takes one of each.
       using hm::program::AmdCleanMode;
       const auto bare = [](const std::vector<std::string>& flags) {
@@ -113,6 +145,33 @@ int main() {
     }
     result = parse({"--clip-end-time=01:02.5"});
     Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
+    // The times a run seeks with are cut at the nanosecond, and its lengths come from the same times read to the
+    // nearest one. This start is cut a nanosecond short, which would make sixty frame periods at 60000/1001 a
+    // sixty-first frame.
+    result = parse({"--start-time=60.077", "--clip-end-time=61.078"});
+    Check(
+        result.ok() && result->start == 60076999999ULL && result->clip_end == 61078000000ULL &&
+            result->start_nearest == 60077000000ULL && result->clip_end_nearest == 61078000000ULL && !result->limit &&
+            !result->limit_nearest &&
+            hm::media::ClipFrameCount(*result->clip_end_nearest - *result->start_nearest, 60000, 1001) == 60,
+        "A clip of whole frame periods gained a frame from the parse of its start");
+    // A limit only has to cover the clip. Cut at the nanosecond this clip is a nanosecond more than its limit of
+    // one second; read to the nearest it is that second, and a limit a frame shorter still does not cover it.
+    result = parse({"--start-time=0.3", "--clip-end-time=1.3", "-t", "1"});
+    Check(
+        result.ok() && *result->clip_end - *result->start == 1000000001ULL && result->limit_nearest == 1000000000ULL &&
+            *result->clip_end_nearest - *result->start_nearest == *result->limit_nearest,
+        "A limit of the clip's own length does not cover it");
+    result = parse({"--start-time=0.3", "--clip-end-time=1.3", "-t", "0.966"});
+    Check(
+        result.ok() && *result->limit_nearest < *result->clip_end_nearest - *result->start_nearest,
+        "A limit a frame short of the clip covers it");
+    // A limit is a length too: sixty periods written as 1.001 are sixty frames' worth, not a nanosecond less.
+    result = parse({"--time-limit=1.001"});
+    Check(
+        result.ok() && result->limit == 1000999999ULL && result->limit_nearest == 1001000000ULL &&
+            !result->start_nearest && !result->clip_end_nearest,
+        "A limit of whole frame periods was read a nanosecond short");
     result = parse({"--settings-overlay", "ordered,inputs=2.yaml"});
     Check(result.ok() && result->settings_overlay == "ordered,inputs=2.yaml", "Overlay filename was split");
     result = parse({"--start-time=01:02.5", "-c", "app.yaml", "--options=a=1", "-o", "b=2"});
