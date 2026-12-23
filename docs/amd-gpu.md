@@ -2095,17 +2095,18 @@ Six of those pairs:
 | Default runner, Stitched playback | 3 | 600 | 4 | 600 |
 | Streaming runner, Program | 2 | 600 | 3 | 600 |
 
-An RTX 4090's Stitched playback on the same device drew 602 of 602, 1.35
-times as fast as the recording. A device without a clock paces nothing on
-either backend, and both now show each picture as it comes.
+An RTX 4090's Stitched playback on the same device drew 602 of 602 in one
+run, and showed 10 s of video in 8 s. A device without a clock paces nothing
+there, and nothing on AMD: both now show each picture as it comes.
 
 On a device that keeps time, PipeWire's dummy output on both hosts, the old
 settings lost a few pictures, and mostly not late ones. Each preview on the
 RX 9060 XT lost two to six at its start and none after. The base sink's check
-before `prepare` adds a negative jitter to an unsigned start time, in
-GStreamer 1.24.2 and 1.28.2 alike, and so reads a picture that comes before
-the running time has passed the mapping's lead as late; the 780M's pictures
-come too far apart to meet it. The 780M lost two of 600 and three of 240 in
+before `prepare` adds a negative jitter to an unsigned start time, and so
+reads a picture that comes before the running time has passed the mapping's
+lead as late. That was seen with GStreamer 1.24.2; the source of 1.28.2 has
+the same lines, and the 780M's pictures come too far apart to meet them. The
+780M lost two of 600 and three of 240 in
 two Stitched runs, one picture 0.9 ms over the limit and the others skipped
 behind a picture up to 21 ms late, and none in two Program runs of 240. Both
 hosts draw every picture now; the latest was the second picture of a run on
@@ -2140,16 +2141,24 @@ asynchronous until another picture comes, and the resume finds the pipeline
 busy and the sound sink not started. On a device that keeps time the picture
 of the pair just given is still waiting for its time, and the pause completes:
 every paused run on the dummy output resumed. `va_program_sink_test` pauses
-and resumes behind one picture and can lose the same race on either host: it
-failed in each of four runs with GStreamer's log on and passed in each of five
-without.
+and resumes behind one picture and can lose the same race on either host: with
+GStreamer's log on it ended at the refused resume in three of four runs, and
+without it passed in each of five. The fourth run lost a pause another way,
+with no preview and no sound device in it. The test's paced discard output,
+which follows the system clock, was paused while its pipeline was still on its
+way to PLAYING; the pipeline answered that it was busy, to the resume as well,
+and the output ended at `DEADLINE_EXCEEDED: Program output did not finish
+EOS`.
 
 `va_program_paced_preview_test`, in `make test-amd-video`, holds the rule on a
 real AMD GPU, into no window. An unpaced preview, one paced without audio whose
 pictures come half a second behind the system clock, and one that plays paced
 audio to ALSA's null device must each draw every picture they are given.
 `VaProgramSink::PreviewDrawn` counts the draws that showed another picture
-than the draw before; no video is read back.
+than the draw before; no video is read back. Its late pictures are under five
+seconds late, so it tells kept pictures from a lateness limit of a second and
+not from one of twenty. It does not hold the pacing itself: with the clock
+turned off in place of the two settings every one of its previews passes.
 
 The shared CPU device regression checks every unique PCM sample across AAC/video
 boundaries, processing stalls, queued pause/resume and READY reconstruction. It

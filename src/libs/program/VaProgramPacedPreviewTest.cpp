@@ -1,29 +1,38 @@
 // A paced preview draws every picture it is given, a late one late.
 //
-// On a real AMD GPU, into no window. Three previews are each given pictures a
+// On a real AMD GPU, into no window. Four previews are each given pictures a
 // 25th of a second apart and asked afterwards how many different pictures
 // their draws showed (VaProgramSink::PreviewDrawn). That must be every picture
 // given:
 //
-//   unpaced   draws each picture as it comes. It holds the count itself: the
-//             sink draws its first picture twice, for its preroll and for its
-//             render, and that picture counts once; and the first picture of
-//             a timeline that was started again counts, though it has the
-//             time of the last one drawn.
-//   behind    is paced to the system clock and has no audio. It is given one
-//             picture, which starts the clock, and the others half a second
-//             later with the times they would have had: each comes after its
-//             own interval has ended, on any host.
-//   no clock  plays paced audio to a sound device that keeps no time: ALSA's
-//             null device, behind the wrapper that offers linear PCM alone.
-//             The preview's clock is then that device's. Where the device
-//             takes sound as fast as it is given, the clock runs ahead of
-//             every picture; the test says how long the device took.
+//   unpaced    draws each picture as it comes. It holds the count itself: the
+//              sink draws its first picture twice, for its preroll and for
+//              its render, and that picture counts once.
+//   restarted  is unpaced too. Its timeline is started again after its first
+//              picture, and the first picture of the new timeline counts,
+//              though it has the time of the last one drawn.
+//   behind     is paced to the system clock and has no audio. It is given one
+//              picture, which starts the clock, and the others half a second
+//              later with the times they would have had: each comes after its
+//              own interval has ended, on any host.
+//   no clock   plays paced audio to a sound device that keeps no time: ALSA's
+//              null device, behind the wrapper that offers linear PCM alone.
+//              The preview's clock is then that device's. Where the device
+//              takes sound as fast as it is given, the clock runs ahead of
+//              every picture; the test says how long the device took.
 //
 // With a video sink's own settings the last two previews show their first
 // picture and little else: the sink drops a picture that comes more than 5 ms
 // after its interval has ended, and its QoS events make the GL elements before
 // it skip the pictures that follow. No video is mapped or read back.
+//
+// How far this reaches. The late pictures here are up to half a second late
+// behind the system clock, and were 0.3 to 5 s late on the null device in the
+// runs kept. So the test tells a preview that keeps late pictures from one
+// with a lateness limit of a second, and not from one with a limit of twenty:
+// in the product a device without a clock makes pictures minutes to hours
+// late. Nor does it hold the pacing itself: a preview whose clock was turned
+// off altogether would draw every picture too.
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaImportTestModes.h"
 #include "hstream/src/libs/program/VaProgramSink.h"
