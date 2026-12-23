@@ -49,6 +49,12 @@ struct VaProgramSinkConfig {
 // and destruction except concurrent Cancel and InterruptTimeline; driver calls are not interruptible.
 class VaProgramSink {
  public:
+  // The output's pipeline waits in PAUSED until its timeline's first picture
+  // has reached its sink, or the end of a stream that has none, and plays
+  // from the owner's next call on: its clock starts with that picture, at
+  // its creation and after a timeline reset alike, and sound given before
+  // waits for it. No sink of the output changes state asynchronously, so
+  // every state change is complete when the call that asks for it returns.
   static absl::StatusOr<std::unique_ptr<VaProgramSink>> Create(const VaProgramSinkConfig& config);
   ~VaProgramSink();
   VaProgramSink(const VaProgramSink&) = delete;
@@ -101,11 +107,16 @@ class VaProgramSink {
   };
   absl::StatusOr<PreviewDraws> PreviewDrawn();
   // Call between submissions. PAUSED freezes the shared audio/video clock;
-  // preroll may remain pending until resume supplies the next input. No waits
+  // the pause, and the resume, are complete when this returns, whatever the
+  // sink holds and whenever it is asked: with a picture waiting for its time,
+  // with none, before the first picture or straight after it. No waits
   // or application operation deadlines remain active after this returns.
   absl::Status SetPaused(bool paused);
-  // Looks at this output's own pipeline for a failure it has reported. Every
-  // other call does so too. A paused run makes none of them, and calls this.
+  // Looks at this output's own pipeline: for a failure it has reported, and to
+  // play it once its timeline's first picture is in the sink. Every other call
+  // does so too but PreviewDrawn, HidePreview, ReleaseOutputDescriptor, Cancel,
+  // InterruptTimeline and video_info, so "the owner's next call" is its next
+  // call that looks. A paused run makes none of them, and calls this.
   absl::Status Poll();
   absl::Status SetAudioMuted(bool muted);
   // Local preview/discard only. Flush queued audio/video through READY and

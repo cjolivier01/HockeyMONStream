@@ -2129,7 +2129,8 @@ struct StitchingExperimentDialog::Impl {
     const bool process_running = preview_process && preview_process->state() != QProcess::NotRunning;
     if (!process_running && !experiment_session_alive(preview_process_group, preview_process_token))
       return;
-    if (!process_running || preview_process->write("q") < 0 || !preview_process->waitForBytesWritten(250))
+    // The AMD runner executes a command when its line ends; the NVIDIA runner takes the byte.
+    if (!process_running || preview_process->write("q\n") < 0 || !preview_process->waitForBytesWritten(250))
       interrupt_process(preview_process.get(), preview_process_group, preview_process_token);
     schedule_forced_stop(/*calibration=*/false);
   }
