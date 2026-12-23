@@ -2066,6 +2066,91 @@ preview drops old monitor-only PCM when its bounded appsrc fills. Archive audio
 always retains samples. Blocking audio pushes and mux EOS have cancellable
 waits. All PCM work is CPU audio work; video stays GPU-resident.
 
+A paced AMD preview keeps a late picture, as every paced NVIDIA sink does
+(`max-lateness=-1`, QoS off: `deepstream_sink_bin.cpp`, `PipelineApp.cpp`,
+`PreviewRouteGraph.cpp`). `VaProgramSink::Create` gives its `glimagesink` the
+same two settings for a preview asked for `realtime`, with paced audio or
+without, and the bin hands both to its renderer. Those are the default
+runner's Program preview, its calibration-only Stitched playback and the
+streaming runner's Program preview. An unpaced preview and the archive
+outputs keep a video sink's own settings.
+
+Until December 22, 2026 a paced preview kept those too: a lateness limit of
+5 ms, with QoS on. The renderer then drops a picture that reaches it more than
+5 ms after its interval has ended, and after every picture it tells the
+elements before it how late that one was. The first GL element after the
+sink's `appsrc` skips each picture whose time is under that mark, and it
+compares times that do not have the paced mapping's offset in them, so one
+late picture can stop all that follow. The pipeline's clock is the sound
+monitor's. A monitor that keeps no time, ALSA's null device for one, takes
+sound as fast as it is written, and the clock ran 5,300 to 9,700 times as fast
+as the wall behind the linear PCM wrapper. Every picture is late there. In
+sixteen runs the renderer drew one to four pictures while the run completed
+every frame; with the two settings it drew every picture in each of fifteen.
+Six of those pairs:
+
+| Pictures drawn of 600, null device | 780M before | after | RX 9060 XT before | after |
+| --- | --- | --- | --- | --- |
+| Default runner, Program | 2 | 600 | 3 | 600 |
+| Default runner, Stitched playback | 3 | 600 | 4 | 600 |
+| Streaming runner, Program | 2 | 600 | 3 | 600 |
+
+An RTX 4090's Stitched playback on the same device drew 602 of 602, 1.35
+times as fast as the recording. A device without a clock paces nothing on
+either backend, and both now show each picture as it comes.
+
+On a device that keeps time, PipeWire's dummy output on both hosts, the old
+settings lost a few pictures, and mostly not late ones. Each preview on the
+RX 9060 XT lost two to six at its start and none after. The base sink's check
+before `prepare` adds a negative jitter to an unsigned start time, in
+GStreamer 1.24.2 and 1.28.2 alike, and so reads a picture that comes before
+the running time has passed the mapping's lead as late; the 780M's pictures
+come too far apart to meet it. The 780M lost two of 600 and three of 240 in
+two Stitched runs, one picture 0.9 ms over the limit and the others skipped
+behind a picture up to 21 ms late, and none in two Program runs of 240. Both
+hosts draw every picture now; the latest was the second picture of a run on
+the 780M, 107 ms after its time. A preview paced without audio follows the
+system clock with no mapping, so a host slower than the recording is behind
+from its second picture on. Of 240 pictures the 780M drew 2 in each of the
+three previews, and the RX 9060 XT 9, 86 and 8; both draw 240 now.
+
+What this costs is that a paced preview holds its run to what it can draw.
+Every picture is uploaded and drawn, where a skipped one went no further than
+the first GL element. The preview holds no more than
+`runtime.amd.output_pool_frames` surfaces, as before, and the producer waits
+for one. Across 28 pairs of runs into no window or onto a display the GPU
+draws, the pace differed by 7% at most, in both directions. A display drawn by
+software is where it shows: under Xvfb the 780M drew the runner's own window
+of a 7,102 by 1,874 Stitched playback at little more than one picture a
+second, and four seconds of video on the null device took 191 s where they
+had taken 32 s with 225 of 240 pictures skipped. Its two Program previews ran
+at a third of their earlier pace there. A late picture is drawn after its
+sound by as much as it is late, and nothing bounds how far the presentation
+trails the recording when processing is slower than it: that is
+`common/PacedPlayback`'s rule for both backends
+(`docs/shared-ui-backends.md`).
+
+A device without a clock still breaks pause. After a pause on the null device
+a paced preview often ends at `Program audio device refused resume`, before
+this change and after it: on the 780M three of the three previews before and
+two after, on the RX 9060 XT the Stitched playback both times and neither
+Program preview. Each picture is drawn the moment it comes, so the pause finds
+the renderer holding none; its change from PLAYING to PAUSED then stays
+asynchronous until another picture comes, and the resume finds the pipeline
+busy and the sound sink not started. On a device that keeps time the picture
+of the pair just given is still waiting for its time, and the pause completes:
+every paused run on the dummy output resumed. `va_program_sink_test` pauses
+and resumes behind one picture and can lose the same race on either host: it
+failed in each of four runs with GStreamer's log on and passed in each of five
+without.
+
+`va_program_paced_preview_test`, in `make test-amd-video`, holds the rule on a
+real AMD GPU, into no window. An unpaced preview, one paced without audio whose
+pictures come half a second behind the system clock, and one that plays paced
+audio to ALSA's null device must each draw every picture they are given.
+`VaProgramSink::PreviewDrawn` counts the draws that showed another picture
+than the draw before; no video is read back.
+
 The shared CPU device regression checks every unique PCM sample across AAC/video
 boundaries, processing stalls, queued pause/resume and READY reconstruction. It
 also verifies exact archive samples/PTS, cancellation and history/device bounds.
