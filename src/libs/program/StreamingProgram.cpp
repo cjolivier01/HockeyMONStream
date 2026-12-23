@@ -1738,7 +1738,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     // pair reached the recording's end asks. The question reads the next
     // pair, and a Stop that is already queued must neither wait for a picture
     // it will not play nor fail with it.
-    if (r.start + stands >= r.reader.duration() && !Take(r.reader.Peek()))
+    if (r.start + stands >= r.reader.duration() && !unless_stopped(r.reader.Peek()))
       break;
     const auto command = control->Service();
     {
@@ -1762,13 +1762,13 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     // run goes on taking commands: a graph the cropper holds for the
     // operator's scoreboard corners has none for as long as the operator
     // takes, and the desktop's Stop has to be read all the same.
-    if (!Take(source->AwaitRoom(std::chrono::nanoseconds(amd.cancellation_poll_ns))))
+    if (!unless_stopped(source->AwaitRoom(std::chrono::nanoseconds(amd.cancellation_poll_ns))))
       continue;
     gpu::StereoPairTiming timing{};
     // A seek may have moved the run, to the recording's end among other
     // places. Leave both camera pads active until the mux has delivered its
     // last pair.
-    const auto next_pair = Take(r.reader.Peek());
+    const auto next_pair = unless_stopped(r.reader.Peek());
     if (!next_pair)
       break;
     // Replay's end is exclusive. Never submit the first pair outside it: the
@@ -1777,12 +1777,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       reason = "end-boundary";
       break;
     }
-    auto next = source->PushNext(&timing);
-    {
-      std::lock_guard lock(mutex);
-      Check(pipeline_status);
-    }
-    if (!Take(std::move(next)))
+    if (!unless_stopped(source->PushNext(&timing)))
       break;
     covered = timing.time - origin + timing.duration;
     stands = timing.time + timing.duration - r.start;
@@ -1791,6 +1786,17 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     next_preview_time = timing.time - origin + 1;
     Check(publish_preview_ready());
     if (r.clip_end && timing.time >= *r.clip_end) {
+  // The monitor records why the graph stopped and then interrupts what this
+  // thread may be waiting in: the source's wait for room, its push, and the
+  // reader. Each of those answers that it was interrupted. The run's status
+  // is the graph's, so that is read before any such answer is taken.
+  const auto unless_stopped = [&](auto answer) {
+    {
+      std::lock_guard lock(mutex);
+      Check(pipeline_status);
+    }
+    return Take(std::move(answer));
+  };
       reason = "end-boundary";
       break;
     }
