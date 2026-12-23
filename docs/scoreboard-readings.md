@@ -73,14 +73,16 @@ frame in sixty-six. A 24-pixel search around the clock's lamps follows either
 board, and each penalty row follows its own colon.
 
 The two games showed every numeral in the clock's minutes, seconds and tenths
-and in the penalty seconds, periods 1 to 3, penalty minutes 0 to 2, and scores
-0 to 5 for the home side in San Jose and 0 to 6 and 0 to 2 in Fremont. San
-Jose's away score stayed 0 for the whole game. Neither game reached a score of
+and in the seconds of a penalty row on each board, periods 1 to 3, penalty
+minutes 0 to 2, and scores 0 to 5 for the home side in San Jose, 0 to 2 for
+the home side and 0 to 6 for the away side in Fremont. San Jose's away score
+stayed 0 for the whole game. Neither game reached a score of
 10 and neither lit a second penalty row: the tens position of each score is
 placed one pitch to the left of its ones, the second rows by the dark windows
-under the first, and none of them has been seen lit. The San Jose layout rests
-on one sheet there. A second game on that sheet, `sharks-12-1-r4`, shows the
-same board. The other sheets have not been filmed.
+under the first, and none of them has been seen lit. The San Jose layout was
+measured on one sheet there. `sharks-12-1-r4` was filmed on another San Jose
+sheet, whose two boards look the same in the camera's picture. It has not been
+read with this layout, and the other sheets have not been filmed.
 No rink has a default layout until a library assigns one: use **Use as this
 rink's default** to give **Sharks Ice** to the `sharks-ice` rink and **Sharks
 Ice Fremont** to `fremont`. A personal layout that a library already holds
