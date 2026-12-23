@@ -4247,7 +4247,8 @@ void exercise_line_command_stop(const QString& game, const QString& root) {
 // standard input until the runner reads its commands. This runner sleeps before it reads. The dialog
 // asks for a runner to be killed three seconds after Stop, and the process guard acts on that within
 // its poll interval of one second. So a runner that starts for a second and a half ends by the
-// command, and one that starts for six has been killed before it read anything.
+// command, and one that starts for eight has been killed, four seconds earlier, before it read
+// anything.
 void exercise_starting_runner_stop(const QString& game, const QString& root) {
   const QString started = root + "/starting-runner-started";
   const QString ended = root + "/starting-runner-ended";
@@ -4290,7 +4291,7 @@ void exercise_starting_runner_stop(const QString& game, const QString& root) {
     const char* seconds;
     bool reads_in_time;
   };
-  for (const auto& [seconds, reads_in_time] : {Startup{"1.5", true}, Startup{"6", false}}) {
+  for (const auto& [seconds, reads_in_time] : {Startup{"1.5", true}, Startup{"8", false}}) {
     write(startup, seconds);
     QFile::remove(started);
     QFile::remove(ended);
@@ -4800,6 +4801,33 @@ QString log_since(const QPlainTextEdit* log, qsizetype offset) {
   return log->toPlainText().mid(offset);
 }
 
+// How a cancelled candidate's runner ended, by the dialog's line for it: "Candidate N: Cancelled;
+// Runner exited S", with " (crashed)" after it when the process the dialog started died itself. The
+// row reads Cancelled for a runner that ended by the interrupt, and also for one that ignored it, was
+// killed and was then confirmed stopped. A runner that ended by the interrupt left with a status of
+// its own, which is this build's runner's: 130 from the AMD application, 0 from the NVIDIA one. A
+// killed runner has 128 plus its signal. A batch's first such line is its solving candidate's: a
+// queued row is cancelled without one.
+#ifdef HSTREAM_USE_HIP
+constexpr const char* kInterruptedRunnerStatus = "130";
+#else
+constexpr const char* kInterruptedRunnerStatus = "0";
+#endif
+
+struct CancelledRunner {
+  QString line;
+  bool by_interrupt{false};
+};
+
+CancelledRunner cancelled_runner(const QString& log) {
+  static const QRegularExpression cancelled_line(
+      "^Candidate \\d+: Cancelled; Runner exited (\\d+)( \\(crashed\\))?$", QRegularExpression::MultilineOption);
+  const auto ending = cancelled_line.match(log);
+  return {
+      ending.captured(0),
+      ending.hasMatch() && ending.captured(2).isEmpty() && ending.captured(1) == kInterruptedRunnerStatus};
+}
+
 // The real modes need a GPU and run by hand, so what they read from a runner is held here on each
 // runner's own lines.
 void exercise_runner_records() {
@@ -4848,6 +4876,36 @@ void exercise_runner_records() {
     refused = true;
   }
   require(refused, "The text since an offset must be refused once the log drops lines");
+  const auto cancelled = [](const QString& status) -> QString {
+    return "HSTREAM_CALIBRATION stage=features status=started\nCandidate 2: Cancelled; Runner exited " + status +
+        "\nBatch cancelled.\n";
+  };
+  const QString own = kInterruptedRunnerStatus;
+  const QString other = own == "130" ? "0" : "130";
+  require(
+      cancelled_runner(cancelled(own)).by_interrupt &&
+          cancelled_runner(cancelled(own)).line == "Candidate 2: Cancelled; Runner exited " + own,
+      "A cancelled runner that left with this build's interrupt status ended by the interrupt");
+  require(
+      !cancelled_runner(cancelled(other)).by_interrupt,
+      "The other backend's interrupt status is not this build's runner's");
+  require(
+      !cancelled_runner(cancelled("137")).by_interrupt && !cancelled_runner(cancelled("143")).by_interrupt &&
+          cancelled_runner(cancelled("137")).line == "Candidate 2: Cancelled; Runner exited 137",
+      "A cancelled runner that was killed did not end by the interrupt");
+  require(
+      !cancelled_runner(cancelled(own + " (crashed)")).by_interrupt,
+      "A process that died itself did not end by the interrupt");
+  require(
+      !cancelled_runner("Batch cancelled.\n").by_interrupt && cancelled_runner("Batch cancelled.\n").line.isEmpty() &&
+          !cancelled_runner("Candidate 1: Process group still active; workspace retained; Runner exited " + own + "\n")
+               .by_interrupt &&
+          !cancelled_runner("note Candidate 1: Cancelled; Runner exited " + own + "\n").by_interrupt,
+      "Only the dialog's own line for a cancelled candidate says how its runner ended");
+  require(
+      cancelled_runner(cancelled("137") + cancelled(own)).line == "Candidate 2: Cancelled; Runner exited 137" &&
+          !cancelled_runner(cancelled("137") + cancelled(own)).by_interrupt,
+      "The first line for a cancelled candidate is the solving one's");
 }
 
 void exercise(
@@ -4996,24 +5054,18 @@ void exercise(
       return;
     }
     require(first == "Cancelled", "A cancelled batch must cancel the candidate that was solving");
-    // The row reads Cancelled for a runner that ended by the interrupt, and also for one that ignored
-    // it, was killed after the dialog's three seconds and was then confirmed stopped. The dialog's line
-    // for the candidate says which. A runner that ended by the interrupt left with a status of its
-    // own, 130 from the AMD application and 0 from the NVIDIA one; a killed runner has neither.
-    static const QRegularExpression cancelled_line(
-        "^Candidate \\d+: Cancelled; Runner exited (\\d+)( \\(crashed\\))?$", QRegularExpression::MultilineOption);
-    const auto ending = cancelled_line.match(log->toPlainText());
-    const bool by_interrupt =
-        ending.hasMatch() && ending.captured(2).isEmpty() && (ending.captured(1) == "130" || ending.captured(1) == "0");
+    // The row reads Cancelled for a killed runner too; the dialog's line for the candidate says how
+    // this one ended.
+    const auto ending = cancelled_runner(log->toPlainText());
     const std::string killed = "The first runner did not end by the interrupt: the dialog says \"" +
-        ending.captured(0).toStdString() +
-        "\", where a runner that did leaves \"Candidate N: Cancelled; Runner exited 130\" (0 from the NVIDIA "
-        "runner). --gpu-cancel-accept-retained accepts a runner the dialog had to kill";
-    require(by_interrupt || accept_retained_cancel, killed.c_str());
+        ending.line.toStdString() + "\", where this build's runner leaves \"Candidate N: Cancelled; Runner exited " +
+        kInterruptedRunnerStatus +
+        "\" when it does. --gpu-cancel-accept-retained accepts a runner the dialog had to kill";
+    require(ending.by_interrupt || accept_retained_cancel, killed.c_str());
     require(wait_until(unowned, 60000), "A cancelled solve left a process owner or a claimed game");
     require(read(game + "/_hockeymon/config.yaml") == original_config, "Cancellation changed source config");
-    std::cout << "Cancelled the first solve (" << ending.captured(0).toStdString() << "); "
-              << (by_interrupt ? "the runner ended by the interrupt" : "the runner was killed after the interrupt")
+    std::cout << "Cancelled the first solve (" << ending.line.toStdString() << "); "
+              << (ending.by_interrupt ? "the runner ended by the interrupt" : "the runner did not end by the interrupt")
               << "; no process owner and no claim remain" << std::endl;
     require(start->isEnabled(), "Cancelled candidates must be retryable");
     start->click();

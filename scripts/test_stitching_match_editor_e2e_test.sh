@@ -84,13 +84,16 @@ repo_root=$(cd "${SCRIPT_DIR}/.." && pwd)
 targets="//src/apps/hstream-ui:stitching_match_editor_e2e //src/apps/hstream-cli:hstream-cli"
 
 # run NAME [VARIABLE=VALUE...]: the script on a new artifact directory, with only the stand-ins'
-# variables and the named ones beside PATH.
+# variables and the named ones beside PATH. Its HOME is a private, empty one: the script's default
+# output base is under HOME, and a script that stopped taking the one named here must find no
+# program of a real build to start.
 run() {
   local name=$1
   shift
   : > "${record}"
+  mkdir -p "${root}/home"
   env -u GPU_TYPE -u ROCM_PATH -u MIGRAPHX_PATH -u HSTREAM_AMD_VA_RUNTIME \
-    PATH="${stubs}:${PATH}" STUB_RECORD="${record}" DISPLAY=:0 \
+    HOME="${root}/home" PATH="${stubs}:${PATH}" STUB_RECORD="${record}" DISPLAY=:0 \
     HSTREAM_MATCH_EDITOR_BAZEL_OUTPUT_BASE="${base}" "$@" \
     "${script}" "${source_game}" "${root}/artifacts-${name}" 00:01:00 > "${root}/out" 2> "${root}/err"
 }

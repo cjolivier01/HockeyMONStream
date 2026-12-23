@@ -103,6 +103,8 @@ if [[ ${gpu_type} == amd ]]; then
   # --config=rocm builds into a directory of its own beside the CUDA build's.
   bazel_bin=${bazel_output}/execroot/_main/bazel-out/k8-opt-rocm/bin
 else
+  # The x86 desktop's build, as before. The selection names a Jetson NVIDIA's too, as the benchmark
+  # scripts do, but this script has no Jetson build line: run it on an x86 host.
   build_flags=(--config=opt --cpu=k8 --config=blackwell)
   bazel_bin=${bazel_output}/execroot/_main/bazel-out/k8-opt/bin
 fi

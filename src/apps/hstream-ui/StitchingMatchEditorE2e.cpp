@@ -286,6 +286,31 @@ StoredStitchingExperiment current_record(const std::filesystem::path& game, cons
   throw std::runtime_error("Owned candidate disappeared from its native catalog");
 }
 
+// The edit this driver makes through the editor's controls, against the set the editor opened: the
+// first match of the first pair has its left endpoint 1.25 pixels further along x, the last match of
+// each pair is gone, and nothing else changed. Save is enabled without a change and everything after
+// it is compared with the set the editor then holds, so an editor whose controls changed nothing
+// would otherwise save what it opened and pass.
+void require_edit(const hm::stitching::CalibrationMatchSet& opened, const hm::stitching::CalibrationMatchSet& edited) {
+  require(opened.frames.size() == 2 && edited.frames.size() == 2, "Editor must preserve both camera pairs");
+  for (size_t pair = 0; pair < 2; ++pair) {
+    const auto& before = opened.frames[pair].matches;
+    const auto& after = edited.frames[pair].matches;
+    require(after.size() + 1 == before.size(), "Delete must remove the selected match of each pair and no other");
+    for (size_t point = 0; point < after.size(); ++point) {
+      if (pair == 0 && point == 0)
+        require(
+            std::abs(after[point].left.x - before[point].left.x - 1.25F) < 0.01F &&
+                after[point].left.y == before[point].left.y && after[point].right == before[point].right,
+            "The coordinate field must move its endpoint, and that endpoint alone, by what it was given");
+      else
+        require(
+            after[point].left == before[point].left && after[point].right == before[point].right,
+            "The edit must leave every other match where it was");
+    }
+  }
+}
+
 void same_matches(
     const hm::stitching::CalibrationMatchSet& actual,
     const hm::stitching::CalibrationMatchSet& expected) {
@@ -513,6 +538,13 @@ int main(int argc, char** argv) {
     return 2;
   }
   const bool native_front_capture = capture_method == "native-gl-front";
+#ifdef HSTREAM_USE_HIP
+  if (native_front_capture) {
+    std::cerr << "native-gl-front reads the renderer's front buffer through @capture-preview-frame, which the AMD "
+                 "runners do not answer yet: a ROCm build has the default screen capture alone\n";
+    return 2;
+  }
+#endif
   // A runner can exit between ownership validation and the nonblocking pipe
   // write. Report EPIPE through ordinary cleanup instead of killing this driver.
   if (native_front_capture && std::signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
@@ -898,6 +930,7 @@ int main(int argc, char** argv) {
             std::ofstream(artifacts / "review-expected.yaml") << YAML::Dump(report["reviewed_expected_matches"]);
             expected = editor->editedSet();
           } else {
+            const auto opened = editor->editedSet();
             auto* selection = widget<QComboBox>(*editor, "matchEditorSelection");
             require(selection->count() >= 10, "Expected a useful automatic match set");
             selection->setCurrentIndex(0);
@@ -911,7 +944,7 @@ int main(int argc, char** argv) {
             selection->setCurrentIndex(selection->count() - 1);
             widget<QPushButton>(*editor, "matchEditorDelete")->click();
             expected = editor->editedSet();
-            require(expected.frames.size() == 2, "Editor must preserve both camera pairs");
+            require_edit(opened, expected);
           }
           editor->grab().save(QString::fromStdString((artifacts / "editor.png").string()));
           before_manual = workspace_keys(game);
@@ -1001,7 +1034,7 @@ int main(int argc, char** argv) {
         }
         // A runner can present its first picture and then be re-armed for this window, which presents
         // again under the next renderer generation: the current generation is the last one reported.
-        // The AMD runner begins the message with a capital and adds the picture's size.
+        // The AMD runner begins the message with a capital; that is the one difference.
         static const QRegularExpression ready_record(
             "HSTREAM_PREVIEW channel=stitched status=ready generation=(\\d+) message=[Ff]irst GPU frame presented");
         QRegularExpressionMatch ready;
