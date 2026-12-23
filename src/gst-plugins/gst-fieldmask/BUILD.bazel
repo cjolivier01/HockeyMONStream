@@ -8,6 +8,8 @@ INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-fieldmask"
 cc_library(
     name = "dsfieldmask_lib",
     srcs = [
+        "PlayedMaskLoad.cpp",
+        "PlayedMaskLoad.h",
         "dsfieldmask_lib.cpp",
     ],
     hdrs = [
