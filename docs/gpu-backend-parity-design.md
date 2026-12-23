@@ -215,6 +215,19 @@ before the next pair is read.
 [https://github.com/cjolivier01/HockeyMONStream/pull/563](https://github.com/cjolivier01/HockeyMONStream/pull/563) ·
 [https://github.com/cjolivier01/HockeyMONStream/pull/572](https://github.com/cjolivier01/HockeyMONStream/pull/572)
 
+A pause and a resume of an AMD output are now complete when the call that asks
+for them returns, for a preview, the discard output and the archives. A paced
+preview with sound that was paused while its renderer held no picture ended at
+`Program audio device refused resume`, and a pause that met the end of an
+output's start could leave the output in PAUSED for good. No sink of an output
+changes state asynchronously any more, and its pipeline plays once its first
+picture is in the sink. On ALSA's null device master's sink refused the resume
+in all three paced previews on the RX 9060 XT and in one of three on the
+Radeon 780M. With the change the three resumed on both GPUs, on that device
+and on PipeWire's dummy output, and the NVIDIA outputs kept their hashes on
+x86-64 and on the Jetson.
+[The pause protocol and its two losses](amd-gpu.md#amd-playback-runtime-controls)
+
 On rocky, a Radeon 780M with GStreamer 1.28.2 in a GNOME Wayland session,
 the desktop's Play had stopped at once for four reasons. A completed
 calibration that kept its cleanup flag was refused. The login session named
@@ -576,6 +589,52 @@ already had them.
   --clean` on NVIDIA removes the artifacts. The AMD cleaner looks for a
   signal once it holds its claim and for a stop just before its first write,
   and stops with the game as it was.
+- **A pause of an AMD output could be lost on any sound device, not only one
+  without a clock.** The renderer answers a pause asynchronously, and the
+  pause stays pending while it holds no picture: at once on a device that
+  keeps no time, and on a device that keeps time as soon as the last picture
+  given has been shown. With its sound on PipeWire's dummy output, master's
+  sink ends the sink test's case of a preview that holds no picture at the
+  refused resume, as it does on ALSA's null device. The runners' own paused
+  runs on the dummy output resumed with master's sink, seven of seven here;
+  the measurements of https://github.com/cjolivier01/HockeyMONStream/pull/690
+  had eight of eight. That the runners pause within moments of giving a pair
+  would explain it, and was not measured.
+- **An AMD output's clock now starts at its owner's next call after the first
+  picture is in the sink**, which for a runner is one pair later than the
+  sink's own preroll started it. On a device that keeps time a paced preview
+  is drawn as it was: 239 and 240 draws of a picture in runs of 240 on the RX
+  9060 XT. On a sound device without a clock a paced preview already stood at
+  a few pictures of a run, which
+  https://github.com/cjolivier01/HockeyMONStream/pull/690 is about, and which
+  pictures changed. The desktop's seek check shows it. It needs the frame
+  capture of https://github.com/cjolivier01/HockeyMONStream/pull/691 and was
+  run on local merges with that pull request, at `0e41822c6` and at its later
+  head `7cc1849d4`. At `0e41822c6` alone, with master's sink, the second
+  picture was the one a second after the first, the base sink's one late
+  picture a second, and the check went on to its Resume. Merged with this
+  change, at either head, the preview on the RX 9060 XT stood at the run's
+  second picture for the ten seconds the check waits. With the late pictures
+  of https://github.com/cjolivier01/HockeyMONStream/pull/690 merged in as
+  well, the check passed on that device and on PipeWire's dummy output in
+  every run on the RX 9060 XT, and on the Radeon 780M wherever the wait of
+  the next entry did not stop it. A check that waits for a later picture on a
+  device without a clock needs the late pictures kept.
+- **A paced picture whose own sound ends short of it waits for the next
+  pair's sound.** The paced mapping lets a picture through to the renderer
+  once sound up to the picture's end has been admitted, and the runners round
+  each pair's sound to the nearest sample. At 59.94 pictures a second and 48
+  kHz one pair position in five gets 800 samples, 16.7 µs short of its
+  picture, and that picture goes through with the next pair's sound: the
+  mapping's log on the Radeon 780M has `audio-end=16666667` against
+  `end=16683333` at a run's first pair, with this change and without it.
+  An owner that waits for a timeline's first picture to be drawn before it
+  gives the next pair waits for sound it would give next. The frame capture
+  of https://github.com/cjolivier01/HockeyMONStream/pull/691 waits that way.
+  On the 780M, where the capture reaches the runner before the second pair,
+  the desktop's seek check on the three changes merged stopped there in the
+  first of its runs: a capture after a seek that landed on such a position
+  got no picture for 30 s. The sound device has no part in it.
 - **The NVIDIA launcher wants booleans in an application file spelled `1` and
   `0`.** `complete-configuration: true` is refused ("bad conversion"), and
   `hmstitcher: {enable: true}` ends the launcher on an uncaught yaml-cpp
