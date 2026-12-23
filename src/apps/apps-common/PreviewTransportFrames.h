@@ -50,6 +50,8 @@ class TransportFrames {
   };
   Admission Admit(const FrameIdentityMeta& frame);
   // Drops stale output and delta frames until a new route/peer's first IDR.
+  // A rejected delta retires itself and older frames; a frame admitted after
+  // it can still be that IDR.
   std::optional<TransportFrame> Encoded(GstClockTime pts, bool keyframe);
   struct Packet {
     bool accepted{false};

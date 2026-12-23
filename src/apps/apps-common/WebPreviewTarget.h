@@ -86,7 +86,7 @@ class WebPreviewTarget {
  private:
   explicit WebPreviewTarget(const WebPreviewConfig& config);
   bool Build(const WebPreviewConfig& config, SurfacePainter painter, std::string* error);
-  bool Probe(GstElement* element, const char* pad, GstPadProbeType type, GstPadProbeCallback callback);
+  bool Probe(GstElement* element, const char* pad, GstPadProbeCallback callback, gpointer data, GDestroyNotify destroy);
   GstElement* bin_{nullptr};
   GstElement* selected_{nullptr};
   GstElement* endpoint_{nullptr};

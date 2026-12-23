@@ -139,6 +139,7 @@ struct Fixture {
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   Fixture fixture;
+  check(hm::preview::rtp_gate_is_open(fixture.gate), "Connected gate reported closed");
   check(fixture.encode(1, true), "Initial IDR encode failed");
   const auto probe = gst_pad_add_probe(
       fixture.output,
@@ -172,6 +173,7 @@ int main(int argc, char** argv) {
   auto event = events.back();
   hm::preview::PacketFrame receipt{event.frame, event.rtp_timestamp, event.ssrc};
   check(hm::preview::rtp_gate_begin_transition(fixture.gate, 2), "Could not close output in flight");
+  check(!hm::preview::rtp_gate_is_open(fixture.gate), "Gate reported open during a peer transition");
   check(!fixture.monitor->Presented(receipt), "Old receipt survived until endpoint transition completed");
   auto replacing = std::async(std::launch::async, [&] {
     {
@@ -203,10 +205,12 @@ int main(int argc, char** argv) {
       fixture.delivered.size() == 1 && fixture.delivered.front().second == 1,
       "Old-peer RTP packet reached the replacement transport");
   check(!fixture.set_ready(1, true), "Stale connection notification opened new peer");
+  check(!hm::preview::rtp_gate_is_open(fixture.gate), "A negotiating peer reported an open gate");
   check(
       fixture.encode(2, true) && fixture.push(2) == GST_FLOW_OK && fixture.delivered.size() == 1,
       "A negotiating peer admitted media");
   check(fixture.set_ready(2, true), "Connection readiness failed");
+  check(hm::preview::rtp_gate_is_open(fixture.gate), "Connected peer reported a closed gate");
   check(
       fixture.push(2) == GST_FLOW_OK && fixture.delivered.size() == 1 && !fixture.encode(3, false),
       "Negotiation-period IDR or its dependent delta established recovery");
@@ -215,9 +219,9 @@ int main(int argc, char** argv) {
           fixture.delivered.back().second == 2,
       "Fresh connected-peer IDR was not delivered");
   check(
-      fixture.set_ready(2, false) && fixture.encode(5, true) && fixture.set_ready(2, true) &&
-          fixture.push(5) == GST_FLOW_OK && fixture.delivered.size() == 2 && fixture.encode(6, true) &&
-          fixture.push(6) == GST_FLOW_OK && fixture.delivered.size() == 3,
+      fixture.set_ready(2, false) && !hm::preview::rtp_gate_is_open(fixture.gate) && fixture.encode(5, true) &&
+          fixture.set_ready(2, true) && fixture.push(5) == GST_FLOW_OK && fixture.delivered.size() == 2 &&
+          fixture.encode(6, true) && fixture.push(6) == GST_FLOW_OK && fixture.delivered.size() == 3,
       "Reconnection did not renew IDR recovery");
   // The consumer models the endpoint valve, not a decoded browser. Hold a
   // dependent delta after RTP admission, close/reopen the same peer, and prove

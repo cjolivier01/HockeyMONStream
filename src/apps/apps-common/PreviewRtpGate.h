@@ -29,6 +29,9 @@ std::optional<PacketFrame> rtp_gate_pause_presented(
     uint64_t operation,
     std::optional<uint64_t> sequence = {});
 bool rtp_gate_is_ready(GstElement* gate, std::uint64_t peer);
+// Whether the gate is open (ready, not in a peer transition, not stopping),
+// whichever peer owns it. The monitor may still reject a packet.
+bool rtp_gate_is_open(GstElement* gate);
 // After parent NULL, retire requests and join the bounded readiness worker.
 void rtp_gate_stop(GstElement* gate);
 

@@ -139,5 +139,16 @@ int main() {
           missing_packet.Encoded(4 * GST_MSECOND, true).has_value() &&
           missing_packet.Rtp(4 * GST_MSECOND, 400, 456, true).accepted,
       "Missing earlier encoded access unit did not require an IDR at the RTP boundary");
+
+  // An encoder that answers a request one frame late makes the frame admitted
+  // behind the rejected delta the IDR. Only that delta and older frames retire.
+  hm::preview::TransportFrames late_idr(4);
+  late_idr.SetPeer(1);
+  late_idr.Admit(frame("program", 1, 1));
+  late_idr.Admit(frame("program", 1, 2));
+  passed &= expect(
+      !late_idr.Encoded(GST_MSECOND, false) && late_idr.pending() == 1 &&
+          late_idr.Encoded(2 * GST_MSECOND, true).has_value() && late_idr.Rtp(2 * GST_MSECOND, 200, 456, true).accepted,
+      "A rejected delta retired the IDR admitted behind it");
   return passed ? 0 : 1;
 }
