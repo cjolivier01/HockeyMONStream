@@ -32,6 +32,10 @@ and does not count unfiltered spectators or use independently invented mask rule
    it complete instead of omitted. Keep this baseline available throughout.
 2. For the associated player candidate, run a separate bounded analysis process on
    the baseline: `decode/batch -> hmstitcher -> primary-gie -> ds-fieldmask -> FAKE`.
+   That is the NVIDIA application's graph, and so are the elements this document
+   names below (`nvinfer`, `primary-gie`, `ds-fieldmask`). The AMD application runs
+   the same analysis on `hmstitcher -> hminfer -> hmfieldmask -> FAKE`: see
+   [The player frame scan of Stitching Experiments](amd-gpu.md#the-player-frame-scan-of-stitching-experiments).
 3. The analysis process reads a locked, validated baseline artifact snapshot,
    checks its generation against output metadata, and records only paired source
    identities, rink-filtered person boxes, and bounded coverage statistics. It writes a versioned

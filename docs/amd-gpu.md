@@ -2391,11 +2391,15 @@ The option checks are the NVIDIA application's, with its messages. Both
 command lines hold a scan to the same bounds through one function
 (`PlayerFrameScanArgumentsInRange`: 1 to 300 whole seconds, 100 to 10,000 ms,
 2 to 16 pairs). A scan uses none of the sinks its launch names, as on NVIDIA,
-where a fake sink replaces them. The AMD CLI refuses two options that the
-NVIDIA application lets a scan have, `--clip-end-time` and
-`--require-telemetry-replay`, and an interval or a frame count without the
-report option, which that application ignores. A number the launch does not
-give comes from the launch's configuration,
+where a fake sink replaces them, but the AMD launch still has to name some:
+`--enable-sinks` is required of every launch that is not a cleanup. The AMD
+CLI refuses two options that the NVIDIA application lets a scan have,
+`--clip-end-time` and `--require-telemetry-replay`, and an interval or a
+frame count without the report option, which that application ignores. A
+materialization launch takes `--enable-sinks=FAKE` alone, where the NVIDIA
+application replaces whatever sinks it is given, and it prepares the
+calibration's assets, which the NVIDIA launch skips. A number the launch
+does not give comes from the launch's configuration,
 `hstream_ui.stitching_experiments.scan_interval_ms` and the effective
 calibration frame count; the NVIDIA application has 500 ms and 4 compiled in,
 which are the baseline's values. A game whose saved count is 1 is therefore
@@ -2421,12 +2425,18 @@ stitcher leaves each pair's identity on its frame (`emit-frame-pair-meta`)
 and is given the Hugin generation the launch looked at, so maps that changed
 in between are refused. The launch resolves as ordinary Play would, with
 telemetry reuse off: a scan is the detector's own reading whatever the game
-says of historical telemetry. A wrapped scan that reaches the recording's end
+says of historical telemetry. It also drops `HSTREAM_CALIBRATION_PENDING`,
+`HSTREAM_CALIBRATION_START_STAGE` and `HSTREAM_CALIBRATION_INVALIDATION_ID`
+from its environment, as the NVIDIA application does for a scan: the
+stitcher and the rink filter read a calibration run's owner there, and one
+left over from another launch would have the filter refuse the baseline's
+own mask as superseded. A wrapped scan that reaches the recording's end
 prints `HSTREAM_PLAYER_SCAN status=wrapping playback_start_ns=N` and builds
-the graph again at Playback start, in the same process. An interrupt or the
-game owner's stop ends it with `CANCELLED: Player frame scan cancelled before
-completion` and no report, whole or partial; the exit status after an
-interrupt is 130, as for a cancelled calibration.
+the graph again at Playback start, in the same process. An interrupt ends it
+with `CANCELLED: Player frame scan cancelled before completion` and no
+report, whole or partial; the exit status is 130, as for a cancelled
+calibration. The game owner's stop takes the same way out in the code; every
+cancellation that ran was an interrupt.
 
 A report names its detector by two identities, and they are of another kind
 here than on NVIDIA. The model identity hashes the inference file, the
@@ -2434,12 +2444,18 @@ detector's component, the ONNX with its external tensors, the label file and
 the launch's tiling; the inference file must still hold the text the launch
 read. The runtime identity is the compiled MIGraphX program's key in the
 model cache, which names the parsed weights and shapes, the precision, the
-GPU and the loaded runtime libraries. A launch with
+GPU and the loaded runtime libraries. The key is a cautious one: it also
+takes the kernel release and the launch's `LD_LIBRARY_PATH`, `LD_PRELOAD` and
+every `MIGRAPHX_`, `HIP_`, `ROCM_`, `ROCR_`, `HSA_`, `MIOPEN_`, `ROCBLAS_`,
+`HIPBLASLT_` and `AMD_` variable, so a second launch writes the same report
+only from the same environment. A launch with
 `runtime.amd.model_cache.enable: false` has no such key and is refused by
-name. Both materials begin with their runtime's name, so a report made by one
-backend is never taken for the other's, whatever files the two share. The
-model identity is the same on the two Radeons, and the runtime identity is
-not: each GPU compiles its own program.
+name. Both materials begin with their runtime's name, so the identities a
+report records on one backend are never the other's, whatever files the two
+share. Nothing compares a detector identity between launches, so by the
+code a plan selected on one backend is still solved by the other; no run did
+that. The model identity is the same on the two Radeons, and the runtime
+identity is not: each GPU compiles its own program.
 
 On the RX 9060 XT and the Radeon 780M the launch scanned ten seconds of a
 two-chapter recording from one minute in, by `--start-time` and in the
@@ -2450,10 +2466,14 @@ and reported 16 observations. A ten-second scan took between 24 and 47 s on
 the RX 9060 XT and between 32 and 53 s on the 780M, on hosts that other jobs
 were loading, and 16 s on the RTX 4090. `amd_player_frame_scan_test` holds
 the launch on hardware: it calibrates a private game by ordinary Play, scans
-it in both forms, requires a second launch and a launch under
-`telemetry.reuse.mode=detections` to write the first one's report byte for
-byte, and checks the model-cache refusal, an interrupt, and a launch for
-another canvas limit, which is refused and calibrates nothing.
+it in both forms, and requires a second launch, a launch under
+`telemetry.reuse.mode=detections` and a launch under another calibration
+run's environment to write the first one's report byte for byte. Each
+report's runtime identity must be the one of the program key that the
+launch's model cache printed. It also checks an interval taken from the
+configuration, the model-cache refusal, an interrupt with its exit status,
+and a launch for another canvas limit, which is refused and calibrates
+nothing.
 
 The dialog test's `--gpu-player-smoke` passed on both GPUs: a baseline with
 its mask, one scan, two Players candidates solved from the two selected
@@ -2494,7 +2514,10 @@ size band it lacks. On the RTX 4090 sample 11 gains 15 and sample 12 gains
 11, because its frame of sample 12 has no person of the nearest band. On
 the Radeons sample 11 gains 9 and sample 12 gains 16: their frame of sample
 11, one frame later than the RTX 4090's, has nobody of the farthest band,
-and their frame of sample 12 has people of all three.
+and their frame of sample 12 has people of all three. Each backend's
+observations and the gains the shared rule gives them are measured. Why the
+observations differ is not: the frame is another and so is the detector's
+runtime, and no run separates the two.
 
 ### Desktop Program preview
 

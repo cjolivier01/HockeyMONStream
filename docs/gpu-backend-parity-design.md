@@ -412,15 +412,34 @@ already had them.
   it five minutes and prints the time.
 - **A shown passage on NVIDIA can present nothing.** In fifteen runs of the
   dialog test's `--gpu-player-smoke` with its passages shown in a window on
-  the RTX 4090, three of 40 five-second passages showed no picture. The runner
-  re-armed its Stitched preview, played the passage at 60 frames a second and
-  ended, and its renderer never started. Each of those three launches printed
+  the RTX 4090, three of 40 five-second passages showed no picture, and each
+  failed its run at "Preview did not present frames". The runner re-armed its
+  Stitched preview, played the passage at 60 frames a second and ended, and
+  its renderer never started. Each of those three launches printed
   `GStreamer-CRITICAL **: gst_segment_clip: assertion 'segment->format ==
   format' failed` once while its graph started; no launch that showed its
-  picture printed it. The same line appears now and then in launches without
-  a window, where it costs nothing: four of that series' 124 launches printed
-  it, the three passages and one solve, and the solve's CLI was built before
-  the scan became shared. Not changed here.
+  picture printed it.
+
+  All three were launches of the CLI built with the shared scan: three of its
+  19 passages, against none of the 21 passages of the CLI built just before
+  it. By launch of any kind the line was about as frequent with both, 3 of 61
+  and 1 of 63, and the earlier CLI's one was a solve, which has no window to
+  lose. No passage of a CLI without the shared scan has been seen to lose its
+  picture, so these runs do not show that the loss is older than the scan's
+  change.
+
+  That it is not that change's rests on the code, as an argument, and not on
+  the counts. A passage's launch names no scan option, and the three changed
+  places of the NVIDIA application are inside branches that need one; no
+  changed object has a static initializer. The review of that change traced
+  the critical to GStreamer's video decoder base class finishing a frame for
+  NVIDIA's hardware decoder, on the decoder's own task, with no frame of this
+  repository on the stack and the same stack with either CLI, at the place
+  where a launch with a start time resets the decoder after its preroll seek
+  (`deepstream_source_bin.cpp`). Alternating the two CLIs on that GPU, the
+  review saw the critical once in 170 headless launches with each, and in 65
+  windowed launches with each no critical and every first picture: the
+  conditions of the dialog's runs were not reproduced. Not changed here.
 - **Cancel batch quarantines a candidate on NVIDIA.** With the dialog test's
   `--gpu-cancel` on the RTX 4090, the runner printed `User Interrupted..`
   three times after the interrupt, was still alive after the dialog's three
@@ -1854,7 +1873,7 @@ separate options.
 | `progress-ui`, `progress-bar-lines`, `progress-ui-{lines,refresh-ms,start-threshold,graph,no-graph,no-capture}` | 8 |
 | `stitching-calibration-only`, `force-reconfigure`, `clean`, `clean-from-control-points` | 9a, available in the shipped AMD runner |
 | `stitching-calibration-with-ice-mask` | 9b, available in the shipped AMD runner |
-| `stitching-materialize-selected-frames`, `stitching-player-scan-{output,reference,playback-start,interval-ms,frame-count}` | 9c, available in the shipped AMD runner |
+| `stitching-materialize-selected-frames`, `stitching-player-scan-{output,reference,playback-start,interval-ms,frame-count}` | 9c, available in the shipped AMD runner. Nothing shipped starts a materialization there yet: the distributed task refuses GPU stages on a ROCm profile and exported GPU jobs are open. It ran on the RX 9060 XT alone, through a stand-in runner |
 | `int8-sample-{output,count,width,height}` | 9, with INT8 preparation |
 | `encode-job`, `web-preview-run-id` | 11 |
 | `tiledtext` | Refused by name: it belongs to the sample tiler, which is out of scope |

@@ -496,6 +496,10 @@ takes none of the AMD preview's pictures,
 `HSTREAM_AMD_PREVIEW_OFFSCREEN=1` makes the runner draw into no window and keeps the preview's records and pace.
 See `docs/amd-gpu.md`, "Stitching Experiments candidates" and "The player frame scan of Stitching Experiments".
 
+On NVIDIA, with the passages shown in a window, `--gpu-player-smoke` failed three of fifteen runs on an RTX 4090 at
+"Preview did not present frames": in one five-second passage of each the runner showed no picture. Run the mode
+again when it fails there. `docs/gpu-backend-parity-design.md`, "Seen along the way", has what is known of it.
+
 A passage counts as presented when its runner printed the Stitched channel's first-picture record and its own end
 record. A frame rate in a progress record does not count: the AMD runner prints one for every frame its outputs
 take, whether or not a window showed it. After promotion the mode compares each stitching artifact the game then
