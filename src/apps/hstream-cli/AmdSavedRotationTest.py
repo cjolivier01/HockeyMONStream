@@ -239,18 +239,27 @@ def main():
         assert "making the mask again" not in referenced and frames(referenced) == 0, referenced[-4000:]
         assert config.read_bytes() == cornered and mask.read_bytes() == picture, "A refused launch changed the game"
         # And one that is turned down behind the reservation, with its cameras open: a start past the end of
-        # the recording, where no calibration frame is. The reservation has written what it binds, in the
-        # calibration's own state and `stitching.auto_input_lens_frozen`, and nothing else: the saved output,
-        # its mask, the corners and the record are as they were.
+        # the recording, where no calibration frame is. The reservation has written the one setting it binds
+        # for a completed calibration, `stitching.auto_input_lens_frozen`, and nothing else: the saved output,
+        # its mask, the corners, the record and the calibration's own state are as they were.
+        def behind_the_reservation():
+            was, now = leaves(yaml.safe_load(cornered)), leaves(yaml.safe_load(config.read_text()))
+            changed = sorted(key for key in set(was) | set(now) if was.get(key) != now.get(key))
+            assert mask.read_bytes() == picture and changed in ([], ["stitching.auto_input_lens_frozen"]), (
+                "A refused launch changed the game", changed)
+            config.write_bytes(cornered)
+
         late = run(cli, game, "360000", env, "--stitch-rotate-degrees=4", succeeds=False)
         assert "First calibration frame is outside the synchronized recording" in late, late[-4000:]
         assert "making the mask again" not in late and frames(late) == 0, late[-4000:]
-        was, now = leaves(yaml.safe_load(cornered)), leaves(yaml.safe_load(config.read_text()))
-        changed = sorted(key for key in set(was) | set(now) if was.get(key) != now.get(key))
-        assert mask.read_bytes() == picture and all(
-            key == "stitching.auto_input_lens_frozen" or key.startswith("hstream_ui.stitching_calibration.")
-            for key in changed), ("A refused launch changed the game", changed)
-        config.write_bytes(cornered)
+        behind_the_reservation()
+        # So is a setting only the mask's own pass reads: the byte limits of the frame a mask of a selected
+        # time keeps. The calibration reads them with its positions, ahead of the drop.
+        limited = run(cli, game, start, env, "--stitch-rotate-degrees=4",
+                      "--options=stitching.rink_mask_input.max_raw_bytes=0", succeeds=False)
+        assert "stitching.rink_mask_input requires positive byte limits" in limited, limited[-4000:]
+        assert "making the mask again" not in limited and frames(limited) == 0, limited[-4000:]
+        behind_the_reservation()
         turned = played_another(run(cli, game, start, env, "--stitch-rotate-degrees=4"), "4", True)
         assert mask.read_bytes() != picture, "The mask of another rotation is the old one"
         settled, picture = config.read_bytes(), mask.read_bytes()
@@ -326,8 +335,16 @@ def main():
         assert "HSTREAM_CALIBRATION " not in refused and frames(refused) == 0, refused[-4000:]
         assert config.read_bytes() == unowned and mask.read_bytes() == picture, "A refused launch changed the game"
         config.write_bytes(settled)
-        # Without an option the launch is at the game's own rotation again, which is now the other one.
-        played_another(run(cli, game, start, env), str(ROTATION), True)
+        # Without an option the launch is at the game's own rotation again, which is now the other one. A
+        # polygon under the cropper's own key goes with the output as one under the canonical key does, and
+        # the launch says so for either.
+        assert "pipeline" not in yaml.safe_load(settled), "The game has settings of the pipeline's own"
+        config.write_text(config.read_text() + "pipeline:\n  hmplaycropper:\n"
+                          "    scoreboard-perspective-polygon: \"100,100,300,100,300,180,100,180\"\n")
+        own = run(cli, game, start, env)
+        assert "AMD cannot select one again yet" in own, own[-4000:]
+        played_another(own, str(ROTATION), True)
+        assert "scoreboard-perspective-polygon" not in config.read_text(), "The cropper's own polygon stayed"
         output = yaml.safe_load(config.read_text())["rink"]["stitched_output_generation"]
         settled, picture = config.read_bytes(), mask.read_bytes()
         again = run(cli, game, start, env)

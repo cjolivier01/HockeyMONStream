@@ -252,6 +252,7 @@ cc_library(
 HSTREAM_AMD_CLI_DEPS = [
     ":amd_calibration_assets",
     "//src/libs/stitching:live_stitching_generation",
+    "//src/libs/stitching:rink_mask_input_store",
     "//src/libs/stitching:stitch_frame_time_override",
     "//src/libs/program:amd_stitched_playback", "//src/libs/program:calibration_graph_settings",
     "//src/libs/program:amd_calibration_graph", "//src/libs/program:calibration_sources",

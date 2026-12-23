@@ -86,6 +86,7 @@
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
+#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 #include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 
@@ -435,6 +436,11 @@ hm::program::ProgramCalibrationRequest Calibrate(
           reader->duration(),
           rate.fps_n,
           rate.fps_d));
+  // A mask of a selected time keeps the frame it is made from, and its pass
+  // reads that store's byte limits, a setting of the launch's own. Read here,
+  // limits no pass would take turn the launch down with nothing dropped.
+  if (make_mask && at.mask_ns)
+    Status(hm::stitching::ReadRinkMaskInputLimits(launch.configuration.values).status());
   const auto run = [&](AmdCalibrationPass pass, GstClockTime position) {
     const auto token = Take(hm::game_operation::NewToken());
     Status(
@@ -463,10 +469,12 @@ hm::program::ProgramCalibrationRequest Calibrate(
   // invalidated the mask alone, it would leave the new mask beside the old
   // record. So that output goes first, whatever the state of the calibration
   // this launch has reserved. It goes here and no earlier: the reservation,
-  // the models, the cameras and the positions have taken the launch by now,
-  // and what can still fail is the machine's, or a setting only a pass reads
-  // (the retained mask input's byte limits). A cleanup has removed the output
-  // itself. A saved view edit is left to its passes.
+  // the models, the cameras, the positions and the mask input's limits have
+  // taken the launch by now, and what can still fail is the machine's. A
+  // cleanup has removed the output itself. A saved view edit is left to its
+  // passes. The last look for a stop comes first: a stop that arrived earlier
+  // leaves the saved output as it was.
+  check();
   if (make_mask && reserved.cleanup == Cleanup::kNone)
     RetireOutputOfAnotherRotation(launch, rotation, reserved.owner);
   // The NVIDIA launcher takes a rotated mask for stale unless the game records

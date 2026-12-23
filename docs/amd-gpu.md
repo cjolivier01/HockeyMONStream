@@ -1558,8 +1558,10 @@ without it makes the mask ("Field mask was generated with a different rink mask
 frame time").
 
 The drop is made in one place: in the calibration, once the launch has
-reserved it, prepared its models, opened the cameras and planned its
-positions, just ahead of the record's first write and the passes. A Play of a
+reserved it, prepared its models, opened the cameras, planned its positions
+and read the byte limits a mask of a selected time keeps its frame under, and
+after a last look for a stop, just ahead of the record's first write and the
+passes. A Play of a
 game whose calibration is complete gets there after checks that write nothing,
 and a launch that is already on the calibration's way in (the desktop's
 pending mark, a pending or omitted mask) gets there the same way.
@@ -1573,8 +1575,8 @@ drops the output, so the launch leaves that game alone until then, as the
 NVIDIA launcher skips its own rule while a view edit is pending.
 
 So everything of the launch's own that can turn it down comes before the drop,
-and leaves the saved output as it was, but for a setting only a pass reads
-(below). At Play: an angle NVIDIA cannot name; a game
+and leaves the saved output as it was. At Play: an angle NVIDIA cannot name; a
+game
 that does not record a completed calibration and its owner, with both angles
 (the mask pass keeps the alignment only of such a calibration, and would
 otherwise solve the game again); and what the launch's own settings and sinks
@@ -1586,24 +1588,23 @@ with; owners in the launch that conflict, and a control-point limit or a
 frame count in the environment that is not the settings'; what the
 reservation refuses, which is another calibration's expected owner and a
 reference time, sampling controls or backend choices of the launch's own that
-are not the completed calibration's; the rink model's store; the cameras; and
-the calibration's positions, which a `--start-time` past the end of the
-recording has none of. The hardware test runs the angle, the game without an
-owner, the blend, the sink, the replay, a reference of the launch's own and a
-start past the end; the rest are other refusals of the same calls, read and
-not run. The reservation writes what it binds when it succeeds, in the
+are not the completed calibration's; the rink model's store; the cameras; the
+calibration's positions, which a `--start-time` past the end of the recording
+has none of; and the byte limits of the retained mask input
+(`stitching.rink_mask_input.max_raw_bytes` and `max_file_bytes`), which the
+pass of a mask of a selected time reads and the calibration therefore reads
+with its positions. The hardware test runs the angle, the game without an
+owner, the blend, the sink, the replay, a reference of the launch's own, a
+start past the end and a byte limit of zero; the rest are other refusals of
+the same calls, read and not run. The reservation writes what it binds when it succeeds, in the
 calibration's own state and `stitching.auto_input_lens_frozen`, so a launch
 turned down behind it can leave that much changed; the saved output, its mask,
 the polygon and the record are as they were. A live rotation begun since the
 reservation is refused by the drop itself, which leaves the game as it was, or,
 where there is nothing to drop, by the record's write, which writes nothing
-either. What can still fail between the drop and the mask is a pass: it can
-fail on the machine or be stopped, and one setting of the launch's own is read
-only there, the byte limits of the retained mask input
-(`stitching.rink_mask_input.max_raw_bytes` and `max_file_bytes`), which the
-pass of a mask of a selected time refuses where either is not a positive
-number (by the code; not run). Such a launch leaves no mask and the record of
-the one it was making, and the next launch makes it. What Program refuses once
+either. What can still fail between the drop and the mask is a pass, on the
+machine, or a stop. Such a launch leaves no mask and the record of the one it
+was making, and the next launch makes it. What Program refuses once
 it restarts comes after the mask is made, as on any launch that calibrates;
 the scoreboard's polygon, below, is the case a launch at another rotation
 meets.
@@ -1751,10 +1752,11 @@ until the overlay is turned off (by the code; not run).
 A `--stitching-calibration-only` launch that makes the ice mask, at another
 rotation NVIDIA names, drops as Program does (by the code; the test runs that
 kind of launch only at an angle that is refused).
-The drop has no last look for a stop ahead of it. A SIGTERM or a desktop Stop
-that arrives after the cameras opened, or while the drop waits for a lock, is
-honoured only once the mask and the polygon are gone, and the next launch
-makes the mask.
+The calibration looks for a stop once more just ahead of the drop, so a
+SIGTERM or a desktop Stop that arrived by then leaves the saved output as it
+was. One that arrives while the drop waits for a lock is honoured only once
+the mask and the polygon are gone, and the next launch makes the mask. No run
+stops a launch at either point.
 A launch that makes the mask again waits for the mask pass, and a desktop Play
 with a Rotation control it has not saved waits as long. For one second of the
 full-size game such a launch took 37 to 38 s on the RX 9060 XT's host in the
@@ -1790,10 +1792,13 @@ On both GPUs, at the last code commit:
 - `--stitch-rotate-degrees=4` with a `--start-time` past the end of the
   recording was turned down behind the reservation, with its cameras open
   ("First calibration frame is outside the synchronized recording"), and left
-  the saved output, its mask, the corners and the record as they were. The
-  step lets the reservation's own settings change, `stitching.auto_input_lens_frozen`
-  and the calibration's state; in a trial of it on the Radeon 780M the first
-  was the one setting that changed.
+  the saved output, its mask, the corners and the record as they were. The one
+  setting it may change is the reservation's `stitching.auto_input_lens_frozen`.
+  So did `--stitch-rotate-degrees=4` with
+  `stitching.rink_mask_input.max_raw_bytes=0` ("stitching.rink_mask_input
+  requires positive byte limits"), which without the calibration's own read of
+  the limits would have been turned down inside the mask's pass, after the
+  drop.
 - `--stitch-rotate-degrees=4` then nulled the corners, made another mask with
   `stitching_generation_id` and the calibration's owner unchanged, wrote the
   record for 4, left the saved rotation at 2.5 and played through the shared
@@ -1816,7 +1821,9 @@ On both GPUs, at the last code commit:
   the refusal it would have measured the unrotated stitch.
 - With the calibration's owner removed from the settings the launch at 4 was
   refused with both angles and changed nothing. A launch without an option then
-  made the mask again for 2.5.
+  made the mask again for 2.5. A polygon written under the cropper's own key
+  beforehand went with the old output, and the launch said so as it does for
+  one under the canonical key.
 - A rotation of 4 under the stitcher's own keys was refused with the key's path
   and left the saved game byte for byte: three spellings by Program, a fourth
   by a calibration-only launch and a fifth by one that makes the ice mask.
