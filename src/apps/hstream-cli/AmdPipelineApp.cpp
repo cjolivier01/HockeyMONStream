@@ -54,6 +54,7 @@
 #include "hstream/src/libs/gpu/AmdRuntime.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
+#include "hstream/src/libs/media/AudioCoverage.h"
 #include "hstream/src/libs/media/AudioPlaylist.h"
 #include "hstream/src/libs/media/ClipFrames.h"
 #include "hstream/src/libs/media/StereoFramePlan.h"
@@ -1858,6 +1859,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   std::vector<std::pair<GstVideoInfo, hm::program::ProgramRenderSettings>> render_settings;
   std::vector<bool> encoded_outputs;
   hm::program::VaProgramSink* preview_output{};
+  const bool paced_preview = args.realtime || output_config.realtime;
   std::optional<hm::program::VaProgramAudioConfig> sink_audio;
   if (audio_config) {
     const auto* mute = std::getenv("HSTREAM_RENDER_AUDIO_MUTED");
@@ -1913,7 +1915,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
          launch.amd.output_pool_frames,
          launch.amd.operation_timeout_ns,
          launch.amd.cancellation_poll_ns,
-         name == "RENDER" && (args.realtime || output_config.realtime),
+         name == "RENDER" && paced_preview,
          files.count(name) ? files.at(name)->fd() : -1,
          settings.bitrate_kbps,
          settings.keyframe_interval,
@@ -1927,6 +1929,14 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     if (name == "RENDER")
       preview_output = outputs.back().get();
   }
+  // A paced preview with audio presents a picture once it has the audio up to the picture's end, so with each
+  // pair it is given every sample that begins before the pair's picture ends (media/AudioCoverage.h). An
+  // archive ends each pair at the nearest sample, as it always has, so that its last sample is the same with
+  // that preview beside it and without: it takes the sample past the nearest one with the next pair, and
+  // `early_audio` holds it until then. Nothing is held across a seek: a run that writes an archive does not
+  // seek, and without an archive the held sample is given to nobody.
+  const bool paced_audio = sink_audio && paced_preview && preview_output;
+  std::vector<hm::media::AudioFrame> early_audio;
   Cancellation cancellation(*source, audio.get(), outputs, launch.amd.cancellation_poll_ns);
   auto first = pair->time;
   auto first_audio_sample =
@@ -2299,6 +2309,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             presented_metadata(*pair, render_settings[index].first, settings, completed.observation.crop));
     }
     if (audio) {
+      for (const auto& pcm : early_audio)
+        for (size_t index = 0; index < outputs.size(); ++index)
+          if (encoded_outputs[index])
+            Status(outputs[index]->PushAudio(pcm));
+      early_audio.clear();
       for (;;) {
         auto pcm = Take(audio->ReadUntil(pair->time + pair->duration + audio_source_offset));
         if (!pcm)
@@ -2306,6 +2321,19 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         pcm->sample -= first_audio_sample;
         for (const auto& output : outputs)
           Status(output->PushAudio(*pcm));
+      }
+      // The sample past the nearest one that begins before the picture ends, where there is one.
+      while (paced_audio) {
+        auto pcm = Take(audio->ReadUntil(
+            hm::media::CoveringAudioWatermark(
+                first + audio_source_offset, pair->time - first + pair->duration, audio->format().rate)));
+        if (!pcm)
+          break;
+        pcm->sample -= first_audio_sample;
+        for (size_t index = 0; index < outputs.size(); ++index)
+          if (!encoded_outputs[index])
+            Status(outputs[index]->PushAudio(*pcm));
+        early_audio.push_back(std::move(*pcm));
       }
     }
     next_preview_time = pair->time - first + 1;
