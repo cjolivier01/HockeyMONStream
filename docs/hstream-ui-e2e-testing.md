@@ -640,17 +640,31 @@ run's log at which the case presses Stop calibration instead, and
 stopped or failed one. The header lists the plan's keys.
 
 The case needs `HSTREAM_UI_E2E_GAME_ID`, a private `HM_GAME_DIR` and a new
-`HSTREAM_UI_E2E_ARTIFACT_DIR`, where it writes the game's configuration before
-the edit, after Save and after Play, the window's run log and `result.json`: what
-each control held after the edit, whether Save staged an edited view of the saved
-alignment (`reframe`), saved without one (`saved`) or was refused with the
-window's reason in `save_log`, how the run ended
-(`played`, `calibration-failed`, `stopped-in-calibration`, `not-started`), the
-files the game held after Save and every dialog the window opened that the plan
-did not ask for. A stop the window then logs as a failed calibration ends as
-`stop-reported-as-failure`: the runner reported its operator's Stop as a
-failure. The case runs with `QT_QPA_PLATFORM=offscreen`, where the runner gets a
-fake sink and no host needs a display. It does not judge the calibration:
+`HSTREAM_UI_E2E_ARTIFACT_DIR`. It refuses an unset `HM_GAME_DIR`, with which the
+window would open the account's own game of that name, and
+`HSTREAM_UI_E2E_PREPARE_GAME`, which rewrites the game's metadata. Into the
+artifact directory it writes the game's configuration before the edit, after
+Save and after Play, the window's run log and `result.json`: what each control
+held after the edit, what Save did, how the run ended, the files the game held
+after Save and every dialog the window opened that the plan did not ask for.
+
+Save is one of `reframe` (an edited view of the saved alignment was staged),
+`saved` (saved without one), `refused` (the window's reason is in `save_log`),
+`not-saved` (Save Preset was pressed and the window logged nothing),
+`nothing-to-save` (Save Preset was not offered) and `not-requested`. Play is one
+of `played`, `calibration-failed`, `stopped-in-calibration`,
+`stop-reported-as-failure` (a stop the window then logged as a failed
+calibration: the runner reported its operator's Stop as a failure), `ended` (the
+run ended by itself before it had played `play_ms`), `no-progress` (two minutes
+without a new position), `timeout` (the plan's `timeout_ms`), `not-started` and
+`not-requested`. A problem of the plan or of the window, a malformed plan
+included, fails the case and is listed in `problems`.
+
+The case runs with `QT_QPA_PLATFORM=offscreen`, where the runner gets a fake
+sink and no host needs a display. Give it a private `XDG_CONFIG_HOME` and
+`XDG_STATE_HOME`: the desktop writes its settings under the first, and it and
+its runner open a diagnostics session under the second, where retention keeps
+the newest 24. It does not judge the calibration:
 compare the game's projects, maps, seam and panorama before and after. A saved
 view that is kept reuses the alignment only while the game's solve settings are
 the saved ones, so the case changes nothing else before Save.

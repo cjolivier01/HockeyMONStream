@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -336,10 +336,11 @@ lens lines and stills kept and no stage of the solver. With the same Hugin
 tools, the projects and coordinate maps of every edit are the RTX 4090's byte
 for byte, and so are the other maps, the seam and the panorama of the 28
 edits the in-process renderer makes. For the 13 that `nona` and `enblend`
-render, the remapped pictures, seam and panorama differ as two runs of the
-tools on one host do. A reframe that failed and one its operator stopped kept
-the generation and the request, and the next Play completed the view. The AMD
-launcher reported that stop as a failed calibration and no longer does.
+render, the remapped pictures and the panorama, and in eleven of them the
+seam, differ as two runs of the tools on one host do. A reframe that failed
+and one its operator stopped kept the generation and the request, and the
+next Play completed the view. The AMD launcher reported that stop as a failed
+calibration and no longer does.
 [The table, the Program rows and the limits](amd-gpu.md#saved-view-edits-on-amd)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
@@ -535,17 +536,18 @@ already had them.
   others. A comparison of two backends can hold a view those tools render to
   its projects and coordinate maps, and to nothing else.
   [Saved-view edits on AMD](amd-gpu.md#saved-view-edits-on-amd)
-- **The AMD launcher runs its calibration step for every Stitched-only
-  launch.** With a completed calibration and nothing pending it still prints
-  `HSTREAM_CALIBRATION stage=calibration status=complete` and
+- **A Stitched-only launch on AMD prints calibration records with nothing
+  pending.** Every such launch that was run, with a completed calibration,
+  printed `HSTREAM_CALIBRATION stage=calibration status=complete` and
   `playback-restart` `started` and `complete`, where the NVIDIA application
-  prints no calibration record. The desktop was not waiting for one and shows
-  nothing.
+  prints no calibration record. By the code the AMD launcher goes through its
+  calibration step for that mode whatever is saved. The desktop was not
+  waiting for a calibration and shows nothing.
 - **After a Stitched-only Play of an edited view the ice mask is `omitted` on
-  AMD and `pending` on NVIDIA.** The AMD launcher records the optional mask it
-  did not make. On NVIDIA the stitcher's commit leaves `pending`, and the
-  desktop does not touch a record its runner completed. Program makes the mask
-  from either.
+  AMD and `pending` on NVIDIA.** By the code, the AMD launcher records the
+  optional mask it did not make, and on NVIDIA the stitcher's commit leaves
+  `pending` and the desktop does not touch a record its runner completed.
+  Program made the mask from either.
 - **Program after a view edit stops at the scoreboard on AMD.** A Save that
   changes the output geometry nulls the saved scoreboard corners on both
   backends. The NVIDIA Program then opens the selector. The AMD Program makes
@@ -555,10 +557,13 @@ already had them.
   gives it the selector.
 - **A run stopped during its playback restart still reports a failure on
   AMD.** The AMD launcher prints `playback-restart status=failed
-  message=Playback did not start` for every run that ends before its first
-  picture, one its operator stopped included, and by the code the main window
-  takes that record for a failed calibration while one is pending. It was not
-  run here. The record a stop gave during the calibration itself is gone:
+  message=Playback did not start` for every run that went through its
+  calibration step and ends before its first picture, one its operator
+  stopped included, and by the code the main window takes that record for a
+  failed calibration while one is pending. So on AMD the same Stop
+  calibration button ends a run as stopped while it calibrates and as failed
+  while its playback restarts. It was not run here. The record a stop gave
+  during the calibration itself is gone:
   [Saved-view edits on AMD](amd-gpu.md#saved-view-edits-on-amd).
 - **The desktop suite's crop helper gives the crop editor ten seconds**
   (`confirm_projection_crop` in `HStreamWindowTest.cpp`). On an 8K game the
@@ -566,9 +571,16 @@ already had them.
   and the helper opened the editor eight times before one attempt got through.
   The saved-view case drives the editor itself and waits for the estimate.
 - **Save Preset and the Stitched controls are disabled for a poll interval**
-  when the window's look at the game's admission finds the lock held by one of
-  its own readers, as right after a game loads. A plan that edited or saved in
+  right after a game loads and after a save. A plan that edited or saved in
   that interval found the control disabled; the saved-view case waits for it.
+  By the code, that is the window's look at the game's admission finding the
+  lock held by one of its own readers.
+- **The crop editor does not honour the Hugin tool variables.** The
+  calibration and Level rink take `pano_modify` and `nona` from
+  `HM_PANO_MODIFY` and `HM_NONA`; Adjust crop's own preview takes them from
+  the `PATH` (`ProjectionCropDialog.cpp`). On a host with two Hugin releases
+  the editor's preview and the calibration it previews for can use different
+  ones. The crop it saves is the typed trims.
 - **A Save that changes only the ice mask frame retires the scoreboard
   corners too**, on both backends. The window treats a new mask time as it
   treats a new rotation: it logs "stitch rotation saved; invalidated N

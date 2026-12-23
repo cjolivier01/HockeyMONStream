@@ -1526,7 +1526,12 @@ that head the width and crop rows. The rows that end in "again" start from
 the row before them, and the last width row from the first one's result. All
 three hosts ran Hugin 2023.0.0: ripper and monster their installed tools, and
 rocky, whose own are 2025.0.1, a copy of them named through `HM_PANO_MODIFY`
-and the other tool variables.
+and the other tool variables. That is true of every tool that wrote a
+compared file. The Adjust crop editor's own preview takes `pano_modify` and
+`nona` from the `PATH` and not from those variables, which by the code and
+the hosts' `PATH` was Hugin 2025.0.1 on rocky and a 2024.0.1 build in
+`/usr/local/bin` on monster and ripper. The crop it saves is the typed trims,
+the same on the three hosts.
 
 On each of the three hosts, for every row of the table, Save logged "Saved
 view changes will reuse the existing stitching alignment" and left the
@@ -1593,16 +1598,20 @@ made nine files again and not ten. For Rectilinear, and for Biplane with its
 default angle, `pano_modify` fits this view to a sliver, 2,047×37 and 215×40.
 Every host made and played the same sliver.
 
-`nona` and `enblend` render what the in-process renderer declines: nine of
-the projections and four of the other edits here. For those rows both
-projects and the four coordinate maps (`mapping_000N_x.tif`, `_y.tif`) are the
-RTX 4090's byte for byte, and the pictures are not, because the two tools do
-not repeat their own output. `nona` rounds with a dither: between two hosts
-its remapped camera pictures differ by one count of 65,535 in a tenth to two
+`nona` and `enblend` render thirteen of these rows. Twelve are views the
+in-process renderer declines: nine of the projections and three of the other
+edits. The thirteenth, Auto crop on, never reaches that renderer, because a
+content crop always goes to the two tools. For the thirteen, both projects
+and the four coordinate maps (`mapping_000N_x.tif`, `_y.tif`) are the RTX
+4090's byte for byte, and the pictures are not, because the two tools do not
+repeat their own output. `nona` rounds with a dither: between two hosts its
+remapped camera pictures differ by one count of 65,535 in a tenth to two
 fifths of their samples, and between two runs on one host in a quarter.
 `enblend` searches its seam differently each time. Between two hosts the
-seam differs in at most 0.22% of its pixels and the panorama in at most 29%
-of its pixels by more than one count. Two runs on one host are as far apart:
+seam differs in eleven of the thirteen rows, in at most 0.22% of its pixels
+(the two slivers have the RTX 4090's seam byte for byte), and the panorama
+in at most 29% of its pixels by more than one count. Two runs on one host
+are as far apart:
 six runs of the Orthographic row's project on the RTX 4090's host differ from
 each other by 0.010% to 0.032% of the seam and 4% to 18% of the panorama, one
 of four on the RX 9060 XT's host differs from the other three by 0.17% and
@@ -1668,8 +1677,8 @@ no file changed, the generation's token stayed the saved one and the record
 stayed `pending` from `canvas` with its request. The next Play completed the
 view, with the Rink pitch row's canvas. A reframe its operator stopped, with
 **Stop calibration** while a wrapper held `pano_modify` for twenty seconds,
-ended the tool within a second and left the same state, and the next Play
-completed that one too.
+ended the tool in about a second (0.5 to 1.0 s) and left the same state, and
+the next Play completed that one too.
 
 The AMD launcher used to report such a stop as a failure. It printed
 `HSTREAM_CALIBRATION stage=calibration status=failed message=CANCELLED:
@@ -1678,10 +1687,23 @@ where the shared stitcher reports no failure for a cancellation and the
 NVIDIA application prints nothing. The desktop takes that record for a failed
 calibration: it logged "stitching calibration failed: CANCELLED" and showed
 the failure until the runner had gone. The launcher now prints no record for
-a calibration it was told to stop, by a signal or through the game's owner,
-and exits 130 as before; every other error is reported as it was. The
-stopped row expects a stop that the window does not log as a failure, and
-fails on the RX 9060 XT with that one condition put back.
+a calibration it was told to stop, by a signal or through the game's owner;
+every other error is reported as it was. Its exit status is what it was: 130
+for SIGINT, which is the desktop's Stop and Stop calibration, 143 for SIGTERM
+and for the death of its parent, and 1 for a stop recorded with the game's
+owner, which the calibration reads and no signal carries.
+
+`amd_one_pass_calibration_test` stops a fresh calibration both ways once its
+first record is out, with SIGINT and with a stop recorded with the game's
+owner, and wants status 130 and 1, no failed record and the game released.
+The stopped row above expects a stop that the window does not log as a
+failure. On the RX 9060 XT the test and the row fail with the launcher's
+condition put back, and the test's owner step fails when the launcher no
+longer keeps the stop its calibration read. The launcher keeps it because
+the owner's record is read through a lock that does not wait, and a second
+look in the handler could miss a stop the calibration had acted on. SIGTERM,
+the parent's death, and that a cancellation nobody asked this launch for is
+still reported as a failure, are by the code.
 
 Not covered here: a post-stitch rotation, which has its own pull requests
 ([https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678),
