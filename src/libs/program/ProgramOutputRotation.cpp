@@ -19,6 +19,8 @@
 namespace hm::program {
 namespace {
 constexpr const char* kRecord = "stitching.generated_field_mask_post_stitch_rotate_degrees";
+constexpr const char* kState = "hstream_ui.stitching_calibration.status";
+constexpr const char* kOwner = "hstream_ui.stitching_calibration.invalidation_id";
 // The NVIDIA launcher's tolerance for two angles being one.
 constexpr double kSameAngle = 1e-6;
 
@@ -86,17 +88,38 @@ bool SavedOutputIsOfAnotherRotation(const YAML::Node& saved_game, double rotatio
   return saved && *saved != rotation;
 }
 
+absl::Status ValidateMaskOfAnotherRotation(const YAML::Node& saved_game, double rotation) {
+  const auto saved = SavedOutputRotation(saved_game);
+  if (!saved || *saved == rotation)
+    return absl::OkStatus();
+  // The mask that would be made must be one NVIDIA can play too.
+  if (const auto nameable = ValidateMaskRotation(rotation); !nameable.ok())
+    return nameable;
+  // The calibration resumes a completed calibration it can name, and then
+  // makes only the mask. Any other game it would solve again.
+  if (Text(saved_game, kState) == "complete" && !Text(saved_game, kOwner).empty())
+    return absl::OkStatus();
+  return absl::FailedPreconditionError(
+      absl::StrCat(
+          "This launch's stitched output is rotated by ",
+          Degrees(rotation),
+          " degrees, and the game's rink mask was saved for one rotated by ",
+          Degrees(*saved),
+          ". The mask is made again only for a game that records its completed calibration: play this one at ",
+          Degrees(*saved),
+          " degrees, or calibrate it again with --force-reconfigure (Clean Stitching in the desktop)"));
+}
+
 absl::StatusOr<bool> DropOutputOfAnotherRotation(
     const std::filesystem::path& game,
     YAML::Node& saved_game,
     double rotation,
     const std::string& reserved_owner) {
-  constexpr const char* kState = "hstream_ui.stitching_calibration.status";
-  constexpr const char* kOwner = "hstream_ui.stitching_calibration.invalidation_id";
   constexpr const char* kOutput = "rink.stitched_output_generation";
   try {
-    if (game.empty() || !std::isfinite(rotation))
-      return absl::InvalidArgumentError("Dropping a saved output requires its game and the launch's angle");
+    if (game.empty() || reserved_owner.empty() || !std::isfinite(rotation))
+      return absl::InvalidArgumentError(
+          "Dropping a saved output requires its game, the reserved calibration and the launch's angle");
     const auto saved = SavedOutputRotation(saved_game);
     if (!saved || *saved == rotation)
       return false;
@@ -104,30 +127,16 @@ absl::StatusOr<bool> DropOutputOfAnotherRotation(
     const auto nameable = ValidateMaskRotation(rotation);
     if (!nameable.ok())
       return nameable;
+    // The launch has reserved this calibration, complete or pending, and its
+    // passes replace the output whatever is done here.
     const auto state = Text(saved_game, kState);
     const auto owner = Text(saved_game, kOwner);
-    if (!reserved_owner.empty()) {
-      // The launch has reserved this calibration, complete or pending, and its
-      // passes replace the output whatever is done here.
-      if (owner != reserved_owner || (state != "complete" && state != "pending"))
-        return absl::AbortedError("The calibration this launch reserved is no longer the game's");
-      // A saved view edit is carried out by the calibration's first pass from
-      // the game as the edit found it, and its commit drops the output itself.
-      if (stitching::HasStitchingReframeIntent(saved_game))
-        return false;
-    } else if (state != "complete" || owner.empty()) {
-      // The calibration resumes a completed calibration it can name, and then
-      // makes only the mask. Any other game it would solve again.
-      return absl::FailedPreconditionError(
-          absl::StrCat(
-              "This launch's stitched output is rotated by ",
-              Degrees(rotation),
-              " degrees, and the game's rink mask was saved for one rotated by ",
-              Degrees(*saved),
-              ". The mask is made again only for a game that records its completed calibration: play this one at ",
-              Degrees(*saved),
-              " degrees, or calibrate it again with --force-reconfigure (Clean Stitching in the desktop)"));
-    }
+    if (owner != reserved_owner || (state != "complete" && state != "pending"))
+      return absl::AbortedError("The calibration this launch reserved is no longer the game's");
+    // A saved view edit is carried out by the calibration's first pass from
+    // the game as the edit found it, and its commit drops the output itself.
+    if (stitching::HasStitchingReframeIntent(saved_game))
+      return false;
     const auto artifacts = stitching::lock_canvas_constraint_artifacts(game);
     if (!artifacts.ok())
       return artifacts.status();
@@ -229,9 +238,12 @@ absl::Status RecordMaskRotation(const std::filesystem::path& game, const std::st
     // A record ahead of its mask is harmful only beside a mask of another
     // rotation: the NVIDIA launcher would keep that mask at a launch of the
     // record's angle. The one calibration that reaches its first pass in that
-    // state is a saved view edit's, and its record is the call after the passes.
+    // state is a saved view edit's, and its record is a later call's. A saved
+    // output whose name does not read may be of another rotation too: only a
+    // game that names none has no mask to stand beside.
     const auto made = SavedOutputRotation(current);
-    if (made && *made != rotation)
+    const auto named = get_node(current, "rink.stitched_output_generation");
+    if (made ? *made != rotation : named && !named->IsNull())
       return absl::OkStatus();
     if (!MaskRotationRecordIsStale(current, rotation))
       return absl::OkStatus();

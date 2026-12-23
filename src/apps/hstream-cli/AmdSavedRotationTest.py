@@ -30,6 +30,16 @@ def frames(log):
     return len(re.findall(r"^HSTREAM_AMD_FRAME ", log, re.M))
 
 
+def leaves(node, path=""):
+    """A settings document as its leaves by dotted path."""
+    if not isinstance(node, dict):
+        return {path[1:]: node}
+    found = {}
+    for key, value in node.items():
+        found.update(leaves(value, path + "." + str(key)))
+    return found
+
+
 def save_rotation(state, rotation):
     """What the desktop's Save Preset leaves in a calibrated game whose Rotation control changed.
 
@@ -201,8 +211,9 @@ def main():
         # Corners chosen on the saved output, to see them go with it. The overlay is off in these launches.
         config.write_text(set_saved_scalar(config.read_text(), ["rink", "scoreboard", "perspective_polygon"],
                                            "[[100, 100], [300, 100], [300, 180], [100, 180]]"))
-        # A launch that must replay a recording needs the calibration the recording was made with. It is
-        # refused before anything is dropped.
+        # A launch at another rotation writes nothing until the calibration it resumes has taken it: every
+        # refusal of the launch's own comes first, and leaves the game as it was. A launch that must replay a
+        # recording needs the calibration the recording was made with.
         cornered = config.read_bytes()
         replay = run(cli, game, start, env, "--stitch-rotate-degrees=4", "--require-telemetry-replay", succeeds=False)
         assert "Historical telemetry requires its original completed calibration" in replay, replay[-4000:]
@@ -220,6 +231,26 @@ def main():
                 extra, ruled_out[-4000:])
             assert config.read_bytes() == cornered and mask.read_bytes() == picture, (
                 "A refused launch changed the game", extra)
+        # So is a launch the calibration turns down when it reserves: a reference of the launch's own that is
+        # not the saved solve's. At the saved rotation Program refuses the same launch.
+        referenced = run(cli, game, start, env, "--stitch-rotate-degrees=4", "--stitch-frame-time=00:00:45",
+                         succeeds=False)
+        assert "Calibration reference time changed for the current generation" in referenced, referenced[-4000:]
+        assert "making the mask again" not in referenced and frames(referenced) == 0, referenced[-4000:]
+        assert config.read_bytes() == cornered and mask.read_bytes() == picture, "A refused launch changed the game"
+        # And one that is turned down behind the reservation, with its cameras open: a start past the end of
+        # the recording, where no calibration frame is. The reservation has written what it binds, in the
+        # calibration's own state and `stitching.auto_input_lens_frozen`, and nothing else: the saved output,
+        # its mask, the corners and the record are as they were.
+        late = run(cli, game, "360000", env, "--stitch-rotate-degrees=4", succeeds=False)
+        assert "First calibration frame is outside the synchronized recording" in late, late[-4000:]
+        assert "making the mask again" not in late and frames(late) == 0, late[-4000:]
+        was, now = leaves(yaml.safe_load(cornered)), leaves(yaml.safe_load(config.read_text()))
+        changed = sorted(key for key in set(was) | set(now) if was.get(key) != now.get(key))
+        assert mask.read_bytes() == picture and all(
+            key == "stitching.auto_input_lens_frozen" or key.startswith("hstream_ui.stitching_calibration.")
+            for key in changed), ("A refused launch changed the game", changed)
+        config.write_bytes(cornered)
         turned = played_another(run(cli, game, start, env, "--stitch-rotate-degrees=4"), "4", True)
         assert mask.read_bytes() != picture, "The mask of another rotation is the old one"
         settled, picture = config.read_bytes(), mask.read_bytes()
@@ -255,7 +286,7 @@ def main():
                     "--options=pipeline.hmplaycropper.show-scoreboard=1", succeeds=False)
         assert "rotated by 5 degrees and the game's rink mask was made for 7: making the mask again." in shown, (
             shown[-4000:])
-        assert "AMD cannot select them again yet" in shown and "show-scoreboard=0" in shown, shown[-4000:]
+        assert "AMD cannot select one again yet" in shown and "show-scoreboard=0" in shown, shown[-4000:]
         assert "the scoreboard camera" in shown, shown[-4000:]
         assert "HSTREAM_CALIBRATION stage=rink-mask status=complete" in shown, shown[-4000:]
         assert "AMD scoreboard requires a saved polygon" in shown and frames(shown) == 0, shown[-4000:]
@@ -373,9 +404,26 @@ def main():
         assert "Set the rotation to 12.3457 degrees" in beyond and frames(beyond) == 0, beyond[-4000:]
         assert "HSTREAM_CALIBRATION " not in beyond, "A refused launch calibrated"
         unchanged("A launch at an angle NVIDIA cannot name")
+        # --force-reconfigure makes the mask again whatever the saved output is, so it is refused for such an
+        # angle also where the saved mask is of that angle already, which a build before this refusal could
+        # leave: before it reserves a calibration and cleans the game. The saved output's name is edited by
+        # hand to be of that angle.
+        fine = 2.4999999
+        named = config.read_text()
+        assert named.count("post-stitch-rotate-degrees:1.5\\n") == 1, "The saved output's name is not as expected"
+        config.write_text(named.replace("post-stitch-rotate-degrees:1.5\\n", "post-stitch-rotate-degrees:%s\\n" % fine))
+        renamed = config.read_bytes()
+        assert yaml.safe_load(renamed)["rink"]["stitched_output_generation"] == yaml.safe_load(
+            named)["rink"]["stitched_output_generation"].replace(":1.5\n", ":%s\n" % fine)
+        # The option itself prints six decimals, so the angle is given as the setting.
+        over = run(cli, game, start, env, "--force-reconfigure",
+                   "--options=stitching.post_stitch_rotate_degrees=%s" % fine, succeeds=False)
+        assert "A rink mask is not made for a stitched output rotated by %s degrees" % fine in over, over[-4000:]
+        assert " status=started" not in over and frames(over) == 0, over[-4000:]
+        assert config.read_bytes() == renamed and mask.read_bytes() == picture, "A refused launch changed the game"
+        config.write_bytes(settled)
         # Saved by the desktop, such an angle is refused where Play would make the mask: before the
         # calibration reserves anything.
-        fine = 2.4999999
         save_rotation(state, fine)
         pending = config.read_bytes()
         refused = run(cli, game, start, env, succeeds=False)

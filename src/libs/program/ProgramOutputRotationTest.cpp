@@ -23,6 +23,7 @@ using hm::program::NvidiaNamesRotation;
 using hm::program::RecordMaskRotation;
 using hm::program::SavedOutputIsOfAnotherRotation;
 using hm::program::SavedOutputRotation;
+using hm::program::ValidateMaskOfAnotherRotation;
 using hm::program::ValidateMaskRotation;
 
 void Check(bool ok, const std::string& message) {
@@ -137,6 +138,7 @@ int main() {
       const std::string message(refused.message());
       Check(
           absl::IsFailedPrecondition(refused) && message.find("rotated by ") != std::string::npos &&
+              message.find(std::string("six significant digits, ") + given + " for this one") != std::string::npos &&
               message.find(std::string("Set the rotation to ") + given + " degrees") != std::string::npos,
           "A mask for an angle NVIDIA cannot name was not refused by name: " + refused.ToString());
     }
@@ -196,14 +198,17 @@ int main() {
     const auto record = [&] {
       return YAML::LoadFile(config.string())["stitching"]["generated_field_mask_post_stitch_rotate_degrees"];
     };
+    // Whether the game's record is this angle. A game without one has none.
+    const auto recorded_as = [&](double angle) {
+      const auto node = record();
+      return node.IsScalar() && node.as<double>() == angle;
+    };
     // The game names no output yet: its mask is the one about to be made.
     auto maskless = Saved(3);
     maskless.remove("rink");
     publish(maskless);
     auto status = RecordMaskRotation(game.path, "solve", 3);
-    Check(
-        status.ok() && record().as<double>() == 3,
-        "The record was not written ahead of its mask: " + status.ToString());
+    Check(status.ok() && recorded_as(3), "The record was not written ahead of its mask: " + status.ToString());
     Check(
         !MaskRotationRecordIsStale(YAML::LoadFile(config.string()), 3),
         "The NVIDIA launcher would still make the recorded mask again");
@@ -213,8 +218,7 @@ int main() {
     // A game whose mask is of this rotation already and has no record gets one too.
     publish(Saved(3));
     status = RecordMaskRotation(game.path, "solve", 3);
-    Check(
-        status.ok() && record().as<double>() == 3, "A rotated mask's rotation was not recorded: " + status.ToString());
+    Check(status.ok() && recorded_as(3), "A rotated mask's rotation was not recorded: " + status.ToString());
     // Beside a completed mask of another rotation, a record of this one would make that launcher keep that
     // mask at a launch of this angle: nothing is written. The mask's rotation is compared exactly, not with
     // the launcher's tolerance.
@@ -239,12 +243,64 @@ int main() {
     auto unrotated = Saved(0);
     unrotated["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = 3;
     publish(unrotated);
-    Check(
-        RecordMaskRotation(game.path, "solve", 0).ok() && record().as<double>() == 0, "A record of a rotation stayed");
+    Check(RecordMaskRotation(game.path, "solve", 0).ok() && recorded_as(0), "A record of a rotation stayed");
     // An unrotated game that never had a record gets none.
     publish(Saved(0));
     before = text();
     Check(RecordMaskRotation(game.path, "solve", 0).ok() && text() == before, "An unrotated game got a record");
+    // A saved output whose name does not read may be of another rotation, so nothing is written beside it,
+    // whatever the calibration's state. Only a game that names no output, by a missing or a null key, has no
+    // mask for the record to stand beside.
+    for (const char* state : {"complete", "pending"}) {
+      auto unread = Saved(3);
+      unread["rink"]["stitched_output_generation"] = "another output";
+      unread["hstream_ui"]["stitching_calibration"]["status"] = state;
+      publish(unread);
+      before = text();
+      Check(
+          RecordMaskRotation(game.path, "solve", 4).ok() && text() == before,
+          std::string("A record was written beside a saved output whose name does not read: ") + state);
+    }
+    {
+      auto unnamed_output = Saved(3);
+      unnamed_output["rink"]["stitched_output_generation"] = YAML::Node();
+      publish(unnamed_output);
+      Check(
+          RecordMaskRotation(game.path, "solve", 4).ok() && recorded_as(4),
+          "A game whose output's name is null did not get the record of its next mask");
+    }
+    {
+      // The record is written under the settings' lock: while another holder has it nothing is written, and
+      // what that holder saves meanwhile is what the write then reads.
+      publish(maskless);
+      before = text();
+      std::atomic<bool> finished{false};
+      absl::Status written;
+      std::thread calibration;
+      bool waited = false;
+      absl::Status saved_meanwhile;
+      {
+        const auto held = hm::stitching::GameConfigTransactionLock::Acquire(game.path);
+        Check(held.ok(), held.status().ToString());
+        calibration = std::thread([&] {
+          written = RecordMaskRotation(game.path, "solve", 3);
+          finished = true;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        waited = !finished && text() == before;
+        auto meanwhile = YAML::Clone(maskless);
+        meanwhile["stitching"]["post_stitch_rotate_degrees"] = 5;
+        saved_meanwhile = hm::stitching::publish_game_config(game.path, YAML::Dump(meanwhile));
+      }
+      calibration.join();
+      Check(waited, "The record's write did not wait for the settings' lock");
+      Check(saved_meanwhile.ok(), saved_meanwhile.ToString());
+      const auto now = YAML::LoadFile(config.string());
+      Check(
+          written.ok() && now["stitching"]["generated_field_mask_post_stitch_rotate_degrees"].as<double>() == 3 &&
+              now["stitching"]["post_stitch_rotate_degrees"].as<double>() == 5,
+          "The record's write lost a setting saved while it waited: " + written.ToString());
+    }
     // A rotation NVIDIA's stitcher is not given unchanged: no mask is made for it, so the record's write, which
     // comes before the pass, refuses it, and changes nothing whatever the game holds.
     auto unnamed = Saved(12.345678);
@@ -266,7 +322,7 @@ int main() {
     // The angle next to it that NVIDIA does name is recorded like any other.
     publish(Saved(12.3457));
     Check(
-        RecordMaskRotation(game.path, "solve", 12.3457).ok() && record().as<double>() == 12.3457,
+        RecordMaskRotation(game.path, "solve", 12.3457).ok() && recorded_as(12.3457),
         "A rotation NVIDIA names was not recorded");
     {
       // A live rotation in progress owns the settings: nothing is written under it. One whose process is
@@ -286,9 +342,7 @@ int main() {
       live["rink"]["stitched_output_pending_owner_process"] = "999999999:1";
       publish(live);
       status = RecordMaskRotation(game.path, "solve", 3);
-      Check(
-          status.ok() && record().as<double>() == 3,
-          "An abandoned authorization held the record: " + status.ToString());
+      Check(status.ok() && recorded_as(3), "An abandoned authorization held the record: " + status.ToString());
     }
     for (const auto& [owner, angle] :
          {std::pair<std::string, double>{"", 3.}, std::pair<std::string, double>{"solve", std::nan("")}})
@@ -337,9 +391,9 @@ int main() {
     auto read = YAML::LoadFile(settings.string());
     auto untouched = snapshot();
     // At its own rotation nothing is dropped.
-    auto dropped = DropOutputOfAnotherRotation(played.path, read, 3);
+    auto dropped = DropOutputOfAnotherRotation(played.path, read, 3, "solve");
     Check(dropped.ok() && !*dropped && snapshot() == untouched, "A launch at the saved rotation changed the game");
-    dropped = DropOutputOfAnotherRotation(played.path, read, 4);
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
     Check(dropped.ok() && *dropped, "The output of another rotation was not dropped: " + dropped.status().ToString());
     {
       const auto now = YAML::LoadFile(settings.string());
@@ -381,7 +435,7 @@ int main() {
     }
     // Dropped once: the game names no output now, so a second call has nothing to drop.
     untouched = snapshot();
-    dropped = DropOutputOfAnotherRotation(played.path, read, 4);
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
     Check(dropped.ok() && !*dropped && snapshot() == untouched, "A dropped output was dropped again");
     // The drop wrote the record: the calibration's own write before its pass finds it there.
     Check(RecordMaskRotation(played.path, "solve", 4).ok() && snapshot() == untouched, "The record was written again");
@@ -391,21 +445,32 @@ int main() {
       write(calibrated());
       read = YAML::LoadFile(settings.string());
       untouched = snapshot();
-      dropped = DropOutputOfAnotherRotation(played.path, read, 12.345678);
+      dropped = DropOutputOfAnotherRotation(played.path, read, 12.345678, "solve");
       Check(
           absl::IsFailedPrecondition(dropped.status()) &&
               dropped.status().message().find("12.3457") != std::string::npos && snapshot() == untouched,
           "A drop for an angle NVIDIA cannot name was not refused: " + dropped.status().ToString());
+      // The launch is refused for it before it takes the calibration's way in.
+      const auto unnameable = ValidateMaskOfAnotherRotation(read, 12.345678);
+      Check(
+          absl::IsFailedPrecondition(unnameable) && unnameable.message().find("12.3457") != std::string::npos,
+          "A launch at an angle NVIDIA cannot name was not refused: " + unnameable.ToString());
       // At the saved rotation there is no mask to make, whatever the angle.
       write(Saved(12.345678));
       read = YAML::LoadFile(settings.string());
       untouched = snapshot();
-      dropped = DropOutputOfAnotherRotation(played.path, read, 12.345678);
+      dropped = DropOutputOfAnotherRotation(played.path, read, 12.345678, "solve");
       Check(dropped.ok() && !*dropped && snapshot() == untouched, "A saved mask of such an angle was refused");
+      Check(ValidateMaskOfAnotherRotation(read, 12.345678).ok(), "A launch at the saved mask's own angle was refused");
     }
 
-    // The mask pass keeps the alignment of a completed calibration it can name. A game that records
-    // another state, or no owner, is refused with both angles and the ways out, and keeps its mask.
+    // A launch that would have played the saved mask asks this of the game before it takes the calibration's
+    // way in, and writes nothing. The mask pass keeps the alignment of a completed calibration it can name: a
+    // game that records another state, or no owner, is refused with both angles and the ways out.
+    Check(ValidateMaskOfAnotherRotation(calibrated(), 4).ok(), "A completed game was refused another rotation");
+    Check(
+        ValidateMaskOfAnotherRotation(calibrated(), 3).ok() && ValidateMaskOfAnotherRotation(YAML::Load("{}"), 4).ok(),
+        "A launch with no mask to make again was refused");
     for (const auto& [key, value] :
          {std::pair<std::string, std::string>{"status", "pending"},
           std::pair<std::string, std::string>{"status", ""},
@@ -415,32 +480,31 @@ int main() {
         unowned["hstream_ui"]["stitching_calibration"].remove(key);
       else
         unowned["hstream_ui"]["stitching_calibration"][key] = value;
-      write(unowned);
-      read = YAML::LoadFile(settings.string());
-      untouched = snapshot();
-      dropped = DropOutputOfAnotherRotation(played.path, read, 4);
+      const auto refused = ValidateMaskOfAnotherRotation(unowned, 4);
       Check(
-          absl::IsFailedPrecondition(dropped.status()) &&
-              dropped.status().message().find("rotated by 4 degrees") != std::string::npos &&
-              dropped.status().message().find("saved for one rotated by 3.") != std::string::npos &&
-              dropped.status().message().find("play this one at 3 degrees") != std::string::npos &&
-              dropped.status().message().find("--force-reconfigure") != std::string::npos,
-          "A game whose alignment would not be kept was not refused by name: " + dropped.status().ToString());
-      Check(snapshot() == untouched, "A refused launch changed the game: " + key);
+          absl::IsFailedPrecondition(refused) && refused.message().find("rotated by 4 degrees") != std::string::npos &&
+              refused.message().find("saved for one rotated by 3.") != std::string::npos &&
+              refused.message().find("play this one at 3 degrees") != std::string::npos &&
+              refused.message().find("--force-reconfigure") != std::string::npos,
+          "A game whose alignment would not be kept was not refused by name: " + refused.ToString());
       // At the saved rotation there is nothing to refuse.
-      dropped = DropOutputOfAnotherRotation(played.path, read, 3);
-      Check(dropped.ok() && !*dropped && snapshot() == untouched, "The saved rotation was refused: " + key);
+      Check(ValidateMaskOfAnotherRotation(unowned, 3).ok(), "The saved rotation was refused: " + key);
     }
     {
       // Two angles that differ are never printed alike, however close they are.
       auto unowned = Saved(1.23456);
       unowned["hstream_ui"]["stitching_calibration"].remove("invalidation_id");
-      const auto close = DropOutputOfAnotherRotation(played.path, unowned, 1.23457);
+      const auto close = ValidateMaskOfAnotherRotation(unowned, 1.23457);
       Check(
-          close.status().message().find("rotated by 1.23457 degrees") != std::string::npos &&
-              close.status().message().find("saved for one rotated by 1.23456.") != std::string::npos,
-          "Two close rotations are not told apart: " + close.status().ToString());
+          close.message().find("rotated by 1.23457 degrees") != std::string::npos &&
+              close.message().find("saved for one rotated by 1.23456.") != std::string::npos,
+          "Two close rotations are not told apart: " + close.ToString());
     }
+    // The saved rotation is compared exactly there too: an angle within the launcher's tolerance of it is
+    // another output, and one NVIDIA cannot name.
+    Check(
+        absl::IsFailedPrecondition(ValidateMaskOfAnotherRotation(calibrated(), 3.0000001)),
+        "A launch within the launcher's tolerance of the saved rotation was taken for it");
 
     // The file is what is changed: a setting saved since the launch read the game is kept.
     write(calibrated());
@@ -448,7 +512,7 @@ int main() {
     auto edited = calibrated();
     edited["stitching"]["post_stitch_rotate_degrees"] = 5;
     write(edited);
-    dropped = DropOutputOfAnotherRotation(played.path, read, 4);
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
     Check(
         dropped.ok() && *dropped, "A setting saved since the launch stopped the drop: " + dropped.status().ToString());
     Check(
@@ -469,7 +533,7 @@ int main() {
         other["rink"]["stitched_output_generation"] = Saved(5)["rink"]["stitched_output_generation"];
       write(other);
       untouched = snapshot();
-      dropped = DropOutputOfAnotherRotation(played.path, read, 4);
+      dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
       Check(
           absl::IsAborted(dropped.status()) && snapshot() == untouched,
           std::string("A game that changed under the launch was changed (") + change +
@@ -488,7 +552,7 @@ int main() {
     write(live);
     read = YAML::LoadFile(settings.string());
     untouched = snapshot();
-    dropped = DropOutputOfAnotherRotation(played.path, read, 4);
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
     Check(
         absl::IsAborted(dropped.status()) && dropped.status().message().find("live rotation") != std::string::npos &&
             snapshot() == untouched,
@@ -497,7 +561,7 @@ int main() {
     live["rink"].remove("stitched_output_pending_owner_process");
     write(live);
     read = YAML::LoadFile(settings.string());
-    dropped = DropOutputOfAnotherRotation(played.path, read, 4);
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
     Check(dropped.ok() && *dropped, "An abandoned live rotation kept the output: " + dropped.status().ToString());
     for (const char* gone :
          {"stitched_output_generation",
@@ -512,18 +576,30 @@ int main() {
     live["rink"]["stitched_output_pending_owner_process"] = *identity;
     write(live);
     untouched = snapshot();
-    dropped = DropOutputOfAnotherRotation(played.path, read, 4);
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
     Check(
         absl::IsAborted(dropped.status()) && dropped.status().message().find("live rotation") != std::string::npos &&
             snapshot() == untouched,
         "A live rotation begun since the launch read the game lost its output: " + dropped.status().ToString());
+    {
+      // An authorization that does not read is not taken for none: the drop stops at it.
+      auto half = calibrated();
+      half["rink"]["stitched_output_pending_generation"] = live["rink"]["stitched_output_pending_generation"];
+      write(half);
+      read = YAML::LoadFile(settings.string());
+      untouched = snapshot();
+      dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
+      Check(
+          absl::IsInvalidArgument(dropped.status()) && snapshot() == untouched,
+          "An authorization that does not read was taken for none: " + dropped.status().ToString());
+    }
 
     // The saved rotation is compared exactly, as everywhere: an angle within the launcher's tolerance of it
     // is another output, and here one NVIDIA cannot name, so it is refused and not taken for the saved one.
     write(calibrated());
     read = YAML::LoadFile(settings.string());
     untouched = snapshot();
-    dropped = DropOutputOfAnotherRotation(played.path, read, 3.0000001);
+    dropped = DropOutputOfAnotherRotation(played.path, read, 3.0000001, "solve");
     Check(
         absl::IsFailedPrecondition(dropped.status()) && snapshot() == untouched,
         "An angle within the launcher's tolerance of the saved one was taken for it: " + dropped.status().ToString());
@@ -539,7 +615,7 @@ int main() {
       std::thread launch;
       const auto waits = [&] {
         launch = std::thread([&] {
-          result = DropOutputOfAnotherRotation(played.path, read, 4);
+          result = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
           finished = true;
         });
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -634,8 +710,8 @@ int main() {
     {
       // A saved view edit that is still pending is carried out by the calibration's first pass, from the game
       // as the edit found it, and its commit drops the output itself. The drop leaves it alone, and so does
-      // the record's write ahead of the passes, which would stand beside the old mask. After the passes the
-      // game names the new mask, and the same call writes its record.
+      // the record's write ahead of the passes, which would stand beside the old mask. Once the edit is
+      // committed the game names no output, or the new mask's, and the same call writes the record.
       auto edited_view = mask_only();
       edited_view["hstream_ui"]["stitching_calibration"]["stale_from"] = "canvas";
       edited_view["hstream_ui"]["stitching_calibration"]["reframe"]["desired_owner"] = "solve";
@@ -656,6 +732,19 @@ int main() {
       Check(
           absl::IsAborted(dropped.status()) && snapshot() == untouched,
           "A view edit staged since the launch read the game was dropped: " + dropped.status().ToString());
+      // What the edit's commit leaves between its alignment pass and a mask pass of its own: the calibration
+      // complete with its mask pending, no output named, the old record. The call ahead of that mask pass
+      // writes the record of the mask it is about to make.
+      auto committed = calibrated();
+      committed["rink"].remove("stitched_output_generation");
+      committed["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node();
+      committed["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "pending";
+      write(committed);
+      Check(
+          RecordMaskRotation(played.path, "solve", 4).ok() &&
+              YAML::LoadFile(settings.string())["stitching"]["generated_field_mask_post_stitch_rotate_degrees"]
+                      .as<double>() == 4,
+          "The record of a view edit's mask was not written ahead of its own mask pass");
       // What the passes leave: the calibration complete, the new output named, the old record.
       auto passed = calibrated();
       passed["rink"]["stitched_output_generation"] = Saved(4)["rink"]["stitched_output_generation"];
@@ -667,11 +756,14 @@ int main() {
           "The record of a view edit's new mask was not written after its passes");
     }
 
-    // A game and an angle are required.
+    // A game, the reserved calibration and an angle are required.
     auto any = calibrated();
-    Check(absl::IsInvalidArgument(DropOutputOfAnotherRotation({}, any, 4).status()), "A drop without a game");
+    Check(absl::IsInvalidArgument(DropOutputOfAnotherRotation({}, any, 4, "solve").status()), "A drop without a game");
     Check(
-        absl::IsInvalidArgument(DropOutputOfAnotherRotation(played.path, any, std::nan("")).status()),
+        absl::IsInvalidArgument(DropOutputOfAnotherRotation(played.path, any, 4, "").status()),
+        "A drop without the calibration the launch reserved");
+    Check(
+        absl::IsInvalidArgument(DropOutputOfAnotherRotation(played.path, any, std::nan(""), "solve").status()),
         "A drop without an angle");
     return 0;
   } catch (const std::exception& error) {
