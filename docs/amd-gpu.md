@@ -2032,9 +2032,74 @@ copies a video surface.
 the same video-track origins/durations as `VaVideoPlaylist`. It trims audio tails,
 fills gaps inside a valid audio track with silence, and rounds each video-clock
 boundary once to the nearest audio sample (at most half a sample of error).
-The CLI drains it only through the completed pair's end. Seeks discard pending
+The CLI drains it pair by pair, no further than the completed pair needs; the
+next paragraphs say to which sample. Seeks discard pending
 PCM and rebind the selected chapter; errors retire the owner. Audio enabled
 without an audio track is an error, rather than a silently muted output.
+
+A pair is given the track up to the sample nearest its picture's end. A
+timeline's audio therefore runs to within half a sample of each picture's
+end, on either side. At 60000/1001 pairs a second and 48 kHz a picture is
+800.8 samples long: a timeline's first pair is given 800 at one position in
+five, which end 16.7 µs before its picture does, and over a timeline two
+pictures in five end after the audio given so far. An archive
+holds the same samples either way, since the next pair begins with the sample
+that was left. A paced preview did not show them alike: `common/PacedPlayback`
+presents a picture once audio up to the picture's end has been admitted, so
+such a picture waited for the next pair's audio. In playback that cost one
+pair's time. An owner that waits for a picture's draw before it gives the
+next pair waits for audio only it could give. The diagnostic frame capture of
+https://github.com/cjolivier01/HockeyMONStream/pull/691 waits that way.
+Where a timeline began on such a position, at a run's first pair or after a
+seek, a capture that came before the second pair had no picture for the
+thirty seconds of its bound, and the mapping's own bound
+(`runtime.local_playback.mapping_timeout_ms`, thirty seconds as well) can end
+the output in the same moment with `Could not preserve paced audio/video
+presentation`.
+
+A paced preview with audio is now given, with each pair, every sample that
+begins before the pair's picture ends: the timeline's samples up to the first
+sample boundary at or past that end. `media/AudioCoverage.h` has the count
+(`CoveringAudioSamples`) and the `AudioPlaylist::ReadUntil` watermark that
+reads to it (`CoveringAudioWatermark`). The count is taken from the
+timeline's first sample, so it is the nearest sample's or one more, it never
+drifts by a sample, and no sample is given twice. The shared graph's bridge
+has a playlist of its own and reads to that watermark when its output is a
+paced preview with audio. The default runner has one playlist for all its
+outputs. It reads to the nearest sample for all of them, as before, and then
+the one sample more where there is one: the preview and a discard output take
+it at once, and an archive takes it with the next pair. Every archive
+therefore still ends at the sample nearest its last picture's end, with a
+paced preview beside it or without, and its last AAC packet and its edit are
+what they were. An unpaced preview, an archive and a discard output of the
+shared graph, and a run without audio read as before.
+
+`audio_coverage_test` holds the count and the watermark for 60000/1001,
+30000/1001, 25, 30, 50 and 60 pairs a second at 8, 44.1, 48 and 96 kHz, over
+more than a minute of pairs from thirteen origins, as each runner times its
+pairs: the audio ends at or past its picture's end and less than a sample
+past it, the watermark reads to exactly that count and never goes back, and
+the block the mapping is given last ends at or past the picture's end as the
+mapping reads it. `audio_coverage_playlist_test` reads the same watermarks
+from a real playlist. `va_program_bridge_test` gives a paced preview one
+picture at such a position and no second one, at a timeline's start and
+after a seek, and the picture is drawn. The lifecycle case `paced_audio`
+plays a paced preview with a discard output beside it through five seeks to
+five pair positions in a row, on either runner, and reads the mapping's own
+log (`GST_DEBUG=paced-playback:6`): every picture has an admitted end of
+audio at or past its own end and within a sample of it. It then writes an
+archive of six pairs from the position that was short, alone and beside the
+paced preview: both end before their pictures do, as the nearest sample
+leaves them, and hold the same audio packets.
+
+One way is left for a paced picture to wait for the next pair's audio. The
+mapping admits audio where it reaches the device's sink, after the conversion
+to the device's format and rate. A device that does not take the track's
+sample rate puts a resampler there, which keeps back the end of what it was
+given until more arrives, and then every picture waits, at any position.
+ALSA's null device, the `default` device through its `plug` layer and
+PipeWire take the track's rate as it is; a raw `hw:` device of another rate
+would not, and nothing in the runners makes up for it.
 
 `ProgramAudioConfig` resolves generic/numbered native audio fields and underscore
 aliases by layer. It currently requires one source-linked block (`src=2`,

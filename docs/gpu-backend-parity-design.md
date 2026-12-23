@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -208,6 +208,27 @@ and segmented a stitched frame. The smoke test loads it three times and took
 16 s in all. The same run at the base failed to load the model.
 [https://github.com/cjolivier01/HockeyMONStream/pull/574](https://github.com/cjolivier01/HockeyMONStream/pull/574)
 
+A paced AMD preview with audio is given, with each pair, every sample that
+begins before the pair's picture ends. Both runners had ended each pair's
+audio at the sample nearest that end, and the paced mapping presents a picture
+once audio up to its end has been admitted: at 60000/1001 pairs a second and
+48 kHz a timeline's first picture was 16.7 µs short of audio at one position
+in five and went through with the next pair's. The desktop's seek check, run
+on three open changes merged (the frame capture, the late pictures and the
+pause protocol), had lost two of ten runs on the Radeon 780M to that: a
+capture behind a seek to such a position waited its 30 seconds for audio that
+only the runner it held up could give. With this change merged in as well the
+check passed 32 of 32 runs on the 780M and 8 of 8 on the RX 9060 XT with the
+GPU to itself, 12 of their 120 seeks landing on such positions, and a capture
+sent in one write with a seek had the new place's first picture 183 to 217 ms
+after its first pair on the 780M and 32 to 57 ms after it on the RX 9060 XT,
+at five positions in a row, the short one among them. On the three changes
+without this one the capture at the short position had no picture after its
+30 seconds, on either runner on the 780M. Archives hold the audio packets
+they had at the base, alone and beside a paced preview, and the NVIDIA
+outputs kept their hashes on x86-64 and on the Jetson.
+[Program audio on AMD](amd-gpu.md#program-audio-on-amd)
+
 The last four units of milestone 8 merged: the runtime property and tone
 controls with the Pipeline tab, the play tracker's camera at a seek, a detector
 interval, and the terminal progress screen. Each unit's own lifecycle cases
@@ -364,6 +385,33 @@ already had them.
 - **The CLI's refusal of a named window with another `GST_GL_WINDOW` has no
   test**, and the element test of the header-only copy holds one video meta
   with no frame flags.
+- **A paced AMD picture still waits for the next pair's audio on a sound
+  device that does not take the track's sample rate.** The paced mapping
+  admits audio where it reaches the device's sink, after `audioresample`,
+  which keeps back the end of what it was given until more arrives: of a
+  first buffer of 801 samples at 48 kHz it handed on 702 at 44.1 kHz, 15.9 ms
+  of 16.7. The audio admitted for a picture then ends before the picture
+  does at every pair position, as a timeline's first one did at one position
+  in five before a paced preview was given the audio that covers its
+  picture. ALSA's null
+  device, the `default` device through its `plug` layer and PipeWire take the
+  track's rate as it is, and every run here had one of those; a raw `hw:`
+  device of another rate would not. An owner that waits for a picture's draw
+  before it gives the next pair would wait there at every start and after
+  every seek.
+- **Whether a paced preview has drawn a timeline's first picture before the
+  runner reports the second pair is a race**, and stays one. The lifecycle
+  case `paced_audio` reports it for each of its five seeks and holds the
+  mapping's log instead. On the Radeon 780M the draw came first at every
+  seek, on both runners. On the RX 9060 XT it came second at one seek of
+  five in the default runner's runs and at all five in the shared graph's,
+  where the second pair is reported sooner.
+- **Nothing shows how an unpaced AMD preview's audio is split between
+  pairs.** A paced preview is given every sample that begins before its
+  picture ends, and an unpaced one the sample nearest that end, as before. An
+  edit of the shared graph's bridge that gives the unpaced one the covering
+  audio too passes every test: an unpaced preview has no mapping, and its
+  device takes the same samples either way.
 - **The NVIDIA cleaner does not look at a recorded stop request.** With a
   desktop-owned game whose owner has `cancel_requested: true`, `hstream-cli
   --clean` on NVIDIA removes the artifacts. The AMD cleaner looks for a
