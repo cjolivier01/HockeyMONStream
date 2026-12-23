@@ -361,9 +361,24 @@ game the AMD CLI had calibrated by itself left the dialog's editor disabled in
 either build of the desktop, which is fixed. So is Stop of a candidate's
 preview: the dialog wrote its command without the newline the AMD runner
 waits for, and the runner was killed three seconds later. The player frame scan,
-which the AMD CLI refuses at its options, and a hardware check of match
-editing remain open.
+which the AMD CLI refuses at its options, remains open.
 [Stitching Experiments candidates](amd-gpu.md#stitching-experiments-candidates)
+
+The match editor's real-media check builds and passes in a ROCm build. On
+both Radeons it solved an automatic candidate of two pairs through the AMD
+CLI, edited the matches through the editor's controls, recalibrated
+the edited set as a Manual candidate with automatic matching bypassed (198
+control points), saw the candidate's preview move in the dialog's window,
+stopped it, promoted it, reopened the promoted Main in the editor and rendered
+a leveling preview. With the same Hugin binaries the two Radeons made the same
+edit and solved it to the same bytes, and one edit of a game an RTX 4090 had
+promoted gave the same set and the same twelve files on all three GPUs. The
+check itself had been unable to pass on NVIDIA since the dialog began to start
+its runners under the process guard, which is fixed. Its `native-gl-front`
+capture stays NVIDIA's: no AMD runner answers `@capture-preview-frame`, so an
+AMD run needs a display whose root window a reader can see, and a sound
+device that keeps time.
+[Match editing](amd-gpu.md#match-editing)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
@@ -410,7 +425,63 @@ already had them.
   started again. Of four later runs on that GPU two ended the same way; in
   the other two the runner printed the line once and exited with status 0
   inside the three seconds, and the row read Cancelled. The counts are no
-  rate: the later runs were repeated until the runner was killed.
+  rate: the later runs were repeated until the runner was killed. By the
+  code, the dialog looks once for a solving runner's process group, 100 ms
+  after it asks the process guard for the kill, and the guard acts within
+  its poll of about a second, so that look mostly comes before the kill.
+- **A second user of a game's experiment store can abort a promotion.**
+  `OpenStitchingExperimentStore` ends by refreshing the game's inventory, which
+  rewrites `manifest.json` by temporary file and rename beside the saved
+  calibration, and so does every write of the experiment index. A promotion's
+  transaction reads that directory's modification time twice while it
+  synchronizes a journal marker, about 4 ms apart on the NFS home, and returns
+  `Transaction recovery root changed while synchronizing its protocol marker`
+  when it moved. The match editor's check opened the store in every 100 ms
+  tick and lost three promotions of three that way on an RTX 4090; it opens
+  the store once now. The dialog was not seen to open the store or write its
+  index during its own promotion. By the code, a second dialog on the same
+  game, or a web job that opens the store or writes its index, makes the same
+  writes; neither was run.
+- **A saved match set does not follow its game to another directory.** Its
+  source context digests the canonical paths of the chapters. In the match
+  editor's check in its `main` mode, on a copy of a promoted game, saving the
+  edit gives `FAILED_PRECONDITION: Edited matches belong to different camera
+  sources, synchronization, reference time or frame count`. No row is added,
+  and the check then waits for one until its twenty-minute limit: that run
+  was stopped by hand. The comparison of one edit on three GPUs therefore
+  restored one saved game at the same local path on each host.
+- **On ALSA's null device the 780M's paced previews stood still after two
+  pictures.** A candidate's passage is paced and its clock is the sound
+  monitor's (`common/PacedPlayback`). ALSA's null device takes sound as fast
+  as it is written: 6.4 s of it in 11 ms, in a sample with GStreamer's test
+  sources on the 780M's host, with GStreamer 1.28.2. The sound sink's clock
+  ran further still there: 23 hours four seconds into one preview's process,
+  and 640 to 700 hours at the end of a passage on the bare device. The AMD
+  preview's `glimagesink` has GStreamer's lateness limit, where by the code
+  every paced NVIDIA sink is told to keep late pictures (`max-lateness=-1`,
+  QoS off). In five logged runs, four on the bare device and one on the null
+  device behind the linear PCM wrapper that the desktop's own check writes for
+  itself, the renderer drew the first picture and dropped what followed as
+  late. One more picture reached it seconds later, hours late, and was drawn
+  all the same, in three runs with base sink's warning that a lot of buffers
+  are being dropped, which is its rule for a picture that comes more than a
+  second after the last one drawn. That picture's quality-of-service message
+  put the mark hours past the passage's end, so `glupload` skipped the rest.
+  Four of the runs played their passage to the end: two pictures of 1,199, and
+  28 to 43 s on the second. The fifth was stopped by the match editor's check,
+  which passed it on its two pictures; the check now asks a screen capture
+  for three. On the RX 9060 XT's host, with GStreamer 1.24.2, the bare
+  device had another outcome: no picture at all. On an RTX 4090 a null device
+  left the preview running ahead of the recording instead, 1.3 to 1.4 times
+  its pace between the two pictures a run captured. A run that only counts the
+  frames its outputs took sees none of this.
+  [Program audio on AMD](amd-gpu.md#program-audio-on-amd)
+- **ripper's rootless Xwayland shows a window to no reader of the root.** The
+  match editor's check reads the dialog's window with `QScreen::grabWindow`,
+  which asks for the root window's pixels. On the Xwayland that a headless
+  sway starts for itself `xwd -root` fails. A second Xwayland started without
+  `-rootless` inside the same sway has a root of its own, and the check
+  passed on it.
 - **The ROCm desktop sets `GST_GL_WINDOW` once its application object
   exists**, because Qt's `-platform` option decides the window system. Qt's
   threads and the diagnostics writer run by then, and with glibc before 2.41
@@ -1788,7 +1859,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Timed rink mask | The graph passed on both AMD GPUs. Normal CLI Play generated its timed mask and reached Program on the Radeon 780M. | 9b |
 | Live rotation | Missing | 9b: a changed output regenerates the mask |
 | Rink map editor's mask assistance | Missing | 9b |
-| Stitching experiments, player frame scan, match editor | The desktop's candidates calibrate in their private games through the AMD CLI, replay in the dialog's Stitched preview and promote. The player frame scan is refused: the AMD CLI has none of its options, so a Players row fails at its scan. Match editing has no AMD hardware check | 9c |
+| Stitching experiments, player frame scan, match editor | The desktop's candidates calibrate in their private games through the AMD CLI, replay in the dialog's Stitched preview and promote. The player frame scan is refused: the AMD CLI has none of its options, so a Players row fails at its scan. The match editor's real-media check passes on both Radeons with the default screen capture; its `native-gl-front` capture is NVIDIA's | 9c |
 | Interactive scoreboard selection and proposals | Missing | 9d |
 | Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. DINOv2-S/14 has standalone team results on both GPUs. Streaming team assignment is open. |
 | Appearance tracking | Refused | 10. DINOv2-S/14 has hockey retrieval measurements. Reassociation through occlusions is open. |
