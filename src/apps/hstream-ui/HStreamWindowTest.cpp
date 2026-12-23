@@ -1858,6 +1858,14 @@ for line in sys.stdin:
     return window->playback_duration_ns_;
   }
 
+  static bool calibrationPending(HStreamWindow* window) {
+    return window->calibration_pending_;
+  }
+
+  static bool waitingForPlaybackRestart(HStreamWindow* window) {
+    return window->calibration_waiting_for_playback_restart_;
+  }
+
   static quint64 playbackSeekGeneration(HStreamWindow* window) {
     return window->playback_seek_generation_;
   }
@@ -21243,6 +21251,118 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
 }
 #endif
 
+// The desktop's Rotation control during a real Program play, with whichever runner this build launches. Play
+// records telemetry and writes no video, which on AMD selects the shared graph. Once frames flow the control
+// is turned by two degrees. The case requires the control to be applied to the running graph, the turned
+// output's rink mask and playback after it; it then clicks Stop and asks for the outputs' publication where
+// the window offers it. Each LIVE_ROTATION line says what the window made of the runner's records up to that
+// point. HSTREAM_UI_E2E_LIVE_ROTATION=1 asks for it, and =0 for the same Play and Stop without the turn; use
+// a private copy of a calibrated game.
+bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
+  auto* game = require_child<QLineEdit>(window, "gameIdEdit");
+  auto* create = require_child<QPushButton>(window, "createGameButton");
+  auto* start = require_child<QPushButton>(window, "startPipelineButton");
+  auto* stop = require_child<QPushButton>(window, "stopPipelineButton");
+  auto* mode = require_child<QComboBox>(window, "runModeCombo");
+  auto* render = require_child<QCheckBox>(window, "renderVideoCheck");
+  auto* capture = require_child<QCheckBox>(window, "drivegptCsvCheck");
+  auto* rotate = require_child<QSlider>(window, "cameraSlider_Stitch_Rotate_Degrees");
+  if (!game || !create || !start || !stop || !mode || !render || !capture || !rotate)
+    return false;
+  const auto output = [&] { return window->completeLogText(); };
+  const auto stopped = [&] { return window->pipelineStateText() == "STOPPED"; };
+  const auto position = [&] { return HStreamWindowTestAccess::playbackPositionNs(window); };
+  const auto report = [&](const char* point) {
+    auto* progress = window->findChild<QDialog*>("stitchCalibrationDialog");
+    std::cout << "LIVE_ROTATION " << point << " position-ns=" << position()
+              << " calibration-pending=" << HStreamWindowTestAccess::calibrationPending(window)
+              << " waiting-for-restart=" << HStreamWindowTestAccess::waitingForPlaybackRestart(window)
+              << " progress-window=" << (progress && progress->isVisible()) << '\n';
+  };
+  const absl::Cleanup cleanup = [&] {
+    activate(stop);
+    QTest::qWaitFor(stopped, 30000);
+    std::cout << output().toStdString() << '\n';
+  };
+  game->setText(game_id);
+  activate(create);
+  mode->setCurrentIndex(mode->findData("program"));
+  for (const auto* name :
+       {"outputToggle_archive-file",
+        "outputToggle_archive-stitched",
+        "outputToggle_archive-program-4k",
+        "outputToggle_archive-program-mobile",
+        "showPlayerTrackingCheck",
+        "showPlayTrackingCheck",
+        "showRinkMaskCheck"}) {
+    auto* toggle = require_child<QCheckBox>(window, name);
+    if (!toggle)
+      return false;
+    toggle->setChecked(false);
+  }
+  capture->setChecked(true);
+  render->setChecked(false);
+  if (!play(window, start))
+    return false;
+  if (!expect(
+          QTest::qWaitFor([&] { return position() > 0 || stopped(); }, e2e_playback_timeout_ms()) && !stopped(),
+          "Program must process frames before the Rotation control is turned"))
+    return false;
+  std::optional<ManagedTelemetryReceipt> receipt;
+  try {
+    receipt = capture_managed_telemetry_receipt(
+        HStreamWindowTestAccess::managedArchiveManifest(window), window->gameDirectoryText());
+  } catch (const std::exception& error) {
+    return expect(false, error.what());
+  }
+  report("playing");
+  // HSTREAM_UI_E2E_LIVE_ROTATION=0 is the same Play and Stop with the control left alone.
+  const bool turn = qgetenv("HSTREAM_UI_E2E_LIVE_ROTATION") != "0";
+  if (turn) {
+    if (!expect(rotate->isEnabled(), "The Rotation control must be enabled during Play"))
+      return false;
+    const int turned = rotate->value() + (rotate->value() + 2 <= rotate->maximum() ? 2 : -2);
+    const QString applied = QString("camera control Stitch_Rotate_Degrees=%1 apply=").arg(turned);
+    const QString mask_made = "HSTREAM_CALIBRATION stage=rink-mask status=complete";
+    const int masks = output().count(mask_made);
+    rotate->setValue(turned);
+    if (!expect(
+            QTest::qWaitFor(
+                [&] {
+                  return output().contains(applied + "live") || output().contains(applied + "failed") || stopped();
+                },
+                60000) &&
+                output().contains(applied + "live") && !stopped(),
+            "Play must apply the Rotation control to the running graph"))
+      return false;
+    report("applied");
+    if (!expect(
+            QTest::qWaitFor([&] { return output().count(mask_made) > masks || stopped(); }, 120000) && !stopped(),
+            "Play must make the turned output's rink mask"))
+      return false;
+    report("mask-made");
+  }
+  const qint64 from = position();
+  if (!expect(
+          QTest::qWaitFor([&] { return position() > from + 500'000'000 || stopped(); }, 120000) && !stopped(),
+          "Play must go on"))
+    return false;
+  report(turn ? "playing-turned" : "playing-on");
+  const bool publication_offered = !HStreamWindowTestAccess::calibrationPending(window);
+  activate(stop, true, QMessageBox::YesRole);
+  if (!expect(QTest::qWaitFor(stopped, 120000), "Stop must end the run"))
+    return false;
+  QString path, error;
+  const auto declined = [&] { return output().contains("Managed outputs not published"); };
+  const auto published = [&] { return completed_managed_telemetry_receipt(*receipt, &path, &error); };
+  QTest::qWaitFor([&] { return declined() || published(); }, 180000);
+  std::cout << "LIVE_ROTATION stopped control=" << rotate->value() << " turned=" << turn
+            << " publication-offered=" << publication_offered
+            << " drained=" << output().contains("pipeline finished exit=0 status=normal")
+            << " published=" << (!declined() && published()) << '\n';
+  return true;
+}
+
 // Exercise the real native owner through Qt's transport controls. This runs in
 // the same copied-game sandbox as the archive E2E, but deliberately has no file
 // outputs or telemetry because those correctly prohibit local source seeking.
@@ -25477,6 +25597,8 @@ int main(int argc, char** argv) {
       return 1;
     }
     window.show();
+    if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_LIVE_ROTATION"))
+      return run_live_rotation_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
 #ifdef HSTREAM_USE_HIP
     if (qEnvironmentVariableIsSet("HSTREAM_UI_E2E_AMD_PROGRAM"))
       return run_amd_program_preview_e2e(&window, QString::fromLocal8Bit(e2e_game_id)) ? 0 : 1;
