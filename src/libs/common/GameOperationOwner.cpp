@@ -943,7 +943,12 @@ absl::Status SignalLocalChildren(const std::string& token, int signal) {
   return absl::OkStatus();
 }
 
-absl::Status ReleaseLocal(const std::filesystem::path& game, const std::string& token, bool cleanup_complete) {
+absl::Status ReleaseLocal(
+    const std::filesystem::path& game,
+    const std::string& token,
+    bool cleanup_complete,
+    bool wait,
+    bool* stopped_by_owner) {
   if (!cleanup_complete)
     return absl::FailedPreconditionError("Local cleanup is incomplete");
   auto stopped = LocalChildrenStopped(token);
@@ -951,7 +956,7 @@ absl::Status ReleaseLocal(const std::filesystem::path& game, const std::string& 
     return stopped.status();
   if (!*stopped)
     return absl::FailedPreconditionError("Local helpers remain alive; game stays reserved");
-  auto lock = Lock::Acquire(game);
+  auto lock = Lock::Acquire(game, wait);
   if (!lock.ok())
     return lock.status();
   auto owner = (*lock)->Read();
@@ -975,6 +980,8 @@ absl::Status ReleaseLocal(const std::filesystem::path& game, const std::string& 
           ::unlink(proof->path.c_str());
     }
     ForgetAuthorization(game, token);
+    if (stopped_by_owner)
+      *stopped_by_owner = *abandoned || (*owner && (**owner).cancel_requested);
   }
   return result;
 }

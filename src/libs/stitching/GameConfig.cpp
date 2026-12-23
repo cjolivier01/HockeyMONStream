@@ -2453,7 +2453,10 @@ absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> GameConfigTransaction
 }
 
 absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> GameConfigTransactionLock::TryAcquireSnapshot(
-    const fs::path& game_dir) {
+    const fs::path& game_dir,
+    bool* recovery_required) {
+  if (recovery_required)
+    *recovery_required = false;
   auto config = GameConfigLock::TryAcquire(game_dir, /*advisory_read=*/true);
   if (!config.ok())
     return config.status();
@@ -2464,8 +2467,11 @@ absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> GameConfigTransaction
       transaction_snapshot_readable(hm::game_storage::StateDirectory(game_dir), TransactionJournalKind::kRink);
   if (!readable.ok())
     return readable.status();
-  if (!*readable)
+  if (!*readable) {
+    if (recovery_required)
+      *recovery_required = true;
     return absl::UnavailableError("Rink transaction requires recovery before an advisory read");
+  }
   auto state = std::make_unique<State>();
   state->config = std::move(*config);
   state->rink = std::move(*rink);

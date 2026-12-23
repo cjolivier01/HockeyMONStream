@@ -40,6 +40,8 @@
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QScopeGuard>
+#include <QtCore/QScopedValueRollback>
+#include <QtCore/QSemaphore>
 #include <QtCore/QSettings>
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QTemporaryDir>
@@ -930,6 +932,9 @@ for line in sys.stdin:
   }
   static quint64 pipelineRunGeneration(HStreamWindow* window) {
     return window->pipeline_run_generation_;
+  }
+  static auto captureCompleteLog(HStreamWindow* window) {
+    return QScopedValueRollback<bool>(window->capture_complete_log_, true);
   }
   static bool pipelineStartPending(HStreamWindow* window) {
     return window->deferred_play_requested_ || window->deferred_restart_requested_;
@@ -6470,6 +6475,7 @@ bool test_deferred_play_validation(HStreamWindow* window) {
       }
     }
   }
+  const auto capture_log = HStreamWindowTestAccess::captureCompleteLog(window);
   // The previous Play wrote its resolved controls. Complete that calibration
   // in this private fake-runner game, then change only the telemetry option.
   const fs::path directory(window->gameDirectoryText().toStdString());
@@ -6535,6 +6541,119 @@ bool test_deferred_play_validation(HStreamWindow* window) {
     if (!expect(wait([&] { return window->pipelineStateText() == "STOPPED" && start->isEnabled(); }),
                 "Retire the private runner before the next reader"))
       return false;
+  }
+  {
+    // An idle observer must leave interrupted calibration alone. Explicit Play
+    // recovers the journal, rechecks the actual map and reports its own error.
+    const auto state = directory / "_hockeymon";
+    const auto pending = state / ".hstream-stitch-recovery-pending";
+    const auto map = state / "rink-map.yaml";
+    if (!expect(!fs::exists(map) && !fs::exists(pending), "Rink recovery fixture requires a private game"))
+      return false;
+    std::ofstream(map) << "schema: invalid\n";
+    std::ofstream{pending};
+    auto* framing = HStreamWindowTestAccess::useRinkMapCheck(window, {});
+    const absl::Cleanup restore_rink = [&] {
+      framing->setChecked(false);
+      fs::remove(map);
+      fs::remove(pending);
+      HStreamWindowTestAccess::useRinkMapCheck(window, {});
+    };
+    auto* readiness = dynamic_cast<RinkFramingControls*>(framing->parentWidget());
+    framing->setChecked(true);
+    if (!expect(readiness && wait([&] { return readiness->needsRecoveryForRun(); }) && fs::exists(pending),
+                "Idle rink readiness must leave the journal for a claimed Play"))
+      return false;
+    const auto log_start = window->completeLogText().size();
+    start->click();
+    if (!expect(wait([&] {
+          return window->completeLogText().mid(log_start).contains("Unsupported rink map schema");
+        }) && !fs::exists(pending) && !HStreamWindowTestAccess::pipelineStartPending(window) &&
+                !window->completeLogText().mid(log_start).contains("pipeline command "),
+                "Claimed Play must recover the journal, retry the map and enforce its validation")) {
+      std::cerr << "Rink recovery state=" << window->pipelineStateText().toStdString()
+                << " marker=" << fs::exists(pending) << " pendingPlay=" << HStreamWindowTestAccess::pipelineStartPending(window)
+                << " recovering=" << readiness->isRecoveringForRun() << " needsRecovery=" << readiness->needsRecoveryForRun()
+                << " checking=" << readiness->isCheckingForRun() << " start=" << start->text().toStdString()
+                << " enabled=" << start->isEnabled() << " message=" << readiness->validateForRun().toStdString()
+                << " log=" << window->completeLogText().mid(log_start).toStdString() << '\n';
+      return false;
+    }
+  }
+  // Arrive after Play owns the game, while the chapter prompt is open. The
+  // snapshot must neither block Stop nor require another Continue on retry.
+  complete["hstream_ui"]["video_roles"]["left"] = YAML::Load("[left-1.mp4, left-2.mp4, left-3.mp4]");
+  complete["hstream_ui"]["video_roles"]["right"] = YAML::Load("[right-1.mp4, right-3.mp4]");
+  std::ofstream(config_path) << YAML::Dump(complete) << '\n';
+  for (const QString outcome : {"stop", "request-cancel", "revoke", "play"}) {
+    int confirmations = 0;
+    bool reader_timed_out = false;
+    QSemaphore release;
+    std::thread reader;
+    const auto retire_reader = [&] {
+      if (reader.joinable()) {
+        release.release();
+        reader.join();
+      }
+    };
+    const absl::Cleanup ensure_retired = [&] { retire_reader(); };
+    QTimer prompts;
+    QObject::connect(&prompts, &QTimer::timeout, [&] {
+      auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+      if (!prompt || prompt->objectName() != "cameraChapterWarning")
+        return;
+      if (++confirmations == 1) {
+        auto snapshot = hm::stitching::try_lock_canvas_constraint_snapshot(directory);
+        if (snapshot.ok() && *snapshot) {
+          reader = std::thread([&, held = std::move(*snapshot)] {
+            // Bound the test if the UI is blocked in release or Stop.
+            reader_timed_out = !release.tryAcquire(1, 5000);
+          });
+        }
+      }
+      for (auto* button : prompt->buttons())
+        if (prompt->buttonRole(button) == QMessageBox::AcceptRole) {
+          button->click();
+          return;
+        }
+    });
+    prompts.start(10);
+    const auto commands = window->completeLogText().count("pipeline command ");
+    start->click();
+    if (!expect(wait([&] { return confirmations > 0; }) && reader.joinable() &&
+                    HStreamWindowTestAccess::pipelineStartPending(window) && stop->isEnabled(),
+                "Play must stay cancellable while a snapshot arrives after the game claim"))
+      return false;
+    if (outcome == "stop")
+      stop->click();
+    retire_reader();
+    if (!expect(!reader_timed_out && HStreamWindowTestAccess::pipelineStartPending(window) == (outcome != "stop"),
+                "Waiting for a late snapshot must leave the UI free to process Stop"))
+      return false;
+    if (outcome == "request-cancel" || outcome == "revoke") {
+      auto lock = hm::game_operation::Lock::Acquire(directory, false);
+      if (!expect(lock.ok(), "Inspect the still-retained unlaunched game claim"))
+        return false;
+      auto owner = (*lock)->Read();
+      if (!expect(owner.ok() && owner->has_value(), "Late readers retain the exact claim until the poll retires it"))
+        return false;
+      const auto stopped = outcome == "revoke"
+          ? (*lock)->Recover((**owner).token, (**owner).revision, true, "Test stop during Play admission")
+          : (*lock)->RequestCancel((**owner).token, (**owner).revision);
+      if (!expect(stopped.ok(), "Stop the unlaunched claim by its token and revision"))
+        return false;
+    }
+    if (outcome != "play") {
+      if (!expect(wait([&] { return start->isEnabled() && !stop->isEnabled(); }) &&
+                      !HStreamWindowTestAccess::pipelineStartPending(window) &&
+                      window->completeLogText().count("pipeline command ") == commands,
+                  "Cancelling before the late reader releases must retire the unlaunched claim"))
+        return false;
+    } else if (!expect(wait([&] { return window->pipelineStateText() == "PLAYING"; }) && confirmations == 1 &&
+                           window->completeLogText().count("pipeline command ") == commands + 1,
+                       "One chapter confirmation must suffice across a late reader's retirement")) {
+      return false;
+    }
   }
   return true;
 }

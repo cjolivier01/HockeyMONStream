@@ -130,8 +130,11 @@ int main(int argc, char** argv) {
   if (!QDir().mkpath(map_directory.filePath("_hockeymon")))
     return 1;
   std::atomic<int> checks{0};
+  std::atomic<bool> contended{false};
   RinkFramingControls controls(nullptr, [&](const QString& path, const std::function<bool()>& cancelled) {
     ++checks;
+    if (contended)
+      return absl::UnavailableError("Calibration is in use");
     QFile file(path + "/_hockeymon/rink-map.yaml");
     if (!file.open(QIODevice::ReadOnly))
       return absl::FailedPreconditionError("Save a reviewed rink map");
@@ -155,6 +158,70 @@ int main(int argc, char** argv) {
         }) ||
         QFile::exists(empty_game.filePath("_hockeymon/.hstream-stitch.lock"))) {
       std::cerr << "Missing-map readiness must not enter a calibration artifact transaction\n";
+      return 1;
+    }
+  }
+  // The real idle reader shares game admission. A contended stitch lock
+  // keeps required framing pending until the map itself can be inspected.
+  {
+    QTemporaryDir game;
+    const QString state = game.filePath("_hockeymon/");
+    QDir().mkpath(state);
+    QFile map(state + "rink-map.yaml");
+    if (!map.open(QIODevice::WriteOnly) || map.write("{}") != 2)
+      return 1;
+    map.close();
+    QFile admission(state + ".game-operation.lock");
+    QFile artifact(state + ".hstream-stitch.lock");
+    if (!admission.open(QIODevice::ReadWrite) || ::flock(admission.handle(), LOCK_SH) != 0 ||
+        !artifact.open(QIODevice::ReadWrite) || ::flock(artifact.handle(), LOCK_EX) != 0)
+      return 1;
+    int checks_finished = 0;
+    RinkFramingControls reader;
+    reader.setReadinessCallback([&] { ++checks_finished; });
+    reader.findChild<QCheckBox*>("rinkFramingEnable")->setChecked(true);
+    reader.setGameDirectory(game.path());
+    if (!wait([&] { return checks_finished >= 2; }) || !reader.isCheckingForRun() || reader.needsRecoveryForRun()) {
+      std::cerr << "A busy calibration must keep required map validation pending for Play\n";
+      return 1;
+    }
+    artifact.close();
+    if (!wait([&] { return !reader.isCheckingForRun(); }) || reader.validateForRun().isEmpty() ||
+        reader.needsRecoveryForRun()) {
+      std::cerr << "The shared admission reader must allow the malformed map check to finish\n";
+      return 1;
+    }
+    for (const auto* name : {".hstream-stitch-recovery-pending", ".hstream-rink-recovery-pending"}) {
+      QFile pending(state + name);
+      if (!pending.open(QIODevice::WriteOnly))
+        return 1;
+      pending.close();
+      reader.checkMap(true);
+      if (!wait([&] { return reader.needsRecoveryForRun(); }) || reader.isCheckingForRun() || !pending.exists()) {
+        std::cerr << "Only an explicit operation may recover the saved calibration journal\n";
+        return 1;
+      }
+      if (!pending.remove())
+        return 1;
+    }
+    QFile pending(state + ".hstream-stitch-recovery-pending");
+    if (!pending.open(QIODevice::WriteOnly))
+      return 1;
+    pending.close();
+    reader.checkMap(true);
+    if (!wait([&] { return reader.needsRecoveryForRun(); }))
+      return 1;
+    const auto finished_before_recovery = checks_finished;
+    reader.recoverForRun();
+    if (!wait([&] { return checks_finished >= finished_before_recovery + 2; }) ||
+        !reader.isRecoveringForRun() || !pending.exists()) {
+      std::cerr << "Play must retain its recovering read through contention from another observer\n";
+      return 1;
+    }
+    admission.close();
+    if (!wait([&] { return !reader.isRecoveringForRun() && !reader.isCheckingForRun(); }) || pending.exists() ||
+        reader.validateForRun().isEmpty()) {
+      std::cerr << "Releasing the observer must let Play recover and then enforce the actual map error\n";
       return 1;
     }
   }
@@ -195,6 +262,12 @@ int main(int argc, char** argv) {
   ok &= !controls.validateForRun().isEmpty();
   anticipate->setChecked(true);
   ok &= controls.validateForRun().isEmpty();
+  contended = true;
+  const int before_contention = checks;
+  controls.checkMap(true);
+  ok &= wait([&] { return checks >= before_contention + 2; }) && controls.isCheckingForRun();
+  contended = false;
+  ok &= wait([&] { return !controls.isCheckingForRun(); }) && controls.validateForRun().isEmpty();
   controls.setCheckingSuspended(true);
   controls.setCheckingSuspended(false);
   ok &= enable->isEnabled() && !controls.isCheckingForRun() && controls.validateForRun().isEmpty();

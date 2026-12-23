@@ -26,6 +26,11 @@ class RinkFramingControls : public QWidget {
   void setCheckingSuspended(bool suspended);
   QString validateForRun();
   bool isCheckingForRun();
+  bool needsRecoveryForRun() const;
+  // Only Play holding the game claim may run the recovering map loader.
+  void recoverForRun();
+  bool isRecoveringForRun() const;
+  void cancelRunRecovery();
   QString mapReadinessMessage() const;
   QString validateSavedSettings(const YAML::Node& config) const;
   void loadConfig(const YAML::Node& defaults, const YAML::Node& user, const YAML::Node& game);
@@ -56,6 +61,8 @@ class RinkFramingControls : public QWidget {
   std::shared_ptr<MapJob> job_;
   bool check_pending_{false};
   bool map_ready_{false};
+  bool recovery_required_{false};
+  bool recovery_pending_{false};
   bool checking_suspended_{false};
   std::array<QCheckBox*, 4> choices_{};
   std::array<bool, 4> defaults_{};

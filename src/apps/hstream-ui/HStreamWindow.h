@@ -249,7 +249,7 @@ class HStreamWindow : public QMainWindow {
   void loadBaselineDefaults();
   void applyScoreboardPromptEnvironment(QProcessEnvironment& environment) const;
 
-  void startPipeline();
+  void startPipeline(QString accepted_chapter_warning = {});
   void playSourceCamera(int camera, bool play, std::optional<qint64> seek = {});
   void stopSourceCamera();
   void pollSourceCamera();
@@ -421,7 +421,7 @@ class HStreamWindow : public QMainWindow {
   void togglePreviewFocus(int tab_index);
   void setPreviewFocusMode(bool focused, int tab_index);
   void restartStage();
-  void deferPlay(const QString& message);
+  void deferPlay(const QString& message, const QString& accepted_chapter_warning);
   void maybeStartDeferredRestart();
   bool savePreset(
       bool require_rink_framing_ready = false,
@@ -585,7 +585,7 @@ class HStreamWindow : public QMainWindow {
   bool writeRinkLevelingSelection(YAML::Node& config);
   void storeProjectionParameterControls();
   void updateProjectionCompatibility();
-  bool resolveInitialProgramSources();
+  bool resolveInitialProgramSources(const std::function<bool(const QString&)>& confirm_chapters);
   bool prepareStitchingCalibrationRun(
       bool* calibration_required, hm::ui_internal::LockedStitchingCanvasConstraintCheck width_constraint_check);
   std::optional<hm::ui_internal::LockedStitchingCanvasConstraintCheck> lockStitchingCanvasConstraint(
@@ -901,6 +901,7 @@ class HStreamWindow : public QMainWindow {
   bool archive_completion_proof_pending_{false};
   qint64 operation_retirement_started_ms_{0};
   bool operation_retirement_proof_unavailable_{false};
+  bool unlaunched_play_retirement_pending_{false};
   QProcess* pipeline_process_{nullptr};
   QPushButton* start_button_{nullptr};
   QPushButton* submit_program_button_{nullptr};
@@ -1297,6 +1298,7 @@ class HStreamWindow : public QMainWindow {
   bool deferred_play_requested_{false};
   quint64 deferred_restart_pipeline_generation_{0};
   QString deferred_restart_game_id_;
+  QString deferred_play_chapter_warning_;
   std::optional<LiveRotationAuthorization> active_live_rotation_authorization_;
   std::unique_ptr<hm::stitching::LiveRotationConfigOwner> live_rotation_config_owner_;
   QString pending_finished_game_inventory_directory_;

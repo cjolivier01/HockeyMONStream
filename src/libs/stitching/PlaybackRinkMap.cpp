@@ -257,22 +257,34 @@ absl::StatusOr<std::vector<cv::Vec3d>> RinkProjectionRays(
   return transformRays(project, input.str(), columns * rows, true, true, cancelled);
 }
 
-absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMap(
+namespace {
+absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> loadPlaybackRinkMap(
     const std::filesystem::path& directory,
-    const std::function<bool()>& cancelled) {
+    const std::function<bool()>& cancelled,
+    bool* snapshot_recovery_required) {
   auto result = std::make_shared<PlaybackRinkMap>();
   RinkMapDocument document;
   std::string pto;
   MappingCanvasPlacement canvas;
   {
-    auto lock = try_lock_canvas_constraint_artifacts(directory);
+    auto lock = snapshot_recovery_required ? try_lock_canvas_constraint_snapshot(directory, snapshot_recovery_required)
+                                           : try_lock_canvas_constraint_artifacts(directory);
     if (!lock.ok())
       return lock.status();
-    if (!*lock)
-      return absl::UnavailableError("Calibration is changing; restart playback after saving the rink map");
-    auto config_lock = GameConfigTransactionLock::TryAcquire(directory.string());
-    if (!config_lock.ok())
-      return config_lock.status();
+    if (!*lock) {
+      if (snapshot_recovery_required && *snapshot_recovery_required)
+        return absl::FailedPreconditionError(
+            "Saved calibration needs transaction recovery before checking the rink map");
+      return absl::UnavailableError("Calibration is in use");
+    }
+    // The advisory snapshot already holds config and rink locks.
+    std::unique_ptr<GameConfigTransactionLock> config_lock;
+    if (!snapshot_recovery_required) {
+      auto config = GameConfigTransactionLock::TryAcquire(directory);
+      if (!config.ok())
+        return config.status();
+      config_lock = std::move(*config);
+    }
     auto saved = read_bounded_regular_file_no_follow(
         hm::game_storage::StateDirectory(directory) / "rink-map.yaml", 512 * 1024, "saved rink map");
     if (!saved.ok())
@@ -282,7 +294,11 @@ absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMap(
       return parsed.status();
     document = *parsed;
     result->source_document = *saved;
-    auto generation = stitch_artifact_preflight_generation_id_locked(directory);
+    auto generation = snapshot_recovery_required ? stitch_artifact_snapshot_generation_id_locked(directory)
+                                                 : stitch_artifact_preflight_generation_id_locked(directory);
+    // Resolve older or relocated bindings without upgrading the generation sidecar.
+    if (snapshot_recovery_required && absl::IsUnavailable(generation.status()))
+      generation = inspect_stitch_artifact_generation_id_locked(directory, cancelled);
     if (!generation.ok())
       return generation.status();
     result->hugin_generation = *generation;
@@ -365,6 +381,21 @@ absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMap(
     return rays.status();
   result->rays = std::move(*rays);
   return std::shared_ptr<const PlaybackRinkMap>(std::move(result));
+}
+
+} // namespace
+
+absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMap(
+    const std::filesystem::path& directory,
+    const std::function<bool()>& cancelled) {
+  return loadPlaybackRinkMap(directory, cancelled, nullptr);
+}
+
+absl::Status InspectPlaybackRinkMap(
+    const std::filesystem::path& directory,
+    const std::function<bool()>& cancelled,
+    bool& recovery_required) {
+  return loadPlaybackRinkMap(directory, cancelled, &recovery_required).status();
 }
 
 std::optional<double> PlaybackRinkMap::OutputRotation(const std::string& generation, unsigned width, unsigned height)

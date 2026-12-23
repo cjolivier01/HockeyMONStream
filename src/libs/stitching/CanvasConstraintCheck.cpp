@@ -2440,14 +2440,17 @@ absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> lock_canvas_constr
 }
 
 absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> try_lock_canvas_constraint_snapshot(
-    const fs::path& game_dir) {
+    const fs::path& game_dir,
+    bool* recovery_required) {
+  if (recovery_required)
+    *recovery_required = false;
   auto descriptor = lock_canvas_constraint_artifacts_impl(game_dir, /*wait=*/false, /*recover=*/false);
   if (!descriptor.ok())
     return descriptor.status();
   if (*descriptor < 0)
     return std::unique_ptr<CanvasConstraintArtifactLock>();
   auto lock = std::unique_ptr<CanvasConstraintArtifactLock>(new CanvasConstraintArtifactLock(*descriptor));
-  auto config = GameConfigTransactionLock::TryAcquireSnapshot(game_dir);
+  auto config = GameConfigTransactionLock::TryAcquireSnapshot(game_dir, recovery_required);
   if (!config.ok()) {
     if (absl::IsUnavailable(config.status()))
       return std::unique_ptr<CanvasConstraintArtifactLock>();
@@ -2457,8 +2460,11 @@ absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> try_lock_canvas_co
       transaction_snapshot_readable(hm::game_storage::StateDirectory(game_dir), TransactionJournalKind::kStitch);
   if (!readable.ok())
     return readable.status();
-  if (!*readable)
+  if (!*readable) {
+    if (recovery_required)
+      *recovery_required = true;
     return std::unique_ptr<CanvasConstraintArtifactLock>();
+  }
   lock->snapshot_config_ = std::move(*config);
   return lock;
 }

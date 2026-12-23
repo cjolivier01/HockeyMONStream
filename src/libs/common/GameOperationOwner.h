@@ -141,6 +141,13 @@ absl::Status SignalSupervisedCommand(const std::string& token, const std::string
 // Process snapshots are never shutdown authority. Missing proof stays reserved.
 absl::StatusOr<bool> LocalChildrenStopped(const std::string& token);
 absl::Status SignalLocalChildren(const std::string& token, int signal);
-absl::Status ReleaseLocal(const std::filesystem::path& game, const std::string& token, bool cleanup_complete);
+// On successful release, stopped_by_owner reports cancellation or revocation
+// observed under the same exclusive lock that retires this token.
+absl::Status ReleaseLocal(
+    const std::filesystem::path& game,
+    const std::string& token,
+    bool cleanup_complete,
+    bool wait = true,
+    bool* stopped_by_owner = nullptr);
 
 } // namespace hm::game_operation

@@ -5075,7 +5075,7 @@ HStreamWindow::HStreamWindow(QWidget* parent, const hm::ui::BackendOptions& back
   admission_poll->setInterval(baseline_config_["workflow"]["poll_interval_ms"].as<int>());
   connect(admission_poll, &QTimer::timeout, this, [this] {
     updateRunControls();
-    if (deferred_play_requested_)
+    if (deferred_play_requested_ || (deferred_restart_requested_ && operation_token_.empty()))
       maybeStartDeferredRestart();
     if (scoreboard_layout_probe_due_)
       checkScoreboardLayoutAvailability();
@@ -5508,6 +5508,11 @@ void HStreamWindow::loadBaselineDefaults() {
 }
 
 HStreamWindow::~HStreamWindow() {
+  if (rink_framing_controls_ && rink_framing_controls_->isRecoveringForRun()) {
+    // Destruction cancels and joins the check before retiring its game claim.
+    delete rink_framing_controls_;
+    rink_framing_controls_ = nullptr;
+  }
   if (scoreboard_layout_probe_) {
     scoreboard_layout_probe_->requestInterruption();
     scoreboard_layout_probe_->wait();
@@ -5518,6 +5523,7 @@ HStreamWindow::~HStreamWindow() {
   struct ForgetAdmission {
     HStreamWindow* window;
     ~ForgetAdmission() {
+      window->unlaunched_play_retirement_pending_ = false;
       window->releaseGameOperationIfStopped();
       if (!window->operation_token_.empty())
         hm::game_operation::ForgetAuthorization(window->operation_game_, window->operation_token_);
@@ -5631,6 +5637,8 @@ void HStreamWindow::closeEvent(QCloseEvent* event) {
     experiments->close();
     return;
   }
+  if (rink_framing_controls_)
+    rink_framing_controls_->cancelRunRecovery();
   deferred_play_requested_ = false;
   deferred_restart_requested_ = false;
   deferred_restart_game_id_.clear();
@@ -10646,7 +10654,7 @@ bool HStreamWindow::saveStitchingCalibrationState(
   return true;
 }
 
-bool HStreamWindow::resolveInitialProgramSources() {
+bool HStreamWindow::resolveInitialProgramSources(const std::function<bool(const QString&)>& confirm_chapters) {
   initial_program_requires_stitching_.reset();
   if (!hockeyMonProgram() || backend_.initial_launch.isEmpty())
     return true;
@@ -10689,7 +10697,7 @@ bool HStreamWindow::resolveInitialProgramSources() {
         for (const auto& path : sources.value(role).toArray())
           chapters[role.toStdString()].push_back(path.toString().toStdString());
       const auto checked = hm::stitching::ValidateCameraChapters(chapters);
-      if (!checked.ok() && !ConfirmCameraChapterWarning(this, QString::fromStdString(std::string(checked.message()))))
+      if (!checked.ok() && !confirm_chapters(QString::fromStdString(std::string(checked.message()))))
         return false;
     }
     return true;
@@ -12342,6 +12350,7 @@ bool HStreamWindow::beginGameOperation(const std::string& kind, bool* busy) {
 void HStreamWindow::releaseGameOperationIfStopped() {
   operation_retirement_proof_unavailable_ = false;
   if (operation_token_.empty() || operation_starting_ || source_camera_index_ >= 0 ||
+      (rink_framing_controls_ && rink_framing_controls_->isRecoveringForRun()) ||
       (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning) || isArchiveFinalizing() ||
       live_rotation_authorization_pending_)
     return;
@@ -12359,8 +12368,17 @@ void HStreamWindow::releaseGameOperationIfStopped() {
         operation_token_, now - operation_retirement_started_ms_ >= timeout ? SIGKILL : SIGTERM);
     return;
   }
-  const auto released = hm::game_operation::ReleaseLocal(operation_game_, operation_token_, true);
+  bool stopped_by_owner = false;
+  const auto released = hm::game_operation::ReleaseLocal(
+      operation_game_, operation_token_, true, /*wait=*/!unlaunched_play_retirement_pending_, &stopped_by_owner);
   if (released.ok()) {
+    if (unlaunched_play_retirement_pending_ && stopped_by_owner) {
+      deferred_play_requested_ = false;
+      deferred_restart_requested_ = false;
+      calibration_restart_requested_ = false;
+      preview_status_->setText("Pending playback start cancelled by game ownership");
+    }
+    unlaunched_play_retirement_pending_ = false;
     operation_game_.clear();
     operation_token_.clear();
     operation_retirement_started_ms_ = 0;
@@ -12405,7 +12423,7 @@ void HStreamWindow::requestPlay() {
   startPipeline();
 }
 
-void HStreamWindow::startPipeline() {
+void HStreamWindow::startPipeline(QString accepted_chapter_warning) {
   const auto accept_launch_controls = qScopeGuard([this] {
     if (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning)
       captureAppliedCameraControls();
@@ -12433,7 +12451,7 @@ void HStreamWindow::startPipeline() {
   bool admission_busy = false;
   if (!beginGameOperation("pipeline", &admission_busy)) {
     if (admission_busy)
-      deferPlay("Waiting for game settings to become available");
+      deferPlay("Waiting for game settings to become available", accepted_chapter_warning);
     updateRunControls();
     return;
   }
@@ -12444,13 +12462,24 @@ void HStreamWindow::startPipeline() {
       finish();
     }
   } finish_admission_start{[this] {
+    // A snapshot can enter after Claim returns. Retire an unlaunched claim
+    // without blocking Stop or the next admission poll behind that reader.
+    unlaunched_play_retirement_pending_ = !pipeline_process_ || pipeline_process_->state() == QProcess::NotRunning;
     operation_starting_ = false;
     releaseGameOperationIfStopped();
     // Startup errors update controls while admission is still held. Refresh
     // after retirement so a rejected Play immediately permits Load and Clean.
     updateRunControls();
   }};
-  if (!resolveInitialProgramSources())
+  const auto confirm_chapters = [this, &accepted_chapter_warning](const QString& warning) {
+    if (warning == accepted_chapter_warning || warning.isEmpty())
+      return true;
+    if (!ConfirmCameraChapterWarning(this, warning))
+      return false;
+    accepted_chapter_warning = warning;
+    return true;
+  };
+  if (!resolveInitialProgramSources(confirm_chapters))
     return;
   const bool initial_single_source = initial_program_requires_stitching_ == false;
   QScopedValueRollback<bool> starting_still(stitching_still_starting_, true);
@@ -12522,12 +12551,15 @@ void HStreamWindow::startPipeline() {
     }
   }
   if (rink_framing_controls_) {
-    rink_framing_controls_->setGameDirectory(gameDirectory(game_id_edit_->text().trimmed()));
+    const auto game = game_id_edit_->text().trimmed();
+    rink_framing_controls_->setGameDirectory(gameDirectory(game));
+    if (!isCalibrationRun())
+      rink_framing_controls_->recoverForRun();
     const auto error = isCalibrationRun() ? QString() : rink_framing_controls_->validateForRun();
     // validateForRun can schedule a fresh check. Inspect ownership afterwards,
     // before STARTING suspends new checks and calibration takes the same lock.
     if (rink_framing_controls_->isCheckingForRun()) {
-      deferPlay("Waiting for saved rink map validation");
+      deferPlay("Waiting for saved rink map validation", accepted_chapter_warning);
       updateRunControls();
       return;
     }
@@ -12541,7 +12573,7 @@ void HStreamWindow::startPipeline() {
     }
   }
   if (!initial_single_source && (!hockeyMonProgram() || backend_.initial_launch.isEmpty()) &&
-      !ConfirmCameraChapterWarning(this, CameraChapterWarning(gameDirectoryText().toStdString())))
+      !confirm_chapters(CameraChapterWarning(gameDirectoryText().toStdString())))
     return;
   pipeline_state_->setText("STARTING");
   if (rink_framing_controls_)
@@ -12670,7 +12702,7 @@ void HStreamWindow::startPipeline() {
     pipeline_state_->setText("STOPPED");
     if (stitching_busy) {
       calibration_restart_requested_ = active_force_reconfigure_;
-      deferPlay("Waiting for saved stitching artifacts to become available");
+      deferPlay("Waiting for saved stitching artifacts to become available", accepted_chapter_warning);
     } else {
       show_startup_error("Could not access the saved stitching artifacts. See the runtime log for details.");
     }
@@ -13305,6 +13337,8 @@ void HStreamWindow::confirmStopPipeline() {
 }
 
 void HStreamWindow::stopPipeline(bool publish_partial) {
+  if (rink_framing_controls_)
+    rink_framing_controls_->cancelRunRecovery();
   hm::diagnostics::Breadcrumb("pipeline", "stop requested");
   deferred_play_requested_ = false;
   deferred_restart_requested_ = false;
@@ -20295,7 +20329,8 @@ void HStreamWindow::updateStitchingStillPreview() {
 
 void HStreamWindow::updateRunControls() {
   if (!operation_token_.empty() && observed_cancel_token_ != operation_token_ &&
-      (source_camera_player_ || (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning)) &&
+      (source_camera_player_ || (rink_framing_controls_ && rink_framing_controls_->isRecoveringForRun()) ||
+       (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning)) &&
       hm::game_operation::CancellationRequested(operation_game_, operation_token_)) {
     observed_cancel_token_ = operation_token_;
     appendLog("Ownership stop/revocation requested; stopping the supervised operation.");
@@ -20466,7 +20501,8 @@ void HStreamWindow::updateRunControls() {
     }
     start_button_->setEnabled(
         review || reviewing_ownership_ ||
-        (!editing_defaults_ && !remote && !waiting_for_start && !isArchiveFinalizing() && !archive_recovery_blocked &&
+        (!editing_defaults_ && !remote && !waiting_for_start && !unlaunched_play_retirement_pending_ &&
+         !isArchiveFinalizing() && !archive_recovery_blocked &&
          !live_rotation_authorization_pending_ && !findChild<QDialog*>("highlightsDialog")));
   }
   if (submit_program_button_) {
@@ -20647,7 +20683,8 @@ void HStreamWindow::restartStage() {
   maybeStartDeferredRestart();
 }
 
-void HStreamWindow::deferPlay(const QString& message) {
+void HStreamWindow::deferPlay(const QString& message, const QString& accepted_chapter_warning) {
+  deferred_play_chapter_warning_ = accepted_chapter_warning;
   deferred_play_requested_ = true;
   deferred_restart_pipeline_generation_ = pipeline_run_generation_;
   deferred_restart_game_id_ = game_id_edit_->text();
@@ -20655,8 +20692,8 @@ void HStreamWindow::deferPlay(const QString& message) {
 }
 
 void HStreamWindow::maybeStartDeferredRestart() {
-  if ((!deferred_restart_requested_ && !deferred_play_requested_) || operation_starting_ || stitching_still_starting_ ||
-      live_rotation_authorization_pending_ ||
+  if ((!deferred_restart_requested_ && !deferred_play_requested_) || operation_starting_ ||
+      unlaunched_play_retirement_pending_ || stitching_still_starting_ || live_rotation_authorization_pending_ ||
       (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning) || isArchiveFinalizing()) {
     return;
   }
@@ -20678,7 +20715,7 @@ void HStreamWindow::maybeStartDeferredRestart() {
   }
   if (!ordinary_play)
     appendLog("stage restart continuing after pipeline cleanup");
-  startPipeline();
+  startPipeline(ordinary_play ? std::exchange(deferred_play_chapter_warning_, {}) : QString());
   // Revalidation can reject a queued start before its normal control refresh.
   updateRunControls();
 }
