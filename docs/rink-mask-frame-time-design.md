@@ -254,16 +254,23 @@ output epoch that was set after them. So:
   game's rotation, the launcher steps over it and the mapping writes the
   rotation it resolves into the key. The application's parser reads the
   stitcher's group alone and gave the stitcher no rotation there.
-- A structural file that writes the stitcher's group twice is walked twice by
-  the parser. The rotation stays the first group's, which is the one the
-  launcher reads by its key.
+- The element keeps its private settings as a C string, which a NUL would end
+  ahead of the launch's rotation. The parser refuses a NUL in a private
+  setting's name or value, where it refuses `=` and `;`, and the bin reads the
+  element's settings back and stops unless they are what it wrote.
 
 Before this, each of those gave the stitcher a rotation the launcher did not
 know: a rotation among the stitcher's own `properties` or `private-properties`
-outranked the launch's. `stitcher_launch_rotation_test` follows each from the
-configuration through the mapping, the parser and the bin to the element's
-settings. A launch the bin refuses has already run the rule above, so a saved
-mask of another output than the launch's goes at that launch too.
+outranked the launch's. A pipeline that writes a section twice, the stitcher's
+group for one, was and is refused before any of it
+(`Configurator::load_sub_configs`). `stitcher_launch_rotation_test` follows
+each from the configuration through that check, the mapping, the parser and
+the bin to the element's settings. It runs no `complete_configuration` and
+never starts the element: the order in which the element applies its settings
+is read from `gstvideoprep.cpp`, and a way to give the stitcher another
+rotation that the test finds has to be tried in a launch. A launch the bin or
+the parser refuses has already run the rule above, so a saved mask of another
+output than the launch's goes at that launch too.
 
 A launch at an angle six digits do not hold, with the mask at a selected time,
 still ends without playing, as it did: the stitcher's mask pass publishes the

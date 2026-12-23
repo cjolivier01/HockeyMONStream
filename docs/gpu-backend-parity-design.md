@@ -395,8 +395,7 @@ already had them.
   the stitcher's own `properties` or `private-properties` no longer outranks
   the launch's on NVIDIA: `create_hmstitcher_bin` gives the stitcher the
   rotation the launcher resolved last, so the launcher knows the output for
-  every launch. The AMD application refuses the names it reads there
-  (`CalibrationGraphSettings.cpp`).
+  every launch.
 - **The NVIDIA cleaner reads a pending solve's `status`, `stale_from`, cleanup
   mark and view edit from the launch's configuration**, so an option or overlay
   that names those stamp keys changes what it cleans, and so do user Defaults
