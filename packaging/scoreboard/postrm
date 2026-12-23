@@ -1,0 +1,19 @@
+
+# Keep configuration across removal. On purge, drop only copies whose bytes
+# still match the last installed release. Locally changed files stay usable.
+[ "$1" = purge ] || exit 0
+check_directories opt hstream configs scoreboard-layouts
+check_directories var lib hstream scoreboard-layouts legacy
+check_directories var lib hstream scoreboard-layouts base
+state=$root/var/lib/hstream/scoreboard-layouts
+active=$root/opt/hstream/configs/scoreboard-layouts
+for base in "$state/base/"*.json; do
+  [ -f "$base" ] || continue
+  file=$active/${base##*/}
+  if [ -f "$file" ] && [ ! -L "$file" ] && cmp -s -- "$base" "$file"; then
+    rm -f -- "$file"
+  fi
+done
+# A failed first configure can still hold the only copy of a legacy edit.
+rm -rf -- "$state/base"
+rmdir "$state" "$root/var/lib/hstream" "$active" 2>/dev/null || :

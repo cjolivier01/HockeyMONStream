@@ -1342,6 +1342,24 @@ print('{"ready":true}')
         (root / "lib/library.so").symlink_to("library.so.1")
         return root
 
+    def test_package_inventory_includes_effective_scoreboard_layout(self):
+        root = self.installed_fixture("layout-package")
+        active = root / "configs/scoreboard-layouts"
+        active.mkdir()
+        (active / "vallco.json").write_bytes(b"local")
+        (active / "backup.json").write_bytes(b"private")
+        files = [
+            root / "bin/hstream-runtime-worker",
+            root / "share/scoreboard-layouts/vallco.json",
+            root / "share/scoreboard-layouts/deleted.json",
+        ]
+        listing = Mock(returncode=0, stdout="\n".join(map(str, files)))
+        with (
+            patch.object(runtime_setup.shutil, "which", return_value="/usr/bin/dpkg-query"),
+            patch.object(runtime_setup.subprocess, "run", return_value=listing),
+        ):
+            self.assertEqual(runtime_setup.payload_paths(root), files + [active / "vallco.json"])
+
     def test_prepare_uses_deployment_without_copying_or_retaining_old_bytes(self):
         installation = self.installed_fixture("installed")
         owned = list(installation.rglob("*"))

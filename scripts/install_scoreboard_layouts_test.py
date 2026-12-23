@@ -1,0 +1,173 @@
+"""Upgrade real small .debs in a private, unprivileged dpkg installation."""
+
+import copy
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from install_scoreboard_layouts import merge_profile
+
+
+SCRIPTS = Path(__file__).absolute().parent
+HOOKS = SCRIPTS.parent / "packaging/scoreboard"
+FIXTURE = {
+    "name": "Test Arena",
+    "schema": "hstream-scoreboard-layout-v1",
+    "size": [160, 80],
+    "fields": {"period": {"number": {"digits": [[2, 4, 10, 15]]}}},
+}
+
+
+def sample(name, **positions):
+    profile = copy.deepcopy(FIXTURE)
+    profile["name"] = name
+    for key, x in positions.items():
+        profile["fields"][key] = {"number": {"digits": [[x, 4, 10, 15]]}}
+    return profile
+
+
+class LayoutInstallTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.tmp = Path(d.name)
+        self.root = self.tmp / "root"
+        admin = self.root / "var/lib/dpkg"
+        admin.mkdir(parents=True)
+        (admin / "status").touch()
+        self.active = self.root / "opt/hstream/configs/scoreboard-layouts"
+
+    def package(self, version, layouts, *, legacy=False):
+        tree = self.tmp / str(version)
+        control = tree / "DEBIAN"
+        control.mkdir(parents=True)
+        (control / "control").write_text(
+            f"Package: hstream\nVersion: {version}\nArchitecture: all\n"
+            "Maintainer: Test <test@example.invalid>\nDescription: test arena layouts\n"
+        )
+        prefix = tree / "opt/hstream"
+        directory = prefix / "configs/scoreboard-layouts"
+        if not legacy:
+            scripts = prefix / "scripts"
+            scripts.mkdir(parents=True)
+            for name in ("scoreboard_layout_catalog.py", "install_scoreboard_layouts.py"):
+                shutil.copyfile(SCRIPTS / name, scripts / name)
+        directory.mkdir(parents=True)
+        for name, profile in layouts.items():
+            (directory / (name + ".json")).write_text(json.dumps(profile))
+        if not legacy:
+            subprocess.run(["sh", HOOKS / "stage.sh", tree], check=True)
+        deb = tree.with_suffix(".deb")
+        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", tree, deb], check=True, capture_output=True)
+        return deb
+
+    def dpkg(self, *args):
+        result = subprocess.run(
+            ["dpkg", f"--root={self.root}", "--force-not-root", "--force-script-chrootless", *args],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def install(self, package):
+        self.dpkg("--install", package)
+
+    def test_installs_and_upgrades(self):
+        base = sample("Test Arena", home_score=4, away_score=55)
+        self.install(self.package(1, {key: base for key in ("changed", "clean", "deleted", "retired")}, legacy=True))
+        changed = self.active / "changed.json"
+        changed.write_bytes(b"locally changed old file, unknown ancestor\n")
+        changed.chmod(0o640)
+        (self.active / "deleted.json").unlink()
+        # The old package may retire this name at the same time as the transition.
+        (self.active / "retired.json").write_bytes(b"custom retired file")
+        (self.active / "other.json").write_bytes(b"unrelated venue")
+        # A private catalog is never the destination of the package.
+        home = self.root / "home/test/.config/hstream-ui"
+        home.mkdir(parents=True)
+        catalog = home / "scoreboard-layouts.json"
+        catalog.write_bytes(b"account catalog")
+
+        current = sample("Test Arena", home_score=12, away_score=64)
+        self.install(self.package(2, {key: current for key in ("changed", "clean", "deleted", "vallco", "remove")}))
+        self.assertEqual(changed.read_bytes(), b"locally changed old file, unknown ancestor\n")
+        self.assertEqual(changed.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(json.loads((self.active / "clean.json").read_bytes()), current)
+        self.assertEqual((self.active / "retired.json").read_bytes(), b"custom retired file")
+        self.assertFalse((self.active / "deleted.json").exists())
+
+        local = sample("Test Arena", home_score=15, away_score=64, home_shots=26)
+        del local["fields"]["period"]
+        clean = self.active / "clean.json"
+        clean.write_text(json.dumps(local))
+        clean.chmod(0o640)
+        os.utime(clean, (1000, 1000))
+        os.setxattr(clean, "user.layout-test", b"local")
+        (self.active / "vallco.json").unlink()
+        updated = sample("Renamed arena", home_score=19, away_score=89, away_shots=102)
+        target = self.package(3, {key: updated for key in ("changed", "clean", "vallco", "new", "deleted")})
+        self.install(target)
+        expected = sample("Renamed arena", home_score=15, away_score=89, home_shots=26, away_shots=102)
+        del expected["fields"]["period"]
+        self.assertEqual(json.loads(clean.read_bytes()), expected)
+        self.assertEqual(clean.stat().st_mode & 0o777, 0o640)
+        self.assertGreater(clean.stat().st_mtime, 1000)
+        self.assertEqual(os.getxattr(clean, "user.layout-test"), b"local")
+        self.assertEqual(changed.read_bytes(), b"locally changed old file, unknown ancestor\n")
+        self.assertEqual(json.loads((self.active / "new.json").read_bytes()), updated)
+        self.assertEqual((self.active / "other.json").read_bytes(), b"unrelated venue")
+        self.assertEqual(catalog.read_bytes(), b"account catalog")
+        for missing in ("deleted", "vallco", "remove"):
+            self.assertFalse((self.active / (missing + ".json")).exists())
+        before = clean.stat()
+        self.install(target)
+        self.assertEqual((clean.stat().st_ino, clean.stat().st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+        self.assertEqual(json.loads(clean.read_bytes()), expected)
+        self.dpkg("--purge", "hstream")
+        self.assertFalse((self.active / "new.json").exists())
+        self.assertEqual(json.loads(clean.read_bytes()), expected)
+        self.assertEqual((self.active / "other.json").read_bytes(), b"unrelated venue")
+        self.assertEqual(catalog.read_bytes(), b"account catalog")
+
+    def test_legacy_install_without_checksums_preserves_bytes(self):
+        self.install(self.package(1, {"arena": FIXTURE}, legacy=True))
+        (self.root / "var/lib/dpkg/info/hstream.md5sums").unlink()
+        arena = self.active / "arena.json"
+        original = arena.read_bytes()
+        self.install(self.package(2, {"arena": sample("Updated")}))
+        self.assertEqual(arena.read_bytes(), original)
+
+    def test_fresh_install_collision_and_symlink(self):
+        self.active.mkdir(parents=True)
+        existing = self.active / "vallco.json"
+        existing.write_bytes(b"private venue\n")
+        (self.active / "link.json").symlink_to("elsewhere.json")
+        self.install(self.package(1, {"vallco": FIXTURE, "link": FIXTURE}))
+        self.assertEqual(existing.read_bytes(), b"private venue\n")
+        self.assertEqual(os.readlink(self.active / "link.json"), "elsewhere.json")
+        self.assertFalse((self.active / "elsewhere.json").exists())
+
+    def test_configure_does_not_follow_active_directory_symlink(self):
+        private = self.tmp / "elsewhere"
+        private.mkdir()
+        self.active.parent.mkdir(parents=True)
+        self.active.symlink_to(private, target_is_directory=True)
+        with self.assertRaisesRegex(AssertionError, "symlinked or untrusted directory"):
+            self.install(self.package(1, {"arena": FIXTURE}))
+        self.assertEqual(list(private.iterdir()), [])
+
+    def test_reference_resize_local_geometry_stays_together(self):
+        base = sample("Test", home_score=4, away_score=60)
+        local = sample("Test", home_score=5, away_score=60)
+        updated = sample("Updated", home_score=8, away_score=120)
+        updated["size"] = [320, 160]
+        profile, conflicts = merge_profile(base, local, updated)
+        self.assertEqual(profile, {**local, "name": "Updated"})
+        self.assertEqual(conflicts, ["size/fields"])
+
+
+if __name__ == "__main__":
+    unittest.main()

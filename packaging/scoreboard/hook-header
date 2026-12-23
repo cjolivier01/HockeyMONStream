@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+# Maintainer hooks run as root. Only descend through directories controlled
+# by the installing account, including when dpkg operates in a private root.
+root=${DPKG_ROOT:-}
+uid=$(id -u)
+gid=$(id -g)
+check_directories() {
+  directory=$root
+  for component do
+    directory=$directory/$component
+    if [ ! -e "$directory" ] && [ ! -L "$directory" ]; then
+      return 0
+    fi
+    if [ -z "$(find -P "$directory" -maxdepth 0 -type d -uid "$uid" ! -perm -0002 \
+        \( -gid "$gid" -o ! -perm -0020 \) -print)" ]; then
+      echo "Cannot manage layouts through symlinked or untrusted directory $directory" >&2
+      exit 1
+    fi
+  done
+}

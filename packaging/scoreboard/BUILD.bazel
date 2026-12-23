@@ -1,0 +1,5 @@
+filegroup(
+    name = "maintainer_scripts",
+    srcs = ["hook-header", "preinst", "postinst", "postrm", "stage.sh"],
+    visibility = ["//scripts:__pkg__"],
+)

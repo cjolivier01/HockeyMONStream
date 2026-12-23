@@ -189,6 +189,14 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+py_test(
+    name = "install_scoreboard_layouts_test",
+    size = "small",
+    srcs = ["install_scoreboard_layouts.py", "install_scoreboard_layouts_test.py", "scoreboard_layout_catalog.py"],
+    data = ["//packaging/scoreboard:maintainer_scripts"],
+    imports = ["."],
+)
+
 # Exercises the optional offline reader with system NumPy, OpenCV and PyAV.
 sh_test(
     name = "read_scoreboard_test",
