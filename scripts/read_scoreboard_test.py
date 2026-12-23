@@ -377,8 +377,15 @@ class ScoreboardTest(unittest.TestCase):
                     image[y - 1 + dy : y + 4 + dy, 35 + dx : 40 + dx] = 230
             return field_offsets(image, layout, (0, 0))["home_penalty_1_clock"]
 
-        # A row looks 8 pixels around the game clock's offset for its colon and no farther.
-        for place, found in (((8, -8), (8, -8)), ((-8, 8), (-8, 8)), ((13, 0), (0, 0)), ((0, -13), (0, 0))):
+        # A row looks 8 pixels around the game clock's offset for its colon and no farther. Lamps of
+        # 5 x 5 that are 12 pixels away reach one pixel into their cells there, which is not a colon.
+        for place, found in (
+            ((8, -8), (8, -8)),
+            ((-8, 8), (-8, 8)),
+            ((12, 0), (0, 0)),
+            ((13, 0), (0, 0)),
+            ((0, -13), (0, 0)),
+        ):
             self.assertEqual(colons(place), found, place)
         # Of two colons as bright, the nearer. At the same distance, the upper, then the left.
         self.assertEqual(colons((-7, 0), (6, 0)), (6, 0))
@@ -406,6 +413,7 @@ class ScoreboardTest(unittest.TestCase):
         for found, others in (
             ((8, -8), ()),
             ((-8, -8), ()),
+            ((0, 0), ((-12, 0),)),
             ((0, 0), ((-13, 0),)),
             ((6, 0), ((-7, 0),)),
             ((4, -3), ((-4, 3),)),

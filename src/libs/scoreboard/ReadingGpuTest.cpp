@@ -647,6 +647,8 @@ void Rows() {
   // A row looks 8 pixels around the game clock's offset for its colon and no farther.
   follows({{8, -8}}, {8, -8}, "A colon 8 pixels right and up was not followed");
   follows({{-8, -8}}, {-8, -8}, "A colon 8 pixels left and up was not followed");
+  // Lamps of 5 x 5 that are 12 pixels away reach one pixel into their cells there, which is not a colon.
+  follows({{-12, 0}}, {0, 0}, "Followed a colon 12 pixels away");
   follows({{-13, 0}}, {0, 0}, "Followed a colon 13 pixels away");
   // Of two colons as bright, the nearer. At the same distance, the upper, then the left.
   follows({{-7, 0}, {6, 0}}, {6, 0}, "Followed the farther of two colons");
