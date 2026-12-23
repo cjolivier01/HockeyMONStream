@@ -296,8 +296,8 @@ def main():
         shown = run(cli, game, start, dict(env, HM_NO_SCOREBOARD="1"), "--stitch-rotate-degrees=5", scoreboard="1")
         assert "rotated by 5 degrees and the game's rink mask was made for 7: making the mask again." in shown, (
             shown[-4000:])
-        assert "is dropped: with the overlay on, the Program that follows asks for the corners again" in shown, (
-            shown[-4000:])
+        assert ("is dropped: with the overlay on and no scoreboard camera, the Program that follows asks for the "
+                "corners again") in shown, shown[-4000:]
         assert "HSTREAM_CALIBRATION stage=rink-mask status=complete" in shown, shown[-4000:]
         assert "AMD scoreboard requires a saved polygon" not in shown, shown[-4000:]
         assert check_restart(shown) > 0 and SHARED_GRAPH in shown, "The launch did not play after its mask"
@@ -345,8 +345,8 @@ def main():
         config.write_text(config.read_text() + "pipeline:\n  hmplaycropper:\n"
                           "    scoreboard-perspective-polygon: \"100,100,300,100,300,180,100,180\"\n")
         own = run(cli, game, start, env)
-        assert "is dropped: with the overlay on, the Program that follows asks for the corners again" in own, (
-            own[-4000:])
+        assert ("is dropped: with the overlay on and no scoreboard camera, the Program that follows asks for the "
+                "corners again") in own, own[-4000:]
         played_another(own, str(ROTATION), True)
         assert "scoreboard-perspective-polygon" not in config.read_text(), "The cropper's own polygon stayed"
         output = yaml.safe_load(config.read_text())["rink"]["stitched_output_generation"]

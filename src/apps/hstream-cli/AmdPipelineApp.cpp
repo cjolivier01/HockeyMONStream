@@ -304,17 +304,17 @@ bool RetireOutputOfAnotherRotation(
     char text[32];
     return std::string(text, std::to_chars(text, text + sizeof(text), angle).ptr);
   };
-  // With the overlay on, the Program that follows the mask asks for the
-  // corners again: said here, where the launch drops them.
+  // With the overlay on and no scoreboard camera, the Program that follows
+  // the mask asks for the corners again: said here, where the launch drops
+  // them. A scoreboard camera has no corners to choose.
   g_print(
       "The stitched output is rotated by %s degrees and the game's rink mask was made for %s: making the mask "
       "again.%s\n",
       degrees(rotation).c_str(),
       degrees(*saved).c_str(),
-      had_polygon
-          ? " The scoreboard polygon saved for that output is dropped: with the overlay on, the Program that "
-            "follows asks for the corners again at its first picture"
-          : "");
+      had_polygon ? " The scoreboard polygon saved for that output is dropped: with the overlay on and no scoreboard "
+                    "camera, the Program that follows asks for the corners again at its first picture"
+                  : "");
   return true;
 }
 
@@ -2310,7 +2310,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                     (assignment.property == "scoreboard-reselect" || assignment.property == "scoreboard-position")) {
                   g_print(
                       "runtime command failed: %s %s: this run draws the saved scoreboard on the default AMD "
-                      "runner, which can neither select nor move it; a run that records telemetry can\n",
+                      "runner, which can neither select nor move it; a run on the shared graph can: one that "
+                      "records telemetry, one whose stitched output is rotated, or one that "
+                      "HSTREAM_AMD_PROGRAM_RUNNER=streaming asks for\n",
                       assignment.element.c_str(),
                       assignment.property.c_str());
                   return absl::OkStatus();
