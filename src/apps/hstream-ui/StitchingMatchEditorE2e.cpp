@@ -650,8 +650,9 @@ int main(int argc, char** argv) {
   qint64 native_capture_sent_ms = 0;
   QSize native_capture_size;
   std::optional<qulonglong> first_capture_pts;
-  QString preview_generation, first_pixel_hash;
-  qint64 first_pixel_ms = 0;
+  QString preview_generation, first_pixel_hash, last_pixel_hash;
+  qint64 first_pixel_ms = 0, last_pixel_ms = 0;
+  int preview_pictures = 0;
   QSize first_pixel_size;
   WId preview_window = 0;
   YAML::Node report;
@@ -1046,7 +1047,7 @@ int main(int argc, char** argv) {
           return;
         }
         if (ready.captured(1) != preview_generation) {
-          // Both samples belong to one generation. A front-buffer sample accepted under the earlier one
+          // The samples belong to one generation. A front-buffer sample accepted under the earlier one
           // ends the check. A screen capture names no generation: its sampling begins again under this one.
           require(
               !native_front_capture || first_pixel_hash.isEmpty(), "Native renderer generation changed during capture");
@@ -1167,19 +1168,35 @@ int main(int argc, char** argv) {
           require(!native_front_capture, "Native front-buffer capture remains black");
           return;
         }
+        // A front-buffer capture names its presentation time, and two with advancing times and different
+        // pixels are a moving preview. A screen capture names none, so it needs three different pictures,
+        // each at least half a second after the one before: a renderer that drops late pictures can
+        // show its first picture and one more, seconds later, and then stand still.
+        const int pictures_needed = native_front_capture ? 2 : 3;
         if (first_pixel_hash.isEmpty()) {
-          first_pixel_hash = pixels.sha256;
-          first_pixel_ms = preview_elapsed.elapsed();
+          first_pixel_hash = last_pixel_hash = pixels.sha256;
+          first_pixel_ms = last_pixel_ms = preview_elapsed.elapsed();
+          preview_pictures = 1;
           first_pixel_size = image.size();
           preview_window = video->winId();
           report["preview_wait_reason"] = "Waiting for different nonblack pixels on the same current video window";
           require(
               image.save(QString::fromStdString((artifacts / "preview-first.png").string())),
               "Cannot save first preview capture");
-        } else if (preview_elapsed.elapsed() - first_pixel_ms >= 500 && pixels.sha256 != first_pixel_hash) {
+        } else if (preview_elapsed.elapsed() - last_pixel_ms >= 500 && pixels.sha256 != last_pixel_hash) {
           require(
               image.size() == first_pixel_size && video->winId() == preview_window,
               "Preview geometry changed between samples");
+          if (++preview_pictures < pictures_needed) {
+            report["preview_second_sample_separation_ms"] = preview_elapsed.elapsed() - last_pixel_ms;
+            last_pixel_hash = pixels.sha256;
+            last_pixel_ms = preview_elapsed.elapsed();
+            report["preview_wait_reason"] = "Waiting for a third different picture on the same current video window";
+            require(
+                image.save(QString::fromStdString((artifacts / "preview-second.png").string())),
+                "Cannot save second preview capture");
+            return;
+          }
           require(
               image.save(QString::fromStdString((artifacts / "preview-changing.png").string())),
               "Cannot save changing preview capture");
@@ -1188,7 +1205,9 @@ int main(int argc, char** argv) {
           report["preview_first_sha256"] = first_pixel_hash.toStdString();
           report["preview_changed_sha256"] = pixels.sha256.toStdString();
           report["preview_nonblack_fraction"] = pixels.nonblack_fraction;
-          report["preview_sample_separation_ms"] = preview_elapsed.elapsed() - first_pixel_ms;
+          report["preview_pictures"] = preview_pictures;
+          report["preview_sample_separation_ms"] = preview_elapsed.elapsed() - last_pixel_ms;
+          report["preview_sample_span_ms"] = preview_elapsed.elapsed() - first_pixel_ms;
           report["renderer_window_presentation_qualified"] = true;
           report["compositor_visibility_qualified"] = !native_front_capture;
           click(dialog, "stopStitchExperimentPreviewButton");
