@@ -11471,7 +11471,9 @@ void HStreamWindow::handleStitchingCalibrationOutput(const QString& line) {
     // still claimed and reported, as a failure of the mask.
     const bool rotation_mask = (stage == "rink-mask" || stage == "calibration") && liveRotationOwnsRinkMaskPass();
     if (rotation_mask && status == "started")
-      appendLog("the pipeline is making the turned output's rink mask; playback continues without a restart");
+      appendLog(
+          "the pipeline is making the turned output's rink mask; playback goes on when the mask is made, with no "
+          "restart");
     if (rotation_mask && status != "failed")
       return;
     // Recreated stitchers can repeat terminal milestones after playback has
