@@ -358,6 +358,9 @@ struct AmdDetector::Impl {
 };
 AmdDetector::AmdDetector(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 AmdDetector::~AmdDetector() = default;
+const std::string& AmdDetector::program_key() const {
+  return impl_->detector->program_key();
+}
 absl::StatusOr<std::unique_ptr<AmdDetector>> AmdDetector::Create(const detection::DetectorConfig& config) {
   try {
     DeviceScope device(config.device);

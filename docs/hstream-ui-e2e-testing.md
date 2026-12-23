@@ -759,6 +759,64 @@ Pin `HM_CONFIG_ROOT` to the exact product configuration and include all tracked
 configs when freezing a Bazel-shaped runtime; a test binary alone can otherwise
 resolve installed configuration.
 
+`HSTREAM_UI_E2E_VIEW_EDIT=<plan.yaml>` makes one saved-view edit on a completed
+game and plays it, with the real runner of either GPU backend
+(`SavedViewEditE2E.h`). The plan names the edit, and the case makes it through
+the Stitched controls an operator uses: the projection, its parameters, Fit
+panorama to camera coverage and the fixed field of view, Auto projection canvas,
+Auto crop, Adjust crop (Auto, Full canvas, or Manual with four trims), Max
+stitched width, the rink, its pitch and roll, Reset to rink defaults, Level rink
+(posts, the three angles typed, the dialog's own Preview, Use angles), the ice
+mask frame and Reset Controls. A control that is disabled or not shown fails the
+case. It then presses Save Preset, selects the plan's run mode with no archive,
+no DriveGPT database and Render video unchecked unless the plan says `render:
+true`, presses Play, lets `play_ms` of the recording go by once any calibration
+the run needed has completed, and presses Stop. `stop_at` names a text of the
+run's log at which the case presses Stop calibration instead, and
+`expect_status: pending` starts from a saved request, for the Play after a
+stopped or failed one. The header lists the plan's keys.
+
+The case needs `HSTREAM_UI_E2E_GAME_ID`, a private `HM_GAME_DIR` and a new
+`HSTREAM_UI_E2E_ARTIFACT_DIR`. It refuses an unset `HM_GAME_DIR`, with which the
+window would open the account's own game of that name, and
+`HSTREAM_UI_E2E_PREPARE_GAME`, which rewrites the game's metadata. Both are
+refused before a window exists. The plan is read once the window has started,
+so a malformed one leaves in the root's game what any start of the desktop
+leaves there, the window's own empty lock files. Into the
+artifact directory it writes the game's configuration before the edit, after
+Save and after Play, the window's run log and `result.json`: what each control
+held after the edit, what Save did, how the run ended, the files the game held
+after Save and every dialog the window opened that the plan did not ask for.
+
+Save is one of `reframe` (an edited view of the saved alignment was staged),
+`saved` (saved without one), `refused` (the window's reason is in `save_log`),
+`not-saved` (Save Preset was pressed and the window logged nothing),
+`nothing-to-save` (Save Preset was not offered) and `not-requested`. Play is one
+of `played`, `calibration-failed`, `stopped-in-calibration`,
+`stop-reported-as-failure` (a stop the window then logged as a failed
+calibration: the runner reported its operator's Stop as a failure), `ended` (the
+run ended by itself before it had played `play_ms`), `no-progress` (two minutes
+after the calibration the run needed, or after Play where it needed none, it had
+not played `play_ms`; a position that still advances does not renew the two
+minutes), `timeout` (the plan's `timeout_ms`), `not-started` and
+`not-requested`. A problem of the plan or of the window, a malformed plan
+included, fails the case and is listed in `problems`.
+
+The case runs with `QT_QPA_PLATFORM=offscreen`, where the runner gets a fake
+sink and no host needs a display. Give it a private `XDG_CONFIG_HOME` and
+`XDG_STATE_HOME`: the window writes its settings under the first, and its
+runner opens a diagnostics session under the second, where retention keeps
+the newest 24. Give an NVIDIA run a private `HSTREAM_RUNTIME_CACHE_DIR` as
+well: a run by hand without one stages `launch-*` directories of links under
+the account's `~/.hstream`, one for the window and one for its runner in each
+of `gst-plugin-path` and `runtime-lib-path`, and rewrites the plugin registry
+there. It does not judge the calibration:
+compare the game's projects, maps, seam and panorama before and after. A saved
+view that is kept reuses the alignment only while the game's solve settings are
+the saved ones, so the case changes nothing else before Save.
+[Saved-view edits on AMD](amd-gpu.md#saved-view-edits-on-amd) is the table it
+was written for.
+
 ### Saved-map readiness and Play ownership
 
 An optional saved-map readiness check can hold the calibration artifact lock even

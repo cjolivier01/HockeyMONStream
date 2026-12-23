@@ -531,8 +531,12 @@ cc_library(
     deps = [
         "//src/libs/common:config_path",
         "//src/libs/common:game_storage",
+        "//src/libs/stitching:canvas_constraint_check",
         "//src/libs/stitching:game_config",
+        "//src/libs/stitching:live_stitching_generation",
+        "//src/libs/stitching:stitching_reframe",
         "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
         "@com_google_absl//absl/strings",
         "@yaml-cpp",
     ],
@@ -1033,6 +1037,35 @@ cc_library(
         "//src/libs/stitching:game_config", "//src/libs/stitching:rink_mask_frame_time",
         "//src/libs/stitching:rink_mask_input_store", "//src/libs/stitching:stitching_core",
         ":calibration_graph_settings", "//src/libs/common:utils_base",
+    ],
+)
+
+# The small saved calibration the stitcher's tests load, for the tests of other packages.
+cc_library(
+    name = "saved_stitcher_test_game",
+    testonly = True,
+    hdrs = ["SavedStitcherTestGame.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = ["//src/libs/stitching:homography_maps", "@opencv_linux//:opencv"],
+)
+
+cc_library(
+    name = "amd_player_scan_graph",
+    srcs = ["AmdPlayerScanGraph.cpp"],
+    hdrs = ["AmdPlayerScanGraph.h"],
+    data = [
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    include_prefix = "hstream/src/libs/program",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_graph_plugins", ":calibration", ":calibration_graph_settings", ":launch_config", ":output_config",
+        ":va_stereo_graph_source",
+        "//src/gst-plugins/gst-fieldmask:saved_field_mask", "//src/gst-plugins/gst-hminfer:hminfer",
+        "//src/libs/common:status_macros", "//src/libs/gpu/vaapi:va_stereo_video",
+        "//src/libs/stitching:hugin_project",
     ],
 )
 
