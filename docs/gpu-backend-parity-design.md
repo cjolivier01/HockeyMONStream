@@ -1624,8 +1624,10 @@ runner gives this one:
   decimals, a start the desktop saved among them, give their exact
   difference. The times a run seeks with are cut at the nanosecond instead,
   by a parser that works in floating point, and their difference can be a
-  nanosecond long. On NVIDIA `--time-limit` takes whole seconds; the AMD
-  runners take fractions.
+  nanosecond long. Whether a run has a clip is read from the nearest
+  readings too: a clip end that reads no later than the start is refused.
+  On NVIDIA `--time-limit` takes whole seconds; the AMD runners take
+  fractions.
 - A bounded run delivers the frames whose time, counted from its first frame,
   is less than its length, and no frame after them. That is the first
   `ceil(length × rate)` frames, where the rate is the one the camera pairs
@@ -1667,7 +1669,12 @@ replaces it is bounded. Cameras that are not paired exactly, which is
 anything but two recorded playlists, cameras that no stitcher joins, and a
 graph a seek rebuilt keep the earlier stop too: the application asks for it
 when the pair that reaches the length arrives at the outputs, and that pair
-and the pairs then in the graph follow it to the encoders.
+and the pairs then in the graph follow it to the encoders. The pictures
+that have arrived are counted where a processing instance ends. A sink
+linked to the batch demux (`link-to-demux`) adds an instance beside it,
+where each pair would count twice and the readers could retire at half the
+run's pictures; no shipped configuration has such a sink, and nothing
+refuses a bound there.
 
 The count does not depend on which source frame the run begins with, and the
 two backends do not begin with the same one. For a start between two frames
