@@ -5075,6 +5075,8 @@ HStreamWindow::HStreamWindow(QWidget* parent, const hm::ui::BackendOptions& back
   admission_poll->setInterval(baseline_config_["workflow"]["poll_interval_ms"].as<int>());
   connect(admission_poll, &QTimer::timeout, this, [this] {
     updateRunControls();
+    if (deferred_play_requested_)
+      maybeStartDeferredRestart();
     if (scoreboard_layout_probe_due_)
       checkScoreboardLayoutAvailability();
   });
@@ -10301,16 +10303,24 @@ void HStreamWindow::updateProjectionCompatibility() {
 }
 
 std::optional<hm::ui_internal::LockedStitchingCanvasConstraintCheck> HStreamWindow::lockStitchingCanvasConstraint(
-    const QString& game_id) {
+    const QString& game_id, bool* busy) {
+  if (busy)
+    *busy = false;
   if (!qgetenv("HSTREAM_UI_TEST_CANVAS_CHECK").isEmpty())
     return hm::ui_internal::LockedStitchingCanvasConstraintCheck{};
   auto lock = hm::stitching::try_lock_canvas_constraint_artifacts(fs::path(gameDirectory(game_id).toStdString()));
   if (!lock.ok()) {
-    appendLog(QString("stitched-width artifact lock failed: %1").arg(lock.status().ToString().c_str()));
+    if (busy && absl::IsUnavailable(lock.status()))
+      *busy = true;
+    else
+      appendLog(QString("stitched-width artifact lock failed: %1").arg(lock.status().ToString().c_str()));
     return std::nullopt;
   }
   if (!*lock) {
-    appendLog("stitched-width compatibility check could not lock active stitching artifacts; retry after calibration");
+    if (busy)
+      *busy = true;
+    else
+      appendLog("Saved stitching artifacts are in use. Retry after the current operation finishes.");
     return std::nullopt;
   }
   return hm::ui_internal::LockedStitchingCanvasConstraintCheck{
@@ -10694,7 +10704,8 @@ bool HStreamWindow::resolveInitialProgramSources() {
   }
 }
 
-bool HStreamWindow::prepareStitchingCalibrationRun(bool* calibration_required) {
+bool HStreamWindow::prepareStitchingCalibrationRun(
+    bool* calibration_required, hm::ui_internal::LockedStitchingCanvasConstraintCheck width_constraint_check) {
   if (!calibration_required) {
     appendLog("stitching calibration setup did not provide a result destination");
     return false;
@@ -10742,9 +10753,6 @@ bool HStreamWindow::prepareStitchingCalibrationRun(bool* calibration_required) {
   bool replay_selected_frames = false;
   hm::stitching::StitchingCalibrationPlan calibration_plan;
   YAML::Node prepared_calibration_config;
-  auto width_constraint_check = lockStitchingCanvasConstraint(active_run_game_id_);
-  if (!width_constraint_check.has_value())
-    return false;
   {
     auto config_lock = hm::stitching::GameConfigTransactionLock::Acquire(config_path.parent_path().parent_path());
     if (!config_lock.ok()) {
@@ -10880,16 +10888,10 @@ bool HStreamWindow::prepareStitchingCalibrationRun(bool* calibration_required) {
     const bool frame_count_changed = !saved_frame_count_found || saved_frame_count != frame_count;
     const bool max_output_width_changed = saved_max_output_width != active_stitch_max_output_width_;
     if (!evaluateStitchingCanvasConstraint(
-            active_run_game_id_, active_stitch_max_output_width_, max_output_width_changed, &*width_constraint_check)) {
+            active_run_game_id_, active_stitch_max_output_width_, max_output_width_changed, &width_constraint_check)) {
       return false;
     }
-    const auto canvas_constraint = max_output_width_changed
-        ? (width_constraint_check.has_value() ? width_constraint_check->decision
-                                              : hm::ui_internal::decide_stitching_canvas_constraint_change(
-                                                    /*width_changed=*/true,
-                                                    /*artifacts_compatible=*/std::nullopt,
-                                                    /*requires_regeneration=*/std::nullopt))
-        : hm::ui_internal::StitchingCanvasConstraintDecision{};
+    const auto& canvas_constraint = width_constraint_check.decision;
     const bool control_point_matcher_changed = saved_control_point_matcher != active_control_point_matcher_ ||
         (saved_selection != active_control_point_selection_ || saved_resolution != active_control_point_resolution_ ||
          saved_filtering != active_control_point_filtering_);
@@ -11123,7 +11125,7 @@ bool HStreamWindow::prepareStitchingCalibrationRun(bool* calibration_required) {
       return false;
     }
   }
-  width_constraint_check.reset();
+  width_constraint_check.artifact_lock.reset();
   if (active_force_reconfigure_)
     appendLog("stitching calibration restart requested; rebuilding the complete dependency graph");
   if (saved_stitch_frame_time != active_stitch_frame_time_ || !saved_stitch_frame_time_valid) {
@@ -12291,13 +12293,18 @@ void HStreamWindow::setHighBitDepthMode(const QString& mode) {
   checkbox->second->setCheckState(mode == "1" ? Qt::Checked : mode == "0" ? Qt::Unchecked : Qt::PartiallyChecked);
 }
 
-bool HStreamWindow::beginGameOperation(const std::string& kind) {
+bool HStreamWindow::beginGameOperation(const std::string& kind, bool* busy) {
+  if (busy)
+    *busy = false;
   stopSourceCamera();
   const std::filesystem::path game =
       std::filesystem::canonical(gameDirectory(game_id_edit_->text().trimmed()).toStdString());
   auto lock = hm::game_operation::Lock::Acquire(game, false);
   if (!lock.ok()) {
-    appendLog(QString::fromStdString(lock.status().ToString()));
+    if (busy && absl::IsUnavailable(lock.status()))
+      *busy = true;
+    else
+      appendLog(QString::fromStdString(lock.status().ToString()));
     return false;
   }
   const auto existing = (*lock)->Read();
@@ -12373,6 +12380,11 @@ void HStreamWindow::requestPlay() {
     startPipeline();
     return;
   }
+  if (!reviewing_ownership_ && absl::IsUnavailable(owner.status()) && !running && !pipeline_completion_proof_pending_ &&
+      !archive_completion_proof_pending_) {
+    startPipeline();
+    return;
+  }
   if (reviewing_ownership_ || !owner.ok() || owner->has_value() || running || pipeline_completion_proof_pending_ ||
       archive_completion_proof_pending_) {
     const bool ours = !operation_token_.empty();
@@ -12416,7 +12428,12 @@ void HStreamWindow::startPipeline() {
     updateRunControls();
     return;
   }
-  if (!beginGameOperation("pipeline")) {
+  if (scoreboard_layout_probe_)
+    scoreboard_layout_probe_->requestInterruption();
+  bool admission_busy = false;
+  if (!beginGameOperation("pipeline", &admission_busy)) {
+    if (admission_busy)
+      deferPlay("Waiting for game settings to become available");
     updateRunControls();
     return;
   }
@@ -12510,11 +12527,7 @@ void HStreamWindow::startPipeline() {
     // validateForRun can schedule a fresh check. Inspect ownership afterwards,
     // before STARTING suspends new checks and calibration takes the same lock.
     if (rink_framing_controls_->isCheckingForRun()) {
-      deferred_play_requested_ = true;
-      deferred_restart_pipeline_generation_ = pipeline_run_generation_;
-      deferred_restart_game_id_ = game_id_edit_->text();
-      appendLog("pipeline start waiting for saved rink map validation to retire");
-      preview_status_->setText("Waiting for saved rink map validation");
+      deferPlay("Waiting for saved rink map validation");
       updateRunControls();
       return;
     }
@@ -12642,6 +12655,25 @@ void HStreamWindow::startPipeline() {
     appendLog(error_message);
     show_startup_error(error_message);
     updateRunControls();
+    return;
+  }
+  // An idle window can be inspecting the scoreboard or saved calibration. Take
+  // the transaction lock before creating a managed run, and pass this same
+  // lock to the planner so no reader can slip in between the two steps.
+  bool stitching_busy = false;
+  auto stitching_lock = initial_single_source
+      ? std::optional<hm::ui_internal::LockedStitchingCanvasConstraintCheck>(std::in_place)
+      : lockStitchingCanvasConstraint(active_run_game_id_, &stitching_busy);
+  if (!stitching_lock) {
+    active_run_game_id_.clear();
+    active_run_is_calibration_ = false;
+    pipeline_state_->setText("STOPPED");
+    if (stitching_busy) {
+      calibration_restart_requested_ = active_force_reconfigure_;
+      deferPlay("Waiting for saved stitching artifacts to become available");
+    } else {
+      show_startup_error("Could not access the saved stitching artifacts. See the runtime log for details.");
+    }
     return;
   }
   QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -12862,7 +12894,7 @@ void HStreamWindow::startPipeline() {
   active_stitch_max_output_width_ = stitchingMaxOutputWidth();
   active_run_autooptimizer_ = runAutooptimizer();
   bool calibration_required = false;
-  if (!prepareStitchingCalibrationRun(&calibration_required)) {
+  if (!prepareStitchingCalibrationRun(&calibration_required, std::move(*stitching_lock))) {
     abandon_archive_start("stitching setup failed");
     showStitchingCalibrationDialog();
     failStitchingCalibration(
@@ -18009,7 +18041,8 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
       scoreboard_layout_probe_->requestInterruption();
     updateScoreboardControls();
   }
-  if (game.isEmpty() || scoreboard_layout_probe_ || scoreboard_layout_game_busy_ || !scoreboard_layout_combo_->isEnabled())
+  if (game.isEmpty() || scoreboard_layout_probe_ || scoreboard_layout_game_busy_ || !operation_token_.empty() ||
+      deferred_play_requested_ || deferred_restart_requested_ || !scoreboard_layout_combo_->isEnabled())
     return;
   // The game can live on network storage. Check its calibration off the UI thread
   // and discard the result if the operator switches games or changes the camera.
@@ -18045,7 +18078,7 @@ void HStreamWindow::applyScoreboardLayoutAvailability(const absl::Status& status
   scoreboard_layout_reason_ = QString::fromStdString(std::string(status.message()));
   // A held calibration lock needs another poll when its owner releases it.
   // A generation mismatch can wait for an input change or window activation.
-  scoreboard_layout_probe_due_ = absl::IsUnavailable(status);
+  scoreboard_layout_probe_due_ = absl::IsUnavailable(status) || absl::IsCancelled(status);
   updateScoreboardControls();
 }
 
@@ -20219,7 +20252,8 @@ void HStreamWindow::updateStitchingStillPreview() {
     return;
   const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
   const auto rotation = saved_camera_controls_.find("Stitch_Rotate_Degrees");
-  const bool current = !stitching_still_starting_ && !running && saved_control_config_load_error_.isEmpty() &&
+  const bool current = !stitching_still_starting_ && !deferred_play_requested_ && !deferred_restart_requested_ &&
+      !running && saved_control_config_load_error_.isEmpty() &&
       !calibration_restart_requested_ && pending_crop_geometry_.empty() &&
       saved_stitch_frame_time_ == stitchFrameTime() &&
       saved_iteration_settings_.sync_method == stitchingIterationSettings().sync_method &&
@@ -20613,8 +20647,15 @@ void HStreamWindow::restartStage() {
   maybeStartDeferredRestart();
 }
 
+void HStreamWindow::deferPlay(const QString& message) {
+  deferred_play_requested_ = true;
+  deferred_restart_pipeline_generation_ = pipeline_run_generation_;
+  deferred_restart_game_id_ = game_id_edit_->text();
+  preview_status_->setText(message);
+}
+
 void HStreamWindow::maybeStartDeferredRestart() {
-  if ((!deferred_restart_requested_ && !deferred_play_requested_) || stitching_still_starting_ ||
+  if ((!deferred_restart_requested_ && !deferred_play_requested_) || operation_starting_ || stitching_still_starting_ ||
       live_rotation_authorization_pending_ ||
       (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning) || isArchiveFinalizing()) {
     return;
@@ -20635,9 +20676,8 @@ void HStreamWindow::maybeStartDeferredRestart() {
     updateRunControls();
     return;
   }
-  appendLog(
-      ordinary_play ? "pipeline start continuing after saved rink map validation"
-                    : "stage restart continuing after pipeline cleanup");
+  if (!ordinary_play)
+    appendLog("stage restart continuing after pipeline cleanup");
   startPipeline();
   // Revalidation can reject a queued start before its normal control refresh.
   updateRunControls();

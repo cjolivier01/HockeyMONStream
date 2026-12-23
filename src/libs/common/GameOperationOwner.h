@@ -37,6 +37,9 @@ class Lock final {
   Lock(const Lock&) = delete;
   Lock& operator=(const Lock&) = delete;
   static absl::StatusOr<std::unique_ptr<Lock>> Acquire(const std::filesystem::path& game, bool wait = true);
+  // Advisory snapshots and ownership observers share admission. A writer still
+  // excludes them, and only an exclusive holder can change the owner record.
+  static absl::StatusOr<std::unique_ptr<const Lock>> TryAcquireRead(const std::filesystem::path& game);
   // Whether the open directory `state` is the private state directory this
   // admission was taken on. Admission is taken by path, and so is whatever a
   // caller opens afterwards; a caller about to change that state through its
@@ -62,6 +65,7 @@ class Lock final {
   absl::Status Recover(const std::string& token, uint64_t expected_revision, bool force, const std::string& reason);
 
  private:
+  static absl::StatusOr<std::unique_ptr<Lock>> AcquireWithFlags(const std::filesystem::path& game, int flock_flags);
   Lock(int directory, int descriptor) : directory_(directory), descriptor_(descriptor) {}
   absl::Status Write(const Owner& owner) const;
   int directory_{-1};

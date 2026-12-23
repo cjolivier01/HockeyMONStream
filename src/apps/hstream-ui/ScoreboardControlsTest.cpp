@@ -1,4 +1,5 @@
 #include "hstream/src/libs/media/TestMp4.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "src/apps/hstream-ui/HStreamWindow.h"
 #include "src/apps/hstream-ui/ValueControlWheel.h"
 
@@ -7,6 +8,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
+#include <QtGui/QCursor>
 #include <QtGui/QEnterEvent>
 #include <QtGui/QHelpEvent>
 #include <QtGui/QImage>
@@ -200,8 +202,40 @@ int main(int argc, char** argv) {
     auto* vertical = Find<QCheckBox>(window, "scoreboardFlipVertical");
     auto* save = Find<QPushButton>(window, "savePresetButton");
     auto* manage = Find<QPushButton>(window, "scoreboardManageLayouts");
+    window.resize(1440, 900);
+    window.show();
     game->setCurrentIndex(game->findText("two"));
     Check(QTest::qWaitFor([&] { return manage->isEnabled(); }), "Saved scoreboard frame did not enable Manage");
+    {
+      // The scoreboard and saved still workers hold this snapshot while checking calibration.
+      // Poll ownership before the read finishes, as happens with large maps on network storage.
+      auto* play = Find<QPushButton>(window, "startPipelineButton");
+      auto* notice = Find<QLabel>(window, "gameOwnershipNotice");
+      auto* poll = Find<QTimer>(window, "gameOperationPoll");
+      std::unique_ptr<hm::stitching::CanvasConstraintArtifactLock> snapshot;
+      Check(
+          QTest::qWaitFor([&] {
+            if (HStreamWindowTestAccess::layoutProbeRunning(window))
+              return false;
+            auto attempt = hm::stitching::try_lock_canvas_constraint_snapshot(root.filePath("games/two").toStdString());
+            if (attempt.ok())
+              snapshot = std::move(*attempt);
+            return snapshot != nullptr;
+          }),
+          "Cannot take the scoreboard calibration snapshot");
+      Check(manage->isVisible() && play->text() == "Play" && !notice->isVisible(), "Game must start idle");
+      const QPoint position = manage->mapTo(&window, QPoint());
+      for (QPushButton* control : {play, manage}) {
+        QCursor::setPos(control->mapToGlobal(control->rect().center()));
+        Check(QMetaObject::invokeMethod(poll, "timeout", Qt::DirectConnection), "Cannot poll game ownership");
+        QApplication::processEvents();
+        Check(play->text() == "Play" && !notice->isVisible(), "A calibration read was shown as a game owner");
+        Check(
+            manage->isEnabled() && manage->mapTo(&window, QPoint()) == position,
+            "An ownership poll moved or disabled Manage while reading calibration");
+      }
+    }
+    window.hide();
     const auto hoverManage = [&] {
       const auto center = manage->rect().center();
       QEvent leave(QEvent::Leave);

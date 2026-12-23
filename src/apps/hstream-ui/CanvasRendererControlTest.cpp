@@ -282,10 +282,8 @@ int main(int argc, char** argv) {
     pane->setMaximumHeight(QWIDGETSIZE_MAX);
   }
 
-  // The idle state, as a status poll gives it. A poll that finds the game's admission lock taken
-  // reports the game busy ("Checking game ownership") and fences the next-run inputs until the
-  // next poll, and the window's own background reads take that lock now and then. Poll again
-  // until the mapping backend is free, so that a check of the idle state reads that state.
+  // A poll that overlaps an exclusive transaction fences next-run inputs until the next
+  // poll. Wait for the mapping backend to reflect the idle game before testing the renderer.
   const auto idle = [&] {
     for (int attempt = 0; attempt < 100 && !backend->isEnabled(); ++attempt) {
       QThread::msleep(20);

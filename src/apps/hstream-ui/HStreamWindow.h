@@ -421,6 +421,7 @@ class HStreamWindow : public QMainWindow {
   void togglePreviewFocus(int tab_index);
   void setPreviewFocusMode(bool focused, int tab_index);
   void restartStage();
+  void deferPlay(const QString& message);
   void maybeStartDeferredRestart();
   bool savePreset(
       bool require_rink_framing_ready = false,
@@ -585,9 +586,10 @@ class HStreamWindow : public QMainWindow {
   void storeProjectionParameterControls();
   void updateProjectionCompatibility();
   bool resolveInitialProgramSources();
-  bool prepareStitchingCalibrationRun(bool* calibration_required);
+  bool prepareStitchingCalibrationRun(
+      bool* calibration_required, hm::ui_internal::LockedStitchingCanvasConstraintCheck width_constraint_check);
   std::optional<hm::ui_internal::LockedStitchingCanvasConstraintCheck> lockStitchingCanvasConstraint(
-      const QString& game_id);
+      const QString& game_id, bool* busy = nullptr);
   bool evaluateStitchingCanvasConstraint(
       const QString& game_id,
       int max_output_width,
@@ -888,7 +890,7 @@ class HStreamWindow : public QMainWindow {
   std::vector<bool> normal_associated_controls_visible_;
   std::vector<QWidget*> focus_hidden_widgets_;
   QVBoxLayout* output_list_{nullptr};
-  bool beginGameOperation(const std::string& kind);
+  bool beginGameOperation(const std::string& kind, bool* busy = nullptr);
   void requestPlay();
   std::string observed_cancel_token_;
   void releaseGameOperationIfStopped();

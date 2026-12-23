@@ -2385,7 +2385,7 @@ absl::Status ValidateStitchProjectionFraming(
 }
 
 struct GameConfigLock::Admission {
-  std::unique_ptr<hm::game_operation::Lock> lock;
+  std::unique_ptr<const hm::game_operation::Lock> lock;
 };
 
 GameConfigLock::GameConfigLock(int descriptor, std::unique_ptr<Admission> admission)
@@ -2500,7 +2500,7 @@ absl::StatusOr<std::unique_ptr<GameConfigLock>> GameConfigLock::TryAcquire(
   std::error_code error;
   if (!fs::is_directory(game_dir, error) || error)
     return absl::NotFoundError("Cannot lock config outside an existing game directory: " + game_dir.string());
-  auto authorization = advisory_read ? hm::game_operation::Lock::Acquire(game_dir, false)
+  auto authorization = advisory_read ? hm::game_operation::Lock::TryAcquireRead(game_dir)
                                      : hm::game_operation::Mutation(game_dir, false);
   if (!authorization.ok())
     return authorization.status();

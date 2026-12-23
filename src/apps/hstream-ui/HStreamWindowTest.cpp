@@ -892,7 +892,8 @@ for line in sys.stdin:
     window->active_force_reconfigure_ = false;
     freezeCalibrationControls(window);
     bool required = false;
-    const bool prepared = window->prepareStitchingCalibrationRun(&required);
+    auto lock = window->lockStitchingCanvasConstraint(window->active_run_game_id_);
+    const bool prepared = lock && window->prepareStitchingCalibrationRun(&required, std::move(*lock));
     window->active_run_game_id_ = prior_game;
     return prepared;
   }
@@ -2629,14 +2630,9 @@ T* require_child(HStreamWindow* window, const char* name) {
   return child;
 }
 
-// The window polls the game's admission and does not wait for its lock. A poll
-// that finds the lock taken, or an owner, shows the game as locked until the
-// next poll: "BUSY: game locked", Review ownership where Play was, and Create /
-// Load, Save and most controls disabled. One of the window's own background
-// readers can hold the lock at that moment, so the state can be wrong for a
-// poll interval, and a click made then does nothing or opens the ownership
-// dialog. Where the admission can be inspected and has no owner, this waits
-// for the poll that says so.
+// A poll during an exclusive transaction, or before an owner releases its
+// claim, can leave the controls fenced until the next poll. Once admission
+// can be inspected and has no owner, wait for the toolbar to catch up.
 void await_admission_poll(QAbstractButton* button) {
   auto* window = dynamic_cast<HStreamWindow*>(button->window());
   if (!window || !window->pipelineStateText().startsWith("BUSY:"))
@@ -6473,6 +6469,70 @@ bool test_deferred_play_validation(HStreamWindow* window) {
           return false;
       }
     }
+  }
+  // The previous Play wrote its resolved controls. Complete that calibration
+  // in this private fake-runner game, then change only the telemetry option.
+  const fs::path directory(window->gameDirectoryText().toStdString());
+  const fs::path config_path = directory / "_hockeymon/config.yaml";
+  const auto original = YAML::LoadFile(config_path.string());
+  auto complete = YAML::Clone(original);
+  auto calibration = complete["hstream_ui"]["stitching_calibration"];
+  calibration["status"] = "complete";
+  calibration.remove("stale_from");
+  calibration.remove("artifacts_invalidated");
+  auto* telemetry = require_child<QCheckBox>(window, "drivegptCsvCheck");
+  if (!telemetry)
+    return false;
+  const bool capture = telemetry->isChecked();
+  const absl::Cleanup restore = [&] {
+    activate(stop);
+    telemetry->setChecked(capture);
+    std::ofstream(config_path) << YAML::Dump(original) << '\n';
+  };
+  std::ofstream(config_path) << YAML::Dump(complete) << '\n';
+  telemetry->setChecked(!capture);
+  // A scoreboard snapshot holds both the artifact and admission locks. A
+  // reader retiring just its artifact lock can instead race the planner after
+  // Play has already obtained game ownership. Exercise both interleavings.
+  for (const bool snapshot : {true, false}) {
+    const auto log_start = window->completeLogText().size();
+    for (const bool cancel : {true, false}) {
+      std::unique_ptr<hm::stitching::CanvasConstraintArtifactLock> reader;
+      const bool locked = wait([&] {
+        auto lock = snapshot ? hm::stitching::try_lock_canvas_constraint_snapshot(directory)
+                             : hm::stitching::try_lock_canvas_constraint_artifacts(directory);
+        if (lock.ok())
+          reader = std::move(*lock);
+        return reader != nullptr;
+      });
+      if (!expect(locked, "Hold a real stitching reader during Play"))
+        return false;
+      start->click();
+      if (!expect(HStreamWindowTestAccess::pipelineStartPending(window) && stop->isEnabled() &&
+                      !window->completeLogText().mid(log_start).contains("pipeline command "),
+                  "One Play must wait for the reader before launching"))
+        return false;
+      if (cancel) {
+        stop->click();
+        if (!expect(!HStreamWindowTestAccess::pipelineStartPending(window),
+                    "Stop must cancel Play while a reader owns the artifacts"))
+          return false;
+      }
+    }
+    if (!expect(wait([&] { return window->pipelineStateText() == "PLAYING"; }),
+                "Releasing the reader must resume normal Play without another click"))
+      return false;
+    const auto log = window->completeLogText().mid(log_start);
+    if (!expect(log.count("pipeline command ") == 1 && !log.contains("stitching calibration required:") &&
+                    !log.contains("stitching calibration failed:") &&
+                    YAML::LoadFile(config_path.string())["hstream_ui"]["stitching_calibration"]["status"]
+                            .as<std::string>() == "complete",
+                "A telemetry-only edit with a busy reader must reuse the completed calibration"))
+      return false;
+    activate(stop);
+    if (!expect(wait([&] { return window->pipelineStateText() == "STOPPED" && start->isEnabled(); }),
+                "Retire the private runner before the next reader"))
+      return false;
   }
   return true;
 }

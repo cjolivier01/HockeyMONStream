@@ -7,6 +7,11 @@ once they have checked that the work has stopped. Review opens **Game is busy**.
 If cleanup finishes between display and click, Review still opens the dialog.
 The next Play is a separate action.
 
+Ownership and cancellation polls take a shared admission lock. The scoreboard
+and saved stitching preview can hold the same lock while reading a calibration
+snapshot, so a slow read keeps the toolbar in its current state. Admission
+changes and game mutations still take the exclusive lock.
+
 The desktop dialog reports the operation, ID, host, PID, ownership start, record
 update, boot ID, process start ticks, workflow directory and cancellation intent.
 On the recorded local host it checks the boot and `/proc` process identity and

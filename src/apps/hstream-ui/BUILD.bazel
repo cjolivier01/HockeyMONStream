@@ -2127,6 +2127,7 @@ cc_test(
         ":hstream_window",
         ":value_control_wheel",
         "//src/libs/media:test_mp4",
+        "//src/libs/stitching:canvas_constraint_check",
         "@qt//:qt_test",
         "@qt//:qt_widgets",
         "@yaml-cpp",

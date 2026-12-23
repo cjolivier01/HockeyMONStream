@@ -627,6 +627,9 @@ resolve installed configuration.
 An optional saved-map readiness check can hold the calibration artifact lock even
 when rink-aware framing is off. Cancellation does not release that ownership;
 Play and Restart wait asynchronously for the worker to finish before admission.
+The idle scoreboard layout check also holds a read snapshot. Play interrupts
+that check and retries busy game admission or stitching artifacts on the
+admission poll. It reserves its calibration lock before opening a managed run.
 Repeated Play cannot create another launch, and Stop, closing the window, a game
 change or a newer pipeline generation cancels the pending request.
 
@@ -634,7 +637,9 @@ change or a newer pipeline generation cancels the pending request.
 and checks that readiness retains ownership while the GUI continues processing
 timers. The full `hstream_ui_test` uses the same lock with a fake runner to check
 one deferred launch, repeated Play, Stop, game changes and generation fencing.
-Players settings remain editable while Play waits. If those edits fail validation
+The focused case also holds a scoreboard snapshot and the stitching lock separately,
+toggles telemetry, and checks that releasing the reader starts Program with
+the completed calibration. Players settings remain editable while Play waits. If those edits fail validation
 after readiness retires, the waiting message and control lock must retire too.
 Correcting the settings must permit one new Play without an intervening Stop.
 `HSTREAM_UI_TEST_DEFERRED_PLAY_VALIDATION_ONLY=1` runs that focused fake-runner

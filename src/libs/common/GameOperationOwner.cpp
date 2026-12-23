@@ -193,6 +193,14 @@ absl::StatusOr<bool> Lock::LockedOn(int descriptor) const {
 }
 
 absl::StatusOr<std::unique_ptr<Lock>> Lock::Acquire(const std::filesystem::path& game, bool wait) {
+  return AcquireWithFlags(game, LOCK_EX | (wait ? 0 : LOCK_NB));
+}
+
+absl::StatusOr<std::unique_ptr<const Lock>> Lock::TryAcquireRead(const std::filesystem::path& game) {
+  return AcquireWithFlags(game, LOCK_SH | LOCK_NB);
+}
+
+absl::StatusOr<std::unique_ptr<Lock>> Lock::AcquireWithFlags(const std::filesystem::path& game, int flock_flags) {
   auto status = game_storage::EnsureStateDirectory(game);
   if (!status.ok())
     return status;
@@ -210,7 +218,7 @@ absl::StatusOr<std::unique_ptr<Lock>> Lock::Acquire(const std::filesystem::path&
   struct stat metadata{};
   if (::fstat(descriptor, &metadata) != 0 || !S_ISREG(metadata.st_mode))
     return absl::FailedPreconditionError("Game admission lock is not a regular file");
-  while (::flock(descriptor, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0) {
+  while (::flock(descriptor, flock_flags) != 0) {
     if (errno == EINTR)
       continue;
     if (errno == EWOULDBLOCK || errno == EAGAIN)
@@ -415,7 +423,7 @@ absl::StatusOr<std::optional<Owner>> Inspect(const std::filesystem::path& game) 
   std::error_code error;
   if (!std::filesystem::exists(game_storage::StateDirectory(game), error) && !error)
     return std::optional<Owner>{};
-  auto lock = Lock::Acquire(game, false);
+  auto lock = Lock::TryAcquireRead(game);
   return lock.ok() ? (*lock)->Read() : absl::StatusOr<std::optional<Owner>>(lock.status());
 }
 
@@ -423,7 +431,7 @@ absl::StatusOr<RecoveryInfo> InspectRecovery(const std::filesystem::path& game) 
   std::error_code error;
   if (!std::filesystem::exists(game_storage::StateDirectory(game), error) && !error)
     return RecoveryInfo{};
-  auto lock = Lock::Acquire(game, false);
+  auto lock = Lock::TryAcquireRead(game);
   if (!lock.ok())
     return lock.status();
   auto owner = (*lock)->Read();
@@ -609,7 +617,7 @@ void ForgetAuthorization(const std::filesystem::path& game, const std::string& t
 }
 
 bool CancellationRequested(const std::filesystem::path& game, const std::string& token) {
-  const auto lock = Lock::Acquire(game, false);
+  const auto lock = Lock::TryAcquireRead(game);
   if (!lock.ok())
     return false;
   const auto abandoned = (*lock)->Revoked(token);
