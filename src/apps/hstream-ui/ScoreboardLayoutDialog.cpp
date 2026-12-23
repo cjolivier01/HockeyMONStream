@@ -193,6 +193,7 @@ struct ScoreboardLayoutDialog::Editor {
     validationWarning = warning;
   }
   QSpinBox* coords[4];
+  QSpinBox* registrationRadius;
   QTimer debounce;
   QProcess* preview{};
   QByteArray frameBytes;
@@ -255,6 +256,8 @@ struct ScoreboardLayoutDialog::Editor {
         {"name", name->text().trimmed()},
         {"size", QJsonArray{reference.width(), reference.height()}},
         {"fields", fields}};
+    if (registrationRadius->value())
+      value["clock_registration_radius"] = registrationRadius->value();
     if (illumination->currentData() == "red")
       value["illumination"] = "red";
     return value;
@@ -388,6 +391,12 @@ void ScoreboardLayoutDialog::Editor::build() {
   illumination->addItem("Red LEDs", "red");
   illumination->setToolTip("Use red LEDs to distinguish lit red segments from white reflections.");
   form->addRow("Display lights", illumination);
+  registrationRadius = new QSpinBox;
+  registrationRadius->setObjectName("layoutRegistrationRadius");
+  registrationRadius->setRange(0, 32);
+  registrationRadius->setToolTip(
+      "Search this far from the game clock separators to align all reading boxes on each frame. Zero turns alignment off.");
+  form->addRow("Clock alignment radius (px)", registrationRadius);
   field = new QComboBox;
   field->setObjectName("layoutField");
   field->setEditable(true);
@@ -490,6 +499,10 @@ void ScoreboardLayoutDialog::Editor::build() {
       profiles->setCurrentIndex(profiles->findData(key));
   });
   QObject::connect(name, &QLineEdit::textEdited, dialog, [this] {
+    dirty = true;
+    schedulePreview();
+  });
+  QObject::connect(registrationRadius, &QSpinBox::valueChanged, dialog, [this] {
     dirty = true;
     schedulePreview();
   });
@@ -620,6 +633,11 @@ void ScoreboardLayoutDialog::Editor::select(const QString& selected) {
   const auto size = value["size"].toArray();
   reference = {size.at(0).toInt(), size.at(1).toInt()};
   fields = value["fields"].toObject();
+  {
+    const QSignalBlocker blocker(registrationRadius);
+    registrationRadius->setValue(value["clock_registration_radius"].toInt());
+  }
+  canvas->setRegistrationOffset({});
   illumination->setCurrentIndex(illumination->findData(value["illumination"].toString()));
   dirty = false;
   display();
@@ -632,6 +650,9 @@ void ScoreboardLayoutDialog::Editor::create(bool copy) {
   frozen = false;
   profiles->setCurrentIndex(-1);
   if (!copy) {
+    const QSignalBlocker blocker(registrationRadius);
+    registrationRadius->setValue(0);
+    canvas->setRegistrationOffset({});
     illumination->setCurrentIndex(0);
     name->clear();
     fields = {};
@@ -662,6 +683,7 @@ void ScoreboardLayoutDialog::Editor::display() {
   field->setCurrentText(!fields.isEmpty() && !fields.contains("home_score") ? fields.begin().key() : "home_score");
   name->setReadOnly(frozen);
   illumination->setEnabled(!frozen);
+  registrationRadius->setEnabled(!frozen);
   canvas->editable = !frozen;
   canvas->setCursor(frozen ? Qt::ArrowCursor : Qt::CrossCursor);
   useForRink->setChecked(false);
@@ -836,6 +858,7 @@ void ScoreboardLayoutDialog::Editor::showFrame() {
   stopPreview();
   frameBytes.clear();
   canvas->board = {};
+  canvas->setRegistrationOffset({});
   canvas->update();
   readings->clear();
   QImage image;
@@ -933,6 +956,8 @@ void ScoreboardLayoutDialog::Editor::loadGameFrame() {
 void ScoreboardLayoutDialog::Editor::schedulePreview() {
   stopPreview();
   readings->clear();
+  if (!registrationRadius->value() || !fields.contains("game_clock"))
+    canvas->setRegistrationOffset({});
   if (fields.isEmpty())
     showValidation({});
   if (frameBytes.isEmpty() || fields.isEmpty())
@@ -963,6 +988,8 @@ void ScoreboardLayoutDialog::Editor::recognize() {
       complete[it.key()] = patterns;
   }
   showValidation(validation);
+  if (!complete.contains("game_clock"))
+    canvas->setRegistrationOffset({});
   if (complete.isEmpty()) {
     readings->clear();
     return;
@@ -975,6 +1002,7 @@ void ScoreboardLayoutDialog::Editor::recognize() {
       return;
     preview = nullptr;
     task->deleteLater();
+    canvas->setRegistrationOffset({});
     readings->setPlainText(error);
   };
   QObject::connect(
@@ -988,6 +1016,11 @@ void ScoreboardLayoutDialog::Editor::recognize() {
       fail(error.isEmpty() ? "Invalid reading response." : error);
       return;
     }
+    const auto offset = reply["offset"].toArray();
+    const int radius = registrationRadius->value();
+    const int x = offset.at(0).toInt(radius + 1), y = offset.at(1).toInt(radius + 1);
+    canvas->setRegistrationOffset(
+        offset.size() == 2 && x >= -radius && x <= radius && y >= -radius && y <= radius ? QPoint(x, y) : QPoint());
     const auto values = reply["fields"].toObject();
     QStringList rows;
     for (auto it = values.begin(); it != values.end(); ++it) {

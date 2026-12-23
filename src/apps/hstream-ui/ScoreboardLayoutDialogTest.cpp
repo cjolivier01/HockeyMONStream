@@ -229,6 +229,80 @@ void checkInteractiveEditing(const QString& helper, const QString& installed, co
       widget<QComboBox>(source, "layoutCell")->currentText().contains("(5, 5)   24 × 44"),
       "Editing the clone altered its source");
 }
+void checkRegistrationPreview(const QString& actualTool) {
+  QTemporaryDir files;
+  const auto tool = files.filePath("layout-tool"), frame = files.filePath("board.png");
+  const auto write = [](const QString& path, const QByteArray& bytes) {
+    QFile f(path);
+    check(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size(), "Cannot write " + path);
+  };
+  write(files.filePath("registered.json"), R"({"schema":"hstream-scoreboard-layout-v1","name":"Registered",
+    "size":[110,58],"clock_registration_radius":12,"fields":{
+    "period":{"number":{"digits":[[5,5,24,44]]}},
+    "game_clock":{"m:ss":{"digits":[[30,4,6,16],[42,4,6,16],[50,4,6,16]],"dots":[[38,7,2,2],[38,13,2,2]]}}}})");
+  // Control the asynchronous reading response independently of recognition accuracy.
+  write(tool, R"(#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1] == "preview":
+    radius = json.load(sys.stdin)["profile"].get("clock_registration_radius", 0)
+    print(json.dumps({"fields": {"period": radius}, "offset": [8,4] if radius else [0,0]}))
+else:
+    os.execv(sys.argv[0] + "-real", [sys.argv[0] + "-real", *sys.argv[1:]])
+)");
+  check(
+      QFile::link(actualTool, tool + "-real") &&
+          QFile::setPermissions(tool, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner),
+      "Cannot install preview fixture");
+  QImage image(110, 58, QImage::Format_RGB32);
+  image.fill(Qt::black);
+  QPainter paint(&image);
+  paint.fillRect(88, 34, 4, 4, Qt::green);
+  paint.end();
+  check(image.save(frame), "Cannot save registration frame");
+  ScoreboardLayoutDialog editor(tool, files.path(), "registered", {}, {}, {});
+  editor.addBoardImages({frame});
+  editor.show();
+  auto* canvas = widget<QWidget>(editor, "scoreboardLayoutCanvas");
+  auto* radius = widget<QSpinBox>(editor, "layoutRegistrationRadius");
+  const auto pixel = [&](int x, int y) { return canvas->grab().toImage().pixelColor(canvasPoint(canvas, {x, y})); };
+  waitFor(editor, "period    12");
+  check(
+      !radius->isEnabled() && radius->value() == 12 && pixel(82, 32) == Qt::green && pixel(90, 36) == Qt::black,
+      "Installed layout did not show the registered pixels beneath nominal boxes");
+  widget<QPushButton>(editor, "layoutClone")->click();
+  check(radius->isEnabled() && radius->value() == 12, "Clone lost alignment radius");
+  widget<QComboBox>(editor, "layoutField")->setCurrentText("period");
+  mouse(canvas, QEvent::MouseButtonPress, canvasPoint(canvas, {15, 24}));
+  radius->setValue(0);
+  waitFor(editor, "period    0");
+  check(pixel(82, 32) == Qt::green, "Registration update moved the image mid-gesture");
+  mouse(canvas, QEvent::MouseMove, canvasPoint(canvas, {20, 26}));
+  mouse(canvas, QEvent::MouseButtonRelease, canvasPoint(canvas, {20, 26}));
+  check(
+      pixel(90, 36) == Qt::green && widget<QComboBox>(editor, "layoutCell")->currentText().contains("(10, 7)"),
+      "Releasing the gesture did not restore the raw frame and save nominal coordinates");
+  radius->setValue(9);
+  QWheelEvent wheel(
+      QPointF(1, 1), QPointF(1, 1), QPoint(0, -30), QPoint(), Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+  QApplication::sendEvent(radius, &wheel);
+  check(radius->value() == 9, "Wheel changed alignment radius");
+  widget<QPushButton>(editor, "layoutSave")->click();
+  check(editor.result() == QDialog::Accepted, widget<QLabel>(editor, "layoutStatus")->text());
+  ScoreboardLayoutDialog saved(tool, files.path(), editor.selection(), {}, {}, {});
+  auto* savedRadius = widget<QSpinBox>(saved, "layoutRegistrationRadius");
+  check(savedRadius->value() == 9, "Adjusted alignment radius was not saved");
+  savedRadius->setValue(0);
+  widget<QPushButton>(saved, "layoutSave")->click();
+  QString error;
+  const auto profile = scoreboardLayoutCatalog(actualTool, &error)["catalog"]
+                           .toObject()["layouts"]
+                           .toObject()[editor.selection().mid(8)]
+                           .toObject();
+  check(
+      saved.result() == QDialog::Accepted && error.isEmpty() && !profile.isEmpty() &&
+          !profile.contains("clock_registration_radius"),
+      "Switching alignment off left an active radius in the saved layout");
+}
 } // namespace
 int main(int argc, char** argv) {
   try {
@@ -239,8 +313,22 @@ int main(int argc, char** argv) {
     check(root.isValid(), "Cannot create test home");
     qputenv("HOME", root.path().toUtf8());
     const QString helper = scoreboardLayoutTool({});
-    checkLayoutReload(helper);
     const QString installed = QFileInfo(argv[1]).dir().filePath("scoreboard-layouts");
+    if (const auto frame = qEnvironmentVariable("HSTREAM_LAYOUT_REGISTRATION_FRAME"); !frame.isEmpty()) {
+      ScoreboardLayoutDialog capture(helper, installed, "vallco", {}, {}, {});
+      capture.resize(1200, 800);
+      capture.show();
+      capture.addBoardImages({frame});
+      widget<QPushButton>(capture, "layoutClone")->click();
+      widget<QComboBox>(capture, "layoutField")->setCurrentText("game_clock");
+      widget<QSpinBox>(capture, "layoutRegistrationRadius")->setValue(16);
+      waitFor(capture, "game clock    ");
+      check(
+          capture.grab().save(qEnvironmentVariable("HSTREAM_LAYOUT_REGISTRATION_SCREENSHOT")),
+          "Cannot save editor capture");
+      return 0;
+    }
+    checkLayoutReload(helper);
     const auto lit = root.filePath("occupied.png"), blank = root.filePath("empty.png");
     makeBoard(lit, true);
     makeBoard(blank, false);
@@ -412,6 +500,7 @@ int main(int argc, char** argv) {
         names.result() == QDialog::Accepted && names.selection() == "managed:home-arena-copy",
         "Clearing the rink default prevented saving the retained draft");
     checkInteractiveEditing(helper, installed, lit);
+    checkRegistrationPreview(helper);
     // Simulate an upgrade that adds a factory layout after the personal layout was saved.
     const auto upgraded = root.filePath("upgraded-layouts");
     check(QDir().mkpath(upgraded) &&

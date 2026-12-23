@@ -27,6 +27,7 @@ class ScoreboardBoxCanvas final : public QWidget {
   std::function<void()> remove;
   void setBoxes(const QJsonObject& fields, ScoreboardBoxId id, QString label);
   void cancelGesture();
+  void setRegistrationOffset(QPoint offset);
   const ScoreboardBoxId& selection() const {
     return selected_;
   }
@@ -57,11 +58,13 @@ class ScoreboardBoxCanvas final : public QWidget {
     QRect original, preview;
     Qt::Edges edges;
     std::vector<ScoreboardBoxId> hits;
+    QPoint registrationOffset;
     bool moved = false;
   };
   std::vector<Box> boxes_;
   ScoreboardBoxId selected_;
   QString label_;
+  QPoint registrationOffset_;
   std::optional<Gesture> gesture_;
   std::vector<ScoreboardBoxId> last_hits_;
   QPointF last_click_;

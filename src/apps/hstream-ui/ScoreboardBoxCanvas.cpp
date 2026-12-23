@@ -43,6 +43,12 @@ void ScoreboardBoxCanvas::setBoxes(const QJsonObject& fields, ScoreboardBoxId id
   }
   update();
 }
+void ScoreboardBoxCanvas::setRegistrationOffset(QPoint offset) {
+  if (offset != registrationOffset_) {
+    registrationOffset_ = offset;
+    update();
+  }
+}
 void ScoreboardBoxCanvas::cancelGesture() {
   gesture_.reset();
   last_hits_.clear();
@@ -120,7 +126,14 @@ void ScoreboardBoxCanvas::paintEvent(QPaintEvent*) {
   }
   const auto a = area();
   p.setRenderHint(QPainter::SmoothPixmapTransform);
-  p.drawImage(a, board);
+  // Rectangles and mouse coordinates stay in the saved layout. A positive
+  // reading offset samples farther right/down, so move the image left/up.
+  const auto offset = gesture_ ? gesture_->registrationOffset : registrationOffset_;
+  p.save();
+  p.setClipRect(a);
+  p.drawImage(
+      a.translated(-offset.x() * a.width() / reference.width(), -offset.y() * a.height() / reference.height()), board);
+  p.restore();
   const auto draw = [&](QRect r, QColor color, int stroke) {
     p.setPen(QPen(color, stroke));
     p.setBrush(Qt::NoBrush);
@@ -175,7 +188,7 @@ void ScoreboardBoxCanvas::mousePressEvent(QMouseEvent* e) {
     select(hits.front());
   const auto box = selectedRect();
   const auto action = edges ? Action::Resize : hits.empty() ? Action::Draw : Action::Move;
-  gesture_ = Gesture{action, pos, boardPixel(pos), box, box, edges, hits};
+  gesture_ = Gesture{action, pos, boardPixel(pos), box, box, edges, hits, registrationOffset_};
   e->accept();
 }
 void ScoreboardBoxCanvas::previewAt(QPointF pos) {
