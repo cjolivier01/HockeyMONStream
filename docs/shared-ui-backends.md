@@ -25,8 +25,8 @@ The browser stages the same edit in its private calibration copy before launch.
 AMD Program plays that override through the shared graph. Where it is not the
 rotation the game's rink mask was saved for, the AMD launch invalidates the mask
 and the scoreboard geometry at startup as the NVIDIA launcher does, and makes
-the mask again with the alignment kept. AMD cannot select the scoreboard corners
-again yet, so the launch names the ways on where it drops them. A rotation saved
+the mask again with the alignment kept. AMD cannot select the scoreboard polygon
+again yet, so the launch names the ways on where it drops it. A rotation saved
 with Save Preset plays the same way, the desktop having invalidated them
 itself. A hardware test holds that with the same edit made by hand; the desktop
 itself was not run on a rotated game.

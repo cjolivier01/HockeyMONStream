@@ -346,10 +346,12 @@ edit made by hand in a hardware test, the next AMD Play makes the mask again
 with the alignment kept; the desktop itself was not run on a rotated game. A
 launch option or an unsaved Rotation control that differs from the saved mask's
 rotation does the same at the launch, as the NVIDIA launcher does: the CLI
-drops the saved output's mask and scoreboard corners under the game's claim and
+drops the saved output's mask and scoreboard polygon under the game's claim and
 locks and makes the mask again with the alignment kept, whether the game's
-calibration is complete or pending. A saved view edit that is still pending is
-carried out first, and its mask is made for the launch's rotation. No mask is
+calibration is complete or pending, once nothing of the launch's own can turn
+it down any more. A saved view edit that is still pending is left to the
+calibration's passes, which carry it out and make the mask for the launch's
+rotation (by the code; not run, the desktop stages such an edit). No mask is
 made for an angle NVIDIA's six digits do not hold: such a launch is refused by
 name. The rotation controls during Play are the next delivery.
 [Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
