@@ -530,9 +530,9 @@ std::optional<double> saved_mask_output_rotation(const YAML::Node& config) {
   return rotation.ok() ? std::optional<double>(*rotation) : std::nullopt;
 }
 
-// Whether the stitcher's own settings name a rotation, under any name it reads one by: the rotation's or an
-// output epoch's (hm::gst::kHmStitcherRotationSettings). Either bag outranks the setting the application
-// writes from the launch's rotation, and the launcher resolves neither.
+// Whether the stitcher's own settings name a rotation, under any name it reads one by: the rotation's, an
+// output epoch's, or its private settings whole (hm::gst::kHmStitcherRotationSettings). Either bag outranks
+// the setting the application writes from the launch's rotation, and the launcher resolves neither.
 bool stitcher_settings_name_rotation(const YAML::Node& config) {
   // A typed property's name may carry its type ahead of `::` and reads `_` as `-` wherever one stands, so
   // each key is compared as GObject reads it. The private settings take the list's own spellings alone:

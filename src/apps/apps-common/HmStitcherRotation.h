@@ -27,11 +27,12 @@ inline double HmStitcherRotationGiven(double configured_degrees) {
 
 // The names by which the stitcher's own settings carry a rotation. Its private settings take the rotation
 // under four spellings and an output epoch, whose text holds one, under two (StitcherPriv::SetProperty). Its
-// element has a typed property for the first name and for the fifth, and a typed name may carry its type
-// ahead of `::` and reads `_` as `-` wherever one stands (gst_videoprep_set_property). A launch's
-// `properties` and `private-properties` for the stitcher reach it after the setting above and outrank it, so
-// the launcher looks for every name here in both, read as a typed name is read: a name the stitcher learns
-// to read a rotation by has to be added to this list.
+// element has a typed property for the first name and for the fifth, and one that holds its private settings
+// whole, the last name here, which the application's parser reserves under its plain spellings. A typed name
+// may carry its type ahead of `::` and reads `_` as `-` wherever one stands (gst_videoprep_set_property). A
+// launch's `properties` and `private-properties` for the stitcher reach it after the setting above and
+// outrank it, so the launcher looks for every name here in both, read as a typed name is read: a name the
+// stitcher learns to read a rotation by has to be added to this list.
 inline constexpr std::array kHmStitcherRotationSettings{
     "post-stitch-rotate-degrees",
     "post_stitch_rotate_degrees",
@@ -39,6 +40,7 @@ inline constexpr std::array kHmStitcherRotationSettings{
     "stitch_rotate_degrees",
     "stitched-output-epoch",
     "stitched_output_epoch",
+    "plugin-private-config",
 };
 
 } // namespace hm::gst

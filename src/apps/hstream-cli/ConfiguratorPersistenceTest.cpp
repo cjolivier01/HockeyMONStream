@@ -2351,12 +2351,14 @@ int main() {
         {"record-disagrees-stitcher-names", "3", "1.5", output_of(3), nullptr, 3, false, kByRecord, kOwnRotation},
     };
     // A rotation among the stitcher's own settings outranks the one the launcher resolves, under each name the
-    // stitcher reads one by: the rotation's four, and an output epoch's two. The launcher then does not know
-    // the launch's output, and the record decides alone: here an unrotated launch, by its record, of a game
-    // whose mask is of a turned output. The names are the list the launcher goes by, which has to be every
-    // name StitcherPriv::SetProperty reads a rotation by. The typed bag has no property for the two
-    // stitch-rotate-degrees spellings, so those two launches could not start: the guard looks for every name
-    // in both bags all the same, which only leaves more to the record.
+    // stitcher reads one by: the rotation's four, an output epoch's two, and the element's private settings
+    // whole. The launcher then does not know the launch's output, and the record decides alone: here an
+    // unrotated launch, by its record, of a game whose mask is of a turned output. The names are the list the
+    // launcher goes by, which has to be every name StitcherPriv::SetProperty reads a rotation by and the
+    // element's property that holds them all. Not every row is a launch that could start: the typed bag has
+    // no property for the two stitch-rotate-degrees spellings, the parser refuses the private settings under
+    // their plain name, and the private bag does not read them. The guard looks for every name in both bags
+    // all the same, which only leaves more to the record.
     const auto& names = hm::gst::kHmStitcherRotationSettings;
     ok &= expect(
         std::set<std::string>(names.begin(), names.end()) ==
@@ -2366,7 +2368,8 @@ int main() {
                 "stitch-rotate-degrees",
                 "stitch_rotate_degrees",
                 "stitched-output-epoch",
-                "stitched_output_epoch"},
+                "stitched_output_epoch",
+                "plugin-private-config"},
         "The launcher must know each name the stitcher reads a rotation by in its own settings");
     for (const std::string bag : {"properties.", "private-properties."}) {
       for (const char* key : names) {
@@ -2375,11 +2378,13 @@ int main() {
       }
     }
     // A typed property's name may carry its type ahead of `::` and reads `_` as `-` wherever one stands, so
-    // these three are the element's rotation and its epoch as well, and the guard reads a key the same way.
+    // these four are the element's rotation, its epoch and its private settings as well, the last behind the
+    // parser's reservation of the plain name. The guard reads a key the same way.
     for (const auto& [name, key] : std::map<std::string, std::string>{
              {"stitcher-typed-rotation-mixed", "properties.post-stitch_rotate-degrees"},
              {"stitcher-typed-epoch-mixed", "properties.stitched_output-epoch"},
-             {"stitcher-typed-epoch-with-type", "properties.GstVideoPrep::stitched-output-epoch"}}) {
+             {"stitcher-typed-epoch-with-type", "properties.GstVideoPrep::stitched-output-epoch"},
+             {"stitcher-typed-settings-with-type", "properties.GstVideoPrep::plugin_private-config"}}) {
       rows.push_back({name, "~", nullptr, output_of(3), nullptr, 0, false, kKept, key});
     }
     for (const Row& row : rows) {
@@ -2415,10 +2420,16 @@ int main() {
         status = absl::InternalError("rotation rule fixture pipeline did not load");
       if (status.ok() && row.option)
         status = launch.apply_config_item("stitching.post_stitch_rotate_degrees", row.option);
-      // An epoch's text is its authorization's length, the authorization and the rotation: 0:3 is a rotation of 3.
+      // An epoch's text is its authorization's length, the authorization and the rotation: 0:3 is a rotation of
+      // 3. The private settings are text of their own, a rotation among them.
+      const auto holds = [&](const char* name) { return row.stitcher.find(name) != std::string::npos; };
+      const char* setting = "3";
+      if (holds("epoch"))
+        setting = "0:3";
+      else if (holds("private-config") || holds("private_config"))
+        setting = "stitch-rotate-degrees=3";
       if (status.ok() && !row.stitcher.empty())
-        status = launch.apply_config_item(
-            "pipeline.hmstitcher." + row.stitcher, row.stitcher.find("epoch") == std::string::npos ? "3" : "0:3");
+        status = launch.apply_config_item("pipeline.hmstitcher." + row.stitcher, setting);
       if (status.ok())
         status = launch.apply_supported_baseline_mappings();
       const auto rotation = hm::configurator_internal::effective_stitch_output_rotation(launch.config());
