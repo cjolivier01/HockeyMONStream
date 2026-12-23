@@ -6499,6 +6499,8 @@ bool test_deferred_play_validation(HStreamWindow* window) {
     for (const bool cancel : {true, false}) {
       std::unique_ptr<hm::stitching::CanvasConstraintArtifactLock> reader;
       const bool locked = wait([&] {
+        if (reader)
+          return true;
         auto lock = snapshot ? hm::stitching::try_lock_canvas_constraint_snapshot(directory)
                              : hm::stitching::try_lock_canvas_constraint_artifacts(directory);
         if (lock.ok())
