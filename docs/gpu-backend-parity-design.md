@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -143,14 +143,13 @@ counts from the archives each runner publishes, Program's and its 4K and
 mobile copies, and the stitched archive where the runner has one, with 60
 telemetry samples for the second. The reference run's archive, which held
 3,599 to 3,602 frames in three runs on the RTX 4090 at `master`, holds 3,597
-in each of three. Before, both AMD runners gave
-a clip end the first pair at or past it as well, which for most starts is
-one frame more than a time limit of its length. The NVIDIA runner
-gave either of them the pair that reached the length and every pair its graph
-then held: 70 to 73 frames for one second, a count that moved from run to
-run. Its archives of a
-bounded run are shorter than they were by those pairs, and no longer lose
-the last picture the cropper rendered.
+in each of three. Before, both AMD runners gave a clip end the first pair at
+or past it as well, which for most starts is one frame more than a time limit
+of its length. The NVIDIA runner gave either of them the pair that reached
+the length and every pair its graph then held: 70 to 73 frames for one second
+under the standard memory profile, a count that moved from run to run. Its
+archives of a bounded run are shorter than they were by those pairs, and no
+longer lose the last picture the cropper rendered.
 [https://github.com/cjolivier01/HockeyMONStream/pull/683](https://github.com/cjolivier01/HockeyMONStream/pull/683)
 
 The opt-in streaming CLI published a 16-frame HEVC archive with 14 AAC
@@ -380,23 +379,26 @@ already had them.
   before they hand EOS on, and hand this event on at once. The batch demux
   ends its source pad when the event arrives and refuses the picture that
   follows. With the cameras bounded to 60 pairs and nothing else changed, the
-  cropper rendered 60 pictures and the Program and stitched archives held 59;
-  at `master` the cropper's count was one more than the archive's as well, in
-  a listing that was not kept. In a GStreamer debug log of such a run, also
-  not kept, the last picture reaches the stitcher, the event passes it there
-  and reaches the demux 15 ms before the picture does. A bounded run now
-  retires its cameras only after every picture has reached the outputs, so it
-  loses none. The end of a recording and a Stop still can, and more than one:
-  a run to the end of the recording rendered 34 pictures and archived 29, at
-  `master` and with the bound. Keeping that event behind the pictures queued in a video stage, as
-  EOS is kept, would close it for them too.
+  cropper rendered 60 pictures and the Program and stitched archives held 59.
+  At `master` the cropper's count is one more than the archive's as well: in
+  the three one-second runs the review of that change made, it rendered 72,
+  72 and 71 pictures for 71, 71 and 70 packets. In a GStreamer debug log of
+  such a run, which was not kept, the last picture reaches the stitcher, the
+  event passes it there and reaches the demux 15 ms before the picture does.
+  A bounded run now retires its cameras only after every picture has reached
+  the outputs, so it loses none. The end of a recording still can, and more
+  than one: in the review's run to the end of the recording the cropper
+  rendered 34 pictures and the archive held 29, at `master` and with the
+  bound. By the same mechanism a Stop can too; no run of one was counted.
+  Keeping that event behind the pictures queued in a video stage, as EOS is
+  kept, would close it for both.
 - **A timed NVIDIA run whose detector engine takes more than a minute to
   build ends with nothing and exits 0.** The no-progress watchdog of a timed
   run is armed before the models are prepared, so the first check after a
   78-second TensorRT build stopped the run: "Timed run saw no video-time
   progress for 60 wall-clock seconds", a 336-byte Matroska file and "App run
-  successful". The next start, with the engine cached, ran. That run's log
-  was not kept; the Jetson Orin did the same after a ten-minute build.
+  successful". The next start, with the engine cached, ran. The Jetson Orin
+  did the same after a ten-minute build.
 - **The NVIDIA runner's published MP4 carries the working file's clock.** Its
   working container is Matroska, whose tick is a millisecond, and the
   finalizer's stream copy keeps those times: 60 frames of a 60000/1001
@@ -406,7 +408,7 @@ already had them.
   at its first frame.** At `master`, `--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE`
   on the Orin ends with `cudaGraphicsEGLRegisterImage failed: invalid
   argument` from `hmstitcher`, exit 13 and two empty files, on the reference
-    recording and its saved calibration. Program's archive alone is written.
+  recording and its saved calibration. Program's archive alone is written.
 - **A first NVIDIA start with an automatic mask and the full Program archive
   fails when playback restarts.** Seen in the review of the clip length
   change, at `master` and with it: a game without saved state,
@@ -1617,10 +1619,13 @@ runner gives this one:
 - A run is bounded by a length. `--time-limit=T` is the length `T`.
   `--clip-end-time=B` is the length `B` less the run's start, which is
   `--start-time` or else the saved Playback start; with both options the clip
-  end decides, and the limit only has to cover it. The length of a clip is
-  read from the text of its two times, so it is exact: the parser the
-  runners use for the times themselves can lose a nanosecond of either. On
-  NVIDIA `--time-limit` takes whole seconds; the AMD runners take fractions.
+  end decides, and the limit only has to cover it. A length comes from times
+  read to the nearest nanosecond, so times written with at most nine
+  decimals, a start the desktop saved among them, give their exact
+  difference. The times a run seeks with are cut at the nanosecond instead,
+  by a parser that works in floating point, and their difference can be a
+  nanosecond long. On NVIDIA `--time-limit` takes whole seconds; the AMD
+  runners take fractions.
 - A bounded run delivers the frames whose time, counted from its first frame,
   is less than its length, and no frame after them. That is the first
   `ceil(length × rate)` frames, where the rate is the one the camera pairs
@@ -1630,12 +1635,12 @@ runner gives this one:
   count, in integers, and the three runners call it.
 - Every output of the run holds those frames and no other: the Program, 4K,
   mobile and stitched archives, and one telemetry sample for each. The audio
-  ends with the last frame.
+  ends within one AAC frame of the last frame's end.
 - A recording that ends first ends the run. The AMD runners deliver every
   pair up to the end of its shorter camera. The NVIDIA runner loses the
-  pictures its graph holds when the cameras end: a run to the end of the
-  recording rendered 34 pictures and archived 29
-  ([Seen along the way](#seen-along-the-way)).
+  pictures its graph holds when the cameras end: in the review's run to the
+  end of the recording the cropper rendered 34 pictures and the archive held
+  29 ([Seen along the way](#seen-along-the-way)).
 - `HSTREAM_CLIP_RESULT`, which a run with a clip end prints, says
   `end-boundary` when the run delivered that many frames, `source-eos` when
   the recording ended first and `interrupted` when it was stopped.
@@ -1660,9 +1665,9 @@ plays the run from its first pair. A graph that still calibrates or makes its
 rink mask before it plays keeps the earlier stop, and the graph that
 replaces it is bounded. Cameras that are not paired exactly, which is
 anything but two recorded playlists, cameras that no stitcher joins, and a
-graph a seek rebuilt keep the earlier stop too: the application asks for it when the pair that reaches the
-length arrives at the outputs, and that pair and the pairs then in the graph
-follow it to the encoders.
+graph a seek rebuilt keep the earlier stop too: the application asks for it
+when the pair that reaches the length arrives at the outputs, and that pair
+and the pairs then in the graph follow it to the encoders.
 
 The count does not depend on which source frame the run begins with, and the
 two backends do not begin with the same one. For a start between two frames
