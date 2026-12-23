@@ -21281,12 +21281,14 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
 // output's rink mask and playback after it; it then clicks Stop and asks for the outputs' publication.
 // The stitcher announces that mask as it announces a launch's calibration, and the case requires the window
 // to leave it to the rotation: no calibration pending, no wait for a playback restart, no progress window,
-// and at Stop the publication offered and made. Each LIVE_ROTATION line says what the window made of the
-// runner's records up to that point. HSTREAM_UI_E2E_LIVE_ROTATION=1 asks for it, =twice for a second turn
-// once the first one's mask is made, and =0 for the same Play and Stop without the turn. =mask clicks Stop
-// while the turned output's mask is being made: the window must offer the publication there too, and the
-// line says what the runner made of being asked to finish in the middle of its mask. Use a private copy of
-// a calibrated game.
+// and at Stop the question about publication shown and answered, the runner asked to finish and not
+// interrupted, and the publication made. Each LIVE_ROTATION line says what the window made of the runner's
+// records up to that point. HSTREAM_UI_E2E_LIVE_ROTATION=1 asks for it, =twice for a second turn once the
+// first one's mask is made, and =0 for the same Play and Stop without the turn. =mask clicks Stop while the
+// turned output's mask is being made: the window must ask there too and ask the runner to finish, and the
+// line says what the runner made of that in the middle of its mask. Whether such a run is published is the
+// runner's, and depends on how long the mask takes: the NVIDIA application gives the end of the stream
+// five seconds. Use a private copy of a calibrated game.
 bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
   auto* game = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
@@ -21414,26 +21416,49 @@ bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
       return false;
     report("playing-on");
   }
-  const bool publication_offered = !HStreamWindowTestAccess::calibrationPending(window);
-  activate(stop, true, QMessageBox::YesRole);
+  // Stop, and Publish for an answer where the window asks. What counts as offered is the question itself,
+  // shown and answered, not what the window's state implied before the click.
+  bool publication_offered = false;
+  QTimer question;
+  QObject::connect(&question, &QTimer::timeout, [&] {
+    auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+    if (!dialog || dialog->objectName() != "stopPublicationDialog")
+      return;
+    for (auto* choice : dialog->buttons()) {
+      if (dialog->buttonRole(choice) == QMessageBox::YesRole) {
+        publication_offered = true;
+        question.stop();
+        choice->click();
+        break;
+      }
+    }
+  });
+  question.start(10);
+  activate(stop, false);
+  question.stop();
   if (!expect(QTest::qWaitFor(stopped, 120000), "Stop must end the run"))
     return false;
   QString path, error;
   const auto declined = [&] { return output().contains("Managed outputs not published"); };
   const auto published = [&] { return completed_managed_telemetry_receipt(*receipt, &path, &error); };
   QTest::qWaitFor([&] { return declined() || published(); }, 180000);
+  // A runner that is asked to finish ends its stream; one that is interrupted cancels the publication. The
+  // NVIDIA application says so when it is interrupted, and exits with 0 either way.
+  const bool interrupted = output().contains("User Interrupted");
   const bool drained = output().contains("pipeline finished exit=0 status=normal");
   const bool was_published = !declined() && published();
   std::cout << "LIVE_ROTATION stopped control=" << rotate->value() << " turned=" << turn
-            << " publication-offered=" << publication_offered << " drained=" << drained
-            << " published=" << was_published << '\n';
+            << " publication-offered=" << publication_offered << " interrupted=" << interrupted
+            << " drained=" << drained << " published=" << was_published << '\n';
   // A runner asked to finish while its stitcher makes a mask has that mask to wait for first. Whether it
-  // does is the runner's: the NVIDIA application gives the end of the stream five seconds.
+  // then ends in time is the runner's: the NVIDIA application gives the end of the stream five seconds.
   if (stop_in_mask)
-    return expect(publication_offered, "Stop during a rotation's rink mask must offer the publication");
+    return expect(
+        publication_offered && !interrupted,
+        "Stop during a rotation's rink mask must ask about publication and ask the runner to finish");
   return expect(
-      publication_offered && drained && was_published,
-      "Stop must offer the publication of the run's outputs, drain the runner and publish them");
+      publication_offered && !interrupted && drained && was_published,
+      "Stop must ask about publication, ask the runner to finish, and publish the run's outputs");
 }
 
 // Exercise the real native owner through Qt's transport controls. This runs in
@@ -24848,13 +24873,21 @@ bool test_live_rotation_rink_mask() {
   // What the window logs when it claims a calibration from the runner's records, and when it leaves a
   // mask to the rotation; the runner's own lines when it has printed its records and when it is told to finish.
   const auto claims = [&] { return log().count("running pipeline discovered stitching calibration at stage"); };
-  const auto left_to_rotation = [&] { return log().count("is making the turned output's rink mask"); };
+  const auto left_to_rotation = [&] {
+    return log().count(
+        "the pipeline is making the turned output's rink mask; playback goes on when the mask is made, with no "
+        "restart");
+  };
   const auto printed = [&] { return log().count("test stitcher records printed"); };
   const auto finishes = [&] {
     return log().count(QRegularExpression("stdin:q$", QRegularExpression::MultilineOption));
   };
   const auto saved_calibration = [&] {
     return YAML::Dump(YAML::LoadFile(config.string())["hstream_ui"]["stitching_calibration"]);
+  };
+  const auto saved_solve = [&] {
+    const YAML::Node saved = YAML::LoadFile(config.string())["hstream_ui"]["stitching_calibration"];
+    return saved["status"].as<std::string>("") + " from " + saved["stale_from"].as<std::string>("");
   };
   const auto saved_mask = [&] {
     return YAML::LoadFile(config.string())["hstream_ui"]["stitching_calibration"]["rink_mask_status"].as<std::string>(
@@ -25045,6 +25078,12 @@ bool test_live_rotation_rink_mask() {
               pending() && progress_window() && claims() == claimed + 1 && left_to_rotation() == rotation_masks + 1,
           "A calibration stage other than the rink mask must still be claimed after a turn"))
     return false;
+  // It is claimed at the stage its record names: the saved solve is stale from there, not only its mask.
+  if (!expect(
+          log().contains("running pipeline discovered stitching calibration at stage features;") &&
+              saved_solve() == "pending from features",
+          "A calibration found in the running pipeline must be claimed at the stage its record names"))
+    return false;
   if (!expect(
           stop_run(QMessageBox::YesRole, &asked) && !asked && settle(),
           "Stop of that claimed calibration must not offer publication"))
@@ -25099,10 +25138,22 @@ bool test_live_rotation_rink_mask() {
               left_to_rotation() == rotation_masks,
           "A rejected turn must not keep the next rink mask from being claimed"))
     return false;
+  // The runner's main loop answers a turn while that calibration waits for its restart. The acknowledgment
+  // is kept through the wait.
+  if (!expect(
+          turn("live") && pending() && waiting() && claims() == claimed + 1,
+          "A turn must be applied while a claimed calibration waits for its playback restart"))
+    return false;
   if (!expect(
           runner_prints("now", playback_restarted) &&
               QTest::qWaitFor([&] { return !pending() && !progress_window(); }, 5000) && saved_mask() == "complete",
           "A claimed calibration must complete at its playback restart"))
+    return false;
+  settled = saved_calibration();
+  if (!expect(
+          runner_prints("now", mask_pass) && !pending() && !waiting() && !progress_window() &&
+              claims() == claimed + 1 && left_to_rotation() == rotation_masks + 1 && saved_calibration() == settled,
+          "An epoch acknowledged while a calibration was pending must own the rink mask that follows its restart"))
     return false;
   if (!expect(stop_run(QMessageBox::NoRole, &asked) && asked, "Stop must offer publication once it has completed"))
     return false;
