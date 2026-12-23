@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 22, 2026.
+Updated December 23, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -142,8 +142,8 @@ the Radeon 780M. On the three desktop GPUs `clip_length_test` reads those
 counts from the archives each runner publishes, Program's and its 4K and
 mobile copies, and the stitched archive where the runner has one, with 60
 telemetry samples for the second. The reference run's archive, which held
-3,599 to 3,602 frames in three runs on the RTX 4090 at `master`, holds 3,597
-in each of three. Before, both AMD runners gave a clip end the first pair at
+3,599 to 3,646 frames in six runs on the RTX 4090 at `master`, holds 3,597
+in each of six. Before, both AMD runners gave a clip end the first pair at
 or past it as well, which for most starts is one frame more than a time limit
 of its length. The NVIDIA runner gave either of them the pair that reached
 the length and every pair its graph then held: 70 to 73 frames for one second
@@ -1621,13 +1621,20 @@ runner gives this one:
   `--start-time` or else the saved Playback start; with both options the clip
   end decides, and the limit only has to cover it. A length comes from times
   read to the nearest nanosecond, so times written with at most nine
-  decimals, a start the desktop saved among them, give their exact
-  difference. The times a run seeks with are cut at the nanosecond instead,
-  by a parser that works in floating point, and their difference can be a
-  nanosecond long. Whether a run has a clip is read from the nearest
-  readings too: a clip end that reads no later than the start is refused.
-  On NVIDIA `--time-limit` takes whole seconds; the AMD runners take
-  fractions.
+  decimals give their exact difference. A start the desktop saved does too:
+  it saves a double, which its YAML writer puts out with seventeen digits,
+  and the reading is the millisecond that was set. A time written with ten
+  or more decimals is read to the nearest nanosecond; one that lies halfway
+  between two can read differently on x86-64 and on the Jetson, and times in
+  milliseconds read the same on both. The times a run seeks with are cut at
+  the nanosecond instead, by a parser that works in floating point, and
+  their difference can be a nanosecond long. Whether a clip end lies after
+  the start is read from the nearest readings too: one that reads no later
+  is refused. Whether a clip end, or an AMD time limit, is positive is still
+  asked of the time cut at the nanosecond: a clip end that is cut to zero is
+  refused whatever it reads, so from a start of zero, which is the shipped
+  Playback start, there is no clip under a nanosecond. On NVIDIA
+  `--time-limit` takes whole seconds; the AMD runners take fractions.
 - A bounded run delivers the frames whose time, counted from its first frame,
   is less than its length, and no frame after them. That is the first
   `ceil(length × rate)` frames, where the rate is the one the camera pairs
@@ -1650,10 +1657,16 @@ runner gives this one:
 The AMD runners stop reading camera pairs at that count. A seek, which only
 a run that writes nothing takes, leaves a time limit counting the pairs
 delivered before and after it, and makes a clip end a place: the run ends
-before the pair that lies that many frames or more after its first pair. The
+before the pair that lies that many frames or more after its first pair.
+With historical telemetry reuse they do not hold the count: both loops end
+first at the replay's own end, which is a time, the start plus the length,
+so a run whose first pair lies late after its start holds one pair less, 59
+for one second at 60000/1001 where the first pair lies 15.7 ms or more after
+the start. That is by reading, and `master` has the same line; no run of
+this change reuses telemetry. The
 NVIDIA runner bounds its source instead, because its graph holds pairs
 between the cameras and the encoders, 2 to 13 over the count in the runs
-measured: the exact-pair barrier of
+measured and 49 in one reference run: the exact-pair barrier of
 `deepstream_source_bin.cpp` commits no pair past the count, parks each camera
 there, and clips the audio at the last pair's end. The application retires
 the readers once both frames of the last pair are in the mux, the audio has

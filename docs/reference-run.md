@@ -313,7 +313,7 @@ inference, tracking, cropping, audio and encoding use the full Program gate.
   it. Start a set on a host that has settled, and measure a base and a head
   one after the other.
 - `-t 60` ends both runs after 3,597 frames. Before a bounded run held its
-  count, the NVIDIA run ended after 3,599 to 3,610, and not after the same
+  count, the NVIDIA run ended after 3,599 to 3,646, and not after the same
   number each time.
 
 ## Native configurator comparison

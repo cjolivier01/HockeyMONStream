@@ -13,7 +13,9 @@ count on each. A last run, started directly and writing nothing, says how its cl
 The game is HSTREAM_CLIP_TEST_GAME_ID under HM_GAME_DIR, from HSTREAM_CLIP_TEST_START_SECONDS. It must be a private
 copy with a saved calibration: the runs publish into it, and what they publish is removed again. The start has to
 be past zero: from zero the NVIDIA runner does not replace its first graph, and the case that holds the bound of
-the graph which replaces a calibration's would hold nothing.
+the graph which replaces a calibration's would hold nothing. It also has to leave a power of two of seconds between
+itself and the end of the recording: the case of a limit that covers its clip starts within a second before the
+next one, at 63.001 s from 60 s and at 4,095.002 s from 3,000 s.
 """
 import json
 import math
