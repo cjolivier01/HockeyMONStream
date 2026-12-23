@@ -442,44 +442,6 @@ blend_feather_fraction: 0.4
     return 1;
   }
 
-  // A pipeline that writes the stitcher's group twice is walked twice, into the one configuration. The
-  // rotation stays the first group's, which is the one a reader by key takes; the second group's other keys
-  // are read as they were.
-  auto stitcher_written_twice = std::make_unique<NvDsConfig>();
-  const YAML::Node stitcher_written_twice_yaml = YAML::Load(R"yaml(
-application:
-  enable-perf-measurement: 0
-hmstitcher:
-  post-stitch-rotate-degrees: 3
-  show: 0
-hmstitcher:
-  post-stitch-rotate-degrees: 5
-  show: 1
-  private-properties:
-    example: second
-)yaml");
-  if (!parse_config_yaml(stitcher_written_twice_yaml, stitcher_written_twice.get(), "/tmp") ||
-      stitcher_written_twice->hmsticher_config.post_stitch_rotate_degrees != 3.0F ||
-      !stitcher_written_twice->hmsticher_config.show ||
-      !expect_property(stitcher_written_twice->hmsticher_config.private_properties, "example", "second")) {
-    std::cerr << "Expected a stitcher group written twice to keep the first group's rotation alone\n";
-    return 1;
-  }
-  auto unrotated_stitcher_written_twice = std::make_unique<NvDsConfig>();
-  const YAML::Node unrotated_stitcher_written_twice_yaml = YAML::Load(R"yaml(
-application:
-  enable-perf-measurement: 0
-hmstitcher:
-  show: 0
-hmstitcher:
-  post_stitch_rotate_degrees: 5
-)yaml");
-  if (!parse_config_yaml(unrotated_stitcher_written_twice_yaml, unrotated_stitcher_written_twice.get(), "/tmp") ||
-      unrotated_stitcher_written_twice->hmsticher_config.post_stitch_rotate_degrees != 0.0F) {
-    std::cerr << "Expected a second stitcher group to give no rotation where the first names none\n";
-    return 1;
-  }
-
   auto parsed_default_converter = std::make_unique<NvDsConfig>();
   if (!parse_config_yaml(
           YAML::Load("application:\n  enable-perf-measurement: 0\n"), parsed_default_converter.get(), "/tmp") ||

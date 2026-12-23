@@ -559,7 +559,6 @@ absl::StatusOr<YAML::Node> get_app_config(const gchar* cfg_file_path) {
 gboolean parse_config_yaml(const YAML::Node& configyml, NvDsConfig* config, const std::string& config_dir) {
   gboolean parse_err = false;
   gboolean ret = FALSE;
-  bool hmstitcher_parsed = false;
   std::string source_str = "source";
   std::string sink_str = "sink";
   std::string sgie_str = "secondary-gie";
@@ -851,16 +850,7 @@ gboolean parse_config_yaml(const YAML::Node& configyml, NvDsConfig* config, cons
       /** if gpu_id for dsexample component is present,
        * it will override the value set using global_gpu_id in parse_fieldmask_yaml function */
       // parse_err = !parse_hmstitcher_yaml(&config->hmsticher_config, itr->second);
-      // A file that writes the group twice is walked twice, into the one configuration. The stitcher's
-      // rotation stays the first group's: that group is the one every reader by key takes, the launcher among
-      // them, which decides which output a saved rink mask is of from the rotation it reads there
-      // (configurator_internal::effective_stitch_output_rotation).
-      const gfloat launch_rotation = config->hmsticher_config.post_stitch_rotate_degrees;
       parse_err = !parse_hmstitcher_yaml(&config->hmsticher_config, itr->second, config_dir.c_str());
-      if (hmstitcher_parsed) {
-        config->hmsticher_config.post_stitch_rotate_degrees = launch_rotation;
-      }
-      hmstitcher_parsed = true;
     } else if (paramKey == "player-analytics") {
       // Resolved above from the final layered, mode-specific pipeline settings.
     } else if (paramKey == "ds-playtracker") {

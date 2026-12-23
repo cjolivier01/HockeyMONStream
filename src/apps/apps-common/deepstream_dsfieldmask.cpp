@@ -767,7 +767,8 @@ gboolean create_hmstitcher_bin(
     ppc << ";calibration-sample-span-ns=" << config->calibration_sample_span_ns;
   }
   if (config->stitch_compute_precision[0] != '\0') {
-    // The same separators as blend-mode below: a value carrying either would add a setting of its own.
+    // The same separators as blend-mode below: a `;` would add a setting of its own, and a `=` would make a pair
+    // the element refuses when it starts.
     const std::string precision_value(config->stitch_compute_precision);
     if (precision_value.find_first_of(";=") != std::string::npos) {
       NVGSTDS_ERR_MSG_V("Invalid stitch-compute-precision value: %s", config->stitch_compute_precision);
@@ -821,6 +822,18 @@ gboolean create_hmstitcher_bin(
   private_config +=
       ";post-stitch-rotate-degrees=" + hm::gst::HmStitcherRotationSetting(config->post_stitch_rotate_degrees);
   g_object_set(G_OBJECT(bin->elem_hmstitcher), "plugin-private-config", private_config.c_str(), NULL);
+  {
+    // The element keeps the settings as a C string, which a NUL among them would end ahead of the launch's
+    // rotation. So what it holds is read back: it has to be what was written here, whole.
+    gchar* held = nullptr;
+    g_object_get(G_OBJECT(bin->elem_hmstitcher), "plugin-private-config", &held, NULL);
+    const bool whole = held && private_config == held;
+    g_free(held);
+    if (!whole) {
+      NVGSTDS_ERR_MSG_V("hmstitcher: the element does not hold the private settings it was given");
+      goto done;
+    }
+  }
 
   g_object_set(G_OBJECT(bin->elem_hmstitcher), "gpu-id", config->gpu_id, NULL);
   g_object_set(G_OBJECT(bin->elem_hmstitcher), "plugin-type", "hmstitcher", NULL);

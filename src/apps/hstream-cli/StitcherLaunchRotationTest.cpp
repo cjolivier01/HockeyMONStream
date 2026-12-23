@@ -1,6 +1,11 @@
 // What a launch's configuration gives the stitcher for a rotation, followed from the configuration to the
-// element: the configurator's layers and mapping, the application's parser as it walks the pipeline,
-// create_hmstitcher_bin, and the element's own settings read back.
+// element: the configurator's layers, its check of the pipeline's sections and its mapping, the application's
+// parser, create_hmstitcher_bin, and the element's own settings read back.
+//
+// It is not a launch. It leaves out complete_configuration, where the launcher's rule runs, and it never starts
+// the element: what the element does with its settings when it starts is read from gstvideoprep.cpp, and this
+// test holds what the bin hands over under that order. A way to give the stitcher another rotation that is found
+// here has to be tried in a launch before it is taken for one.
 //
 // The launcher decides which stitched output a saved rink mask is of from the one rotation it resolves
 // (configurator_internal::effective_stitch_output_rotation). That decision is right only if the stitcher starts
@@ -54,10 +59,13 @@ struct Launch {
   std::string name;
   const char* own; // the game's own rotation, as YAML
   std::string group; // the game's own pipeline.hmstitcher, as YAML, or none
-  std::string structure; // the body of a second hmstitcher group in the structural pipeline file, or none
+  std::string structure; // text appended to the structural pipeline file, or none
   double rotation; // the rotation the launcher must resolve
   const char* text; // and the text the stitcher must be given for it
   Outcome outcome;
+  // The value of a private setting pushed onto the parsed configuration, as the application pushes its own
+  // after the parse, or none.
+  std::string pushed{};
 };
 
 std::vector<std::string> pairs_of(const std::string& settings) {
@@ -119,7 +127,9 @@ int main(int argc, char** argv) {
   const char* const kPrecisionEpoch = "\"fp16;stitched-output-epoch=0:5\"";
   const char* const kBlendMode = "\"alpha;stitch-rotate-degrees=5\"";
   const char* const kRenderer = "\"native;stitch-rotate-degrees=5\"";
-  const char* const kTwiceEpoch = "  private-properties:\n    stitched-output-epoch: \"0:5\"\n";
+  // A value and a name that carry a NUL character: YAML reads "\0" in a double-quoted scalar as that character.
+  const char* const kNul = "\"5\\0\"";
+  const char* const kNulName = "zz\\0";
   const std::vector<Launch> launches = {
       // Nothing but the launch's own rotation. The text is the float at six significant digits, which is not
       // the configured number at 12.345678 and is at 0.0123457, where six decimals would not be.
@@ -146,6 +156,8 @@ int main(int argc, char** argv) {
       {"typed-rotation-with-type", "3", typed("GstVideoPrep::post-stitch-rotate-degrees", "5"), "", 3, "3", kBuilt},
       {"typed-rotation-type-mixed", "3", typed("GstVideoPrep::post_stitch-rotate_degrees", "5"), "", 3, "3", kBuilt},
       {"typed-rotation-unrotated", "~", typed("post-stitch-rotate-degrees", "5"), "", 0, "0", kBuilt},
+      // It is left out before its value is read, so one the property would not take no longer stops the launch.
+      {"typed-rotation-not-a-number", "3", typed("post-stitch-rotate-degrees", "five"), "", 3, "3", kBuilt},
       {"typed-epoch", "3", typed("stitched-output-epoch", kEpoch), "", 3, "3", kBin},
       {"typed-epoch-underscored", "3", typed("stitched_output_epoch", kEpoch), "", 3, "3", kBin},
       {"typed-epoch-mixed", "3", typed("stitched_output-epoch", kEpoch), "", 3, "3", kBin},
@@ -159,6 +171,7 @@ int main(int argc, char** argv) {
       // A value of the group that the bin writes into the private settings.
       {"precision-with-rotation", "3", own("stitch-compute-precision", kPrecision), "", 3, "3", kBin},
       {"precision-with-epoch", "3", own("stitch-compute-precision", kPrecisionEpoch), "", 3, "3", kBin},
+      {"precision-with-equals", "3", own("stitch-compute-precision", "\"fp16=5\""), "", 3, "3", kBin},
       // Under its underscored spelling the value does not reach the bin here: the configurator writes the
       // precision it resolves under the dashed one, after it, and the parser ends with that.
       {"precision-underscored", "3", own("stitch_compute_precision", kPrecision), "", 3, "3", kBuilt},
@@ -168,14 +181,18 @@ int main(int argc, char** argv) {
       {"null-key", "3", own("post-stitch-rotate-degrees", "~"), "", 3, "3", kBuilt},
       {"null-key-underscored", "3", own("post_stitch_rotate_degrees", "~"), "", 3, "3", kBuilt},
       {"null-key-both", "3", "{post-stitch-rotate-degrees: ~, post_stitch_rotate_degrees: ~}", "", 3, "3", kBuilt},
-      // The group written twice in a structural file. The launcher reads the first by its key; the parser
-      // walks both.
-      {"twice-private", "3", "", "  private-properties:\n    stitch-rotate-degrees: 5\n", 3, "3", kBuilt},
-      {"twice-typed", "3", "", "  properties:\n    post-stitch-rotate-degrees: 5\n", 3, "3", kBuilt},
-      {"twice-own-key", "3", "", "  post-stitch-rotate-degrees: 5\n", 3, "3", kBuilt},
-      {"twice-own-key-underscored", "3", "", "  post_stitch_rotate_degrees: 5\n", 3, "3", kBuilt},
-      {"twice-own-key-unrotated", "~", "", "  post-stitch-rotate-degrees: 5\n", 0, "0", kBuilt},
-      {"twice-epoch", "3", "", kTwiceEpoch, 3, "3", kBin},
+      // A NUL in a private setting would end the C string the element is handed, ahead of the launch's
+      // rotation. The parser refuses it where it refuses `=` and `;`.
+      {"private-rotation-nul", "3", priv("post-stitch-rotate-degrees", kNul), "", 3, "3", kParser},
+      {"private-other-nul-small", "0.0123457", priv("zz", kNul), "", 0.0123457, "0.0123457", kParser},
+      {"private-name-nul", "3", priv(kNulName, "1"), "", 3, "3", kParser},
+      // The bin reads the element's settings back, so a NUL that reaches it another way stops it too: here in a
+      // setting pushed after the parse. One without a NUL is written ahead of the launch's rotation.
+      {"pushed-setting", "3", "", "", 3, "3", kBuilt, "1"},
+      {"pushed-setting-nul", "3", "", "", 3, "3", kBin, std::string("1\0", 2)},
+      // A pipeline that writes a section twice is refused before any of this, at a launch too
+      // (Configurator::load_sub_configs).
+      {"section-written-twice", "3", "", "hmstitcher:\n  post-stitch-rotate-degrees: 5\n", 3, "3", kConfigurator},
   };
 
   bool ok = true;
@@ -193,7 +210,7 @@ int main(int argc, char** argv) {
       saved["pipeline"]["hmstitcher"] = YAML::Load(launch.group);
     std::ofstream(state / "config.yaml") << YAML::Dump(saved) << '\n';
     const fs::path structure_path = state.parent_path() / "structure.yaml";
-    std::ofstream(structure_path) << structure << (launch.structure.empty() ? "" : "hmstitcher:\n" + launch.structure);
+    std::ofstream(structure_path) << structure << launch.structure;
 
     // What the stages write to the C++ streams is kept, and shown where the outcome is not the expected one.
     std::ostringstream said;
@@ -201,7 +218,6 @@ int main(int argc, char** argv) {
     std::streambuf* const errors = std::cerr.rdbuf(said.rdbuf());
     Outcome outcome = kBuilt;
     double resolved = 0.0;
-    int groups = 0;
     std::string settings;
     gdouble typed = 0.0;
     bool typed_first = false;
@@ -211,6 +227,9 @@ int main(int argc, char** argv) {
       absl::Status status = configurator.configure();
       if (status.ok() && !configurator.underlay_config("pipeline", structure_path.string()))
         status = absl::InternalError("the structural file did not load");
+      // As the application does ahead of the mapping: it refuses a section written twice.
+      if (status.ok())
+        status = configurator.load_sub_configs("pipeline", {"source", "sink"}, state.parent_path().string());
       if (status.ok())
         status = configurator.apply_supported_baseline_mappings();
       const auto rotation = status.ok()
@@ -222,19 +241,15 @@ int main(int argc, char** argv) {
         outcome = kConfigurator;
       } else {
         resolved = *rotation;
-        // The application's parser on the stitcher's part of the launch's pipeline: every `hmstitcher` entry,
-        // in the order parse_config_yaml walks them.
+        // The application's parser on the stitcher's part of the launch's pipeline.
         YAML::Node pipeline(YAML::NodeType::Map);
         pipeline["application"]["enable-perf-measurement"] = 0;
-        for (const auto& entry : configurator.config()["pipeline"]) {
-          if (entry.first.IsScalar() && entry.first.Scalar() == "hmstitcher") {
-            pipeline.force_insert("hmstitcher", entry.second);
-            ++groups;
-          }
-        }
+        pipeline["hmstitcher"] = configurator.config()["pipeline"]["hmstitcher"];
         if (!parse_config_yaml(pipeline, parsed.get(), state.string())) {
           outcome = kParser;
         } else {
+          if (!launch.pushed.empty())
+            parsed->hmsticher_config.private_properties.push_back({"zz", launch.pushed});
           // A launch resolves the baseline's high-bit-depth `auto` from its recordings before the bin is
           // built (configure_source_bit_depth). There are none here.
           for (auto& property : parsed->hmsticher_config.plugin_properties) {
@@ -277,8 +292,6 @@ int main(int argc, char** argv) {
       continue;
     if (resolved != launch.rotation)
       fail("the launcher resolves " + std::to_string(resolved));
-    if (groups != (launch.structure.empty() ? 1 : 2))
-      fail("the parser is given " + std::to_string(groups) + " stitcher groups");
     if (outcome != kBuilt)
       continue;
     const std::vector<std::string> pairs = pairs_of(settings);
