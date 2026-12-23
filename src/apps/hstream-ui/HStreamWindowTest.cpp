@@ -21281,18 +21281,18 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
 // output's rink mask and playback after it; it then clicks Stop and asks for the outputs' publication.
 // The stitcher announces that mask as it announces a launch's calibration, and the case requires the window
 // to leave it to the rotation: no calibration pending, no wait for a playback restart, no progress window,
-// and at Stop the question about publication shown and answered, the runner asked to finish and not
-// interrupted, and the publication made. Each LIVE_ROTATION line says what the window made of the runner's
-// records up to that point. HSTREAM_UI_E2E_LIVE_ROTATION=1 asks for it, =twice for a second turn once the
-// first one's mask is made, and =0 for the same Play and Stop without the turn. =mask clicks Stop while the
-// turned output's mask is being made: the window must ask there too and ask the runner to finish, and the
-// line says what the runner made of that in the middle of its mask. A runner that was not asked to finish
-// shows in one of two ways. One that was interrupted says so, which only the NVIDIA application does: the
-// AMD runners print no such line. One that was told nothing it acts on plays on, whichever runner it is,
-// until the window's stop time runs out and the window kills it. =mask requires that neither shows, so that
-// the runner ended by itself; the other modes require its exit 0 and the publication as well. Whether a run
-// stopped during the mask is published is the runner's, and depends on how long the mask takes: the NVIDIA
-// application gives the end of the stream five seconds. Use a private copy of a calibrated game.
+// and at Stop the question about publication shown and answered, no interrupt line, the runner's exit 0 and the
+// publication made. Each LIVE_ROTATION line says what the window made of the runner's records up to that point.
+// HSTREAM_UI_E2E_LIVE_ROTATION=1 asks for it, =twice for a second turn once the first one's mask is made, and =0 for
+// the same Play and Stop without the turn. =mask clicks Stop while the turned output's mask is being made, and the line
+// says what the runner made of that in the middle of its mask. Whether that run is published is the runner's, and
+// depends on how long the mask takes: the NVIDIA application gives the end of the stream five seconds. So =mask
+// requires three things of the Stop: the question shown and answered; no interrupt line, which only the NVIDIA
+// application prints (the AMD runners print none); and a runner the window did not have to kill, one that ended within
+// the window's stop time. A runner told nothing it acts on plays on, whichever runner it is, until that time runs out
+// and the window kills it. =mask does not hold that the runner was asked to finish: a window that ends it with a signal
+// passes. test_live_rotation_rink_mask holds that request, the q the window writes; it cannot tell whether the window
+// then gives the runner its stop time, which =mask holds. Use a private copy of a calibrated game.
 bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
   auto* game = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
@@ -21457,9 +21457,9 @@ bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
   std::cout << "LIVE_ROTATION stopped control=" << rotate->value() << " turned=" << turn
             << " publication-offered=" << publication_offered << " interrupted=" << interrupted << " killed=" << killed
             << " drained=" << drained << " published=" << was_published << '\n';
-  // A runner asked to finish while its stitcher makes a mask has that mask to wait for first, and must then
-  // end by itself. Whether it ends in time for its outputs is the runner's: the NVIDIA application gives the
-  // end of the stream five seconds, and exits with 13 when the mask outlasts them.
+  // =mask requires the question, no interrupt line and a runner the window did not have to kill: one that ended within
+  // the window's stop time. That it was asked to finish is not held here; the CPU case holds the q. Whether its outputs
+  // are published is the runner's: the NVIDIA application exits with 13 if the mask outlasts its five seconds.
   if (stop_in_mask)
     return expect(
         publication_offered && !interrupted && !killed,
@@ -24879,8 +24879,8 @@ bool test_live_rotation_rink_mask() {
     auto* dialog = window.findChild<QDialog*>("stitchCalibrationDialog");
     return dialog && dialog->isVisible();
   };
-  // What the window logs when it claims a calibration from the runner's records, and when it leaves a
-  // mask to the rotation; the runner's own lines when it has printed its records and when it is told to finish.
+  // Counts of lines in the runtime log view, which keeps its last 2000 (this case logs about 1150): the window's claims
+  // of a calibration and its masks left to the rotation, the runner's printed records and its q.
   const auto claims = [&] { return log().count("running pipeline discovered stitching calibration at stage"); };
   const auto left_to_rotation = [&] {
     return log().count(

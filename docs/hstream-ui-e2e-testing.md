@@ -579,7 +579,10 @@ turn and after a rejected turn, a stage other than the mask after a turn and
 the stage at which it is claimed, a turn made while a launch's calibration
 waits for its restart, a turn the runner acknowledges while a claimed
 calibration waits for its restart, and a calibration the run finds after an
-acknowledged turn, with the mask that follows its restart.
+acknowledged turn, with the mask that follows its restart. At a Stop with
+publication it holds the request itself: the window writes `q` to the runner.
+It cannot tell whether the window then gives the runner its stop time, because
+the fake runner exits on `q` at once; `=mask` of the hardware case holds that.
 `HSTREAM_UI_TEST_ROTATION_MASK_SCREENSHOT` names a PNG file for a picture of
 what the operator has before them once the first rotation's mask is announced:
 the screen under `xcb`, otherwise the window, with the progress window beside
@@ -593,23 +596,26 @@ off. Once frames flow it turns the control by two degrees and requires the
 control applied, the turned output's mask, playback after it, and no pending
 calibration, no wait for a restart and no progress window at each of those
 points. At Stop it requires the window's question about publication shown and
-answered, a runner that was asked to finish and not interrupted (the NVIDIA
-application prints `User Interrupted` when it is; the case has no such sign
-from the AMD runners), the runner's exit 0 and the exact telemetry receipt
-complete. `=twice` turns a second time once the first mask is made. `=0` is
-the same Play and Stop without the turn. `=mask` clicks Stop while the mask is
-being made and requires the question, a runner that was not interrupted, and a
-runner that ended by itself. A runner that is told nothing it acts on plays
-on, whichever runner it is, until the window's stop time runs out
-(`hstream_ui.runtime_controls.stop_timeout_ms`, thirty seconds in the
-baseline); the window then kills it and logs `pipeline did not exit after
-terminate; killing`, and the mode fails on that line. Whether that run is then
-published is the runner's. The NVIDIA application gives the end of the stream
-five seconds (`PipelineApplication::stopPipeline`): a mask that ends within
-them is drained and the run is published, and one that outlasts them ends the
-run as failed, with exit 13 and its working files and manifest retained. Each
-`LIVE_ROTATION` line the case prints says what the window made of the runner's
-records up to that point.
+answered, no interrupt line from the runner (the NVIDIA application prints
+`User Interrupted` when it is interrupted; the AMD runners print no such
+line), the runner's exit 0 and the exact telemetry receipt complete. `=twice`
+turns a second time once the first mask is made. `=0` is the same Play and
+Stop without the turn. `=mask` clicks Stop while the mask is being made and
+requires three things: the question shown and answered; no interrupt line; and
+a runner the window did not have to kill, that is one that ended within the
+window's stop time (`hstream_ui.runtime_controls.stop_timeout_ms`, thirty
+seconds in the baseline). A runner that is told nothing it acts on plays on,
+whichever runner it is, until that time runs out; the window then kills it and
+logs `pipeline did not exit after terminate; killing`, and the mode fails on
+that line. The mode does not hold that the runner was asked to finish: a
+window that ends the runner with a signal passes it. A hardware run cannot see
+what the window wrote to the runner; the CPU regression can, and holds the `q`.
+Whether that run is then published is the runner's. The NVIDIA application
+gives the end of the stream five seconds (`PipelineApplication::stopPipeline`):
+a mask that ends within them is drained and the run is published, and one that
+outlasts them ends the run as failed, with exit 13 and its working files and
+manifest retained. Each `LIVE_ROTATION` line the case prints says what the
+window made of the runner's records up to that point.
 
 ## Evidence retained
 
