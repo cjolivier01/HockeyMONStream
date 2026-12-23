@@ -402,7 +402,8 @@ already had them.
   one baseline by one build on the RTX 4090 differ in
   `detector_model_identity`, `detector_identity` and the plan's fingerprint,
   and in nothing else. The AMD identities name no per-launch path: a second
-  launch writes the same report byte for byte. Not changed here.
+  launch from the same environment writes the same report byte for byte. Not
+  changed here.
 - **Promoting a player selection can take a minute on the network home.** The
   selected stills a Players candidate retains are 368 MB, and promotion copies
   and identifies them and the generation. With the game on the network home
@@ -430,16 +431,16 @@ already had them.
 
   That it is not that change's rests on the code, as an argument, and not on
   the counts. A passage's launch names no scan option, and the three changed
-  places of the NVIDIA application are inside branches that need one; no
-  changed object has a static initializer. The review of that change traced
-  the critical to GStreamer's video decoder base class finishing a frame for
-  NVIDIA's hardware decoder, on the decoder's own task, with no frame of this
-  repository on the stack and the same stack with either CLI, at the place
-  where a launch with a start time resets the decoder after its preroll seek
-  (`deepstream_source_bin.cpp`). Alternating the two CLIs on that GPU, the
-  review saw the critical once in 170 headless launches with each, and in 65
-  windowed launches with each no critical and every first picture: the
-  conditions of the dialog's runs were not reproduced. Not changed here.
+  places of `PipelineApp.cpp` beside the include are inside branches that need
+  one; no changed or new object has a static initializer. The review of that
+  change traced the critical to GStreamer's video decoder base class finishing
+  a frame for NVIDIA's hardware decoder, on the decoder's own task, with no
+  frame of this repository on the stack and the same stack with either CLI, at
+  the place where a launch with a start time resets the decoder after its
+  preroll seek (`deepstream_source_bin.cpp`). Alternating the two CLIs on that
+  GPU, the review saw the critical once in 170 headless launches with each,
+  and in 65 windowed launches with each no critical and every first picture:
+  the conditions of the dialog's runs were not reproduced. Not changed here.
 - **Cancel batch quarantines a candidate on NVIDIA.** With the dialog test's
   `--gpu-cancel` on the RTX 4090, the runner printed `User Interrupted..`
   three times after the interrupt, was still alive after the dialog's three

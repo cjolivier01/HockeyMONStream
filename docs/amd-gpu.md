@@ -2435,8 +2435,8 @@ prints `HSTREAM_PLAYER_SCAN status=wrapping playback_start_ns=N` and builds
 the graph again at Playback start, in the same process. An interrupt ends it
 with `CANCELLED: Player frame scan cancelled before completion` and no
 report, whole or partial; the exit status is 130, as for a cancelled
-calibration. The game owner's stop takes the same way out in the code; every
-cancellation that ran was an interrupt.
+calibration. The game owner's stop takes the same way out in the code, with
+status 143, a termination's; every cancellation that ran was an interrupt.
 
 A report names its detector by two identities, and they are of another kind
 here than on NVIDIA. The model identity hashes the inference file, the
