@@ -15,6 +15,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <mutex>
 
 #include "hstream/src/libs/common/GlPreviewSampling.h"
@@ -103,6 +104,56 @@ struct PreviewState {
       return {};
     return std::atomic_exchange(&capture, std::shared_ptr<PreviewCapture>());
   }
+  // The GL side reads a picture's VA surface after the push, so the surface
+  // has to stay out of the pool until the sink has drawn a newer picture.
+  // GStreamer's GL upload does not see to that everywhere: with 1.28.2 the
+  // pool handed the surface out again while the sink still held the picture,
+  // the next picture was rendered into it, and the held picture then showed
+  // that one. So the output keeps a reference of its own to each pushed
+  // picture's surface, oldest first, and a draw lets go of the surfaces of
+  // the pictures older than the one it draws. The hold never makes an output
+  // that waits for a surface wait longer: where the pool has none to give,
+  // Acquire gives the oldest held one back first. An output whose sink keeps
+  // its picture's surface by itself, as GStreamer 1.24's does, so waits
+  // exactly as it did, and one whose sink drops pictures undrawn, as a paced
+  // one does, cannot run its pool dry. An output that does not wait leaves a
+  // picture out instead, as it does while its window has every surface.
+  // A pushed buffer then has two owners. Where the graph has to write to one,
+  // as the source does to mark a timeline's first picture, it copies the
+  // buffer's header and shares its memories, which nothing is writing then.
+  std::mutex holders_mutex;
+  std::deque<GstBuffer*> holders;
+  void HoldSurface(GstBuffer* surface) {
+    std::lock_guard<std::mutex> lock(holders_mutex);
+    holders.push_back(gst_buffer_ref(surface));
+  }
+  // The pool has no surface for an output that waits: the oldest held one goes back. False where none is held.
+  bool GiveOldest() {
+    std::lock_guard<std::mutex> lock(holders_mutex);
+    if (holders.empty())
+      return false;
+    gst_buffer_unref(holders.front());
+    holders.pop_front();
+    return true;
+  }
+  // The sink draws the picture of this time: the older ones have left it.
+  void Drawn(GstClockTime time) {
+    std::lock_guard<std::mutex> lock(holders_mutex);
+    while (!holders.empty() && GST_BUFFER_PTS(holders.front()) < time) {
+      gst_buffer_unref(holders.front());
+      holders.pop_front();
+    }
+  }
+  // No picture is on its way any more: the timeline starts again, or the output has stopped.
+  void ForgetHolders() {
+    std::lock_guard<std::mutex> lock(holders_mutex);
+    for (auto* holder : holders)
+      gst_buffer_unref(holder);
+    holders.clear();
+  }
+  ~PreviewState() {
+    ForgetHolders();
+  }
 };
 // The one readback of a preview picture: the texture a draw is about to
 // present, at the first level of its mip pyramid that fits the request's
@@ -184,6 +235,8 @@ gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpoi
   const auto epoch = std::atomic_load(&state->epoch);
   auto* buffer = sample ? gst_sample_get_buffer(sample) : nullptr;
   const bool timed = buffer && GST_BUFFER_PTS_IS_VALID(buffer);
+  if (timed)
+    state->Drawn(GST_BUFFER_PTS(buffer));
   const bool current = timed && GST_BUFFER_PTS(buffer) >= epoch->minimum_time;
   const bool drawable = !epoch->drawn_from || (timed && GST_BUFFER_PTS(buffer) >= epoch->drawn_from);
   if (!epoch->visible || !drawable) {
@@ -256,6 +309,8 @@ struct VaProgramSink::Impl {
       paced_playback->Cancel();
     if (pipeline)
       gst_element_set_state(pipeline, GST_STATE_NULL);
+    if (preview)
+      preview->ForgetHolders();
     if (sink && preview_draw_handler)
       g_signal_handler_disconnect(sink, preview_draw_handler);
     if (bus)
@@ -612,6 +667,9 @@ absl::StatusOr<GstBuffer*> VaProgramSink::Acquire() {
       return buffer;
     if (!absl::IsResourceExhausted(buffer.status()))
       return impl.Retire(buffer.status());
+    // A surface held for a picture's sake alone is given before the wait.
+    if (impl.preview && impl.preview->GiveOldest())
+      continue;
     if (Clock::now() >= deadline)
       return impl.Retire(absl::DeadlineExceededError("Program output pool stalled"));
     impl.PauseUntil(deadline, true);
@@ -649,6 +707,8 @@ absl::Status VaProgramSink::Push(GstBuffer* buffer, GstClockTime time, GstClockT
   GST_BUFFER_PTS(buffer) = time;
   GST_BUFFER_DTS(buffer) = GST_CLOCK_TIME_NONE;
   GST_BUFFER_DURATION(buffer) = duration;
+  if (impl.preview)
+    impl.preview->HoldSurface(buffer);
   if (gst_app_src_push_buffer(GST_APP_SRC(impl.input), owner.release()) != GST_FLOW_OK)
     return impl.Retire(absl::UnavailableError("Program output refused a frame"));
   impl.previous = time;
@@ -929,6 +989,7 @@ absl::Status VaProgramSink::ResetTimeline() {
     const auto epoch = std::atomic_load(&impl.preview->epoch);
     // The new timeline starts at zero, and the sink holds no picture of the old one.
     std::atomic_store(&impl.preview->epoch, std::make_shared<PreviewEpoch>(epoch->visible, 0, 0));
+    impl.preview->ForgetHolders();
   }
   impl.previous = GST_CLOCK_TIME_NONE;
   impl.audio_samples = 0;

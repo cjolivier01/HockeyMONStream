@@ -625,6 +625,10 @@ static int Exercise() {
       for (const auto format : {GST_VIDEO_FORMAT_NV12, GST_VIDEO_FORMAT_P010_10LE}) {
         std::cout << "Testing the preview capture in " << gst_video_format_to_string(format) << '\n' << std::flush;
         auto shown = preview;
+        // The output keeps a pushed picture's surface until the sink has drawn a newer picture, unless the
+        // pool then has none left to give. This test pushes ahead of the sink by a picture or two, and its
+        // pool has room for them.
+        shown.pool_frames = 4;
         Check(gst_video_info_set_format(&shown.video, format, 384, 192), "Invalid capture test format");
         shown.video.fps_n = 25;
         shown.video.fps_d = 1;
@@ -636,9 +640,12 @@ static int Exercise() {
         const size_t whole = hm::program::kMaximumPreviewFrameCaptureBytes;
         // The frame pushed at each time of the current timeline.
         std::map<GstClockTime, int> pushed;
+        // The surface of the picture pushed last: its memory's address, to tell surfaces apart.
+        const GstMemory* last_surface = nullptr;
         const auto push = [&](int place, int frame) {
           Buffer buffer(Take(preview_sink->Acquire()), gst_buffer_unref);
           quarters.Render(buffer.get(), shown.video, frame);
+          last_surface = gst_buffer_peek_memory(buffer.get(), 0);
           Status(preview_sink->Push(buffer.release(), place * 40 * GST_MSECOND, 40 * GST_MSECOND));
           pushed[place * 40 * GST_MSECOND] = frame;
         };
@@ -684,6 +691,17 @@ static int Exercise() {
         push(0, 3);
         Check(picture(capture(), 384, 192, "the first picture") == 0, "the first picture's time");
         Check(capture()->current, "the first picture belongs to the selection");
+        // The sink reads a picture's surface after the push, so the surface stays the picture's for as long
+        // as the sink holds the picture: the pool hands out another one, and what is rendered into that
+        // leaves the window's picture as it was.
+        {
+          Buffer next(Take(preview_sink->Acquire()), gst_buffer_unref);
+          Check(
+              gst_buffer_peek_memory(next.get(), 0) != last_surface,
+              "the surface of the picture on the window was handed out again");
+          quarters.Render(next.get(), shown.video, 9);
+          picture(capture(), 384, 192, "the picture on the window while the next one is rendered");
+        }
         // While pictures come, every capture's pixels and time are one picture's, and time does not go back.
         GstClockTime last = 0;
         for (int place = 1; place <= 12; ++place) {
