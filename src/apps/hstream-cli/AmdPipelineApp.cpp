@@ -464,7 +464,8 @@ hm::program::ProgramCalibrationRequest Calibrate(
   // record. So that output goes first, whatever the state of the calibration
   // this launch has reserved. It goes here and no earlier: the reservation,
   // the models, the cameras and the positions have taken the launch by now,
-  // and what can still fail is the machine's. A cleanup has removed the output
+  // and what can still fail is the machine's, or a setting only a pass reads
+  // (the retained mask input's byte limits). A cleanup has removed the output
   // itself. A saved view edit is left to its passes.
   if (make_mask && reserved.cleanup == Cleanup::kNone)
     RetireOutputOfAnotherRotation(launch, rotation, reserved.owner);

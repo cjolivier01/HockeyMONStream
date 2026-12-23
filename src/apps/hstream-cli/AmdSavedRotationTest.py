@@ -211,9 +211,9 @@ def main():
         # Corners chosen on the saved output, to see them go with it. The overlay is off in these launches.
         config.write_text(set_saved_scalar(config.read_text(), ["rink", "scoreboard", "perspective_polygon"],
                                            "[[100, 100], [300, 100], [300, 180], [100, 180]]"))
-        # A launch at another rotation writes nothing until the calibration it resumes has taken it: every
-        # refusal of the launch's own comes first, and leaves the game as it was. A launch that must replay a
-        # recording needs the calibration the recording was made with.
+        # A launch at another rotation writes nothing of the saved output until the calibration it resumes has
+        # taken it: every refusal of the launch's own comes first, and leaves the saved output as it was. A
+        # launch that must replay a recording needs the calibration the recording was made with.
         cornered = config.read_bytes()
         replay = run(cli, game, start, env, "--stitch-rotate-degrees=4", "--require-telemetry-replay", succeeds=False)
         assert "Historical telemetry requires its original completed calibration" in replay, replay[-4000:]
@@ -302,8 +302,6 @@ def main():
             run(cli, game, start, dict(env, HSTREAM_CALIBRATION_PENDING="1"),
                 "--options=stitching.post_stitch_rotate_degrees=null"), "0", False)
         assert flat["rink"]["stitched_output_generation"] != turned["rink"]["stitched_output_generation"]
-        # A game that does not record its completed calibration would be solved again by the mask pass, so
-        # the launch is refused before it drops anything, with both angles.
         settled, picture = config.read_bytes(), mask.read_bytes()
         # A benchmark measures the default runner's stitch stage, which does not rotate, and refuses a
         # rotation in its settings as it refuses the option. Here the saved output is unrotated and the game's
@@ -313,6 +311,8 @@ def main():
             bench = run(cli, game, start, env, kind, succeeds=False)
             assert "A benchmark measures the unrotated stitch" in bench and frames(bench) == 0, (kind, bench[-4000:])
             unchanged("A refused benchmark")
+        # A game that does not record its completed calibration would be solved again by the mask pass, so
+        # the launch is refused before it drops anything, with both angles.
         text, entry = config.read_text(), yaml.compose(config.read_text())
         for name in ("hstream_ui", "stitching_calibration", "invalidation_id"):
             key, entry = next((key, child) for key, child in entry.value if key.value == name)
@@ -403,9 +403,10 @@ def main():
         unchanged("A Play of the saved rotation")
 
         # An angle that six significant digits do not hold. NVIDIA's stitcher is given the angle through a
-        # stream's six digits and plays no other with any game, so no rink mask is made for one. A launch
-        # option that would make it over the saved mask is refused before anything is dropped, with the angle
-        # NVIDIA would be given.
+        # stream's six digits, and no NVIDIA frame names the output of another angle (with a mask of a
+        # selected time its launch at one ends without a frame; with a first-frame mask it plays the
+        # six-digit output), so no rink mask is made for one. A launch option that would make it over the
+        # saved mask is refused before anything is dropped, with the angle NVIDIA would be given.
         beyond = run(cli, game, start, env, "--stitch-rotate-degrees=12.345678", succeeds=False)
         assert "A rink mask is not made for a stitched output rotated by 12.345678 degrees" in beyond, beyond[-4000:]
         assert "Set the rotation to 12.3457 degrees" in beyond and frames(beyond) == 0, beyond[-4000:]

@@ -82,13 +82,16 @@ bool MaskRotationRecordIsStale(const YAML::Node& saved_game, double rotation);
 // cannot name the output AMD stitches, nor load a mask made for it.
 bool NvidiaNamesRotation(double rotation);
 
-// A rink mask is made only for a rotation NVIDIA names. The NVIDIA
-// application plays no other angle with any game, its own included: its
-// launch at one makes the mask three times and ends without a frame. A mask
-// made for one is a mask no NVIDIA launch plays. So wherever a mask is about
-// to be made for another angle the launch is refused, with the angle NVIDIA
-// would be given in its place. A launch that makes no mask, Stitched playback
-// without an ice mask, plays at any angle.
+// A rink mask is made only for a rotation NVIDIA names. No NVIDIA frame
+// names the output of another angle. With a mask of a selected time, the
+// baseline's, the NVIDIA application plays no other angle with any game, its
+// own included: its launch at one makes the mask three times and ends without
+// a frame. With a first-frame mask it plays the output of the six-digit
+// angle. Either way a mask made for the other angle is a mask no NVIDIA
+// launch plays. So wherever a mask is about to be made for another angle the
+// launch is refused, with the angle NVIDIA would be given in its place. A
+// launch that makes no mask, Stitched playback without an ice mask, plays at
+// any angle.
 absl::Status ValidateMaskRotation(double rotation);
 
 // For a calibration of `owner` that makes a rink mask for `rotation`: writes
@@ -108,9 +111,11 @@ absl::Status ValidateMaskRotation(double rotation);
 // alignment pass commits the edit and leaves no output named, so the call
 // before a mask pass of its own writes the record ahead of that mask. Where
 // the pass that commits the edit also makes the mask, an automatic one, the
-// record is the call's after the passes, and there alone a launch stopped
-// between the mask's publication and the call leaves the new mask beside the
-// old record, or beside none.
+// record is the call's after the passes, and there a launch stopped between
+// the mask's publication and the call leaves the new mask beside the old
+// record, or beside none. One other state gets there, behind a damaged file:
+// a calibration pending for its mask alone whose saved output's name does not
+// read, launched with an automatic mask.
 absl::Status RecordMaskRotation(const std::filesystem::path& game, const std::string& owner, double rotation);
 
 } // namespace hm::program
