@@ -554,36 +554,40 @@ whole number before it compares with 28.
 
 `blackhawks-e1` is 94 minutes at the arena, filmed in 10 bits at 59.94 frames a
 second. Program read its first 5,640 s, of 5,648, on an RTX 5090 with a reading
-every 100 ms. Each of the 56,401 readings was compared with what the board
+every 100 ms. Each of the 56,400 readings was compared with what the board
 showed from 0.3 s before it to 0.11 s after. That reference was read from every
 sixth frame of the recording, and an independent transcription of 120 board
 pictures, each read twice, agreed with it on 1,919 of 1,920 values.
 
 | Field | Right | Wrong | Lit and not read |
 | --- | ---: | ---: | ---: |
-| Game clock, minutes and seconds | 50,482 | 0 | 29 |
-| Game clock, tenths | 3,198 | 0 | 7 |
-| Home score | 56,401 | 0 | 0 |
-| Away score | 56,401 | 0 | 0 |
-| Period | 51,861 | 0 | 0 |
-| Home penalty clock 1 | 5,515 | 0 | 3 |
-| Home penalty clock 2 | 1,764 | 0 | 6 |
-| Away penalty clock 1 | 7,035 | 0 | 12 |
+| Game clock, minutes and seconds | 50,507 | 0 | 4 |
+| Game clock, tenths | 3,197 | 0 | 7 |
+| Home score | 56,400 | 0 | 0 |
+| Away score | 56,400 | 0 | 0 |
+| Period | 51,860 | 0 | 0 |
+| Home penalty clock 1 | 5,518 | 0 | 0 |
+| Home penalty clock 2 | 1,769 | 0 | 1 |
+| Away penalty clock 1 | 7,037 | 0 | 9 |
 
-The rows do not add up to 56,401. The reference has no value for the clock on
+The rows do not add up to 56,400. The reference has no value for the clock on
 2,685 readings, for the period on 4,540 and for the three penalty rows on 158,
 27 and 92, and a penalty row is dark for most of the game. No dark row was
 read as lit. The second away row never lit.
 
-The readings that were not read came in 27 runs of at most 0.8 s. In 15 of
-them the board had moved more than 3 pixels between two reads or the clock's
-lamps were not found, and 8 of the others are at a digit's change.
+The whole-second readings that were not read came in four runs of at most
+0.8 s. One, of 0.4 s on the game clock, is a bump that moved the board 10
+pixels, and its frames did not read. Two are on a penalty row near the end of
+the game, 0.1 and 0.8 s long, while the clock's lamps were not found. The
+fourth is one reading as a penalty row went dark.
 
-A second run at the default of one reading a second published 5,641 readings,
-each the one the first run published at that frame. None was wrong. The clock
-was not read on 5 of them and two penalty rows on 1 each.
+At the default of one reading a second Program publishes every tenth of these
+readings. A run at that interval, made before the filter's last two rules,
+published 5,641 readings, each the one the 100 ms run of the same build
+published at that frame. Of the 5,640 such readings here, none was wrong. The
+clock was not read on 1 of them and a penalty row on 1.
 
-The clock showed tenths on 5,861 readings. From one reading to the next it
+The clock showed tenths on 5,860 readings. From one reading to the next it
 stayed or fell by one or two tenths, except four times when it rose, three
 by one tenth and one by two. Each was right after the clock stopped, the one
 by two on a value ending in 8 (see [What stays unknown](#what-stays-unknown)).
@@ -592,8 +596,11 @@ by two on a value ending in 8 (see [What stays unknown](#what-stays-unknown)).
 11 pixels sideways and 7 vertically from where the layout expects. Its saved
 state is in the older flat game layout, which Program no longer reads, so
 every sixth frame was read by the same kernel and rules outside Program: game
-clock 48,652 right, none wrong and 15 not read; scores, period and three
-penalty rows none wrong.
+clock 48,658 right, none wrong and 9 not read; no score, period or penalty row
+wrong. The home score was not read on 373 readings, 364 of them in one stretch
+of 36 s near the start of the recording: the board showed no game clock, so
+its lamps were not found, and it sits away from its boxes. The other fields
+were not read on at most 9.
 
 On an RX 9060 XT the streaming runner read every field right on the 150
 readings of a 15 s Program run.

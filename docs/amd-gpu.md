@@ -1517,11 +1517,11 @@ in use and the game's corners were saved for the output this playback
 stitches, it gives the stitcher those corners as `scoreboard-ungraded-polygon`
 and the board keeps the cameras' tones, as in the NVIDIA stitched-only stage.
 The Stitched preview and the layout editor's frame then show the board a
-Program run reads. That output has the saved rotation, as the streaming
-runner's Program has, so corners saved for one belong to the other. Corners
-saved for another output, at another rotation or from another calibration,
-leave the board toned here. Scoreboard settings a Program run refuses also
-leave it toned, and do not stop playback.
+Program run reads. That output is turned by the launch's rotation, as the
+streaming runner's Program is, so corners saved for one belong to the other.
+Corners saved for another output, at another rotation or from another
+calibration, leave the board toned here. Scoreboard settings a Program run
+refuses also leave it toned, and do not stop playback.
 
 A Qt Save on a private, completed 14-chapter recording requested a −1.25°
 pitch adjustment. The shipped CLI applied the saved edit on the Radeon 780M
