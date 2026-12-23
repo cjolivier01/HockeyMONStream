@@ -86,6 +86,12 @@ struct StreamingPreview {
   std::array<uintptr_t, 2> camera_windows{};
   std::optional<hm::preview::DesktopResolution> resolution;
   std::optional<std::pair<unsigned, unsigned>> overlay_reference;
+  // The launch may ask for the Players layer alone, as on the default AMD
+  // runner. `@set-preview-overlays` with the Play or the Rink layer is then
+  // answered as that runner answers it, `unsupported-layer`, and changes
+  // nothing. The desktop keeps a layer a run has taken as its choice for the
+  // next launch, which may be one that is refused it.
+  bool players_layer_only = false;
 };
 
 // A run that records the play tracker's DriveGPT database.

@@ -1606,9 +1606,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
            select_preview,
            [&](const pipeline_internal::PreviewOverlayCommand& command) -> absl::Status {
              const auto& s = command.selection;
-             const char* reason = !r.overlays->is_fresh(command) ? "stale-generation"
-                 : !shown                                        ? "preview-unavailable"
-                                                                 : nullptr;
+             const char* reason = !r.overlays->is_fresh(command)       ? "stale-generation"
+                 : !shown                                              ? "preview-unavailable"
+                 : r.preview->players_layer_only && (s.play || s.rink) ? "unsupported-layer"
+                                                                       : nullptr;
              if (!reason) {
                const auto status = set_layers(s.players, s.play, s.rink);
                if (!status.ok())

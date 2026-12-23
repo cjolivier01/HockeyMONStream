@@ -958,12 +958,15 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     while (std::getline(names, name, ',')) {
       if (name.empty())
         continue;
-      // The streaming runner draws the play tracker's own drawing and the ice mask too.
-      if (streaming && name == "play") {
+      // The shared graph's own launches may ask for the play tracker's own
+      // drawing and the ice mask too. A launch that plays there for the
+      // scoreboard's selector alone may not, as it may not once its corners
+      // are saved.
+      if (shared && name == "play") {
         initial_overlays.play = true;
         continue;
       }
-      if (streaming && name == "rink") {
+      if (shared && name == "rink") {
         initial_overlays.rink = true;
         continue;
       }
@@ -972,7 +975,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
   }
   Require(
-      streaming || (!initial_overlays.play && !initial_overlays.rink),
+      shared || (!initial_overlays.play && !initial_overlays.rink),
       "AMD Program preview currently supports only the players diagnostic overlay");
   Require(!initial_overlays.any() || args.sinks.count("RENDER"), "Preview overlays require the RENDER sink");
   hm::pipeline_internal::PreviewOverlayRuntimeState overlay_state(initial_overlays);
@@ -990,10 +993,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   }
   // The desktop's preview map: its Rink checkbox, with the size and place it
   // chose and the number of the run it starts. The answer is the one the
-  // NVIDIA application gives, and the desktop's label reads it.
+  // NVIDIA application gives, and the desktop's label reads it. Like the
+  // layers above, the map is the shared graph's own launches'.
   std::optional<hm::program::VaBridgeRinkMap> preview_rink_map;
   if (const auto* wanted = std::getenv("HSTREAM_UI_PREVIEW_RINK_MAP");
-      streaming && wanted && std::string_view(wanted) == "1" && args.sinks.count("RENDER")) {
+      shared && wanted && std::string_view(wanted) == "1" && args.sinks.count("RENDER")) {
     const auto* run = std::getenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
     const std::string_view run_text = run ? run : "0";
     uint64_t run_number = 0;
@@ -1366,6 +1370,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           preview->resolution = Take(hm::preview::ReadDesktopResolution(launch.configuration.values, low_memory));
           const auto reference = Take(hm::preview::ReadPreviewReferenceGeometry(launch.configuration.values));
           preview->overlay_reference = std::make_pair(reference.program_width, reference.program_height);
+          // A launch that is here for the selector alone was admitted with
+          // the layers the default runner draws, and its run takes no others.
+          preview->players_layer_only = !shared;
         }
         const auto dimensions = name == "RENDER"
             ? Take(
