@@ -3716,7 +3716,7 @@ absl::Status PipelineApplication::playPipelines(
   // Reported if another pass follows, when its configuration begins: the
   // graceful stop below, the destruction of this graph and the reload.
   startup_stages().Begin("teardown");
-  if (clip_end_time_ns_ > start_time_ns_) {
+  if (clip_length_ns()) {
     const bool natural_source_eos = std::all_of(
         app_contexts.begin(), app_contexts.end(), [](const auto& context) { return context && context->eos_received; });
     // A bounded source that delivered its last pair reached the boundary, whether the stop or the end of a
@@ -4947,9 +4947,8 @@ void PipelineApplication::bound_playback_frames(HmApp* app) {
   if (!sources.uri_playlist_exact_pairing_enabled || !app->pipeline.hmstitcher_bin.elem_hmstitcher || calibrates ||
       (!rewound && configurator.rink_mask_required()) || !clock)
     return;
-  const uint64_t length_ns = clip_end_time_ns_ > start_time_ns_
-      ? clip_length_ns()
-      : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
+  const uint64_t clip_ns = clip_length_ns();
+  const uint64_t length_ns = clip_ns ? clip_ns : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
   const auto frames = hm::media::ClipFrameCount(length_ns, clock->camera_fps_n, clock->camera_fps_d);
   if (frames && *frames && set_uri_playlist_frame_limit(&sources, *frames))
     g_print("Bounded run: the cameras deliver %" G_GUINT64_FORMAT " pairs\n", *frames);
@@ -9865,12 +9864,11 @@ void PipelineApplication::observe_processed_output(
     }
     if (time_limit_seconds_ <= 0)
       return;
-    const uint64_t limit_ns = clip_end_time_ns_ > start_time_ns_
-        ? clip_length_ns()
-        : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
+    const uint64_t clip_ns = clip_length_ns();
+    const uint64_t limit_ns = clip_ns ? clip_ns : static_cast<uint64_t>(time_limit_seconds_) * GST_SECOND;
     record_timed_run_progress(processed_ns);
     if (processed_ns != GST_CLOCK_TIME_NONE && processed_ns >= limit_ns) {
-      if (clip_end_time_ns_ > start_time_ns_ && processed_ns >= clip_length_ns()) {
+      if (clip_ns) {
         clip_end_boundary_reached_.store(true, std::memory_order_release);
       }
       request_timed_run_stop();

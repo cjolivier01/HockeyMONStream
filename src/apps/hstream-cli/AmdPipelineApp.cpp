@@ -453,10 +453,11 @@ void RunBenchmark(const hm::program::AmdPipelineOptions& args) {
   Require(
       !detection || !launch.inference_file.empty(),
       "The detection benchmark needs a detector: turn off historical telemetry reuse");
-  const auto saved_start = cfg["playback"]["start_seconds"].as<std::string>();
-  const auto start = args.start ? *args.start : hm::hhmmss_to_nanoseconds(saved_start);
+  // The saved Playback start, which is read only where no option gives the start.
+  const auto saved_start = [&cfg] { return cfg["playback"]["start_seconds"].as<std::string>(); };
+  const auto start = args.start ? *args.start : hm::hhmmss_to_nanoseconds(saved_start());
   // The benchmark's length: its limit, or its clip end less its start, each time read to the nearest nanosecond.
-  const auto start_nearest = args.start ? *args.start_nearest : hm::hhmmss_to_nearest_nanoseconds(saved_start);
+  const auto start_nearest = args.start ? *args.start_nearest : hm::hhmmss_to_nearest_nanoseconds(saved_start());
   if (args.clip_end)
     Take(hm::ClipEndWatchdogSeconds(start_nearest, *args.clip_end_nearest, args.limit_nearest.value_or(0)));
   const uint64_t length = args.clip_end ? *args.clip_end_nearest - start_nearest : *args.limit_nearest;

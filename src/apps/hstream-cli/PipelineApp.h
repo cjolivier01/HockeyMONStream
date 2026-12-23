@@ -134,9 +134,11 @@ class PipelineApplication {
   void bound_playback_frames(HmApp* app);
   // Every bounded graph of the current stage has delivered its last pair.
   bool bounded_playback_delivered();
-  // The length of a run with a clip end: its end less its start, each read to the nearest nanosecond.
+  // A clip's length: its end less the run's start, each read to the nearest nanosecond. Zero for a run without a
+  // clip: the bound, the stop and the clip's result ask here whether there is one, so that the readings the
+  // length comes from also say whether there is a length.
   uint64_t clip_length_ns() const {
-    return clip_end_time_nearest_ns_ - start_time_nearest_ns_;
+    return clip_end_time_nearest_ns_ > start_time_nearest_ns_ ? clip_end_time_nearest_ns_ - start_time_nearest_ns_ : 0;
   }
   uint64_t playback_horizon_ns(AppCtx* app_ctx) const;
   uint64_t observed_playback_position_ns(guint index);
