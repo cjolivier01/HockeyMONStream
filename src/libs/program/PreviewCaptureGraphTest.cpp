@@ -1,6 +1,8 @@
 // The diagnostic capture command on the shared graph, with two synthetic cameras whose every frame is one grey
 // that names it. A captured picture is read back here and compared with the frames its records name: the
 // Stitched picture's two sides against the camera frames of the receipt, a camera's picture against its time.
+// The last run plays at normal speed, which these small pictures leave the graph far ahead of: its preview's
+// surfaces are all in use and the graph waits for one at every pair.
 #include <gst/app/gstappsrc.h>
 #include <gst/video/video.h>
 #include <json-glib/json-glib.h>
@@ -20,6 +22,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -356,9 +359,10 @@ void Run(const fs::path& app) {
   program::ProgramCalibrationRequest calibration{{}, {}, 448};
   calibration.invalidation_id = "solved";
 
-  // Starts a run with the desktop's windows, or with a window of its own. The run pauses itself under
-  // request 1 once `pause_after` pairs are complete, so the dialogue that follows finds a picture shown.
-  const auto start = [&](const std::map<std::string, uintptr_t>& windows, const std::string& active) {
+  // Starts a run with the desktop's windows, or with a window of its own, as fast as it goes or at normal
+  // speed. The run pauses itself under request 1 once three pairs are complete, so the dialogue that follows
+  // finds a picture shown.
+  const auto start = [&](const std::map<std::string, uintptr_t>& windows, const std::string& active, bool paced) {
     int commands[2];
     Check(pipe(commands) == 0 && dup2(commands[0], STDIN_FILENO) >= 0, "Cannot set up playback commands");
     close(commands[0]);
@@ -369,7 +373,7 @@ void Run(const fs::path& app) {
     auto playback = std::make_unique<Playback>();
     playback->writer = commands[1];
     auto* run = playback.get();
-    playback->played = std::async(std::launch::async, [&, run, windows, active] {
+    playback->played = std::async(std::launch::async, [&, run, windows, active, paced] {
       std::atomic<int> pairs{0};
       std::atomic<bool> stopped{false};
       program::AmdStitchedPlaybackRequest request{
@@ -380,7 +384,7 @@ void Run(const fs::path& app) {
           {},
           {},
           true,
-          false,
+          paced,
           false,
           0,
           windows,
@@ -416,7 +420,7 @@ void Run(const fs::path& app) {
   {
     // The desktop's windows for Stitched and the first camera, with the receipts asked for.
     setenv("HSTREAM_PREVIEW_CAPTURE_METADATA", "1", 1);
-    auto run = start({{"stitched", 1}, {"source0", 2}}, "stitched");
+    auto run = start({{"stitched", 1}, {"source0", 2}}, "stitched", false);
     Line("HSTREAM_PROCESS_PAUSE status=prepared generation=1", 0);
     // The paused window holds a picture of the first timeline, which started at frame kStart.
     const int held = Stitched(run->Ask("stitched", captures / "a.png"), captures / "a.png", "stitched", 1, kStart);
@@ -487,7 +491,7 @@ void Run(const fs::path& app) {
     // A window of the run's own, launched without the desktop's channels and without the receipts: the
     // identity is given under request zero, and no receipt.
     unsetenv("HSTREAM_PREVIEW_CAPTURE_METADATA");
-    auto run = start({}, {});
+    auto run = start({}, {}, false);
     Line("HSTREAM_PROCESS_PAUSE status=prepared generation=1", 0);
     for (const std::string channel : {"main", "stitched"}) {
       const auto path = captures / (channel + "-plain.png");
@@ -511,6 +515,41 @@ void Run(const fs::path& app) {
       std::lock_guard lock(records_mutex);
       Check(records.find("HSTREAM_PREVIEW_CAPTURE") == std::string::npos, "A receipt nobody asked for");
     }
+    finish(std::move(run));
+  }
+  {
+    // At normal speed, captured as it plays. The graph has each pair ready long before its time, so every
+    // surface of the preview is in use, queued for the window or on it, and the graph waits for the window
+    // to let one go. A picture that waits for its time must keep its surface meanwhile: each capture's two
+    // sides are the camera frames its receipt names, and not those of a pair rendered later into the same
+    // surface.
+    setenv("HSTREAM_PREVIEW_CAPTURE_METADATA", "1", 1);
+    auto run = start({}, {}, true);
+    Line("HSTREAM_PROCESS_PAUSE status=prepared generation=1", 0);
+    const auto from = Said();
+    run->Send("@process-resume 1\n");
+    Line("HSTREAM_PROCESS_PAUSE status=resumed generation=1", from);
+    int first = -1, last = -1;
+    std::chrono::steady_clock::time_point first_at, last_at;
+    for (int look = 0; look < 6; ++look) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(250));
+      const auto path = captures / ("paced-" + std::to_string(look) + ".png");
+      const int frame = Stitched(run->Ask("main", path), path, "main", 0, kStart);
+      Check(frame >= last, "A paced capture went back in time");
+      last = frame;
+      last_at = std::chrono::steady_clock::now();
+      if (first < 0) {
+        first = frame;
+        first_at = last_at;
+      }
+    }
+    // The window moved on with the clock, and no faster: a frame every twenty-fifth of a second, with room
+    // for the picture a capture's redraw shows early and for the answers' own time. Unpaced, the run is
+    // through its hundred and sixteen frames before the second capture.
+    const double seconds = std::chrono::duration<double>(last_at - first_at).count();
+    std::cerr << "paced: frames " << first << " to " << last << " in " << seconds << " s\n";
+    Check(last > first, "The paced run stood still");
+    Check(last - first <= seconds * 25 + 8, "The run at normal speed ran ahead of its clock");
     finish(std::move(run));
   }
 }

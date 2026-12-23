@@ -15,7 +15,6 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
-#include <deque>
 #include <mutex>
 
 #include "hstream/src/libs/common/GlPreviewSampling.h"
@@ -104,57 +103,56 @@ struct PreviewState {
       return {};
     return std::atomic_exchange(&capture, std::shared_ptr<PreviewCapture>());
   }
-  // The GL side reads a picture's VA surface after the push, so the surface
-  // has to stay out of the pool until the sink has drawn a newer picture.
-  // GStreamer's GL upload does not see to that everywhere: with 1.28.2 the
-  // pool handed the surface out again while the sink still held the picture,
-  // the next picture was rendered into it, and the held picture then showed
-  // that one. So the output keeps a reference of its own to each pushed
-  // picture's surface, oldest first, and a draw lets go of the surfaces of
-  // the pictures older than the one it draws. The hold never makes an output
-  // that waits for a surface wait longer: where the pool has none to give,
-  // Acquire gives the oldest held one back first. An output whose sink keeps
-  // its picture's surface by itself, as GStreamer 1.24's does, so waits
-  // exactly as it did, and one whose sink drops pictures undrawn, as a paced
-  // one does, cannot run its pool dry. An output that does not wait leaves a
-  // picture out instead, as it does while its window has every surface.
-  // A pushed buffer then has two owners. Where the graph has to write to one,
-  // as the source does to mark a timeline's first picture, it copies the
-  // buffer's header and shares its memories, which nothing is writing then.
-  std::mutex holders_mutex;
-  std::deque<GstBuffer*> holders;
-  void HoldSurface(GstBuffer* surface) {
-    std::lock_guard<std::mutex> lock(holders_mutex);
-    holders.push_back(gst_buffer_ref(surface));
-  }
-  // The pool has no surface for an output that waits: the oldest held one goes back. False where none is held.
-  bool GiveOldest() {
-    std::lock_guard<std::mutex> lock(holders_mutex);
-    if (holders.empty())
-      return false;
-    gst_buffer_unref(holders.front());
-    holders.pop_front();
-    return true;
-  }
-  // The sink draws the picture of this time: the older ones have left it.
-  void Drawn(GstClockTime time) {
-    std::lock_guard<std::mutex> lock(holders_mutex);
-    while (!holders.empty() && GST_BUFFER_PTS(holders.front()) < time) {
-      gst_buffer_unref(holders.front());
-      holders.pop_front();
-    }
-  }
-  // No picture is on its way any more: the timeline starts again, or the output has stopped.
-  void ForgetHolders() {
-    std::lock_guard<std::mutex> lock(holders_mutex);
-    for (auto* holder : holders)
-      gst_buffer_unref(holder);
-    holders.clear();
+  // The picture the sink is given is made from the pushed VA surface by the GL
+  // colour converter, and the GPU runs that conversion as late as the
+  // picture's first draw or readback: until then the picture reads the
+  // surface. So the surface has to stay out of the pool for as long as the
+  // sink has the picture, waiting for its time or on the window. The upload's
+  // output names the pushed buffer as its parent. GStreamer 1.24's converter
+  // copies its input's metas to its output, that one among them, so there the
+  // surface lives as long as the picture. 1.28's converter copies none: it
+  // lets its input go when it has issued the conversion, the pool hands the
+  // surface out again, the next picture is rendered into it, and the picture
+  // in the sink then shows that one. So the converter's output is given the
+  // converter's input as its parent here, whatever the converter does. The
+  // surface goes back to the pool when the sink lets the picture go: for a
+  // newer one, when it drops the picture, or when the timeline is flushed.
+  // An output that waits for a surface waits for the sink then, and one that
+  // does not wait leaves a picture out.
+  // `converting` is the input the converter has been given and has not yet
+  // answered with an output; both probes run on the stream's own thread.
+  std::atomic<GstBuffer*> converting{nullptr};
+  void Converting(GstBuffer* input) {
+    if (auto* earlier = converting.exchange(input, std::memory_order_acq_rel))
+      gst_buffer_unref(earlier);
   }
   ~PreviewState() {
-    ForgetHolders();
+    Converting(nullptr);
   }
 };
+// The converter is given a picture: it is kept until the converter's output has it.
+GstPadProbeReturn ConverterInput(GstPad*, GstPadProbeInfo* info, gpointer data) noexcept {
+  const auto& state = *static_cast<std::shared_ptr<PreviewState>*>(data);
+  if (auto* input = GST_PAD_PROBE_INFO_BUFFER(info))
+    state->Converting(gst_buffer_ref(input));
+  return GST_PAD_PROBE_OK;
+}
+// The converter's output for that picture: where it is another buffer, it keeps its input, and with the
+// input the surface the input was uploaded from.
+GstPadProbeReturn ConverterOutput(GstPad*, GstPadProbeInfo* info, gpointer data) noexcept {
+  const auto& state = *static_cast<std::shared_ptr<PreviewState>*>(data);
+  auto* picture = GST_PAD_PROBE_INFO_BUFFER(info);
+  auto* input = picture ? state->converting.exchange(nullptr, std::memory_order_acq_rel) : nullptr;
+  if (!input)
+    return GST_PAD_PROBE_OK;
+  if (input != picture) {
+    picture = gst_buffer_make_writable(picture);
+    gst_buffer_add_parent_buffer_meta(picture, input);
+    GST_PAD_PROBE_INFO_DATA(info) = picture;
+  }
+  gst_buffer_unref(input);
+  return GST_PAD_PROBE_OK;
+}
 // The one readback of a preview picture: the texture a draw is about to
 // present, at the first level of its mip pyramid that fits the request's
 // bound. FilterGlPreview has just built the pyramid and checked that the
@@ -235,8 +233,6 @@ gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpoi
   const auto epoch = std::atomic_load(&state->epoch);
   auto* buffer = sample ? gst_sample_get_buffer(sample) : nullptr;
   const bool timed = buffer && GST_BUFFER_PTS_IS_VALID(buffer);
-  if (timed)
-    state->Drawn(GST_BUFFER_PTS(buffer));
   const bool current = timed && GST_BUFFER_PTS(buffer) >= epoch->minimum_time;
   const bool drawable = !epoch->drawn_from || (timed && GST_BUFFER_PTS(buffer) >= epoch->drawn_from);
   if (!epoch->visible || !drawable) {
@@ -310,7 +306,7 @@ struct VaProgramSink::Impl {
     if (pipeline)
       gst_element_set_state(pipeline, GST_STATE_NULL);
     if (preview)
-      preview->ForgetHolders();
+      preview->Converting(nullptr);
     if (sink && preview_draw_handler)
       g_signal_handler_disconnect(sink, preview_draw_handler);
     if (bus)
@@ -412,7 +408,7 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
         return absl::InvalidArgumentError(
             "GL preview requires two surfaces so a displayed frame cannot block its replacement");
       graph =
-          "appsrc name=frames format=time ! glupload ! glcolorconvert ! "
+          "appsrc name=frames format=time ! glupload ! glcolorconvert name=convert ! "
           "video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D ! glimagesink name=output";
       break;
     default:
@@ -641,6 +637,24 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
         GConnectFlags(0));
     if (config.window)
       gst_video_overlay_set_window_handle(GST_VIDEO_OVERLAY(impl->sink), config.window);
+    // The converter's output keeps the surface its picture is made from.
+    auto* converter = gst_bin_get_by_name(GST_BIN(impl->pipeline), "convert");
+    auto* taken = converter ? gst_element_get_static_pad(converter, "sink") : nullptr;
+    auto* given = converter ? gst_element_get_static_pad(converter, "src") : nullptr;
+    const auto watch = [&](GstPad* pad, GstPadProbeCallback probe) {
+      auto* state = new std::shared_ptr<PreviewState>(impl->preview);
+      const auto forget = [](gpointer data) { delete static_cast<std::shared_ptr<PreviewState>*>(data); };
+      return gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER, probe, state, forget) != 0;
+    };
+    const bool watched = taken && given && watch(taken, ConverterInput) && watch(given, ConverterOutput);
+    if (taken)
+      gst_object_unref(taken);
+    if (given)
+      gst_object_unref(given);
+    if (converter)
+      gst_object_unref(converter);
+    if (!watched)
+      return absl::InternalError("Program preview graph is missing its colour converter");
   }
   if (gst_element_set_state(impl->pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
     const auto status = impl->Poll();
@@ -667,9 +681,6 @@ absl::StatusOr<GstBuffer*> VaProgramSink::Acquire() {
       return buffer;
     if (!absl::IsResourceExhausted(buffer.status()))
       return impl.Retire(buffer.status());
-    // A surface held for a picture's sake alone is given before the wait.
-    if (impl.preview && impl.preview->GiveOldest())
-      continue;
     if (Clock::now() >= deadline)
       return impl.Retire(absl::DeadlineExceededError("Program output pool stalled"));
     impl.PauseUntil(deadline, true);
@@ -707,8 +718,6 @@ absl::Status VaProgramSink::Push(GstBuffer* buffer, GstClockTime time, GstClockT
   GST_BUFFER_PTS(buffer) = time;
   GST_BUFFER_DTS(buffer) = GST_CLOCK_TIME_NONE;
   GST_BUFFER_DURATION(buffer) = duration;
-  if (impl.preview)
-    impl.preview->HoldSurface(buffer);
   if (gst_app_src_push_buffer(GST_APP_SRC(impl.input), owner.release()) != GST_FLOW_OK)
     return impl.Retire(absl::UnavailableError("Program output refused a frame"));
   impl.previous = time;
@@ -989,7 +998,7 @@ absl::Status VaProgramSink::ResetTimeline() {
     const auto epoch = std::atomic_load(&impl.preview->epoch);
     // The new timeline starts at zero, and the sink holds no picture of the old one.
     std::atomic_store(&impl.preview->epoch, std::make_shared<PreviewEpoch>(epoch->visible, 0, 0));
-    impl.preview->ForgetHolders();
+    impl.preview->Converting(nullptr);
   }
   impl.previous = GST_CLOCK_TIME_NONE;
   impl.audio_samples = 0;

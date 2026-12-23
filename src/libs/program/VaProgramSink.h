@@ -57,10 +57,12 @@ class VaProgramSink {
   // The same without the wait: null when every surface is in use. For an
   // output that may leave a picture out and must not hold its producer.
   absl::StatusOr<GstBuffer*> TryAcquire();
-  // A preview reads the pushed surface after this returns: the surface stays
-  // out of the pool until the sink has drawn a newer picture, so no later
-  // picture is rendered into it meanwhile, unless Acquire finds the pool
-  // with nothing else to give.
+  // A preview makes its picture from the pushed surface after this returns,
+  // as late as the picture's first draw. The surface stays out of the pool
+  // for as long as the sink has that picture, waiting for its time or on the
+  // window, and comes back when the sink lets the picture go: for a newer
+  // one, when it drops the picture, or when the timeline is reset. Acquire
+  // waits for that where every surface is out, and TryAcquire gives none.
   absl::Status Push(GstBuffer* buffer, GstClockTime time, GstClockTime duration);
   // Interleaved float audio on a zero-based sample clock. Frames must be
   // contiguous; the caller trims/fills the recording timeline before pushing.
