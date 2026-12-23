@@ -648,11 +648,14 @@ window's reason in `save_log`, how the run ended
 (`played`, `calibration-failed`, `stopped-in-calibration`, `not-started`), the
 files the game held after Save and every dialog the window opened that the plan
 did not ask for. A stop the window then logs as a failed calibration ends as
-`stop-reported-as-failure`: the runner reported its operator's Stop as a failure. It runs with `QT_QPA_PLATFORM=offscreen`, where the runner gets
-a fake sink and no host needs a display. It does not judge the calibration:
+`stop-reported-as-failure`: the runner reported its operator's Stop as a
+failure. The case runs with `QT_QPA_PLATFORM=offscreen`, where the runner gets a
+fake sink and no host needs a display. It does not judge the calibration:
 compare the game's projects, maps, seam and panorama before and after. A saved
 view that is kept reuses the alignment only while the game's solve settings are
 the saved ones, so the case changes nothing else before Save.
+[Saved-view edits on AMD](amd-gpu.md#saved-view-edits-on-amd) is the table it
+was written for.
 
 ### Saved-map readiness and Play ownership
 
