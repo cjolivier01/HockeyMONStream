@@ -11,6 +11,9 @@ constexpr int64_t kReadInterval = 100 * kMs;
 // A read confirms an equal one taken this much later.
 constexpr int64_t kConfirmMin = 95 * kMs;
 constexpr int64_t kConfirmMax = 260 * kMs;
+// A clock in whole seconds has longer: a digit can take two reads to change, and the clock changes once a second.
+// A read of a moving board repeats a value confirmed at most this long ago.
+constexpr int64_t kClockConfirmMax = 460 * kMs;
 // How long a confirmed value is published. The first read is published as long as a clock.
 constexpr int64_t kHoldClock = 260 * kMs;
 constexpr int64_t kHoldNumber = 1000 * kMs;
@@ -138,7 +141,7 @@ void ReadingFilter::Field::Push(Time time, const std::string* text, bool first) 
     return;
   for (const auto& earlier : reads) {
     const Time gap = time - earlier.time;
-    if (gap < kConfirmMin || gap > kConfirmMax)
+    if (gap < kConfirmMin || gap > (clock ? kClockConfirmMax : kConfirmMax))
       continue;
     const bool tick = clock && !earlier.shows_tenths && earlier.tenths - parsed.tenths == 10;
     if (earlier.text == *text || tick) {
@@ -289,6 +292,18 @@ std::optional<int64_t> ReadingFilter::Field::ModelValue(Time time) const {
   return std::nullopt;
 }
 
+bool ReadingFilter::Field::Repeats(Time time, const std::string* text) const {
+  if (!text || !confirmed || !firm || time - confirmed->time > kClockConfirmMax)
+    return false;
+  if (!clock)
+    return *text == confirmed->text;
+  const auto parsed = ParseClock(*text);
+  if (!parsed || parsed->shows_tenths || confirmed->shows_tenths)
+    return false;
+  const int64_t above = confirmed->tenths - parsed->tenths;
+  return above == 0 || above == 10;
+}
+
 std::optional<std::string> ReadingFilter::Field::Publish(Time time) const {
   if (clock) {
     if (const auto tenths = ModelValue(time))
@@ -357,15 +372,23 @@ void ReadingFilter::Push(int64_t time_ns, const Values& values, int dx, int dy, 
     // Read at the layout's own position: useless when the board is known to be elsewhere.
     moved = position_ && apart(position_->first, position_->second, 0, 0);
   }
-  // A read that is discarded gives no field a value.
-  const auto text = [&](const std::string& name) -> const std::string* {
-    const auto value = moved ? values.end() : values.find(name);
+  const auto read = [&](const std::string& name) -> const std::string* {
+    const auto value = values.find(name);
     return value != values.end() && value->second ? &*value->second : nullptr;
   };
-  for (auto& field : fields_)
-    field.Push(time, text(field.name), first_);
+  // A read of a moving board is smeared: it counts only for a field whose value it repeats. A read that did not
+  // find the lamps while the board is elsewhere counts for nothing. A field that is discarded has no value.
+  const std::string* game_clock = nullptr;
+  for (auto& field : fields_) {
+    const std::string* text = read(field.name);
+    if (moved && !(registered && field.Repeats(time, text)))
+      text = nullptr;
+    if (field.name == "game_clock")
+      game_clock = text;
+    field.Push(time, text, first_);
+  }
   first_ = false;
-  if (const auto* game_clock = text("game_clock")) {
+  if (game_clock) {
     if (const auto clock = ParseClock(*game_clock)) {
       if (clock->shows_tenths || clock->tenths <= kLastMinuteTenths)
         last_minute_ = time;

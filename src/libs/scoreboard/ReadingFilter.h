@@ -18,20 +18,23 @@ namespace hm::scoreboard {
 // Every field
 // - The first read after a reset is published as it is, for 260 ms, so a still image and the first sample after a
 //   seek have values.
-// - Only registered reads say where the board is. A registered read taken while the board moved is discarded: its
-//   offset differs by more than 3 pixels from that of a registered read in the last 120 ms (or, with none, from the
-//   previous registered read if that is at most 260 ms old). A read that is not registered was taken at the
-//   layout's own position; it is discarded when the newest registered read since the reset put the board more than
-//   3 pixels from there.
-// - A discarded read counts as a read without values.
+// - Only registered reads say where the board is. The board moved when a registered read's offset differs by more
+//   than 3 pixels from that of a registered read in the last 120 ms (or, with none, from the previous registered
+//   read if that is at most 260 ms old). Such a read is smeared, and counts only for what it repeats: a field's
+//   value when the field's reads confirmed that value, or for a clock in whole seconds the value one second above
+//   it, at most 460 ms ago. Its other fields are discarded. A read that is not registered was taken at the layout's
+//   own position; it is discarded when the newest registered read since the reset put the board more than 3 pixels
+//   from there.
+// - A discarded field counts as read without a value.
 //
 // Numbers (score, period, shots, player number)
 // - A value is confirmed when an earlier read, 95 to 260 ms before, had it too. It is published for 1,000 ms after
 //   its newest confirmation.
 //
 // Clocks showing whole seconds
-// - A value is confirmed by such an earlier read with the same value or exactly one second more. It is published
-//   for 260 ms after its newest confirmation.
+// - A value is confirmed by an earlier read, 95 to 460 ms before, with the same value or exactly one second more.
+//   The window is wider than a number's: a digit can take two reads to change, and the clock changes once a
+//   second. It is published for 260 ms after its newest confirmation.
 //
 // Clocks showing tenths
 // A digit that changes leaves a ghost of the old one for most of a tenth, so single reads are wrong more often than
@@ -139,6 +142,9 @@ class ReadingFilter {
     std::optional<Time> since;
     void Reset();
     void Push(Time time, const std::string* text, bool first);
+    // Whether text is the value this field's reads confirmed at most 460 ms ago, or, for a clock in whole
+    // seconds, one second below it.
+    bool Repeats(Time time, const std::string* text) const;
     void Tenths(Time time, int64_t tenths);
     std::optional<int64_t> ModelValue(Time time) const;
     std::optional<std::string> Publish(Time time) const;

@@ -10,21 +10,25 @@ kernel applied to the game clock's cells, and whether it found the clock's lamps
 Every field
 - The first read after a reset is published as it is, for HOLD_CLOCK, so a still image and the
   first sample after a seek have values.
-- Only registered reads say where the board is. A registered read taken while the board moved is
-  discarded: its offset differs by more than MOTION pixels from that of a registered read in the
-  last MOTION_WINDOW (or, with none, from the previous registered read if that is at most
-  CONFIRM_MAX old). A read that is not registered was taken at the layout's own position; it is
-  discarded when the newest registered read since the reset put the board more than MOTION pixels
-  from there.
-- A discarded read counts as a read without values.
+- Only registered reads say where the board is. The board moved when a registered read's offset
+  differs by more than MOTION pixels from that of a registered read in the last MOTION_WINDOW (or,
+  with none, from the previous registered read if that is at most CONFIRM_MAX old). Such a read is
+  smeared, and counts only for what it repeats: a field's value when the field's reads confirmed
+  that value, or for a clock in whole seconds the value one second above it, at most
+  CLOCK_CONFIRM_MAX ago. Its other fields are discarded. A read that is not registered was taken
+  at the layout's own position; it is discarded when the newest registered read since the reset
+  put the board more than MOTION pixels from there.
+- A discarded field counts as read without a value.
 
 Numbers (score, period, shots, player number)
 - A value is confirmed when an earlier read, CONFIRM_MIN to CONFIRM_MAX before, had it too. It is
   published for HOLD_NUMBER after its newest confirmation.
 
 Clocks showing whole seconds
-- A value is confirmed by such an earlier read with the same value or exactly one second more. It
-  is published for HOLD_CLOCK after its newest confirmation.
+- A value is confirmed by an earlier read, CONFIRM_MIN to CLOCK_CONFIRM_MAX before, with the same
+  value or exactly one second more. The window is wider than a number's: a digit can take two
+  reads to change, and the clock changes once a second. It is published for HOLD_CLOCK after its
+  newest confirmation.
 
 Clocks showing tenths
 A digit that changes leaves a ghost of the old one for most of a tenth, so single reads are wrong
@@ -78,6 +82,7 @@ MS = 1_000_000
 READ_INTERVAL = 100 * MS
 CONFIRM_MIN = 95 * MS
 CONFIRM_MAX = 260 * MS
+CLOCK_CONFIRM_MAX = 460 * MS
 HOLD_CLOCK = 260 * MS
 HOLD_NUMBER = 1000 * MS
 TENTH = 100 * MS
@@ -180,7 +185,7 @@ class _Field:
         if first:
             return
         for earlier in self.reads:
-            if not CONFIRM_MIN <= t - earlier.time <= CONFIRM_MAX:
+            if not CONFIRM_MIN <= t - earlier.time <= (CLOCK_CONFIRM_MAX if self.clock else CONFIRM_MAX):
                 continue
             tick = self.clock and not earlier.shows_tenths and earlier.tenths - tenths == 10
             if earlier.text == text or tick:
@@ -278,6 +283,19 @@ class _Field:
         # being read.
         return 0 if self.run is not None and self.run.text == tenths_text(0) else None
 
+    def repeats(self, t, text):
+        """Whether text is the value this field's reads confirmed at most CLOCK_CONFIRM_MAX ago, or,
+        for a clock in whole seconds, one second below it."""
+        held = self.confirmed
+        if text is None or held is None or not self.firm or t - held.time > CLOCK_CONFIRM_MAX:
+            return False
+        if not self.clock:
+            return text == held.text
+        parsed = clock_tenths(text)
+        if parsed is None or parsed[1] or held.shows_tenths:
+            return False
+        return held.tenths - parsed[0] in (0, 10)
+
     def publish(self, t):
         if self.clock:
             n = self._model_value(t)
@@ -333,10 +351,17 @@ class ReadingFilter:
         else:
             # Read at the layout's own position: useless when the board is known to be elsewhere.
             moved = self.position is not None and max(abs(self.position[0]), abs(self.position[1])) > MOTION
+        # A read of a moving board is smeared: it counts only for a field whose value it repeats. A read
+        # that did not find the lamps while the board is elsewhere counts for nothing.
+        clock = None
         for name, field in self.fields.items():
-            field.push(t, None if moved else raw.get(name), self.first)
+            text = raw.get(name)
+            if moved and not (registered and field.repeats(t, text)):
+                text = None
+            if name == "game_clock":
+                clock = text
+            field.push(t, text, self.first)
         self.first = False
-        clock = None if moved else raw.get("game_clock")
         parsed = None if clock is None else clock_tenths(clock)
         if parsed is not None:
             tenths, shows_tenths = parsed

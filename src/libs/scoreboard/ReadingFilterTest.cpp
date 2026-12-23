@@ -77,6 +77,10 @@ struct One {
   void Miss(int64_t ms, int64_t ns = 0) {
     filter.Push(At(ms, ns), {}, 0, 0, false);
   }
+  // A read that found the game clock's lamps at this offset and gave no value.
+  void RegisteredMiss(int64_t ms, int dx, int dy, int64_t ns = 0) {
+    filter.Push(At(ms, ns), {}, dx, dy, true);
+  }
   One& Reads(const Sequence& reads) {
     for (const auto& read : reads) {
       if (read.text)
@@ -134,6 +138,8 @@ const std::vector<std::string> kVectorNames{
     "tenths-shake.json",
     "tenths-stop.json",
     "two-penalties.json",
+    "whole-seconds-shake.json",
+    "whole-seconds-slow-change.json",
     "whole-seconds.json",
 };
 
@@ -276,12 +282,12 @@ void CheckWholeSecondsAreConfirmedByTheSameValueOrOneSecondMore() {
     Equal(field.Shown(100), c.expected, std::string(c.second) + " after " + c.first);
   }
 
-  // By a read 95 to 260 ms earlier.
+  // By a read 95 to 460 ms earlier: a digit can take two reads to change.
   const std::pair<int64_t, bool> gaps[] = {
       {95 * kMs - 1, false},
       {95 * kMs, true},
-      {260 * kMs, true},
-      {260 * kMs + 1, false},
+      {460 * kMs, true},
+      {460 * kMs + 1, false},
   };
   for (const auto& [gap_ns, confirmed] : gaps) {
     for (const char* first : {"15:57", "15:56"}) {
@@ -310,7 +316,101 @@ void CheckWholeSecondsAreConfirmedByTheSameValueOrOneSecondMore() {
   Equal(field.Shown(460, 1), kNone, "A clock more than 260 ms after its second confirmation");
 }
 
-void CheckRegisteredReadIsDiscardedWhileTheBoardMoves() {
+void CheckReadOfAMovingBoardCountsOnlyForWhatItRepeats() {
+  // The value the field's reads confirmed: the read at 200 ms confirms it anew.
+  {
+    One score(false);
+    score.Registered(0, "6", 0, 0);
+    score.Registered(100, "6", 0, 0);
+    score.Registered(200, "6", 5, 0);
+    Equal(score.Shown(1200), "6", "A number repeated by a read of the moving board, 1000 ms later");
+    Equal(score.Shown(1200, 1), kNone, "A number repeated by a read of the moving board, after 1000 ms");
+  }
+
+  // On a clock in whole seconds the second after it too, and no other value.
+  struct Repeat {
+    const char* text;
+    Text at_200, at_460;
+  };
+  const Repeat repeats[] = {
+      {"12:34", "12:34", "12:34"},
+      {"12:33", "12:33", "12:33"},
+      {"12:32", "12:34", kNone},
+      {"12:35", "12:34", kNone},
+  };
+  for (const auto& c : repeats) {
+    One field(true);
+    field.Registered(0, "12:34", 0, 0);
+    field.Registered(100, "12:34", 0, 0);
+    field.Registered(200, c.text, 5, 0);
+    Equal(field.Shown(200), c.at_200, std::string(c.text) + " read while the board moves, after 12:34");
+    Equal(field.Shown(460), c.at_460, std::string(c.text) + " read while the board moves, 260 ms later");
+    // The board has stopped by 300 ms. A read there needs the one at 200 ms to confirm it.
+    field.Registered(300, c.text, 5, 0);
+    Equal(field.Shown(300), c.at_200, std::string(c.text) + " read again once the board has stopped");
+  }
+  // A number has no value after it.
+  {
+    One score(false);
+    score.Registered(0, "6", 0, 0);
+    score.Registered(100, "6", 0, 0);
+    score.Registered(200, "5", 5, 0);
+    score.Registered(300, "5", 5, 0);
+    Equal(score.Shown(300), "6", "5 read while the board moves, after 6");
+  }
+
+  // Only a value two reads confirmed: the first read after a reset is published, and not confirmed.
+  {
+    One score(false);
+    score.Registered(0, "6", 0, 0);
+    score.Registered(100, "6", 5, 0);
+    Equal(score.Shown(260), "6", "A first read, 260 ms later");
+    Equal(score.Shown(260, 1), kNone, "A first read repeated while the board moves");
+  }
+
+  // Confirmed at most 460 ms before. The board keeps moving, read without a value, until 500 ms. The read at
+  // 660 ms is of a board that has stopped, and needs the one at 560 ms to confirm it.
+  for (const int64_t ns : {0, 1}) {
+    One score(false);
+    score.Registered(0, "6", 0, 0);
+    score.Registered(100, "6", 0, 0);
+    const std::pair<int64_t, int> moving[] = {{200, 5}, {300, 0}, {400, 5}, {500, 0}};
+    for (const auto& [ms, dx] : moving)
+      score.RegisteredMiss(ms, dx, 0);
+    score.Registered(560, "6", 5, 0, ns);
+    score.Registered(660, "6", 5, 0, ns);
+    Equal(score.Shown(1500, ns), ns ? kNone : Text("6"), "A number confirmed 460 ms and " + Ns(ns) + " before");
+  }
+
+  // Never tenths. 59.0 right after a confirmed 0:59 starts the tenths when the board is still.
+  for (const int dx : {0, 5}) {
+    One field(true);
+    field.Registered(0, "0:59", 0, 0);
+    field.Registered(100, "0:59", 0, 0);
+    field.Registered(105, "59.0", dx, 0);
+    Equal(field.Shown(105), dx ? "0:59" : "59.0", "59.0 after 0:59, the board " + std::to_string(dx) + " away");
+  }
+  // Nor against a clock held in tenths: 0:36 is 36.0, and two reads of it would end the tenths.
+  for (const int dx : {0, 5}) {
+    One field(true);
+    for (const auto& read : Standing("36.0", 300))
+      field.Registered(read.ms, read.text, 0, 0);
+    field.Registered(400, "0:36", 0, 0);
+    field.Registered(500, "0:36", dx, 0);
+    Equal(field.Shown(500), dx ? "36.0" : "0:36", "0:36 after 36.0, the board " + std::to_string(dx) + " away");
+  }
+
+  // A read that did not find the clock's lamps says nothing about a moving board and repeats nothing.
+  {
+    One score(false);
+    score.Registered(0, "6", 5, 0);
+    score.Registered(100, "6", 5, 0);
+    score.Read(200, "6");
+    Equal(score.Shown(1100), "6", "A number, 1000 ms after its confirmation");
+    Equal(score.Shown(1100, 1), kNone, "A number repeated by a read that did not find the lamps");
+  }
+
+  // Everything else such a read shows counts for nothing.
   struct Case {
     int dx, dy;
     bool kept;
@@ -354,7 +454,17 @@ void CheckRegisteredReadIsDiscardedWhileTheBoardMoves() {
     Equal(score.Shown(150), "5", "The board moved and came back within 120 ms");
   }
 
-  // With none in the last 120 ms, against the registered read before it if that is at most 260 ms old.
+  // With none in the last 120 ms, against the registered read before it, and no older one: the board moved to
+  // (9, 9) by 100 ms and the read at 250 ms finds it there still.
+  {
+    One score(false);
+    score.Registered(0, "5", 0, 0);
+    score.Registered(100, "6", 9, 9);
+    score.Registered(250, "6", 9, 9);
+    score.Registered(350, "6", 9, 9);
+    Equal(score.Shown(350), "6", "The board moved once and stayed");
+  }
+  // If that read is at most 260 ms old.
   for (const int64_t ns : {0, 1}) {
     One score(false);
     score.Registered(0, "5", 0, 0);
@@ -585,6 +695,12 @@ void CheckTwoValuesReplaceALineStartedFromOneOnlyWhenEarlier() {
   Equal(field.Shown(460), "59.6", "A line started from one with two values on its end");
   field.Read(460, "59.5");
   Equal(field.Shown(460), "59.5", "Two values on an earlier line than one started from one");
+  // A line that three values started is not one started from one: 9.6 and 9.4 agree on an earlier line and do
+  // not replace it.
+  Equal(
+      Clock({{0, nullptr}, {150, "9.9"}, {210, "9.8"}, {310, "9.7"}, {330, "9.6"}, {530, "9.4"}}).Shown(530),
+      "9.5",
+      "Two values on an earlier line than one three values started");
 }
 
 void CheckThreeValuesReplaceTheLineInUse() {
@@ -679,6 +795,12 @@ void CheckClockStopsWhen14ReadsInARowAgreeOver200Ms() {
       Clock(Standing("36.0", 1000) + Sequence{{1100, nullptr}, {1500, "36.0", 1}}).Shown(1500, 1),
       kNone,
       "A read of the value of a stopped clock that was forgotten");
+
+  // 14 reads stop a clock whose line left their value before they began: the clock was set to 20.0.
+  auto set = Standing("20.0", 500);
+  Equal(Clock(kRunning + set).Shown(500), "20.0", "14 reads of 20.0 while the line shows 9.5");
+  set.pop_back();
+  Equal(Clock(kRunning + set).Shown(484), "9.5", "13 reads of 20.0 while the line shows 9.5");
 }
 
 void CheckValueEndingIn8NeedsALongerRunToStop() {
@@ -795,6 +917,12 @@ void CheckWholeSecondsStartTheTenths() {
   const auto field = Clock({{0, "12:35"}, {100, "12:35"}, {150, "45.3"}});
   Equal(field.Shown(360), "12:35", "12:35 260 ms after its confirmation, with 45.3 read since");
   Equal(field.Shown(360, 1), kNone, "12:35 more than 260 ms after its confirmation, with 45.3 read since");
+  // A value confirmed in tenths is not whole seconds: after a clock that stood at 36.0, one read of 0:36 gives
+  // 35.9 nothing to start from.
+  Equal(
+      Clock(Standing("36.0", 1000) + Sequence{{1600, "0:36"}, {1650, "35.9"}}).Shown(1650),
+      kNone,
+      "35.9 after 0:36 read once, the clock having stood at 36.0");
 }
 
 void CheckReadOfTheValueTheLineShowsKeepsIt() {
@@ -1028,6 +1156,13 @@ void CheckEveryFrameIsReadInTheLastMinute() {
   moved.Push(0, {{"game_clock", "5:00"}}, 0, 0, true);
   moved.Push(50 * kMs, {{"game_clock", "0:30"}}, 9, 0, true);
   Check(!moved.Wants(60 * kMs), "A read of a moving board set the last minute");
+  // By a read of the moving board when it repeats the game clock: 1:01 follows the confirmed 1:02.
+  ReadingFilter repeated({{"game_clock", true}});
+  repeated.Push(0, {{"game_clock", "1:02"}}, 0, 0, true);
+  repeated.Push(100 * kMs, {{"game_clock", "1:02"}}, 0, 0, true);
+  repeated.Push(150 * kMs, {{"game_clock", "1:01"}}, 9, 0, true);
+  Check(
+      repeated.Wants(160 * kMs), "A read of a moving board that continued the game clock did not set the last minute");
   ReadingFilter elsewhere({{"game_clock", true}});
   elsewhere.Push(0, {{"game_clock", "5:00"}}, 9, 0, true);
   elsewhere.Push(50 * kMs, {{"game_clock", "0:30"}}, 0, 0, false);
@@ -1143,7 +1278,7 @@ const Case kCases[] = {
     {"NumberIsPublished1000MsAfterItsNewestConfirmation", CheckNumberIsPublished1000MsAfterItsNewestConfirmation},
     {"WholeSecondsAreConfirmedByTheSameValueOrOneSecondMore",
      CheckWholeSecondsAreConfirmedByTheSameValueOrOneSecondMore},
-    {"RegisteredReadIsDiscardedWhileTheBoardMoves", CheckRegisteredReadIsDiscardedWhileTheBoardMoves},
+    {"ReadOfAMovingBoardCountsOnlyForWhatItRepeats", CheckReadOfAMovingBoardCountsOnlyForWhatItRepeats},
     {"UnregisteredReadIsDiscardedWhenTheBoardIsElsewhere", CheckUnregisteredReadIsDiscardedWhenTheBoardIsElsewhere},
     {"TenthsRunOnceThreeValuesAgree", CheckTenthsRunOnceThreeValuesAgree},
     {"SpellEndsAtItsLastRead", CheckSpellEndsAtItsLastRead},
@@ -1187,7 +1322,7 @@ int main(int argc, char** argv) {
   }
   std::sort(names.begin(), names.end());
   if (names != kVectorNames)
-    failure("RecordedReads", std::runtime_error("Expected the 13 recorded sequences as arguments"));
+    failure("RecordedReads", std::runtime_error("Expected the 15 recorded sequences as arguments"));
   for (int i = 1; i < argc; ++i) {
     try {
       ReplayRecordedReads(argv[i]);

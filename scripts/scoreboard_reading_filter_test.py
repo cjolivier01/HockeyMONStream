@@ -24,6 +24,8 @@ VECTOR_NAMES = [
     "tenths-shake.json",
     "tenths-stop.json",
     "two-penalties.json",
+    "whole-seconds-shake.json",
+    "whole-seconds-slow-change.json",
     "whole-seconds.json",
 ]
 MS = 1_000_000
@@ -176,8 +178,8 @@ class ReadingFilterTest(unittest.TestCase):
             field.read(100, second)
             self.assertEqual(field.shown(100), expected, (first, second))
 
-        # By a read 95 to 260 ms earlier.
-        for gap_ns, confirmed in ((95 * MS - 1, False), (95 * MS, True), (260 * MS, True), (260 * MS + 1, False)):
+        # By a read 95 to 460 ms earlier: a digit can take two reads to change.
+        for gap_ns, confirmed in ((95 * MS - 1, False), (95 * MS, True), (460 * MS, True), (460 * MS + 1, False)):
             for first in ("15:57", "15:56"):
                 field = One(True)
                 field.miss(0)
@@ -198,7 +200,83 @@ class ReadingFilterTest(unittest.TestCase):
         self.assertEqual(field.shown(460), "12:33")
         self.assertIsNone(field.shown(460, 1))
 
-    def test_registered_read_is_discarded_while_the_board_moves(self):
+    def test_read_of_a_moving_board_counts_only_for_what_it_repeats(self):
+        # The value the field's reads confirmed: the read at 200 ms confirms it anew.
+        score = One(False)
+        score.registered(0, "6", (0, 0))
+        score.registered(100, "6", (0, 0))
+        score.registered(200, "6", (5, 0))
+        self.assertEqual(score.shown(1200), "6")
+        self.assertIsNone(score.shown(1200, 1))
+
+        # On a clock in whole seconds the second after it too, and no other value.
+        for text, at_200, at_460 in (
+            ("12:34", "12:34", "12:34"),
+            ("12:33", "12:33", "12:33"),
+            ("12:32", "12:34", None),
+            ("12:35", "12:34", None),
+        ):
+            field = One(True)
+            field.registered(0, "12:34", (0, 0))
+            field.registered(100, "12:34", (0, 0))
+            field.registered(200, text, (5, 0))
+            self.assertEqual(field.shown(200), at_200, text)
+            self.assertEqual(field.shown(460), at_460, text)
+            # The board has stopped by 300 ms. A read there needs the one at 200 ms to confirm it.
+            field.registered(300, text, (5, 0))
+            self.assertEqual(field.shown(300), at_200, text)
+        # A number has no value after it.
+        score = One(False)
+        score.registered(0, "6", (0, 0))
+        score.registered(100, "6", (0, 0))
+        score.registered(200, "5", (5, 0))
+        score.registered(300, "5", (5, 0))
+        self.assertEqual(score.shown(300), "6")
+
+        # Only a value two reads confirmed: the first read after a reset is published, and not confirmed.
+        score = One(False)
+        score.registered(0, "6", (0, 0))
+        score.registered(100, "6", (5, 0))
+        self.assertEqual(score.shown(260), "6")
+        self.assertIsNone(score.shown(260, 1))
+
+        # Confirmed at most 460 ms before. The board keeps moving, read without a value, until 500 ms. The
+        # read at 660 ms is of a board that has stopped, and needs the one at 560 ms to confirm it.
+        for ns, expected in ((0, "6"), (1, None)):
+            score = One(False)
+            score.registered(0, "6", (0, 0))
+            score.registered(100, "6", (0, 0))
+            for ms, offset in ((200, (5, 0)), (300, (0, 0)), (400, (5, 0)), (500, (0, 0))):
+                score.registered(ms, None, offset)
+            score.registered(560, "6", (5, 0), ns)
+            score.registered(660, "6", (5, 0), ns)
+            self.assertEqual(score.shown(1500, ns), expected, ns)
+
+        # Never tenths. 59.0 right after a confirmed 0:59 starts the tenths when the board is still.
+        for offset, expected in (((0, 0), "59.0"), ((5, 0), "0:59")):
+            field = One(True)
+            field.registered(0, "0:59", (0, 0))
+            field.registered(100, "0:59", (0, 0))
+            field.registered(105, "59.0", offset)
+            self.assertEqual(field.shown(105), expected, offset)
+        # Nor against a clock held in tenths: 0:36 is 36.0, and two reads of it would end the tenths.
+        for offset, expected in (((0, 0), "0:36"), ((5, 0), "36.0")):
+            field = One(True)
+            for ms, text in standing("36.0", 300):
+                field.registered(ms, text, (0, 0))
+            field.registered(400, "0:36", (0, 0))
+            field.registered(500, "0:36", offset)
+            self.assertEqual(field.shown(500), expected, offset)
+
+        # A read that did not find the clock's lamps says nothing about a moving board and repeats nothing.
+        score = One(False)
+        score.registered(0, "6", (5, 0))
+        score.registered(100, "6", (5, 0))
+        score.read(200, "6")
+        self.assertEqual(score.shown(1100), "6")
+        self.assertIsNone(score.shown(1100, 1))
+
+        # Everything else such a read shows counts for nothing.
         for offset, kept in (
             ((4, 0), False),
             ((3, 0), True),
@@ -229,7 +307,13 @@ class ReadingFilterTest(unittest.TestCase):
             score.registered(ms, text, offset)
         self.assertEqual(score.shown(150), "5")
 
-        # With none in the last 120 ms, against the registered read before it if that is at most 260 ms old.
+        # With none in the last 120 ms, against the registered read before it, and no older one: the board
+        # moved to (9, 9) by 100 ms and the read at 250 ms finds it there still.
+        score = One(False)
+        for ms, text, offset in ((0, "5", (0, 0)), (100, "6", (9, 9)), (250, "6", (9, 9)), (350, "6", (9, 9))):
+            score.registered(ms, text, offset)
+        self.assertEqual(score.shown(350), "6")
+        # If that read is at most 260 ms old.
         for ns, expected in ((0, "5"), (1, "6")):
             score = One(False)
             score.registered(0, "5", (0, 0))
@@ -408,6 +492,10 @@ class ReadingFilterTest(unittest.TestCase):
         self.assertEqual(field.shown(460), "59.6")
         field.read(460, "59.5")
         self.assertEqual(field.shown(460), "59.5")
+        # A line that three values started is not one started from one: 9.6 and 9.4 agree on an earlier
+        # line and do not replace it.
+        field = clock((0, None), (150, "9.9"), (210, "9.8"), (310, "9.7"), (330, "9.6"), (530, "9.4"))
+        self.assertEqual(field.shown(530), "9.5")
 
     def test_three_values_replace_the_line_in_use(self):
         # Ghosts put the line 60 ms late. 9.7, 9.6 and 9.5 run out earlier.
@@ -472,6 +560,10 @@ class ReadingFilterTest(unittest.TestCase):
         self.assertIsNone(field.shown(2000, 1))
         # Once the model is forgotten, one read of that value does not find the clock stopped.
         self.assertIsNone(clock(*standing("36.0", 1000), (1100, None), (1500, "36.0", 1)).shown(1500, 1))
+
+        # 14 reads stop a clock whose line left their value before they began: the clock was set to 20.0.
+        self.assertEqual(clock(*RUNNING, *standing("20.0", 500)).shown(500), "20.0")
+        self.assertEqual(clock(*RUNNING, *standing("20.0", 500)[:13]).shown(484), "9.5")
 
     def test_value_ending_in_8_needs_a_longer_run_to_stop(self):
         # The 8 that becomes a 7 and the 7 that becomes a 6 still look like an 8, so 9.8 goes on
@@ -553,6 +645,9 @@ class ReadingFilterTest(unittest.TestCase):
         field = clock((0, "12:35"), (100, "12:35"), (150, "45.3"))
         self.assertEqual(field.shown(360), "12:35")
         self.assertIsNone(field.shown(360, 1))
+        # A value confirmed in tenths is not whole seconds: after a clock that stood at 36.0, one read of
+        # 0:36 gives 35.9 nothing to start from.
+        self.assertIsNone(clock(*standing("36.0", 1000), (1600, "0:36"), (1650, "35.9")).shown(1650))
 
     def test_read_of_the_value_the_line_shows_keeps_it(self):
         # The model is forgotten 500 ms after the read that started it, and the clock is then unknown.
@@ -748,6 +843,12 @@ class ReadingFilterTest(unittest.TestCase):
         f.push(0, {"game_clock": "5:00"}, (0, 0), True)
         f.push(50 * MS, {"game_clock": "0:30"}, (9, 0), True)
         self.assertFalse(f.wants(60 * MS))
+        # By a read of the moving board when it repeats the game clock: 1:01 follows the confirmed 1:02.
+        f = ReadingFilter({"game_clock": True})
+        f.push(0, {"game_clock": "1:02"}, (0, 0), True)
+        f.push(100 * MS, {"game_clock": "1:02"}, (0, 0), True)
+        f.push(150 * MS, {"game_clock": "1:01"}, (9, 0), True)
+        self.assertTrue(f.wants(160 * MS))
         f = ReadingFilter({"game_clock": True})
         f.push(0, {"game_clock": "5:00"}, (9, 0), True)
         f.push(50 * MS, {"game_clock": "0:30"}, (0, 0), False)
