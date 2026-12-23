@@ -33,8 +33,20 @@ rink:
       sample_ms: 100
 ```
 
-Vallco was calibrated on `blackhawks-e1`. Its layout covers the scores, period,
-game clock and two penalty clocks per side. Blaine Super Rink #1 uses the saved
+Vallco was calibrated on `blackhawks-e1` and checked on `blackhawks-p2`, a
+second game at that arena with corners of its own. Its layout covers the
+scores, period, game clock and two penalty clocks per side. Each display has
+one digit size and one pitch: four clock digits of 31 by 72 at a pitch of 45,
+with the separator between the second and third; two score digits of 47 by 75
+per side, 52 apart; three penalty digits of 26 by 48 per row. A 24-pixel search
+around the game clock separator follows the board as the camera shifts, and
+each penalty row follows its own colon. The two games showed every numeral in
+the clock's seconds and tenths and in the penalty seconds, scores up to 5 and
+periods 1 to 3. Neither reached a score of 10: the tens position of each score
+is placed by its display's pitch and has not been seen lit.
+[Vallco](#vallco) has what the layout reads over a whole game.
+
+Blaine Super Rink #1 uses the saved
 four-corner selection in `naphl-jax-a`, including the **SUPER RINK** header.
 It covers the scores, period, game clock and the player number and clock in each
 team's first penalty row. The 4K edit in `naphl-jax-nahtv` includes both this
@@ -49,19 +61,71 @@ playback a missing selection opens the selector. A detached run or AMD Program
 launch needs saved corners before it can read the board.
 
 The default interval is one second. A 100 ms interval can follow tenths in
-the last minute. On each due frame, Program immediately emits a line beginning
+the last minute. The interval sets how often a reading is published. The
+board itself is read more often, and the reads around a frame decide what is
+published at it: see [What the reader publishes](#what-the-reader-publishes).
+On each due frame, Program immediately emits a line beginning
 with `HSTREAM_SCOREBOARD_READING ` followed by one JSON object. Its `time_ns`
-is the game presentation time, including the recording start/seek position
-for files and running presentation time for live games. The generated graphic
-holds the sampled display until the next reading. An unreadable digit clears
-that field, and a seek or selection change clears the previous observation.
+is the game presentation time of that frame, including the recording start/seek
+position for files and running presentation time for live games. The generated
+graphic holds the published display until the next reading. A field that stops
+reading keeps its value for up to a second, a clock for a quarter of a second,
+and is then cleared. A seek or selection change clears the previous observation.
 A displayed zero stays zero. An unavailable value appears as a dash.
 
 The native reader keeps the rectified arena board and its seven-segment
-classifier on the GPU. Only one byte per calibrated digit or separator is
-copied back on a sampled frame. The same CUDA/HIP code supplies all Program
-outputs. NVIDIA supports live and recorded games. AMD Program currently
-accepts recorded game sources on both of its processing paths.
+classifier on the GPU. Three bytes per calibrated digit or separator (what it
+reads as, and its brightness measured two ways), the board's measured offset
+and whether the clock's lamps were found are copied back from each frame it
+reads. The same
+CUDA/HIP code supplies all Program outputs. NVIDIA supports live and recorded
+games. AMD Program currently accepts recorded game sources on both of its
+processing paths.
+
+The reader samples the pixels inside the saved corners of the stitched
+panorama, as the cropper receives it and before the cropper's own tone. Who
+applies the tone follows the stitch precision, not the sources. An 8-bit
+stitch leaves the panorama untoned, and the cropper tones its own output. A
+high-bit stitch applies the shadow lift and exposure to the panorama in the
+stitcher, and they clip the board's lamps. Auto stitches in high bit depth
+when every source is 10-bit or deeper, and the **10-bit / FP16 mode** control
+forces it on or off whatever the sources are.
+
+When a layout is in use, a high-bit stitch therefore leaves the pixels inside
+the scoreboard's corners, and two pixels around them, as the cameras gave
+them: the corners the run starts with, and on NVIDIA the corners selected or
+moved while it runs. The real inset, the layout editor's frame, the
+Stitched preview and the stitched archive show the board that way too, and so
+does Program wherever the board itself is in the picture. A Stitched-only run
+does the same, though it reads no board. A board read from the independent
+scoreboard camera is unaffected.
+
+The stitcher takes the corners at launch. On NVIDIA the application also gives
+it the corners of every selection saved during the run, a game's first one
+included, and the corners a `scoreboard-perspective-polygon` command gives the
+cropper. A stitcher that a seek rebuilds is given them again. A high-bit
+stitch still tones the board in these cases:
+
+- The frames already stitched when a selection is saved keep their tone. In a
+  game's first run, where the selector opens on the first frame, the board
+  was still toned one frame after the first reading and untoned from three
+  frames after it. The first reading of such a run comes from a toned board.
+- A live rotation tones the board until the rotation returns to the one the
+  corners were saved for. The rotated output carries scoreboard corners of its
+  own, and they come first: corners selected after a live rotation reach the
+  stitcher when a seek rebuilds the pipeline or at the next Play.
+- Corners the cropper takes from the saved configuration by itself, after a
+  first selection was cancelled, reach the stitcher at the next Play.
+- A run with no layout in use tones the board, the layout editor's frame
+  included. A first layout for an arena is therefore drawn on a toned board
+  and read afterwards from an untoned one. The digits are in the same places
+  on both; only their tones differ.
+
+On AMD, Stitched playback and the streaming runner's Program always stitch in
+high bit depth and follow the same rule. They take the corners at launch
+only: neither has a selection during a run. The default AMD runner's Program
+stitches an untoned panorama and tones only its outputs, so its reader never
+sees the tone.
 
 ## Manage layouts
 
@@ -226,6 +290,131 @@ its own time origin. Account for chapter durations and the configured
 Check the exit status when consuming JSONL. Lines emitted before a decode
 failure describe only that prefix.
 
+## What the reader publishes
+
+One frame is not enough to trust. A digit that changes shows its old strokes
+with its new ones for about five frames, so 7 to 6 looks like 8, and 5 to 4 and
+4 to 3 look like 9. A bumped camera smears the board. The reader therefore
+reads the board more often than it publishes, and publishes what its reads
+agree on. Program's reader and `hstream-read-scoreboard` on a video follow the
+same rules. A still is read once and published as it reads.
+
+### When it reads
+
+The reader reads a frame every 100 ms, counted from its first frame. While the
+game clock shows tenths, or 1:01 or less, it reads every frame. It goes on
+doing so for two seconds after the last such read, unless a read shows the
+clock above 1:01. It also reads every frame at which a reading is due.
+
+`sample_ms`, or `--sample-ms` offline, only sets when a reading is published:
+at the first frame, and then at the first frame at or after each multiple of
+the interval from there. A start, a seek, a change of corners and a timestamp
+that goes back each begin again with a first frame. Reading a long recording
+offline therefore takes longer than its number of samples suggests.
+
+### What one read gives
+
+Each read rectifies the board and classifies every mapped box. Two rules look
+beyond a single box.
+
+An unlit digit left of a lit one is not dark. The lit digit's glow reaches it,
+and so do a post or small lamps in front of the board. By itself it reads as
+unknown, or now and then as a numeral, and a score of 5 becomes 15. Each digit
+position therefore has a brightness, that of its strongest segment. From the
+left of a number or a clock, a position less than half as bright as the next
+numeral to its right is unlit, up to the first position that is not. The last
+digit is never changed. The unused digit of a tenths display (`blank_digits`)
+is unlit when it is less than half as bright as the dimmest numeral of that
+display.
+
+On a board of red LEDs (`illumination: "red"`) the digits are read by their
+red light alone, and a position has two brightnesses: by its red light, and as
+the camera saw it. A white reflection takes most of a lit digit's red light
+and adds to what the camera sees, so neither says alone whether a digit under
+or beside a reflection is lit. A position is unlit only when both put it under
+half of the next numeral. When the two disagree, the field is unknown for
+that read. A reflection across one digit of a red number or clock therefore
+makes that field unknown while it lasts. A reflection strong enough to wash a
+leading digit out still reads it as unlit: on the Dublin boards that begins
+at about 240 of 255.
+
+With a `clock_registration_radius`, the game clock's separator places the
+whole board (step 5 below). Corners picked a few pixels off still move the
+small penalty digits at the edge of the board out of their boxes. Every other
+field that has a colon therefore looks for its own colon within 8 pixels of
+that place and moves all of its boxes with it. The first eight such fields of
+a layout do. A field whose colon is dark stays where the game clock put it.
+`--inspect` draws each field where it is read.
+
+### What is published
+
+At a due frame each field gets the value its reads confirm.
+
+- The first read is published as it is, for 260 ms.
+- A score, a period, a shot count or a player number needs the same value in a
+  read 95 to 260 ms earlier. It is then published for one second after the
+  last read that confirmed it.
+- A clock in minutes and seconds needs a read 95 to 260 ms earlier that showed
+  the same value or exactly one second more. It is published for 260 ms.
+- A clock in tenths changes every tenth of a second, and most frames show a
+  ghost of the digit before. The reader therefore keeps a model of it instead
+  of trusting a frame: the clock runs at real time, or it stands.
+  - It runs when three values agree, within 40 ms, on where their tenths ran
+    out. The last read of a value, once another value is read, marks that
+    point. A ghost can only make it late, so a point that two other values
+    contradict is left out, and of two agreements of the same size the
+    earlier wins. The reading is what a clock counting down through those
+    points shows at the due frame.
+  - It stands when the board still shows a value a whole tenth after the count
+    left it, or when 14 reads in a row over 200 ms agree. A value that ends in
+    8 needs more, because the 8 that becomes a 7 and the 7 that becomes a 6
+    both still look like an 8: 240 ms after the count left it, or 14 reads
+    over 440 ms. A standing clock stays so while its value is read.
+  - A standing clock starts again, and a clock in minutes and seconds enters
+    its last minute, from the last read of the value it held. One read of a
+    lower value is enough.
+  - The model lasts half a second past the last read that fits it. After that
+    the clock is unknown until the reads give a new one. `0.0` is published
+    only while the board is read as showing it.
+- With a `clock_registration_radius`, a read is taken where the game clock's
+  lamps put the board, or at the saved boxes when the lamps were not found. A
+  read counts for nothing when the lamps put the board more than 3 pixels from
+  where a read at most 120 ms earlier found it, or, with no such read, from
+  the one before it if that is at most 260 ms old. The camera was bumped, and
+  the picture is smeared. A read taken at the saved boxes counts for nothing
+  once the lamps have put the board more than 3 pixels from them. The board
+  is taken to be where the lamps last put it, however long ago, until they
+  are found again or the reader starts over.
+
+### What stays unknown
+
+A field is `null` at a due frame when its reads confirm no value there:
+
+- a value that one read gave and no other, such as the 9 of a changing digit;
+- a field that has not read for longer than its value is kept, such as a dark
+  penalty row or a digit behind glare;
+- a clock in tenths whose reads give no model yet. After a seek into the last
+  minute the first read is published for 260 ms; the clock is then unknown
+  until three values have run out and a fourth is read, 0.3 to 0.4 s after
+  the seek, or until its reads show it standing. A clock set from minutes and
+  seconds to a standing value in tenths is unknown from 260 ms after its last
+  confirmed second until its reads show it standing;
+- every field, while the board moves, and while the lamps are not found on a
+  board that sits away from its saved boxes.
+
+Frames more than 260 ms apart confirm nothing. A recording with fewer than
+four frames a second gives nothing after what its first frame read.
+
+Two limits remain for a clock in tenths. For a tenth of a second after it
+stops, the reading is one tenth lower than the board: the count runs on until
+the reads show that the clock stands. On a value that ends in 8 that takes a
+quarter of a second, and the reading gets up to three tenths low. And for the
+first half second after the clock starts again, the reading can follow a
+tenth of a second late.
+
+The reader reports what the board showed and does not infer goal or penalty
+events. A wrong value that two reads agree on is published.
+
 ## Set up another board
 
 Eagles and City National read home and away scores and shots, period, game clock, and two penalty rows per side. Dublin Iceland reads scores, period, game clock and a home penalty clock.
@@ -243,26 +432,41 @@ recognizer.
 3. Each cell is `[x,y,width,height]` in reference pixels. Bound the **whole
    digit cell**, including all seven segments regardless of which ones are lit.
    List cells left to right. A `number` has one to three digits. Remove fields
-   the board does not show.
+   the board does not show. The digits of one display have one size and one
+   pitch. Measure a display on frames that light every position, give its
+   digits the same width and height, and place a position that never lit, such
+   as the tens of a score, by that pitch. Boxes fitted one at a time to the
+   frames at hand drift away from the display and stop reading when the board
+   moves a few pixels.
 4. A clock format (`m:ss`, `mm:ss`, `s.t` or `ss.t`) lists its `digits`
    and the small `dots` rectangles that must be lit. The first digit of a
    two-digit minutes or seconds group may be blank. For a switching display,
    use `dark_dots` and `blank_digits` to tell the formats apart when they
    share positions. The bundled layouts include examples. Dublin Iceland uses `illumination: "red"` and its seconds format sets `implicit_decimal: true`, with two dark colon dots and a blank spare digit.
-5. Run `--inspect` **with** the layout. The PNG contains the clean board, an
+5. For a board that moves within the saved corners, set
+   `clock_registration_radius` to the largest expected displacement in reference
+   pixels (0–32). With a positive radius, the reader searches around the mapped
+   game clock separator and shifts every field by the measured distance. A clock
+   that switches between minutes and tenths needs a mapped spare blank digit
+   for its decimal to guide alignment. When the lamps are dark or give several
+   plausible positions, the reader uses the saved boxes for that frame. A
+   shifted cell that falls outside the image makes that format unreadable.
+6. Run `--inspect` **with** the layout. The PNG contains the clean board, an
    annotated copy with the sampled cells, and a field legend. Verify a running
    and stopped clock, both teams, and populated and dark penalty rows.
 
-The reader rectifies the board once per sample, measures the bright strokes and
+For each read, the reader rectifies the board, measures the bright strokes and
 dark gaps, and accepts an exact seven-segment pattern with sufficient contrast.
 An invalid time, a lone colon, or competing interpretations give a null.
-Each frame stands alone. An LED exposure that drops an entire segment can form
+A still stands alone. On a video the reads around a frame decide
+[what is published](#what-the-reader-publishes). An LED exposure that drops an entire segment can form
 a different legal digit. Glare, blur, compression and a loosely fitted layout
 can produce missed or incorrect readings. The tool reports observations and
 does not infer goal or penalty events.
 
 The native profile parser accepts JSON up to 64 KiB, up to 64 fields and 512
-distinct cells on a board up to 4096 pixels per side. A cell spans at most
+distinct boxes on a board up to 4096 pixels per side. A box that a row with a
+colon of its own shares with another field is read once for each. A cell spans at most
 512 pixels per axis, and a separator spans at most 4096 pixels in total.
 
 ## Checks on arena footage
@@ -301,7 +505,18 @@ first GOP (0, 1072, 528 at 16000 ticks/s). Direct timeline extraction stops
 there. Its individually extracted frames remain usable for reading the board.
 
 Run `python3 scripts/read_scoreboard_test.py` for generated digit, clock,
-perspective, file-decode and timestamp regressions.
+perspective, file-decode and timestamp regressions, and for what a recording
+with changing digits publishes. `python3 scripts/scoreboard_reading_filter_test.py`
+and `//src/libs/scoreboard:reading_filter_test` replay the same 13 recorded
+sequences of reads in `src/libs/scoreboard/testdata/reading_filter` and hold
+the same case for each rule above. `reading_gpu_test` also runs the kernel by
+itself for the registration flag, boxes at the board's edges and red boards.
+
+The offline reference and the GPU reader resample a digit differently, so a
+position's brightness can differ by one between them, and now and then a
+digit at a threshold reads in one and not in the other: one field on one board
+in each of two generated suites of 696 and 632 boards, one field on one of
+1,200 real Vallco boards and none on 76 real Dublin boards.
 
 
 ### Dublin Iceland and GSE footage

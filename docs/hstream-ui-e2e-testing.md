@@ -627,6 +627,11 @@ resolve installed configuration.
 An optional saved-map readiness check can hold the calibration artifact lock even
 when rink-aware framing is off. Cancellation does not release that ownership;
 Play and Restart wait asynchronously for the worker to finish before admission.
+Idle scoreboard and rink-map checks share read-only game admission. An inconclusive
+rink-map snapshot is retried. An interrupted map transaction can be recovered
+on explicit Play under the game claim. Stop cancels that launch and releases
+the claim after the worker finishes. A chapter warning accepted for a pending
+launch remains acknowledged through retries for that same game and warning.
 The idle scoreboard layout check also holds a read snapshot. Play interrupts
 that check and retries busy game admission or stitching artifacts on the
 admission poll. It reserves its calibration lock before opening a managed run.
