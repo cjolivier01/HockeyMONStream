@@ -15,6 +15,12 @@ Cases, taken from the command line after the runner, or both by default:
                straight behind it; a paused capture; the channels the runner refuses. Then a second launch
                with a window of the run's own, without the desktop's channels: request zero.
   calibration  --stitching-calibration-only: Stitched as the main channel, and a seek.
+  paced        Not run by default. Program at normal speed (--render-realtime, no sound), launched without the
+               desktop's channels and looked at four times a second as it plays. A paced preview's pictures
+               wait in its sink for their time, or come late: each picture kept must be the frames its
+               receipt names.
+Every launch gets a state directory of its own, inside the test's temporary directory, so that a run's
+diagnostics session does not take the place of one of the account's.
 HSTREAM_AMD_CAPTURE_KEEP names a directory that keeps every capture, its records and the comparison's numbers;
 `--compare DIRECTORY` in the runner's place compares kept captures again, with no runner and no GPU. With
 HSTREAM_AMD_CAPTURE_DEFER_COMPARE=1 as well, the run checks the records and leaves the pictures to that later
@@ -452,6 +458,7 @@ NO_CHANNEL = "This run has no preview of that channel"
 
 def launch(cli, game, start, directory, extra):
     env = clean_environment()
+    env["XDG_STATE_HOME"] = str(Path(directory).parent / "state")
     env["HSTREAM_AMD_PREVIEW_OFFSCREEN"] = "1"
     env["HSTREAM_PREVIEW_CAPTURE_METADATA"] = "1"
     args = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER", "--start-time=" + start,
@@ -574,6 +581,50 @@ def program_case(cli, game, start, directory, streaming, verifier, report_only):
     judge_noted(verifier, report_only)
 
 
+def paced_case(cli, game, start, directory, streaming, verifier, report_only):
+    """Program at normal speed, in a window of the launch's own, captured as it plays.
+
+    A paced preview's pictures wait in its sink for their time. Where they come late, as on a host that plays
+    slower than the recording and at any run's start, a sink that drops late pictures goes on showing an old
+    one, and the run remembers the frames of its newest pictures only: a capture of a picture older than those
+    has its identity and no receipt. So the window is looked at four times a second, and a look is kept when
+    it shows a picture not yet kept whose frames the run still names. Each kept picture must be those frames'.
+    """
+    run = launch(cli, game, start, directory, ["--render-realtime"])
+    try:
+        run.wait("HSTREAM_AMD_FRAME sequence=8 ", limit=1500)
+        last, kept, forgotten, looks = -1, [], 0, 0
+        while looks < 60 and len(kept) < 6:
+            time.sleep(0.25)
+            what = "paced capture %d" % looks
+            path = directory / ("paced-%02d.png" % looks)
+            answer = identity(run.capture("main", path), "main", 0, what)
+            looks += 1
+            assert answer["pts"] >= last, (what, "a capture went back in time", answer)
+            again = answer["pts"] == last
+            last = answer["pts"]
+            if again or "receipt" not in answer:
+                forgotten += "receipt" not in answer
+                path.unlink()
+                continue
+            receipt(answer, what, pair=True, crop=True)
+            placed(answer, start, answer["pts"], what)
+            kept.append(answer["pts"])
+            verifier.noted.append({"what": "paced-%02d" % (looks - 1), "answer": answer, "camera_frame": None,
+                                   "file": str(Path(answer["path"]).relative_to(directory.parent))})
+        assert kept, ("no paced capture named its frames", looks, forgotten)
+        code = run.finish()
+        assert code == 0, ("the paced run did not end well", code, "".join(run.log[-30:]))
+        print(json.dumps(dict(case="paced", streaming=streaming, exit=code, looks=looks, kept_pts_ns=kept,
+                              without_receipt=forgotten)), flush=True)
+    except BaseException:
+        print("".join(run.log), file=sys.stderr)
+        raise
+    finally:
+        run.close()
+    judge_noted(verifier, report_only)
+
+
 def calibration_case(cli, game, start, directory, verifier, report_only):
     """Calibration playback: the panorama is the main channel, as the desktop's Stitching Calibration shows it."""
     run = launch(cli, game, start, directory,
@@ -652,6 +703,8 @@ if __name__ == "__main__":
                     program_case(cli, game, start, directory, streaming, verifier, report_only)
                 elif case == "calibration":
                     calibration_case(cli, game, start, directory, verifier, report_only)
+                elif case == "paced":
+                    paced_case(cli, game, start, directory, streaming, verifier, report_only)
                 else:
                     raise SystemExit("unknown case " + case)
             assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), "claim left"
