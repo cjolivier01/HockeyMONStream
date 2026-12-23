@@ -34,17 +34,9 @@ int main() {
       Check(!epochs.pending() && epochs.current() == launch && epochs.newest() == launch, "A new run's epoch");
       next_time = 100;
       Submit(epochs, 3);
-      Check(epochs.waiting() == 3, "Pairs the stitcher has not been given");
-      epochs.Entered();
-      epochs.Entered();
-      Check(epochs.waiting() == 1, "A batch that reached the stitcher still waits");
       for (const uint64_t time : {100, 110, 120})
         Check(epochs.Stitched(time, launch).ok(), "A frame of the launch's output was refused");
       Check(epochs.stitched() == 3 && epochs.dropped() == 0 && !epochs.pending(), "Three frames of three pairs");
-      // More batches than pairs cannot be counted: the wait would never end.
-      for (int i = 0; i < 5; ++i)
-        epochs.Entered();
-      Check(epochs.waiting() == 0, "Batches were counted past the pairs given");
       // The newest epoch asked for again is not another change.
       Check(!epochs.Admit(launch) && !epochs.pending(), "The same epoch again is pending");
       // An epoch the stitcher was not given after all, and a pair the cameras were not.
@@ -54,11 +46,10 @@ int main() {
       epochs.Retract();
       Check(epochs.current() == launch, "The launch's epoch was retracted");
       epochs.Submitted(125);
-      Check(epochs.waiting() == 1, "A registered pair does not wait");
       epochs.Withdraw();
-      Check(epochs.waiting() == 0 && !epochs.Stitched(125, launch).ok(), "A withdrawn pair put out a frame");
+      Check(!epochs.Stitched(125, launch).ok(), "A withdrawn pair put out a frame");
+      // With no pair registered a withdrawal takes none.
       epochs.Withdraw();
-      Check(epochs.waiting() == 0, "A pair was withdrawn that was not registered");
       // A frame of no pair, of an output nobody was given, and a pair twice.
       Check(!epochs.Stitched(500, launch).ok(), "A frame of no submitted pair was taken");
       Submit(epochs, 1);
@@ -172,11 +163,9 @@ int main() {
       epochs.Admit(turned);
       Check(epochs.Stitched(100, launch).ok() && epochs.Stitched(110, turned).ok(), "Before the seek");
       Submit(epochs, 1);
-      epochs.Entered();
       epochs.Sought();
       Check(
-          epochs.stitched() == 0 && epochs.dropped() == 0 && epochs.waiting() == 0 && epochs.current() == turned,
-          "A seek's counts and output");
+          epochs.stitched() == 0 && epochs.dropped() == 0 && epochs.current() == turned, "A seek's counts and output");
       Check(!epochs.Stitched(120, turned).ok(), "A pair of the old place put out a frame after the seek");
       next_time = 100;
       Submit(epochs, 1);
@@ -228,9 +217,7 @@ int main() {
       Check(!epochs.Unread("flat"), "An epoch waited where the run had given no pair");
       // A pair can be begun under the epoch before wherever it is, and its frame is the run's first.
       Submit(epochs, 1);
-      Check(epochs.Unread("flat"), "An epoch did not wait for a pair on its way to the stitcher");
-      epochs.Entered();
-      Check(epochs.Unread("flat"), "An epoch did not wait for a pair inside the stitcher");
+      Check(epochs.Unread("flat"), "An epoch did not wait for a pair on its way to the stitcher or inside it");
       Check(
           epochs.Stitched(100, launch).ok() && epochs.Unread("flat"),
           "An epoch did not wait for the run's first frame on its way to the reader");
@@ -238,7 +225,6 @@ int main() {
       Check(!epochs.Unread("flat"), "An epoch waited after the run's first frame was read");
       // From there a frame of that output reads nothing, wherever it is.
       Submit(epochs, 2);
-      epochs.Entered();
       Check(!epochs.Unread("flat"), "An epoch waited for frames whose mask the reader holds");
       // A change whose mask is being made is not waited for. One whose mask is published is, until
       // its first frame has been read, and a frame of the output before it does not end the wait.
@@ -263,7 +249,6 @@ int main() {
       next_time = 100;
       epochs.Admit(turned);
       Submit(epochs, 2);
-      epochs.Entered();
       Check(!epochs.Unread("flat"), "A second epoch waited behind the first one's mask at the start of a run");
       Check(
           epochs.Stitched(100, turned).ok() && epochs.Unread("turned"),

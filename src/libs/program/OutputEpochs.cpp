@@ -31,11 +31,6 @@ void OutputEpochs::Withdraw() {
   }
 }
 
-void OutputEpochs::Entered() {
-  if (entered_ < submitted_)
-    ++entered_;
-}
-
 absl::StatusOr<uint64_t> OutputEpochs::Stitched(uint64_t time, const OutputEpoch& epoch) {
   // The frames come in the pairs' order: the pairs before this frame's that
   // put out none were dropped.
@@ -73,7 +68,7 @@ void OutputEpochs::Ended() {
 
 void OutputEpochs::Sought() {
   times_.clear();
-  submitted_ = entered_ = stitched_ = dropped_ = before_current_ = 0;
+  submitted_ = stitched_ = dropped_ = before_current_ = 0;
   // Every pair from here on is given after every epoch admitted so far.
   for (auto& admitted : epochs_)
     admitted.before = 0;

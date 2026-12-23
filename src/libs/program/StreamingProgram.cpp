@@ -142,13 +142,6 @@ struct Observations {
     gst_object_unref(element);
     return GST_PAD_PROBE_DROP;
   }
-  // A batch of the cameras reaches the stitcher.
-  static GstPadProbeReturn OnEntered(GstPad*, GstPadProbeInfo*, gpointer data) {
-    auto& self = *static_cast<Observations*>(data);
-    std::lock_guard lock(self.mutex);
-    self.epochs->Entered();
-    return GST_PAD_PROBE_OK;
-  }
   // A frame leaves the stitcher. It is of the output the run is on, or of one
   // a live rotation has given the stitcher since: `epochs` says which pairs it
   // can be of, and counts the pairs before it that put out no frame.
@@ -216,9 +209,7 @@ struct Observations {
   }
   // Attached to a stitcher before the graph starts.
   void Watch(GstElement* stitch) {
-    Pad in(gst_element_get_static_pad(stitch, "sink"), gst_object_unref);
     Pad out(gst_element_get_static_pad(stitch, "src"), gst_object_unref);
-    gst_pad_add_probe(in.get(), GST_PAD_PROBE_TYPE_BUFFER, OnEntered, this, nullptr);
     gst_pad_add_probe(out.get(), GST_PAD_PROBE_TYPE_BUFFER, OnStitched, this, nullptr);
   }
 };

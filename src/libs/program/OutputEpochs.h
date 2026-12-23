@@ -50,8 +50,6 @@ class OutputEpochs {
   void Submitted(uint64_t time);
   // The pair registered last was not given to the cameras after all.
   void Withdraw();
-  // A batch of the cameras reached the stitcher.
-  void Entered();
   // A frame the stitcher put out: its pair's time and the epoch it carries.
   // The epoch becomes the current one, and the pairs before this one that put
   // out no frame are counted as dropped: how many they are is the answer. A
@@ -98,17 +96,13 @@ class OutputEpochs {
   bool pending() const {
     return epochs_.size() > 1;
   }
-  // Since the last seek: the frames the stitcher put out, the pairs known to
-  // have been dropped, and the pairs given to the cameras that have not
-  // reached the stitcher.
+  // Since the last seek: the frames the stitcher put out and the pairs known
+  // to have been dropped.
   uint64_t stitched() const {
     return stitched_;
   }
   uint64_t dropped() const {
     return dropped_;
-  }
-  uint64_t waiting() const {
-    return submitted_ - entered_;
   }
   // Since the last seek: the frames the stitcher had put out before the first
   // frame of the output it is on now. Until the run's outputs have taken that
@@ -126,7 +120,7 @@ class OutputEpochs {
   };
   std::deque<Admitted> epochs_;
   std::deque<uint64_t> times_; // Of the pairs that have neither put out a frame nor been counted as dropped.
-  uint64_t submitted_ = 0, entered_ = 0, stitched_ = 0, dropped_ = 0, before_current_ = 0;
+  uint64_t submitted_ = 0, stitched_ = 0, dropped_ = 0, before_current_ = 0;
   std::string read_; // The output of the last frame that left the mask's reader.
 };
 } // namespace hm::program
