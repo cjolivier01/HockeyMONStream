@@ -143,6 +143,19 @@ class VaProgramBridge {
       bool play,
       std::shared_ptr<const gpu_preview::RinkMaskImage> rink = nullptr,
       std::string rink_record = {});
+  // A preview only. One diagnostic picture of what its window presents, for
+  // the explicit capture command and nothing else: VaProgramSink's
+  // CapturePresented on the output's own thread. With it comes what the
+  // frame's metadata said of the picture of that time, the physical camera
+  // pair and the Program crop, where the run keeps them
+  // (HSTREAM_PREVIEW_CAPTURE_METADATA=1): scalars the bridge copied when it
+  // handed the picture over, for the newest pictures, forgotten at a seek.
+  // An error says why this capture has no picture and is not the branch's:
+  // NotFound where the window shows none, a failed readback, or the refusal
+  // of a Stitched or source preview that has failed.
+  absl::StatusOr<PreviewFrameCapture> CapturePresented(
+      size_t maximum_bytes,
+      std::optional<preview::CaptureMetadata>* metadata);
 
   // Call before issuing the graph's flush. On return all work on the old
   // generation is retired. Data resumes after the branch's FLUSH_STOP with

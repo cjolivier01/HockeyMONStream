@@ -106,6 +106,21 @@ game to check forward/backward seeking and two queued +10-second clicks during
 Pause, followed by one seek on Resume and normal Stop. A recreated source graph
 restarts its local frame PTS at zero: check direction on the acknowledged global
 playback position, and advancing presented frames within each local epoch.
+The check asks the runner for each displayed frame with `@capture-preview-frame`,
+which the AMD runners answer too
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)). It looks at the
+runner's captures and not at the screen, so on a host without an accelerated
+X11 display it runs with `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, where the AMD runner
+draws into no window. It plays at normal speed with sound. With PipeWire's
+dummy output as ALSA's `default`, a device that keeps time, it passes on the
+RX 9060 XT and on the Radeon 780M. With ALSA's null device, which keeps none,
+it finished on neither in the runs made when the AMD runners first answered
+the command ([what it did there](amd-gpu.md#amd-stitching-calibration-graph));
+two other changes are about that (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/690, Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/693). It clicks
+Play once the game's admission is free: loading a game on a shared filesystem
+holds it for seconds, and a click during that opens the ownership dialog.
 Both cases reject `HSTREAM_UI_E2E_PREPARE_GAME`; the archive wrapper's synthetic
 fixture preparation cannot establish calibration workflow behavior. Keep the
 CLI, UI and plugins from the same build and route test audio to an explicitly
@@ -218,8 +233,11 @@ Compare bound source file hashes and original physical PTS across interfaces;
 staging URI strings and local playback PTS can differ. Tone comparisons also
 require equal finite crop geometry, actual native descriptors/acknowledgments,
 and repeated-neutral images to measure capture noise. Missing or mismatched
-frames remain incomplete evidence. These diagnostics currently use the NVIDIA
-preview implementation; they do not establish AMD or compositor scanout parity.
+frames remain incomplete evidence. Qt's capture command and its receipt are
+answered by both backends; on AMD the image is the GL texture a draw presents
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)). The strict
+frame-pair comparison's observer and the browser plan use the NVIDIA preview
+implementation. None of these establishes compositor scanout parity.
 
 For preview-only mini-map qualification, use `HSTREAM_UI_E2E_RINK_MAP_ONLY=1`
 and `HSTREAM_UI_E2E_RINK_MAP_EXPECTED=ready` or `unavailable`, with a genuinely
@@ -297,9 +315,9 @@ The **Play at normal speed** checkbox beside **Render video** is an opt-in,
 session-only playback choice. Select it before Play; it is disabled when rendering
 is off or a run is active. The runner's `--render-realtime` option clocks local
 video and audio from their timestamps and disables preview frame sampling/leaky
-queues. The NVIDIA runner's paced sinks retain late video frames (`max-lateness=-1`,
-`qos=false`); the AMD preview's `glimagesink` keeps GStreamer's lateness limit and
-drops them, a gap `docs/amd-gpu.md` tracks under Program audio on AMD. The render
+queues. Both runners' paced sinks retain late video frames (`max-lateness=-1`,
+`qos=false`): the NVIDIA runner's, and the AMD preview's `glimagesink`
+(`docs/amd-gpu.md`, Program audio on AMD). The render
 terminator prerolls before the playback clock starts. Calibration runs with the
 unrestricted monitor policy so collecting frame pairs and crossing URI chapters
 cannot wait on output preroll. The unpaced ALSA monitor does not supply the
@@ -412,7 +430,9 @@ For timestamp-qualified comparisons, the explicit runner command
 `runtime preview frame identity` line with the renderer generation and
 `pipeline-pts-ns`. This is the rendered buffer's PTS after native playlist/seek
 rebasing, not a raw chapter-local timestamp. The image and identity are captured
-under the same render lock.
+under the same render lock. The AMD runners answer the same command, for the
+channels each can show; there the image and the identity come from the one
+draw that presents the picture.
 The identity is omitted if the current window, generation or size differs from
 the last render, or while the window is hidden. Native WebRTC's accepted
 `sourcePts` is also the buffer PTS before transport rebasing. Compare these only
@@ -690,6 +710,25 @@ Stitched preview captures for the rink and player circles matching detection-box
 preferences (also accepts `compact`/`standard` and `lower-left`). The fixture
 must match the copied game's calibration; partial/stale maps fail preparation.
 The ordinary archive geometry check still runs, since the map is preview-only.
+
+### Rink map editor's mask assistance
+
+On a private copy of a game with a completed, leveled NONA calibration whose
+`_hockeymon/rink_mask_0.png` was removed or replaced by one of another size,
+`HSTREAM_UI_E2E_RINK_MAP_MASK=1` with `HSTREAM_UI_E2E_GAME_ID` opens the game
+in the real window, clicks **Rink map and goals…** and then **Use rink mask**
+in the editor. The editor starts the matching build's `hstream-cli`, NVIDIA or
+AMD, and the check requires a board suggestion from the mask that run
+published and a game no run owns afterwards. `HSTREAM_UI_E2E_RINK_MAP_MASK=stop`
+presses the progress dialog's **Stop** when the runner reports its mask stage
+and requires the marks as they were; in a ROCm build it also requires the game
+without an owner, which the NVIDIA runner does not give back. The window's own
+readers hold the calibration's lock for moments after a game is loaded, and a
+click on **Rink map and goals…** in one of those is answered with "Calibration
+is changing"; the check clicks again, as an operator would. It saves no map,
+and prints on stderr the progress texts it reads from the dialog every 20 ms,
+the editor's last status and the game's owner. It opens no preview, so it
+runs under Xvfb or, as checked on NVIDIA, with `QT_QPA_PLATFORM=offscreen`.
 
 Interactive Program playback with only DriveGPT telemetry must use the same managed
 publication lifecycle as a run with video archives. `hstream-job

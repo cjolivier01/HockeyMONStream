@@ -70,16 +70,17 @@ int start_child(
   posix_spawnattr_destroy(&attributes);
   return error;
 }
-} // namespace
 
-// The contract is in Process.h.
-int run_command(
+// Both run_command() calls; their contracts are in Process.h. `kill_after` is the time a
+// cancelled group gets between SIGTERM and SIGKILL.
+int run(
     const std::vector<std::string>& cmd,
     const std::string& working_dir,
     const std::map<std::string, std::string>& env,
-    std::function<void(const std::string&, const std::string&)> callback,
+    const std::function<void(const std::string&, const std::string&)>& callback,
     const std::function<bool()>& is_cancelled,
-    int input_fd) {
+    int input_fd,
+    std::chrono::milliseconds kill_after) {
   if (cmd.empty()) {
     std::cerr << "Error: command is empty." << std::endl;
     return -1;
@@ -215,7 +216,7 @@ int run_command(
       }
     }
     if (cancellation_requested && !cancellation_killed &&
-        std::chrono::steady_clock::now() - cancellation_started >= std::chrono::milliseconds(500)) {
+        std::chrono::steady_clock::now() - cancellation_started >= kill_after) {
       cancellation_killed = true;
       if (::kill(-pid, SIGKILL) != 0 && errno != ESRCH) {
         perror("kill(SIGKILL)");
@@ -324,6 +325,27 @@ int run_command(
   if (WIFEXITED(status))
     return WEXITSTATUS(status);
   return -1;
+}
+} // namespace
+
+int run_command(
+    const std::vector<std::string>& cmd,
+    const std::string& working_dir,
+    const std::map<std::string, std::string>& env,
+    std::function<void(const std::string&, const std::string&)> callback,
+    const std::function<bool()>& is_cancelled,
+    int input_fd) {
+  return run(cmd, working_dir, env, callback, is_cancelled, input_fd, std::chrono::milliseconds(500));
+}
+
+int run_command(
+    const std::vector<std::string>& cmd,
+    const std::string& working_dir,
+    const std::map<std::string, std::string>& env,
+    std::function<void(const std::string&, const std::string&)> callback,
+    const std::function<bool()>& is_cancelled,
+    std::chrono::milliseconds kill_after) {
+  return run(cmd, working_dir, env, callback, is_cancelled, -1, kill_after);
 }
 
 // Splits a colon-separated string into a vector of strings.
