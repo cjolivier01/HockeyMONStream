@@ -21278,10 +21278,15 @@ bool run_amd_program_preview_e2e(HStreamWindow* window, const QString& game_id) 
 // The desktop's Rotation control during a real Program play, with whichever runner this build launches. Play
 // records telemetry and writes no video, which on AMD selects the shared graph. Once frames flow the control
 // is turned by two degrees. The case requires the control to be applied to the running graph, the turned
-// output's rink mask and playback after it; it then clicks Stop and asks for the outputs' publication where
-// the window offers it. Each LIVE_ROTATION line says what the window made of the runner's records up to that
-// point. HSTREAM_UI_E2E_LIVE_ROTATION=1 asks for it, and =0 for the same Play and Stop without the turn; use
-// a private copy of a calibrated game.
+// output's rink mask and playback after it; it then clicks Stop and asks for the outputs' publication.
+// The stitcher announces that mask as it announces a launch's calibration, and the case requires the window
+// to leave it to the rotation: no calibration pending, no wait for a playback restart, no progress window,
+// and at Stop the publication offered and made. Each LIVE_ROTATION line says what the window made of the
+// runner's records up to that point. HSTREAM_UI_E2E_LIVE_ROTATION=1 asks for it, =twice for a second turn
+// once the first one's mask is made, and =0 for the same Play and Stop without the turn. =mask clicks Stop
+// while the turned output's mask is being made: the window must offer the publication there too, and the
+// line says what the runner made of being asked to finish in the middle of its mask. Use a private copy of
+// a calibrated game.
 bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
   auto* game = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
@@ -21302,6 +21307,12 @@ bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
               << " calibration-pending=" << HStreamWindowTestAccess::calibrationPending(window)
               << " waiting-for-restart=" << HStreamWindowTestAccess::waitingForPlaybackRestart(window)
               << " progress-window=" << (progress && progress->isVisible()) << '\n';
+  };
+  // What the window must have made of a rotation's rink mask: nothing of a calibration.
+  const auto left_to_rotation = [&] {
+    auto* progress = window->findChild<QDialog*>("stitchCalibrationDialog");
+    return !HStreamWindowTestAccess::calibrationPending(window) &&
+        !HStreamWindowTestAccess::waitingForPlaybackRestart(window) && !(progress && progress->isVisible());
   };
   const absl::Cleanup cleanup = [&] {
     activate(stop);
@@ -21341,14 +21352,20 @@ bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
   }
   report("playing");
   // HSTREAM_UI_E2E_LIVE_ROTATION=0 is the same Play and Stop with the control left alone.
-  const bool turn = qgetenv("HSTREAM_UI_E2E_LIVE_ROTATION") != "0";
-  if (turn) {
+  const QByteArray requested = qgetenv("HSTREAM_UI_E2E_LIVE_ROTATION");
+  const bool turn = requested != "0";
+  const bool stop_in_mask = requested == "mask";
+  // The stitcher announces the completion of the first mask it makes in a run, and of a later one the start
+  // alone. Its line about the mask's inference and publication follows every one of them.
+  const QString mask_begun = "HSTREAM_CALIBRATION stage=rink-mask status=started";
+  const QRegularExpression mask_made("Rink-mask inference/publication: elapsed-ms=[0-9]+ status=OK");
+  for (int turns = !turn ? 0 : requested == "twice" ? 2 : 1; turns > 0; --turns) {
     if (!expect(rotate->isEnabled(), "The Rotation control must be enabled during Play"))
       return false;
     const int turned = rotate->value() + (rotate->value() + 2 <= rotate->maximum() ? 2 : -2);
     const QString applied = QString("camera control Stitch_Rotate_Degrees=%1 apply=").arg(turned);
-    const QString mask_made = "HSTREAM_CALIBRATION stage=rink-mask status=complete";
-    const int masks = output().count(mask_made);
+    const auto begun = output().count(mask_begun);
+    const auto masks = output().count(mask_made);
     rotate->setValue(turned);
     if (!expect(
             QTest::qWaitFor(
@@ -21360,18 +21377,43 @@ bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
             "Play must apply the Rotation control to the running graph"))
       return false;
     report("applied");
+    if (!expect(left_to_rotation(), "An applied rotation must not leave a calibration pending"))
+      return false;
+    if (stop_in_mask) {
+      if (!expect(
+              QTest::qWaitFor([&] { return output().count(mask_begun) > begun || stopped(); }, 120000) && !stopped() &&
+                  output().count(mask_made) == masks,
+              "Stop must come while the turned output's rink mask is being made"))
+        return false;
+      report("mask-begun");
+      if (!expect(left_to_rotation(), "A rotation's rink mask must not become a pending calibration when it begins"))
+        return false;
+      break;
+    }
     if (!expect(
             QTest::qWaitFor([&] { return output().count(mask_made) > masks || stopped(); }, 120000) && !stopped(),
             "Play must make the turned output's rink mask"))
       return false;
     report("mask-made");
+    if (!expect(left_to_rotation(), "A rotation's rink mask must not become a pending calibration"))
+      return false;
+    const qint64 turned_at = position();
+    if (!expect(
+            QTest::qWaitFor([&] { return position() > turned_at + 500'000'000 || stopped(); }, 120000) && !stopped(),
+            "Play must go on at the turned rotation"))
+      return false;
+    report("playing-turned");
+    if (!expect(left_to_rotation(), "Playback after a rotation must not wait for a restart"))
+      return false;
   }
-  const qint64 from = position();
-  if (!expect(
-          QTest::qWaitFor([&] { return position() > from + 500'000'000 || stopped(); }, 120000) && !stopped(),
-          "Play must go on"))
-    return false;
-  report(turn ? "playing-turned" : "playing-on");
+  if (!turn) {
+    const qint64 from = position();
+    if (!expect(
+            QTest::qWaitFor([&] { return position() > from + 500'000'000 || stopped(); }, 120000) && !stopped(),
+            "Play must go on"))
+      return false;
+    report("playing-on");
+  }
   const bool publication_offered = !HStreamWindowTestAccess::calibrationPending(window);
   activate(stop, true, QMessageBox::YesRole);
   if (!expect(QTest::qWaitFor(stopped, 120000), "Stop must end the run"))
@@ -21380,11 +21422,18 @@ bool run_live_rotation_e2e(HStreamWindow* window, const QString& game_id) {
   const auto declined = [&] { return output().contains("Managed outputs not published"); };
   const auto published = [&] { return completed_managed_telemetry_receipt(*receipt, &path, &error); };
   QTest::qWaitFor([&] { return declined() || published(); }, 180000);
+  const bool drained = output().contains("pipeline finished exit=0 status=normal");
+  const bool was_published = !declined() && published();
   std::cout << "LIVE_ROTATION stopped control=" << rotate->value() << " turned=" << turn
-            << " publication-offered=" << publication_offered
-            << " drained=" << output().contains("pipeline finished exit=0 status=normal")
-            << " published=" << (!declined() && published()) << '\n';
-  return true;
+            << " publication-offered=" << publication_offered << " drained=" << drained
+            << " published=" << was_published << '\n';
+  // A runner asked to finish while its stitcher makes a mask has that mask to wait for first. Whether it
+  // does is the runner's: the NVIDIA application gives the end of the stream five seconds.
+  if (stop_in_mask)
+    return expect(publication_offered, "Stop during a rotation's rink mask must offer the publication");
+  return expect(
+      publication_offered && drained && was_published,
+      "Stop must offer the publication of the run's outputs, drain the runner and publish them");
 }
 
 // Exercise the real native owner through Qt's transport controls. This runs in
