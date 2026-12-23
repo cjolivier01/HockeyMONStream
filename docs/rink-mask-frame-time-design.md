@@ -221,11 +221,13 @@ Three cases stay with the record alone:
   own comparison does not look for one: where the record differs from the
   launch it drops the saved output and the pending one with it;
 - a launch whose stitcher is given a rotation by its own settings
-  (`pipeline.hmstitcher.properties` or `private-properties`), under one of the
-  rotation's four names or as an output epoch. Those outrank the launcher's
-  setting and it does not resolve them, so it cannot say which output the
-  stitcher makes. The names are one list, `kHmStitcherRotationSettings` in
-  `HmStitcherRotation.h`.
+  (`pipeline.hmstitcher.properties` or `private-properties`): under one of the
+  rotation's four names, as an output epoch, or with the element's private
+  settings whole. Those outrank the launcher's setting and it does not resolve
+  them, so it cannot say which output the stitcher makes. The names are one
+  list, `kHmStitcherRotationSettings` in `HmStitcherRotation.h`, and a key is
+  read as GObject reads a typed property's name: whatever stands ahead of `::`
+  is left out, and `_` is `-`.
 
 A launch at an angle six digits do not hold, with the mask at a selected time,
 still ends without playing, as it did: the stitcher's mask pass publishes the
