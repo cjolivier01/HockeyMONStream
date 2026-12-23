@@ -7,6 +7,7 @@
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QThread>
 #include <QtCore/QUuid>
+#include <QtGui/QTextBlock>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QLabel>
@@ -293,9 +294,31 @@ else:
   });
   auto* bar = log->verticalScrollBar();
   check(bar->maximum() > 0 && bar->value() == bar->maximum(), "Reattached log did not open at its tail");
+  auto* sideways = log->horizontalScrollBar();
+  check(sideways->maximum() > 0 && sideways->value() == 0, "Reattached log did not open at its left edge");
+  // The reader goes up to the wide line and halfway along it while the newest
+  // lines are short. A wider and a narrower window leave the reader there.
+  for (int i = 0; i < 60; ++i)
+    output += "Later frame " + QByteArray::number(i) + "\n";
+  write(temp.filePath("processing-log"), output);
+  waitFor([&] { return log->toPlainText().contains("Later frame 59"); });
+  bar->setValue(350);
+  const int halfway = sideways->maximum() / 2;
+  sideways->setValue(halfway);
+  const auto reading = [&] {
+    QCoreApplication::processEvents();
+    return sideways->value() == halfway &&
+        log->cursorForPosition({2, 2}).block().text().startsWith("Processing command");
+  };
+  check(halfway > 0 && reading(), "Fixture needs the reader halfway along the wide line");
+  const QSize size = window.size();
+  window.resize(size.width() + 150, size.height());
   check(
-      log->horizontalScrollBar()->maximum() > 0 && log->horizontalScrollBar()->value() == 0,
-      "Reattached log did not open at its left edge");
+      window.width() == size.width() + 150 && reading(), "A wider window moved the Program log off the reader's place");
+  window.resize(size);
+  check(window.size() == size && reading(), "A narrower window moved the Program log off the reader's place");
+  sideways->setValue(0);
+  bar->setValue(bar->maximum());
   bar->setValue(0);
   output += "Selected game still running\n";
   write(temp.filePath("processing-log"), output);
