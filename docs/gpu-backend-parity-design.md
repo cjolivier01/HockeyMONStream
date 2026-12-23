@@ -420,8 +420,9 @@ already had them.
   when it moved. The match editor's check opened the store in every 100 ms
   tick and lost three promotions of three that way on an RTX 4090; it opens
   the store once now. The dialog was not seen to open the store or write its
-  index during its own promotion. A second dialog on the same game, or a web
-  job that opens the store or writes its index, makes the same writes.
+  index during its own promotion. By the code, a second dialog on the same
+  game, or a web job that opens the store or writes its index, makes the same
+  writes; neither was run.
 - **A saved match set does not follow its game to another directory.** Its
   source context digests the canonical paths of the chapters. In the match
   editor's check in its `main` mode, on a copy of a promoted game, saving the
@@ -430,26 +431,31 @@ already had them.
   and the check then waits for one until its twenty-minute limit: that run
   was stopped by hand. The comparison of one edit on three GPUs therefore
   restored one saved game at the same local path on each host.
-- **On a sound device without a clock a paced AMD preview stands still after
-  two pictures.** A candidate's passage is paced and its clock is the sound
-  monitor's (`common/PacedPlayback`). ALSA's bare null device takes sound as
-  fast as it is written: on the 780M's host, with GStreamer 1.28.2, the
-  pipeline's clock read 23 hours four seconds into one preview's process and
-  640 to 700 hours at the end of a passage. The AMD preview's `glimagesink`
-  has GStreamer's lateness limit, where every paced NVIDIA sink is told to
-  keep late pictures (`max-lateness=-1`, QoS off). In five logged runs, four
-  on the bare device and one on the null device behind the linear PCM wrapper
-  that the desktop's own check writes for itself, the renderer drew the first
-  picture and dropped what followed as late. One more picture reached it
-  seconds later, hours late, and was drawn all the same, in three runs with
-  base sink's warning that a lot of buffers are being dropped, which is its
-  rule for a picture that comes more than a second after the last one drawn.
-  That picture's quality-of-service message put the mark hours past the
-  passage's end, so `glupload` skipped the rest: two pictures of 1,199. The
-  match editor's check took those two for a moving preview until it asked a
-  screen capture for three. On an RTX 4090 a null device left the preview
-  unpaced instead, about one and a half times as fast as the recording. A run
-  that only counts the frames its outputs took sees none of this.
+- **On ALSA's null device the 780M's paced previews stood still after two
+  pictures.** A candidate's passage is paced and its clock is the sound
+  monitor's (`common/PacedPlayback`). ALSA's null device takes sound as fast
+  as it is written: 6.4 s of it in 11 ms, in a sample with GStreamer's test
+  sources on the 780M's host, with GStreamer 1.28.2. The sound sink's clock
+  ran further still there: 23 hours four seconds into one preview's process,
+  and 640 to 700 hours at the end of a passage on the bare device. The AMD
+  preview's `glimagesink` has GStreamer's lateness limit, where by the code
+  every paced NVIDIA sink is told to keep late pictures (`max-lateness=-1`,
+  QoS off). In five logged runs, four on the bare device and one on the null
+  device behind the linear PCM wrapper that the desktop's own check writes for
+  itself, the renderer drew the first picture and dropped what followed as
+  late. One more picture reached it seconds later, hours late, and was drawn
+  all the same, in three runs with base sink's warning that a lot of buffers
+  are being dropped, which is its rule for a picture that comes more than a
+  second after the last one drawn. That picture's quality-of-service message
+  put the mark hours past the passage's end, so `glupload` skipped the rest.
+  Four of the runs played their passage to the end: two pictures of 1,199, and
+  28 to 43 s on the second. The fifth was stopped by the match editor's check,
+  which passed it on its two pictures; the check now asks a screen capture
+  for three. On the RX 9060 XT's host, with GStreamer 1.24.2, the bare
+  device had another outcome: no picture at all. On an RTX 4090 a null device
+  left the preview running ahead of the recording instead, 1.3 to 1.4 times
+  its pace between the two pictures a run captured. A run that only counts the
+  frames its outputs took sees none of this.
   [Program audio on AMD](amd-gpu.md#program-audio-on-amd)
 - **ripper's rootless Xwayland shows a window to no reader of the root.** The
   match editor's check reads the dialog's window with `QScreen::grabWindow`,

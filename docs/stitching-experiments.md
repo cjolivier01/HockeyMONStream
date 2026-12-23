@@ -528,7 +528,9 @@ away. The dialog test's CPU cases hold both ends. Its `startup-stop` fixture nev
 forced stop alone. A second fixture sleeps before it reads its command: after a startup of a second and a half it
 must end by the command, and after one of eight seconds the dialog must have killed it before it read anything.
 The dialog asks for the kill three seconds after Stop, and the process guard acts on it within its one-second
-poll. Closing the dialog must also release the game operation and leave the main configuration unchanged.
+poll. With the eight-second runner the case fails a dialog that has asked for no kill by eight seconds, and no more
+than that: one that asks five, six or seven seconds after Stop still passes, and the case's failure message still
+says four. Closing the dialog must also release the game operation and leave the main configuration unchanged.
 
 For a cancelled solve use `--gpu-cancel` with the same three arguments and a fresh game copy; it needs no display
 (`QT_QPA_PLATFORM=offscreen`). The test starts two candidates and presses **Cancel batch** once the first runner
@@ -544,8 +546,9 @@ killed after the dialog's three seconds and was then confirmed stopped. The dial
 the two apart, and `--gpu-cancel` reads it: a runner that ended by the interrupt leaves `Candidate N: Cancelled;
 Runner exited 130` (the AMD runner) or `Runner exited 0` (the NVIDIA one). The mode requires the status of the
 runner its build has, 130 in a ROCm build and 0 in an NVIDIA one, and any other ending fails it; the test's CPU
-cases hold the reader on each kind of line. `--gpu-cancel-accept-retained` accepts a killed runner whose row reads
-Cancelled as it accepts a retained row.
+cases hold the reader on each kind of line. They treat the two statuses alike, and pass with the two exchanged, so
+which status belongs to which build is held by the mode's runs on hardware alone. `--gpu-cancel-accept-retained`
+accepts a killed runner whose row reads Cancelled as it accepts a retained row.
 
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.
@@ -658,9 +661,9 @@ DMA-BUF pictures, and a rootless Xwayland keeps nothing in its root, where an
 Xwayland started without `-rootless` does. And its sound device must keep
 time, because a candidate's passage runs on that device's clock and the AMD
 preview drops a late picture: PipeWire's default device does. ALSA's null
-device does not: on the one host where it was tried, with GStreamer 1.28.2,
-it took sound as fast as it was written, and the preview drew its first
-picture and one more, seconds later, and stood still. A preview that ends
+device does not: on the one host where a preview played on it, with GStreamer
+1.28.2, its clock ran hours ahead within seconds, and the preview drew its
+first picture and one more, seconds later, and stood still. A preview that ends
 before the pictures its capture asks for were read fails the test at
 whichever of its ownership checks first sees the runner gone: `Preview
 retired before changing pixels were captured`, `Preview PID no longer has its

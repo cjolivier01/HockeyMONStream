@@ -2067,18 +2067,28 @@ always retains samples. Blocking audio pushes and mux EOS have cancellable
 waits. All PCM work is CPU audio work; video stays GPU-resident.
 
 Paced AMD playback differs from NVIDIA's in what it does with a late picture.
-Every paced NVIDIA sink is told to keep late pictures (`max-lateness=-1`, QoS
-off: `deepstream_sink_bin.cpp`, `PipelineApp.cpp`, `PreviewRouteGraph.cpp`).
-The AMD preview's `glimagesink` keeps GStreamer's lateness limit, 5 ms with
-QoS on, because `VaProgramSink` sets neither: a picture that reaches the
-renderer later than that by the pipeline's clock is dropped. That clock is the
-sound monitor's. On a monitor without a clock of its own the difference is
-total. ALSA's null device takes sound as fast as it is written, and the clock
-runs away with it. On the 780M's host, with GStreamer 1.28.2, a candidate's
-paced preview on the bare null device drew two pictures of its passage's
-1,199 and then stood still, in each of four logged runs. On an RTX 4090 a
-null device left the preview unpaced instead: its pictures were shown, about
-one and a half times as fast as the recording.
+By the code, every paced NVIDIA sink is told to keep late pictures
+(`max-lateness=-1`, QoS off: `deepstream_sink_bin.cpp`, `PipelineApp.cpp`,
+`PreviewRouteGraph.cpp`); no GStreamer log of an NVIDIA run was taken. The AMD
+preview's `glimagesink` keeps GStreamer's lateness limit, 5 ms with QoS on,
+because `VaProgramSink` sets neither: a picture that is later than that by the
+pipeline's clock when it reaches the renderer is dropped, but for the first
+after a start and for one that comes more than a second after the last one
+drawn, and a picture that reaches the renderer in time is drawn however far
+the clock has run by then. That clock is the sound monitor's. On a monitor
+that keeps no time the difference is total. ALSA's null device takes sound as
+fast as it is written: in a sample with GStreamer's test sources on the 780M's
+host, with GStreamer 1.28.2, it took 6.4 s of sound in 11 ms. Its clock ran
+further still: 58 minutes in that sample's first 27 ms, and 640 to 700 hours
+by the end of a candidate's passage of 20 s. On that host a candidate's paced
+preview on the bare null device drew two pictures and then stood still, in
+each of four logged runs. Three of them played their passage of 1,199 pictures
+to the end and stood on the second picture for 28 to 43 s; the fourth was
+stopped once the second was seen. On an RTX 4090 a null device left the
+preview running ahead of the recording instead: in four runs the two
+front-buffer pictures a run captured, asked for 0.8 s apart, were 1.03 to
+1.08 s of the recording apart, 1.3 to 1.4 times its pace, where fifteen runs
+with a sound output that keeps time gave 0.92 to 0.99 times.
 [Match editing](#match-editing) has the runs. The desktop's telemetry-only
 check writes a null device for itself, behind a linear PCM wrapper, when it is
 given no `ALSA_CONFIG_PATH`; a candidate's paced preview on that text drew two
@@ -2350,14 +2360,17 @@ the last runs were repeated until the runner was killed. `--gpu-cancel` fails
 on the retained row, and `--gpu-cancel-accept-retained` accepts it once no
 game stays claimed. `--gpu-cancel` also reads the dialog's line for the
 cancelled candidate, because a row reads Cancelled for a killed runner too
-when the dialog confirms its stop, and requires the interrupt status of the
-runner its build has: 130 in a ROCm build, 0 in an NVIDIA one. It passed on
-both Radeons with `Candidate 1: Cancelled; Runner exited 130`. On the RTX 4090
-four runs, two of each cancel mode and all that were made, passed with `Runner
-exited 0`: the runner ended in time in each. With a dialog that kills its
-solving runner instead of interrupting it, the row on the 780M still read
-Cancelled, with `Runner exited 137`: the mode failed there and
-`--gpu-cancel-accept-retained` passed.
+when the dialog confirms its stop. At first the mode took either runner's
+interrupt status, 130 or 0. So it passed on both Radeons with `Candidate 1:
+Cancelled; Runner exited 130`, and on the RTX 4090 in four runs, two of each
+cancel mode, with `Runner exited 0`. It now requires the status of the runner
+its build has, 130 in a ROCm build and 0 in an NVIDIA one. With that it passed
+on the 780M (130) and on the RTX 4090 once in each cancel mode (0); the RX
+9060 XT was not run again. Since the mode reads the line it has run six times
+on the RTX 4090, three times in each cancel mode, and the runner ended in time
+in each. With a dialog that kills its solving runner instead of interrupting
+it, the row on the 780M still read Cancelled, with `Runner exited 137`: the
+mode failed there and `--gpu-cancel-accept-retained` passed.
 
 With the same Hugin 2023.0.0 binaries and libraries, the two Radeons produced
 the same bytes for both candidates: both stills, both projects with their
@@ -2472,32 +2485,41 @@ What an unattended run needs of its host:
 - **A sound device that keeps time.** A candidate's passage is paced, its
   clock is the sound device's (`common/PacedPlayback`), and the AMD preview
   drops a late picture ([Program audio on AMD](#program-audio-on-amd)).
-  PipeWire's default device, a dummy output on both hosts, keeps time. ALSA's
-  bare `null` device does not: it takes sound as fast as it is written. On the
-  780M's host, with GStreamer 1.28.2, GStreamer's own logs of four previews on
-  it agree. The pipeline's clock is the sound sink's, and it ran away: 23
-  hours four seconds into one process, 640 to 700 hours by the end of a
-  passage. The window's renderer drew the first picture and dropped what came
-  next as late, one picture in three runs and 39 in the fourth. Seconds later
-  one more picture reached it, between one and 29 hours late by that clock,
-  and was drawn all the same. GStreamer's base sink draws a late picture when
-  the last one it drew is more than a second older, and three of the four logs
-  have its warning for that, `A lot of buffers are being dropped.` That
-  picture's quality-of-service message put the mark hours past the passage's
-  end, and `glupload`, upstream of the renderer, skipped every picture after
-  it. Of a passage's 1,199 pictures the renderer drew two, 4 to 15 s apart,
-  while the runner's Program output took all 1,199. A fifth logged run, on the
-  null device behind a linear PCM wrapper, which is the text the desktop's
-  telemetry-only check writes for itself, went the same way: the clock read 93
-  hours at the end, and the renderer drew two pictures, 2 s apart. In two
-  earlier runs on the bare device, whose GStreamer logs were not kept, the
-  check's first and last captures of the window were the same file. The check
-  asks a screen capture for three different pictures, so it fails such a
-  preview once the passage is over, at whichever of its ownership checks first
-  sees the runner gone: `Preview retired before changing pixels were
-  captured`, `Preview PID no longer has its exact native process token` or
-  `Preview runner retired or changed under its process guard`. When it asked
-  for two, it passed one such run.
+  PipeWire's default device, a dummy output on both hosts, keeps time. The
+  dialog starts every runner muted (`HSTREAM_RENDER_AUDIO_MUTED=1`), so by the
+  code the stream on ALSA's default device is silent; with PipeWire the
+  session manager records the stream all the same, as an entry for
+  `PipeWire ALSA [hstream-cli]` at default values in WirePlumber's saved state
+  (`~/.local/state/wireplumber/`). ALSA's bare `null` device keeps no time. It
+  takes sound as fast as it is written: a sample with GStreamer's test sources
+  on the 780M's host, with GStreamer 1.28.2, had it take 6.4 s of sound in
+  11 ms. GStreamer's own logs of four previews on that device there agree on
+  the clock. The pipeline's is the sound sink's, and it ran far ahead even of
+  the sound: 23 hours four seconds into one process, 640 to 700 hours by the
+  end of a passage. The window's renderer drew the first picture and dropped
+  what came next as late, one picture in three runs and 39 in the fourth.
+  Seconds later one more picture reached it, between one and 29 hours late by
+  that clock, and was drawn all the same. GStreamer's base sink draws a late
+  picture when the last one it drew is more than a second older, and three of
+  the four logs have its warning for that, `A lot of buffers are being
+  dropped.` That picture's quality-of-service message put the mark hours past
+  the passage's end, and `glupload`, upstream of the renderer, skipped every
+  picture after it. Three of the four runs played their passage to the end: of
+  its 1,199 pictures the renderer drew two, 4 to 15 s apart, and stood on the
+  second for 28 to 43 s, while the runner's Program output took all 1,199. The
+  fourth was stopped 175 pictures in by the check, which then still passed on
+  two pictures. A fifth logged run, on the null device behind a linear PCM
+  wrapper, which is the text the desktop's telemetry-only check writes for
+  itself, went the way of the three: the clock read 93 hours at the end, and
+  the renderer drew two pictures, 2 s apart. In two earlier runs on the bare
+  device, whose GStreamer logs were not kept, the check's first and last
+  captures of the window were the same file. The check asks a screen capture
+  for three different pictures, so it fails such a preview once the passage is
+  over, at whichever of its ownership checks first sees the runner gone:
+  `Preview retired before changing pixels were captured`, `Preview PID no
+  longer has its exact native process token` or `Preview runner retired or
+  changed under its process guard`. When it asked for two, it passed one such
+  run.
   The 780M previews of
   [Stitching Experiments candidates](#stitching-experiments-candidates) ran
   with the bare device; that record counts the frames the runner's outputs

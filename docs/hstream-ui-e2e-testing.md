@@ -296,15 +296,18 @@ of an already saved polygon and acknowledged placement changes.
 The **Play at normal speed** checkbox beside **Render video** is an opt-in,
 session-only playback choice. Select it before Play; it is disabled when rendering
 is off or a run is active. The runner's `--render-realtime` option clocks local
-video and audio from their timestamps, disables preview frame sampling/leaky
-queues, and retains late video frames (`max-lateness=-1`, `qos=false`). The render
+video and audio from their timestamps and disables preview frame sampling/leaky
+queues. The NVIDIA runner's paced sinks retain late video frames (`max-lateness=-1`,
+`qos=false`); the AMD preview's `glimagesink` keeps GStreamer's lateness limit and
+drops them, a gap `docs/amd-gpu.md` tracks under Program audio on AMD. The render
 terminator prerolls before the playback clock starts. Calibration runs with the
 unrestricted monitor policy so collecting frame pairs and crossing URI chapters
 cannot wait on output preroll. The unpaced ALSA monitor does not supply the
 pipeline clock. The stitched preview can advance while the device waits for its
 first paired audio samples. After calibration, playback recreates the graph at
 the requested start (including zero) and enables pacing when requested. Hidden previews remain gated.
-Slow processing can make playback stutter; it does not trigger frame skipping.
+Slow processing can make playback stutter; with the NVIDIA runner it does not
+trigger frame skipping.
 
 The setting does not alter archive frames, timestamps, audio samples, encoding
 settings, or exported jobs. Backpressure does limit encoding throughput to playback
