@@ -380,12 +380,15 @@ int main() {
           fixture.captures == Captures({{"stitched", "/tmp/a frame.png"}, {"source0", "/tmp/b.png"}}),
           "the captures' channel and path");
       Check(fixture.messages.empty(), "the control answered a capture its runner answers");
-      // A line without a channel or without a path is no capture, and the runner is not asked.
+      // A line without a channel or without a path is no capture, and the runner is not asked. Neither is
+      // a longer word that begins as the command does, with a channel and a path behind it.
       for (const auto* malformed :
            {"@capture-preview-frame\n",
             "@capture-preview-frame program\n",
             "@capture-preview-frame program \t \n",
-            "@capture-preview-frameprogram /tmp/c.png\n"}) {
+            "@capture-preview-frameprogram /tmp/c.png\n",
+            "@capture-preview-frames program /tmp/c.png\n",
+            "@capture-preview-frameprogram stitched /tmp/c.png\n"}) {
         fixture.messages.clear();
         fixture.Send(malformed);
         Check(fixture.control->Service().ok() && fixture.captures.size() == 2, "a malformed capture was taken");

@@ -94,6 +94,8 @@ int main(int argc, char** argv) {
     Check(level(7680, 4320, bound) == "1:3840x2160", "an 8K picture is read at half its size");
     Check(level(12348, 3258, bound) == "2:3087x814", "the 8K panorama is read at a quarter of its size");
     Check(level(5, 1, 4) == "2:1x1" && level(5, 3, 8) == "1:2x1", "a side is never less than one pixel");
+    // The width as well: a narrow picture's width comes to one pixel while its height is still halving.
+    Check(level(1, 5, 4) == "2:1x1" && level(1, 9, 8) == "2:1x2", "a width is never less than one pixel");
     Check(level(7, 5, 4 * 6) == "1:3x2", "each level halves both sides, rounding down");
     Check(level(1, 1, 4) == "0:1x1", "one pixel fits four bytes");
     for (const auto& none : {level(0, 5, bound), level(5, 0, bound), level(5, 5, 3), level(5, 5, 0)})
@@ -212,6 +214,12 @@ int main(int argc, char** argv) {
         PreviewFrameUnavailable("source1", absent, "") ==
             "runtime preview frame unavailable channel=source1 path=" + absent + "\n",
         "a refusal without a reason");
+    // A carriage return ends a line for the readers of these records as a newline does.
+    Check(
+        PreviewFrameUnavailable("source1", absent, "no preview\r\nof that\rchannel") ==
+            "runtime preview frame unavailable channel=source1 path=" + absent +
+                " message=no preview  of that channel\n",
+        "a reason with carriage returns stays on its line");
     Check(!fs::exists(absent), "a capture without a picture wrote a file");
 
     // A picture is written as it was read: rows from the top, red first.
@@ -306,6 +314,14 @@ int main(int argc, char** argv) {
     auto empty = picture;
     empty.width = 0;
     failed(path, empty, "invalid GPU diagnostic frame");
+    // A picture without a side has no bytes either: it is refused by its size, before anything is asked to
+    // write it.
+    for (const bool flat : {false, true}) {
+      auto sideless = picture;
+      (flat ? sideless.height : sideless.width) = 0;
+      sideless.rgba.clear();
+      failed(path, sideless, "invalid GPU diagnostic frame");
+    }
     // A name whose extension is no image format.
     const auto unknown =
         Lines(AnswerPreviewFrameCapture("program", (directory / "frame.unknown").string(), picture, 7, {}));
