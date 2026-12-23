@@ -1468,23 +1468,32 @@ test covers source selection and display scaling. The saved-calibration Qt seek
 test verifies the displayed frame after each jump with the
 [diagnostic frame capture](#diagnostic-preview-frame-capture). It plays at
 normal speed with sound, and what it does on AMD depends on the sound device.
-All of its AMD runs had the runner's previews offscreen
-(`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`). With sound to the system's default
+Every AMD run of it that verified a picture after a jump had the runner's
+previews offscreen (`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`). It was started four
+times in a window under Xvfb and got past its first stage, the pictures at
+the start, in none; a window was not tried with a sound device that keeps
+time. With sound to the system's default
 device, which on both hosts is PipeWire's dummy output and keeps time, it
 passes on both GPUs, in 21 s on the RX 9060 XT and 24 s on
 the Radeon 780M: advancing pictures at the start, after a forward jump and
 after a backward jump, two jumps queued during Pause, one seek at Resume
 with advancing pictures behind it, and an ordinary Stop.
-With sound to ALSA's null device, which keeps no time, the check finishes on
-neither GPU. On the RX 9060 XT the pictures at the start and after both jumps
-verify, each a first picture and then the one a second in, and Resume ends
-the runner with `Program audio device refused resume`. On the Radeon 780M
-the start verified, and after the forward jump the preview stood at the new
-place's first picture for the 10.5 s the check looked. Neither stop is in the
-capture. A paced preview drops a picture that comes late, and with a device
-that keeps no time every picture is late (Related PR:
+With sound to ALSA's null device, which keeps no time, the check finished on
+neither GPU in the runs made for this capture. On the RX 9060 XT the pictures
+at the start and after both jumps verified, and Resume ended the runner with
+`Program audio device refused resume`. At `599f93a0c` each of the three
+places gave a first picture and then the one a second in. With the preview's
+sink as it is now, the start gave the pictures 16.7 ms and 617 ms in, and
+each jump a first picture and the one 1.001 s in. On the Radeon 780M, at
+`599f93a0c`, the start verified, and after the forward jump the preview
+stood at the new place's first picture for the 10.5 s the check looked; the
+null device was not tried there with the sink as it is now. Neither stop is
+in the capture. The paced preview dropped a picture that came late, and with
+a device that keeps no time every picture is late (Related PR:
 https://github.com/cjolivier01/HockeyMONStream/pull/690). The refused resume
-is being fixed separately. The same test passes on the RTX 4090.
+has a change of its own (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/693). The same test
+passes on the RTX 4090.
 Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched
 archive in the desktop prevents that launch. Stitched archive output in this mode,
 live Program rotation, and scoreboard polygon selection remain open.
@@ -2290,15 +2299,28 @@ seek, and never a picture from before the seek: the sink's `ResetTimeline`
 leaves it holding none. That one wait holds the thread that feeds the run,
 for up to the operation timeout, which is 30 s in the baseline; no test
 reaches the bound. In a paced preview the redraw presents the picture the
-sink has prepared for its next interval, up to one interval early (by
-reading `gst_glimage_sink_redisplay`, not measured): the capture is that
-picture's, pixels and time.
+sink has prepared for its next interval, up to one interval early
+(`gst_glimage_sink_redisplay`): the capture is that picture's, pixels and
+time. `va_program_sink_test` holds that with a picture due four seconds
+after the one on the window: a capture taken a second after it was pushed is
+that picture's, on both GPUs. The review's probe looked at a paced preview
+with two surfaces straight after each push and was given the picture before
+the pushed one in every look: the one the sink had just shown, since with
+two surfaces a picture gets a surface only once the one before it is on the
+window. Those looks were not early.
 
 A preview's sink is not given the pushed VA surface. It is given a picture
 that the GL colour converter makes from it, and the GPU runs that conversion
-as late as the picture's first draw or readback: nothing on the way waits for
-it. Until then the picture reads the surface, so it is its buffer's picture
-only if nothing else is rendered into the surface meanwhile. `VaProgramSink`
+only when something makes it: nothing on the way waits for it, and a draw at
+the picture's time need not. In the tests' display, which has no surface, a
+picture that had been drawn at its time was still made from its VA surface
+when it was next read: the readback made the GPU run the conversion, the
+draw had not. The review's probe saw that under a sink edited to give a
+shown picture's surface back once its converter had the next picture: a
+capture named picture 1, which had been drawn, and showed frame 3, rendered
+into that surface since. So a picture reads its surface for as long as the
+sink has it, drawn or not, and it is its buffer's picture only if nothing
+else is rendered into the surface in all that time. `VaProgramSink`
 sees to that for a preview: two pad probes on the preview's `glcolorconvert`
 give the converter's output the converter's input as its parent buffer, and
 the input holds the pushed surface. The surface is then out of the pool for as
@@ -2310,9 +2332,11 @@ paced preview holds its producer to the clock. One that does not wait
 (`TryAcquire`) leaves a picture out. There is no GL call and no lock in this:
 a picture costs two probe calls and one meta.
 
-GStreamer 1.24.2's converter did the same by itself. It copies its input's
-metas to its output, the upload's reference to the pushed buffer among them
-(`gst_gl_color_convert`, `_do_convert`). 1.28.2's converter no longer copies
+With GStreamer 1.24.2 a picture kept its surface before this. Its converter
+copies its input's metas to its output, the upload's reference to the pushed
+buffer among them (`gst_gl_color_convert`, `_do_convert`), so its output
+names the pushed buffer, and with the probes the converter's input as well.
+1.28.2's converter no longer copies
 them, and the base transform never copies a meta tagged `memory-reference`.
 On the RX 9060 XT with 1.24.2 the converter's output named the pushed buffer
 as its parent, and with a picture in the sink the pool gave another surface.
@@ -2327,7 +2351,8 @@ Program preview, launched without the desktop's channels, was the next frame
 of the Program archive written in the same run, while each of those archive
 frames was its own pair. The default runner's captures, those of a launch
 with the desktop's channels and every capture on the RX 9060 XT were right at
-such commits; nothing was run at `master` itself. A first form of the fix
+such commits. `master` has no capture, so none was taken at `master` itself.
+A first form of the fix
 kept a reference of the output's own to each pushed surface until a newer
 picture was drawn, and gave the oldest back when the pool had none. That
 covered a preview that is not paced. A paced preview whose producer is ahead
@@ -2383,7 +2408,11 @@ also holds the surface fix. With the smallest pool, a picture in the sink,
 shown or taken while hidden, and the other surface out, the output has none
 to give; what is rendered into the other surface leaves the sink's picture as
 it was; and the picture's surface comes back when a newer picture has taken
-the window. And a paced preview is pushed ahead of its clock, with the
+the window. A paced preview with two surfaces, its first picture shown and
+its second due four seconds later, has no surface to give for as long as the
+second waits, and both after a flush: an output that kept only the surface
+of the picture its converter was given last gives the shown picture's back
+there. And a paced preview is pushed ahead of its clock, with the
 runners' pool of eight in both formats and with the smallest pool, and
 captured at every fourth picture: each capture's pixels must be the picture
 its time names. With GStreamer 1.24.2 these cases pass without the fix, so
@@ -2401,9 +2430,9 @@ either CLI on a real recording, offscreen: they decode the frames each receipt
 names on the CPU, put them through the game's saved maps and the receipt's
 crop, and require the captured image to be those frames and no neighbour's.
 Their case `paced`, which is not among the default cases, does the same for a
-Program preview at normal speed without sound. Each launch of these two tests
-gets a state directory of its own, so that its diagnostics session does not
-replace one of the account's.
+Program preview at normal speed without sound. The launches of one run of
+either test share a state directory inside the test's temporary directory,
+so that a launch's diagnostics session does not replace one of the account's.
 `make test-amd-video` runs the first three hardware tests. The recording
 tests take a saved, unrotated, calibrated game as the lifecycle suite does:
 
@@ -2419,13 +2448,26 @@ previews drawn into no window. Every picture compared was its named frames'
 and no neighbour's: 16 a GPU from previews that are not paced, with a
 correlation of 0.99 or more (1.0 for a camera's picture) and the nearest
 neighbour's error 2.5 to 47 times the named frames', and from a paced Program
-preview 11 on the RX 9060 XT and 3 on the 780M. A paced preview without sound
-draws about one picture for each second of this recording on either GPU,
-since both play it slower than it was recorded and the sink drops late
-pictures, so few looks find a picture the run still names. With the first
+preview 11 on the RX 9060 XT and 3 on the 780M. At that commit a paced
+preview without sound drew about one picture for each second of this
+recording on either GPU, since both play it slower than it was recorded and
+the sink dropped late pictures (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/690), so few looks found
+a picture the run still named. With the first
 fix's sink under these tests, the sink test's paced case and the graph
 test's run at normal speed fail on the 780M: the capture shows the picture
 pushed eight later. On the RX 9060 XT they pass with the fix taken out.
+
+The sink test's case of a shown picture and one waiting came after those
+runs. The review had found an edit that every other case passed on the 780M:
+an output that keeps only the surface of the picture its converter was given
+last. At `a9af13c18` the sink test passed three times on each GPU and the
+graph test once. With that edit the sink test fails in the new case on the
+780M, `a surface was given while the sink had a shown picture and one
+waiting for its time`, and the graph test still passes. On the RX 9060 XT
+the edit passes the new case, since GStreamer 1.24.2's converter keeps the
+surface itself, and ends the test in its clocked preview with `Program
+output pool stalled`.
 
 ### Desktop build boundary
 

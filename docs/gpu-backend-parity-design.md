@@ -340,8 +340,11 @@ rendered next into its surface. With the command the desktop's
 saved-calibration seek check verifies the pictures after each jump, the
 queued jumps at Resume and the Stop on both AMD GPUs, with the previews
 offscreen and sound to a device that keeps time, PipeWire's dummy output.
-With ALSA's null device it finishes on neither: a paced preview drops the
-pictures that come late there, and the paced output's resume is refused.
+With ALSA's null device it finished on neither in this change's runs: the
+paced preview dropped the pictures that came late there, and the paced
+output's resume was refused. Each has a change of its own (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/690, Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/693).
 [Seen along the way](#seen-along-the-way) has all three.
 [The capture on AMD](amd-gpu.md#diagnostic-preview-frame-capture) · [The seek check](amd-gpu.md#amd-stitching-calibration-graph)
 
@@ -366,8 +369,11 @@ already had them.
 - **With GStreamer 1.28.2 a picture in the preview's sink showed the one
   rendered next into its surface.** The sink is given a picture the GL colour
   converter makes from the pushed VA surface, and the GPU runs that
-  conversion as late as the picture's first draw, so the picture reads the
-  surface until then. GStreamer 1.24.2's converter copies its input's metas
+  conversion only when something makes it, which a draw at the picture's
+  time need not: in the tests' display, which has no surface, a picture that
+  had been drawn was still made from its VA surface when it was next read.
+  So the picture reads the surface for as long as the sink has it.
+  GStreamer 1.24.2's converter copies its input's metas
   to its output, the upload's reference to the pushed buffer among them.
   1.28.2's does not, and the surface went back to the pool while the sink
   still had the picture. The frame capture found it. On the 780M, at commits
@@ -380,8 +386,8 @@ already had them.
   of its four runs there. Right at such commits: the default runner's
   captures (12 of 12), a launch with the desktop's three channels (12 of
   Program and 12 of Stitched), and everything on the RX 9060 XT with
-  GStreamer 1.24.2. Nothing was run at `master` itself. `VaProgramSink` now
-  gives the converter's
+  GStreamer 1.24.2. `master` has no capture, so none was taken at `master`
+  itself. `VaProgramSink` now gives the converter's
   output its input as parent buffer, so the surface is out of the pool for as
   long as the sink has the picture, and an output that waits for a surface
   waits for its sink. A first form of the fix, a reference of the output's
@@ -390,36 +396,48 @@ already had them.
   review's probe 18 of 21 captures of such a preview showed the picture
   pushed eight later. At `f18eb5252` the sink test's paced cases and the
   graph test's run at normal speed pass on both GPUs, and fail on the 780M
-  with the first form's sink. Every picture of a real recording compared was
+  with the first form's sink. The review then found an edit those tests
+  passed on the 780M: an output that keeps only the surface of the picture
+  its converter was given last, under which the review's probe once read
+  frame 3 under the time of picture 1, a picture already drawn. The sink test
+  now looks at the pool while the sink has a shown picture and one waiting
+  for its time: at `a9af13c18` it passes on both GPUs, and with that edit it
+  fails there on the 780M. Every picture of a real recording compared was
   its named frames': 16 a GPU from previews that are not paced, and from a
   paced Program preview 11 on the RX 9060 XT and 3 on the 780M.
   The camera tabs' player (`SourceCameraPlayer`) has the same upload and
   conversion in front of its `glimagesink` and was not run for this.
-- **A paced AMD run with sound to ALSA's null device ends at its Resume**,
-  with `Program audio device refused resume`. It was seen with that device
-  alone, which keeps no time. The desktop's saved-calibration seek check ended
+- **A paced AMD run with sound to ALSA's null device ended at its Resume**,
+  with `Program audio device refused resume`, at `master` and at this
+  change's commits. It was seen with that device alone, which keeps no
+  time. The desktop's saved-calibration seek check ended
   there on the RX 9060 XT, after the pictures at its start and after its two
   seeks had verified. Calibration playback at normal speed, paused and
   resumed by command, ended that way in two of three runs of `master` on the
   RX 9060 XT. `va_program_sink_test`'s clocked preview plays to a null device
-  of its own in every run, and on the 780M the refused resume ended one of
+  of its own in every run. On the 780M the refused resume ended one of
   its two runs at the base, three of fifteen at earlier commits of this
-  change and none of five at `f18eb5252`. The lifecycle suite's
-  `preview_realtime` case plays no sound for
-  that reason, and says why: with sound to this device the output restarts
-  the device before the audio sink has reached PLAYING again. With PipeWire's
+  change and none of five at `f18eb5252`. On the RX 9060 XT it ended one of
+  the review's ten runs that reached that case and none of this change's
+  own. At these commits the lifecycle suite's `preview_realtime` case plays
+  no sound for that reason, and says why: with sound to this device the
+  output restarts the device before the audio sink has reached PLAYING
+  again. With PipeWire's
   dummy output, which keeps time, the seek check resumes and passes on both
-  GPUs. The refused resume is being fixed separately.
-- **A paced AMD preview shows almost nothing while its pictures come late.**
-  A video sink drops a picture that comes after its time and tells the
-  elements before it to skip the ones that follow. With sound to the null
+  GPUs. The refused resume has a change of its own (Related PR:
+  https://github.com/cjolivier01/HockeyMONStream/pull/693).
+- **A paced AMD preview showed almost nothing while its pictures came late**,
+  at this change's commits. Left to itself a video sink drops a picture that
+  comes after its time and tells the elements before it to skip the ones
+  that follow. With sound to the null
   device every picture is late: on the 780M the paced calibration preview
   showed its first picture and then the one 1.55 s in for the next 20 s,
   while the run completed some 200 more pairs; on the RX 9060 XT the seek
-  check saw the first picture for most of a second and then the one a second
-  in, each time. Without sound the 780M's preview stood at the picture one
+  check at `599f93a0c` saw the first picture for most of a second and then
+  the one a second in, each time. Without sound the 780M's preview stood at
+  the picture one
   second in:
-  it plays that game's calibration playback at about 11 pairs a second,
+  it played that game's calibration playback at about 11 pairs a second,
   under a fifth of normal speed. Unpaced it showed a newer picture at every
   look. The seek check wants a later picture within ten seconds of each
   jump, and on the 780M with the null device there was none after the
@@ -433,8 +451,13 @@ already had them.
   same check stood at one picture the same way. An unpaced window was never
   run here, and another change's runs have the 780M drawing under Xvfb. Both
   runners' previews draw into no window with
-  `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, which is how every capture test and
-  seek check of this change ran on both hosts.
+  `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, which is how every capture test of this
+  change ran on both hosts, and every run of the seek check that verified a
+  picture after a jump. The seek check was started four times in a window
+  under Xvfb: these two, a start on rocky that the ownership dialog stopped,
+  and one on ripper whose preview ended as `not-negotiated`. None got past
+  the check's first stage, the pictures at the start, and a window was not
+  tried with a sound device that keeps time.
 - **A bare click on Play can open the ownership dialog.** `requestPlay` opens
   the modal dialog when it cannot inspect the game's admission. The window's
   own load-time readers hold that lock for moments at a time, and for about
@@ -442,7 +465,7 @@ already had them.
   shared filesystem, so a person who clicks then gets the dialog too.
   `run_preview_transitions_e2e` clicked Play directly and then waited on the
   dialog: two of six starts on NFS copies ran to their 420 s limit, and a
-  third was ended at 177 s by its hold's budget with the dialog on its
+  third was ended at 177 s by its run's time limit with the dialog on its
   screenshot. It now clicks through the test file's `play()`, which waits for
   the admission, as the other end-to-end cases do. A window that opened the
   dialog on every first click would now pass this check where it used to
