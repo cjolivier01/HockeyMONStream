@@ -1478,9 +1478,9 @@ passes on both GPUs, in 21 s on the RX 9060 XT and 24 s on
 the Radeon 780M: advancing pictures at the start, after a forward jump and
 after a backward jump, two jumps queued during Pause, one seek at Resume
 with advancing pictures behind it, and an ordinary Stop. It passed in both
-of its runs on each GPU. On the 780M a run can still stop at a capture
+of its runs on each GPU. On the 780M a run can still end at a capture
 straight behind a seek, where the command reaches the runner before the new
-place's second pair: [the capture's one wait](#diagnostic-preview-frame-capture)
+place's second pair: [the capture's wait](#diagnostic-preview-frame-capture)
 has why.
 With sound to ALSA's null device, which keeps no time, the check finished on
 neither GPU in the runs made for this capture. On the RX 9060 XT the pictures
@@ -2296,13 +2296,18 @@ the selection draws, answers that there is no picture. Only when the sink
 holds no picture at all, at the run's start and after a seek, and one has
 been pushed, does the capture wait: for that picture's draw, up to
 `runtime.amd.operation_timeout_ms`. The streaming runner first lets its
-outputs take every pair the source was given, as it does before a pause. A
+outputs take every pair the source was given, as it does before a pause.
+That is a wait of its own, on the thread that feeds the graph and up to the
+same bound, and where it runs out the run ends with `Timed out waiting for
+the Program outputs before a capture`. By reading it needs no pair that the
+source has not been given. A
 capture behind `HSTREAM_SEEK status=ok` therefore shows a picture of the new
 place, its first pair at `pipeline-pts-ns=0` when the command comes with the
 seek, and never a picture from before the seek: the sink's `ResetTimeline`
-leaves it holding none. That one wait holds the thread that feeds the run,
-for up to the operation timeout, which is 30 s in the baseline. No test of
-this change reaches the bound; a paced run with sound can. The paced mapping
+leaves it holding none. The capture's own wait holds the thread that feeds
+the run, for up to the operation timeout, which is 30 s in the baseline. No
+test of this change reaches the bound; a paced run with sound can. The paced
+mapping
 (`common/PacedPlayback`, which both backends share) lets a picture through
 to the sink once sound up to the picture's end has been admitted, and a
 runner gives each pair the recorded sound up to the pair's end in whole
@@ -2311,19 +2316,44 @@ timeline's first picture whose pair got 800 is 16.7 µs short of sound and
 goes through with the next pair's, and the next pair cannot come while the
 thread that feeds the run waits in the capture. A capture that reaches the
 runner between such a first pair and the second therefore waits out the
-bound and gets no picture. The
-runs of another change met this on the Radeon 780M, in 2 of 10 runs of the
-desktop's seek check on a merge with this one, each a capture behind a seek
-(Related PR: https://github.com/cjolivier01/HockeyMONStream/pull/693). In
-this change's own seek runs 3 of 17 seeks began with such a pair, and each
-time the second pair reached the output before the capture did. The capture
-should let the run go on to its next pair instead of waiting there; that is
-open. In a paced preview the redraw presents the picture the
+bound and gets no picture, and at this change alone the run ends with it.
+The paced mapping waits for the same sound, with a bound of its own,
+`runtime.local_playback.mapping_timeout_ms`, which the baseline also sets to
+30 s. The two waits begin within milliseconds of each other, and when the
+mapping's runs out the output fails: `Could not preserve paced audio/video
+presentation ... Monitor audio mapping is invalid, unavailable or exceeded
+its bounded history`, at the capture's own call or straight behind its
+answer. By the runners' code the run then ends: the default runner on that
+status or at its next surface, the shared graph when the preview's branch
+fails. That was read, not run. The review's two probes measured the output
+at the sink on the RX 9060 XT. One gave a first pair of 800 samples with
+both bounds at 30 s: no picture after 30.000 s, and 40 ms later the output
+had failed, 3 of 3; with 801 samples the picture came in 5 to 7 ms. The
+other, with a first pair one sample short of another length, ended the same
+way in its run at 30 s and in seven with both bounds at 3 s. The
+mapping's bound stands still while the output's pipeline is asked to be
+PAUSED, and another change keeps an output there until its timeline's first
+picture has come (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/693). With it only the
+capture's bound runs: on the three changes merged the first probe had no
+picture after 30.000 s, an output that went on and took the second pair, and
+the picture in a second capture, 3 of 3. That change's runs of the desktop's
+seek check on such a merge met it on the Radeon 780M in 2 of 10 runs, each a
+capture behind a seek: no picture after 30 s, and the run ended normally at
+the check's Stop. In this change's own seek runs 3 of 17
+seeks began with such a pair, and so did every run's own start, 7 of 7; each
+time the second pair reached the output before a capture did. The cause is
+being removed in a separate change, which gives each pair the sound up to
+its picture's end. In a paced preview the redraw presents the picture the
 sink has prepared for its next interval, up to one interval early
 (`gst_glimage_sink_redisplay`): the capture is that picture's, pixels and
-time. `va_program_sink_test` holds that with a picture due four seconds
-after the one on the window: a capture taken a second after it was pushed is
-that picture's, on both GPUs. The review's probe looked at a paced preview
+time. `va_program_sink_test` holds which picture that is, with a picture due
+four seconds after the one on the window: a capture asked for a second after
+it was pushed has to be that picture's, on both GPUs. It does not check when
+the capture is answered: one answered by that picture's own draw at four
+seconds would pass too. In the review's trace on the 780M it was answered
+8 ms after it was asked, 2.99 s before the picture's time. The review's
+probe looked at a paced preview
 with two surfaces straight after each push and was given the picture before
 the pushed one in every look: the one the sink had just shown, since with
 two surfaces a picture gets a surface only once the one before it is on the
@@ -2429,10 +2459,14 @@ shown or taken while hidden, and the other surface out, the output has none
 to give; what is rendered into the other surface leaves the sink's picture as
 it was; and the picture's surface comes back when a newer picture has taken
 the window. A paced preview with two surfaces, its first picture shown and
-its second due four seconds later, has no surface to give for as long as the
-second waits, and both after a flush: an output that kept only the surface
-of the picture its converter was given last gives the shown picture's back
-there. And a paced preview is pushed ahead of its clock, with the
+its second due four seconds later, has no surface to give while the second
+waits, at every look in the first second of the four, and both after a
+flush: an output that kept only the surface of the picture its converter was
+given last gives the shown picture's back there. A host that stalls for
+three seconds in that case, between the first picture's draw and the last
+look, fails it with a message that is then not true: the second picture's
+time has come. And a
+paced preview is pushed ahead of its clock, with the
 runners' pool of eight in both formats and with the smallest pool, and
 captured at every fourth picture: each capture's pixels must be the picture
 its time names. With GStreamer 1.24.2 these cases pass without the fix, so

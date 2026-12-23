@@ -837,11 +837,14 @@ static int Exercise() {
       }
       // A paced sink has two pictures at a time: the one on the window and the one it has prepared and keeps
       // for its time. Each keeps its surface through all of that wait. With two surfaces, the first picture
-      // drawn and the second due four seconds later, there is no surface to give for as long as the second
-      // waits. An output that kept only the surface of the picture its converter was given last would give
-      // the shown picture's back as soon as the second had passed the converter. A capture's redraw makes
-      // the sink present what it has prepared, so a capture then is the waiting picture's, before its time.
-      // A flush lets both surfaces go.
+      // drawn and the second due four seconds later, there is no surface to give while the second waits:
+      // the pool is looked at for one second of the four. An output that kept only the surface of the
+      // picture its converter was given last would give the shown picture's back as soon as the second had
+      // passed the converter. A capture's redraw makes the sink present what it has prepared, so a capture
+      // then has to be the waiting picture's. When it is answered is not checked: one answered by that
+      // picture's own draw at four seconds would pass. A flush lets both surfaces go.
+      // A host that stalls for three seconds here, between the first picture's draw and the last look,
+      // fails the case with a message that is then not true: the second picture's time has come.
       {
         std::cout << "Testing the surfaces of a shown picture and of one waiting for its time\n" << std::flush;
         auto waiting = preview;

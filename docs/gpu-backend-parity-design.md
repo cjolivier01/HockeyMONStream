@@ -340,8 +340,8 @@ rendered next into its surface. With the command the desktop's
 saved-calibration seek check verifies the pictures after each jump, the
 queued jumps at Resume and the Stop on both AMD GPUs, with the previews
 offscreen and sound to a device that keeps time, PipeWire's dummy output.
-On the 780M a run of it can still stop at a capture straight behind a seek,
-which is open.
+On the 780M a run of it can still end at a capture straight behind a seek;
+the cause is being removed in a separate change.
 With ALSA's null device it finished on neither in this change's runs: the
 paced preview dropped the pictures that came late there, and the paced
 output's resume was refused. Each has a change of its own (Related PR:
@@ -446,22 +446,38 @@ already had them.
   forward jump in the 10.5 s it looked. With PipeWire's dummy output the
   check's pictures advanced at every look on both GPUs. Related PR:
   https://github.com/cjolivier01/HockeyMONStream/pull/690
-- **A capture straight behind a seek can wait out its bound in a paced run
-  with sound.** The capture waits for a timeline's first picture to be
+- **A capture straight behind a seek, or in a run's first moments, can wait
+  out its bound in a paced AMD run with sound, and at this change alone the
+  run ends with it.** The capture waits for a timeline's first picture to be
   drawn, on the thread that feeds the run. The paced mapping lets a picture
   through once sound up to its end has been admitted, and one pair in five
   gets 800 samples, 16.7 µs short of its picture: that picture goes through
   with the next pair's sound, and the next pair cannot come while that
-  thread waits. The
-  desktop's seek check asks for a capture right behind each seek. On the
-  RX 9060 XT the new place's second pair is in before the command; on the
-  780M it often is not. Another change's runs of the check on a merge with
-  this one stopped there in 2 of 10 runs on the 780M, each for 30 s with
-  `GPU preview has not presented a frame` (Related PR:
-  https://github.com/cjolivier01/HockeyMONStream/pull/693). In this
-  change's own runs 3 of 17 seeks began with such a pair, and the second
-  pair came first each time. Open: the capture should let the run go on to
-  its next pair instead of waiting there.
+  thread waits. The mapping waits for that sound as well, with a bound of
+  its own, `runtime.local_playback.mapping_timeout_ms`, which the baseline
+  sets to the same 30 s as the capture's `runtime.amd.operation_timeout_ms`.
+  The two run out together: the capture has no picture, the output fails
+  with `Could not preserve paced audio/video presentation`, at the capture's
+  own call or straight behind its answer, and by the runners' code, read and
+  not run, the run ends. The review's two probes measured the output at the
+  sink on the RX 9060 XT, with a first pair one sample short: in one, no
+  picture after 30.000 s, and 40 ms later the output had failed, 3 of 3; the
+  other's runs ended the same way. The mapping's bound
+  stands still while the output's pipeline is asked to be PAUSED, which is
+  where another change keeps an output until its timeline's first picture
+  has come (Related PR:
+  https://github.com/cjolivier01/HockeyMONStream/pull/693). On the three
+  changes merged the first probe had no picture after 30.000 s and an output
+  that went on, 3 of 3, and that change's runs of the desktop's seek check
+  on such a merge stopped at a capture for 30 s with `GPU preview has not
+  presented a frame` and then ended normally at the check's Stop, in 2 of 10
+  runs on the 780M. The seek
+  check asks for a capture right behind each seek. On the RX 9060 XT the new
+  place's second pair is in before the command; on the 780M it often is not.
+  In this change's own runs 3 of 17 seeks began with such a pair, and so did
+  every run's own start, 7 of 7; the second pair came first each time. The
+  cause is being removed in a separate change, which gives each pair the
+  sound up to its picture's end.
 - **The seek check's two window runs on rocky said nothing of its virtual
   display.** Under `xvfb-run` the calibration preview's window took its
   first picture and none in the 10.5 and 10.9 s the two runs looked. Both
@@ -470,8 +486,8 @@ already had them.
   run here, and another change's runs have the 780M drawing under Xvfb. Both
   runners' previews draw into no window with
   `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, which is how every capture test of this
-  change ran on both hosts, and every run of the seek check that verified a
-  picture after a jump. The seek check was started four times in a window
+  change ran on both hosts, and every AMD run of the seek check that verified
+  a picture after a jump. The seek check was started four times in a window
   under Xvfb: these two, a start on rocky that the ownership dialog stopped,
   and one on ripper whose preview ended as `not-negotiated`. None got past
   the check's first stage, the pictures at the start, and a window was not
