@@ -854,6 +854,84 @@ inline bool CheckUnrecordedSampling(const fs::path& game, const Launcher& launch
   return true;
 }
 
+// A pending stamp that records no frame count, in a game that saves none either and has a
+// promoted frame selection of one pair. A cleanup that owns the solve reads the missing count as
+// the baseline's four, and not as the size of the selection's plan. Without a reference edit it
+// holds the launch to that four and refuses another count, the plan's own size too, with the
+// game as it was. With a reference edit at the plan's own reference it refuses the plan's size,
+// which replaces nothing and is not the four, and takes four, which replaces the selection.
+inline bool CheckUnrecordedCountBesideSelection(const fs::path& game, const Launcher& launcher) {
+  const CleanGame files(game, launcher);
+  const std::string guard = "--clean-expected-invalidation-id=solve";
+  const std::string application = ActiveStitcher(game);
+  const std::string count = "--options=stitching.calibration_frame_count=";
+  auto saved = PendingSolve();
+  saved["hstream_ui"]["stitching_calibration"].remove("frame_count");
+  saved["stitching"]["calibration_frame_selection"] = Selected(game);
+  const auto fingerprint = saved["stitching"]["calibration_frame_selection"]["fingerprint"].as<std::string>();
+  // What a cleanup that keeps the selection leaves: no seam, the selected input and the plan.
+  const auto selection_kept = [&] {
+    if (fs::exists(files.seam) || !fs::exists(files.left))
+      return false;
+    const auto plan = st::ParsePlayerFrameSelectionPlan(files.Load()["stitching"]["calibration_frame_selection"]);
+    return plan.ok() && plan->fingerprint == fingerprint;
+  };
+  // An active stitcher's stage resumes the solve it finds. With no reference edit nothing
+  // replaces the selection, so the launch's count is held to the solve's: in either scope, in
+  // the stitcher's own spelling of the count, and where it is the size of the plan.
+  for (const auto& flags : std::vector<std::vector<std::string>>{
+           {"--clean", count + "3"},
+           {"--clean-from-control-points", count + "3"},
+           {"--clean", "--options=pipeline.hmstitcher.calibration-frame-count=3"},
+           {"--clean", count + "1"}}) {
+    files.Write(saved);
+    if (files.run({"-c", application, flags[0], flags[1]}) || !files.Kept(saved))
+      return Failed(
+          "an active stitcher's cleanup without a reference edit admitted a frame count that is not the baseline's,"
+          " or its refusal changed the game, on a stamp that records none beside a frame selection: " +
+          flags[0] + " " + flags[1]);
+  }
+  for (const auto& flags : std::vector<std::vector<std::string>>{{"--clean"}, {"--clean", count + "4"}}) {
+    files.Write(saved);
+    std::vector<std::string> launch{"-c", application};
+    launch.insert(launch.end(), flags.begin(), flags.end());
+    if (!files.run(launch) || !selection_kept())
+      return Failed(
+          std::string("an active stitcher's cleanup that names ") + (flags.size() == 1 ? "no" : "the baseline's") +
+          " frame count did not clean and keep the frame selection of a stamp that records no count");
+  }
+  // Under the guard, with a reference edit at the plan's own reference. The plan's size replaces
+  // nothing there, so it is held to the solve's count, and the solve has four.
+  const std::string own_reference = "--stitch-frame-time=00:00:05";
+  for (const std::string scope : {"--clean", "--clean-from-control-points"}) {
+    files.Write(saved);
+    if (files.run({scope, guard, own_reference, count + "1"}) || !files.Kept(saved))
+      return Failed(
+          scope +
+          " under its guard, at a frame selection's own reference, admitted the selection's size for the frame count"
+          " of a stamp that records none, or its refusal changed the game");
+  }
+  files.Write(saved);
+  if (!files.run({"--clean", guard, own_reference}) || !selection_kept())
+    return Failed(
+        "a guarded cleanup at a frame selection's own reference that names no frame count did not clean and keep the"
+        " selection of a stamp that records no count");
+  // Four is not the plan's size: with the reference edit it replaces the selection, and the
+  // solve it leaves pending has four frames.
+  files.Write(saved);
+  if (!files.run({"--clean", guard, own_reference, count + "4"}) || fs::exists(files.seam) || fs::exists(files.left))
+    return Failed(
+        "a guarded cleanup at a frame selection's own reference that names the baseline's frame count did not"
+        " replace the selection and clean");
+  const auto replaced = files.Load();
+  if (replaced["stitching"]["calibration_frame_selection"] ||
+      replaced["hstream_ui"]["stitching_calibration"]["frame_count"].as<int>(0) != 4)
+    return Failed(
+        "a guarded cleanup at a frame selection's own reference that names the baseline's frame count kept the"
+        " selection or did not stamp four frames");
+  return true;
+}
+
 // Launch sampling against a pending solve: options, their aliases and the worker environment.
 inline bool CheckPendingSampling(const fs::path& game, const Launcher& launcher) {
   const CleanGame files(game, launcher);

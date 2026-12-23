@@ -6,6 +6,7 @@
 #include <EGL/eglext.h>
 #include <fcntl.h>
 #include <gbm.h>
+#include <gst/app/gstappsrc.h>
 #include <gst/gl/egl/gstgldisplay_egl.h>
 #include <gst/gl/gl.h>
 #include <unistd.h>
@@ -70,6 +71,115 @@ struct Graphics {
       gbm_device_destroy(gbm);
     if (fd >= 0)
       close(fd);
+  }
+};
+// An output keeps its pipeline to itself. The cases about its states find the pipeline of the output made
+// while a watch exists, and learn when that output has run dry, through its picture source, which the
+// output's graph names `frames`: appsrc asks for data (need-data, on the source's own thread) when it starts
+// and each time the push of the last picture it was given has returned, which is when no element of the
+// graph holds a picture any more. A watch can hold a picture at that source, counts the pictures that reach
+// the sink the graph names `output`, and can hold the thread that posts the pipeline's ASYNC_DONE. A
+// pipeline posts one when the last of its sinks has reached PAUSED asynchronously, after it has noted that
+// state and before it asks to go on to PLAYING.
+// Declare the watch before its output, which has to go first.
+struct OutputWatch {
+  gpointer source_class = g_type_class_ref(GST_TYPE_APP_SRC);
+  std::atomic<GstElement*> pipeline{nullptr};
+  // How often the picture source has asked for data, and how many pictures have reached the sink.
+  std::atomic<unsigned> asked{0}, reached{0};
+  // Pictures wait at the source while this is set.
+  std::atomic<bool> gate{false};
+  std::atomic<bool> hold{false}, held{false}, released{false};
+  gulong hook = g_signal_add_emission_hook(Signal(), 0, Asked, this, nullptr);
+  ~OutputWatch() {
+    g_signal_remove_emission_hook(Signal(), hook);
+    if (auto* watched = pipeline.load()) {
+      auto* bus = gst_element_get_bus(watched);
+      gst_bus_set_sync_handler(bus, nullptr, nullptr, nullptr);
+      gst_object_unref(bus);
+      gst_object_unref(watched);
+    }
+    g_type_class_unref(source_class);
+  }
+  static guint Signal() {
+    return g_signal_lookup("need-data", GST_TYPE_APP_SRC);
+  }
+  template <class Condition>
+  static bool Wait(Condition met, int milliseconds = 5000) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
+    while (!met()) {
+      if (std::chrono::steady_clock::now() >= deadline)
+        return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+  }
+  static gboolean Asked(GSignalInvocationHint*, guint, const GValue* values, gpointer data) {
+    auto& watch = *static_cast<OutputWatch*>(data);
+    auto* source = GST_ELEMENT(g_value_get_object(values));
+    if (g_strcmp0(GST_OBJECT_NAME(source), "frames"))
+      return TRUE;
+    if (!watch.pipeline.load()) {
+      auto* parent = GST_ELEMENT(gst_object_get_parent(GST_OBJECT(source)));
+      watch.pipeline.store(parent);
+      auto* bus = gst_element_get_bus(parent);
+      gst_bus_set_sync_handler(bus, Posted, &watch, nullptr);
+      gst_object_unref(bus);
+      auto* leaving = gst_element_get_static_pad(source, "src");
+      gst_pad_add_probe(leaving, GST_PAD_PROBE_TYPE_BUFFER, Gate, &watch, nullptr);
+      gst_object_unref(leaving);
+      auto* sink = gst_bin_get_by_name(GST_BIN(parent), "output");
+      auto* arriving = gst_element_get_static_pad(sink, "sink");
+      gst_pad_add_probe(arriving, GST_PAD_PROBE_TYPE_BUFFER, Reached, &watch, nullptr);
+      gst_object_unref(arriving);
+      gst_object_unref(sink);
+    }
+    watch.asked.fetch_add(1);
+    return TRUE;
+  }
+  static GstPadProbeReturn Gate(GstPad*, GstPadProbeInfo*, gpointer data) {
+    auto& watch = *static_cast<OutputWatch*>(data);
+    Wait([&] { return !watch.gate.load(); });
+    return GST_PAD_PROBE_OK;
+  }
+  static GstPadProbeReturn Reached(GstPad*, GstPadProbeInfo*, gpointer data) {
+    static_cast<OutputWatch*>(data)->reached.fetch_add(1);
+    return GST_PAD_PROBE_OK;
+  }
+  static GstBusSyncReply Posted(GstBus*, GstMessage* message, gpointer data) {
+    auto& watch = *static_cast<OutputWatch*>(data);
+    if (watch.hold.load() && GST_MESSAGE_TYPE(message) == GST_MESSAGE_ASYNC_DONE &&
+        GST_MESSAGE_SRC(message) == GST_OBJECT_CAST(watch.pipeline.load())) {
+      watch.held.store(true);
+      Wait([&] { return watch.released.load(); }, 2000);
+    }
+    return GST_BUS_PASS;
+  }
+  // The output's picture source has started, so its pipeline is known.
+  void Found() {
+    Check(Wait([&] { return asked.load() > 0; }), "The output's picture source did not start");
+  }
+  // No state change of the pipeline is pending.
+  bool Quiet() {
+    return gst_element_get_state(pipeline.load(), nullptr, nullptr, 0) != GST_STATE_CHANGE_ASYNC;
+  }
+  // The pipeline stands at this state with no state change pending.
+  bool Settled(GstState state) {
+    GstState current{}, pending{};
+    return gst_element_get_state(pipeline.load(), &current, &pending, 0) == GST_STATE_CHANGE_SUCCESS &&
+        current == state && pending == GST_STATE_VOID_PENDING;
+  }
+  // The pipeline's clock has passed this running time.
+  bool Played(GstClockTime time) {
+    return Wait([&] {
+      auto* clock = gst_element_get_clock(pipeline.load());
+      if (!clock)
+        return false;
+      const auto now = gst_clock_get_time(clock);
+      gst_object_unref(clock);
+      const auto base = gst_element_get_base_time(pipeline.load());
+      return GST_CLOCK_TIME_IS_VALID(now) && now >= base && now - base >= time;
+    });
   }
 };
 struct Tile {
@@ -186,6 +296,11 @@ static int Exercise() {
         nullptr};
     const auto frames = [&](hm::program::VaProgramSink& sink) {
       for (unsigned i = 0; i < 5; ++i) {
+        // A pause between two pictures, and its resume, leave an output as it would have been.
+        if (i == 3) {
+          Status(sink.SetPaused(true));
+          Status(sink.SetPaused(false));
+        }
         Buffer buffer(Take(sink.Acquire()), gst_buffer_unref);
         tile.Render(buffer.get(), sink.video_info());
         Status(sink.Push(buffer.release(), i * 40 * GST_MSECOND, 40 * GST_MSECOND));
@@ -309,6 +424,152 @@ static int Exercise() {
           "EOS wait did not cancel promptly");
       Check(!waiting->Finish().ok(), "Cancelled EOS was reported as completion");
     }
+    {
+      // An output's clock starts with its first picture: one due a quarter of a second after the first
+      // leaves the output that much later, however long the output waited for the first, whether it was
+      // paused and resumed meanwhile, and after a timeline reset as after its creation.
+      auto paced = config;
+      paced.realtime = true;
+      const auto paces = [&](hm::program::VaProgramSink& output, const char* failure) {
+        const auto given = std::chrono::steady_clock::now();
+        for (const int milliseconds : {0, 250}) {
+          Buffer buffer(Take(output.Acquire()), gst_buffer_unref);
+          tile.Render(buffer.get(), info);
+          Status(output.Push(buffer.release(), milliseconds * GST_MSECOND, 40 * GST_MSECOND));
+        }
+        Status(output.Finish());
+        Check(std::chrono::steady_clock::now() - given >= std::chrono::milliseconds(200), failure);
+      };
+      const auto wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); };
+      auto late = Take(hm::program::VaProgramSink::Create(paced));
+      wait();
+      paces(*late, "An output's clock ran before its first picture");
+      auto resumed = Take(hm::program::VaProgramSink::Create(paced));
+      Status(resumed->SetPaused(true));
+      Status(resumed->SetPaused(false));
+      wait();
+      paces(*resumed, "A resume before the first picture started the output's clock");
+      auto sought = Take(hm::program::VaProgramSink::Create(paced));
+      Buffer old(Take(sought->Acquire()), gst_buffer_unref);
+      tile.Render(old.get(), info);
+      Status(sought->Push(old.release(), GST_SECOND, 40 * GST_MSECOND));
+      Status(sought->ResetTimeline());
+      wait();
+      paces(*sought, "A timeline reset started the output's clock before its first picture");
+      // An output that is given nothing ends all the same.
+      auto empty = Take(hm::program::VaProgramSink::Create(config));
+      Status(empty->Finish());
+    }
+    {
+      // A pause that meets the end of an output's start. A pipeline whose sink reaches PAUSED
+      // asynchronously goes on to PLAYING from another thread once its first picture has arrived. A pause
+      // asked for between the two was noted and never carried out: the pipeline kept a state change
+      // pending for good, a resume was noted the same way, the sink went on waiting in PAUSED, and the
+      // output ended at "did not finish EOS". Should the output's pipeline post an ASYNC_DONE, the watch
+      // holds its poster exactly there until the pause has been asked for.
+      OutputWatch watch;
+      auto paced = config;
+      paced.realtime = true;
+      auto starting = Take(hm::program::VaProgramSink::Create(paced));
+      watch.Found();
+      watch.hold = true;
+      const auto submit = [&](int frame) {
+        Buffer buffer(Take(starting->Acquire()), gst_buffer_unref);
+        tile.Render(buffer.get(), info);
+        Status(starting->Push(buffer.release(), frame * 40 * GST_MSECOND, 40 * GST_MSECOND));
+      };
+      submit(0);
+      // The pipeline has no state change pending, or that of its start is being posted.
+      Check(
+          OutputWatch::Wait([&] { return watch.held.load() || watch.Quiet(); }),
+          "An output's first picture went nowhere");
+      Status(starting->SetPaused(true));
+      watch.released = true;
+      Check(watch.Settled(GST_STATE_PAUSED), "A pause that met the end of an output's start was left pending");
+      Status(starting->SetPaused(false));
+      Check(watch.Quiet(), "The resume after a pause in an output's start was left pending");
+      submit(1);
+      submit(2);
+      Status(starting->Finish());
+    }
+    {
+      // An output plays once the first picture of its timeline has reached its sink, at its owner's next
+      // call: not when the picture is given, and not while it is paused. A picture that came to a clock
+      // already running would be late by its way to the sink.
+      OutputWatch watch;
+      auto paced = config;
+      paced.realtime = true;
+      auto first = Take(hm::program::VaProgramSink::Create(paced));
+      watch.Found();
+      Check(watch.Settled(GST_STATE_PAUSED), "An output played before it was given a picture");
+      watch.gate = true;
+      Buffer buffer(Take(first->Acquire()), gst_buffer_unref);
+      tile.Render(buffer.get(), info);
+      Status(first->Push(buffer.release(), 0, 40 * GST_MSECOND));
+      Status(first->Poll());
+      Check(watch.Settled(GST_STATE_PAUSED), "An output played before its first picture had reached its sink");
+      Status(first->SetPaused(true));
+      watch.gate = false;
+      Check(OutputWatch::Wait([&] { return watch.reached.load() > 0; }), "An output's first picture went nowhere");
+      Status(first->Poll());
+      Check(watch.Settled(GST_STATE_PAUSED), "A paused output played once its first picture was there");
+      Status(first->SetPaused(false));
+      Check(watch.Settled(GST_STATE_PLAYING), "A resumed output whose first picture was there did not play");
+      Status(first->Finish());
+    }
+    {
+      // A timeline reset of an output that has played: it waits again, for the new timeline's first picture,
+      // although the old timeline's had arrived.
+      OutputWatch watch;
+      auto paced = config;
+      paced.realtime = true;
+      auto again = Take(hm::program::VaProgramSink::Create(paced));
+      watch.Found();
+      Buffer old(Take(again->Acquire()), gst_buffer_unref);
+      tile.Render(old.get(), info);
+      Status(again->Push(old.release(), 0, 40 * GST_MSECOND));
+      const auto playing = [&] {
+        Status(again->Poll());
+        return watch.Settled(GST_STATE_PLAYING);
+      };
+      Check(OutputWatch::Wait(playing), "An output did not play once its first picture was there");
+      Status(again->ResetTimeline());
+      Status(again->Poll());
+      Check(watch.Settled(GST_STATE_PAUSED), "A timeline reset left the output playing");
+      frames(*again);
+    }
+    {
+      // An owner that is waiting when the picture arrives starts the output then, not at its next look,
+      // which here is three seconds away.
+      OutputWatch watch;
+      auto slow = config;
+      slow.realtime = true;
+      slow.cancellation_poll = 3 * GST_SECOND;
+      auto slept = Take(hm::program::VaProgramSink::Create(slow));
+      watch.Found();
+      watch.gate = true;
+      for (int frame = 0; frame < 2; ++frame) {
+        Buffer surface(Take(slept->Acquire()), gst_buffer_unref);
+        tile.Render(surface.get(), info);
+        Status(slept->Push(surface.release(), frame * 40 * GST_MSECOND, 40 * GST_MSECOND));
+      }
+      auto third = std::async(std::launch::async, [&] {
+        auto surface = slept->Acquire();
+        if (surface.ok())
+          gst_buffer_unref(*surface);
+        return surface.status();
+      });
+      Check(
+          third.wait_for(std::chrono::milliseconds(30)) == std::future_status::timeout, "The pool had a third surface");
+      watch.gate = false;
+      Check(
+          OutputWatch::Wait([&] { return watch.Settled(GST_STATE_PLAYING); }, 1000),
+          "An output whose owner was waiting did not play when its first picture arrived");
+      // The output that plays gives a surface back, which the owner may have found already.
+      slept->Cancel();
+      const auto waited = third.get();
+      Check(waited.ok() || absl::IsCancelled(waited), "The owner's wait for a surface ended another way");
+    }
     hm::media::test::Directory root;
     {
       auto audio_config = config;
@@ -417,6 +678,11 @@ static int Exercise() {
       sink = Take(hm::program::VaProgramSink::Create(encoded));
       close(encoded.output_fd);
       for (int64_t i = 0; i < seconds * fps; ++i) {
+        // A pause in the middle of an archive, and its resume, leave both of its tracks whole.
+        if (i == seconds * fps / 2) {
+          Status(sink->SetPaused(true));
+          Status(sink->SetPaused(false));
+        }
         auto acquired = sink->Acquire();
         Check(
             acquired.ok(),
@@ -476,6 +742,61 @@ static int Exercise() {
           !hm::program::VaProgramSink::Create(preview).ok(),
           "Single-surface preview cannot replace its retained picture");
       preview.pool_frames = 2;
+      {
+        // A pause of a preview that holds no picture, and the resume after it: with paced sound on a
+        // device that keeps no time, paced on the system clock, and unpaced. Each picture is given when
+        // the one before has left the graph, so the renderer holds none when the pause comes and none is
+        // on its way. A renderer that reaches PAUSED asynchronously left such a pause pending; the resume
+        // then only moved the pipeline's target, and with paced sound it found the sound sink still
+        // paused, where the device may not start: "Program audio device refused resume".
+        std::cout << "Testing pauses of a preview that holds no picture\n" << std::flush;
+        for (const int kind : {2, 1, 0}) {
+          auto pausing = preview;
+          pausing.realtime = kind > 0;
+          if (kind == 2)
+            pausing.audio = hm::program::VaProgramAudioConfig{
+                {48000, 2},
+                8192,
+                192000,
+                "hstream_null",
+                false,
+                hm::gst::PacedPlaybackSettings{16683, 4170, 0, 64, 3 * GST_SECOND, 1, 16384, 2, 3 * GST_SECOND}};
+          OutputWatch watch;
+          auto output = Take(hm::program::VaProgramSink::Create(pausing));
+          watch.Found();
+          const auto give = [&](int64_t frame) {
+            const auto asked = watch.asked.load();
+            Buffer buffer(Take(output->Acquire()), gst_buffer_unref);
+            tile.Render(buffer.get(), pausing.video);
+            Status(output->Push(buffer.release(), frame * 40 * GST_MSECOND, 40 * GST_MSECOND));
+            if (pausing.audio)
+              Status(output->PushAudio({frame * 1920, {48000, 2}, std::vector<float>(3840)}));
+            // The source asks again when the picture has left the graph. The output plays from its
+            // owner's next call once its first picture is in its sink.
+            const auto left = [&] {
+              Status(output->Poll());
+              return watch.asked.load() > asked;
+            };
+            Check(OutputWatch::Wait(left), "A preview did not take its picture");
+          };
+          for (int64_t frame = 0; frame < 3; ++frame)
+            give(frame);
+          // The sound device has played past the pictures: it has started, and a resume will start it again.
+          Check(
+              !pausing.audio || watch.Played(3 * 40 * GST_MSECOND), "The sound device did not play past the pictures");
+          Status(output->SetPaused(true));
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+          Status(output->SetPaused(false));
+          // Each is complete when its call returns.
+          Status(output->SetPaused(true));
+          Check(watch.Settled(GST_STATE_PAUSED), "A pause of a preview that holds no picture was left pending");
+          Status(output->SetPaused(false));
+          Check(watch.Settled(GST_STATE_PLAYING), "The resume of a preview that holds no picture was left pending");
+          for (int64_t frame = 3; frame < 5; ++frame)
+            give(frame);
+          Status(output->Finish());
+        }
+      }
       auto preview_sink = Take(hm::program::VaProgramSink::Create(preview));
       Check(!Take(preview_sink->PreviewReady()), "Preview ready before its first frame");
       Check(!preview_sink->SetPreviewVisible(true, GST_CLOCK_TIME_NONE).ok(), "Invalid preview time accepted");
