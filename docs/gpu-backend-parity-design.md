@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -350,19 +350,24 @@ graph, and the desktop's case reads the same variable for what it expects.
 Which runner the CLI runs by default did not change.
 [The variable and the two structural files](amd-gpu.md#asking-the-standard-cli-for-the-shared-graph)
 
-| Cases | Runner | RX 9060 XT | Radeon 780M |
-| --- | --- | --- | --- |
-| The desktop's five: the preview with its controls, both archives, the database alone, the database with both archives, the database with Render off | default | 5 of 5 | 5 of 5 |
-| The same five | shared graph, through the standard CLI | 5 of 5 | 5 of 5 |
-| Lifecycle: the default list of 25 and the two mask review cases | default | 27 of 27 | 27 of 27 |
-| Lifecycle: the streaming list of 46 and the two review cases | shared graph, the opt-in binary | 48 of 48 | 48 of 48 |
-| The same 48 | shared graph, through the standard CLI | 48 of 48 | 48 of 48 |
+Without the variable the standard CLI still gives the shared graph every
+launch that records telemetry. So the default runner ran two of the
+desktop's five cases, the preview with its controls and both archives, and
+all of the default list but `telemetry` and `telemetry_abort`:
 
-The lifecycle lists played the harness's game with the calibration of
-November 18. Through the standard CLI the list also passed against the
-compact calibration, 46 of 46 on each GPU. The desktop played a copy with the
-compact calibration, on ripper on a private display the card accelerates and
-on rocky on a virtual display with software GL
+| Cases | The CLI | RX 9060 XT | Radeon 780M |
+| --- | --- | --- | --- |
+| The desktop's five: the preview with its controls, both archives, the database alone, the database with both archives, the database with Render off | standard, without the variable: the default runner for the first two, the shared graph for the three that record | 5 of 5 | 5 of 5 |
+| The same five | standard, under the variable: the shared graph | 5 of 5 | 5 of 5 |
+| Lifecycle: the default list of 25 and the two mask review cases | standard, without the variable: the default runner but for the two cases that record | 27 of 27 | 27 of 27 |
+| Lifecycle: the streaming list of 46 and the two review cases | the opt-in binary: the shared graph | 48 of 48 | 48 of 48 |
+| The same 48 | standard, under the variable: the shared graph | 48 of 48 | 48 of 48 |
+
+The lifecycle lists played the reference run's recording and calibration
+([reference run](reference-run.md)). Through the standard CLI the list also
+passed against the compact calibration, 46 of 46 on each GPU. The desktop
+played a copy with the compact calibration, on ripper on a private display the
+card accelerates and on rocky on a virtual display with software GL
 ([the displays](amd-gpu.md#desktop-program-preview)).
 
 At master the streaming list was 41 of 45 on the 780M: the four cases of
@@ -374,32 +379,46 @@ the first two entries below failed. What the runs found:
   and `TelemetryReplay` refuse two entries of one name as ambiguous, so a
   seek took no camera from such a recording, and `seek_camera` has failed in
   the streaming list since those checks arrived on December 11.
-  `UseLaunchTexts` now keeps one entry for each of the launch's files
-  (`program/ProgramRunConfiguration.cpp`). A tree without such links never
-  listed the file twice.
+  `UseLaunchTexts` now takes out an entry of a launch file's own name that
+  is that file under another path (`program/ProgramRunConfiguration.cpp`). A
+  tree without such links never listed the file twice.
 - **Three preview cases held the sizes of before December 13.**
   `preview_protocol`, `preview_realtime` and `preview_rink_map` expected the
   panorama fitted inside Program's size, and the runner has sized its
   previews with `NativePreviewSize` since. The cases now name the preview
-  budget and expect each channel's exact size.
+  budget and expect each channel's exact size, and `preview_resolution_test`
+  holds the C++ rule to the same sizes.
+- **The ROCm CLI did not carry the baseline's detector file.** Under
+  `bazel test` the configuration root is the test's runfiles, which hold the
+  CLI's data, and `config_infer_yolov8m_hockey_roles.yaml`, the baseline's
+  `pipeline.primary-gie.config-file` since December 6, was not among them. A
+  launch there for a game that saves no detector ended at `Could not locate
+  pipeline.primary-gie.config-file` before it claimed the game, which is how
+  `amd_managed_telemetry_test` stopped at `cancel-during-admission` against
+  such a game, at master too. Both ROCm CLIs carry the file now. No other
+  default of the baseline is a file of the configuration root. Of the
+  sixteen files of the detector catalog's four families the CLIs carry three,
+  so under `bazel test` the file of another choice that a game saves is
+  missing in the same way.
 - **The stitched archive is refused through the desktop's structural file,**
   the first entry of the list below. The lifecycle list names the filter on
   those launches and holds the refusal of one launch without it.
 - **A selection is answered later.** `ready` is for a picture newer than the
   selection, drawn after the pictures the runner already held. On rocky's
   virtual display, where software GL draws about two pictures a second for
-  either runner, Render on was answered after ten frame records and 6.3 s by
-  the default runner and after nineteen and 10.5 s by the shared graph. The
-  desktop's case waited ten seconds and failed there. It now waits thirty,
-  which is the desktop's own wait for a first frame before it asks again. On
-  the RX 9060 XT's accelerated display both runners answered within a third
-  of a second.
+  either runner, Render on was answered after eleven frame records and 6.3 s
+  by the default runner and after nineteen and 10.5 s by the shared graph. The
+  desktop's case waited ten seconds and failed there. For the shared graph it
+  now waits thirty, which is the desktop's own wait for a first frame before
+  it asks again. On the RX 9060 XT's accelerated display the shared graph
+  answered in 0.24 to 0.37 s and the default runner in 0.07 to 0.12 s.
 - **The default runner's desktop case passes on ripper** on a display the
-  card accelerates. Under Xvfb it had reached no frame there since December 6.
+  card accelerates. Under Xvfb the preview's own pipeline ends there as
+  `not-negotiated`, and the case gets no picture.
 
 The reference run through each runner, one run of each in turn, three
-times, on the RX 9060 XT, from the build tree. No other run was on the card.
-Other workstreams compiled on the host meanwhile, which is what the
+times, on the RX 9060 XT, from the build tree. No other `hstream-cli` was on
+the card. Other builds ran on the host meanwhile, which is what the
 alternation is for:
 
 | RX 9060 XT, 8,144 MiB | Default runner | Shared graph, through the standard CLI |
@@ -414,16 +433,24 @@ alternation is for:
 The frame-rate floor holds: the shared graph is no slower than today's CLI
 measured beside it, and both are above the 5.284 of November 29 that the
 budget names. The shared graph holds 662 MiB more at its peak, which is
-6,777 MiB on the device of the card's 8,144. It read the desktop's
-structural file here, with the FP32 detector, two stitcher buffers and three
-cropper buffers. Runs of three seconds, whose peaks for these two were the
-long runs' to the MiB, give the rest above the idle card:
+6,777 MiB on the device of the card's 8,144. Both runners ran the same
+detector: the baseline names `pipeline.primary-gie.config-file`, the FP32
+hockey-roles model, and that outranks the file either structural file names.
+What the desktop's structural file changes is the buffers: two for the
+stitcher and three for the cropper, where the first-party file gives one
+each. Runs of three seconds give the rest above the idle card; the second
+column is another model, CrowdHuman at FP16, which the launch names:
 
-| Peak GPU memory above idle | FP32 detector | FP16 detector |
+| Peak above the idle card | The baseline's detector, hockey roles at FP32 | CrowdHuman at FP16, named by the launch |
 | --- | --- | --- |
 | Default runner | 5,395 MiB | 5,182 MiB |
-| Shared graph, the desktop's structural file | 6,057 MiB | 5,869 and 5,916 MiB |
-| Shared graph, the first-party file: one stitcher and one cropper buffer | | 5,645 MiB |
+| Shared graph, the desktop's structural file | 6,057 MiB | 5,869 to 5,940 MiB in four runs |
+| Shared graph, the first-party file | 5,645 MiB | 5,433 MiB |
+
+Each run's MIGraphX cache record names the detector it compiled, and the two
+structural files gave one key in each column. The first-party file's single
+buffers leave the shared graph 250 MiB above the default runner with the
+baseline's detector and 251 with the other.
 
 What stands between the shared graph and the default:
 
@@ -433,17 +460,18 @@ What stands between the shared graph and the default:
   `configs/amd_streaming_archive.yaml`. Under the variable, and for a run
   that records telemetry, the standard CLI runs the shared graph from the
   desktop's file. That file gives sink 5 no scaling filter, so the stitched
-  archive is refused there. It names the FP32 detector, gives the stitcher
-  two output buffers and the cropper three where the first-party file gives
-  one each, and carries a 45 Mbit/s fallback for the 4K copy. The cutover has
+  archive is refused there. It gives the stitcher two output buffers and the
+  cropper three where the first-party file gives one each, and carries a
+  45 Mbit/s fallback for the 4K copy. Each file names a detector that no
+  launch takes, since the baseline names one above both. The cutover has
   to settle which file the ROCm desktop names. Naming the first-party one is
   also what ends the licence check's last exception, which twelve targets
   hold today (`bazel/licence.bzl`).
 - **Memory on the 8 GiB card.** From the desktop's file the shared graph
   peaked at 6,777 MiB of the card's 8,144 on the reference run, 662 MiB above
-  the default runner. The first-party file's FP16 detector and single
-  stitcher and cropper buffers give back about 410 MiB of that, and leave the
-  shared graph 250 MiB above the default runner with its FP32 detector.
+  the default runner. The first-party file's single stitcher and cropper
+  buffers give back 412 MiB of that, and leave the shared graph 250 MiB above
+  the default runner with the same detector.
 - **What only the shared graph refuses.** Laplacian blending with a
   `stitching.max_blend_levels` other than eleven, which the default runner
   takes: with six levels the default runner played and the shared graph
@@ -452,9 +480,10 @@ What stands between the shared graph and the default:
 - **The six refused rows** of the feature table, which both runners refuse:
   single-panorama playback, a saved post-stitch rotation, another detector
   output contract, another codec or container, independent audio, and a
-  mandatory stage off. One launch of each, on both GPUs, got the same
-  message from the default runner, from the standard CLI under the variable
-  and from the opt-in binary, and played no frame.
+  mandatory stage off. Seven launches, the codec and the container apart, on
+  both GPUs, each got the same message from the default runner, from the
+  standard CLI under the variable and from the opt-in binary, and played no
+  frame.
 - **The frame record.** The default runner's `HSTREAM_AMD_FRAME` carries
   `detections=` and `tracks=`; the shared graph's has the sequence and the
   time alone. The desktop reads neither, and its case now takes the track
@@ -480,19 +509,17 @@ What stands between the shared graph and the default:
   layers, the Stitched and first-camera channels, both archives through
   managed publication, and the database with and without them. Pause, seek,
   the tone sliders, the Pipeline tab, the mini-map and the players' drawing
-  are held by the lifecycle list at the CLI and by no desktop case.
+  are held by the lifecycle list at the CLI and by no desktop case. No
+  desktop case selects the stitched archive either: its refusal was shown at
+  the CLI.
 - **The two other manual CLI tests.** `amd_one_pass_calibration_test` passes
-  on the RX 9060 XT with the variable as without it: a fresh calibration
-  restarts into the shared graph. `amd_managed_telemetry_test` has to pass
-  against the shared graph too. Its unmanaged desktop case expects the default
-  runner's frame record (`expected legacy frames`) and changes with the
-  cutover. On December 22 it stopped at `cancel-during-admission`, on the
-  RX 9060 XT at master as at the head, with the variable and without it, and
-  on the 780M. The test finds no claim once the launch has the manifest lock
-  open, which by the code is a launch that failed after it read the saved
-  configuration and before it claimed the game, and so before a runner is
-  chosen. The same step passes when it is run by itself with the checkout's
-  configuration directory. What fails is not known: the test removes the log.
+  on the RX 9060 XT with the variable as without it; its output does not say
+  which runner played after the restart. `amd_managed_telemetry_test` has to
+  pass against the shared graph too: its unmanaged desktop case expects the
+  default runner's frame record (`expected legacy frames`) and changes with
+  the cutover. Without the variable it passes on both GPUs against the
+  reference run's recording, now that both CLIs carry the baseline's detector
+  file.
 - **The package** and the installed runs, as milestone 8 lists them.
 
 ### Seen along the way

@@ -2396,18 +2396,22 @@ runner answers `unavailable`. The track observations are taken from the run's
 completion record, because the shared graph's frame record carries no count.
 Without the variable the check is the default runner's, as above.
 
-On December 22 the check passed against both runners on the RX 9060 XT, on
-the headless compositor above, and on the Radeon 780M, on a virtual display,
-each with five selections of outputs: the preview and its controls alone,
-both archives, the database alone, the database with both archives, and the
-database with Render off. A selection is answered `ready` by a picture newer
-than it, drawn after the pictures the runner already held. On the virtual
-display, where software GL draws about two pictures a second for either
-runner, Render on was answered after 6.3 s and ten frame records by the
-default runner, and after 10.5 s and nineteen by the shared graph, which
-holds more pairs; on the RX 9060 XT's accelerated display both answered
-within a third of a second. The check waits 30 s for such an answer, which is
-the desktop's own wait before it asks again.
+On December 22 the check passed with the variable and without it on the
+RX 9060 XT, on the headless compositor above, and on the Radeon 780M, on a
+virtual display, each with five selections of outputs: the preview and its
+controls alone, both archives, the database alone, the database with both
+archives, and the database with Render off. The three selections with the
+database run the shared graph either way, so without the variable the default
+runner played the first two and the shared graph the other three. A
+selection is answered `ready` by a picture newer than it, drawn after the
+pictures the runner already held. On the virtual display, where software GL
+draws about two pictures a second for either runner, Render on was answered
+after 6.3 s and eleven frame records by the default runner, and after 10.5 s
+and nineteen by the shared graph, which holds more pairs; on the RX 9060 XT's
+accelerated display the shared graph answered in 0.24 to 0.37 s and the
+default runner in 0.07 to 0.12 s. The check waits 30 s for the shared graph's
+answer, which is the desktop's own wait before it asks again, and 10 s for the
+default runner's.
 
 The native NVIDIA CLI's typed `set-tone-controls` transaction and
 `query-tone-controls` capability/readback are not implemented
@@ -3079,7 +3083,10 @@ game, the requested start, the time of the first sample, and the three
 configuration files the launch read. The application adds `referenced-files`,
 the text of the configuration files the settings name. It reads them during
 startup, before the mask review, and stores those three as the launch parsed
-them. The archive differs from the NVIDIA application's:
+them. Where the list also holds one of the three under another path and the
+same file name, as a tree of links gives it, that entry is taken out: a reader
+that looks a configuration up by its file name refuses two. The archive
+differs from the NVIDIA application's:
 
 - The first-party reader keeps the structural file's settings under the
   baseline's as one layer, archived as `defaults`. The NVIDIA application
@@ -3774,13 +3781,20 @@ default runner has the Program channel and the Players layer alone.
 ### Asking the standard CLI for the shared graph
 
 `HSTREAM_AMD_PROGRAM_RUNNER` asks one launch of the ROCm CLI for a Program
-runner. `streaming` selects the shared graph. `default`, an empty value and
-no variable ask for nothing: the opt-in binary runs the shared graph, and the
-standard CLI runs it where the run records telemetry and the default runner
-otherwise. Any other value fails the start by the variable's name, in either
-binary, before the launch claims the game (`program/ProgramRunner`,
-`runner_test`, and the lifecycle case `runner_variable`). The desktop hands
-its environment to the CLI it starts, so one build serves both runners: the
+runner. `streaming` selects the shared graph, and the standard CLI then
+prints `HSTREAM_AMD_RUNNER runner=streaming
+selected-by=HSTREAM_AMD_PROGRAM_RUNNER` once, so that an export someone forgot
+shows in the run's output. `default`, an empty value and no variable ask for
+nothing, and none of them forces the default runner: the opt-in binary runs
+the shared graph, and the standard CLI runs it where the run records
+telemetry and the default runner otherwise. Any other value fails a Program
+launch, and a calibration-only one, by the variable's name, in either binary,
+before the launch reads the game or claims it (`program/ProgramRunner`,
+`runner_test`). The lifecycle case `runner_variable` holds the game's
+ownership lock for that launch, which a launch needs to read the saved
+configuration and to claim, and fails if the launch is seen at the lock. The
+cleaner and the benchmarks never read the variable. The desktop hands its
+environment to the CLI it starts, so one build serves both runners: the
 desktop's check above, and
 `//src/apps/hstream-cli:amd_program_lifecycle_streaming_test`, which is the
 lifecycle harness with `--request-streaming`. It is a switch for
@@ -3790,12 +3804,16 @@ A launch the variable sends to the shared graph is the standard CLI's in
 everything else. It takes `-c`, as the desktop's launch needs, and without
 one reads `configs/ds_hockey_app_config.yaml`, where the opt-in binary refuses
 `-c` and reads `configs/amd_streaming_archive.yaml`. The two files sit under
-every other layer and give the shared graph different settings where no layer
-above names one:
+every other layer, the baseline included, and give the shared graph different
+settings where no layer above names one. The detector is not one of them: the
+baseline names `pipeline.primary-gie.config-file`
+(`config_infer_yolov8m_hockey_roles.yaml`, FP32), so a launch that names no
+detector, for a game that saves none, runs that one with either file. Both
+ROCm CLIs carry that file beside the two the structural files name.
 
 | Setting | `ds_hockey_app_config.yaml` | `amd_streaming_archive.yaml` |
 | --- | --- | --- |
-| `primary-gie.config-file` | `config_infer_yolov8_hockey.yaml`, FP32 | `config_infer_yolov8_hockey_fp16.yaml` |
+| `primary-gie.config-file` | names `config_infer_yolov8_hockey.yaml`, to no effect: the baseline's name outranks it | names `config_infer_yolov8_hockey_fp16.yaml`, to no effect likewise |
 | `hmstitcher.num-output-buffers` | 2 | 1 |
 | `hmplaycropper.num-output-buffers` | 3 | 1 |
 | `sink5.interpolation-method`, the stitched archive's filter | none | `default` |
@@ -3806,11 +3824,16 @@ The stitched archive is the row that refuses a launch. Its filter is the
 sink's own and nothing assumes one, so `ENCODE_STITCHED_FILE` through the
 standard CLI ends with `The stitched archive needs a scaling filter:
 pipeline.sink5.interpolation-method` until a launch, the user or the game
-names one. That is the desktop's **Stitched archive** output today wherever
-the standard CLI runs the shared graph: with **DriveGPT database** checked,
-and under the variable. The lifecycle list holds both sides through the
-standard CLI: its stitched cases name the filter, and one launch without it
-is refused by that message before it plays a pair.
+names one. This was shown at the CLI: on the RX 9060 XT a launch with a
+telemetry directory named, which is what the desktop's **DriveGPT database**
+gives a launch, and a launch under the variable were each refused with that
+message, and the second wrote the archive once it named the filter. No
+desktop case selects the stitched archive. The desktop names neither the sink
+nor a filter, so its **Stitched archive** output with the database checked
+should end the same way, and if it does that is a defect of today's desktop.
+The lifecycle list holds both sides through the standard CLI: its stitched
+cases name the filter, and one launch without it is refused by that message
+before it plays a pair.
 
 ### Low-memory desktop preview budget
 
