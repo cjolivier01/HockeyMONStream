@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <fstream>
 #include <iomanip>
@@ -221,8 +222,17 @@ void ConfigurePlaybackStitcher(GstElement* stitch, const StreamingProgramRequest
                     << ";compact-workspace=" << amd.compact_stitch_workspace;
   if (r.calibration.restart)
     stitch_properties << ExpectedHuginGenerationProperty(r.calibration.restart->hugin_generation);
-  if (r.stitching_only)
-    stitch_properties << ";post-stitch-rotate-degrees=" << std::setprecision(17) << rotation;
+  // The stitcher turns the panorama by this angle after stitching, and names
+  // the angle in each frame's output generation. Everything after it reads
+  // that name: the saved rink mask, the scoreboard's corners and the rink map
+  // are each the turned output's own.
+  stitch_properties << ";post-stitch-rotate-degrees=" << std::setprecision(17) << rotation;
+  // The angle is the stitcher's own property too, set before the private
+  // settings: the element applies the settings' exact number, and the property
+  // then reads it for the Pipeline tab. Set after them, the property would
+  // replace that number with one rounded to six decimals.
+  if (std::abs(rotation) <= 360)
+    g_object_set(stitch, "post-stitch-rotate-degrees", gdouble(rotation), nullptr);
   const auto stage = launch.configuration.values["pipeline"];
   g_object_set(
       stitch,
@@ -296,7 +306,8 @@ ProgramElements AddProgramElements(
     const StreamingProgramRequest& r,
     const fs::path& camera_config,
     const std::pair<int, int>& canvas,
-    Observations& observed) {
+    Observations& observed,
+    double rotation) {
   const auto& launch = r.launch;
   const auto& amd = launch.amd;
   const auto& out = r.program;
@@ -359,7 +370,7 @@ ProgramElements AddProgramElements(
   for (const auto& output : r.outputs)
     if (!output.panorama && output.camera < 0)
       handoffs.push_back(Add(graph, NewProgramHandoffSink(8 + amd.reader_queue_frames), "Program handoff"));
-  ConfigurePlaybackStitcher(stitch, r, 0);
+  ConfigurePlaybackStitcher(stitch, r, rotation);
   const auto stage = cfg["pipeline"];
   // With rink framing the play tracker also reads the game's reviewed rink
   // map from the game's directory, which it is given here.
@@ -398,8 +409,9 @@ ProgramElements AddProgramElements(
   }
   const auto scoreboard =
       Take(ResolveScoreboardCropperProperties(launch.configuration, launch.game, out.width, out.height));
-  // Saved corners are coordinates in one stitched output: the one this run
-  // produces, which every frame is checked against.
+  // Saved corners are coordinates in one stitched output, turned as it was
+  // when they were chosen: the one this run produces, which every frame is
+  // checked against.
   Require(
       scoreboard.saved_generation.empty() || scoreboard.saved_generation == observed.generation,
       "The saved scoreboard polygon belongs to another stitched output; select it again");
@@ -600,7 +612,8 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   Require(register_hstream_batch_demux(), "Cannot register Program demux");
   Observations observed;
   std::pair<int, int> canvas; // The stitcher's panorama.
-  const double rotation = r.stitching_only ? Take(ResolveCalibrationRotation(launch.configuration)) : 0.;
+  // The rotation of the stitched output, for Program as for Stitched playback.
+  const double rotation = Take(ResolveCalibrationRotation(launch.configuration));
   {
     auto artifacts = Take(stitching::lock_stitching_artifacts_for_load(launch.game.string(), r.calibration.max_output_width));
     Require(
@@ -651,7 +664,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       file.close();
     }
 
-    elements = AddProgramElements(graph.get(), r, camera_config, canvas, observed);
+    elements = AddProgramElements(graph.get(), r, camera_config, canvas, observed, rotation);
   }
   const auto& [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_camera, handoffs] =
       elements;

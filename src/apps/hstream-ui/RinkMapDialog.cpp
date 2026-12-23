@@ -1443,7 +1443,12 @@ void RinkMapDialog::update(bool detect, bool use_mask) {
     progress_->setWindowModality(Qt::WindowModal);
     progress_->setMinimumDuration(500);
     progress_->setValue(0);
-    connect(progress_, &QProgressDialog::canceled, this, [job] { job->cancelled = true; });
+    // The run is asked to end and then waited for: seconds, when it has a game to give back.
+    connect(progress_, &QProgressDialog::canceled, this, [this, job] {
+      job->cancelled = true;
+      if (job_ == job)
+        setStatus("Stopping rink analysis…");
+    });
   }
   const auto prepare_mask = prepare_mask_;
   const bool check_playback = !detect && !use_mask && !hasUnsavedEdits() && snapshot.saved_map.has_value();
