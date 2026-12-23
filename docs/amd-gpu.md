@@ -2032,8 +2032,10 @@ Only the shared graph has that cropper, so only it selects. The standard ROCm
 CLI plays a Program launch on it when the run records telemetry, as before,
 and now also when the launch draws a scoreboard nobody has chosen corners
 for: the overlay on, the scoreboard camera off and
-`rink.scoreboard.perspective_polygon` null in every layer, native names
-included (`program/ProgramScoreboardConfig`, `ProgramScoreboardUnselected`).
+`rink.scoreboard.perspective_polygon` null in the highest-ranked layer that
+sets it, native names included (`program/ProgramScoreboardConfig`,
+`ProgramScoreboardUnselected`). A null in a later layer over corners saved in
+an earlier one is routed too.
 That launch stopped at startup before, on either runner. It is admitted as the
 default runner admits it: a stitched archive, rink framing, diagnostic
 drawing, a detector interval and the preview's Play and Rink layers are
@@ -2128,12 +2130,21 @@ the run.
   has ended. One command that asks for a selection and also sets the cropper
   applies neither, since the selector can open before the second assignment.
   What remains is a sequence the desktop cannot send, because its footer is
-  enabled by the first completed pair: a selection asked for by a command
+  enabled by the first completed pair. A selection asked for by a command
   before the first picture of a game without corners, and declined on the
-  page, is followed one picture later by the first picture's own page. A
-  cropper setting that reaches the run in the milliseconds before that page's
-  phase message waits inside the cropper for the operator, and the run reads
-  no command until then.
+  page, is followed at once by the first picture's own page: the cropper
+  serves the request and then, in the same call and for the same picture,
+  asks as it does at a first picture, so no picture leaves it in between. The
+  watch forgets the first picture when any selection ends, so while the
+  cropper reads the game's configuration between the two pages the run takes
+  it for free. A cropper setting that reaches the run then waits inside the
+  cropper until the second page has closed, however long the operator takes,
+  and the run reads no command until then. A Stop ends such a run, and so do
+  an abort and a failure of the graph, through the cancellation described
+  next. The window can be closed and is not closed here: when the second page
+  opens the run itself still knows that the first picture is owed, and a
+  watch that forgot only the request when a requested selection ends would
+  stay pending across both pages.
 - A Stop first sets the cropper's `cancel-pending-work`, as the NVIDIA
   application does before it retires its sources: the selection ends unsaved
   and the pairs behind the cropper drain. An abort, the owner's cancellation
@@ -2148,15 +2159,16 @@ the run.
   answer of anything the same failure interrupts: its wait for room, its push
   and the reader's next pair.
 - A launch that follows a calibration says `HSTREAM_CALIBRATION
-  stage=playback-restart status=complete` when the selector opens, where
-  other launches say it at their first completed pair. That pair is the
-  operator's to release, and the graph has shown that it plays by bringing a
-  picture as far as the cropper. The desktop closes its calibration dialog on
-  that record, so it is closed when the scoreboard dialog opens, and a
-  selection that fails afterwards is not reported as a failed restart. The
-  NVIDIA application says it when its pipeline has reached PLAYING, which a
-  paced render sink reaches only with the first Program frame (read in
-  `PipelineApp.cpp`, not run for this).
+  stage=playback-restart status=complete` when the selector opens, and at its
+  first completed pair when no selector opens before that; a launch that
+  follows no calibration prints no such record. Behind an open selector that
+  pair is the operator's to release, and the graph has shown that it plays by
+  bringing a picture as far as the cropper. The desktop closes its
+  calibration dialog on that record, so it is closed when the scoreboard
+  dialog opens, and a selection that fails afterwards is not reported as a
+  failed restart. The NVIDIA application says it when its pipeline has reached
+  PLAYING, which a paced render sink reaches only with the first Program
+  frame (read in `PipelineApp.cpp`, not run for this).
 
 One device-to-host transfer belongs to this, in the cropper, on both
 backends: when the game has no `_hockeymon/s.png`, the picture the selection
@@ -2250,8 +2262,9 @@ suggested corners. No pair was completed while it stood open, and the first
 pair was completed within a second of Save Selection. With master's CLI the same
 steps end in the dialog "Stitching calibration failed", with the cause `AMD
 scoreboard requires a saved polygon; select it before playback`. Clean removes
-the crop, so that game calibrates to its uncropped 16599x5617 canvas, which
-the 780M plays at 1.6 fps on its virtual display.
+the crop, so that game calibrates to its uncropped canvas, 16599x5617 in the
+780M's run and 16577x5517 in the RX 9060 XT's; the 780M plays it at 1.6 fps
+on its virtual display.
 
 Limits. A game with saved or switched-off corners that records nothing plays
 on the default runner, where the footer's two commands are refused; it takes
@@ -2261,7 +2274,22 @@ which has no cropper. A run's stitched output is fixed when it launches on
 AMD, so nothing here retires corners for an output that changes while a run
 plays. Of the ways a selection ends with the page open, a Stop, an abort and
 an error of the cropper were run; the owner's cancellation, which reaches the
-run as an abort, and the page's expiry after 30 minutes were read.
+run as an abort, and the page's expiry after 30 minutes were read. In the
+sequence above that leaves a setting waiting inside the cropper, a Stop was
+run, on the RX 9060 XT: a setting sent over and over was refused by name
+until the first page was declined and was not answered from then on, a SIGINT
+four seconds into the second page ended the run in under a second with exit
+0, and the setting that had waited was applied then. An abort there depends
+on the cancellation from the thread that watches the graph, and no case holds
+that cancellation: every case passes without it, because in each of them the
+run's own thread is free. It was run in a build that reaches the same wait by
+another edit, where the abort ended the run and, with the cancellation
+removed as well, the run hung; a failure of the graph there was read. A
+drawing held for the selector can replace a newer one: only
+`@set-player-drawing` forgets what is held, so layers set by a property
+command or by the Pipeline tab in the turn of the loop in which the selector
+closed are applied and acknowledged, and the held layers are then given over
+them. The desktop sets its layers by one route.
 
 
 ## Program audio on AMD

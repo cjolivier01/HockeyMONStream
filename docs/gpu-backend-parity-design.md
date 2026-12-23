@@ -354,7 +354,11 @@ resumed, a Stop and an abort ended the run cleanly, and the operator took 32 s
 at the first picture, in the middle of an archive and at the end of a run. A
 cropper setting repeated from the launch of a game without corners was refused
 every time before the page opened, a Save the selector refused ended the run
-with the cropper's refusal, and an aborted run with its own status. A
+with the cropper's refusal, and an aborted run with its own status. One
+sequence remains in which a cropper setting waits inside the cropper for a
+whole page: a selection asked for by a command before the first picture of a
+game without corners, and declined. The desktop cannot send it; the section
+linked below says what ends such a run and how the window can be closed. A
 game with saved corners that records nothing still plays on the default
 runner, which refuses the footer's two commands by name.
 [Scoreboard selection on AMD](amd-gpu.md#scoreboard-selection-on-amd)
@@ -1717,7 +1721,11 @@ default ROCm CLI. The opt-in `streaming_program_archive_test` runs the same
 Python harness with `--streaming` against `hstream-cli-streaming`: the single
 archive's cases, the three archives together and aborted, `FAKE`, a run to
 the end of the recording, an archive without audio, the saved scoreboard
-and the scoreboard camera by where their pixels land, a telemetry
+and the scoreboard camera by where their pixels land, the scoreboard's
+selection in three cases (`scoreboard_select`, `scoreboard_reselect` and
+`scoreboard_faults`; `amd_program_lifecycle_test` runs the first and the
+third with the standard CLI, which plays a game without corners on the
+shared graph), a telemetry
 database from a run that completes and from one that is aborted, and the
 stitched archive beside Program's, alone and aborted. In the same list: the
 preview channels, the rink map and the rink framing, the players' drawing,
