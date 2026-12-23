@@ -2035,9 +2035,16 @@ for: the overlay on, the scoreboard camera off and
 `rink.scoreboard.perspective_polygon` null in every layer, native names
 included (`program/ProgramScoreboardConfig`, `ProgramScoreboardUnselected`).
 That launch stopped at startup before, on either runner. It is admitted as the
-default runner admits it: a stitched archive, rink framing, diagnostic drawing
-or a detector interval is refused as before, so what a launch may ask for does
-not depend on the state of its scoreboard's corners. The question is asked
+default runner admits it: a stitched archive, rink framing, diagnostic
+drawing, a detector interval and the preview's Play and Rink layers are
+refused as before, and the desktop's preview rink map is left out as before,
+so what a launch may ask for does not depend on the state of its scoreboard's
+corners. Its run answers `@set-preview-overlays` with the Play or the Rink
+layer as the default runner does, `unsupported-layer`: the desktop keeps a
+layer a run has taken as its choice for the next launch, which the default
+runner would refuse. In everything else the run is the shared graph's: it
+takes property commands, the Pipeline tab and `@set-player-drawing`, and it
+shows the Stitched and source channels. The question is asked
 before calibration and again of the launch that follows it, because
 calibration retires corners saved for the output it replaced. A game whose
 corners are saved, or switched off by the four zeros, still plays on the
@@ -2064,7 +2071,9 @@ What a launch gives the cropper depends on the state of the corners
 In all three the placement is resolved and checked at launch: the sizes, the
 scale, the position and the flips. A launch whose scoreboard could not be
 drawn is refused whatever the state of its corners, because the operator can
-ask for corners at any time.
+ask for corners at any time. That is new for the four zeros on the shared
+graph: a game switched off that way, with a size that does not fit its output,
+played with telemetry before and is now refused at launch.
 
 The desktop's **Select scoreboard** sends `@set-property playcropper0
 scoreboard-reselect=1`. The cropper starts the selector at its next picture
@@ -2099,15 +2108,55 @@ the run.
   pairs behind the cropper wait for the operator, which no deadline bounds,
   and each output finishes the picture it has. A seek is refused with
   `reason=scoreboard-selection`.
-- The cropper holds its process lock while it waits. A property command or a
-  Pipeline tab edit that would take that lock is refused by name (`the
-  scoreboard selector is open`), and the players' drawing is kept and applied
-  when the selector closes. The placement and the selection itself are taken.
+- The cropper holds its process lock while it waits. A property command that
+  would take that lock is refused by name (`the scoreboard selector is
+  open`), and a Pipeline tab edit in the tab's own words (`This run does not
+  change this property`). The placement and the selection itself are taken;
+  a second request while the page is open is the selection that is open.
+- The players' drawing is answered at once, because the desktop holds its
+  other controls back for that answer, and is given to the cropper at the
+  run's next turn once the selector has closed: in its loop, while it is
+  paused, and while it waits for its last pairs. The run then says `Player
+  drawing layers=N applied; they were held for the scoreboard selector`. No
+  picture is drawn while the selector is open.
+- The cropper says that a selection has begun only after it has taken that
+  lock, read the game's configuration and, for a game without a snapshot,
+  read its first picture back and encoded it. So the run treats the cropper
+  as held from what it knows beforehand: from the launch of a game without
+  chosen corners until its first picture has left the cropper, with or without
+  a selection, and from an accepted `scoreboard-reselect` until that selection
+  has ended. One command that asks for a selection and also sets the cropper
+  applies neither, since the selector can open before the second assignment.
+  What remains is a sequence the desktop cannot send, because its footer is
+  enabled by the first completed pair: a selection asked for by a command
+  before the first picture of a game without corners, and declined on the
+  page, is followed one picture later by the first picture's own page. A
+  cropper setting that reaches the run in the milliseconds before that page's
+  phase message waits inside the cropper for the operator, and the run reads
+  no command until then.
 - A Stop first sets the cropper's `cancel-pending-work`, as the NVIDIA
   application does before it retires its sources: the selection ends unsaved
   and the pairs behind the cropper drain. An abort, the owner's cancellation
-  or a graph error takes the graph down, and the cropper's own stop ends its
-  selector.
+  and a failure of the graph set it too, from the thread that watches the
+  graph. The run's own thread takes the graph down for those, and the
+  cropper's stop would end its selector, but only a thread that is free gets
+  that far.
+- A run that fails while the graph stands still ends with the failure's own
+  status. A Save the selector refuses, because the snapshot or the canvas
+  changed under the page, and a page that expires are errors of the cropper,
+  as on NVIDIA. The run's loop reads the graph's status before it takes the
+  answer of anything the same failure interrupts: its wait for room, its push
+  and the reader's next pair.
+- A launch that follows a calibration says `HSTREAM_CALIBRATION
+  stage=playback-restart status=complete` when the selector opens, where
+  other launches say it at their first completed pair. That pair is the
+  operator's to release, and the graph has shown that it plays by bringing a
+  picture as far as the cropper. The desktop closes its calibration dialog on
+  that record, so it is closed when the scoreboard dialog opens, and a
+  selection that fails afterwards is not reported as a failed restart. The
+  NVIDIA application says it when its pipeline has reached PLAYING, which a
+  paced render sink reaches only with the first Program frame (read in
+  `PipelineApp.cpp`, not run for this).
 
 One device-to-host transfer belongs to this, in the cropper, on both
 backends: when the game has no `_hockeymon/s.png`, the picture the selection
@@ -2121,11 +2170,11 @@ selector serves it to the desktop's dialog or a browser, and the proposal's
 model runs on the CPU. It is one frame at the panorama's size, on the
 cropper's worker, while the run stands still for the operator anyway.
 
-`streaming_program_archive_test` holds this on hardware in two cases, and
-`amd_program_lifecycle_test` runs the first with the standard CLI. Each plays
-a private copy of the test game, answers the page as the desktop's dialog
-does, and reads every frame of the archives against archives of the same pairs
-launched with the corners saved. `scoreboard_select`: with
+`streaming_program_archive_test` holds this on hardware in three cases, and
+`amd_program_lifecycle_test` runs the first and the third with the standard
+CLI. Each plays a private copy of the test game and answers the page as the
+desktop's dialog does. The first two read every frame of the archives against
+archives of the same pairs launched with the corners saved. `scoreboard_select`: with
 `HM_NO_SCOREBOARD=1` a game without corners saves the four zeros and draws
 nothing. On the shared graph the switched-off game then takes a selection,
 cancelled once and saved once; on the default runner it refuses the footer's
@@ -2142,27 +2191,77 @@ in the middle of a run and in a run of one pair that waits at its end. An
 abort leaves no claim. A run of one pair waits 32 s at its end for the
 operator. A selection then replaces saved corners in the same run, the
 drawing asked for while its page was open is the cropper's afterwards, and
-the placement command moves the board.
+the placement command moves the board. Both cases compare the committed
+record with the whole saved generation, which is several lines long.
+`scoreboard_faults`: an aborted run says that it was aborted, and a run whose
+Save the selector refuses, because the snapshot's time changed under the
+page, ends with the cropper's refusal as its one status line; neither says
+`Camera source generation interrupted`. A cropper setting sent over and over
+from the launch of a game without corners or snapshot is refused by name
+every time until the page is open, and an abort then ends the run. A run with
+`HSTREAM_PROGRAM_BATCH=1` asks nobody, saves nothing, and takes the cropper's
+settings after its first picture. With saved corners, one command that asks
+and sets applies neither; with the page open the Pipeline tab's edit of the
+cropper is refused and a second request opens no second page; the drawing
+asked for then is given to the cropper in a paused run, and in a run of a few
+pairs that waits at its end. With the standard CLI, a game without corners is
+refused the Play and the Rink layer at launch in the default runner's words,
+its run answers both `unsupported-layer`, and with the desktop's Rink checkbox
+on it prepares no preview rink map.
 
-On the Radeon 780M and the RX 9060 XT both cases pass, with `scoreboard_select`
-on both binaries. The standard CLI, without telemetry, played a private copy of
-a game that had neither corners nor a stitched snapshot: it asked 35 s after
+`amd_one_pass_calibration_test` answers the selector at the first picture of
+the Program that follows a calibration, and only once the restart has been
+acknowledged. In Qt, `hstream_ui_test` with
+`HSTREAM_UI_E2E_AMD_FIRST_SCOREBOARD=1` cleans a game without corners, plays
+it, and answers the selector in the desktop's own dialog; it prints each
+change of what is on screen with its time
+([desktop tests](hstream-ui-e2e-testing.md)).
+
+On the Radeon 780M and the RX 9060 XT the three cases pass, the first and the
+third on both binaries, and so does the one-pass calibration test with its
+selector. The standard CLI, without telemetry, played a private copy of a game
+that had neither corners nor a stitched snapshot: it asked 33 to 38 s after
 launch with no pair completed, proposed corners at confidence 0.996, saved the
-snapshot it asked on, which is byte for byte the same on the two Radeons, saved
-the corners chosen under the game's unchanged stitched-output generation, and
-drew them on all 60 frames of a 3840x2160 archive. The same game then played
-on the default runner. The board in a frame of each Radeon's archive agrees
-with the default runner's at 36 to 38 dB and with the RTX 4090's 4K archive of
-the same corners at 32 to 34 dB. For the game's saved snapshot the ROCm build
-and the NVIDIA build propose the same four corners at confidence 0.9945, in
-14 s on a CPU where CUDA takes 1.6 s.
+snapshot it asked on, which is byte for byte the same on the two Radeons, and
+saved the corners chosen under the game's unchanged stitched-output
+generation. The same game then played on the default runner. Of that
+60-frame 3840x2160 archive two frames were measured, 0 and 30; the lifecycle
+case is what reads every frame. The board's place in those two frames, rows 0
+to 89 of the 384x192 upper left corner, agrees between the two Radeons at 35.8
+and 36.6 dB, with the default runner's at 36 to 38 dB and with the RTX 4090's
+4K archive of the same corners at 32 to 34 dB. For the game's saved snapshot
+the ROCm build and the NVIDIA build propose the same four corners at
+confidence 0.9945, in 14 s on a CPU where CUDA takes 1.6 s.
+
+On the RX 9060 XT the other 45 cases of the streaming target's list ran with
+this change, each in a test run of its own: 41 pass, and `preview_protocol`,
+`preview_realtime`, `preview_rink_map` and `seek_camera` fail as they fail at
+master there, on the same assertion with the same numbers. The three tests of
+`make test-amd-video` that run this runner or link its source pump pass
+(`amd_stitched_playback_test`, `saved_stitcher_graph_test`,
+`va_stereo_mux_graph_test`).
+
+In Qt (`HSTREAM_UI_E2E_AMD_FIRST_SCOREBOARD=1`) on both Radeons, a game
+without corners whose calibration had been cleaned with Clean Stitching was
+played in Program with DriveGPT off. The calibration dialog closed 0.3 s after
+the runner acknowledged the restart. The scoreboard dialog opened 16 s later,
+the time the proposal takes, on the first Program picture with the suggested
+corners. No pair was completed while it stood open, and the first pair was
+completed within half a second of Save Selection. With master's CLI the same
+steps end in the dialog "Stitching calibration failed", with the cause `AMD
+scoreboard requires a saved polygon; select it before playback`. Clean removes
+the crop, so that game calibrates to its uncropped 16599x5617 canvas, which
+the 780M plays at 1.6 fps on its virtual display.
 
 Limits. A game with saved or switched-off corners that records nothing plays
 on the default runner, where the footer's two commands are refused; it takes
 the cutover of [the default runner](gpu-backend-parity-design.md#feature-ownership)
 to end that. The selector is not offered in Stitched calibration playback,
-which has no cropper. A rotated output is still refused on AMD, so nothing
-here retires corners for a changed output while a run plays.
+which has no cropper. A run's stitched output is fixed when it launches on
+AMD, so nothing here retires corners for an output that changes while a run
+plays. Of the ways a selection ends with the page open, a Stop, an abort and
+an error of the cropper were run; the owner's cancellation, which reaches the
+run as an abort, and the page's expiry after 30 minutes were read.
 
 
 ## Program audio on AMD

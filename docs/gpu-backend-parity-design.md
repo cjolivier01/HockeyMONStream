@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -334,19 +334,27 @@ CLI played, without telemetry, a private copy of a game that had neither
 corners nor a stitched snapshot. It asked at its first picture, before any pair
 was completed, with the corners the model proposes on the CPU at confidence
 0.996. It saved the snapshot it asked on, which is byte for byte the same on
-the two Radeons, saved the corners chosen under the game's unchanged
-stitched-output generation, and drew them on all 60 frames of a 3840x2160
-archive. The board in a frame of each Radeon's archive agrees with the RTX
-4090's at 32 to 34 dB and with the default AMD runner's at 36 to 38 dB. For the
-game's saved snapshot the two builds propose the same four corners at
-confidence 0.9945, in 14 s on a CPU where CUDA takes 1.6 s. In Qt on both
-Radeons, with a run that records telemetry, the footer's Select opened the
-dialog on the stitched picture, was cancelled once and saved once, and three
-placements were acknowledged.
+the two Radeons, and saved the corners chosen under the game's unchanged
+stitched-output generation. The board's place in frames 0 and 30 of each
+Radeon's 3840x2160 archive agrees with the RTX 4090's at 32 to 34 dB and with
+the default AMD runner's at 36 to 38 dB; the lifecycle cases read every frame
+of their own archives. For the game's saved snapshot the two builds propose
+the same four corners at confidence 0.9945, in 14 s on a CPU where CUDA takes
+1.6 s. In Qt on both Radeons, with a run that records telemetry, the footer's
+Select opened the dialog on the stitched picture, was cancelled once and saved
+once, and three placements were acknowledged. Also in Qt on both, a game
+without corners whose calibration had been cleaned was played with capture
+off: the calibration dialog closed on the restart's acknowledgement, the
+scoreboard dialog opened 16 s later on the first Program picture with the
+suggested corners, no pair was completed while it stood open, and the first
+pair followed Save Selection within half a second.
 While the selector is open the run goes on reading its commands. On both GPUs
 a seek and a cropper setting were refused by name, a pause was prepared and
 resumed, a Stop and an abort ended the run cleanly, and the operator took 32 s
 at the first picture, in the middle of an archive and at the end of a run. A
+cropper setting repeated from the launch of a game without corners was refused
+every time before the page opened, a Save the selector refused ended the run
+with the cropper's refusal, and an aborted run with its own status. A
 game with saved corners that records nothing still plays on the default
 runner, which refuses the footer's two commands by name.
 [Scoreboard selection on AMD](amd-gpu.md#scoreboard-selection-on-amd)
@@ -412,6 +420,17 @@ already had them.
   then cleans the changed game, or, when the change took the recorded limit
   away, refuses after it dropped a redundant reference. Master did not compare
   the reads at all. The AMD cleaner compares its two reads and refuses.
+- **`scoreboard_selector_test` fails now and then on the Jetson.** At master,
+  run by itself on the Jetson host, it failed 2 times of 5 and 1 of 20 with
+  "valid scoreboard selector POST must succeed". Seen while
+  [https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)
+  was reviewed, whose build of that test for the Jetson is master's file.
+- **An NVIDIA run that builds its detector engine at its start can end without
+  a frame.** With an empty TensorRT cache, a one-second Program run on the RTX
+  4090 built the engine in 104 s and then stood 60 s without video progress,
+  until the timed run's watchdog stopped it: exit 0 and an archive of 336
+  bytes. The same launch with the engine in the cache wrote its archive. Seen
+  once, on master's NVIDIA code, and not looked into.
 - **An ordinary NVIDIA launch can publish a reference edit and then refuse.**
   With no saved frame count and a user default or
   `HM_STITCH_CALIBRATION_FRAME_COUNT` other than four, `--stitch-frame-time`
