@@ -457,8 +457,11 @@ preserves the input GPU memory and timestamp across in-place processing, and
 a READY restart creates a fresh worker. The stopped algorithm remains
 available for the CLI's post-NULL telemetry commit until a new run starts
 or the element is destroyed. Its destructor runs before the DSO is closed.
-A second case fails the worker, hands the element's sink pad one more input
-and requires the element to have released it when the call returns.
+A second case has no source element: the test thread gives the element's sink
+pad its stream's events and an input that fails the worker, then one more
+input, and requires the element to have released that one when the call
+returns. A source would answer the failed push with EOS, which waits in a sink
+that never prerolled while it holds the pad's stream lock.
 
 **Graceful stop** drains. Sources stop admitting new pairs and send EOS.
 Everything already admitted flows through; nothing is flushed and nothing is

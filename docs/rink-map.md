@@ -471,9 +471,11 @@ arguments, holds the same preparation callback against a stand-in runner: its
 command line, which the AMD option parser must read as the same run, its
 directory and environment, the progress it relays, a run that needs longer
 than half a second to stop and what the editor says meanwhile, a failing run
-and one that publishes no mask. Two more preparations are made under
-baselines of their own (`HM_CONFIG_ROOT`): with one second a run that needs
-three to stop is killed, and with no time named no run is started.
+and one that publishes no mask. More preparations are made under baselines of
+their own (`HM_CONFIG_ROOT`): with one second a run that needs three to stop
+is killed, with ten seconds the same run ends by itself, and with no time
+named, a time of zero or one of more than an hour no run is started. No one
+compiled-in time passes the first two.
 
 For an isolated copied game only, append a marks file and `--save-reviewed-map`
 to save a fitted fixture. `playback_rink_map_test --load-game <copied-game>`
