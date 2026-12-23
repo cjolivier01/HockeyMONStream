@@ -2466,11 +2466,12 @@ of its output, so corners chosen after that frame stay.
 A rotation and a selection do not overlap. Whichever comes second is refused by
 name and changes nothing:
 
-- An epoch while a selection is pending: from an accepted request, or from the
-  launch of a game without corners, until that selection has ended. `hmstitcher0
-  stitched-output-epoch: the stitched output is not turned while the
-  scoreboard's corners are being chosen`. An epoch in one command with the
-  request is refused the same way. The page shows one output, and
+- An epoch while a selection is pending: from an accepted request until that
+  selection has ended, and from the launch of a game without chosen corners
+  until its first picture has left the cropper, with or without a selection.
+  `hmstitcher0 stitched-output-epoch: the stitched output is not turned while
+  the scoreboard's corners are being chosen`. An epoch in one command with
+  the request is refused the same way. The page shows one output, and
   `ScoreboardSelector::Save` refuses corners for another (`Stitched output
   changed while the scoreboard selector was open`), which is an error of the
   cropper and ends the run; behind an open page the frames an epoch's answer
@@ -2559,7 +2560,11 @@ authorization for another output does not own this output's mask: the load
 refuses a saved mask that is not the frame's output's, and NVIDIA's reader
 takes the frame. What is pending is read before the mask and after it, under
 the settings' lock, and the mask is taken where both reads agree; where an
-authorization was written in between, the mask is read again. The window
+authorization was written in between, the mask is read again. That read of the
+settings is in a source of its own, `gst-fieldmask/PlayedMaskLoad.cpp`: in the
+reader's file, which NVIDIA's plugin compiles, the settings' parser changed how
+the compiler laid out functions NVIDIA runs, and with the load moved out the
+file's object differs from `master`'s in the reader alone. The window
 writes its next authorization only once the command before it is answered
 (`flushScheduledRuntimeControls`), and the first command's answer waits for
 the run's first frame, so a control turned away and back as the run starts
