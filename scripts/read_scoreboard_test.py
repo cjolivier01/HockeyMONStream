@@ -939,7 +939,17 @@ class ScoreboardTest(unittest.TestCase):
             image = cv2.imencode(".png", board_image())[1].tobytes()
             preview = run("preview", dict(profile=SPEC, image=base64.b64encode(image).decode()))
             self.assertEqual(preview.returncode, 0, preview.stderr)
-            self.assertEqual(json.loads(preview.stdout)["fields"]["home_score"], 12)
+            fields = read_fields(board_image(), self.layout)
+            self.assertEqual(json.loads(preview.stdout), {"fields": fields, "offset": [0, 0]})
+            # The editor draws the board where the tool says its lamps are.
+            moved = cv2.warpAffine(board_image(), np.float32([[1, 0, 9], [0, 1, 5]]), tuple(SIZE))
+            image = cv2.imencode(".png", moved)[1].tobytes()
+            aligned = {**SPEC, "clock_registration_radius": 12}
+            preview = run("preview", {"profile": aligned, "image": base64.b64encode(image).decode()})
+            self.assertEqual(preview.returncode, 0, preview.stderr)
+            preview = json.loads(preview.stdout)
+            self.assertLessEqual(max(abs(preview["offset"][0] - 9), abs(preview["offset"][1] - 5)), 1)
+            self.assertEqual(preview["fields"]["game_clock"]["display"], "9:43")
 
     def test_clocks_and_independent_penalties(self):
         fields = read_fields(board_image(), self.layout)
