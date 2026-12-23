@@ -688,16 +688,17 @@ def picture_levels(archive):
     return mean, (sum((value - mean) ** 2 for value in pixels) / len(pixels)) ** 0.5
 
 
-def pause_and_resume(args):
+def pause_and_resume(args, env=None):
     """A launch that is paused at its twelfth pair, stopped for a second and resumed. Ten pairs on it is paused
-    again and, when it acknowledges that, resumed and asked to end in one write.
+    again and, when it acknowledges that, resumed and asked to end in one write. `env` is the launch's
+    environment where it is not the clean one.
 
     Returns its exit status, what it printed, the pairs it reported, how far the exchange got, which is
     `ending` once the run was asked to end, and the pairs it had reported when it acknowledged the second
     pause. The runner prints that acknowledgement after the record of every pair the source was given, so
     the count is the run's own and not how far this reader had come.
     """
-    process = subprocess.Popen(args, env=clean_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    process = subprocess.Popen(args, env=env or clean_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, bufsize=1)
     lines = queue.Queue()
 
@@ -1891,10 +1892,14 @@ def preview_case(cli, game, start, directory, case, streaming):
     steps' own, one for one and in their order: an answer too many, or one under another request, fails the case.
 
     `preview_realtime` paces the pictures to the source clock, as the desktop's normal-speed playback asks, and
-    plays no audio. With audio to this device a paced run stops at its resume with "Program audio device
-    refused resume": the output restarts the device before the audio sink has reached PLAYING again. On the
+    plays no audio: the device above keeps no time, and a run that follows its clock is not paced. On the
     streaming runner this case starts on Stitched, so Program keeps the pace from the start without being shown.
-    The case holds the pace: over its pairs, no more video than the time that passed.
+    The case holds the pace: over its pairs, no more video than the time that passed. Before that run a
+    shorter one plays the same way with its audio, to that device, and is paused, stopped and resumed, and
+    paused and resumed again: it acknowledges each and ends when it is asked to. On a device without a clock
+    every picture has left the preview's renderer when the pause comes. Such a run used to end at its resume
+    with "Program audio device refused resume", because the output restarted the device before the audio sink
+    had reached PLAYING again.
 
     `preview_rink_map` is the streaming runner's: the desktop's Rink checkbox, for a game with a reviewed rink
     map. The run says the map is ready for the run the desktop named. Each of Program and Stitched says once
@@ -1939,6 +1944,14 @@ def preview_case(cli, game, start, directory, case, streaming):
     paced = case == "preview_realtime"
     if paced:
         args[-1:] = ["--render-realtime", "--options=pipeline.hmaudio.enable=0"]
+        # The paced playback with its audio, to the device that keeps no time, through two pauses.
+        status, text, pairs, state, _ = pause_and_resume(
+            args[:-1] + ["--options=pipeline.hmaudio.alsa-dest-device=hstream_null"], env)
+        if status != 0 or state != "ending":
+            print("".join(text), file=sys.stderr)
+        assert status == 0 and state == "ending", (
+            case, "the paced run with audio did not take its pauses", status, state)
+        assert pairs >= 22 and not any("refused resume" in line for line in text), (case, pairs)
     # The preview is the one branch that plays the recorded audio, where the run has any.
     branches = 0 if paced else 1
     shown = "HSTREAM_PREVIEW channel=%s status=ready generation=%d message=First GPU frame presented resolution="
