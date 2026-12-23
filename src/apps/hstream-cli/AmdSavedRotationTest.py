@@ -178,13 +178,6 @@ def main():
         named = run(cli, game, start, env, "--stitch-rotate-degrees=%s" % ROTATION)
         assert "HSTREAM_CALIBRATION " not in named and frames(named) > 0, named[-4000:]
         unchanged("Play at the saved rotation")
-        # A benchmark measures the default runner's stitch stage, which does not rotate. The rotation in this
-        # game's settings is refused there as the option's is, before a frame is read. This game's saved
-        # output is rotated too, which that stage refuses by itself: this step holds the message, and the one
-        # after the unrotated launch below holds that such a benchmark does not run.
-        bench = run(cli, game, start, env, "--benchmark-stitching", succeeds=False)
-        assert "A benchmark measures the unrotated stitch" in bench and frames(bench) == 0, bench[-4000:]
-        unchanged("A refused benchmark")
         # Another rotation is not the output the mask was saved for. The launch drops that mask and the
         # scoreboard corners saved with it, makes the mask again for its own output with the alignment kept,
         # and plays, as the NVIDIA launcher does. The launch's angle is not saved.
@@ -281,8 +274,10 @@ def main():
         # A game that does not record its completed calibration would be solved again by the mask pass, so
         # the launch is refused before it drops anything, with both angles.
         settled, picture = config.read_bytes(), mask.read_bytes()
-        # The saved output is unrotated now and the game's own setting still rotates. A benchmark there would
-        # measure the unrotated stitch as if the setting were not there: neither kind runs.
+        # A benchmark measures the default runner's stitch stage, which does not rotate, and refuses a
+        # rotation in its settings as it refuses the option. Here the saved output is unrotated and the game's
+        # own setting still rotates, so nothing else stops the benchmark: without the refusal it would measure
+        # the unrotated stitch as if the setting were not there. Neither kind runs.
         for kind in ("--benchmark-stitching", "--benchmark-detection"):
             bench = run(cli, game, start, env, kind, succeeds=False)
             assert "A benchmark measures the unrotated stitch" in bench and frames(bench) == 0, (kind, bench[-4000:])
