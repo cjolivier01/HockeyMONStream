@@ -2066,6 +2066,28 @@ preview drops old monitor-only PCM when its bounded appsrc fills. Archive audio
 always retains samples. Blocking audio pushes and mux EOS have cancellable
 waits. All PCM work is CPU audio work; video stays GPU-resident.
 
+Paced AMD playback differs from NVIDIA's in what it does with a late picture.
+Every paced NVIDIA sink is told to keep late pictures (`max-lateness=-1`, QoS
+off: `deepstream_sink_bin.cpp`, `PipelineApp.cpp`, `PreviewRouteGraph.cpp`).
+The AMD preview's `glimagesink` keeps GStreamer's lateness limit, 5 ms with
+QoS on, because `VaProgramSink` sets neither: a picture that reaches the
+renderer later than that by the pipeline's clock is dropped. That clock is the
+sound monitor's. On a monitor without a clock of its own the difference is
+total. ALSA's null device takes sound as fast as it is written, and the clock
+runs away with it. On the 780M's host, with GStreamer 1.28.2, a candidate's
+paced preview on the bare null device drew two pictures of its passage's
+1,199 and then stood still, in each of four logged runs. On an RTX 4090 a
+null device left the preview unpaced instead: its pictures were shown, about
+one and a half times as fast as the recording.
+[Match editing](#match-editing) has the runs. The desktop's telemetry-only
+check writes a null device for itself, behind a linear PCM wrapper, when it is
+given no `ALSA_CONFIG_PATH`; a candidate's paced preview on that text drew two
+pictures as well. That check and the Stitching Experiments dialog test's real
+modes read the runner's records and count frames; neither compares pictures,
+so neither sees a preview that stands still. How often a picture is more than
+5 ms late on a device that keeps time was not measured. Neither sink is
+changed yet.
+
 The shared CPU device regression checks every unique PCM sample across AAC/video
 boundaries, processing stalls, queued pause/resume and READY reconstruction. It
 also verifies exact archive samples/PTS, cancellation and history/device bounds.
@@ -2300,7 +2322,11 @@ fitted to its candidate's canvas.
 An unattended run also needs a null ALSA device that suits the host's
 GStreamer, as [Desktop Program preview](#desktop-program-preview) describes:
 with the bare `null` device the preview on the RX 9060 XT host never showed a
-picture.
+picture. The 780M's previews here ran with that bare device. These modes read
+the runner's records and count the frames they name; they compare no
+pictures. [Match editing](#match-editing) later found that a paced preview on
+that device, on that host, draws two pictures of its passage and then stands
+still.
 
 `--gpu-preview-recovery`, `--gpu-browse` and `--gpu-cancel` passed on both
 GPUs. A second candidate selected during a preview did not replace the
@@ -2324,9 +2350,11 @@ the last runs were repeated until the runner was killed. `--gpu-cancel` fails
 on the retained row, and `--gpu-cancel-accept-retained` accepts it once no
 game stays claimed. `--gpu-cancel` also reads the dialog's line for the
 cancelled candidate, because a row reads Cancelled for a killed runner too
-when the dialog confirms its stop. It passed on both Radeons with `Candidate
-1: Cancelled; Runner exited 130`, and on the RTX 4090 in four runs in which
-the runner ended in time (`Runner exited 0`). With a dialog that kills its
+when the dialog confirms its stop, and requires the interrupt status of the
+runner its build has: 130 in a ROCm build, 0 in an NVIDIA one. It passed on
+both Radeons with `Candidate 1: Cancelled; Runner exited 130`. On the RTX 4090
+four runs, two of each cancel mode and all that were made, passed with `Runner
+exited 0`: the runner ended in time in each. With a dialog that kills its
 solving runner instead of interrupting it, the row on the 780M still read
 Cancelled, with `Runner exited 137`: the mode failed there and
 `--gpu-cancel-accept-retained` passed.
@@ -2385,27 +2413,33 @@ and the shared `hmstitcher` loads the candidate's retained pairs with the
 saved matches (`reusing 2 retained frame pairs with manual matches; automatic
 matching is bypassed`) and captures no frame.
 
-On the Radeon 780M and the RX 9060 XT the script passed (`Passed; logs and
-screenshots: ...`), at a calibration reference of one minute into a
-two-chapter recording. The AMD CLI solved an automatic candidate of two
-pairs. The check opened its matches, moved one endpoint by 1.25 pixels,
-deleted a match of each pair through the editor's controls and saved the
-Manual candidate, and the AMD CLI recalibrated that in its private game from
-the same four stills: 198 control points for 99 and 99 matches. The
-candidate's preview then showed two different pictures in the dialog's
-window, 609 and 617 ms apart by the default screen capture. Stop ended the
-runner with its own `HSTREAM_AMD_COMPLETE` (35 and 55 frames into the
-passage), the candidate was promoted, the promoted Main reopened in the
-editor with the saved set, and the leveling preview rendered. The check's
-`main` mode, which edits the matches a promoted Main already has, passed on
-both too (196 control points for 98 and 98 matches).
+On the Radeon 780M and the RX 9060 XT the check passed, at a calibration
+reference of one minute into a two-chapter recording. The AMD CLI solved an
+automatic candidate of two pairs. The check opened its matches, moved one
+endpoint by 1.25 pixels, deleted a match of each pair through the editor's
+controls and saved the Manual candidate, and the AMD CLI recalibrated that in
+its private game from the same four stills: 198 control points for 99 and 99
+matches. The candidate's preview then showed three different pictures in the
+dialog's window by the default screen capture, each more than half a second
+after the one before (582 and 555 ms on the 780M, 721 and 570 ms on the RX
+9060 XT). Stop ended the runner with its own `HSTREAM_AMD_COMPLETE` (46 and
+87 frames into the passage), the candidate was promoted, the promoted Main
+reopened in the editor with the saved set, and the leveling preview rendered.
+The 780M's run was the script's, given no `GPU_TYPE` (`Passed; logs and
+screenshots: ...`). The RX 9060 XT's was the check by itself, on a game on
+the NFS home; the script had passed there, with `GPU_TYPE=amd`, when the
+check still asked for two pictures. The check's `main` mode, which edits the
+matches a promoted Main already has, passed on the 780M (196 control points
+for 98 and 98 matches), and on the RX 9060 XT before that same change.
 
 With the same Hugin 2023.0.0 binaries and libraries the two Radeons made the
 same edit of the same stills and solved it to the same bytes: both stills,
 both projects, the six maps, the seam and the panorama. The two sets'
-fingerprints differ all the same. The edited set descends from a candidate's
-automatic set, whose source context binds the paths of the candidate's private
-game, and that game lies under a session directory with a random name.
+fingerprints differ all the same, also where the two games were at the same
+path and their source contexts therefore the same: a set names its input
+bundle, the bundle's manifest records each still's source file by its path in
+the candidate's private game, and that game lies under a session directory
+with a random name.
 
 One edit of one saved game gave the same on all three GPUs. An RTX 4090
 promoted an edited candidate; that game's saved state was restored at the same
@@ -2426,33 +2460,56 @@ What an unattended run needs of its host:
   window. Xvfb is such a display on the 780M's host (GStreamer 1.28.2, Mesa
   26.0). On the RX 9060 XT's host (GStreamer 1.24.2, Mesa 25.2) Xvfb takes
   none of the preview's pictures, and the check ends at `Preview retired
-  before changing pixels were captured`. The rootless Xwayland of a headless
-  compositor, which the desktop checks there use, keeps nothing in its root
-  window: a read of it with `xwd` fails, and the check was not run on it. The
-  check passed there on a second Xwayland started without `-rootless` inside
-  the same compositor, which is one Wayland window with a root of its own,
-  accelerated by the Radeon.
-- **A sound device that plays at the recording's pace.** A candidate's passage
-  is paced, and its clock is the sound device's (`common/PacedPlayback`).
-  PipeWire's default device, a dummy output on both hosts, keeps the
-  recording's pace.
-  ALSA's bare `null` device takes sound as fast as it is given: on the 780M's
-  host a preview with it ran its whole passage, 1,199 pictures to the
-  runner's handoff sink, while the window's renderer was given two. It drew
-  the first with the clock already 6 min 43 s past it, dropped the second as
-  late and got no other. The check then ends at `Preview runner retired or
-  changed under its process guard`, once the passage is over. The 780M
-  previews of
+  before changing pixels were captured`. An accelerated X11 display on that
+  host is sway on its headless backend, with the GLES2 renderer on the AMD
+  render node and its own Xwayland forced. That Xwayland is rootless: it keeps
+  nothing in its root window, a read of it with `xwd` fails, and the check was
+  not run on it. The check passed there on a second Xwayland started without
+  `-rootless` inside the same sway, which is one Wayland window with a root of
+  its own, accelerated by the Radeon. That server has to load the system's
+  Mesa: with the loader's first choice on that host, the vendor package's, it
+  aborts at its start.
+- **A sound device that keeps time.** A candidate's passage is paced, its
+  clock is the sound device's (`common/PacedPlayback`), and the AMD preview
+  drops a late picture ([Program audio on AMD](#program-audio-on-amd)).
+  PipeWire's default device, a dummy output on both hosts, keeps time. ALSA's
+  bare `null` device does not: it takes sound as fast as it is written. On the
+  780M's host, with GStreamer 1.28.2, GStreamer's own logs of four previews on
+  it agree. The pipeline's clock is the sound sink's, and it ran away: 23
+  hours four seconds into one process, 640 to 700 hours by the end of a
+  passage. The window's renderer drew the first picture and dropped what came
+  next as late, one picture in three runs and 39 in the fourth. Seconds later
+  one more picture reached it, between one and 29 hours late by that clock,
+  and was drawn all the same. GStreamer's base sink draws a late picture when
+  the last one it drew is more than a second older, and three of the four logs
+  have its warning for that, `A lot of buffers are being dropped.` That
+  picture's quality-of-service message put the mark hours past the passage's
+  end, and `glupload`, upstream of the renderer, skipped every picture after
+  it. Of a passage's 1,199 pictures the renderer drew two, 4 to 15 s apart,
+  while the runner's Program output took all 1,199. A fifth logged run, on the
+  null device behind a linear PCM wrapper, which is the text the desktop's
+  telemetry-only check writes for itself, went the same way: the clock read 93
+  hours at the end, and the renderer drew two pictures, 2 s apart. In two
+  earlier runs on the bare device, whose GStreamer logs were not kept, the
+  check's first and last captures of the window were the same file. The check
+  asks a screen capture for three different pictures, so it fails such a
+  preview once the passage is over, at whichever of its ownership checks first
+  sees the runner gone: `Preview retired before changing pixels were
+  captured`, `Preview PID no longer has its exact native process token` or
+  `Preview runner retired or changed under its process guard`. When it asked
+  for two, it passed one such run.
+  The 780M previews of
   [Stitching Experiments candidates](#stitching-experiments-candidates) ran
-  with that device; that record counts the frames the runner's outputs took
-  and compares no pictures.
+  with the bare device; that record counts the frames the runner's outputs
+  took and compares no pictures.
 
 What the check does not hold on AMD:
 
 - **The `native-gl-front` capture** is the NVIDIA runner's. It reads the
   renderer's front buffer through `@capture-preview-frame`, which no AMD
   runner answers, so an AMD run has the default screen capture alone and
-  needs the display above.
+  needs the display above. A ROCm build of the check refuses the capture at
+  its start and says why.
 - **The reviewed-matches and failed-candidate routes** of the check
   (`HSTREAM_MATCH_EDITOR_REVIEWED_MATCHES`, `automatic-failed`) were not run
   with the AMD runner.
@@ -2594,7 +2651,10 @@ check plays to ALSA's `default` device. Where PipeWire is installed, its
 file that includes the system configuration says, and the check then needs a
 logged-in session with an output: without one it ends at `Unable to set hw
 params for playback`. A file that holds only `pcm.!default { type null }` and
-`ctl.!default { type null }` worked on rocky. On ripper the unrestricted
+`ctl.!default { type null }` worked on rocky for this check, which reads the
+runner's records and compares no pictures;
+[Program audio on AMD](#program-audio-on-amd) says what a paced preview draws
+on a device without a clock. On ripper the unrestricted
 null device stalls in GStreamer 1.24's DSD rate probe, including with a single
 `audiotestsrc` buffer. The telemetry-only check uses a PCM-only ALSA null
 device when `ALSA_CONFIG_PATH` is unset. An explicit audio configuration

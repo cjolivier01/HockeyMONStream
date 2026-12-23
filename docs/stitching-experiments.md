@@ -526,7 +526,7 @@ ends with `HSTREAM_AMD_COMPLETE frames=0`, which this mode does not count as an 
 not read for a preview. The forced stop ends such a runner only when its command loop is more than three seconds
 away. The dialog test's CPU cases hold both ends. Its `startup-stop` fixture never reads its input and holds the
 forced stop alone. A second fixture sleeps before it reads its command: after a startup of a second and a half it
-must end by the command, and after one of six seconds the dialog must have killed it before it read anything.
+must end by the command, and after one of eight seconds the dialog must have killed it before it read anything.
 The dialog asks for the kill three seconds after Stop, and the process guard acts on it within its one-second
 poll. Closing the dialog must also release the game operation and leave the main configuration unchanged.
 
@@ -542,8 +542,10 @@ that no game stays claimed and that the saved configuration is unchanged. The NV
 either way from one run to the next. A row also reads Cancelled for a runner that ignored the interrupt, was
 killed after the dialog's three seconds and was then confirmed stopped. The dialog's line for the candidate tells
 the two apart, and `--gpu-cancel` reads it: a runner that ended by the interrupt leaves `Candidate N: Cancelled;
-Runner exited 130` (the AMD runner) or `Runner exited 0` (the NVIDIA one), and any other ending fails the mode.
-`--gpu-cancel-accept-retained` accepts a killed runner whose row reads Cancelled as it accepts a retained row.
+Runner exited 130` (the AMD runner) or `Runner exited 0` (the NVIDIA one). The mode requires the status of the
+runner its build has, 130 in a ROCm build and 0 in an NVIDIA one, and any other ending fails it; the test's CPU
+cases hold the reader on each kind of line. `--gpu-cancel-accept-retained` accepts a killed runner whose row reads
+Cancelled as it accepts a retained row.
 
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.
@@ -575,8 +577,17 @@ folder, using read-only video hard links and private config, sidecar and image
 copies. The source and test folder must share a filesystem. It runs automatic
 matching, edits/deletes points through the actual Qt controls, recalibrates a
 new candidate, and verifies its exact saved manual points and original PNGs.
-Preview must show two different nonblack pixel samples from the same current
-candidate generation, process token, renderer generation and native window.
+The edit itself is held against the set the editor opened: one endpoint is
+1.25 pixels further along x, the last match of each pair is gone, and nothing
+else changed. Save is enabled without a change, so an editor whose controls
+did nothing would otherwise pass.
+Preview must show different nonblack pixel samples from the same current
+candidate generation, process token, renderer generation and native window:
+three by the default screen capture, each different from the one before and
+at least half a second after it, and two by `native-gl-front`, whose
+presentation times must advance. Two pictures are not enough for a capture
+that names no time: a renderer that drops late pictures can show its first
+picture and one more, seconds later, and then stand still.
 The test uses ordinary Stop, promotes into the isolated game, opens a second
 Stitching Experiments dialog, and inspects/edits the promoted Main through its
 ordinary controls. It also loads both rink-leveling images and renders a native
@@ -616,8 +627,8 @@ stand-ins for Bazel, make and the two programs.
 
 The test reads either runner's records. The Stitched channel's first picture
 is `HSTREAM_PREVIEW channel=stitched status=ready generation=N message=first
-GPU frame presented`, which the AMD runner writes with a capital F and the
-picture's size. A runner can report it under one renderer generation, be
+GPU frame presented`, which the AMD runner writes with a capital F; both add
+the picture's size. A runner can report it under one renderer generation, be
 re-armed for the dialog's window and report it again under the next; the NVIDIA
 runner did in every run whose source was Main. The generation is the last one
 reported: a front-buffer sample already accepted under an earlier one ends the
@@ -637,20 +648,25 @@ changes while its transaction verifies it. A promotion that fails ends the
 test with the dialog's reason.
 
 `native-gl-front` is the NVIDIA runner's: the AMD runners have no
-`@capture-preview-frame` command yet, so an AMD run uses the default capture.
-That capture asks the X server for the root window's pixels at the dialog's
-window, so an unattended AMD run needs two things of its host. Its display
-must hold in its root window what clients draw, and its GL must take the
-preview's pictures: Xvfb does both where the software GL imports DMA-BUF
-pictures, and a rootless Xwayland keeps nothing in its root, where an
-Xwayland started without `-rootless` does. And its sound device must play at
-the recording's pace, because a candidate's passage is paced by that
-device's clock: PipeWire's default device does, and ALSA's bare `null` device
-takes sound at once, after which the preview draws its first picture and no
-other. A preview that ends before two different pictures were read fails the
-test at `Preview retired before changing pixels were captured` or `Preview
-runner retired or changed under its process guard`. `docs/amd-gpu.md`, under
-Match editing, has the hosts and the runs.
+`@capture-preview-frame` command yet, so an AMD run uses the default capture,
+and a ROCm build of the test refuses `native-gl-front` at its start with that
+reason. The default capture asks the X server for the root window's pixels at
+the dialog's window, so an unattended AMD run needs two things of its host.
+Its display must hold in its root window what clients draw, and its GL must
+take the preview's pictures: Xvfb does both where the software GL imports
+DMA-BUF pictures, and a rootless Xwayland keeps nothing in its root, where an
+Xwayland started without `-rootless` does. And its sound device must keep
+time, because a candidate's passage runs on that device's clock and the AMD
+preview drops a late picture: PipeWire's default device does. ALSA's null
+device does not: on the one host where it was tried, with GStreamer 1.28.2,
+it took sound as fast as it was written, and the preview drew its first
+picture and one more, seconds later, and stood still. A preview that ends
+before the pictures its capture asks for were read fails the test at
+whichever of its ownership checks first sees the runner gone: `Preview
+retired before changing pixels were captured`, `Preview PID no longer has its
+exact native process token` or `Preview runner retired or changed under its
+process guard`.
+`docs/amd-gpu.md`, under Match editing, has the hosts and the runs.
 
 For independently reviewed foreground matches or recovery after a genuine
 automatic failure, first capture all original pairs:
