@@ -203,31 +203,67 @@ a mask pass writes them.
 
 The name has to decide because a mask can be published without a record.
 Changing the rotation during playback publishes the turned output's mask and
-leaves the record at the launch's rotation. The desktop's next Play in the
-same session passes the turned rotation as a draft, and the record's rule
-makes the mask again. When the rotation is not then saved, a later launch runs
-at the saved one: the game reopened, another session, the command line. By the
-record alone that launch found nothing stale: reuse refused the mask, the mask
-pass that followed could not replace a completed output ("Cannot replace a
-completed stitched-output generation outside a pending calibration epoch"),
-and the launch waited five minutes for a restart that could not come and ended
-with status 13, every time until Clean Stitching.
+leaves the record at the launch's rotation. Where a Play at the turned
+rotation follows, as the desktop's next Play in the same session does by
+passing it as a draft, the record's rule drops that mask and writes the turned
+rotation, and a later launch at the saved rotation differs from the record and
+plays. Where no Play at the turned rotation follows and the rotation is not
+saved, the next launch runs at the saved one: the game reopened, another
+session, the command line. By the record alone that launch found nothing
+stale: reuse refused the mask, the mask pass that followed could not replace a
+completed output ("Cannot replace a completed stitched-output generation
+outside a pending calibration epoch"), and the launch waited five minutes for
+a restart that could not come and ended with status 13, every time until Clean
+Stitching.
 
-Three cases stay with the record alone:
+Two cases stay with the record alone:
 
 - a name that does not read as one;
 - a game whose rotation is being changed in a running Play, where that
   authorization owns the output until it is committed or retired. The record's
   own comparison does not look for one: where the record differs from the
-  launch it drops the saved output and the pending one with it;
-- a launch whose stitcher is given a rotation by its own settings
-  (`pipeline.hmstitcher.properties` or `private-properties`): under one of the
-  rotation's four names, as an output epoch, or with the element's private
-  settings whole. Those outrank the launcher's setting and it does not resolve
-  them, so it cannot say which output the stitcher makes. The names are one
-  list, `kHmStitcherRotationSettings` in `HmStitcherRotation.h`, and a key is
-  read as GObject reads a typed property's name: whatever stands ahead of `::`
-  is left out, and `_` is `-`.
+  launch it drops the saved output and the pending one with it.
+
+The launcher can say which output the stitcher makes because nothing in a
+launch's configuration gives the stitcher another rotation than the one the
+launcher resolves (`effective_stitch_output_rotation`: the stitcher's own key,
+then `stitching.post_stitch_rotate_degrees`, with its aliases and
+`--stitch-rotate-degrees` mapped onto them). `create_hmstitcher_bin` hands the
+stitcher's settings to its element, and the element's start decides what the
+stitcher ends with: it applies the private settings in order, where the
+stitcher keeps the last rotation it is given, and then a typed rotation or
+output epoch that was set after them. So:
+
+- The launch's rotation is the last of the private settings, after the
+  application's own and after the stitcher's `private-properties`. A rotation
+  among those, under any of the four names the stitcher reads one by, is
+  followed by the launch's.
+- Among the stitcher's `properties` a rotation is not applied, and an output
+  epoch or the element's private settings whole stop the launch. Each is
+  found by the property GObject finds for the key, so by every spelling
+  GObject accepts: `_` for `-`, the element's type ahead of `::`. The typed
+  rotation is the launch's, set ahead of the private settings and not again.
+  Set after them the element would apply it in their place as six decimals,
+  which is another number than the six significant digits at an angle such as
+  0.0123457.
+- An output epoch among the private settings stops the launch too: it would
+  keep its authorization and scoreboard corners past the rotation that follows
+  it. So does a `;` or `=` in the stitcher's `stitch-compute-precision`, which
+  the bin writes into the private settings, as in its blend mode and renderer.
+- Where the stitcher's own rotation key is null at a layer that outranks the
+  game's rotation, the launcher steps over it and the mapping writes the
+  rotation it resolves into the key. The application's parser reads the
+  stitcher's group alone and gave the stitcher no rotation there.
+- A structural file that writes the stitcher's group twice is walked twice by
+  the parser. The rotation stays the first group's, which is the one the
+  launcher reads by its key.
+
+Before this, each of those gave the stitcher a rotation the launcher did not
+know: a rotation among the stitcher's own `properties` or `private-properties`
+outranked the launch's. `stitcher_launch_rotation_test` follows each from the
+configuration through the mapping, the parser and the bin to the element's
+settings. A launch the bin refuses has already run the rule above, so a saved
+mask of another output than the launch's goes at that launch too.
 
 A launch at an angle six digits do not hold, with the mask at a selected time,
 still ends without playing, as it did: the stitcher's mask pass publishes the
