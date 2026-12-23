@@ -11,17 +11,22 @@ import tempfile
 
 import yaml
 
-from AmdProgramLifecycleTest import clean_environment, scoreboard_corners, telemetry_run, write_scoreboard_corners
+from AmdProgramLifecycleTest import (SCOREBOARD_SELECTOR, clean_environment, dialogue, scoreboard_corners, selector,
+                                     telemetry_run, write_scoreboard_corners)
+
+
+def launch(cli, game, start, *extra, width=2048, scoreboard="0"):
+    return [cli, "-g", game.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+            "--start-time=" + start, "-t=0.25",
+            "--options=stitching.control_point_matcher=akaze-hamming,stitching.control_point_filtering.epipolar_ransac=true,"
+            "stitching.control_point_filtering.homography_consistency=true,pipeline.hmstitcher.calibration-frame-count=1,"
+            f"stitching.max_output_width={width},stitching.rink_mask_frame_time=-00:00:01,telemetry.enabled=0,"
+            "pipeline.hmplaycropper.show-scoreboard=" + scoreboard,
+            "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml", *extra]
 
 
 def run(cli, game, start, env, *extra, succeeds=True, width=2048, scoreboard="0"):
-    command = [cli, "-g", game.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
-               "--start-time=" + start, "-t=0.25",
-               "--options=stitching.control_point_matcher=akaze-hamming,stitching.control_point_filtering.epipolar_ransac=true,"
-               "stitching.control_point_filtering.homography_consistency=true,pipeline.hmstitcher.calibration-frame-count=1,"
-               f"stitching.max_output_width={width},stitching.rink_mask_frame_time=-00:00:01,telemetry.enabled=0,"
-               "pipeline.hmplaycropper.show-scoreboard=" + scoreboard,
-               "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml", *extra]
+    command = launch(cli, game, start, *extra, width=width, scoreboard=scoreboard)
     result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, env=env, timeout=900)
     if (result.returncode == 0) != succeeds:
@@ -164,14 +169,37 @@ def main():
 
         # An ordinary Play changing only the sampled mask frame keeps the solved alignment. This one draws
         # the scoreboard, which nobody has chosen corners for: it plays on the shared graph, whose cropper is
-        # the one that asks. HM_NO_SCOREBOARD=1 has it ask nobody and save the four zeros.
+        # the one that asks, at the first picture of the Program that follows the calibration. The restart is
+        # acknowledged when the selector opens, as the desktop closes its calibration dialog on that
+        # acknowledgement: the first pair is the operator's to release, and the operator here answers only
+        # once the acknowledgement is in.
         unattended = dict(env, HM_NO_SCOREBOARD="1")
         shared_graph = "HSTREAM_HIGH_BIT_DEPTH mode=forced-on "
         zeros = [[0, 0]] * 4
+        chosen = [[100, 20], [300, 20], [300, 120], [100, 120]]
         assert scoreboard_corners(config) is None, scoreboard_corners(config)
-        retimed = run(cli, game, start, unattended, "--options=stitching.rink_mask_frame_time=-2", scoreboard="1")
+        acknowledged = []
+
+        def page(line):
+            if line.startswith("HSTREAM_CALIBRATION stage=playback-restart status=complete "):
+                acknowledged.append(line)
+            return SCOREBOARD_SELECTOR.search(line)
+
+        def operator(found):
+            assert acknowledged, "The restart was not acknowledged before the operator answered the selector"
+            code, body = selector(found, "/save", points=chosen)
+            assert code == 200, (code, body[:200])
+
+        attended = {name: value for name, value in env.items()
+                    if name not in ("HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH")}
+        code, lines, taken = dialogue(
+            launch(cli, game, start, "--options=stitching.rink_mask_frame_time=-2", scoreboard="1"), attended,
+            [(page, operator)], limit=900)
+        retimed = "".join(lines)
+        assert code == 0 and taken == 1, (code, taken, retimed[-6000:])
+        assert not (game / "_hockeymon/game-operation.yaml").exists(), "Game still owned after CLI exit"
         assert check_restart(retimed) > 0
-        assert shared_graph in retimed and scoreboard_corners(config) == zeros, (
+        assert shared_graph in retimed and scoreboard_corners(config) == chosen, (
             scoreboard_corners(config), retimed[-3000:])
         saved = yaml.safe_load(config.read_text())
         calibration = saved["hstream_ui"]["stitching_calibration"]
