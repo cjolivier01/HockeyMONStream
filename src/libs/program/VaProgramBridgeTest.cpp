@@ -114,11 +114,23 @@ struct Graph {
     gst_segment_init(&segment, GST_FORMAT_TIME);
     Event(gst_event_new_segment(&segment));
   }
-  void Play(int width = 72, int height = 48) {
+  void Play(int width = 72, int height = 48, int rate_n = 25, int rate_d = 1) {
     Check(gst_element_set_state(graph, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE, "play branch");
     Event(gst_event_new_stream_start("test"));
-    auto* caps = gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,framerate=25/1,colorimetry=1:1:5:1");
-    gst_caps_set_simple(caps, "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, nullptr);
+    auto* caps = gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,colorimetry=1:1:5:1");
+    gst_caps_set_simple(
+        caps,
+        "width",
+        G_TYPE_INT,
+        width,
+        "height",
+        G_TYPE_INT,
+        height,
+        "framerate",
+        GST_TYPE_FRACTION,
+        rate_n,
+        rate_d,
+        nullptr);
     Event(gst_event_new_caps(caps));
     gst_caps_unref(caps);
     Segment();
@@ -329,6 +341,56 @@ void Archive(bool moved) {
       (moved ? "archive did not read its audio from the new origin: " : "archive missing recorded audio: ") +
           std::to_string(energy));
 }
+// A paced preview presents a picture once it has the audio up to the picture's end, and the bridge gives each
+// picture all of that with the picture. At 60000/1001 pictures a second a picture is 800.8 samples of 48 kHz
+// long. From an origin six tenths of a sample past a sample, the samples up to the one nearest the first
+// picture's end are 800, which end 16.7 us before the picture does: given those alone, the picture waits for
+// the next one's audio. No second picture is given here, and the one given is drawn: at the timeline's
+// start, and after a seek to another such place. It draws offscreen, into no window, and plays to the null
+// device the test defines.
+void PacedAudio() {
+  hm::media::test::Directory dir;
+  const auto chapter = dir.path / "camera.mp4";
+  hm::media::test::Chapter(chapter, "red", "0");
+  const auto display = Take(VaOffscreenDisplay::Create(Take(hm::gpu::VaOutputPool::RenderNodeForDevice(0))));
+  auto config = Config();
+  config.kind = VaProgramSinkKind::kPreview;
+  config.realtime = true;
+  config.gl_context = display->context();
+  config.video.fps_n = 60000;
+  config.video.fps_d = 1001;
+  config.audio = VaProgramAudioConfig{
+      {48000, 2},
+      4096,
+      192000,
+      "hstream_null",
+      false,
+      hm::gst::PacedPlaybackSettings{16683, 4170, 0, 64, 3 * GST_SECOND, 1, 16384, 2, 3 * GST_SECOND}};
+  // 12,500 ns is six tenths of a sample.
+  const GstClockTime first = 12500, second = 20 * GST_MSECOND + 12500;
+  const VaBridgeAudio track{{5 * GST_SECOND, 1024 * 1024, 4096}, {chapter}, first};
+  Graph graph;
+  auto bridge = Take(VaProgramBridge::Create(graph.branch, config, hm::gpu::RgbResizeFilter::kArea, track));
+  graph.Play(72, 48, 60000, 1001);
+  const auto drawn = [&](const char* what) {
+    // The mapping gives a picture up after three seconds without its audio, and the preview fails then.
+    const auto deadline = std::chrono::steady_clock::now() + 6s;
+    while (!Take(bridge->PreviewReady()) && std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(10ms);
+    Check(Take(bridge->PreviewReady()), what);
+  };
+  graph.Push(Frame(0));
+  drawn("a paced preview did not draw a picture with the picture's own audio");
+  const auto sequence = gst_util_seqnum_next();
+  Ok(bridge->BeginSeek(sequence));
+  Ok(bridge->SetAudioOrigin(second));
+  graph.Flush(sequence);
+  Check(!Take(bridge->PreviewReady()), "a seek kept the old timeline's picture as the new one's");
+  graph.Push(Frame(0));
+  drawn("a paced preview did not draw the first picture after a seek with that picture's own audio");
+  graph.Event(gst_event_new_eos());
+  Ok(bridge->Wait());
+}
 // Exercise selection from the effective config through a real encoder branch.
 // The Stitched preview and a source channel's: a preview of the whole
 // panorama, or of one camera's picture, that converts nothing while it is
@@ -527,6 +589,18 @@ int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   try {
     Check(argc == 2, "Expected baseline YAML");
+    // The paced preview plays to ALSA's null device behind a wrapper that offers linear PCM alone, as
+    // va_program_sink_test's does: GStreamer 1.24 does not finish probing the bare one.
+    hm::media::test::Directory sound;
+    const auto devices = sound.path / "asound.conf";
+    Check(
+        g_file_set_contents(
+            devices.c_str(),
+            "</usr/share/alsa/alsa.conf>\npcm.hstream_null { type linear slave { pcm null format S16_LE } }\n",
+            -1,
+            nullptr),
+        "write the test's ALSA devices");
+    g_setenv("ALSA_CONFIG_PATH", devices.c_str(), TRUE);
     const YAML::Node empty(YAML::NodeType::Map);
     const auto topology = YAML::Load("sink7: {type: 10, sink-id: 7, enc-type: 0, output-file: mobile.mp4}");
     const auto effective = Take(
@@ -545,6 +619,7 @@ int main(int argc, char** argv) {
       CancelPreroll();
       Archive(false);
       Archive(true);
+      PacedAudio();
       ConfiguredMobile(effective);
       HiddenPreview(true);
       HiddenPreview(false);

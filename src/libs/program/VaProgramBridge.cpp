@@ -10,6 +10,7 @@
 #include "hstream/src/libs/common/PackedFrameColor.h"
 #include "hstream/src/libs/common/PreviewOverlayMeta.h"
 #include "hstream/src/libs/dsbase/SdkEnumCode.h"
+#include "hstream/src/libs/media/AudioCoverage.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/VaSinkConversion.h"
 
@@ -152,6 +153,16 @@ struct VaProgramBridge::Impl {
   // kept and answered as the refusal above. A refusal by the sink stays one.
   absl::Status Soft(const absl::Status& status) {
     return !absl::IsFailedPrecondition(status) && KeepFailure(status) ? FailedAnswer() : status;
+  }
+
+  // Where the recorded track is read to for the picture that ends `end` after the timeline's first one began.
+  // A paced preview presents a picture once it has the audio up to the picture's end, so it is given every
+  // sample that begins before that end (media/AudioCoverage.h). Every other output keeps the sample nearest
+  // the end: an archive holds the same audio whichever preview plays beside it.
+  int64_t AudioUntil(GstClockTime end, GstClockTime offset) const {
+    if (config.kind == VaProgramSinkKind::kPreview && config.realtime)
+      return media::CoveringAudioWatermark(first + offset, end, audio->format().rate);
+    return first + offset + end;
   }
 
   absl::StatusOr<Buffer> Convert(
@@ -308,7 +319,7 @@ struct VaProgramBridge::Impl {
       return pushed;
     ++frames;
     while (audio) {
-      auto pcm = audio->ReadUntil(pts + duration + offset);
+      auto pcm = audio->ReadUntil(AudioUntil(pts - first + duration, offset));
       if (!pcm.ok())
         return pcm.status();
       if (!*pcm)
