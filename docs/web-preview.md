@@ -181,6 +181,21 @@ retain their existing transaction timing; browser admission still requires a
 fresh matching frame. Full-size paired Qt/browser and hardware qualification
 must verify regeneration latency, cancellation and repeated-angle presentation.
 
+The stitcher announces a mask it makes for a live rotation with the records of
+a launch's calibration: `HSTREAM_CALIBRATION stage=rink-mask status=started`,
+then, for the first mask a stitcher makes, `stage=rink-mask status=complete`
+and `stage=calibration status=complete`. A later rotation of the same run
+prints the start alone, because a stitcher reports one completion. Neither
+application restarts playback for such a mask, so no `stage=playback-restart`
+record follows: the NVIDIA application drops the completion of a stitcher that
+holds no calibration run generation as stale. A reader that keeps a dialog up
+for a started stage, or waits for a restart after `calibration complete`, must
+not do so for a rotation of its own. The desktop leaves these records to the
+rotation it sent (`docs/hstream-ui-e2e-testing.md`). HockeyMONWeb's supervisor
+still turns them into its calibration progress: a first rotation in a run that
+has not restarted before leaves the page's dialog at "Restarting playback",
+and a second one leaves it at the ice surface, until the run ends.
+
 `PreviewRouteOwner` owns logical route selection and its operation generation.
 The desktop CLI registers its existing gates and renderer callbacks, retaining
 the legacy `HSTREAM_PREVIEW` acknowledgments. Selection closes ingress before

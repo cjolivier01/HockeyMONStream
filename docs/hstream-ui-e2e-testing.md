@@ -528,6 +528,59 @@ and pending receipts do not satisfy publication.
 `HSTREAM_UI_TEST_TELEMETRY_RECEIPT_ONLY=1` runs the CPU acceptance fixtures without
 launching a window or pipeline.
 
+### The Rotation control during Play
+
+Turning the Rotation control during Play gives the stitcher a new output
+epoch, and the stitcher makes the turned output's rink mask in the running
+graph: about ten seconds on an RTX 4090, during which no frame leaves it. It
+announces that mask with the records of a launch's calibration:
+`HSTREAM_CALIBRATION stage=rink-mask status=started`, then, for the first mask
+a stitcher makes, `stage=rink-mask status=complete` and `stage=calibration
+status=complete`. A later turn of the same run prints the start alone. No
+runner restarts playback for it, so no `stage=playback-restart` record
+follows; the NVIDIA application drops the stitcher's completion as stale.
+
+The window leaves those records to the rotation. Once the runner has
+acknowledged a `stitched-output-epoch` the window sent, and while one is
+written and not yet answered, a `started` or `complete` record of the stages
+`rink-mask` and `calibration` claims no calibration, opens no progress window
+and waits for no restart. That holds until the next launch, because the same
+stitcher goes on making a mask for every later turn. The runtime log says
+`the pipeline is making the turned output's rink mask; playback continues
+without a restart`. Stop then asks about publication as during any Play and
+finishes the runner with `q`, and a run left to its end is published. A
+`failed` record is still claimed and reported in the progress window, at the
+rink-mask stage. Everything else is read as before: records of other stages,
+the same records in a run whose Rotation control was not turned or whose turn
+the runner rejected, and every record while a calibration is pending. Those
+are claimed, shown in the progress window and held until
+`stage=playback-restart status=complete`.
+
+`HSTREAM_UI_TEST_ROTATION_MASK_ONLY=1` runs the CPU regression alone. The fake
+runner prints the stitcher's records around its acknowledgment of the epoch
+(`@test-stitcher-records`), and the case covers a first and a second turn, a
+record printed before the acknowledgment, Stop with publication while the mask
+is being made, a run left to its end, a failing mask, the same records with no
+turn and after a rejected turn, and a turn made while a launch's calibration
+waits for its restart.
+
+`HSTREAM_UI_E2E_LIVE_ROTATION=1` is the hardware case, with whichever runner
+the build launches. `HSTREAM_UI_E2E_GAME_ID` names a private copy of a
+calibrated game and `HM_GAME_DIR` its root; Qt's offscreen platform is enough,
+because the case plays with DriveGPT capture, no video output and Render video
+off. Once frames flow it turns the control by two degrees and requires the
+control applied, the turned output's mask, playback after it, no pending
+calibration, no wait for a restart and no progress window at each of those
+points, and at Stop the publication offered, the runner drained and the exact
+telemetry receipt complete. `=twice` turns a second time once the first mask
+is made. `=0` is the same Play and Stop without the turn. `=mask` clicks Stop
+while the mask is being made and requires only that the window offers the
+publication: the NVIDIA application gives the end of the stream five seconds
+(`PipelineApplication::stopPipeline`), the mask takes longer, and that run
+ends as failed with its working files and manifest retained. Each
+`LIVE_ROTATION` line the case prints says what the window made of the runner's
+records up to that point.
+
 ## Evidence retained
 
 The artifact directory contains:

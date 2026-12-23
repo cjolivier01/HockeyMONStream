@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -506,6 +506,25 @@ already had them.
   Two more tests of this kind passed in all of those suites and are named
   elsewhere in this document: `stitching_experiment_dialog_test` above, and
   `preview_rtp_gate_test` under [Per-PR gates](#per-pr-gates).
+- **After a rotation during Play the desktop took the turned output's rink
+  mask for a calibration found in the running pipeline.** The stitcher
+  announces that mask with the records of a launch's calibration, and the
+  window claimed one from them: it opened its progress window and waited for a
+  playback restart that no runner sends for a rotation, and a Stop from there
+  published nothing. With the real window and the NVIDIA runner on the RTX
+  4090, master read `publication-offered=0 published=0` after one turn of the
+  control; the rotation work measured the same with the ROCm runner on the
+  Radeon 780M. The window now leaves a mask made under its own rotation to the
+  rotation, and the same Play publishes after one turn and after two
+  (`docs/hstream-ui-e2e-testing.md`). Two things remain. HockeyMONWeb's
+  supervisor reads the same records in `stream/interactive.py`: a first turn
+  in a run that has not restarted before leaves the page's dialog at
+  "Restarting playback", and a second turn leaves it open at the ice surface.
+  It is not changed here. And a Stop with publication during the seven to ten
+  seconds the mask takes is not published on NVIDIA: the application gives the
+  end of the stream five seconds (`PipelineApplication::stopPipeline`), the
+  stitcher is still in its mask, and the run ends as failed with its working
+  files and manifest retained.
 - **`parity-qt-latency-experiment` is a local branch with one commit
   (`6c261f7e7`) and no pull request**, in the checkout `~/src/hstream` on the
   development hosts' shared home. It defers the AMD sink's latency queries
