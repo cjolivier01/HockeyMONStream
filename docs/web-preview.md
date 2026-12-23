@@ -184,19 +184,41 @@ must verify regeneration latency, cancellation and repeated-angle presentation.
 The stitcher announces a mask it makes for a live rotation with the records of
 a launch's calibration: `HSTREAM_CALIBRATION stage=rink-mask status=started`,
 then, for the first mask a stitcher makes, `stage=rink-mask status=complete`
-and `stage=calibration status=complete`. A later rotation of the same run
-prints the start alone, because a stitcher reports one completion. Neither
-application restarts playback for such a mask, so no `stage=playback-restart`
-record follows: the NVIDIA application drops the completion of a stitcher that
-holds no calibration run generation as stale. A reader that keeps a dialog up
-for a started stage, or waits for a restart after `calibration complete`, must
-not do so for a rotation of its own. The desktop leaves these records to the
-rotation it sent (`docs/hstream-ui-e2e-testing.md`). HockeyMONWeb's supervisor
-reads the records itself, in `stream/interactive.py`, and turned them into
-calibration progress: a first rotation in a run that had not restarted before
-left the page's dialog at "Restarting playback", and a second one left it at
-the ice surface, until the run ended. Its companion change gives the supervisor
-the same rule for a rotation of the page's (`rotation_applied`).
+and `stage=calibration status=complete`. A later rotation that the same
+stitcher takes prints the start alone, because a stitcher reports one
+completion; a seek that rebuilds the pipeline brings a new stitcher, which
+reports its first mask's completion again. Neither application restarts
+playback for such a mask, so no `stage=playback-restart` record follows: the
+NVIDIA application drops the completion of a stitcher that holds no
+calibration run generation as stale. A reader that keeps a dialog up for a
+started stage, or waits for a restart after `calibration complete`, must not
+do so for a rotation of its own. Three readers take these records.
+
+The desktop leaves them to the rotation it sent, and claims a `failed` one at
+the rink-mask stage (`docs/hstream-ui-e2e-testing.md`).
+
+HockeyMONWeb's supervisor reads the records itself, in
+`stream/interactive.py`, and turned them into calibration progress: a first
+rotation in a run that had not restarted before left the page's dialog at
+"Restarting playback", and a second one left it at the ice surface, until the
+run ended. https://github.com/cjolivier01/HockeyMONWeb/pull/252 gives the
+supervisor the desktop's rule for a rotation of the page's
+(`rotation_applied`): it opens no progress for them and reads a `failed` one
+as the rink-mask stage's.
+
+The failure analyzer (`stitching/CalibrationFailure`) is not changed. It keeps
+a `rink-mask started` that no completion follows, which is every mask after a
+stitcher's first and a first one that is cut short. The two interfaces use it
+differently, so they differ when a run ends failed after such a record,
+whatever made it fail: a mask that ends its runner with no `failed` record, a
+Stop with publication that the runner does not finish, the web's processing
+time limit. The window reports a calibration's failure only for one it has
+claimed, and here it has claimed none: the operator has the transport's error
+state and the log. The web supervisor runs the analyzer over the whole log of
+an interactive run that ends failed and was not cancelled, and the page then
+reports a failed calibration at "Find the ice surface". A stitcher that
+announced nothing of a calibration for a mask made by a playback instance
+would end that difference, and leave the two readers' rules nothing to match.
 
 `PreviewRouteOwner` owns logical route selection and its operation generation.
 The desktop CLI registers its existing gates and renderer callbacks, retaining
