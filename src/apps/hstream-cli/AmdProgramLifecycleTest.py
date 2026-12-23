@@ -543,8 +543,10 @@ def runner_variable_case(cli, game, start, directory, case, opt_in):
     A launch whose variable is neither `default` nor `streaming` ends with the variable's name before it reads
     the game. The case holds the game's ownership lock for that launch: a launch reads the saved configuration
     under that lock and claims the game under it, so one that refused the variable only after either is seen
-    waiting at the lock, and the case fails. It fails as well if the claim file is there at any moment of that
-    launch. With `default` the launch runs as it does without the variable.
+    waiting at the lock, and the case fails. The held lock is what keeps a claim out. The case also looks for
+    the claim file, every 20 ms while that launch runs and once after it, and fails if it is there then; a
+    claim written without the lock and gone between two looks is not seen.
+    With `default` the launch runs as it does without the variable.
     With `streaming` the standard CLI prints `HSTREAM_AMD_RUNNER` once and its frame records are the shared
     graph's, without counts. The opt-in binary, whose runner the variable does not choose, never prints it.
     """

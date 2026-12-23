@@ -3781,11 +3781,16 @@ default runner has the Program channel and the Players layer alone.
 ### Asking the standard CLI for the shared graph
 
 `HSTREAM_AMD_PROGRAM_RUNNER` asks one launch of the ROCm CLI for a Program
-runner. `streaming` selects the shared graph, and the standard CLI then
-prints `HSTREAM_AMD_RUNNER runner=streaming
-selected-by=HSTREAM_AMD_PROGRAM_RUNNER` once, so that an export someone forgot
-shows in the run's output. `default`, an empty value and no variable ask for
-nothing, and none of them forces the default runner: the opt-in binary runs
+runner. `streaming` selects the shared graph. The standard CLI prints
+`HSTREAM_AMD_RUNNER runner=streaming
+selected-by=HSTREAM_AMD_PROGRAM_RUNNER` once, as soon as it has read that
+value, so that an export someone forgot shows in the run's output. Every
+launch of the standard CLI that reads `streaming` prints it: a Program
+launch, also one that telemetry would have sent to the shared graph anyway, a
+calibration-only launch, which runs no Program runner, and a launch that is
+refused afterwards. The opt-in binary never prints it. `default`, an empty
+value and no variable ask for nothing, and none of them forces the default
+runner: the opt-in binary runs
 the shared graph, and the standard CLI runs it where the run records
 telemetry and the default runner otherwise. Any other value fails a Program
 launch, and a calibration-only one, by the variable's name, in either binary,

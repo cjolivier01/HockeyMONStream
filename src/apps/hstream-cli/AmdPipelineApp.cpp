@@ -783,7 +783,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const bool streaming_requested =
       Take(hm::program::StreamingRunnerRequested(std::getenv(hm::program::kProgramRunnerVariable))) ||
       kStreamingByDefault;
-  // Where the variable made the choice the run says so, once: an export someone forgot shows in its output.
+  // The standard CLI says once that the variable asked for the shared graph, so that an export someone forgot
+  // shows in the output. It says so here, as soon as the variable is read, and so for every launch that comes
+  // this far under `streaming`: one that telemetry would have sent to the shared graph anyway, a
+  // calibration-only one, which runs no Program runner, and one that is refused below.
   if (streaming_requested && !kStreamingByDefault)
     g_print("HSTREAM_AMD_RUNNER runner=streaming selected-by=%s\n", hm::program::kProgramRunnerVariable);
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||

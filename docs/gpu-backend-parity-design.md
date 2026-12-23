@@ -447,10 +447,11 @@ column is another model, CrowdHuman at FP16, which the launch names:
 | Shared graph, the desktop's structural file | 6,057 MiB | 5,869 to 5,940 MiB in four runs |
 | Shared graph, the first-party file | 5,645 MiB | 5,433 MiB |
 
-Each run's MIGraphX cache record names the detector it compiled, and the two
-structural files gave one key in each column. The first-party file's single
-buffers leave the shared graph 250 MiB above the default runner with the
-baseline's detector and 251 with the other.
+The shared graph's rows were measured twice. In the second measurement each
+run's MIGraphX cache record carries the key of the compiled detector it
+loaded, and the two structural files gave one key in each column. The
+first-party file's single buffers leave the shared graph 250 MiB above the
+default runner with the baseline's detector and 251 with the other.
 
 What stands between the shared graph and the default:
 
@@ -504,6 +505,13 @@ What stands between the shared graph and the default:
   CLI. The streaming list's cases still carry `-t=20` from when the runner
   needed a finite run; the desktop's Play has no limit, and the desktop's case
   and `source_eos` are what run without one.
+- **The previews' budget in the lifecycle list.** Its preview cases name the
+  low-memory budget of 32 MiB for both memory profiles, so that one list
+  expects the same sizes on either card: 1192x670 for Program and for a
+  camera, 1778x468 for the panorama. At master, where they named none, the
+  780M showed 3840x2160, 7102x1874 and 4864x2736 under the ordinary 512 MiB.
+  Only a launch that names no budget still plays a preview under the ordinary
+  one, and among these checks that is the desktop's case.
 - **Desktop coverage.** The desktop's case covers, on the shared graph, the
   Program preview with its Render and Players controls, the Play and Rink
   layers, the Stitched and first-camera channels, both archives through
