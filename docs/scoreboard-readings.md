@@ -21,7 +21,8 @@ GPU drawing budget, including room for penalty rows.
 
 The bundled layouts are **Blaine Super Rink #1** (`blaine-super-rink-1`),
 **City National** (`city-national`), **Dublin Iceland** (`dublin-iceland`),
-**Eagles** (`eagles`) and **Vallco** (`vallco`). Select one for recorded or
+**Eagles** (`eagles`), **Sharks Ice** (`sharks-ice`), **Sharks Ice Fremont**
+(`sharks-ice-fremont`) and **Vallco** (`vallco`). Select one for recorded or
 live playback in Program or in `_hockeymon/config.yaml`.
 
 ```yaml
@@ -45,6 +46,46 @@ the clock's seconds and tenths and in the penalty seconds, scores up to 5 and
 periods 1 to 3. Neither reached a score of 10: the tens position of each score
 is placed by its display's pitch and has not been seen lit.
 [Vallco](#vallco) has what the layout reads over a game.
+
+Sharks Ice has two layouts, because its two arenas have boards of one family
+that are not laid out alike. **Sharks Ice** is the board at Sharks Ice San
+Jose, measured on `sharks-14-p1`, and **Sharks Ice Fremont** the one at Sharks
+Ice Fremont, measured on `blackhawks-p3`. Both boards show Home and Guests
+scores, a four-digit game clock with the period under it and two penalty clocks
+at each end. Neither shows shots or penalty player numbers. Both layouts are
+800 by 200 and were measured with the four corners on the outline of the
+blue cabinet, so mark the corners there. In those frames the period digit
+stands at (471, 115) in San Jose and at (454, 126) in Fremont, the clock's
+third digit starts 69 after its second in San Jose and 64 in Fremont, and the
+away score's last digit starts at 609 and at 587. A number has one display in a
+layout, so one layout cannot read both boards.
+
+Each display has one digit size and one pitch in both: four clock digits 80
+high at a pitch of 48, 41 wide in San Jose and 39 in Fremont; two score digits
+of 45 by 88 per side, 54 apart; three penalty digits per row, 28 by 62 in San
+Jose and 26 by 64 in Fremont, with the second row 114 and 113 below the first.
+The colon lamps of the San Jose clock are 6 wide and its decimal lamp 9, where
+the other lamps of both layouts are 7. That board's decimal lamp is dim. With
+every lamp 7 wide, the two vertical strokes of the digit beside it scored as a
+colon within an eighth of the lamp's own score on one frame in seven of the
+last minute, and such a frame does not register. With these boxes it is one
+frame in sixty-six. A 24-pixel search around the clock's lamps follows either
+board, and each penalty row follows its own colon.
+
+The two games showed every numeral in the clock's minutes, seconds and tenths
+and in the penalty seconds, periods 1 to 3, penalty minutes 0 to 2, and scores
+0 to 5 for the home side in San Jose and 0 to 6 and 0 to 2 in Fremont. San
+Jose's away score stayed 0 for the whole game. Neither game reached a score of
+10 and neither lit a second penalty row: the tens position of each score is
+placed one pitch to the left of its ones, the second rows by the dark windows
+under the first, and none of them has been seen lit. The San Jose layout rests
+on one sheet there. A second game on that sheet, `sharks-12-1-r4`, shows the
+same board. The other sheets have not been filmed.
+No rink has a default layout until a library assigns one: use **Use as this
+rink's default** to give **Sharks Ice** to the `sharks-ice` rink and **Sharks
+Ice Fremont** to `fremont`. A personal layout that a library already holds
+under the identifier `sharks-ice` stays in the list beside the bundled one and
+stays editable. [Sharks Ice](#sharks-ice) has what the layouts read over a game.
 
 Blaine Super Rink #1 uses the saved
 four-corner selection in `naphl-jax-a`, including the **SUPER RINK** header.
@@ -285,7 +326,7 @@ scripts/read_scoreboard.py board.png --whole-board --layout configs/scoreboard-l
 
 Each line has schema `hstream-scoreboard-reading-v1`, the layout name,
 `time_ns` and a `fields` object. For example, a game clock reading of 7:43
-has the value `{"display":"7:43","milliseconds":463000}`. All five bundled layouts read
+has the value `{"display":"7:43","milliseconds":463000}`. All seven bundled layouts read
 final-minute tenths. The Eagles recording shows `43.9` and `22.6`. City
 National also displays `0.0` at zero.
 
@@ -610,6 +651,53 @@ readings of a 15 s Program run. On a copy of the game without corners the
 same run opened the selector, and with the corners chosen there every field
 was right except the clock on the first two readings, which come from pairs
 stitched before the selection.
+
+### Sharks Ice
+
+`sharks-14-p1` is 87 minutes at Sharks Ice San Jose and `blackhawks-p3` 91
+minutes at Sharks Ice Fremont, both filmed in 10 bits at 59.94 frames a second.
+Every sixth frame of each was read by the reader's kernel and rules outside
+Program, one read each 100 ms, with the corners on the board's outline: 52,083
+readings in San Jose and 54,369 in Fremont. Each was compared with what the
+board showed from 0.2 s before it to itself. That reference is the runs of
+reads that agree, with a detector of lit displays that reads no digit. Forty
+board pictures of each game, read by eye, agreed with it on 239 of 239 legible
+values in San Jose and on 238 of 240 in Fremont, where the other two are
+tenths digits caught while they changed.
+
+| Field | San Jose: right | Wrong | Lit and not read | Fremont: right | Wrong | Lit and not read |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Game clock, minutes and seconds | 47,050 | 0 | 0 | 48,220 | 0 | 0 |
+| Game clock, tenths | 4,408 | 0 | 89 | 5,994 | 0 | 2 |
+| Home score | 52,083 | 0 | 0 | 54,218 | 0 | 0 |
+| Away score | 52,083 | 0 | 0 | 54,218 | 0 | 0 |
+| Period | 48,679 | 0 | 3 | 48,798 | 0 | 4 |
+| Home penalty clock 1 | 7,819 | 0 | 78 | 539 | 0 | 1 |
+| Away penalty clock 1 | 3,639 | 0 | 2 | 7,080 | 0 | 2 |
+
+The rows do not add up to the readings. The reference has no value for the
+clock on 536 readings in San Jose and 153 in Fremont, a penalty row is dark
+for most of a game and the period between periods, and the Fremont board was
+switched off for the last 15 s of the recording. No dark display was read as
+lit. A number stays published for up to a second after its display goes dark,
+which is the filter's hold and not a read: 13 readings of the period in San
+Jose and 28 in Fremont, and 7 of each score when the Fremont board went off.
+No second penalty row lit in either game.
+
+Of San Jose's 89 unread readings in tenths, 27 were reads that gave no value
+and 8 that gave another value. The other 54 read the right value, and the
+model of a clock in tenths did not publish them: it runs on three values that
+agree, and at one read each 100 ms a value gets one read where Program takes
+six in the last minute, so one failed read stops it for several readings. The
+home penalty row there is the smallest display of either game, its digits
+about 18 by 38 camera pixels: 61 of its 78 unread readings gave no value, in
+23 runs of at most 1.9 s. The other unread readings of both games are single
+readings as a display changed.
+
+Neither camera held still. Over the game the clock's lamps put the San Jose
+board up to 12 pixels from the boxes, and more than 3 pixels on one reading in
+four; the Fremont board up to 6 pixels, and more than 3 on one reading in
+twenty.
 
 ### Dublin Iceland and GSE footage
 

@@ -20,6 +20,7 @@
 
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 struct HStreamWindowTestAccess {
   static QString replaceConfigRoot(HStreamWindow& window, const QString& path) {
@@ -360,7 +361,7 @@ int main(int argc, char** argv) {
     Check(QDir().mkpath(QFileInfo(catalogPath).absolutePath()), "Cannot make catalog directory");
     Write(
         catalogPath,
-        R"({"version":1,"layouts":{"vallco":{"schema":"hstream-scoreboard-layout-v1","name":"Vallco","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}}},"rinks":{"sharks-ice":"eagles"}})");
+        R"({"version":1,"layouts":{"vallco":{"schema":"hstream-scoreboard-layout-v1","name":"Vallco","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}},"sharks-ice":{"schema":"hstream-scoreboard-layout-v1","name":"sharks-ice","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}},"sharks-ice-copy":{"schema":"hstream-scoreboard-layout-v1","name":"Sharks Ice","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}}},"rinks":{"sharks-ice":"eagles"}})");
     HStreamWindowTestAccess::reload(window);
     auto* rink = Find<QComboBox>(window, "stitchRinkConfigurationCombo");
     rink->setCurrentIndex(rink->findData("sharks-ice"));
@@ -374,6 +375,30 @@ int main(int argc, char** argv) {
     const auto factoryBlaine = layout->findData("blaine-super-rink-1");
     Check(factoryBlaine >= 0 && layout->itemText(factoryBlaine) == "Blaine Super Rink #1",
           "Blaine Super Rink #1 factory layout unavailable");
+    // A library that saved a layout as "sharks-ice" before a package shipped Sharks Ice under that identifier
+    // keeps it beside the factory layout. The two names differ, so neither needs a mark; a personal layout
+    // that has the factory layout's name gets one.
+    const auto factorySharks = layout->findData("sharks-ice"), factoryFremont = layout->findData("sharks-ice-fremont");
+    // By identifier, which the browser's list follows: by file name sharks-ice.json comes second.
+    Check(
+        factorySharks >= 0 && layout->itemText(factorySharks) == "Sharks Ice" && factoryFremont == factorySharks + 1 &&
+            layout->itemText(factoryFremont) == "Sharks Ice Fremont",
+        "The Sharks Ice factory layouts are unavailable or out of order");
+    const auto ownSharks = layout->findData("managed:sharks-ice"),
+               namedSharks = layout->findData("managed:sharks-ice-copy");
+    Check(
+        ownSharks > factoryFremont && layout->itemText(ownSharks) == "sharks-ice" && namedSharks > factoryFremont &&
+            layout->itemText(namedSharks) == "Sharks Ice (personal)",
+        "A factory layout hid or renamed the personal layout saved under its identifier");
+    for (const auto& [choice, label] :
+         {std::pair<QString, QString>{"managed:sharks-ice", "sharks-ice"}, {"sharks-ice", "Sharks Ice"}}) {
+      layout->setCurrentIndex(layout->findData(choice));
+      Check(HStreamWindowTestAccess::save(window), "Could not save a Sharks Ice layout selection");
+      HStreamWindowTestAccess::reload(window);
+      Check(
+          layout->currentData() == choice && layout->currentText() == label,
+          "A reload confused the factory layout and the personal layout that share an identifier");
+    }
     layout->setCurrentIndex(layout->findData("managed:vallco"));
     Check(
         layout->currentText() == "Vallco (personal)" && HStreamWindowTestAccess::save(window),
