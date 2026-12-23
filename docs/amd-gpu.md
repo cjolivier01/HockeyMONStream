@@ -1699,11 +1699,15 @@ owner, and wants status 130 and 1, no failed record and the game released.
 The stopped row above expects a stop that the window does not log as a
 failure. On the RX 9060 XT the test and the row fail with the launcher's
 condition put back, and the test's owner step fails when the launcher no
-longer keeps the stop its calibration read. The launcher keeps it because
-the owner's record is read through a lock that does not wait, and a second
-look in the handler could miss a stop the calibration had acted on. SIGTERM,
-the parent's death, and that a cancellation nobody asked this launch for is
-still reported as a failure, are by the code.
+longer keeps the stop its calibration read, because the handler then knows
+of no stop. The launcher keeps it because the owner's record is read through
+a lock that does not wait, and a second look in the handler could miss a stop
+the calibration had acted on. No run holds that lock busy: the test records
+the stop itself, without the lock, so by the code a handler that looked a
+second time would pass it too. Also by the code alone: SIGTERM, the parent's
+death, and the two limits of the handler's condition, that an error whose
+status is not a cancellation is reported whatever stop is pending, and that a
+cancellation nobody asked this launch for is reported as a failure.
 
 Not covered here: a post-stitch rotation, which has its own pull requests
 ([https://github.com/cjolivier01/HockeyMONStream/pull/678](https://github.com/cjolivier01/HockeyMONStream/pull/678),

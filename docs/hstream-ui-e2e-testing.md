@@ -642,7 +642,10 @@ stopped or failed one. The header lists the plan's keys.
 The case needs `HSTREAM_UI_E2E_GAME_ID`, a private `HM_GAME_DIR` and a new
 `HSTREAM_UI_E2E_ARTIFACT_DIR`. It refuses an unset `HM_GAME_DIR`, with which the
 window would open the account's own game of that name, and
-`HSTREAM_UI_E2E_PREPARE_GAME`, which rewrites the game's metadata. Into the
+`HSTREAM_UI_E2E_PREPARE_GAME`, which rewrites the game's metadata. Both are
+refused before a window exists. The plan is read once the window has started,
+so a malformed one leaves in the root's game what any start of the desktop
+leaves there, the window's own empty lock files. Into the
 artifact directory it writes the game's configuration before the edit, after
 Save and after Play, the window's run log and `result.json`: what each control
 held after the edit, what Save did, how the run ended, the files the game held
@@ -656,15 +659,21 @@ of `played`, `calibration-failed`, `stopped-in-calibration`,
 `stop-reported-as-failure` (a stop the window then logged as a failed
 calibration: the runner reported its operator's Stop as a failure), `ended` (the
 run ended by itself before it had played `play_ms`), `no-progress` (two minutes
-without a new position), `timeout` (the plan's `timeout_ms`), `not-started` and
+after the calibration the run needed, or after Play where it needed none, it had
+not played `play_ms`; a position that still advances does not renew the two
+minutes), `timeout` (the plan's `timeout_ms`), `not-started` and
 `not-requested`. A problem of the plan or of the window, a malformed plan
 included, fails the case and is listed in `problems`.
 
 The case runs with `QT_QPA_PLATFORM=offscreen`, where the runner gets a fake
 sink and no host needs a display. Give it a private `XDG_CONFIG_HOME` and
-`XDG_STATE_HOME`: the desktop writes its settings under the first, and it and
-its runner open a diagnostics session under the second, where retention keeps
-the newest 24. It does not judge the calibration:
+`XDG_STATE_HOME`: the window writes its settings under the first, and its
+runner opens a diagnostics session under the second, where retention keeps
+the newest 24. Give an NVIDIA run a private `HSTREAM_RUNTIME_CACHE_DIR` as
+well: a run by hand without one stages `launch-*` directories of links under
+the account's `~/.hstream`, one for the window and one for its runner in each
+of `gst-plugin-path` and `runtime-lib-path`, and rewrites the plugin registry
+there. It does not judge the calibration:
 compare the game's projects, maps, seam and panorama before and after. A saved
 view that is kept reuses the alignment only while the game's solve settings are
 the saved ones, so the case changes nothing else before Save.
