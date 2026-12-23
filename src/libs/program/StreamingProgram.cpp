@@ -1249,6 +1249,14 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // bounds. The run is then as quiet as it gets once every frame the stitcher
   // has put out has been taken. Read with the mutex held.
   const auto quiet = [&] { return observed.epochs->pending() ? taken(observed.epochs->stitched()) : settled(); };
+  // The output is being turned from the moment the stitcher is given another
+  // until the outputs have taken every frame it put out before that output's
+  // first. Until then the cropper's next picture can be one of an output the
+  // run has left. Read with the mutex held.
+  const auto turning = [&] {
+    const auto before = observed.epochs->before_current();
+    return observed.epochs->pending() || observed.frames < before || (observed.program_end && observed.ended < before);
+  };
   // This thread's one wait for the outputs. It waits for the run to be quiet,
   // for as long as the run gives each of its waits, and ends early, with the
   // run not quiet, once `held` says that what the pairs wait for is the
@@ -1886,8 +1894,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // put back when a frame may already carry it. It is checked against the
   // game before anything is set (`AdmitLiveRotation`), and a refusal changes
   // nothing: the desktop then takes its authorization back.
-  const auto admit_rotation =
-      [&](const std::vector<PropertyAssignment>& assignments, bool* admitted, std::string* record) -> absl::Status {
+  const auto admit_rotation = [&](const std::vector<PropertyAssignment>& assignments,
+                                  bool selecting,
+                                  bool* admitted,
+                                  std::string* record) -> absl::Status {
     for (size_t index = 0; index < assignments.size(); ++index) {
       const auto& assignment = assignments[index];
       if (assignment.element != "hmstitcher0" || assignment.property != "stitched-output-epoch" ||
@@ -1901,6 +1911,16 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       if (paused)
         return refuse(
             absl::StatusCode::kFailedPrecondition, "the stitched output is not turned while the run is paused");
+      // The selector's page shows one stitched output, and the corners chosen
+      // on it are that output's: the selector refuses to save them for
+      // another, and that refusal ends the run. While the page is open, or is
+      // to open at the cropper's next picture, the output is not turned under
+      // it. Behind an open page the frames this epoch would wait for do not
+      // pass either.
+      if (selecting || selection.pending())
+        return refuse(
+            absl::StatusCode::kUnavailable,
+            "the stitched output is not turned while the scoreboard's corners are being chosen");
       const auto began = std::chrono::steady_clock::now();
       const auto rotation = AdmitLiveRotation(rotated, assignment.value);
       if (!rotation.ok())
@@ -2057,13 +2077,28 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                     (asks && takes_cropper_lock(assignment.element, assignment.property))))
                  status = absl::UnavailableError(
                      assignment.element + " " + assignment.property + ": the scoreboard selector is open");
+             // The selector opens at the cropper's next picture, and the
+             // corners chosen there are reported for the output the run is on.
+             // While that output is being turned the next picture can still
+             // be one of the output before it: the request is refused, and
+             // asked again once the turned output plays it is taken.
+             std::string selected_output;
+             if (status.ok() && asks) {
+               std::lock_guard lock(mutex);
+               if (turning())
+                 for (const auto& assignment : routed)
+                   if (is_cropper(assignment.element) && assignment.property == "scoreboard-reselect")
+                     status = absl::UnavailableError(
+                         assignment.element + " " + assignment.property + ": the stitched output is being turned");
+               selected_output = observed.epochs->current().generation;
+             }
              // A live rotation gives the stitcher another output. The runner
              // knows that output before a frame of it can leave the stitcher,
              // and forgets it again where the stitcher was not given it.
              bool admitted = false;
              std::string rotation_record;
              if (status.ok())
-               status = admit_rotation(routed, &admitted, &rotation_record);
+               status = admit_rotation(routed, asks, &admitted, &rotation_record);
              if (status.ok())
                status = ApplyRuntimeProperties(graph.get(), routed, r.runtime_property);
              if (!status.ok() && admitted) {
@@ -2090,7 +2125,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
                // next picture. From here until that selection has ended the
                // run treats the cropper as held.
                if (assignment.property == "scoreboard-reselect" && is_cropper(assignment.element))
-                 selection.Expect();
+                 selection.Expect(selected_output);
                g_print(
                    "runtime property %s %s=%s\n",
                    assignment.element.c_str(),

@@ -196,6 +196,31 @@ int main() {
       Check(epochs.Stitched(100, turned).ok() && !epochs.pending(), "The pending output's frame after a seek");
     }
     {
+      // How many frames the stitcher had put out before the output it is on now: the frames of the outputs
+      // the run has left, which its outputs take before the first picture of this one.
+      OutputEpochs epochs(launch);
+      next_time = 100;
+      Submit(epochs, 6);
+      Check(epochs.before_current() == 0, "A run on its launch's output has frames of an output before it");
+      Check(epochs.Stitched(100, launch).ok() && epochs.Stitched(110, launch).ok(), "Two frames of the launch's");
+      epochs.Admit(turned);
+      Check(epochs.before_current() == 0, "An epoch that has put out no frame moved the output's first frame");
+      Check(
+          epochs.Stitched(120, turned).ok() && epochs.before_current() == 2,
+          "The frames before a turned output's first are not the two the stitcher had put out");
+      Check(
+          epochs.Stitched(130, turned).ok() && epochs.before_current() == 2,
+          "A later frame of the same output moved the output's first frame");
+      // The same output under another authorization is the same picture.
+      epochs.Admit({"turned", "again"});
+      Check(
+          epochs.Stitched(140, {"turned", "again"}).ok() && epochs.before_current() == 2,
+          "An output named again counted as another output");
+      // A seek flushes what was on its way: nothing of an earlier output is left.
+      epochs.Sought();
+      Check(epochs.before_current() == 0, "Frames of an output before this one outlived a seek");
+    }
+    {
       // What the rink mask's reader holds, and whether a frame can still come that reads its mask
       // from the game. The game's saved mask is the launch's first.
       OutputEpochs epochs(launch);

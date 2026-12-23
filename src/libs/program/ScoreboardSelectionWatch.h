@@ -26,7 +26,7 @@ class ScoreboardSelectionWatch {
   // element that posts them. A null cropper is a graph that selects nothing:
   // one without a Program path, or one whose scoreboard is a camera. Then
   // nothing is ever open and Cancel does nothing. `generation` names the
-  // stitched output the run produces. Both elements outlive the watch.
+  // stitched output the run is launched on. Both elements outlive the watch.
   // `opened`, where given, is called each time the selector opens, on the
   // cropper's thread and before the cropper prepares the page. It must not
   // wait for the graph, and it outlives the watch's last message.
@@ -50,8 +50,11 @@ class ScoreboardSelectionWatch {
   // missing snapshot before it says that a selection has begun, so only what
   // is known beforehand keeps a caller out of that wait.
   bool pending() const;
-  // The cropper accepted `scoreboard-reselect`.
-  void Expect();
+  // The cropper accepted `scoreboard-reselect`, and its next picture is of the
+  // stitched output `generation`: the launch's, or the one a rotation during
+  // the run has turned it to. Corners saved from here on are reported for
+  // that output. The run turns no output while a selection is pending.
+  void Expect(std::string generation);
   // The launch has no chosen corners, so the cropper asks at its first
   // picture. Before the graph plays.
   void ExpectFirstPicture();

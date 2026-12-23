@@ -56,6 +56,9 @@ absl::StatusOr<uint64_t> OutputEpochs::Stitched(uint64_t time, const OutputEpoch
     ++found;
   if (found == epochs_.size())
     return absl::FailedPreconditionError("The stitched frame belongs to a different output generation");
+  // The same output under another authorization is the picture it was.
+  if (epochs_[found].epoch.generation != current().generation)
+    before_current_ = stitched_;
   epochs_.erase(epochs_.begin(), epochs_.begin() + found);
   times_.erase(times_.begin(), times_.begin() + passed + 1);
   dropped_ += passed;
@@ -70,7 +73,7 @@ void OutputEpochs::Ended() {
 
 void OutputEpochs::Sought() {
   times_.clear();
-  submitted_ = entered_ = stitched_ = dropped_ = 0;
+  submitted_ = entered_ = stitched_ = dropped_ = before_current_ = 0;
   // Every pair from here on is given after every epoch admitted so far.
   for (auto& admitted : epochs_)
     admitted.before = 0;

@@ -110,6 +110,12 @@ class OutputEpochs {
   uint64_t waiting() const {
     return submitted_ - entered_;
   }
+  // Since the last seek: the frames the stitcher had put out before the first
+  // frame of the output it is on now. Until the run's outputs have taken that
+  // many, a picture of an output the run has left is still on its way.
+  uint64_t before_current() const {
+    return before_current_;
+  }
 
  private:
   struct Admitted {
@@ -120,7 +126,7 @@ class OutputEpochs {
   };
   std::deque<Admitted> epochs_;
   std::deque<uint64_t> times_; // Of the pairs that have neither put out a frame nor been counted as dropped.
-  uint64_t submitted_ = 0, entered_ = 0, stitched_ = 0, dropped_ = 0;
+  uint64_t submitted_ = 0, entered_ = 0, stitched_ = 0, dropped_ = 0, before_current_ = 0;
   std::string read_; // The output of the last frame that left the mask's reader.
 };
 } // namespace hm::program

@@ -1,6 +1,7 @@
 #include "hstream/src/libs/program/ScoreboardSelectionWatch.h"
 
 #include <atomic>
+#include <mutex>
 #include <utility>
 
 namespace hm::program {
@@ -8,6 +9,9 @@ namespace hm::program {
 // still running when the watch goes, so it holds nothing of the watch.
 struct ScoreboardSelectionWatch::State {
   GstElement* cropper;
+  // The output a saved selection is reported for. The run's thread names it
+  // with each request, and the cropper's thread reads it.
+  std::mutex mutex;
   std::string generation;
   std::function<void()> opened;
   std::atomic<bool> active{false}, expected{false}, first{false}, cancelled{false};
@@ -45,9 +49,14 @@ bool ScoreboardSelectionWatch::pending() const {
   return active() || state_->expected.load(std::memory_order_acquire) || state_->first.load(std::memory_order_acquire);
 }
 
-void ScoreboardSelectionWatch::Expect() {
-  if (state_->cropper && !state_->cancelled.load(std::memory_order_acquire))
-    state_->expected.store(true, std::memory_order_release);
+void ScoreboardSelectionWatch::Expect(std::string generation) {
+  if (!state_->cropper || state_->cancelled.load(std::memory_order_acquire))
+    return;
+  {
+    std::lock_guard lock(state_->mutex);
+    state_->generation = std::move(generation);
+  }
+  state_->expected.store(true, std::memory_order_release);
 }
 
 void ScoreboardSelectionWatch::ExpectFirstPicture() {
@@ -77,12 +86,13 @@ GstBusSyncReply ScoreboardSelectionWatch::OnMessage(GstBus*, GstMessage* message
   gboolean active = FALSE;
   if (gst_structure_has_name(structure, "hstream-operator-selection-phase") &&
       gst_structure_get_boolean(structure, "active", &active)) {
-    // The phase that ends is the one a request was waiting for, or the one
-    // the cropper opened by itself: either way none is owed after it.
-    if (!active) {
-      state.expected.store(false, std::memory_order_release);
+    // The phase that ends is the one a request was waiting for where a
+    // request was pending, and otherwise the one the cropper opened by itself
+    // at its first picture. A request that reaches a game without corners
+    // before its first picture is answered at that picture, and the first
+    // picture's own page follows it there: that one is still owed.
+    if (!active && !state.expected.exchange(false, std::memory_order_acq_rel))
       state.first.store(false, std::memory_order_release);
-    }
     state.active.store(active, std::memory_order_release);
     if (active && state.opened)
       state.opened();
@@ -92,7 +102,12 @@ GstBusSyncReply ScoreboardSelectionWatch::OnMessage(GstBus*, GstMessage* message
     // the record is the NVIDIA application's, and is given for this run's
     // output and no other.
     const char* generation = gst_structure_get_string(structure, "output-generation");
-    if (generation && !state.generation.empty() && state.generation == generation)
+    bool ours = false;
+    {
+      std::lock_guard lock(state.mutex);
+      ours = generation && !state.generation.empty() && state.generation == generation;
+    }
+    if (ours)
       g_print("HSTREAM_SCOREBOARD_SELECTION status=committed generation=%s\n", generation);
   }
   return GST_BUS_PASS;
