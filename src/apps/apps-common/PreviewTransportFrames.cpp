@@ -82,8 +82,10 @@ std::optional<TransportFrame> TransportFrames::Encoded(GstClockTime pts, bool ke
   if (need_keyframe_ && !keyframe) {
     // This delta already entered the encoder's reference chain. An older
     // pending IDR cannot establish recovery after we drop it: a later delta
-    // could reference this omitted picture. Require a newly admitted IDR.
-    frames_.clear();
+    // could reference this omitted picture. Retire it with everything admitted
+    // before it. A frame admitted after it is not encoded yet, and an encoder
+    // that answers a request one frame late makes that frame the IDR.
+    frames_.erase(frames_.begin(), std::next(frame));
     return std::nullopt;
   }
   frame->encoded = true;
