@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -24,6 +25,7 @@
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
+#include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -2296,6 +2298,8 @@ int main() {
         "drop the saved mask by its record and say no more",
         "drop the saved mask and say it is of another rotation",
     };
+    // One of the stitcher's own settings that carry a rotation, for a row that is not about which.
+    const std::string kOwnRotation = "private-properties.post-stitch-rotate-degrees";
     struct Row {
       std::string name;
       const char* own; // the game's saved rotation, as YAML
@@ -2343,16 +2347,29 @@ int main() {
         {"record-disagrees-output-agrees", "3", "1.5", output_of(3), nullptr, 3, false, kByRecord},
         // And it does not look for a rotation in progress: it drops that rotation's output with the saved one.
         {"record-disagrees-rotation-in-progress", "3", "1.5", output_of(5), nullptr, 3, true, kByRecord},
+        // Nor for a rotation among the stitcher's own settings, which leaves the saved name out and not the record.
+        {"record-disagrees-stitcher-names", "3", "1.5", output_of(3), nullptr, 3, false, kByRecord, kOwnRotation},
     };
     // A rotation among the stitcher's own settings outranks the one the launcher resolves, under each name the
-    // stitcher reads one by. The launcher then does not know the launch's output, and the record decides alone:
-    // here an unrotated launch, by its record, of a game whose mask is of a turned output.
+    // stitcher reads one by: the rotation's four, and an output epoch's two. The launcher then does not know
+    // the launch's output, and the record decides alone: here an unrotated launch, by its record, of a game
+    // whose mask is of a turned output. The names are the list the launcher goes by, which has to be every
+    // name StitcherPriv::SetProperty reads a rotation by. The typed bag has no property for the two
+    // stitch-rotate-degrees spellings, so those two launches could not start: the guard looks for every name
+    // in both bags all the same, which only leaves more to the record.
+    const auto& names = hm::gst::kHmStitcherRotationSettings;
+    ok &= expect(
+        std::set<std::string>(names.begin(), names.end()) ==
+            std::set<std::string>{
+                "post-stitch-rotate-degrees",
+                "post_stitch_rotate_degrees",
+                "stitch-rotate-degrees",
+                "stitch_rotate_degrees",
+                "stitched-output-epoch",
+                "stitched_output_epoch"},
+        "The launcher must know each name the stitcher reads a rotation by in its own settings");
     for (const std::string bag : {"properties.", "private-properties."}) {
-      for (const char* key :
-           {"post-stitch-rotate-degrees",
-            "post_stitch_rotate_degrees",
-            "stitch-rotate-degrees",
-            "stitch_rotate_degrees"}) {
+      for (const char* key : names) {
         rows.push_back(
             {"stitcher-names-" + bag + key, "~", nullptr, output_of(3), nullptr, 0, false, kKept, bag + key});
       }
@@ -2390,8 +2407,10 @@ int main() {
         status = absl::InternalError("rotation rule fixture pipeline did not load");
       if (status.ok() && row.option)
         status = launch.apply_config_item("stitching.post_stitch_rotate_degrees", row.option);
+      // An epoch's text is its authorization's length, the authorization and the rotation: 0:3 is a rotation of 3.
       if (status.ok() && !row.stitcher.empty())
-        status = launch.apply_config_item("pipeline.hmstitcher." + row.stitcher, "3");
+        status = launch.apply_config_item(
+            "pipeline.hmstitcher." + row.stitcher, row.stitcher.find("epoch") == std::string::npos ? "3" : "0:3");
       if (status.ok())
         status = launch.apply_supported_baseline_mappings();
       const auto rotation = hm::configurator_internal::effective_stitch_output_rotation(launch.config());

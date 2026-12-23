@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdlib>
 #include <sstream>
 #include <string>
@@ -23,5 +24,20 @@ inline std::string HmStitcherRotationSetting(float degrees) {
 inline double HmStitcherRotationGiven(double configured_degrees) {
   return std::strtod(HmStitcherRotationSetting(static_cast<float>(configured_degrees)).c_str(), nullptr);
 }
+
+// The names by which the stitcher's own settings carry a rotation. Its private settings take the rotation
+// under four spellings and an output epoch, whose text holds one, under two (StitcherPriv::SetProperty). Its
+// element has a typed property for the first name and for the fifth, and a typed name reads `_` as `-`
+// (gst_videoprep_set_property). A launch's `properties` and `private-properties` for the stitcher reach it
+// after the setting above and outrank it, so the launcher looks for every name here in both: a name the
+// stitcher learns to read a rotation by has to be added to this list.
+inline constexpr std::array kHmStitcherRotationSettings{
+    "post-stitch-rotate-degrees",
+    "post_stitch_rotate_degrees",
+    "stitch-rotate-degrees",
+    "stitch_rotate_degrees",
+    "stitched-output-epoch",
+    "stitched_output_epoch",
+};
 
 } // namespace hm::gst

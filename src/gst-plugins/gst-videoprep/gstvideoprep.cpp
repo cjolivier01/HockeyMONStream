@@ -1640,6 +1640,8 @@ static void gst_videoprep_set_property(GObject* object, guint prop_id, const GVa
         videoprep->last_property_set_ok = videoprep->priv->SetPrivateConfig(videoprep->plugin_private_config);
       }
       break;
+    // This property and the next carry the stitcher's rotation. A property added that does has to be added
+    // to kHmStitcherRotationSettings (apps-common/HmStitcherRotation.h), where the NVIDIA launcher looks.
     case PROP_POST_STITCH_ROTATE_DEGREES: {
       const gdouble previous = videoprep->post_stitch_rotate_degrees;
       const gboolean previous_set = videoprep->post_stitch_rotate_degrees_set;

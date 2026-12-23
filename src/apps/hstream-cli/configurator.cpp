@@ -530,18 +530,15 @@ std::optional<double> saved_mask_output_rotation(const YAML::Node& config) {
   return rotation.ok() ? std::optional<double>(*rotation) : std::nullopt;
 }
 
-// Whether the stitcher's own settings name a rotation, under any name it reads one by. Either bag outranks the
-// setting the application writes from the launch's rotation, and the launcher resolves neither.
+// Whether the stitcher's own settings name a rotation, under any name it reads one by: the rotation's or an
+// output epoch's (hm::gst::kHmStitcherRotationSettings). Either bag outranks the setting the application
+// writes from the launch's rotation, and the launcher resolves neither.
 bool stitcher_settings_name_rotation(const YAML::Node& config) {
   for (const char* bag : {"pipeline.hmstitcher.properties", "pipeline.hmstitcher.private-properties"}) {
     const std::optional<YAML::Node> settings = get_node(config, bag);
     if (!settings.has_value() || !settings->IsMap())
       continue;
-    for (const char* name :
-         {"post-stitch-rotate-degrees",
-          "post_stitch_rotate_degrees",
-          "stitch-rotate-degrees",
-          "stitch_rotate_degrees"}) {
+    for (const char* name : hm::gst::kHmStitcherRotationSettings) {
       if ((*settings)[name].IsDefined())
         return true;
     }

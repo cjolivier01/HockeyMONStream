@@ -1992,6 +1992,9 @@ bool StitcherPriv::SetProperty(const Property& prop) {
   } else if (
       prop.key == "post-stitch-rotate-degrees" || prop.key == "post_stitch_rotate_degrees" ||
       prop.key == "stitch-rotate-degrees" || prop.key == "stitch_rotate_degrees") {
+    // These four names and the epoch's two below carry a rotation. A name added that does has to be added to
+    // kHmStitcherRotationSettings (apps-common/HmStitcherRotation.h): the NVIDIA launcher looks there for a
+    // rotation among the stitcher's own settings before it decides which output a saved rink mask is of.
     double parsed_rotation = 0.0;
     if (!parse_finite_double(prop.value, parsed_rotation)) {
       std::cerr << "Invalid post-stitch rotation value: " << prop.value << std::endl;
