@@ -192,9 +192,11 @@ holds no calibration run generation as stale. A reader that keeps a dialog up
 for a started stage, or waits for a restart after `calibration complete`, must
 not do so for a rotation of its own. The desktop leaves these records to the
 rotation it sent (`docs/hstream-ui-e2e-testing.md`). HockeyMONWeb's supervisor
-still turns them into its calibration progress: a first rotation in a run that
-has not restarted before leaves the page's dialog at "Restarting playback",
-and a second one leaves it at the ice surface, until the run ends.
+reads the records itself, in `stream/interactive.py`, and turned them into
+calibration progress: a first rotation in a run that had not restarted before
+left the page's dialog at "Restarting playback", and a second one left it at
+the ice surface, until the run ended. Its companion change gives the supervisor
+the same rule for a rotation of the page's (`rotation_applied`).
 
 `PreviewRouteOwner` owns logical route selection and its operation generation.
 The desktop CLI registers its existing gates and renderer callbacks, retaining
