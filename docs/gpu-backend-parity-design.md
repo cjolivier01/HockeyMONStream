@@ -4,7 +4,7 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
@@ -377,17 +377,21 @@ already had them.
   NVIDIA cleaner now refuses `enable: 2`, which master's cleaner and the AMD
   one read as enabled.
 - **The NVIDIA launcher trusted its record of a mask's rotation over the
-  mask's own output.** It dropped a saved rink mask only where the launch's
-  rotation differed from the one it had recorded in
-  `stitching.generated_field_mask_post_stitch_rotate_degrees`. A rotation
-  during Play publishes the turned output's mask and writes no record. After
-  one that was not saved, the next launch at the saved rotation kept the
-  mask, could not reuse it and could not replace it: it waited five minutes
-  and ended with status 13, at every launch until Clean Stitching. A mask
-  without its record, or beside an older one, ended the same way. The
-  launcher now also reads the rotation from the name of the saved output and
-  makes the mask again:
+  mask's own output.** It found a saved rink mask stale by its record alone,
+  `stitching.generated_field_mask_post_stitch_rotate_degrees`, the rotation of
+  the launch that last dropped a mask, and without a record by whether the
+  launch or the game was rotated. A rotation during Play publishes the turned
+  output's mask and writes no record. After one that was not saved, the next
+  launch at the saved rotation kept the mask, could not reuse it and could not
+  replace it: it waited five minutes and ended with status 13, at every launch
+  until Clean Stitching. A mask without its record, or beside an older one,
+  ended the same way. The launcher now also reads the rotation from the name
+  of the saved output, and a launch that uses the mask makes it again:
   [a saved mask of another rotation](rink-mask-frame-time-design.md#a-saved-mask-of-another-rotation).
+  It takes two rotations for the launch's there, the configured one and the
+  one the stitcher is given for it, because the application hands the stitcher
+  a float written at six significant digits and the stitcher names its output
+  by that: a game saved at 2.4999999 has the output of 2.5.
 - **The NVIDIA cleaner reads a pending solve's `status`, `stale_from`, cleanup
   mark and view edit from the launch's configuration**, so an option or overlay
   that names those stamp keys changes what it cleans, and so do user Defaults
