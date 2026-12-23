@@ -22,8 +22,15 @@ the saved value. Untouched null and fractional settings keep their configuration
 semantics. Save job script first saves the preset; exported jobs resolve
 rotation from that saved configuration, including inherited fractional values.
 The browser stages the same edit in its private calibration copy before launch.
-AMD Program still rejects unsupported nonzero post-stitch
-rotation; this launch handoff does not add an AMD rotation implementation.
+AMD Program plays that override through the shared graph. Where it is not the
+rotation the game's rink mask was saved for, the AMD launch invalidates the mask
+and the scoreboard geometry at startup as the NVIDIA launcher does, and makes
+the mask again with the alignment kept. AMD cannot select the scoreboard polygon
+again yet, so the launch names the ways on where it drops it. A rotation saved
+with Save Preset plays the same way, the desktop having invalidated them
+itself. A hardware test holds that with the same edit made by hand; the desktop
+itself was not run on a rotated game.
+[Saved rotation on AMD](amd-gpu.md#saved-post-stitch-rotation)
 Initial Program envelopes include source ownership resolved by the Python
 adapter before Qt opens, bound to the same game, arguments and working directory.
 Qt checks it before calibration cleanup or crop admission. A single-source CLI
@@ -91,6 +98,27 @@ preview retention, mapping deadline and pause-quiescence deadline. Device lead
 that cannot fit retained video buffers, unknown source durations and missing
 epoch mappings fail explicitly. Preview queues retain scaled images after
 conversion within the existing image budget.
+
+Every paced video sink shows a late picture late and asks no element before it
+to skip one: `max-lateness=-1` and `qos=false`, on the NVIDIA render
+terminator, its desktop preview sinks and its playback clock sink, and on the
+renderer inside the AMD `VaProgramSink` preview. A picture that reaches its
+sink after its mapped time is drawn at once. When processing is slower than
+the recording, the mapping's offset grows with every stall: the operator sees
+every picture, later than the recording's pace by as much as processing has
+fallen behind, and hears each picture's PCM beside it with nothing between.
+Nothing bounds how far that presentation trails the recording. What is bounded
+is the mapping itself: `history_frames` video intervals, and
+`mapping_timeout_ms` for a picture or PCM that waits for one, after which the
+run fails by name. A paced preview therefore holds its run to what it can
+draw. That much is the mapping as `common/PacedPlayback` has it for both
+backends. The pictures were counted on two Radeons that are slower than the
+recording, on a device nobody listened to; no NVIDIA run was slower than its
+recording. A sound device that keeps no time, ALSA's null device for one, runs
+the clock ahead of every picture, and both backends then show each picture as
+it comes: the run plays at the pace of its processing. That was seen in the
+three paced AMD previews and in one NVIDIA run, of the calibration-only
+Stitched playback.
 
 PCM admission retains one actual video interval plus the configured
 `audio_queue_buffers`/`audio_queue_bytes` headroom. Both finite queue limits derive

@@ -62,6 +62,13 @@ YAML::Node deep_copy(const YAML::Node& node);
 std::tuple<size_t, size_t> resize_to_fit(size_t origWidth, size_t origHeight, size_t maxWidth, size_t maxHeight);
 
 uint64_t hhmmss_to_nanoseconds(const std::string& hhmmss_string);
+// The same time, and a time in seconds, read to the nearest nanosecond. hhmmss_to_nanoseconds works in floating
+// point and cuts at the nanosecond, so a time written with decimals can come out a nanosecond short, and the
+// difference of two such times a nanosecond long. Read to the nearest nanosecond, a time written with at most
+// nine decimals is exact, and so is one saved as a double. A run takes its lengths from these (a clip's end less
+// its start, a time limit); where it seeks, and everything else, keeps the times cut at the nanosecond.
+uint64_t hhmmss_to_nearest_nanoseconds(const std::string& hhmmss_string);
+uint64_t seconds_to_nearest_nanoseconds(long double seconds);
 // Negative calibration references are relative to the synchronized recording end.
 int64_t stitch_frame_time_to_nanoseconds(const std::string& stitch_frame_time);
 

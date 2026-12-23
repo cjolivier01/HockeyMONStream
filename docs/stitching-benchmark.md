@@ -200,6 +200,11 @@ for each case and the stitcher of each stitching case. AMD divides completed pai
 and samples the
 selected DRM device's GPU and memory busy counters when the driver exposes them.
 Decoder utilization and SM occupancy remain unavailable on AMD.
+That stitcher stage does not rotate its output, so the AMD benchmark refuses a
+game whose settings rotate the stitched output
+(`stitching.post_stitch_rotate_degrees`), as it refuses
+`--stitch-rotate-degrees`
+([Saved post-stitch rotation](amd-gpu.md#saved-post-stitch-rotation)).
 
 To measure independent hardware decoders across one or more camera playlists,
 use the [decode benchmark](decode-benchmark.md). To measure the detector models

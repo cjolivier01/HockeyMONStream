@@ -4,8 +4,11 @@
 #include <glib.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <sstream>
@@ -18,7 +21,7 @@ namespace hm::program {
 namespace {
 struct RawOptions {
   gchar *game{}, *sources{}, *sinks{}, *start{}, *limit{}, *clip_end{}, *preview_windows{}, *preview_active{};
-  gchar *output_label{}, *stitch_time{}, *invalidation{}, *settings_overlay{};
+  gchar *output_label{}, *stitch_time{}, *invalidation{}, *settings_overlay{}, *rotation{};
   gchar **applications{}, **options{};
   gboolean realtime{false}, show{false}, benchmark_stitching{false}, benchmark_detection{false};
   gboolean require_telemetry_replay{false}, calibration_only{false}, calibration_with_mask{false},
@@ -47,6 +50,7 @@ struct RawOptions {
           stitch_time,
           invalidation,
           settings_overlay,
+          rotation,
           progress_lines,
           progress_alias_lines,
           progress_refresh_ms,
@@ -64,6 +68,9 @@ uint64_t Time(const char* text) {
   const auto time = hhmmss_to_nanoseconds(text);
   Require(time <= uint64_t(INT64_MAX), "Time exceeds the signed video clock");
   return time;
+}
+uint64_t NearestTime(const char* text) {
+  return hhmmss_to_nearest_nanoseconds(text);
 }
 } // namespace
 absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::string> arguments, bool help) {
@@ -127,6 +134,13 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
         {"render-realtime", 0, 0, G_OPTION_ARG_NONE, &raw.realtime, "Pace preview to source time", nullptr},
         {"render-window-id", 0, 0, G_OPTION_ARG_INT64, &raw.window, "Native preview window", "XID"},
         {"stitch-frame-time", 0, 0, G_OPTION_ARG_STRING, &raw.stitch_time, "Saved calibration reference", "TIME"},
+        {"stitch-rotate-degrees",
+         0,
+         0,
+         G_OPTION_ARG_STRING,
+         &raw.rotation,
+         "Rotate the stitched panorama about its center after stitching",
+         "DEGREES"},
         {"clean", 0, 0, G_OPTION_ARG_NONE, &raw.clean, "Clean stitching artifacts and exit", nullptr},
         {"clean-from-control-points",
          0,
@@ -254,6 +268,10 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
     Require(
         !(raw.calibration_only || raw.force_reconfigure) || !(raw.benchmark_stitching || raw.benchmark_detection),
         "Benchmarks require a saved calibration");
+    // A benchmark measures the default runner's stitch stage, which does not rotate.
+    Require(
+        !raw.rotation || !(raw.benchmark_stitching || raw.benchmark_detection),
+        "Benchmarks measure the unrotated stitch and take no --stitch-rotate-degrees");
     if (raw.show_scale != -1) {
       Require(
           std::isfinite(raw.show_scale) && raw.show_scale >= 0 && raw.calibration_only,
@@ -284,6 +302,21 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
         result.options.emplace_back(*option);
     if (raw.output_label)
       result.options.emplace_back("output.label=" + hm::output_label::Normalize(raw.output_label));
+    if (raw.rotation) {
+      // The NVIDIA application's reading of the number, and the two settings
+      // it makes of it, after every --options group and printed as it prints
+      // them.
+      errno = 0;
+      char* end = nullptr;
+      const double degrees = std::strtod(raw.rotation, &end);
+      bool read = *raw.rotation && end != raw.rotation && errno != ERANGE && std::isfinite(degrees);
+      while (read && *end && std::isspace(static_cast<unsigned char>(*end)))
+        ++end;
+      Require(read && !*end, std::string("Invalid --stitch-rotate-degrees value: ") + raw.rotation);
+      const auto text = std::to_string(degrees);
+      result.options.emplace_back(
+          "stitching.post_stitch_rotate_degrees=" + text + ",pipeline.hmstitcher.post-stitch-rotate-degrees=" + text);
+    }
     const std::string sinks = raw.sinks ? raw.sinks : "";
     Require(!raw.sinks || (!sinks.empty() && sinks.back() != ','), "Empty Program sink");
     std::istringstream names(sinks);
@@ -336,14 +369,18 @@ absl::StatusOr<AmdPipelineOptions> ParseAmdPipelineOptions(std::vector<std::stri
           result.preview_active == "none" || result.preview_windows.count(result.preview_active),
           "Initial preview channel must have a window");
     }
-    if (raw.start)
+    if (raw.start) {
       result.start = Time(raw.start);
+      result.start_nearest = NearestTime(raw.start);
+    }
     if (raw.clip_end) {
       result.clip_end = Time(raw.clip_end);
+      result.clip_end_nearest = NearestTime(raw.clip_end);
       Require(*result.clip_end > 0, "--clip-end-time must be positive");
     }
     if (raw.limit) {
       result.limit = Time(raw.limit);
+      result.limit_nearest = NearestTime(raw.limit);
       Require(*result.limit > 0, "Time limit must be positive");
     }
     result.realtime = raw.realtime;

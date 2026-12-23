@@ -1,4 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -109,6 +109,26 @@ cc_test(
     name = "mp4_video_track_test",
     srcs = ["Mp4VideoTrackTest.cpp"],
     deps = [":mp4_video_track", ":test_mp4"],
+)
+
+cc_library(
+    name = "clip_frames",
+    hdrs = ["ClipFrames.h"],
+    include_prefix = "hstream/src/libs/media",
+)
+
+cc_test(
+    name = "clip_frames_test",
+    srcs = ["ClipFramesTest.cpp"],
+    deps = [":clip_frames", "//src/libs/common:utils_base", "@yaml-cpp"],
+)
+
+# What a published MP4 holds, for the clip length tests of both GPU backends.
+cc_binary(
+    name = "clip_probe",
+    testonly = True,
+    srcs = ["ClipProbe.cpp"],
+    deps = [":mp4_audio_reader", ":mp4_video_track"],
 )
 
 cc_library(

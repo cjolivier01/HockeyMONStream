@@ -66,7 +66,10 @@ measured case from 166 to 97 FPS. The suite's own launches set none of these
 four. A launch with stitching off is refused. AMD runs the same flag on its own
 CLI:
 the Program VA readers, the saved HIP stitcher and the MIGraphX detector on
-every panorama, with the detections discarded.
+every panorama, with the detections discarded. That stitcher does not rotate
+its output: a game whose settings rotate the stitched output, or a launch with
+`--stitch-rotate-degrees`, is refused there
+([Saved post-stitch rotation](amd-gpu.md#saved-post-stitch-rotation)).
 
 Every detector launch states its inference file, and on NVIDIA its engine too,
 so a detector or a prepared engine saved in the game cannot stand in for the
