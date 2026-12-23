@@ -534,13 +534,28 @@ std::optional<double> saved_mask_output_rotation(const YAML::Node& config) {
 // output epoch's (hm::gst::kHmStitcherRotationSettings). Either bag outranks the setting the application
 // writes from the launch's rotation, and the launcher resolves neither.
 bool stitcher_settings_name_rotation(const YAML::Node& config) {
+  // A typed property's name may carry its type ahead of `::` and reads `_` as `-` wherever one stands, so
+  // each key is compared as GObject reads it. The private settings take the list's own spellings alone:
+  // there this finds a few names the stitcher does not read, which leaves more to the record and nothing to
+  // the saved name.
+  const auto as_read = [](std::string name) {
+    if (const size_t type = name.find("::"); type != std::string::npos)
+      name.erase(0, type + 2);
+    std::replace(name.begin(), name.end(), '_', '-');
+    return name;
+  };
   for (const char* bag : {"pipeline.hmstitcher.properties", "pipeline.hmstitcher.private-properties"}) {
     const std::optional<YAML::Node> settings = get_node(config, bag);
     if (!settings.has_value() || !settings->IsMap())
       continue;
-    for (const char* name : hm::gst::kHmStitcherRotationSettings) {
-      if ((*settings)[name].IsDefined())
-        return true;
+    for (const auto& setting : *settings) {
+      if (!setting.first.IsScalar())
+        continue;
+      const std::string given = as_read(setting.first.Scalar());
+      for (const char* name : hm::gst::kHmStitcherRotationSettings) {
+        if (given == as_read(name))
+          return true;
+      }
     }
   }
   return false;

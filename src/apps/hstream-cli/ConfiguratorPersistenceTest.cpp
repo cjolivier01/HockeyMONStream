@@ -2374,6 +2374,14 @@ int main() {
             {"stitcher-names-" + bag + key, "~", nullptr, output_of(3), nullptr, 0, false, kKept, bag + key});
       }
     }
+    // A typed property's name may carry its type ahead of `::` and reads `_` as `-` wherever one stands, so
+    // these three are the element's rotation and its epoch as well, and the guard reads a key the same way.
+    for (const auto& [name, key] : std::map<std::string, std::string>{
+             {"stitcher-typed-rotation-mixed", "properties.post-stitch_rotate-degrees"},
+             {"stitcher-typed-epoch-mixed", "properties.stitched_output-epoch"},
+             {"stitcher-typed-epoch-with-type", "properties.GstVideoPrep::stitched-output-epoch"}}) {
+      rows.push_back({name, "~", nullptr, output_of(3), nullptr, 0, false, kKept, key});
+    }
     for (const Row& row : rows) {
       const std::string game = "rotation-rule-" + row.name;
       const fs::path state = games / game / "_hockeymon";
@@ -2414,9 +2422,14 @@ int main() {
       if (status.ok())
         status = launch.apply_supported_baseline_mappings();
       const auto rotation = hm::configurator_internal::effective_stitch_output_rotation(launch.config());
+      // The setting is looked up in its bag by its key: a path reads a colon in a key as an index.
+      const auto among_settings = [&] {
+        const size_t dot = row.stitcher.find('.');
+        const auto bag = hm::get_node(launch.config(), "pipeline.hmstitcher." + row.stitcher.substr(0, dot));
+        return bag.has_value() && bag->IsMap() && (*bag)[row.stitcher.substr(dot + 1)].IsDefined();
+      };
       const bool ready = status.ok() && rotation.ok() && *rotation == row.launch && native_polygon(launch) &&
-          (row.live ? live_owner.ok() : true) &&
-          (row.stitcher.empty() || hm::get_node(launch.config(), "pipeline.hmstitcher." + row.stitcher).has_value());
+          (row.live ? live_owner.ok() : true) && (row.stitcher.empty() || among_settings());
       const std::string before = contents();
       // The launcher says why it drops a mask its record did not find stale, on its standard output.
       std::ostringstream said;
