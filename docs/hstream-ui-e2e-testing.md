@@ -106,6 +106,14 @@ game to check forward/backward seeking and two queued +10-second clicks during
 Pause, followed by one seek on Resume and normal Stop. A recreated source graph
 restarts its local frame PTS at zero: check direction on the acknowledged global
 playback position, and advancing presented frames within each local epoch.
+The check asks the runner for each displayed frame with `@capture-preview-frame`
+and runs on both backends: the AMD runners answer the command too
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)). It looks at the
+runner's captures and not at the screen, so on a host without an accelerated
+X11 display it runs with `HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, where the AMD runner
+draws into no window. It clicks Play once the game's admission is free: loading
+a game on a shared filesystem holds it for seconds, and a click during that
+opens the ownership dialog. [How far it gets on each AMD GPU](amd-gpu.md#amd-stitching-calibration-graph).
 Both cases reject `HSTREAM_UI_E2E_PREPARE_GAME`; the archive wrapper's synthetic
 fixture preparation cannot establish calibration workflow behavior. Keep the
 CLI, UI and plugins from the same build and route test audio to an explicitly
@@ -218,8 +226,11 @@ Compare bound source file hashes and original physical PTS across interfaces;
 staging URI strings and local playback PTS can differ. Tone comparisons also
 require equal finite crop geometry, actual native descriptors/acknowledgments,
 and repeated-neutral images to measure capture noise. Missing or mismatched
-frames remain incomplete evidence. These diagnostics currently use the NVIDIA
-preview implementation; they do not establish AMD or compositor scanout parity.
+frames remain incomplete evidence. Qt's capture command and its receipt are
+answered by both backends; on AMD the image is the GL texture a draw presents
+([AMD capture](amd-gpu.md#diagnostic-preview-frame-capture)). The strict
+frame-pair comparison's observer and the browser plan use the NVIDIA preview
+implementation. None of these establishes compositor scanout parity.
 
 For preview-only mini-map qualification, use `HSTREAM_UI_E2E_RINK_MAP_ONLY=1`
 and `HSTREAM_UI_E2E_RINK_MAP_EXPECTED=ready` or `unavailable`, with a genuinely
@@ -409,7 +420,9 @@ For timestamp-qualified comparisons, the explicit runner command
 `runtime preview frame identity` line with the renderer generation and
 `pipeline-pts-ns`. This is the rendered buffer's PTS after native playlist/seek
 rebasing, not a raw chapter-local timestamp. The image and identity are captured
-under the same render lock.
+under the same render lock. The AMD runners answer the same command, for the
+channels each can show; there the image and the identity come from the one
+draw that presents the picture.
 The identity is omitted if the current window, generation or size differs from
 the last render, or while the window is hidden. Native WebRTC's accepted
 `sourcePts` is also the buffer PTS before transport rebasing. Compare these only

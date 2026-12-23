@@ -1465,8 +1465,23 @@ reopened in the embedded Stitched surface, retained its maps, and stopped normal
 after 121 frames. The game recorded the optional mask as omitted. A separate
 CLI run reopened the same kind of preview with its mask model unavailable. The AMD render
 test covers source selection and display scaling. The saved-calibration Qt seek
-test still needs the on-demand diagnostic frame capture to verify the displayed
-frame after a jump. Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched
+test verifies the displayed frame after each jump with the
+[diagnostic frame capture](#diagnostic-preview-frame-capture). With the
+runner's previews offscreen (`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`) it runs on both
+GPUs and finishes on neither yet. On the RX 9060 XT it verified advancing
+pictures at the start, after a forward jump and after a backward jump, and
+queued two jumps during Pause; Resume then ended the runner with `Program
+audio device refused resume`. That is the paced output's resume with audio,
+which the lifecycle suite's preview cases play no audio to avoid: on `master`,
+without the desktop, two of three such resumes of this playback ended the
+same way. On the Radeon 780M the first stage passed and the next ran out of
+time. The check plays at normal speed, and the 780M plays this 8K recording
+at under a fifth of it: paced, its preview showed the picture one second into
+the video and no newer one in the next 20 s, where the check wants a later
+picture within 10 s. Unpaced, the same preview showed a newer picture at
+every capture. Neither stop is in the capture; the same test passes on the
+RTX 4090.
+Calibration-only playback currently accepts RENDER and FAKE. Selecting the Stitched
 archive in the desktop prevents that launch. Stitched archive output in this mode,
 live Program rotation, and scoreboard polygon selection remain open.
 
@@ -2221,6 +2236,131 @@ seek segments. `@reset-progress-rate GENERATION` implements the existing reset
 acknowledgment and generation fencing; resume/seek also clear rate history.
 The shared rate estimator reports an unknown ETA if an extremely slow rate
 would overflow its nanosecond clock, on either backend.
+
+### Diagnostic preview frame capture
+
+`@capture-preview-frame CHANNEL /absolute/path/frame.png` writes one picture
+of what a preview channel presents and says which picture it was. Both AMD
+runners answer it in the NVIDIA application's records, each printed by itself:
+
+```text
+runtime preview frame channel=C path=P width=W height=H
+runtime preview frame identity channel=C path=P generation=G pipeline-pts-ns=T
+HSTREAM_PREVIEW_CAPTURE {"version":1,"interface":"qt",...}
+```
+
+The default runner has one preview and answers `program` and `main`. The
+streaming runner, and calibration playback in either CLI, answer every channel
+the launch gave a window: `program`, `stitched`, `sourceN`, and `main` for the
+run's main channel, which is `stitched` in calibration playback. A channel the
+run has no preview of is refused by its name:
+`runtime preview frame unavailable channel=C path=P message=This run has no
+preview of that channel`. A channel whose window shows nothing has the message
+`GPU preview has not presented a frame`: a channel that is not the selected
+one, a selection before its first picture, a run before its first pair. A path
+that is not absolute or whose directory is missing is answered `failed`, and
+so is an image that cannot be written. A run with no preview at all refuses
+every channel by its name.
+
+`G` is the request the channel was shown under: 1 for `--ui-preview-active`,
+then the generation of the `@set-preview-active` that selected it, and 0 for a
+window launched without the desktop's channels. `T` is the picture's time on
+the preview's own timeline, which starts at zero with the run's first pair and
+again at every seek. A window keeps the picture it held until a newer one
+comes, so a capture straight after a selection can find a picture older than
+the selection: it gets the first record alone.
+
+The picture and its time are one draw's. The command arms one request and
+asks the sink to draw the picture it holds once more. The sink's draw callback
+(`VaProgramSink`, `client-draw`) reads the GL texture of the sample it is
+about to present and takes that sample's time in the same call. A draw that
+clears the window instead, for a hidden preview or for a picture older than
+the selection draws, answers that there is no picture. Only when the sink
+holds no picture at all, at the run's start and after a seek, and one has
+been pushed, does the capture wait: for that picture's draw, up to
+`runtime.amd.operation_timeout_ms`. The streaming runner first lets its
+outputs take every pair the source was given, as it does before a pause. A
+capture behind `HSTREAM_SEEK status=ok` therefore shows a picture of the new
+place, its first pair at `pipeline-pts-ns=0` when the command comes with the
+seek, and never a picture from before the seek: the sink's `ResetTimeline`
+leaves it holding none.
+
+The GL side reads a picture's VA surface after the push, so the picture is
+its buffer's only if nothing else is rendered into that surface meanwhile.
+`VaProgramSink` sees to that for a preview: it keeps a reference of its own
+to each pushed picture's surface until it draws a newer picture, so the pool
+cannot hand the surface out before. The hold gives way where the pool has
+nothing else to give: an output that waits for a surface then gets the oldest
+held one back first, so a paced preview, whose sink drops pictures without
+drawing them, cannot run its pool dry. GStreamer 1.24.2 keeps the surface by
+itself: on the RX 9060 XT the sink test's case passes with the hold taken
+out. GStreamer 1.28.2 does not, and on the Radeon 780M that case then fails.
+Before the sink held the surface there, a capture of the shared-graph
+runner's playing Program preview, in a window of the run's own, was the pair
+after the one its time and receipt name, 12 times of 12, while the frames of
+the Program archive written in the same run were their own pairs.
+
+With `HSTREAM_PREVIEW_CAPTURE_METADATA=1` at launch the third record follows.
+Each preview's owner then keeps, for its newest pictures and by their time
+`T`, the two camera frames and the Program crop of each picture it handed
+over (`program/PreviewFrameCapture`, `PresentedFrames`): chapter URI, frame
+PTS and size for each camera, and the cropper's transform. These are scalars,
+the pool's frames plus eight entries, and a seek clears them. The streaming
+runner asks its stitcher for `emit-frame-pair-meta=1` in such a launch and
+copies the pair and the cropper's transform from each frame's metadata; an
+NVIDIA launch names that property in its evidence configuration. The default
+runner has both at hand: the pair it submitted and the crop its renderer
+computed, in the cropper's form (`ProgramCaptureCrop`). A source channel's
+receipt names no pair and no crop, as on NVIDIA.
+
+Nothing is read back, mapped or copied for a frame that is not captured. A
+draw pays one atomic load. One capture costs one `glReadPixels` of at most
+32 MiB of RGBA on the GL thread, the bound of the NVIDIA preview's capture,
+and one PNG or JPEG encode on the thread that feeds the run, which stands
+still meanwhile. A texture over the bound is read at the first level of the
+mip pyramid the preview already builds for its filter, which needs OpenGL 3
+or OpenGL ES 3: a 3840x2160 Program picture (33.2 MB) is read whole, a
+7680x4320 one at half its size. From the command to its last record a capture
+of a paused run took 25 to 55 ms on the RX 9060 XT, whose previews are
+1192x670 (Program) and 1778x468 (Stitched), and 0.09 to 0.20 s on the Radeon
+780M, whose Program preview is 3840x2160 and whose 7102x1874 Stitched texture
+is read at level 1, 3551x937.
+
+`preview_frame_capture_test` and `runtime_control_test` hold the records, the
+image, the bound, the table and the command's parse on both backends, without
+a GPU. `va_program_sink_test` captures synthetic pictures whose pixels name
+their frame, in NV12 and P010: the first picture, a run of them, the bound,
+pause, hidden and fenced selections, a seek and the end of the stream. It
+also acquires a surface while a picture is on the window: that must be
+another surface, and what is rendered into it must leave the window's picture
+as it was.
+`va_program_bridge_test` captures from a preview whose pictures' time in the
+graph starts two seconds in, and again behind a seek: each capture must name
+the camera pair of the picture at its time.
+`preview_capture_graph_test` runs calibration playback on two synthetic
+cameras whose every frame is one grey, and compares each captured picture's
+two sides with the frames its receipt names, across two seeks and a channel
+change. `amd_preview_capture_test` and `streaming_preview_capture_test` run
+either CLI on a real recording, offscreen: they decode the frames each receipt
+names on the CPU, put them through the game's saved maps and the receipt's
+crop, and require the captured image to be those frames and no neighbour's.
+`make test-amd-video` runs the first three hardware tests. The recording
+tests take a saved, unrotated, calibrated game as the lifecycle suite does:
+
+```bash
+HSTREAM_AMD_TEST_GAME_ID=<game> HSTREAM_AMD_TEST_START_SECONDS=60 HM_GAME_DIR=<games root> \
+  bazelisk test --config=opt --config=rocm --local_test_jobs=1 --test_output=all \
+  //src/apps/hstream-cli:amd_preview_capture_test //src/apps/hstream-cli:streaming_preview_capture_test
+```
+
+On December 22, 2026 these tests passed on the RX 9060 XT with GStreamer
+1.24.2 and on the Radeon 780M with GStreamer 1.28.2, the previews drawn into
+no window. Every picture compared was its named frames' and no neighbour's:
+16 a run of the recording tests on each GPU, with a correlation of 0.99 or
+more (1.0 for a camera's picture) and the nearest neighbour's error 2.5 to 47
+times the named frames', and on the 780M 36 more of a playing Program
+preview in a window of the run's own, 12 from each runner and 12 with
+`runtime.amd.va_import=per-use`.
 
 ### Desktop build boundary
 
