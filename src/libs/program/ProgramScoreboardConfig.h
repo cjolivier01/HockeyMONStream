@@ -62,8 +62,8 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     int output_height,
     ScoreboardSizes sizes = ScoreboardSizes::kAmdRenderer);
 // Whether a launch draws its scoreboard from corners nobody has chosen: the
-// overlay is on, the scoreboard camera is off and no layer holds a polygon.
-// Only a runner with the selector can play that launch.
+// overlay is on, the scoreboard camera is off and the polygon the layers
+// resolve to is null. Only a runner with the selector can play that launch.
 absl::StatusOr<bool> ProgramScoreboardUnselected(const config::ProgramConfiguration& config);
 absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
     const ProgramScoreboardConfig& config,
