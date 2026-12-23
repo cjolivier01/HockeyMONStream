@@ -783,6 +783,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const bool streaming_requested =
       Take(hm::program::StreamingRunnerRequested(std::getenv(hm::program::kProgramRunnerVariable))) ||
       kStreamingByDefault;
+  // Where the variable made the choice the run says so, once: an export someone forgot shows in its output.
+  if (streaming_requested && !kStreamingByDefault)
+    g_print("HSTREAM_AMD_RUNNER runner=streaming selected-by=%s\n", hm::program::kProgramRunnerVariable);
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||
       args.sinks.count("ENCODE_PROGRAM_MOBILE_FILE") || args.sinks.count("ENCODE_STITCHED_FILE");
   const auto root = Take(hm::baseline_config::resolve_root());

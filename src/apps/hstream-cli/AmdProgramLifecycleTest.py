@@ -537,31 +537,69 @@ def scoreboard_case(cli, game, start, directory, case):
                           beside=beside if colour else None, below=below if colour else None)), flush=True)
 
 
-def runner_variable_case(cli, game, start, directory, case):
-    """`HSTREAM_AMD_PROGRAM_RUNNER` names a runner or is refused.
+def runner_variable_case(cli, game, start, directory, case, opt_in):
+    """`HSTREAM_AMD_PROGRAM_RUNNER` names a runner or is refused, and a run it sends to the shared graph says so.
 
-    A launch whose variable is neither `default` nor `streaming` ends at once with the variable's name, before
-    it claims the game or plays a pair, whichever runner the CLI would have run. With `default` the launch runs
-    as it does without the variable.
+    A launch whose variable is neither `default` nor `streaming` ends with the variable's name before it reads
+    the game. The case holds the game's ownership lock for that launch: a launch reads the saved configuration
+    under that lock and claims the game under it, so one that refused the variable only after either is seen
+    waiting at the lock, and the case fails. It fails as well if the claim file is there at any moment of that
+    launch. With `default` the launch runs as it does without the variable.
+    With `streaming` the standard CLI prints `HSTREAM_AMD_RUNNER` once and its frame records are the shared
+    graph's, without counts. The opt-in binary, whose runner the variable does not choose, never prints it.
     """
     args = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--start-time=" + start,
             "-t=0.1", "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml"]
     game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
-    claim = game_root / game / "_hockeymon" / "game-operation.yaml"
-    played = {}
-    for value in ("shared", "default"):
-        env = clean_environment()
+    state = game_root / game / "_hockeymon"
+    lock, claim = state / ".game-operation.lock", state / "game-operation.yaml"
+    env = clean_environment()
+    env["HSTREAM_AMD_PROGRAM_RUNNER"] = "shared"
+    output = directory / (case + "-refused.log")
+    with os.fdopen(os.open(lock, os.O_CREAT | os.O_RDWR, 0o600), "r+b") as held, open(output, "wb") as printed:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        held_file = os.fstat(held.fileno())
+        process = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=printed, stderr=subprocess.STDOUT)
+        waited, claimed, deadline = False, False, time.monotonic() + 240
+        try:
+            while process.poll() is None and not waited and not claimed and time.monotonic() < deadline:
+                for descriptor in Path("/proc/%d/fd" % process.pid).glob("*"):
+                    try:
+                        opened = descriptor.stat()
+                    except OSError:
+                        continue  # A descriptor closed while the directory was read.
+                    waited = waited or (opened.st_dev, opened.st_ino) == (held_file.st_dev, held_file.st_ino)
+                claimed = claim.exists()
+                time.sleep(.02)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            claimed = claimed or claim.exists()
+    log = output.read_text(errors="replace").splitlines(True)
+    assert not waited, (case, "the launch was at the game's lock before it refused the variable", "".join(log)[-2000:])
+    assert not claimed, (case, "the launch claimed the game before it refused the variable", "".join(log)[-2000:])
+    refusal = "HSTREAM_AMD_PROGRAM_RUNNER is default or streaming"
+    assert process.returncode == 1 and any(refusal in line for line in log), (
+        case, "shared", process.returncode, "".join(log)[-2000:])
+    assert not any(line.startswith("HSTREAM_AMD_FRAME ") for line in log), (case, "a refused launch played")
+    assert not claim.exists(), (case, "shared", "claim left")
+    played, announced = {}, {}
+    for value in ("default", "streaming"):
         env["HSTREAM_AMD_PROGRAM_RUNNER"] = value
         code, log, _ = run_until(args, lambda line: False, env)
-        played[value] = sum(1 for line in log if line.startswith("HSTREAM_AMD_FRAME "))
+        frames = [line for line in log if line.startswith("HSTREAM_AMD_FRAME ")]
+        played[value] = len(frames)
+        announced[value] = [line.strip() for line in log if line.startswith("HSTREAM_AMD_RUNNER ")]
         assert not claim.exists(), (case, value, "claim left")
-        if value == "shared":
-            refusal = "HSTREAM_AMD_PROGRAM_RUNNER is default or streaming"
-            assert code == 1 and any(refusal in line for line in log), (case, value, code, "".join(log)[-2000:])
-            assert not played[value], (case, "a refused launch played", played)
-        else:
-            assert code == 0 and played[value] > 0, (case, value, code, "".join(log)[-2000:])
-    print(json.dumps(dict(case=case, refused="shared", frames=played["default"])), flush=True)
+        assert code == 0 and frames, (case, value, code, "".join(log)[-2000:])
+        # The default runner counts each frame's tracks in its record, and the shared graph's record has none.
+        shared_graph = opt_in or value == "streaming"
+        assert all((" tracks=" in line) != shared_graph for line in frames), (case, value, frames[:2])
+    record = "HSTREAM_AMD_RUNNER runner=streaming selected-by=HSTREAM_AMD_PROGRAM_RUNNER"
+    assert announced == {"default": [], "streaming": [] if opt_in else [record]}, (case, announced)
+    print(json.dumps(dict(case=case, refused="shared", frames=played["default"],
+                          announced=len(announced["streaming"]))), flush=True)
 
 
 def recording_end(cli, game, start):
@@ -2693,7 +2731,7 @@ if __name__ == "__main__":
             "runner_variable",
         ]:
             if case == "runner_variable":
-                runner_variable_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
+                runner_variable_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case, opt_in)
             elif case.startswith("scoreboard_"):
                 scoreboard_case(os.path.abspath(sys.argv[1]), game, start, Path(directory), case)
             elif case.startswith("telemetry"):
