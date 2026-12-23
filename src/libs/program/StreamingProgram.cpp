@@ -93,8 +93,9 @@ struct Observations {
   std::vector<OutputEpoch> produced;
   // Set where the run ends with a live rotation still pending: the pairs that
   // waited behind the mask are not played, and their frames stop at the
-  // stitcher's source pad.
-  bool abandon = false;
+  // stitcher's source pad. The first of them that is of another output than
+  // the one the run was on says that the mask it waited behind is made.
+  bool abandon = false, mask_made = false;
   std::mutex mutex;
   std::condition_variable changed;
   uint64_t frames = 0, tracks = 0, progress_generation = 0;
@@ -159,8 +160,15 @@ struct Observations {
     uint64_t passed = 0;
     if (status.ok()) {
       std::lock_guard lock(self.mutex);
-      if (self.abandon)
+      if (self.abandon) {
+        // A frame names an output once that output's mask is published. One
+        // of the output the run was on left the stitcher's worker before the
+        // worker came to the change, and says nothing.
+        if (!(*named == self.epochs->current()))
+          self.mask_made = true;
+        self.changed.notify_all();
         return GST_PAD_PROBE_DROP;
+      }
       // The pair's time is the frame's own. The buffer's is the mux's count.
       const auto stitched = self.epochs->Stitched(frame->buf_pts, *named);
       status = stitched.status();
@@ -2026,8 +2034,13 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   {
     std::unique_lock lock(mutex);
     // The stream's end waits behind the mask a pending rotation is making,
-    // which has no deadline. The drain's own counts from there.
-    changed.wait(lock, [&] { return eos || !observed.epochs->pending(); });
+    // which has no deadline. The changed output's first frame, which stops at
+    // the stitcher's source pad, says the mask is made, and the drain's own
+    // deadline counts from there: for the pairs behind that frame, which are
+    // stitched and not played, and for each output's end.
+    changed.wait(lock, [&] { return eos || !observed.epochs->pending() || observed.mask_made; });
+    if (observed.mask_made)
+      g_print("HSTREAM_AMD_ROTATION status=ending\n");
     Require(
         changed.wait_for(lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos; }),
         "Timed out draining streaming Program graph");
