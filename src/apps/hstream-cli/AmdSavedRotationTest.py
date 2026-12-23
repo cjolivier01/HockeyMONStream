@@ -18,7 +18,7 @@ import tempfile
 import yaml
 
 from AmdOnePassCalibrationTest import check_restart, run, set_saved_scalar
-from AmdProgramLifecycleTest import clean_environment, dialogue
+from AmdProgramLifecycleTest import clean_environment, dialogue, write_scoreboard_corners
 
 ROTATION = 2.5
 # The streaming runner says this once, where it configures the shared stitcher. The default runner has no
@@ -380,6 +380,29 @@ def main():
         assert final["rink"]["stitched_output_generation"] == output and mask.read_bytes() == picture
         assert final["hstream_ui"]["stitching_calibration"]["rink_mask_status"] == "complete", final["hstream_ui"]
 
+        # A launch at no rotation of this game, saved at one, with corners and the overlay on. It is the default
+        # runner's while the game has corners. Its calibration drops them with the output they were chosen on,
+        # and the question is asked again for the Program that follows: with the overlay on, no scoreboard
+        # camera and no corners, the cropper asks at its first picture, which the shared graph's cropper can.
+        # Nobody answers here: the run plays on the shared graph and the four zeros are saved.
+        dropped = ("is dropped: with the overlay on and no scoreboard camera, the Program that follows asks for the "
+                   "corners again")
+        write_scoreboard_corners(config, [[100, 100], [300, 100], [300, 180], [100, 180]])
+        asked = run(cli, game, start, dict(env, HM_NO_SCOREBOARD="1"),
+                    "--options=stitching.post_stitch_rotate_degrees=null", scoreboard="1")
+        assert ("rotated by 0 degrees and the game's rink mask was made for %s: making the mask again." % ROTATION
+                in asked) and dropped in asked, asked[-4000:]
+        assert "AMD scoreboard requires a saved polygon" not in asked and "/?token=" not in asked, asked[-4000:]
+        assert check_restart(asked) > 0 and SHARED_GRAPH in asked, "The launch did not play on the shared graph"
+        unrotated = yaml.safe_load(config.read_text())
+        assert "\npost-stitch-rotate-degrees:0\n" in unrotated["rink"]["stitched_output_generation"], unrotated["rink"]
+        assert unrotated["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == 0, unrotated["stitching"]
+        assert unrotated["rink"]["scoreboard"]["perspective_polygon"] == [[0, 0]] * 4 and mask.exists(), (
+            unrotated["rink"])
+        assert (state / "stitching_generation_id").read_bytes() == alignment, "The launch replaced the maps"
+        kept = unrotated["hstream_ui"]["stitching_calibration"]
+        assert kept["invalidation_id"] == owner and kept["status"] == kept["rink_mask_status"] == "complete", kept
+
         # Calibrated again at another rotation, the game is that output's: its maps and its mask are made
         # again, the record follows, and that rotation plays without calibrating.
         forced = run(cli, game, start, env, "--force-reconfigure", "--stitch-rotate-degrees=4")
@@ -389,8 +412,31 @@ def main():
         assert turned["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == 4, turned["stitching"]
         assert turned["hstream_ui"]["stitching_calibration"]["rink_mask_status"] == "complete", turned["hstream_ui"]
         assert mask.read_bytes() != picture, "The mask of another rotation is the old one"
+        forced_alignment = (state / "stitching_generation_id").read_bytes()
         replayed = run(cli, game, start, env, "--stitch-rotate-degrees=4")
         assert "HSTREAM_CALIBRATION " not in replayed and frames(replayed) > 0, replayed[-4000:]
+        # The one refusal of a launch's own that comes behind the drop: the same unrotated launch with a
+        # Laplacian blend of other than eleven levels. It is the default runner's while the game has corners,
+        # and the shared graph, which takes eleven levels alone, is asked for only once they are gone. The mask
+        # is made, the launch is refused for the blend and plays nothing, and the game is left whole: the new
+        # output, its mask and record, the alignment, and no corners.
+        write_scoreboard_corners(config, [[100, 100], [300, 100], [300, 180], [100, 180]])
+        behind = run(cli, game, start, dict(env, HM_NO_SCOREBOARD="1"),
+                     "--options=stitching.post_stitch_rotate_degrees=null", "--options=stitching.max_blend_levels=5",
+                     scoreboard="1", succeeds=False)
+        assert "rotated by 0 degrees and the game's rink mask was made for 4: making the mask again." in behind and (
+            dropped in behind), behind[-4000:]
+        assert "HSTREAM_CALIBRATION stage=rink-mask status=complete" in behind, behind[-4000:]
+        assert "Streaming Program supports eleven Laplacian blend levels" in behind and frames(behind) == 0, (
+            behind[-4000:])
+        left = yaml.safe_load(config.read_text())
+        assert "\npost-stitch-rotate-degrees:0\n" in left["rink"]["stitched_output_generation"], left["rink"]
+        assert left["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == 0, left["stitching"]
+        assert left["rink"]["scoreboard"]["perspective_polygon"] is None and mask.exists(), left["rink"]
+        assert (state / "stitching_generation_id").read_bytes() == forced_alignment, "The launch replaced the maps"
+        kept, was = left["hstream_ui"]["stitching_calibration"], turned["hstream_ui"]["stitching_calibration"]
+        assert kept["invalidation_id"] == was["invalidation_id"], (kept, was)
+        assert kept["status"] == kept["rink_mask_status"] == "complete", kept
 
         # A rotation the desktop saved over the calibrated game: the desktop has dropped the old output's mask
         # itself. The next Play makes the mask for the new output with the alignment it has, and plays. It
