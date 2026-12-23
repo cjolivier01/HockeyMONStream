@@ -622,6 +622,9 @@ returns `{"type":"answer","sdp":"..."}`. ICE messages retain `type: candidate`,
 description is installed. Offering the actual encoder payload IDs and H.264
 profile/level avoids browser-selected RTP mappings and packet repayloading. A
 browser connecting during calibration waits for real caps before negotiation.
+The sender looks for those caps when the peer connects and then every 200 ms.
+The first look used to come 200 ms after the connection, which delayed every
+peer that replaced one mid-run although its caps were already known.
 The web client and native sender must be deployed together; browser-initiated
 offers are no longer the signaling protocol.
 
