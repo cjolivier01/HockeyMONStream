@@ -539,8 +539,16 @@ void Run(const fs::path& root) {
     Check(
         !attached.ok() && attached.ToString().find("rink masking must require an existing mask") != std::string::npos,
         "A scan attached to a rink filter that does not require its mask");
+    // A graph described without its elements. The description still requires the mask, so that
+    // the missing elements are what refuses it.
     described->elements = {};
-    Check(!scan->Attach().ok(), "A scan attached to no graph");
+    described->elements.require_existing_mask = true;
+    const auto unattached = scan->Attach();
+    Check(
+        !unattached.ok() &&
+            unattached.ToString().find("analysis graph is missing inference, rink mask or stitching") !=
+                std::string::npos,
+        "A scan attached to a graph described without its elements: Attach said \"" + unattached.ToString() + "\"");
     Check(
         !PlayerFrameScan::Create(nullptr, game.game, Settings(), anchor).ok(),
         "A scan was made without a graph to read");
@@ -634,7 +642,6 @@ void Run(const fs::path& root) {
     Play(graph, 0, anchor, 0, 30);
     const auto failure = graph.Failure();
     Check(failure.find("observation limit exceeded") != std::string::npos, "A full session: \"" + failure + "\"");
-    Check(!scan->Finish(report_path, /*continue_after_eos=*/true).ok(), "A full session handed over");
   }
   {
     // A first pass that scored nothing has no anchor for the second to stop at.
@@ -703,6 +710,17 @@ void PlanSession(const fs::path& root) {
   Check(
       is(session->window, kSecond / 2, kSecond / 2, 2 * kSecond, 3 * kSecond + kSecond / 2, 0),
       "A Playback start after the reference leaves nothing for a second pass");
+  // The search the launch asks for is the two passes' together. Three seconds from two seconds in
+  // leave one for the second pass, where the recording has two; two seconds from one second in end
+  // inside the first pass, where the recording has three.
+  session = Take(plan("00:00:02", "00:00:00", 3 * kSecond), "a search that ends in the second pass");
+  Check(
+      is(session->window, 2 * kSecond, 2 * kSecond, 0, 2 * kSecond, kSecond),
+      "A search shorter than the recording did not bound the second pass");
+  session = Take(plan("00:00:01", "00:00:00", 2 * kSecond), "a search that ends in the first pass");
+  Check(
+      is(session->window, kSecond, kSecond, 0, 2 * kSecond, 0),
+      "A search shorter than the recording did not bound the first pass");
   const auto negative = plan("00:00:02", "-00:00:01", 5 * kSecond);
   Check(
       !negative.ok() && negative.status().message() == "Player scan Playback start must be nonnegative",

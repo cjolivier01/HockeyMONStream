@@ -357,7 +357,8 @@ int main() {
               refused(
                   with({"--require-telemetry-replay"}),
                   "A player scan runs the detector itself: --require-telemetry-replay does not apply") &&
-              !with({"--benchmark-detection"}).ok() &&
+              refused(with({"--benchmark-stitching"}), "Benchmarks cannot run a player scan") &&
+              refused(with({"--benchmark-detection"}), "Benchmarks cannot run a player scan") &&
               refused(
                   with({"--stitching-player-scan-interval-ms=half"}),
                   "--stitching-player-scan-interval-ms must be a whole number") &&
@@ -405,7 +406,13 @@ int main() {
             refused(parse(launch), "Frame materialization cannot run previews, publication, scans, masks or cleanup"),
             "Materialization beside what it cannot run");
       }
-      Check(!parse({"--stitching-materialize-selected-frames", "--benchmark-stitching", "-t=1"}).ok(), "Benchmark");
+      // A materialization is a calibration-only launch, and a benchmark requires a saved calibration.
+      // The launch has its owner, so that the benchmark is what refuses it.
+      for (const char* benchmark : {"--benchmark-stitching", "--benchmark-detection"}) {
+        auto launch = materialize;
+        launch.emplace_back(benchmark);
+        Check(refused(parse(launch), "Benchmarks require a saved calibration"), "Materialization beside a benchmark");
+      }
     }
     Check(!hm::program::ParseAmdPipelineOptions({"hstream-cli", "--enable-sinks=FAKE"}).ok(), "Missing game accepted");
     // GLib's own help prints the usage and ends the process with 0. Without it --help is an option
