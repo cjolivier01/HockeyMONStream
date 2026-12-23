@@ -403,6 +403,36 @@ cc_test(
     ),
 )
 
+# From a launch's configuration to the stitcher's element: the configurator, the application's parser,
+# create_hmstitcher_bin and the element's settings read back. The element is made and never started.
+cc_test(
+    name = "stitcher_launch_rotation_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = [
+        "StitcherLaunchRotationTest.cpp",
+        "StitcherOnePassConfig.h",
+        "StitchingCalibrationMode.h",
+        "configurator.cpp",
+        "configurator.h",
+        "deepstream_app.h",
+        "deepstream_app_config_parser_yaml.cpp",
+    ],
+    args = ["$(location //src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
+    linkopts = HSTREAM_CLI_LINKOPTS,
+    deps = cuda_dependencies(
+        "stitcher_launch_rotation_test",
+        HSTREAM_CLI_DEPS + [
+            "//src/gst-plugins/gst-videoprep:test_headers",
+            "//src/libs/stitching:player_frame_input_store",
+            "//src/libs/stitching:source_identity",
+        ],
+        testonly = True,
+    ),
+)
+
 cc_test(
     name = "archive_codec_policy_gpu_test",
     tags = ["manual", "local", "nvidia-only"],
