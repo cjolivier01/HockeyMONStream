@@ -691,8 +691,8 @@ What stands between the shared graph and the default:
   `configs/ds_hockey_app_config.yaml` on every launch and reads it itself in
   a dozen places. The opt-in binary refuses any `-c` and reads
   `configs/amd_streaming_archive.yaml`. Under the variable, and for a run
-  that records telemetry, the standard CLI runs the shared graph from the
-  desktop's file. That file gives sink 5 no scaling filter, so the stitched
+  that records telemetry or whose stitched output is rotated after stitching,
+  the standard CLI runs the shared graph from the desktop's file. That file gives sink 5 no scaling filter, so the stitched
   archive is refused there. It gives the stitcher two output buffers and the
   cropper three where the first-party file gives one each, and carries a
   45 Mbit/s fallback for the 4K copy. Each file names a detector that no
@@ -710,13 +710,15 @@ What stands between the shared graph and the default:
   takes: with six levels the default runner played and the shared graph
   answered `Streaming Program supports eleven Laplacian blend levels`. And,
   through the desktop's structural file, the stitched archive, as above.
-- **The six refused rows** of the feature table, which both runners refuse:
-  single-panorama playback, a saved post-stitch rotation, another detector
-  output contract, another codec or container, independent audio, and a
-  mandatory stage off. Seven launches, the codec and the container apart, on
-  both GPUs, each got the same message from the default runner, from the
-  standard CLI under the variable and from the opt-in binary, and played no
-  frame.
+- **The five refused rows** of the feature table, which both runners refuse:
+  single-panorama playback, another detector output contract, another codec
+  or container, independent audio, and a mandatory stage off. They were six
+  when this was measured: a saved post-stitch rotation was refused too, and
+  plays through the shared graph since
+  https://github.com/cjolivier01/HockeyMONStream/pull/678. Seven launches,
+  the rotated one among them and the codec and the container apart, on both
+  GPUs, each got the same message from the default runner, from the standard
+  CLI under the variable and from the opt-in binary, and played no frame.
 - **The frame record.** The default runner's `HSTREAM_AMD_FRAME` carries
   `detections=` and `tracks=`; the shared graph's has the sequence and the
   time alone. The desktop reads neither, and its case now takes the track
@@ -729,7 +731,7 @@ What stands between the shared graph and the default:
   feature table's row on that replay. After the cutover that is every AMD
   recording.
 - **Tests that hold the default runner's answers.** `amd_program_lifecycle_test`
-  runs its 25 cases with the default runner's expectations: `preview_protocol`
+  runs its 27 cases with the default runner's expectations: `preview_protocol`
   and `preview_realtime` expect `unavailable` for Stitched and
   `unsupported-layer` for Play, and `rink_map` writes Program's archive alone.
   At the cutover that target takes the streaming list, which
@@ -1019,14 +1021,17 @@ What stands between the shared graph and the default:
   the admission, as the other end-to-end cases do. A window that opened the
   dialog on every first click would now pass this check where it used to
   hang.
-- **The shared-graph runner's lifecycle preview cases fail on a size.**
+- **The shared-graph runner's lifecycle preview cases failed on a size.**
   `preview_protocol` and `preview_realtime` of
-  `streaming_program_archive_test` want the Stitched preview fitted inside
+  `streaming_program_archive_test` wanted the Stitched preview fitted inside
   Program's size. The RX 9060 XT's run made Program 1192x670 and Stitched
   1778x468, the 780M's 3840x2160 and 7102x1874. `preview_protocol` failed
   so on both GPUs, and at `master` on the RX 9060 XT; `preview_realtime` on
   the 780M, where it was run by itself, since the list stops at its first
-  failure. The default runner's two cases pass on both. Related PR:
+  failure. The default runner's two cases passed on both. The cases were
+  given the runner's sizes since:
+  [the desktop's cases on the shared graph](#the-desktops-cases-on-the-shared-graph).
+  Related PR:
   https://github.com/cjolivier01/HockeyMONStream/pull/682
 - **A game copy got a new generation on another host.** A private copy that
   rocky had played was given a new generation token by a plain CLI run on
@@ -1481,14 +1486,17 @@ What stands between the shared graph and the default:
   run stalled. The stall was the ALSA null device
   ([https://github.com/cjolivier01/HockeyMONStream/pull/669](https://github.com/cjolivier01/HockeyMONStream/pull/669)),
   so nothing waits on it.
-- **Four lifecycle cases fail at `master` on an unrotated game.** With
+- **Four lifecycle cases failed at `master` on an unrotated game.** With
   `hstream-cli-streaming` on the Radeon 780M at `ae015b6d8`,
-  `preview_protocol`, `preview_realtime` and `preview_rink_map` stop where
-  they expect the Stitched preview fitted inside Program's size
+  `preview_protocol`, `preview_realtime` and `preview_rink_map` stopped where
+  they expected the Stitched preview fitted inside Program's size
   (`fitted_preview_size`): the runner sizes its previews by the desktop's
   budget (`NativePreviewSize`), 7102x1874 for a 12348x3258 panorama.
-  `seek_camera` stops answering at its first step. The first and the third
-  fail the same way on a rotated game, before they read what was drawn.
+  `seek_camera` stopped answering at its first step. The first and the third
+  failed the same way on a rotated game, before they read what was drawn.
+  The four were repaired since, the preview cases' sizes and the recording
+  that kept `seek_camera` from its camera:
+  [the desktop's cases on the shared graph](#the-desktops-cases-on-the-shared-graph).
 - **`nona` and `enblend` do not repeat their own pictures.** Two runs of
   `nona` on one host, from one project and the same stills, write the same
   coordinate maps and remapped pictures that differ by one count of 65,535 in

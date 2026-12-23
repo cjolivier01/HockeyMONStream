@@ -950,15 +950,16 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   if (kStreamingByDefault)
     Require(args.applications.empty(), "Streaming Program supports the bundled saved archive configuration only");
   // HSTREAM_AMD_PROGRAM_RUNNER=streaming asks this launch for the shared graph, with the launch's own
-  // application file: what a run that records telemetry already gets. A value that names no runner is
-  // refused, by the build that runs the shared graph anyway too.
+  // application file: what a run that records telemetry or rotates its stitched output already gets. A value
+  // that names no runner is refused, by the build that runs the shared graph anyway too.
   const bool streaming_requested =
       Take(hm::program::StreamingRunnerRequested(std::getenv(hm::program::kProgramRunnerVariable))) ||
       kStreamingByDefault;
   // The standard CLI says once that the variable asked for the shared graph, so that an export someone forgot
   // shows in the output. It says so here, as soon as the variable is read, and so for every launch that comes
-  // this far under `streaming`: one that telemetry would have sent to the shared graph anyway, a
-  // calibration-only one, which runs no Program runner, and one that is refused below.
+  // this far under `streaming`: one that telemetry or a rotated output would have sent to the shared graph
+  // anyway, a calibration-only one and a player frame scan, which run no Program runner, and one that is
+  // refused below.
   if (streaming_requested && !kStreamingByDefault)
     g_print("HSTREAM_AMD_RUNNER runner=streaming selected-by=%s\n", hm::program::kProgramRunnerVariable);
   const bool encoding = args.sinks.count("ENCODE_FILE") || args.sinks.count("ENCODE_PROGRAM_4K_FILE") ||

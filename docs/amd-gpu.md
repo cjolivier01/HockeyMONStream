@@ -2241,9 +2241,12 @@ it. Every box is where the recording says. The figure is the first of the two
 foreground people above, tracked from the sample after its score first
 reaches 0.7. On the unrotated copy the case passes through the shared graph
 on both GPUs.
-The preview cases fail on the size they expect of the Stitched preview, as
-they do on an unrotated game
-([Seen along the way](gpu-backend-parity-design.md#seen-along-the-way)).
+The preview cases failed on the size they expected of the Stitched preview,
+as they did on an unrotated game
+([Seen along the way](gpu-backend-parity-design.md#seen-along-the-way)). The
+cases were given the runner's sizes since
+([the desktop's cases on the shared graph](gpu-backend-parity-design.md#the-desktops-cases-on-the-shared-graph))
+and have not been run on a rotated game again.
 
 `amd_one_pass_calibration_test` and `amd_managed_telemetry_test` run the CLI's
 calibration entry and its launch, and passed on both GPUs with the launch at
@@ -4091,7 +4094,11 @@ are applied live, and the Rink layer loads the saved mask. The Stitched tab
 and the first camera's tab each present a native frame, where the default
 runner answers `unavailable`. The track observations are taken from the run's
 completion record, because the shared graph's frame record carries no count.
-Without the variable the check is the default runner's, as above.
+Without the variable the check is the default runner's, as above. That holds
+for a game saved without a rotation: the check reads the variable alone, and
+the standard CLI gives a rotated game's launches to the shared graph, whose
+answers the check would then take for the default runner's (by the code; not
+run).
 
 On December 22 the check passed with the variable and without it on the
 RX 9060 XT, on the headless compositor above, and on the Radeon 780M, on a
@@ -5218,8 +5225,9 @@ transaction, which the desktop does not use — its tone sliders are property
 commands — is still not implemented here. The desktop cannot start this binary for
 playback: it names an application YAML, which this entry point refuses. It
 reaches the shared graph through the standard CLI, which takes that file: for
-a run that records telemetry, and for any run when
-`HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it
+a run that records telemetry or whose stitched output is rotated after
+stitching, and for any run when `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks
+for it
 ([below](#asking-the-standard-cli-for-the-shared-graph)). The cases that
 qualify the previews launch the runner with the desktop's arguments and
 without that file.
@@ -5577,17 +5585,18 @@ runner. `streaming` selects the shared graph. The standard CLI prints
 selected-by=HSTREAM_AMD_PROGRAM_RUNNER` once, as soon as it has read that
 value, so that an export someone forgot shows in the run's output. Every
 launch of the standard CLI that reads `streaming` prints it: a Program
-launch, also one that telemetry would have sent to the shared graph anyway, a
-calibration-only launch, which runs no Program runner, and a launch that is
-refused afterwards. The opt-in binary never prints it. `default`, an empty
+launch, also one that telemetry or a rotated output would have sent to the
+shared graph anyway, a calibration-only launch and a player frame scan, which
+run no Program runner, and a launch that is refused afterwards. The opt-in binary never prints it. `default`, an empty
 value and no variable ask for nothing, and none of them forces the default
 runner: the opt-in binary runs
 the shared graph, and the standard CLI runs it where the run records
 telemetry or its stitched output is rotated after stitching, and the default
 runner otherwise. Any other value fails a Program
-launch, and a calibration-only one, by the variable's name, in either binary,
-before the launch reads the game or claims it (`program/ProgramRunner`,
-`runner_test`). The lifecycle case `runner_variable` holds the game's
+launch, a calibration-only one and a player frame scan, by the variable's
+name, in either binary, before the launch reads the game or claims it
+(`program/ProgramRunner`, `runner_test`; the scan's launch was tried by hand
+and no case holds it). The lifecycle case `runner_variable` holds the game's
 ownership lock for that launch, which a launch needs to read the saved
 configuration and to claim, and fails if the launch is seen at the lock. The
 cleaner and the benchmarks never read the variable. The desktop hands its
@@ -5598,8 +5607,11 @@ lifecycle harness with `--request-streaming`. On a game that sends its
 launches to the shared graph by itself, one saved with a post-stitch rotation,
 the harness takes `--shared-graph` instead: the streaming runner's cases
 through the standard CLI with nothing asked for in the environment, so that
-the game is what selects the runner. The variable is a switch for
-qualification. Which runner the standard CLI runs by default does not change.
+the game is what selects the runner. That mode has no rule of its own: it is
+given to `amd_program_lifecycle_test` as a test argument
+(`--test_arg=--shared-graph`), on a copy of a game saved with a rotation, and
+with more time than the rule's own limit (`--test_timeout`). The variable is a
+switch for qualification. Which runner the standard CLI runs by default does not change.
 
 A launch the variable sends to the shared graph is the standard CLI's in
 everything else. It takes `-c`, as the desktop's launch needs, and without
