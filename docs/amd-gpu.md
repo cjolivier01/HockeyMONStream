@@ -2239,6 +2239,134 @@ VA runtime and MIGraphX core itself. It does not stage
 DeepStream plugins/libraries and uses a separate GStreamer registry. Installed
 runtime packaging remains pending.
 
+### Stitching Experiments candidates
+
+The ROCm desktop's **Stitching experiments…** dialog is the NVIDIA desktop's.
+None of it is compiled out, and its runner is the AMD CLI. It starts the same
+two launches in both builds:
+
+- A candidate's solve is `hstream-cli --stitching-calibration-only
+  --enable-sinks=FAKE -t=1` on the candidate's private game, with the
+  candidate's owner (`--clean-expected-invalidation-id` and
+  `HSTREAM_CALIBRATION_INVALIDATION_ID`) and its reference
+  (`--stitch-frame-time`). The AMD CLI resumes the pending generation the
+  dialog staged, cleans from the control points and runs the calibration graph
+  of [AMD stitching calibration graph](#amd-stitching-calibration-graph), then
+  plays one second into the fake sink.
+- A candidate's moving comparison is the same mode with `RENDER`,
+  `--render-realtime` and the dialog's window as the Stitched channel
+  (`--ui-preview-windows=stitched:XID --ui-preview-active=stitched`). The
+  completed alignment is reused: the launch runs no matching and no map
+  render.
+
+Promotion, the experiment store, frame inspection and the saved still are CPU
+code in the desktop. `stitching_experiment_dialog_test` parses the solve and
+the preview it captured from the dialog with the AMD option parser
+(`AmdPipelineOptions`), in every build that has the test, and fails on an
+option that parser does not know or reads differently.
+
+A game the AMD CLI calibrated by itself holds a completed calibration whose
+generation claim records the feature size, and no
+`stitching.control_point_resolution` of its own. The dialog's row for the
+main calibration failed on such a game in either build of the desktop
+(`Unable to inspect the main calibration: invalid node`), which left the
+editor disabled. It now reports the size the claim records. The NVIDIA CLI by
+itself records no completed calibration, so a game it calibrated has no Main
+row and never met the failure.
+
+The dialog test's real modes read either runner's records. A run that
+completed says `App run successful` on NVIDIA and `HSTREAM_AMD_COMPLETE
+frames=N` here, and the Stitched channel's first picture is `HSTREAM_PREVIEW
+channel=stitched status=ready ... message=First GPU frame presented`, where
+NVIDIA writes the message in lower case. `docs/stitching-experiments.md` has
+the commands.
+
+On the Radeon 780M and the RX 9060 XT the test's `--gpu-smoke` mode solved two
+one-frame candidates of a two-chapter recording in their private games (60
+frames each into the fake sink), replayed five seconds of each with pacing on
+(300 frames), promoted one, after which each of the game's 13 stitching
+artifacts, the generation identity apart, was the selected candidate's file,
+and then played five seconds of
+Program on the promoted maps without capturing or matching again: 300 frames,
+with 7,054 and 7,065 track observations. The game had been calibrated
+by the AMD CLI alone, with a 2,048-pixel canvas limit. On the 780M the two
+previews were drawn in the dialog's own window on a virtual X11 display, the
+second at 1904×624; the saved log begins after the first one's size. The RX
+9060 XT host's virtual display takes none of the AMD
+preview's pictures (the preview's source ends as `not-negotiated`, as the
+desktop check there does), so its previews ran with
+`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`, at 1586×512 and 1588×512: a preview is
+fitted to its candidate's canvas.
+An unattended run also needs a null ALSA device that suits the host's
+GStreamer, as [Desktop Program preview](#desktop-program-preview) describes:
+with the bare `null` device the preview on the RX 9060 XT host never showed a
+picture.
+
+`--gpu-preview-recovery`, `--gpu-browse` and `--gpu-cancel` passed on both
+GPUs. A second candidate selected during a preview did not replace the
+running one, Stop cleared the candidate's process owner, and a looped passage
+restarted under a new owner. Stop and Close end a preview with the runner's
+`q` command, which the dialog writes with its newline: the AMD runner
+executes a command when its line ends. A passage stopped while it played
+ended with the runner's own `HSTREAM_AMD_COMPLETE`, 0.34 and 0.35 s after
+Stop on the 780M and 0.86 and 0.59 s after it on the RX 9060 XT. Without the
+newline the picture went on for the dialog's three seconds and the runner was
+then killed. A finished candidate's saved panorama, its
+captured pair and its runner log opened while the next candidate solved, and
+Edit matches became available once the batch was idle. Cancel batch during
+the first solve ended the AMD runner with `CANCELLED: Stitching calibration
+cancelled` and exit status 130; nothing stayed claimed, and both candidates
+solved when the batch was started again. The NVIDIA runner on an RTX 4090
+was still alive after the dialog's three seconds in four of six runs, was
+killed, and its candidate was kept as `Process group still active; workspace
+retained`; in the other two it ended in time. Those are counts and no rate:
+the last runs were repeated until the runner was killed. `--gpu-cancel` fails
+on the retained row, and `--gpu-cancel-accept-retained` accepts it once no
+game stays claimed.
+
+With the same Hugin 2023.0.0 binaries and libraries, the two Radeons produced
+the same bytes for both candidates: both stills, both projects with their
+control points, the six maps, the seam and the panorama. The RTX 4090's
+candidates differ from them: from the start of a recording the NVIDIA
+source's first synchronized pair is one frame earlier than the AMD source's
+in both cameras, so the solve matches other stills. The 100-point candidate
+has 100 control points on all three GPUs, the 150-point candidate 147 on the
+RTX 4090 and 150 on the Radeons. The panorama line is the same (2047×619,
+207°). The cameras' pitch differs by at most 0.08° and their yaw by at most
+0.73°; their roll is zero in all six projects.
+
+What is still refused or unchecked on AMD:
+
+- **The moving comparison is slower than the recording.** Pacing keeps a
+  passage from running ahead of the recording, and neither GPU keeps up with
+  it: five seconds of the 59.94-frame recording played at about 28 frames a
+  second on the 780M, in its window (11 s), and at about 49 on the RX 9060
+  XT, offscreen (6.3 s).
+- **Closing the dialog during a preview** is held by the dialog test's CPU
+  case alone; no real mode closes during a passage.
+- **Stop while a preview's runner is still starting** has no hardware run
+  here. By the code, the command waits in the runner's input until its command
+  loop begins; the runner then ends with `HSTREAM_AMD_COMPLETE frames=0`, as
+  `amd_stitched_playback_test` requires of a command queued before a run, and
+  also prints `HSTREAM_CALIBRATION stage=playback-restart status=failed
+  message=Playback did not start`, which the dialog does not read for a
+  preview. A runner more than three seconds from that loop is killed by the
+  dialog first, as before.
+- **The player frame scan.** The AMD CLI has none of
+  `--stitching-player-scan-*` and no `--stitching-materialize-selected-frames`.
+  With **Prefer player-rich frames** checked, which is the dialog's default
+  for more than one frame, the ordinary baseline row completes with its ice
+  mask and the Players row fails at its scan with the runner's own words,
+  `INVALID_ARGUMENT: Unknown option --stitching-player-scan-output=...`.
+  Uncheck it, or solve from one frame, to queue ordinary candidates only.
+- **Match editing** has no AMD hardware check: `stitching_match_editor_e2e`
+  is NVIDIA-only. The editor and its storage are CPU code the ROCm desktop
+  builds, and an edited set is solved as one more candidate.
+- **The distributed workflow.** `hstream-experiment-task` still refuses
+  every GPU stage on a ROCm profile, as the paragraph on distributed
+  Stitching Experiments above says. The dialog's own local batch does not go
+  through that task.
+
 ### Desktop Program preview
 
 This section describes the default ROCm CLI. The opt-in streaming runner's

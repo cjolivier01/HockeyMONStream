@@ -456,6 +456,9 @@ return the preview to black without replacing its native window.
 It also checks one scan across control-point variants, same-count selection inheritance, per-row baseline/Players
 inspection, dependency removal, the full queue bound, bootstrap failure and cancellation, and the Close confirmation. Backend tests distinguish invalid reports from unavailable coverage and preserve selection
 provenance through promotion.
+Its seam-blend case also gives the solve and the preview launches it captured to the AMD application's option
+parser, in every build: a ROCm desktop starts the same launches, and an option that parser does not take would end
+a candidate before it claims its game.
 
 `//src/apps/hstream-ui:match_editor_dialog_test` checks 16-bit image loading, unmodified coordinates on selection,
 numeric and dragged endpoint edits, complete two-camera additions, deletion, undo/redo and reset across pairs.
@@ -482,6 +485,26 @@ display capture per passage. Desktop captures may be black under Xwayland even w
 video; the existing `@capture-preview-frame stitched /path/to/frame.png` runner command can verify the presented
 frame directly. These one-shot diagnostic readbacks are not part of steady-state production playback.
 
+The same modes run against a ROCm build, whose runner is the AMD CLI. Build `//src/apps/hstream-cli:hstream-cli`
+and the dialog test with `--config=opt --config=rocm`, and pass a directory that holds that build's `bazel-bin` and
+the checkout's `configs` where the command above passes the checkout. The modes read either runner's records: a
+run that completed is NVIDIA's `App run successful` or AMD's `HSTREAM_AMD_COMPLETE frames=N`, and the Stitched
+channel's first picture is `HSTREAM_PREVIEW channel=stitched status=ready ... message=first GPU frame presented`,
+which the AMD runner writes with a capital F. `--gpu-smoke`, `--gpu-browse`, `--gpu-preview-recovery` and
+`--gpu-cancel` pass on AMD. `--gpu-player-smoke` does not yet: the AMD CLI has no player scan, and the Players row fails at
+`--stitching-player-scan-output`. On a host whose virtual X11 display takes none of the AMD preview's pictures,
+`HSTREAM_AMD_PREVIEW_OFFSCREEN=1` makes the runner draw into no window and keeps the preview's records and pace.
+See `docs/amd-gpu.md`, "Stitching Experiments candidates".
+
+A passage counts as presented when its runner printed the Stitched channel's first-picture record and its own end
+record. A frame rate in a progress record does not count: the AMD runner prints one for every frame its outputs
+take, whether or not a window showed it. After promotion the mode compares each stitching artifact the game then
+holds, the generation identity apart, with the selected candidate's file. The dialog's log keeps its last 4,000
+lines, and a mode that reads the text since a passage began stops with a message of its own once the log is at
+that limit, at 3,999 lines and before one is dropped. The AMD runner prints about four lines a frame, so two solves
+and two five-second previews use 3,566 of them: a third previewed candidate does not fit, and two six-second
+passages would not either.
+
 For the paired candidate browsing check use `--gpu-browse` with the same three arguments, a fresh game copy,
 `HSTREAM_TEST_STITCHING_CONTROL_POINTS=1500,1800`, `HSTREAM_TEST_HEADLESS=1` and `QT_QPA_PLATFORM=offscreen`.
 Set `HSTREAM_TEST_SCREENSHOT_DIR` to an existing private directory to keep the two widget captures. The test opens
@@ -493,8 +516,29 @@ For preview ownership use `--gpu-preview-recovery` with the three `--gpu-smoke` 
 a fresh game copy and `HSTREAM_TEST_STITCHING_CONTROL_POINTS=1500,1600`. After both solves, the test selects
 the second candidate during the first preview. Play must stay disabled and the original process must retain
 ownership. After Stop, it plays the other row with a five-second loop, waits for a different process token
-and stops the new passage. Both stops must clear candidate process ownership. Closing the dialog must also
+and that passage's first picture, and stops the new passage. Both stops must clear candidate process ownership.
+Each Stop must also end the runner by its command: after it the runner prints its own end record
+(`App run successful`, or `HSTREAM_AMD_COMPLETE` from the AMD runner), in less than the three seconds after
+which the dialog kills a runner. The mode stops no runner that is still starting. A command written then is not
+lost: it waits in the runner's input, and the runner takes it when its command loop begins. The AMD runner then
+ends with `HSTREAM_AMD_COMPLETE frames=0`, which this mode does not count as an end record, and prints
+`HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback did not start`, which the dialog does
+not read for a preview. The forced stop ends such a runner only when its command loop is more than three seconds
+away. The dialog test's CPU fixture holds the forced stop alone, with a runner that never reads its input; no test
+of the dialog holds that a command written during startup is taken. Closing the dialog must also
 release the game operation and leave the main configuration unchanged.
+
+For a cancelled solve use `--gpu-cancel` with the same three arguments and a fresh game copy; it needs no display
+(`QT_QPA_PLATFORM=offscreen`). The test starts two candidates and presses **Cancel batch** once the first runner
+has begun its solve. Both rows must read Cancelled and the saved configuration must be unchanged; the test then
+requires that no candidate keeps a process owner and that neither the selected game nor a private game stays
+claimed, presses **Start batch** again and requires both cancelled candidates to solve. The AMD runner ends that
+way, with exit status 130. A runner that outlives the dialog's three seconds is killed, and where the dialog
+cannot confirm that its process group stopped the row reads `Process group still active; workspace retained`.
+`--gpu-cancel` fails on that outcome and names `--gpu-cancel-accept-retained`, which accepts it and then requires
+that no game stays claimed and that the saved configuration is unchanged. The NVIDIA runner on an RTX 4090 ended
+either way from one run to the next. Neither mode can tell a runner that ended by the interrupt from one the
+dialog killed after its three seconds and then confirmed stopped: that row reads Cancelled too.
 
 Use `--gpu-player-smoke` instead of `--gpu-smoke` to exercise a baseline with rink-mask preparation, a ten-second
 player scan, exact selected-pair replay, frame inspection with thumbnails, moving comparison and final promotion.

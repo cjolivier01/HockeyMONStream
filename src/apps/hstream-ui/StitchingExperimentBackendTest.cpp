@@ -1271,6 +1271,19 @@ bool experiment_resolutions(const fs::path& root) {
   ok &= expect(
       main.ok() && main->has_value() && !(**main).settings.control_point_resolution,
       "legacy Main without saved size must not copy the current experiment selector");
+  // A game that hstream-cli calibrated by itself has no size of its own: the worker writes one into
+  // the game only where it differs from the game's, and the claim records the size the solve used.
+  calibration["backend_generation"]["invalidation_id"] = "saved-main";
+  calibration["backend_generation"]["control_point_resolution"] = "2k";
+  if (!write(game / "_hockeymon/config.yaml", YAML::Dump(source)))
+    return false;
+  main = MainStitchingExperimentWorkspace(game, settings);
+  ok &= expect(
+      main.ok() && main->has_value() && (**main).settings.control_point_resolution == "2k",
+      "Main without a size of its own reports the size its generation claim records");
+  calibration.remove("backend_generation");
+  if (!write(game / "_hockeymon/config.yaml", YAML::Dump(source)))
+    return false;
   settings.control_point_resolution = "invalid";
   ok &= expect(
       !CreateStitchingExperimentWorkspace(game, root / "resolution-session", settings, ++sequence).ok(),

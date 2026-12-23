@@ -347,6 +347,24 @@ also produced identical projects, maps and a 2,047×1,114 panorama on all three
 GPUs. Exact clip lengths, other saved-view edits, diagnostic frame capture for
 Qt seek verification, live rotation and map assistance remain open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
 
+Stitching Experiments' candidates run in a ROCm desktop. On both Radeons the
+dialog solved two candidates in their private games through the AMD CLI,
+replayed five seconds of each with pacing on (about 28 frames a second on
+the 780M and 49 on the RX 9060 XT, of the recording's 59.94), promoted one, and
+Program then played 300 frames on the promoted maps without matching again.
+Its preview-ownership, browse and cancel-and-retry checks passed on both, the
+previews in the dialog's own window on the 780M and offscreen on the RX 9060
+XT host. With the same Hugin binaries the two Radeons produced the same stills,
+projects, maps, seam and panorama for both candidates, byte for byte; the RTX
+4090's source starts one pair earlier, so its solve matches other stills. A
+game the AMD CLI had calibrated by itself left the dialog's editor disabled in
+either build of the desktop, which is fixed. So is Stop of a candidate's
+preview: the dialog wrote its command without the newline the AMD runner
+waits for, and the runner was killed three seconds later. The player frame scan,
+which the AMD CLI refuses at its options, and a hardware check of match
+editing remain open.
+[Stitching Experiments candidates](amd-gpu.md#stitching-experiments-candidates)
+
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
 `pano_trafo`, and `nona` and `enblend` where the in-process renderer
 (`stitching/PanoramaRender`, which builds for both backends) does not apply
@@ -373,6 +391,26 @@ already had them.
   played the same copy before.
 - **`stitching_experiment_dialog_test` failed once in a full run on rocky** and
   passed five times alone.
+- **The two backends' sources start one pair apart.** From the start of a
+  recording whose left camera is offset by 1.06 frames, the NVIDIA source's first
+  synchronized pair is the right camera's first frame with the left camera's
+  second. The AMD source's first pair is one frame later in both cameras, and
+  as well synchronized. At `--start-time=60` the NVIDIA application's first
+  pair was four frames earlier than the AMD one's. The stills a calibration
+  captures say so in their EXIF times. A fresh solve therefore matches other
+  stills on the two backends and its control points and maps differ, where
+  the two Radeons capture the same bytes.
+- **Cancel batch quarantines a candidate on NVIDIA.** With the dialog test's
+  `--gpu-cancel` on the RTX 4090, the runner printed `User Interrupted..`
+  three times after the interrupt, was still alive after the dialog's three
+  seconds and was killed (exit status 137). The dialog could not then confirm
+  that the process group had stopped, and kept the candidate as `Process group
+  still active; workspace retained`. No game stayed claimed. The AMD runner
+  stops within the three seconds, and its candidates solve when the batch is
+  started again. Of four later runs on that GPU two ended the same way; in
+  the other two the runner printed the line once and exited with status 0
+  inside the three seconds, and the row read Cancelled. The counts are no
+  rate: the later runs were repeated until the runner was killed.
 - **The ROCm desktop sets `GST_GL_WINDOW` once its application object
   exists**, because Qt's `-platform` option decides the window system. Qt's
   threads and the diagnostics writer run by then, and with glibc before 2.41
@@ -1750,7 +1788,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Timed rink mask | The graph passed on both AMD GPUs. Normal CLI Play generated its timed mask and reached Program on the Radeon 780M. | 9b |
 | Live rotation | Missing | 9b: a changed output regenerates the mask |
 | Rink map editor's mask assistance | Missing | 9b |
-| Stitching experiments, player frame scan, match editor | Refused | 9c |
+| Stitching experiments, player frame scan, match editor | The desktop's candidates calibrate in their private games through the AMD CLI, replay in the dialog's Stitched preview and promote. The player frame scan is refused: the AMD CLI has none of its options, so a Players row fails at its scan. Match editing has no AMD hardware check | 9c |
 | Interactive scoreboard selection and proposals | Missing | 9d |
 | Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. DINOv2-S/14 has standalone team results on both GPUs. Streaming team assignment is open. |
 | Appearance tracking | Refused | 10. DINOv2-S/14 has hockey retrieval measurements. Reassociation through occlusions is open. |
