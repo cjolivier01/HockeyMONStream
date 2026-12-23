@@ -774,6 +774,33 @@ already had them.
   Two more tests of this kind passed in all of those suites and are named
   elsewhere in this document: `stitching_experiment_dialog_test` above, and
   `preview_rtp_gate_test` under [Per-PR gates](#per-pr-gates).
+- **After a rotation during Play the desktop took the turned output's rink
+  mask for a calibration found in the running pipeline.** The stitcher
+  announces that mask with the records of a launch's calibration, and the
+  window claimed one from them: it opened its progress window and waited for a
+  playback restart that no runner sends for a rotation, and a Stop from there
+  published nothing. With the real window and the NVIDIA runner on the RTX
+  4090, master read `publication-offered=0 published=0` after one turn of the
+  control; the rotation work measured the same with the ROCm runner on both
+  Radeons. The window now leaves a mask made under its own rotation to the
+  rotation, and the same Play publishes after one turn and after two
+  (`docs/hstream-ui-e2e-testing.md`). HockeyMONWeb's supervisor read the same
+  records the same way in `stream/interactive.py`: a first turn in a run that
+  had not restarted before left the page's dialog at "Restarting playback",
+  and a second turn left it open at the ice surface.
+  https://github.com/cjolivier01/HockeyMONWeb/pull/252 gives the supervisor
+  the same rule; neither rule was run through a browser session with a GPU.
+  Two things remain. A Stop with publication during the mask is published
+  only when the mask ends within the five seconds the NVIDIA application gives
+  the end of the stream (`PipelineApplication::stopPipeline`). On the RTX 4090
+  the mask took 7 to 13 s with the game on an NFS home, where that Stop ended
+  the run as failed with its working files and manifest retained, and 3 to 4 s
+  with the game on local disk, where the same Stop was published. And a
+  rotation's mask that ends its runner without a `failed` record is no longer
+  reported by the window as a failed mask, while the browser still reports a
+  failed calibration at the ice surface: the failure analyzer, which the web
+  supervisor runs over the log of a run that ends failed, keeps the mask's
+  start record (`docs/web-preview.md`).
 - **`parity-qt-latency-experiment` is a local branch with one commit
   (`6c261f7e7`) and no pull request**, in the checkout `~/src/hstream` on the
   development hosts' shared home. It defers the AMD sink's latency queries
