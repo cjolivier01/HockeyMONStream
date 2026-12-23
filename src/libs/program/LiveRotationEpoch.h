@@ -60,13 +60,17 @@ struct LiveRotation {
 // stitcher is not given unchanged (`ValidateMaskRotation`): the stitcher would
 // make that output's mask, and no mask is made for such an angle.
 //
-// The settings are all it reads. `stitching::validate_live_output_epoch`, the
-// check a browser's request gets, also takes the artifacts' lock and hashes
-// the calibration's files again. The stitcher's worker holds that lock for as
-// long as a mask takes, and on a network filesystem the hashing alone takes
-// seconds, where the desktop gives a command three and stops a run that does
-// not answer. The stitcher makes those checks itself, under that lock, when
-// it comes to the epoch.
+// It reads the game's settings, and for a mask of a selected time the kept
+// frame's description, and takes no lock but the settings' own.
+// `stitching::validate_live_output_epoch`, the check
+// `hstream-calibration-export --validate-epoch` makes for HockeyMON's Python
+// runner, also takes the artifacts' lock and hashes the calibration's files
+// again. The stitcher's worker holds that lock for as long as a mask takes,
+// and on a network filesystem the hashing alone takes seconds, where the
+// desktop gives a command three and stops a run that does not answer.
+// Program's one-pass stitcher makes those checks itself, under that lock,
+// when it comes to the epoch. Stitched playback's stitcher binds nothing to
+// its output and checks nothing more.
 //
 // The NVIDIA application sets the property unchecked and its stitcher stalls
 // on an epoch the game does not back. This runner counts every pair it gives
