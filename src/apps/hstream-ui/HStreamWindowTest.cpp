@@ -21961,8 +21961,10 @@ bool run_preview_transitions_e2e(HStreamWindow* window, const QString& game_id) 
     if (av_timing_only) {
       timing_event("play-click");
       start->click();
-    } else {
-      activate(start);
+    } else if (!play(window, start)) {
+      // Loading the game takes its admission for moments at a time, for longer on a shared filesystem. A
+      // bare click during one opens the ownership dialog, which nothing here answers.
+      return false;
     }
     if (av_timing_only) {
       if (!wait_for(
