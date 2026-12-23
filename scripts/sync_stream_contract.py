@@ -969,7 +969,6 @@ def generate(root, *, native_revision=None, include_revision=True):
         qt_control_id="scoreboardScaleSpin", qt_stage="program", qt_tab="Runtime"
     )
 
-    layout_paths = sorted((root / "configs/scoreboard-layouts").glob("*.json"))
     for key, member, identifier, label in (
         (
             "rink.scoreboard.display",
@@ -992,14 +991,6 @@ def generate(root, *, native_revision=None, include_revision=True):
         }
         if not choices:
             raise ValueError(f"Missing native choices for {identifier}")
-        if key.endswith(".layout"):
-            custom = choices.pop("custom")
-            for path in layout_paths:
-                name = json.loads(path.read_bytes())["name"]
-                if name == path.stem == name.lower():
-                    name = " ".join(word.capitalize() for word in re.split("[-_]+", name) if word)
-                choices[path.stem] = name
-            choices["custom"] = custom
         add(key, "Program scoreboard", choices=list(choices), label=label)
         fields[-1].update(
             qt_control_id=identifier,
@@ -1487,8 +1478,6 @@ def generate(root, *, native_revision=None, include_revision=True):
         "src/libs/player_analytics/PreparedModelValidation.cpp",
     ]
 
-    sources.extend(str(path.relative_to(root)) for path in layout_paths)
-
     def time_seconds(key):
         text = value(key)
         if not isinstance(text, str) or not re.fullmatch(
@@ -1717,8 +1706,17 @@ def sync_scoreboard_kernel(root, destination, *, check):
     sources = [root / "scripts" / name for name in (
         "scoreboard_digits.py", "scoreboard_layout_catalog.py", "scoreboard_layout_preview.py",
     )]
-    sources.extend(sorted((root / "configs/scoreboard-layouts").glob("*.json")))
+    layouts = root / "configs/scoreboard-layouts"
+    if not layouts.is_dir():
+        raise ValueError(f"Missing scoreboard layout directory: {layouts}")
+    sources.extend(sorted(layouts.glob("*.json")))
     sync_kernel_files(sources, destination, check=check)
+    names = {source.name for source in sources}
+    for obsolete in sorted(destination.glob("*.json")):
+        if obsolete.name not in names:
+            if check:
+                raise SystemExit(f"Retired native scoreboard layout: {obsolete}")
+            obsolete.unlink()
 
 
 def sync_workflow_kernel(root, destination, *, check):
@@ -1779,13 +1777,17 @@ def main():
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(json.dumps(document, indent=2) + "\n")
         if args.config_checksums:
+            # Verify factory layouts in the package staging tree. Administrators
+            # can change the active files independently on each processing host.
+            checksums = {
+                name: digest for name, digest in document["sources"].items()
+                if name.startswith("configs/")
+            }
+            for layout in (args.hstream_root / "configs/scoreboard-layouts").glob("*.json"):
+                checksums[str(layout.relative_to(args.hstream_root))] = hashlib.sha256(layout.read_bytes()).hexdigest()
             args.config_checksums.parent.mkdir(parents=True, exist_ok=True)
             args.config_checksums.write_text(
-                "".join(
-                    f"{digest}  {name}\n"
-                    for name, digest in sorted(document["sources"].items())
-                    if name.startswith("configs/")
-                )
+                "".join(f"{digest}  {name}\n" for name, digest in sorted(checksums.items()))
             )
 
 
