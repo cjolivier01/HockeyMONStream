@@ -122,6 +122,7 @@ absl::StatusOr<LiveRotation> AdmitLiveRotation(const LiveRotationRun& run, std::
   }
   if (run.makes_mask && run.kept_frame_format && completed != admitted.epoch.generation)
     HM_RETURN_IF_ERROR(KeptFrameServes(run, saved));
+  admitted.completed = completed;
   return admitted;
 }
 } // namespace hm::program

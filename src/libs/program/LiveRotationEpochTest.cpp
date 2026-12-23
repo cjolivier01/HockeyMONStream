@@ -175,7 +175,7 @@ int main() {
     const auto admitted = admit(run, Epoch(4, "turn", kNoCorners));
     Check(
         admitted.ok() && admitted->degrees == 4 && admitted->epoch == OutputEpoch{output(4), "turn"} &&
-            admitted->epoch.generation == turn.pending_generation,
+            admitted->epoch.generation == turn.pending_generation && admitted->completed == output(0),
         "The authorized epoch was not admitted as the output it names: " + admitted.status().ToString());
   }
   // What the game does not back.

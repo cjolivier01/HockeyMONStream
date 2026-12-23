@@ -34,6 +34,9 @@ struct LiveRotation {
   double degrees = 0;
   // What the stitcher's frames carry from the first one it stitches with it.
   OutputEpoch epoch;
+  // The output the game's saved mask was of when the epoch was checked, by
+  // the name the game gives it. Empty where the game names none.
+  std::string completed;
 };
 
 // Checks the value the desktop gives the stitcher's `stitched-output-epoch`

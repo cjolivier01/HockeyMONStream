@@ -1738,7 +1738,31 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       const auto rotation = AdmitLiveRotation(rotated, assignment.value);
       if (!rotation.ok())
         return refuse(rotation.status().code(), rotation.status().message());
-      std::lock_guard lock(mutex);
+      const auto checked = std::chrono::steady_clock::now() - began;
+      std::unique_lock lock(mutex);
+      // The first frame of a changed output takes that output's mask from the
+      // game when it reaches the mask's reader, and the stitcher's worker
+      // replaces the saved mask when it comes to the next epoch. Where a queue
+      // stands between the two, which a stitched archive's branch brings, the
+      // frame could still be on its way then, and would find the mask of
+      // another output. So the stitcher is given an epoch once every frame it
+      // has put out has passed the Program path. That includes the first frame
+      // of a changed output whose mask is published and whose frame has yet to
+      // leave the stitcher: the game then names an output this run has
+      // pending, and has not played. A change whose mask is still being made
+      // is not waited for: this epoch's authorization has superseded it.
+      if (rotated.makes_mask) {
+        const auto& epochs = *observed.epochs;
+        const auto passed = [&] {
+          const bool coming = epochs.pending() && epochs.newest().generation == rotation->completed &&
+              epochs.current().generation != rotation->completed;
+          return !coming && taken(epochs.stitched());
+        };
+        if (!changed.wait_for(
+                lock, std::chrono::nanoseconds(amd.operation_timeout_ns), [&] { return eos || passed(); }))
+          return refuse(
+              absl::StatusCode::kDeadlineExceeded, "the Program outputs did not take the frames stitched before it");
+      }
       *admitted = observed.epochs->Admit(rotation->epoch);
       char degrees[32];
       *std::to_chars(degrees, degrees + sizeof(degrees) - 1, rotation->degrees).ptr = 0;
@@ -1750,7 +1774,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
           " authorization=",
           rotation->epoch.authorization.empty() ? "none" : rotation->epoch.authorization,
           " checked-ms=",
-          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count(),
+          std::chrono::duration_cast<std::chrono::milliseconds>(checked).count(),
           "\n");
     }
     return absl::OkStatus();
