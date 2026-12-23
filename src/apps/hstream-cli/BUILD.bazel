@@ -1153,8 +1153,9 @@ py_test(
 )
 
 # The desktop's Rotation control during an AMD Play: the commit, what is refused, a superseding rotation, a stop
-# and a seek while the mask is made, a rotation as the run starts, Stitched playback, the Rink layer and a
-# recording. Nineteen cases, each a launch or several and most of them a mask: about ten minutes.
+# and a seek while the mask is made, a rotation as the run starts, Stitched playback, the Rink layer, a
+# recording, and what a scoreboard selection and a capture of the preview meet. Twenty-two cases, each a launch
+# or several and most of them a mask: about twelve minutes.
 py_test(
     name = "amd_live_rotation_test",
     srcs = ["AmdLiveRotationTest.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],

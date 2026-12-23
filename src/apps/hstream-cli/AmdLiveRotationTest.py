@@ -29,7 +29,8 @@ import traceback
 import yaml
 
 from AmdOnePassCalibrationTest import check_restart, run, set_saved_scalar
-from AmdProgramLifecycleTest import clean_environment, dialogue, verify_clip
+from AmdProgramLifecycleTest import (
+    SCOREBOARD_SELECTOR, board_pictures, clean_environment, dialogue, selector, verify_clip, video_stream)
 
 ROTATION = 2
 SHARED_GRAPH = "HSTREAM_HIGH_BIT_DEPTH mode=forced-on"
@@ -163,6 +164,46 @@ def started_with(argument):
     for pid in family:
         family += children(pid)
     return family
+
+
+def busiest_rectangle(picture, width=300, height=150, cell=10):
+    """The `width` by `height` piece of a picture file whose levels vary most, as its four corners.
+
+    A scoreboard drawn from it is unlike any even piece of Program's picture, and is the same wherever the
+    same stitched frame is drawn from the same corners. The picture is read at a `cell`th of its size.
+    """
+    probe = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json",
+         str(picture)], text=True, timeout=60)
+    size = json.loads(probe)["streams"][0]
+    columns, rows = int(size["width"]) // cell, int(size["height"]) // cell
+    levels = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", str(picture), "-vf",
+         "crop=%d:%d:0:0,scale=%d:%d:flags=area,format=gray" % (columns * cell, rows * cell, columns, rows),
+         "-frames:v", "1", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, check=True, timeout=120).stdout
+    assert len(levels) == columns * rows, (len(levels), columns, rows)
+    # Sums of the levels and of their squares over every rectangle from the picture's corner.
+    sums = [[0] * (columns + 1) for _ in range(rows + 1)]
+    squares = [[0] * (columns + 1) for _ in range(rows + 1)]
+    for row in range(rows):
+        for column in range(columns):
+            level = levels[row * columns + column]
+            sums[row + 1][column + 1] = sums[row][column + 1] + sums[row + 1][column] - sums[row][column] + level
+            squares[row + 1][column + 1] = (
+                squares[row][column + 1] + squares[row + 1][column] - squares[row][column] + level * level)
+    wide, tall = width // cell, height // cell
+    assert wide < columns and tall < rows, (size, width, height)
+
+    def over(table, row, column):
+        return (table[row + tall][column + wide] - table[row][column + wide] - table[row + tall][column]
+                + table[row][column])
+
+    spread, row, column = max(
+        (over(squares, row, column) * wide * tall - over(sums, row, column) ** 2, row, column)
+        for row in range(1, rows - tall) for column in range(1, columns - wide))
+    assert spread > 0, "The picture is one level everywhere"
+    left, top = column * cell, row * cell
+    return [[left, top], [left + width, top], [left + width, top + height], [left, top + height]]
 
 
 def line_starting(text):
@@ -1110,6 +1151,222 @@ def main():
             lost = re.search(r"^HSTREAM_AMD_ROTATION status=dropped pairs=(\d+)$", text, re.M)
             return dict(frames=int(complete[1]), dropped=int(lost[1]) if lost else 0)
 
+        # The scoreboard overlay on, as the shipped settings have it: the launches above switch it off.
+        overlay = "--options=pipeline.hmplaycropper.show-scoreboard=1"
+        reselect = "@set-property playcropper0 scoreboard-reselect=1"
+
+        def selector_open():
+            """A rotation asked for while the scoreboard selector's page is open is refused by name. The page
+            shows one stitched output and saves corners for that output alone, so the output is not turned
+            under it. The page, the run and the game are as they were, and the run plays on."""
+            write_corners()
+            before, rotation = game.picture(), game.rotation()
+            desk, state = Desk(desk_tool, game.directory, env), {}
+
+            def opened(found):
+                state["page"] = found
+                code, body = selector(found, "/initial")
+                assert code == 200 and json.loads(body)["points"] == yaml.safe_load(CORNERS), (code, body[:200])
+                state["epoch"], authorized = desk.authorize(24, "w1")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["epoch"]
+
+            def refused(line):
+                assert "the stitched output is not turned while the scoreboard's corners are being chosen" in line, line
+                assert desk.ask("rollback w1") == "rolled-back w1 restored=none"
+                # The page is still there with the corners it started from, and takes its answer: the operator
+                # keeps them.
+                code, body = selector(state["page"], "/initial")
+                assert code == 200 and json.loads(body)["points"] == yaml.safe_load(CORNERS), (code, body[:200])
+                code, body = selector(state["page"], "/cancel", post=True)
+                assert code == 200, (code, body[:200])
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", reselect),
+                (SCOREBOARD_SELECTOR.search, opened),
+                (line_starting("runtime command failed: hmstitcher0 stitched-output-epoch: "), refused),
+                (after_frames(10), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(overlay), env, steps), steps, "a rotation under an open selector")
+            finally:
+                desk.close()
+            text = "".join(log)
+            assert game.rotation() == rotation and game.picture() == before and not game.pending(), game.saved()["rink"]
+            assert game.corners() == yaml.safe_load(CORNERS), ("The corners changed", game.corners())
+            assert not masks_made(log) and not said(log, "HSTREAM_AMD_ROTATION "), said(log, "HSTREAM_AMD_ROTATION ")
+            assert "runtime property " + EPOCH not in text, "A refused epoch was acknowledged"
+            assert "Scoreboard selection cancelled; keeping previous selection" in text, text[-3000:]
+            return dict(frames=frames(log))
+
+        def selected_after_turn():
+            """The scoreboard's corners are chosen again on a turned output, in the run that turned it. The
+            rotation retires the corners of the output the run leaves. While the output is being turned a
+            request for a selection is refused by name. Asked again once the turned output plays, the page
+            shows the turned output's snapshot, the corners saved there are reported for the turned output, and
+            the board is drawn from the picture the cropper held: the archive's frames show it from there on, as
+            an archive of the same pairs launched at the turned rotation with those corners shows it."""
+            write_corners()
+            to = 21
+            snapshot = game.state / "s.png"
+            before = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+            archive, reference = root / "selected-after-turn.mp4", root / "selected-after-turn-reference.mp4"
+            recorded = "--options=video_out.output_video_path="
+            desk, state = Desk(desk_tool, game.directory, env), {}
+            loaded = "Loaded scoreboard perspective polygon from config reload"
+
+            def turn(_):
+                state["epoch"], authorized = desk.authorize("%g" % to, "x1")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["epoch"]
+
+            def committed(_):
+                desk.ask("commit x1")
+                # The stitcher's worker is making the turned output's mask.
+                return reselect
+
+            def not_yet(line):
+                assert "playcropper0 scoreboard-reselect: the stitched output is being turned" in line, line
+                return None
+
+            def opened(found):
+                assert game.corners() is None, ("The rotation kept the old output's corners", game.corners())
+                code, body = selector(found, "/initial")
+                assert code == 200, (code, body[:200])
+                state["draft"] = json.loads(body)
+                code, picture = selector(found, "/image")
+                assert code == 200 and picture == snapshot.read_bytes(), "The page does not show the game's snapshot"
+                state["picture"] = hashlib.sha256(picture).hexdigest()
+                state["output"] = game.saved()["rink"]["stitched_output_generation"]
+                # The piece of the turned picture with the most contrast, twice as wide as high: a board drawn
+                # from it is unlike the corner of Program's picture it covers.
+                state["points"] = busiest_rectangle(snapshot)
+                code, body = selector(found, "/save", points=state["points"])
+                assert code == 200, (code, body[:200])
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", turn),
+                (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
+                (line_starting("runtime command failed: "), not_yet),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
+                (after_frames(10), reselect),
+                (SCOREBOARD_SELECTOR.search, opened),
+                (lambda line: loaded in line, None),
+            ]
+            try:
+                # Four seconds of the recording, played to their end: the archive holds every pair of them.
+                log = played(dialogue(launch(overlay, recorded + str(archive), sinks="ENCODE_FILE", seconds=4), env,
+                                      steps, limit=400), steps, "a selection after a rotation")
+            finally:
+                desk.close()
+            assert game.rotation() == to and not game.pending(), game.saved()["rink"]
+            # The mask's pass saved the turned output's snapshot, and that is what the page showed.
+            assert state["picture"] != before, "The page showed the snapshot of the output the run had left"
+            assert "\npost-stitch-rotate-degrees:%g\n" % to in state["output"], state["output"]
+            assert game.corners() == state["points"], ("The corners saved are not the ones chosen", game.corners())
+            # The record names the run's output with every line of it. Another thread's line can stand
+            # between two of them.
+            record = "HSTREAM_SCOREBOARD_SELECTION status=committed generation="
+            first = [index for index, line in enumerate(log) if line.startswith(record)]
+            assert len(first) == 1, ("Not one committed record", len(first))
+            wanted, at = (record + state["output"]).split("\n"), 0
+            for line in log[first[0]:first[0] + len(wanted) + 10]:
+                if at < len(wanted) and line.rstrip("\n") == wanted[at]:
+                    at += 1
+            assert at == len(wanted), ("The corners were not reported for the turned output", wanted[at:])
+            assert len(said(log, "runtime property playcropper0 scoreboard-reselect=1")) == 1, "Not one request taken"
+            assert not said(log, "HSTREAM_AMD_ROTATION status=dropped"), said(log, "HSTREAM_AMD_ROTATION ")
+            # The same pairs launched at the turned rotation, which is the game's now, with the corners the
+            # selection saved: every frame shows the board, and the selector is not asked.
+            shown = subprocess.run(
+                launch(overlay, recorded + str(reference), sinks="ENCODE_FILE", seconds=4), env=env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
+            assert shown.returncode == 0 and SHARED_GRAPH in shown.stdout and "/?token=" not in shown.stdout, (
+                shown.returncode, shown.stdout[-4000:])
+            # Where the board is drawn: the upper left of Program's picture, a tenth of its width and, for
+            # corners twice as wide as high, half of that in height. A frame differs from the reference's frame
+            # of the same number by the mean absolute level of that place, less its rim. Two encodings of one
+            # board are within a few levels; the place without the board, or with the old output's, is far.
+            video = video_stream(reference)
+            board = int(video["width"]) // 10
+            place = [(board - 16, board // 2 - 16, 8, 8)]
+            ours, theirs = board_pictures(archive, place), board_pictures(reference, place)
+            assert len(ours) == len(theirs) == frames(log), (len(ours), len(theirs), frames(log))
+            apart = [sum(abs(a - b) for a, b in zip(mine[0], other[0])) / len(mine[0])
+                     for mine, other in zip(ours, theirs)]
+            near, far = 3.0, 8.0
+            drawn = next((index for index, value in enumerate(apart) if value < near), len(apart))
+            page_at = next(index for index, line in enumerate(log) if SCOREBOARD_SELECTOR.search(line))
+            loaded_at = next(index for index, line in enumerate(log) if loaded in line)
+            held = (frames(log[:page_at]), frames(log[:loaded_at]))
+            result = dict(frames=frames(log), drawn_from=drawn, held=held, corners=state["points"],
+                          proposed=state["draft"].get("points"),
+                          nearest=round(max(apart[drawn:], default=0), 2),
+                          other=round(min(apart[:drawn], default=0), 2),
+                          around=[round(value, 1) for value in apart[max(0, held[0] - 3):held[1] + 16]])
+            print(json.dumps(dict(selected_after_turn=result)), flush=True)
+            # The cropper held one picture for the page: the pairs completed before the page are ahead of it,
+            # and the board is on it or on the next.
+            assert held[0] <= drawn <= held[1] + 1 and drawn < len(apart), result
+            assert max(apart[drawn:]) < near and min(apart[:drawn]) > far, result
+            del result["around"]
+            return result
+
+        def captured_in_mask():
+            """A capture of the preview asked for while a rotation's mask is being made is answered with the
+            picture the window shows, while the mask is still being made: the run is as quiet as it gets
+            once every frame the stitcher has put out has been taken."""
+            preview = dict(env, HSTREAM_AMD_PREVIEW_OFFSCREEN="1")
+            to, picture = 19, root / "captured-in-mask.png"
+            desk, state = Desk(desk_tool, game.directory, env), {}
+            answer = "runtime preview frame channel=program path=%s width=" % picture
+
+            def turn(_):
+                state["epoch"], authorized = desk.authorize("%g" % to, "y1")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["epoch"]
+
+            def committed(_):
+                desk.ask("commit y1")
+                return None
+
+            def capture(_):
+                state["asked"] = time.monotonic()
+                return "@capture-preview-frame program %s" % picture
+
+            def answered(line):
+                assert not line.startswith(MASK_MADE), "The capture waited for the mask"
+                if line.startswith(answer):
+                    state["answered"] = time.monotonic() - state["asked"]
+                    return True
+                return False
+
+            steps = [
+                ("HSTREAM_PREVIEW channel=program status=ready generation=1 ", None),
+                (after_frames(10), turn),
+                (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
+                # The worker has read the stitched frame back, and the model's seconds are ahead of it.
+                ("HSTREAM_TIMING scope=calibration step=mask-readback ", capture),
+                (answered, None),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
+                (after_frames(5), "@quit"),
+            ]
+            try:
+                log = played(
+                    dialogue(launch("--ui-preview-windows=program:1001,stitched:1002", "--ui-preview-active=program",
+                                    "--options=pipeline.hmaudio.enable=0", sinks="RENDER"), preview, steps),
+                    steps, "a capture during a rotation's mask")
+            finally:
+                desk.close()
+            text = "".join(log)
+            assert game.rotation() == to and not game.pending(), game.saved()["rink"]
+            assert text.index(answer) < text.index(MASK_MADE), "The capture was answered after the mask"
+            assert picture.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "The capture wrote no picture"
+            assert "Timed out waiting for the Program outputs before a capture" not in text, text[-3000:]
+            return dict(frames=frames(log), answered_s=round(state["answered"], 3))
+
         def automatic_mask():
             """A mask of the first frame the stitcher comes to, not of a selected time: the changed output's
             mask is made from the frame being stitched, and the game keeps no frame for it."""
@@ -1193,7 +1450,8 @@ def main():
         # would then run on the default runner.
         cases = (turned, refused, superseded, stopped, stitched, unchanged, abandoned, rink_layer, recorded,
                  seek_camera, dropped, dropped_then_sought, same_again, same_again_later, at_start, end_deadline,
-                 archive_turned_twice, automatic_mask, default_runner)
+                 archive_turned_twice, selector_open, selected_after_turn, captured_in_mask, automatic_mask,
+                 default_runner)
         unknown = set(only) - {function.__name__ for function in cases}
         assert not unknown, ("No such case", sorted(unknown))
         for function in cases:
