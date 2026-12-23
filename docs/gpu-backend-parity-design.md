@@ -478,9 +478,23 @@ projects, maps, seam and panorama for both candidates, byte for byte; the RTX
 game the AMD CLI had calibrated by itself left the dialog's editor disabled in
 either build of the desktop, which is fixed. So is Stop of a candidate's
 preview: the dialog wrote its command without the newline the AMD runner
-waits for, and the runner was killed three seconds later. The player frame scan,
-which the AMD CLI refuses at its options, remains open.
+waits for, and the runner was killed three seconds later.
 [Stitching Experiments candidates](amd-gpu.md#stitching-experiments-candidates)
+
+The player frame scan of Stitching Experiments runs on AMD. The scan is one
+implementation that asks its application for the graph it reads, and the AMD
+CLI takes its options and the selected-frame materialization. On both Radeons
+the dialog calibrated a baseline with its mask, scanned it, solved two Players
+candidates from the two selected pairs, promoted one, played Program on it and
+solved a third variant from the retained stills without scanning again. A scan
+cancelled from the dialog left no report and nothing claimed, as on the RTX
+4090, and the batch solved when started again. On one game that the NVIDIA
+application had calibrated, the AMD scan made the RTX 4090's number of
+observations and chose its anchor one frame later in both cameras, which is
+the two sources' first pair at a seek; the second pair was the same sample in
+one scan of three and the next sample in the other two. The distributed task
+still refuses every GPU stage on a ROCm profile.
+[The player frame scan of Stitching Experiments](amd-gpu.md#the-player-frame-scan-of-stitching-experiments)
 
 The match editor's real-media check builds and passes in a ROCm build. On
 both Radeons it solved an automatic candidate of two pairs through the AMD
@@ -1008,6 +1022,52 @@ What stands between the shared graph and the default:
   captures say so in their EXIF times. A fresh solve therefore matches other
   stills on the two backends and its control points and maps differ, where
   the two Radeons capture the same bytes.
+- **The NVIDIA scan's detector identity changes with every launch.** Its
+  model identity hashes the launch's runtime inference file, and that file
+  names the detector's parser library under a directory made for the launch
+  (`~/.hstream/runtime-lib-path/.../launch-<digest>-<number>/`). Two scans of
+  one baseline by one build on the RTX 4090 differ in
+  `detector_model_identity`, `detector_identity` and the plan's fingerprint,
+  and in nothing else. The AMD identities name no per-launch path: a second
+  launch from the same environment writes the same report byte for byte. Not
+  changed here.
+- **Promoting a player selection can take a minute on the network home.** The
+  selected stills a Players candidate retains are 368 MB, and promotion copies
+  and identifies them and the generation. With the game on the network home
+  that took 9 and 10 s on the 780M host in two runs and about a minute in a
+  third, past the minute the dialog test's real modes gave it; 33 to 49 s on
+  the RX 9060 XT host and 20 to 37 s on the RTX 4090 host. The test now gives
+  it five minutes and prints the time.
+- **A shown passage on NVIDIA can present nothing.** In fifteen runs of the
+  dialog test's `--gpu-player-smoke` with its passages shown in a window on
+  the RTX 4090, three of 40 five-second passages showed no picture, and each
+  failed its run at "Preview did not present frames". The runner re-armed its
+  Stitched preview, played the passage at 60 frames a second and ended, and
+  its renderer never started. Each of those three launches printed
+  `GStreamer-CRITICAL **: gst_segment_clip: assertion 'segment->format ==
+  format' failed` once while its graph started; no launch that showed its
+  picture printed it.
+
+  All three were launches of the CLI built with the shared scan: three of its
+  19 passages, against none of the 21 passages of the CLI built just before
+  it. By launch of any kind the line was about as frequent with both, 3 of 61
+  and 1 of 63, and the earlier CLI's one was a solve, which has no window to
+  lose. No passage of a CLI without the shared scan has been seen to lose its
+  picture, so these runs do not show that the loss is older than the scan's
+  change.
+
+  That it is not that change's rests on the code, as an argument, and not on
+  the counts. A passage's launch names no scan option, and the three changed
+  places of `PipelineApp.cpp` beside the include are inside branches that need
+  one; no changed or new object has a static initializer. The review of that
+  change traced the critical to GStreamer's video decoder base class finishing
+  a frame for NVIDIA's hardware decoder, on the decoder's own task, with no
+  frame of this repository on the stack and the same stack with either CLI, at
+  the place where a launch with a start time resets the decoder after its
+  preroll seek (`deepstream_source_bin.cpp`). Alternating the two CLIs on that
+  GPU, the review saw the critical once in 170 headless launches with each,
+  and in 65 windowed launches with each no critical and every first picture:
+  the conditions of the dialog's runs were not reproduced. Not changed here.
 - **Cancel batch quarantines a candidate on NVIDIA.** With the dialog test's
   `--gpu-cancel` on the RTX 4090, the runner printed `User Interrupted..`
   three times after the interrupt, was still alive after the dialog's three
@@ -2742,7 +2802,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Timed rink mask | The graph passed on both AMD GPUs. Normal CLI Play generated its timed mask and reached Program on the Radeon 780M. | 9b |
 | Live rotation | Missing | 9b: a changed output regenerates the mask |
 | Rink map editor's mask assistance | Have. The editor starts the AMD CLI's mask run for a missing or stale mask, shows its progress and takes the mask after the same check as on NVIDIA. A stopped run and a failed run give the game back. | 9b |
-| Stitching experiments, player frame scan, match editor | The desktop's candidates calibrate in their private games through the AMD CLI, replay in the dialog's Stitched preview and promote. The player frame scan is refused: the AMD CLI has none of its options, so a Players row fails at its scan. The match editor's real-media check passes on both Radeons with the default screen capture; its `native-gl-front` capture is NVIDIA's | 9c |
+| Stitching experiments, player frame scan, match editor | The desktop's candidates calibrate in their private games through the AMD CLI, replay in the dialog's Stitched preview and promote. The player frame scan runs in the AMD CLI, through the scan both applications share, and a Players candidate solves from the pairs it selected. The match editor's real-media check passes on both Radeons with the default screen capture; its `native-gl-front` capture is NVIDIA's. The distributed task still refuses every GPU stage on a ROCm profile | 9c |
 | Interactive scoreboard selection and proposals | Missing | 9d |
 | Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. DINOv2-S/14 has standalone team results on both GPUs. Streaming team assignment is open. |
 | Appearance tracking | Refused | 10. DINOv2-S/14 has hockey retrieval measurements. Reassociation through occlusions is open. |
@@ -2771,7 +2831,7 @@ separate options.
 | `progress-ui`, `progress-bar-lines`, `progress-ui-{lines,refresh-ms,start-threshold,graph,no-graph,no-capture}` | 8 |
 | `stitching-calibration-only`, `force-reconfigure`, `clean`, `clean-from-control-points` | 9a, available in the shipped AMD runner |
 | `stitching-calibration-with-ice-mask` | 9b, available in the shipped AMD runner |
-| `stitching-materialize-selected-frames`, `stitching-player-scan-{output,reference,playback-start,interval-ms,frame-count}` | 9c |
+| `stitching-materialize-selected-frames`, `stitching-player-scan-{output,reference,playback-start,interval-ms,frame-count}` | 9c, available in the shipped AMD runner. Nothing shipped starts a materialization there yet: the distributed task refuses GPU stages on a ROCm profile and exported GPU jobs are open. It ran on the RX 9060 XT alone, through a stand-in runner |
 | `int8-sample-{output,count,width,height}` | 9, with INT8 preparation |
 | `encode-job`, `web-preview-run-id` | 11 |
 | `tiledtext` | Refused by name: it belongs to the sample tiler, which is out of scope |

@@ -20,6 +20,11 @@ struct AmdCalibrationGraphRequest {
   // Set only on success to the artifact generation confirmed by this pass.
   std::string* validated_hugin_generation = nullptr;
   std::string* validated_mask_fingerprint = nullptr;
+  // With this, a kAlignment pass captures and verifies the frozen selected
+  // frames of the pending generation and solves nothing: the stitcher
+  // publishes the retained inputs and the pass ends. Set only on success, to
+  // the fingerprint of the selection whose frames were retained.
+  std::string* materialized_selection = nullptr;
 };
 
 // The caller reserves the saved backend generation and exports its invalidation
