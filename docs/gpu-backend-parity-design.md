@@ -239,6 +239,23 @@ GStreamer 1.24.2, the same check gets no picture on a virtual display, before
 the change and after it.
 [https://github.com/cjolivier01/HockeyMONStream/pull/573](https://github.com/cjolivier01/HockeyMONStream/pull/573)
 
+A normal-speed AMD preview keeps a late picture since December 22, as the
+paced NVIDIA sinks always did. With a video sink's own lateness limit and QoS,
+a preview on a sound device without a clock had drawn one to four pictures
+on the Radeon 780M and the RX 9060 XT while its run completed every frame;
+a preview paced without audio had drawn 2 of 240 on the 780M, which is slower
+than the recording; and on a device that keeps time each preview on the RX
+9060 XT had lost two to six pictures at its start. All of them draw every
+picture now. Into no window or onto a display the GPU draws they kept their
+pace; under Xvfb, where software draws each picture, the 780M's three previews
+ran at a sixth to two fifths of the pace they had with their pictures
+skipped. An RTX 4090 on the same null device drew 602 of 602 in one run,
+faster than the recording: a device without a clock paces nothing on either
+backend. A pause on such a device often ended an AMD run at `Program audio
+device refused resume` when these runs were made; a pause and a resume
+complete in the call that asks for them since (above).
+[Program audio on AMD](amd-gpu.md#program-audio-on-amd)
+
 With ONNX sessions on the CPU in a ROCm build, the rink model loaded on rocky
 and segmented a stitched frame. The smoke test loads it three times and took
 16 s in all. The same run at the base failed to load the model.
@@ -408,8 +425,8 @@ promoted gave the same set and the same twelve files on all three GPUs. The
 check itself had been unable to pass on NVIDIA since the dialog began to start
 its runners under the process guard, which is fixed. Its `native-gl-front`
 capture stays NVIDIA's: no AMD runner answers `@capture-preview-frame`, so an
-AMD run needs a display whose root window a reader can see, and a sound
-device that keeps time.
+AMD run needs a display whose root window a reader can see. It needed a sound
+device that keeps time too, until the paced preview kept late pictures.
 [Match editing](amd-gpu.md#match-editing)
 
 Calibration runs Hugin's `pto_gen`, `autooptimiser`, `pano_modify` and
@@ -485,6 +502,55 @@ already had them.
   screen blanked in a Wayland session, frames came about once a second. The
   streaming runner's side previews do not wait for a surface; its Program
   preview does.
+- **A paced run on a sound device without a clock is not paced, on either
+  backend.** The paced monitor provides the pipeline's clock
+  (`PacedPlayback::AttachAudioSink`), and ALSA's null device takes sound as
+  fast as it is written: the clock ran 5,300 to 9,700 times as fast as the
+  wall on both Radeons and 9,732 times on an RTX 4090, whose Stitched playback
+  then showed 10 s of video in 8 s in one run. By the code nothing notices
+  such a device and takes the system clock instead; no run looked for that.
+- **A pause on such a device often ended an AMD run.** Every picture is drawn
+  the moment it comes, so the pause found the preview's renderer without one
+  and its change to PAUSED stayed asynchronous (`PLAYING to PAUSED, we are not
+  prerolled`). The resume then found the pipeline busy (`element was busy with
+  async state change`), the sound sink stayed paused, its ring buffer answered
+  `we may not start`, and the run ended at `Program audio device refused
+  resume`. Keeping late pictures neither ended this nor caused it.
+  `va_program_sink_test` paused and resumed behind a single picture and could
+  lose the same race on either host: with GStreamer's log on it ended there in
+  three of four runs, two on the 780M and one on the RX 9060 XT, and without
+  it passed in each of five. The fourth run is the next entry. An output's
+  sinks no longer change state asynchronously, which ended this and the next
+  (the entry on a pause that could be lost on any sound device, below).
+- **A pause that landed in a pipeline's own start was lost too, on the system
+  clock.** In the fourth of those runs, on the RX 9060 XT, the test's paced
+  discard output, which has no sound and follows the system clock, was paused
+  in the microseconds in which its pipeline committed READY to PAUSED on its
+  way to PLAYING. `set_state to PAUSED` found the pipeline `busy with async
+  state change`, the sink stayed `waiting in preroll for flush or PLAYING`,
+  the resume 600 ms later was busy too, and ten seconds later the output ended
+  at `DEADLINE_EXCEEDED: Program output did not finish EOS`. No preview and no
+  sound device are in it, so another clock for a monitor that keeps no time
+  would not have ended every lost pause.
+- **GStreamer's base sink can read an early picture as late.** Its check
+  before `prepare` calls the lateness test as if the picture were late,
+  whatever the jitter, and the test adds a negative jitter to an unsigned
+  start time (`gstbasesink.c`; seen with GStreamer 1.24.2 on the RX 9060 XT,
+  and the source of 1.28.2 has the same lines). A picture
+  that comes before the running time has passed the sink's latency is then
+  dropped as `buffer is too late 5124095:34:33.7...`. With a lateness limit
+  each paced preview on the RX 9060 XT lost two to six pictures this way,
+  from its second on, and none that was late.
+- **Two reads of a window do not tell a standing preview from a moving one.**
+  The base sink draws a late picture when the last one drawn is more than a
+  second older, so a preview that stood still on the null device drew up to
+  four pictures in a run, seconds apart, and two reads either side of one
+  differ. Six reads a second apart, before the change: one picture six times
+  in two of the RX 9060 XT's three previews and two pictures in the third,
+  and under Xvfb on the 780M a black screen and then one picture five times.
+  After it: six pictures on the RX 9060 XT, and a black screen and then five
+  pictures on the 780M. A check that compares the pictures of a paced preview
+  should ask for three or more.
 - **ripper's virtual display takes none of the preview's pictures.** With
   GStreamer 1.24.2 and Mesa 25.2 the preview's own pipeline ends as
   `not-negotiated` under `xvfb-run`. The RX 9060 XT passed desktop
@@ -549,9 +615,9 @@ already had them.
   sources on the 780M's host, with GStreamer 1.28.2. The sound sink's clock
   ran further still there: 23 hours four seconds into one preview's process,
   and 640 to 700 hours at the end of a passage on the bare device. The AMD
-  preview's `glimagesink` has GStreamer's lateness limit, where by the code
-  every paced NVIDIA sink is told to keep late pictures (`max-lateness=-1`,
-  QoS off). In five logged runs, four on the bare device and one on the null
+  preview's `glimagesink` had GStreamer's lateness limit then, where every
+  paced NVIDIA sink is told to keep late pictures (`max-lateness=-1`, QoS
+  off); it has those two settings since. In five logged runs, four on the bare device and one on the null
   device behind the linear PCM wrapper that the desktop's own check writes for
   itself, the renderer drew the first picture and dropped what followed as
   late. One more picture reached it seconds later, hours late, and was drawn
@@ -2113,6 +2179,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Running with a mandatory stage off | Refused | 7 |
 | Encoded rink map overlay | Have. The opt-in streaming CLI draws it in each archive's bridge | 7 |
 | Program preview with player boxes, normal-speed playback, pause, local seek † | Have | 8 |
+| Normal-speed preview: a picture that comes late is drawn late | Have. A paced preview dropped late pictures, and skipped the ones behind them, until December 22: the paced NVIDIA sinks keep them | 8 keeps it |
 | Ice-mask review | Have | 8 |
 | Source camera player in the idle camera tabs | Have | 8 keeps it |
 | Game ownership, recovery and forced release | Have | 8 keeps it |
