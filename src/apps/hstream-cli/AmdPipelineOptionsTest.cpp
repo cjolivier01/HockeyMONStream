@@ -1,5 +1,7 @@
 #include "AmdPipelineOptions.h"
 
+#include "hstream/src/libs/media/ClipFrames.h"
+
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -113,6 +115,33 @@ int main() {
     }
     result = parse({"--clip-end-time=01:02.5"});
     Check(result.ok() && result->clip_end == 62500000000ULL, "Absolute clip end lost");
+    // The times a run seeks with are cut at the nanosecond, and its lengths come from the same times read to the
+    // nearest one. This start is cut a nanosecond short, which would make sixty frame periods at 60000/1001 a
+    // sixty-first frame.
+    result = parse({"--start-time=60.077", "--clip-end-time=61.078"});
+    Check(
+        result.ok() && result->start == 60076999999ULL && result->clip_end == 61078000000ULL &&
+            result->start_nearest == 60077000000ULL && result->clip_end_nearest == 61078000000ULL && !result->limit &&
+            !result->limit_nearest &&
+            hm::media::ClipFrameCount(*result->clip_end_nearest - *result->start_nearest, 60000, 1001) == 60,
+        "A clip of whole frame periods gained a frame from the parse of its start");
+    // A limit only has to cover the clip. Cut at the nanosecond this clip is a nanosecond more than its limit of
+    // one second; read to the nearest it is that second, and a limit a frame shorter still does not cover it.
+    result = parse({"--start-time=0.3", "--clip-end-time=1.3", "-t", "1"});
+    Check(
+        result.ok() && *result->clip_end - *result->start == 1000000001ULL && result->limit_nearest == 1000000000ULL &&
+            *result->clip_end_nearest - *result->start_nearest == *result->limit_nearest,
+        "A limit of the clip's own length does not cover it");
+    result = parse({"--start-time=0.3", "--clip-end-time=1.3", "-t", "0.966"});
+    Check(
+        result.ok() && *result->limit_nearest < *result->clip_end_nearest - *result->start_nearest,
+        "A limit a frame short of the clip covers it");
+    // A limit is a length too: sixty periods written as 1.001 are sixty frames' worth, not a nanosecond less.
+    result = parse({"--time-limit=1.001"});
+    Check(
+        result.ok() && result->limit == 1000999999ULL && result->limit_nearest == 1001000000ULL &&
+            !result->start_nearest && !result->clip_end_nearest,
+        "A limit of whole frame periods was read a nanosecond short");
     result = parse({"--settings-overlay", "ordered,inputs=2.yaml"});
     Check(result.ok() && result->settings_overlay == "ordered,inputs=2.yaml", "Overlay filename was split");
     result = parse({"--start-time=01:02.5", "-c", "app.yaml", "--options=a=1", "-o", "b=2"});

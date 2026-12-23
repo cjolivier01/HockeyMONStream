@@ -110,6 +110,10 @@ struct VaProgramSink::Impl {
   int64_t audio_samples{};
   bool retired{false}, eos_sent{false}, finished{false}, audio_finalized{false};
   bool paused{false};
+  // The pipeline waits in PAUSED until the first picture of its timeline has
+  // reached its sink, and plays from the owner's next call on.
+  bool started{false};
+  std::atomic<bool> arrived{false};
   std::shared_ptr<PreviewState> preview;
   std::shared_ptr<hm::gst::PacedPlayback> paced_playback;
   gulong preview_draw_handler{};
@@ -140,6 +144,47 @@ struct VaProgramSink::Impl {
   absl::Status Retire(absl::Status status) {
     retired = true;
     return status;
+  }
+  // No sink of this graph changes state asynchronously, so a change is complete
+  // in every element when this returns, whatever a sink holds, and the next one
+  // never finds it pending. Asked for a state while an earlier change is
+  // pending, a GStreamer pipeline only notes it: a resume then left the sound
+  // sink paused, where its device may not start, and a pause that met the end
+  // of an asynchronous start was never carried out.
+  absl::Status SetState(GstState state, const char* refused) {
+    const auto result = gst_element_set_state(pipeline, state);
+    if (result == GST_STATE_CHANGE_SUCCESS)
+      return absl::OkStatus();
+    return Retire(
+        absl::UnavailableError(
+            result == GST_STATE_CHANGE_FAILURE ? refused : "Program output left a state change pending"));
+  }
+  // The pipeline, and with it the clock, starts once the timeline's first
+  // picture is in the sink, as it did when the sink's own preroll started it,
+  // or once the end of a stream without pictures is. A picture that came to a
+  // clock already running would be late by its way there, and a sink that
+  // drops late pictures would drop it and, never having rendered one, every
+  // late picture after it. A paused output stays where it is.
+  bool StartDue() const {
+    return !started && !paused && arrived.load(std::memory_order_acquire);
+  }
+  absl::Status Start() {
+    if (!StartDue())
+      return absl::OkStatus();
+    const auto status = SetState(GST_STATE_PLAYING, "Program output could not start");
+    started = status.ok();
+    return status;
+  }
+  // The timeline's first buffer, or its end, has reached the output's sink.
+  // An owner that is waiting looks at once.
+  static GstPadProbeReturn Arrived(GstPad*, GstPadProbeInfo* info, gpointer data) noexcept {
+    auto& impl = *static_cast<Impl*>(data);
+    const auto type = GST_PAD_PROBE_INFO_TYPE(info);
+    const bool first = (type & (GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_BUFFER_LIST)) ||
+        GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS;
+    if (first && !impl.arrived.load(std::memory_order_acquire))
+      impl.Signal(impl.arrived);
+    return GST_PAD_PROBE_OK;
   }
   absl::Status Poll(bool submitting = false) {
     if (preview && preview->sampling_failed.load(std::memory_order_acquire))
@@ -175,14 +220,14 @@ struct VaProgramSink::Impl {
         return Retire(absl::DataLossError("Program output ended before input EOS"));
       finished = true;
     }
-    return absl::OkStatus();
+    return Start();
   }
   void PauseUntil(Clock::time_point deadline, bool submitting = false) {
     std::unique_lock<std::mutex> lock(wait_mutex);
     // The pool and appsrc don't notify us when they have capacity. Recheck
     // them at the configured interval; seek and cancellation wake immediately.
     wait_changed.wait_until(lock, std::min(deadline, Deadline(config.cancellation_poll)), [&] {
-      return cancelled.load(std::memory_order_relaxed) ||
+      return cancelled.load(std::memory_order_relaxed) || StartDue() ||
           (submitting && timeline_interrupted.load(std::memory_order_relaxed));
     });
   }
@@ -453,7 +498,27 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
     if (config.window)
       gst_video_overlay_set_window_handle(GST_VIDEO_OVERLAY(impl->sink), config.window);
   }
-  if (gst_element_set_state(impl->pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+  // The output's own sink does not wait for a buffer to reach PAUSED, and the
+  // sound sink beside it never did: see Impl::SetState. The pipeline waits in
+  // PAUSED until its first picture is in that sink: see Impl::Start.
+  // glimagesink is a bin around the sink that takes the buffers.
+  g_object_set(impl->sink, "async", FALSE, nullptr);
+  GstElement* terminal = nullptr;
+  if (config.kind == VaProgramSinkKind::kPreview)
+    g_object_get(impl->sink, "sink", &terminal, nullptr);
+  else
+    terminal = GST_ELEMENT(gst_object_ref(impl->sink));
+  auto* arrival = terminal ? gst_element_get_static_pad(terminal, "sink") : nullptr;
+  const auto buffers_and_end = static_cast<GstPadProbeType>(
+      GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_BUFFER_LIST | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM);
+  const bool watched = arrival && gst_pad_add_probe(arrival, buffers_and_end, Impl::Arrived, impl.get(), nullptr);
+  if (arrival)
+    gst_object_unref(arrival);
+  if (terminal)
+    gst_object_unref(terminal);
+  if (!watched)
+    return absl::InternalError("Program output graph has no sink to start from");
+  if (gst_element_set_state(impl->pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_SUCCESS) {
     const auto status = impl->Poll();
     return status.ok() ? absl::UnavailableError("Program output could not start") : status;
   }
@@ -704,15 +769,20 @@ absl::Status VaProgramSink::SetPaused(bool paused) {
     return status;
   if (impl.eos_sent)
     return absl::FailedPreconditionError("Cannot pause Program output after EOS");
-  if (paused != impl.paused) {
+  // Before its timeline's first picture the pipeline waits in PAUSED, and no
+  // clock runs: there a pause and a resume change nothing in it.
+  if (paused != impl.paused && impl.started) {
     if (paused && impl.paced_playback && !impl.paced_playback->PreparePause())
       return impl.Retire(absl::UnavailableError("Program audio did not quiesce before pause"));
-    if (gst_element_set_state(impl.pipeline, paused ? GST_STATE_PAUSED : GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
-      return impl.Retire(absl::UnavailableError("Program output refused pause/resume"));
+    const auto changed =
+        impl.SetState(paused ? GST_STATE_PAUSED : GST_STATE_PLAYING, "Program output refused pause/resume");
+    if (!changed.ok())
+      return changed;
+    // The sound sink is PLAYING again by now, where its device may start.
     if (!paused && impl.paced_playback && !impl.paced_playback->ResumeAudioClock())
       return impl.Retire(absl::UnavailableError("Program audio device refused resume"));
-    impl.paused = paused;
   }
+  impl.paused = paused;
   return impl.Poll();
 }
 absl::Status VaProgramSink::Poll() {
@@ -751,9 +821,11 @@ absl::Status VaProgramSink::ResetTimeline() {
   }
   impl.previous = GST_CLOCK_TIME_NONE;
   impl.audio_samples = 0;
-  if (gst_element_set_state(impl.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
-    return impl.Retire(absl::UnavailableError("Program output could not restart its timeline"));
-  return impl.Poll();
+  // The new timeline's first picture starts the clock again.
+  impl.started = false;
+  impl.arrived.store(false, std::memory_order_release);
+  const auto waiting = impl.SetState(GST_STATE_PAUSED, "Program output could not restart its timeline");
+  return waiting.ok() ? impl.Poll() : waiting;
 }
 bool VaProgramSink::InterruptTimeline() noexcept {
   if (Encoded(impl_->config.kind))

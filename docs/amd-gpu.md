@@ -97,8 +97,13 @@ built, in a Program run as in a benchmark, as the shared stitcher element
 does. See [stitching benchmark](stitching-benchmark.md).
 
 AMD Program accepts `--clip-end-time` in seconds or `HH:MM:SS[.fraction]`.
-It resolves the absolute boundary against the explicit start or saved Playback
-start and includes the first completed frame whose timestamp reaches it.
+It resolves the boundary against the explicit start or saved Playback start
+into a length, and delivers what a time limit of that length delivers: the
+pairs whose time from the run's first pair is less than the length, and no
+pair after them. Both AMD runners and the NVIDIA runner count them with
+`media/ClipFrames.h`, so a clip holds the same number of frames on each. The
+rule is under
+[which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds).
 A bounded run reports `HSTREAM_CLIP_RESULT` with `end-boundary`, `source-eos`
 or `interrupted`. If both limits are present, `--time-limit` must cover the
 requested clip. Sources that end earlier drain the available audio and video.
@@ -1505,7 +1510,11 @@ points and produced the same 2,047×1,114 panorama. The two project files, six
 maps, seam, panorama and both input stills matched byte for byte and kept
 their hashes through a second Stitched playback. Each Radeon played 60 frames
 in one second. The NVIDIA sink rendered 62 and dropped zero. Other saved-view
-edits and exact timed-clip archive lengths still need qualification.
+edits still need qualification. The two counts differ because the NVIDIA
+runner then let the pairs in its graph follow the one that reached the limit.
+The sink counts were not taken again. The archives of a bounded run now hold
+the same frames on both backends
+([which frames a bounded run holds](gpu-backend-parity-design.md#which-frames-a-bounded-run-holds)).
 
 ## Shared Program configuration
 
@@ -2210,8 +2219,56 @@ positive integer, a new pause advances the generation, and resume must match it.
 A successful output state change precedes the `HSTREAM_PROCESS_PAUSE` acknowledgment.
 All output pipelines pause their clocks, and the producer waits without any
 source/audio/output operation deadline in flight. The desktop may then SIGSTOP
-the process until SIGCONT followed by the matching resume command. Preroll can
-remain pending while paused; resume supplies the remaining input.
+the process until SIGCONT followed by the matching resume command. Each
+output's pipeline has finished changing state when the pause is acknowledged,
+and again when the resume is, whatever its sink holds.
+
+No sink of an output changes state asynchronously, and `VaProgramSink` asks its
+pipeline for a state only when none is pending. A GStreamer pipeline with a
+state change pending only notes a request for the state that change is going
+to, for a higher one or for its next one, and does nothing else. A request for
+a state below the one the change is passing through is carried out at once,
+which is why READY and NULL always got an output out. The first kind lost a
+pause in two ways. A renderer answered a pause asynchronously, and with no
+picture in it the pause stayed pending until one came. The resume then left
+the sound sink paused, where its device may not start, and a paced preview with
+sound ended at `Program audio device refused resume`. A sound device that keeps
+no time made that the usual case, because every picture leaves the renderer as
+it comes. A device that keeps time loses the run the same way once the last
+picture given has been shown, as master's sink did in the sink test. No paused
+run of either runner on such a device was lost; that they pause within moments
+of giving a pair would explain it, and was not measured. The other way was a
+pause between the arrival of an output's first picture and the pipeline's own
+step from its asynchronous start to PLAYING: it was never carried out, the sink
+went on waiting in PAUSED, and the output ended at `Program output did not
+finish EOS`.
+
+So an output's own sink has `async` off, as its sound sink always had: for a
+preview, the discard output and the archives alike. Its pipeline waits in
+PAUSED until its timeline's first picture is in that sink, or the end of a
+stream that has none, and plays from the owner's next call that looks at the
+pipeline, which a call that only reads the preview's counters or hides it does
+not; an owner that is waiting is woken for it. So the clock still starts with
+the first picture, at the output's creation and after a seek. For a runner
+that call is the next pair's, where the sink's own preroll used to start the
+clock as the picture came. A first picture that came to a clock already
+running would be late by its way to the sink, and a renderer that drops late
+pictures would drop it and every late picture after it: its rule of one late
+picture a second needs a picture it has rendered. A pause or a resume before
+the timeline's first picture is in the sink changes nothing in the pipeline. A
+state change that does not complete in its call ends the output with `Program
+output left a state change pending`.
+
+`va_program_sink_test` makes each of the two happen. It gives a preview its
+pictures one at a time, each when the one before has left the graph, then
+pauses and resumes it: unpaced, paced to the system clock, and paced to a sound
+device without a clock. And it asks for a pause while the thread that posts a
+pipeline's ASYNC_DONE is held. A pipeline whose sinks are not asynchronous
+posts one only when a sink commits a state from its streaming thread while the
+pipeline is changing it, and the test lets that poster go after two seconds.
+With the sink as it was, the first ends at the refused resume and the second
+with the pause left pending. The lifecycle harness's `preview_realtime` plays
+a paced run with its audio to that device through two pauses on both runners.
 
 `@set-render-audio-muted 0|1` changes only preview volume and emits the existing
 `HSTREAM_RENDER_AUDIO` acknowledgment with its branch count. Archive PCM and
@@ -3828,9 +3885,10 @@ front of.
 The answer gives the place of the first pair found, which lies up to one
 frame after the place asked for. A new place with no pair is the recording's
 end, and the answer gives the run's horizon. A seek starts a new run of
-pairs. A time limit without a clip end counts the video of every run of
-pairs, before and after the seeks, on the recording's clock. A clip end ends
-the run at the first pair at or past it, whatever the run has played. A
+pairs. A time limit without a clip end counts the pairs of every run of
+pairs, before and after the seeks. A clip end is a place: the run ends
+before the pair that lies the clip's length or more after the run's first
+pair, whatever the run has played. A
 forward seek can so take a run with a time limit past its horizon: its
 record then shows the horizon, and its rates go on counting. A run that a
 seek puts at the recording's end completes with the pairs it had before the
