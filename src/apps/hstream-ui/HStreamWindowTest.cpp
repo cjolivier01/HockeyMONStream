@@ -949,12 +949,6 @@ for line in sys.stdin:
   static bool pipelineStartPending(HStreamWindow* window) {
     return window->deferred_play_requested_ || window->deferred_restart_requested_;
   }
-  // A Play that queued its start and that the next admission poll takes up: one behind a reader
-  // of the game, and not one that waits for the rink map's check.
-  static bool playAwaitsAdmissionPoll(HStreamWindow* window) {
-    return window->deferred_play_requested_ &&
-        !(window->rink_framing_controls_ && window->rink_framing_controls_->isCheckingForRun());
-  }
   static bool pipelineAdmittedFor(HStreamWindow* window, quint64 generation, const QString& game_id) {
     return window->pipeline_run_generation_ == generation && window->active_run_game_id_ == game_id &&
         window->pipeline_process_ && window->pipeline_process_->state() != QProcess::NotRunning;
@@ -2704,9 +2698,11 @@ void activate(
   if (auto* window = dynamic_cast<HStreamWindow*>(button->window());
       window && was_enabled && button->objectName() == "startPipelineButton") {
     // Play queues its start where a reader of the game holds its admission or its stitching
-    // artifacts: the window's own checks do for a moment after every save. A later poll
-    // launches the run or answers, and a caller reads Play's answer after that.
-    QTest::qWaitFor([window] { return !HStreamWindowTestAccess::playAwaitsAdmissionPoll(window); }, 30000);
+    // artifacts, or while the rink map's check runs: the window's own checks do for a moment
+    // after every save. The window then launches the run or answers by itself, and a caller
+    // reads Play's answer after that. The cases that hold one of those on purpose click the
+    // button themselves.
+    QTest::qWaitFor([window] { return !HStreamWindowTestAccess::pipelineStartPending(window); }, 30000);
   }
   if (was_enabled && button->objectName() == "pausePipelineButton") {
     // Native Pause now waits for the guard's kernel stopped acknowledgement,
@@ -10667,7 +10663,10 @@ bool test_pipeline_buttons(HStreamWindow* window) {
             "Optional readiness must own the real artifact lock while framing is off"))
       return false;
     const int commands = window->logText().count("pipeline command ");
-    activate(start);
+    // The readiness check is held on purpose, so these two stay pending: activate() would wait for them.
+    await_admission_poll(start);
+    start->click();
+    QApplication::processEvents();
     start->click();
     if (!expect(
             !start->isEnabled() && stop->isEnabled() && window->logText().count("pipeline command ") == commands,

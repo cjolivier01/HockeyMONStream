@@ -187,9 +187,10 @@ at most. An admission that stays busy fails with "The game's
 admission stayed busy when Play was clicked" instead of blocking in the
 dialog until the suite's time limit. The suite's other Play clicks have
 `activate()`'s waits only: the one before the click, and after a Play click
-one for a start that Play queued behind a reader, which the next admission
-poll launches or answers. A Play that waits for the rink map's check is left
-pending.
+one for a start that Play queued, behind a reader or behind the rink map's
+check that runs after a save. The window launches it or answers by itself.
+The cases that hold a reader or that check on purpose click the button
+themselves.
 
 For the focused Drawing/source-seek regression, use
 `HSTREAM_UI_E2E_EFFECTS_OBSERVE_ONLY=1` and an explicit
