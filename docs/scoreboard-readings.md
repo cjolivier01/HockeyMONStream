@@ -606,7 +606,10 @@ its lamps were not found, and it sits away from its boxes. The other fields
 were not read on at most 9.
 
 On an RX 9060 XT the streaming runner read every field right on the 150
-readings of a 15 s Program run.
+readings of a 15 s Program run. On a copy of the game without corners the
+same run opened the selector, and with the corners chosen there every field
+was right except the clock on the first two readings, which come from pairs
+stitched before the selection.
 
 ### Dublin Iceland and GSE footage
 
