@@ -245,7 +245,10 @@ void apply_reviewed_matches(MatchEditorDialog& editor, const YAML::Node& review)
 }
 
 StitchingExperimentCatalog read_catalog(const std::filesystem::path& game) {
-  const auto store = OpenStitchingExperimentStore(game);
+  // Opening the store refreshes the game's inventory, which rewrites manifest.json beside the saved
+  // calibration. This driver reads its one game's catalog several times in every tick, so it opens
+  // the store once: a promotion aborts when the directory its transaction verifies changes under it.
+  static const auto store = OpenStitchingExperimentStore(game);
   require(store.ok(), store.status().ToString());
   const auto catalog = LoadStitchingExperimentStore(*store);
   require(catalog.ok(), catalog.status().ToString());
@@ -283,6 +286,31 @@ StoredStitchingExperiment current_record(const std::filesystem::path& game, cons
   throw std::runtime_error("Owned candidate disappeared from its native catalog");
 }
 
+// The edit this driver makes through the editor's controls, against the set the editor opened: the
+// first match of the first pair has its left endpoint 1.25 pixels further along x, the last match of
+// each pair is gone, and nothing else changed. Save is enabled without a change and everything after
+// it is compared with the set the editor then holds, so an editor whose controls changed nothing
+// would otherwise save what it opened and pass.
+void require_edit(const hm::stitching::CalibrationMatchSet& opened, const hm::stitching::CalibrationMatchSet& edited) {
+  require(opened.frames.size() == 2 && edited.frames.size() == 2, "Editor must preserve both camera pairs");
+  for (size_t pair = 0; pair < 2; ++pair) {
+    const auto& before = opened.frames[pair].matches;
+    const auto& after = edited.frames[pair].matches;
+    require(after.size() + 1 == before.size(), "Delete must remove the selected match of each pair and no other");
+    for (size_t point = 0; point < after.size(); ++point) {
+      if (pair == 0 && point == 0)
+        require(
+            std::abs(after[point].left.x - before[point].left.x - 1.25F) < 0.01F &&
+                after[point].left.y == before[point].left.y && after[point].right == before[point].right,
+            "The coordinate field must move its endpoint, and that endpoint alone, by what it was given");
+      else
+        require(
+            after[point].left == before[point].left && after[point].right == before[point].right,
+            "The edit must leave every other match where it was");
+    }
+  }
+}
+
 void same_matches(
     const hm::stitching::CalibrationMatchSet& actual,
     const hm::stitching::CalibrationMatchSet& expected) {
@@ -311,18 +339,27 @@ bool preview_process_matches(const StoredStitchingExperiment& record) {
       QByteArray::fromStdString("HSTREAM_EXPERIMENT_PROCESS_TOKEN=" + record.process_token));
 }
 
+// The fields of /proc/PID/stat after the command's name: the parent is 1, the group 2, the session 3
+// and the start time 19.
+QList<QByteArray> process_stat(const QString& pid) {
+  QFile stat("/proc/" + pid + "/stat");
+  if (!stat.open(QIODevice::ReadOnly))
+    return {};
+  const QByteArray fields = stat.readAll();
+  return fields.mid(fields.lastIndexOf(')') + 2).simplified().split(' ');
+}
+
 QByteArray preview_process_identity(
     const StoredStitchingExperiment& record,
     const std::filesystem::path& runner,
     WId window) {
   require(preview_process_matches(record), "Preview process token changed");
   const QString root = QString("/proc/%1/").arg(record.process_session_id);
-  QFile stat(root + "stat"), command(root + "cmdline"), environment(root + "environ");
+  QFile command(root + "cmdline"), environment(root + "environ");
+  const auto values = process_stat(QString::number(record.process_session_id));
   require(
-      stat.open(QIODevice::ReadOnly) && command.open(QIODevice::ReadOnly) && environment.open(QIODevice::ReadOnly),
+      !values.isEmpty() && command.open(QIODevice::ReadOnly) && environment.open(QIODevice::ReadOnly),
       "Preview process is unavailable");
-  const QByteArray fields = stat.readAll();
-  const auto values = fields.mid(fields.lastIndexOf(')') + 2).simplified().split(' ');
   require(values.size() > 19, "Preview starttime is unavailable");
   require(values[1].toLongLong() == QCoreApplication::applicationPid(), "Preview is not this dialog's child");
   require(
@@ -343,11 +380,29 @@ QByteArray preview_process_identity(
               QByteArray("--ui-preview-windows=stitched:") + QByteArray::number(static_cast<qulonglong>(window))) &&
           args.contains("--ui-preview-active=stitched"),
       "Preview command does not target the selected candidate and exact Qt window");
+  // The dialog starts a preview under hstream-process-guard, in a session of the guard's own
+  // (SupervisedProcess.cpp): the recorded process is that guard, the command it was given is the
+  // runner's, and the runner is its child.
+  const QString executable = QFileInfo(QString::fromStdString(runner.string())).canonicalFilePath();
+  const int guarded = args.indexOf("--");
   require(
-      QFileInfo(root + "exe").canonicalFilePath() ==
-          QFileInfo(QString::fromStdString(runner.string())).canonicalFilePath(),
-      "Preview executable changed");
-  return values[19] + '\0' + arguments;
+      QFileInfo(root + "exe").canonicalFilePath().endsWith("/hstream-process-guard") && guarded >= 0 &&
+          guarded + 1 < args.size() &&
+          QFileInfo(QString::fromLocal8Bit(args[guarded + 1])).canonicalFilePath() == executable,
+      "Preview is not this runner under the dialog's process guard");
+  QByteArray runner_start;
+  for (const auto& name : QDir("/proc").entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    bool numeric = false;
+    name.toLongLong(&numeric);
+    const auto child = numeric ? process_stat(name) : QList<QByteArray>();
+    if (child.size() <= 19 || child[1].toLongLong() != record.process_session_id ||
+        QFileInfo("/proc/" + name + "/exe").canonicalFilePath() != executable)
+      continue;
+    require(runner_start.isEmpty(), "Preview guard runs more than one runner");
+    runner_start = child[19];
+  }
+  require(!runner_start.isEmpty(), "Preview runner retired or changed under its process guard");
+  return values[19] + '\0' + runner_start + '\0' + arguments;
 }
 
 QSize viewable_preview_size(QWidget* video, YAML::Node& report) {
@@ -445,6 +500,13 @@ PixelSample sample_pixels(const QImage& image) {
       static_cast<double>(nonblack) / static_cast<double>(sample.width() * sample.height())};
 }
 
+// The record a runner ends every run with, in either runner's words: "App run successful" from the
+// NVIDIA application, the number of frames its outputs took from the AMD one.
+bool runner_completed(const QString& output) {
+  static const QRegularExpression amd("HSTREAM_AMD_COMPLETE frames=[1-9]");
+  return output.contains("App run successful") || amd.match(output).hasMatch();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -476,6 +538,13 @@ int main(int argc, char** argv) {
     return 2;
   }
   const bool native_front_capture = capture_method == "native-gl-front";
+#ifdef HSTREAM_USE_HIP
+  if (native_front_capture) {
+    std::cerr << "native-gl-front reads the renderer's front buffer through @capture-preview-frame, which the AMD "
+                 "runners do not answer yet: a ROCm build has the default screen capture alone\n";
+    return 2;
+  }
+#endif
   // A runner can exit between ownership validation and the nonblocking pipe
   // write. Report EPIPE through ordinary cleanup instead of killing this driver.
   if (native_front_capture && std::signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
@@ -581,8 +650,9 @@ int main(int argc, char** argv) {
   qint64 native_capture_sent_ms = 0;
   QSize native_capture_size;
   std::optional<qulonglong> first_capture_pts;
-  QString preview_generation, first_pixel_hash;
-  qint64 first_pixel_ms = 0;
+  QString preview_generation, first_pixel_hash, last_pixel_hash;
+  qint64 first_pixel_ms = 0, last_pixel_ms = 0;
+  int preview_pictures = 0;
   QSize first_pixel_size;
   WId preview_window = 0;
   YAML::Node report;
@@ -861,6 +931,7 @@ int main(int argc, char** argv) {
             std::ofstream(artifacts / "review-expected.yaml") << YAML::Dump(report["reviewed_expected_matches"]);
             expected = editor->editedSet();
           } else {
+            const auto opened = editor->editedSet();
             auto* selection = widget<QComboBox>(*editor, "matchEditorSelection");
             require(selection->count() >= 10, "Expected a useful automatic match set");
             selection->setCurrentIndex(0);
@@ -874,7 +945,7 @@ int main(int argc, char** argv) {
             selection->setCurrentIndex(selection->count() - 1);
             widget<QPushButton>(*editor, "matchEditorDelete")->click();
             expected = editor->editedSet();
-            require(expected.frames.size() == 2, "Editor must preserve both camera pairs");
+            require_edit(opened, expected);
           }
           editor->grab().save(QString::fromStdString((artifacts / "editor.png").string()));
           before_manual = workspace_keys(game);
@@ -962,18 +1033,27 @@ int main(int argc, char** argv) {
           report["preview_session_id"] = owner.process_session_id;
           report["preview_process_token"] = owner.process_token;
         }
-        const auto ready =
-            QRegularExpression(
-                "HSTREAM_PREVIEW channel=stitched status=ready generation=(\\d+) message=first GPU frame presented")
-                .match(preview_output);
+        // A runner can present its first picture and then be re-armed for this window, which presents
+        // again under the next renderer generation: the current generation is the last one reported.
+        // The AMD runner begins the message with a capital; that is the one difference.
+        static const QRegularExpression ready_record(
+            "HSTREAM_PREVIEW channel=stitched status=ready generation=(\\d+) message=[Ff]irst GPU frame presented");
+        QRegularExpressionMatch ready;
+        for (auto records = ready_record.globalMatch(preview_output); records.hasNext();)
+          ready = records.next();
         report["preview_ready_marker_seen"] = ready.hasMatch();
         if (!ready.hasMatch()) {
           report["preview_wait_reason"] = "Current process has not emitted the ready marker";
           return;
         }
-        if (preview_generation.isEmpty())
+        if (ready.captured(1) != preview_generation) {
+          // The samples belong to one generation. A front-buffer sample accepted under the earlier one
+          // ends the check. A screen capture names no generation: its sampling begins again under this one.
+          require(
+              !native_front_capture || first_pixel_hash.isEmpty(), "Native renderer generation changed during capture");
           preview_generation = ready.captured(1);
-        require(ready.captured(1) == preview_generation, "Native renderer generation changed during capture");
+          first_pixel_hash.clear();
+        }
         auto* video = widget<QWidget>(dialog, "stitchExperimentVideo");
         const QPoint global = video->mapToGlobal(QPoint());
         report["preview_widget_xid"] = static_cast<unsigned long long>(video->winId());
@@ -1088,19 +1168,35 @@ int main(int argc, char** argv) {
           require(!native_front_capture, "Native front-buffer capture remains black");
           return;
         }
+        // A front-buffer capture names its presentation time, and two with advancing times and different
+        // pixels are a moving preview. A screen capture names none, so it needs three different pictures,
+        // each at least half a second after the one before: a renderer that drops late pictures can
+        // show its first picture and one more, seconds later, and then stand still.
+        const int pictures_needed = native_front_capture ? 2 : 3;
         if (first_pixel_hash.isEmpty()) {
-          first_pixel_hash = pixels.sha256;
-          first_pixel_ms = preview_elapsed.elapsed();
+          first_pixel_hash = last_pixel_hash = pixels.sha256;
+          first_pixel_ms = last_pixel_ms = preview_elapsed.elapsed();
+          preview_pictures = 1;
           first_pixel_size = image.size();
           preview_window = video->winId();
           report["preview_wait_reason"] = "Waiting for different nonblack pixels on the same current video window";
           require(
               image.save(QString::fromStdString((artifacts / "preview-first.png").string())),
               "Cannot save first preview capture");
-        } else if (preview_elapsed.elapsed() - first_pixel_ms >= 500 && pixels.sha256 != first_pixel_hash) {
+        } else if (preview_elapsed.elapsed() - last_pixel_ms >= 500 && pixels.sha256 != last_pixel_hash) {
           require(
               image.size() == first_pixel_size && video->winId() == preview_window,
               "Preview geometry changed between samples");
+          if (++preview_pictures < pictures_needed) {
+            report["preview_second_sample_separation_ms"] = preview_elapsed.elapsed() - last_pixel_ms;
+            last_pixel_hash = pixels.sha256;
+            last_pixel_ms = preview_elapsed.elapsed();
+            report["preview_wait_reason"] = "Waiting for a third different picture on the same current video window";
+            require(
+                image.save(QString::fromStdString((artifacts / "preview-second.png").string())),
+                "Cannot save second preview capture");
+            return;
+          }
           require(
               image.save(QString::fromStdString((artifacts / "preview-changing.png").string())),
               "Cannot save changing preview capture");
@@ -1109,7 +1205,9 @@ int main(int argc, char** argv) {
           report["preview_first_sha256"] = first_pixel_hash.toStdString();
           report["preview_changed_sha256"] = pixels.sha256.toStdString();
           report["preview_nonblack_fraction"] = pixels.nonblack_fraction;
-          report["preview_sample_separation_ms"] = preview_elapsed.elapsed() - first_pixel_ms;
+          report["preview_pictures"] = preview_pictures;
+          report["preview_sample_separation_ms"] = preview_elapsed.elapsed() - last_pixel_ms;
+          report["preview_sample_span_ms"] = preview_elapsed.elapsed() - first_pixel_ms;
           report["renderer_window_presentation_qualified"] = true;
           report["compositor_visibility_qualified"] = !native_front_capture;
           click(dialog, "stopStitchExperimentPreviewButton");
@@ -1120,6 +1218,17 @@ int main(int argc, char** argv) {
         require(
             stopped.process_session_id == 0 && stopped.process_token.empty() && stopped.state == "complete",
             "Ordinary Stop did not retire native preview ownership");
+        // Stop asks the runner to end and kills it three seconds later. A runner that took the command
+        // lets its outputs finish and prints its end record. One that was killed prints none, and the
+        // dialog retires the preview all the same.
+        QFile stopped_log(QString::fromStdString((manual_workspace / "runner.log").string()));
+        require(
+            stopped_log.open(QIODevice::ReadOnly) && stopped_log.seek(preview_log_offset + preview_log_read),
+            "Cannot read the stopped preview's output");
+        const QString ending = QString::fromUtf8(stopped_log.read(1024 * 1024));
+        preview_output += ending;
+        require(runner_completed(ending), "Ordinary Stop did not end the preview's runner: no end record of its own");
+        report["ordinary_stop_runner_ended"] = true;
         require(
             image_sha256(source_workspace / "_hockeymon/config.yaml") == source_config_sha,
             "Preview changed its original source");
@@ -1189,6 +1298,11 @@ int main(int argc, char** argv) {
             argc == 6 ? QString::fromLocal8Bit(argv[5]) : QStringLiteral("00:09:42"));
         reopened_dialog->show();
         step = 10;
+      } else if (step == 8) {
+        // A promotion that failed leaves the dialog open with its reason: end here, not at this test's limit.
+        require(
+            !log->toPlainText().contains("Candidate publication failed: "),
+            "Promotion failed: " + current.toStdString());
       } else if (step == 10) {
         auto* reopened_table = widget<QTableWidget>(*reopened_dialog, "stitchExperimentCandidates");
         int main_row = -1;

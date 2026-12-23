@@ -488,8 +488,12 @@ cc_test(
 
 cc_test(
     name = "pipeline_clean_only_test",
-    # Some five hundred launches of the CLI: about seven minutes alone, and more beside a suite.
+    # Some five hundred launches of the CLI, about seven minutes in one process. The test picks
+    # its checks by shard; the limit is each shard's, and still covers a run without shards.
+    # Bazel refuses `run` for a test with shards: use `bazelisk test`, or
+    # `bazelisk run --test_sharding_strategy=disabled`, which runs all of it in one process.
     timeout = "long",
+    shard_count = 4,
     tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     srcs = ["CleanSelectedFramesTest.h", "PipelineCleanOnlyTest.cpp"],

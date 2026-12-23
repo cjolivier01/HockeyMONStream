@@ -4366,6 +4366,81 @@ void exercise_line_command_stop(const QString& game, const QString& root) {
       "Closing during a preview must keep the completed candidate and no process owner");
 }
 
+// A stop written while a preview's runner is still starting is not lost: it waits in the runner's
+// standard input until the runner reads its commands. This runner sleeps before it reads. The dialog
+// asks for a runner to be killed three seconds after Stop, and the process guard acts on that within
+// its poll interval of one second. So a runner that starts for a second and a half ends by the
+// command, and one that starts for eight has been killed, four seconds earlier, before it read
+// anything.
+void exercise_starting_runner_stop(const QString& game, const QString& root) {
+  const QString started = root + "/starting-runner-started";
+  const QString ended = root + "/starting-runner-ended";
+  const QString startup = root + "/starting-runner-startup";
+  const QString runner = root + "/starting-runner.sh";
+  write(
+      runner,
+      "#!/bin/sh\ncase \" $* \" in\n*' --enable-sinks=RENDER '*)\n"
+      ": > \"$HSTREAM_TEST_LINE_STARTED\"\n"
+      "sleep \"$(cat \"$HSTREAM_TEST_STARTUP\")\"\n"
+      "if IFS= read -r command && [ \"$command\" = q ]; then : > \"$HSTREAM_TEST_LINE_ENDED\"; fi\n"
+      "exit 0;;\nesac\n"
+      "cp \"$HSTREAM_TEST_ARTIFACTS\"/* \"$HM_GAME_DIR/$2/_hockeymon/\"\n");
+  require(
+      QFile::setPermissions(runner, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner),
+      "Cannot prepare the starting runner");
+  auto environment = QProcessEnvironment::systemEnvironment();
+  environment.insert("HM_OUTPUT_WORK_DIR", root + "/starting-runner-output");
+  environment.insert("HSTREAM_TEST_ARTIFACTS", root + "/synthetic-artifacts");
+  environment.insert("HSTREAM_TEST_LINE_STARTED", started);
+  environment.insert("HSTREAM_TEST_LINE_ENDED", ended);
+  environment.insert("HSTREAM_TEST_STARTUP", startup);
+  StitchingExperimentDialog dialog(
+      game, runner, root, root + "/_hockeymon/config.yaml", environment, 100, 1, "00:00:00");
+  dialog.show();
+  add_options(dialog);
+  widget<QPushButton>(dialog, "startStitchExperimentBatchButton")->click();
+  auto* status = widget<QLabel>(dialog, "stitchExperimentStatus");
+  require(
+      wait_until([&] { return status->text().startsWith("Batch complete."); }, 10000), "Starting-runner batch stalled");
+  auto* table = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
+  require(
+      table->rowCount() == 1 && table->item(0, 5)->text() == "Ready",
+      "The starting-runner fixture must produce one ready candidate");
+  table->selectRow(0);
+  widget<QCheckBox>(dialog, "stitchExperimentLoop")->setChecked(false);
+  auto* play = widget<QPushButton>(dialog, "previewStitchExperimentButton");
+  auto* stop = widget<QPushButton>(dialog, "stopStitchExperimentPreviewButton");
+  struct Startup {
+    const char* seconds;
+    bool reads_in_time;
+  };
+  for (const auto& [seconds, reads_in_time] : {Startup{"1.5", true}, Startup{"8", false}}) {
+    write(startup, seconds);
+    QFile::remove(started);
+    QFile::remove(ended);
+    play->click();
+    // The runner says it started before it sleeps: the command below is written while it starts.
+    require(
+        wait_until([&] { return QFile::exists(started) && stop->isEnabled(); }, 10000),
+        "Starting-runner preview did not start");
+    stop->click();
+    require(
+        wait_until([&] { return play->isEnabled() && !stop->isEnabled(); }, 20000),
+        "Starting-runner preview did not stop");
+    require(table->item(0, 5)->text() == "Ready", "Stopping a preview must keep its candidate ready");
+    if (reads_in_time)
+      require(
+          QFile::exists(ended),
+          "A stop written while a preview's runner starts must wait for the runner to read it, not be lost");
+    else
+      require(
+          !QFile::exists(ended),
+          "A preview runner that has not read its stop command four seconds after Stop must have been killed");
+  }
+  answer_close_guard(dialog, "stitchExperimentCloseDiscard", true);
+  require(wait_until([&] { return !dialog.isVisible(); }, 10000), "Starting-runner dialog did not close");
+}
+
 void exercise_completed_dependency_removal(const QString& game, const QString& root) {
   const auto store = OpenStitchingExperimentStore(game.toStdString());
   require(store.ok(), "Cannot open dependency-removal store");
@@ -4849,6 +4924,33 @@ QString log_since(const QPlainTextEdit* log, qsizetype offset) {
   return log->toPlainText().mid(offset);
 }
 
+// How a cancelled candidate's runner ended, by the dialog's line for it: "Candidate N: Cancelled;
+// Runner exited S", with " (crashed)" after it when the process the dialog started died itself. The
+// row reads Cancelled for a runner that ended by the interrupt, and also for one that ignored it, was
+// killed and was then confirmed stopped. A runner that ended by the interrupt left with a status of
+// its own, which is this build's runner's: 130 from the AMD application, 0 from the NVIDIA one. A
+// killed runner has 128 plus its signal. A batch's first such line is its solving candidate's: a
+// queued row is cancelled without one.
+#ifdef HSTREAM_USE_HIP
+constexpr const char* kInterruptedRunnerStatus = "130";
+#else
+constexpr const char* kInterruptedRunnerStatus = "0";
+#endif
+
+struct CancelledRunner {
+  QString line;
+  bool by_interrupt{false};
+};
+
+CancelledRunner cancelled_runner(const QString& log) {
+  static const QRegularExpression cancelled_line(
+      "^Candidate \\d+: Cancelled; Runner exited (\\d+)( \\(crashed\\))?$", QRegularExpression::MultilineOption);
+  const auto ending = cancelled_line.match(log);
+  return {
+      ending.captured(0),
+      ending.hasMatch() && ending.captured(2).isEmpty() && ending.captured(1) == kInterruptedRunnerStatus};
+}
+
 // A reading of the dialog's log that goes on across its 4,000 lines. The log drops its oldest lines
 // in an edit of its own, at its start. This counts the characters dropped, so a place in the log is
 // the number of characters written before it, and the text since a place is whole until the log has
@@ -4981,6 +5083,36 @@ void exercise_runner_records() {
     refused = true;
   }
   require(refused, "The text since an offset must be refused once the log drops lines");
+  const auto cancelled = [](const QString& status) -> QString {
+    return "HSTREAM_CALIBRATION stage=features status=started\nCandidate 2: Cancelled; Runner exited " + status +
+        "\nBatch cancelled.\n";
+  };
+  const QString own = kInterruptedRunnerStatus;
+  const QString other = own == "130" ? "0" : "130";
+  require(
+      cancelled_runner(cancelled(own)).by_interrupt &&
+          cancelled_runner(cancelled(own)).line == "Candidate 2: Cancelled; Runner exited " + own,
+      "A cancelled runner that left with this build's interrupt status ended by the interrupt");
+  require(
+      !cancelled_runner(cancelled(other)).by_interrupt,
+      "The other backend's interrupt status is not this build's runner's");
+  require(
+      !cancelled_runner(cancelled("137")).by_interrupt && !cancelled_runner(cancelled("143")).by_interrupt &&
+          cancelled_runner(cancelled("137")).line == "Candidate 2: Cancelled; Runner exited 137",
+      "A cancelled runner that was killed did not end by the interrupt");
+  require(
+      !cancelled_runner(cancelled(own + " (crashed)")).by_interrupt,
+      "A process that died itself did not end by the interrupt");
+  require(
+      !cancelled_runner("Batch cancelled.\n").by_interrupt && cancelled_runner("Batch cancelled.\n").line.isEmpty() &&
+          !cancelled_runner("Candidate 1: Process group still active; workspace retained; Runner exited " + own + "\n")
+               .by_interrupt &&
+          !cancelled_runner("note Candidate 1: Cancelled; Runner exited " + own + "\n").by_interrupt,
+      "Only the dialog's own line for a cancelled candidate says how its runner ended");
+  require(
+      cancelled_runner(cancelled("137") + cancelled(own)).line == "Candidate 2: Cancelled; Runner exited 137" &&
+          !cancelled_runner(cancelled("137") + cancelled(own)).by_interrupt,
+      "The first line for a cancelled candidate is the solving one's");
 }
 
 // After a cancelled batch: no candidate's private game and not the selected game is claimed; with
@@ -5224,9 +5356,19 @@ void exercise(
       return;
     }
     require(first == "Cancelled", "A cancelled batch must cancel the candidate that was solving");
+    // The row reads Cancelled for a killed runner too; the dialog's line for the candidate says how
+    // this one ended.
+    const auto ending = cancelled_runner(log->toPlainText());
+    const std::string killed = "The first runner did not end by the interrupt: the dialog says \"" +
+        ending.line.toStdString() + "\", where this build's runner leaves \"Candidate N: Cancelled; Runner exited " +
+        kInterruptedRunnerStatus +
+        "\" when it does. --gpu-cancel-accept-retained accepts a runner the dialog had to kill";
+    require(ending.by_interrupt || accept_retained_cancel, killed.c_str());
     require(wait_until(unowned, 60000), "A cancelled solve left a process owner or a claimed game");
     require(read(game + "/_hockeymon/config.yaml") == original_config, "Cancellation changed source config");
-    std::cout << "Cancelled the first solve; no process owner and no claim remain" << std::endl;
+    std::cout << "Cancelled the first solve (" << ending.line.toStdString() << "); "
+              << (ending.by_interrupt ? "the runner ended by the interrupt" : "the runner did not end by the interrupt")
+              << "; no process owner and no claim remain" << std::endl;
     require(start->isEnabled(), "Cancelled candidates must be retryable");
     start->click();
     require(
@@ -5795,6 +5937,7 @@ int main(int argc, char** argv) {
         exercise_completed_workflow_preview(make_game("workflow-preview"), fixture.path());
         exercise_blend_preview(make_game("blend-preview"), fixture.path());
         exercise_line_command_stop(make_game("line-command-stop"), fixture.path());
+        exercise_starting_runner_stop(make_game("starting-runner-stop"), fixture.path());
         exercise_runner_records();
         std::cout << "Stitching experiment blend checks passed\n";
         return 0;
@@ -5879,6 +6022,7 @@ int main(int argc, char** argv) {
       exercise_workflow_frame_selection(make_game("workflow-selection"), fixture.path());
       exercise_blend_preview(make_game("blend-preview"), fixture.path());
       exercise_line_command_stop(make_game("line-command-stop"), fixture.path());
+      exercise_starting_runner_stop(make_game("starting-runner-stop"), fixture.path());
       exercise_runner_records();
       exercise_player_scan_launch(make_game("scan-launch"), fixture.path());
       exercise_log_reader();

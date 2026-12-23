@@ -787,6 +787,8 @@ cc_test(
     # The full dialog workflow includes 64 independent workspace commits on Jetson storage.
     timeout = "long",
     copts = COMMON_COPTS,
+    # --gpu-cancel expects the interrupt status of the runner this build has.
+    local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
     env = {"QT_QPA_PLATFORM": "offscreen"},
     linkopts = ["-lxcb"],
     target_compatible_with = QT_UI_COMPATIBILITY,
@@ -1486,11 +1488,12 @@ cc_test(
 
 cc_binary(
     name = "stitching_match_editor_e2e",
-    tags = ["nvidia-only"],
     testonly = True,
     srcs = ["StitchingMatchEditorE2e.cpp"],
     copts = COMMON_COPTS,
-    target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+    # The check refuses the capture that only the NVIDIA runner answers in a ROCm build.
+    local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
+    target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
         ":action_icons",
         ":match_editor_dialog",
