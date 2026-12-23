@@ -555,11 +555,60 @@ int main() {
     const auto in_flight = DsFieldMaskProcessSavedFrame(frame_of(*turned, "turn"), context({}).get());
     const auto ordinary = DsFieldMaskProcessSavedFrame(frame_of(*turned, {}), context({}).get());
     const auto unpublished = DsFieldMaskProcessSavedFrame(frame_of(*back, "turn-back"), context({}).get());
-    nvds_destroy_batch_meta(live_batch);
     if (!in_flight.ok() || !absl::IsAborted(ordinary) || !absl::IsFailedPrecondition(unpublished)) {
       std::cerr << "While another rotation is pending: a published epoch's frame " << in_flight
                 << ", ordinary playback " << ordinary << ", the pending output " << unpublished << '\n';
       return 39;
+    }
+    // A frame that carries an authorization is held to the calibration's owner like any other.
+    setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "superseded-calibration", 1);
+    const auto disowned_context = context({});
+    unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
+    const auto disowned = DsFieldMaskProcessSavedFrame(frame_of(*turned, "turn"), disowned_context.get());
+    if (!absl::IsAborted(disowned)) {
+      std::cerr << "A published epoch's frame was given the mask of a calibration it is not of: " << disowned << '\n';
+      return 40;
+    }
+
+    // The running context holds the turned output's mask, and a frame of that
+    // output takes it whatever the frame carries. The desktop set the control
+    // to the angle the output has, which needs no authorization, and has
+    // authorized the next change since; the stitcher's worker can hold the
+    // artifacts for the next mask. The game is not read: the frames are
+    // answered while this holds that lock.
+    NvDsFrameMeta* unnamed_frame = frame_of(*turned, {});
+    NvDsFrameMeta* renamed_frame = frame_of(*turned, "again");
+    absl::Status unnamed, renamed;
+    bool unread = false;
+    {
+      auto artifacts = hm::stitching::HuginProject::RecoverAndLock(tmpdir);
+      if (!artifacts.ok())
+        return 41;
+      auto answered = std::async(std::launch::async, [&] {
+        unnamed = DsFieldMaskProcessSavedFrame(unnamed_frame, playing.get());
+        renamed = DsFieldMaskProcessSavedFrame(renamed_frame, playing.get());
+      });
+      unread = answered.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+      artifacts->reset();
+      answered.get();
+    }
+    bool held = unread && unnamed.ok() && renamed.ok();
+#ifdef HAS_NVDS_CUSTOMUSERMETA
+    // What is attached names each frame's own epoch.
+    using Payload = hm::fieldmask::FieldMaskPayload;
+    const auto* unnamed_payload = Payload::get_payload<Payload>(unnamed_frame);
+    const auto* renamed_payload = Payload::get_payload<Payload>(renamed_frame);
+    held = held && unnamed_payload && unnamed_payload->revision() == *turned + ":" && renamed_payload &&
+        renamed_payload->revision() == *turned + ":again" &&
+        cv::norm(unnamed_payload->mask(), turned_mask, cv::NORM_INF) == 0 &&
+        cv::norm(renamed_payload->mask(), turned_mask, cv::NORM_INF) == 0;
+#endif
+    nvds_destroy_batch_meta(live_batch);
+    if (!held) {
+      std::cerr << "A frame of the output whose mask the context holds must take it without reading the game: "
+                << "answered under the artifacts' lock " << unread << ", without an authorization " << unnamed
+                << ", under another " << renamed << '\n';
+      return 42;
     }
   }
 

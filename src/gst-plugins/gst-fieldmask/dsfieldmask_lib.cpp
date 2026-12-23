@@ -310,8 +310,14 @@ absl::Status DsFieldMaskProcessSavedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* 
 
   // Playback owns the loaded calibration. Validate and load once per exact
   // generation; an immutable analysis scan independently rechecks each sample.
+  // A mask is its output's: the stitcher makes none for the output whose mask
+  // is the saved one, whatever authorization it is given that output under. A
+  // frame of the output this context holds the mask of takes that mask, and
+  // the game is not read for it. The desktop asks for the angle the completed
+  // output has without an authorization, and can have authorized the next
+  // change by the time such a frame is here.
   if (ctx->detection_u8_mask.empty() || id->generation() != ctx->loaded_output_generation ||
-      id->authorization_id() != ctx->loaded_output_authorization_id || id->hugin_generation() != ctx->saved_hugin_generation) {
+      id->hugin_generation() != ctx->saved_hugin_generation) {
     const fs::path path(ctx->initParams.detection_mask_file);
     if (path.filename() != "rink_mask_0.png" || path.parent_path().filename() != "_hockeymon")
       return absl::InvalidArgumentError("Saved rink pruning requires the game-private rink_mask_0.png");
@@ -320,7 +326,8 @@ absl::Status DsFieldMaskProcessSavedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* 
     // which is the first this context loads. A live rotation's is another file.
     const std::string fingerprint =
         ctx->detection_u8_mask.empty() ? ctx->initParams.expected_mask_fingerprint : std::string();
-    // A frame without a live authorization is ordinary playback, and reads no
+    // This is a load: the context's first, or the first of another output. A
+    // frame without a live authorization is ordinary playback, and reads no
     // mask while an authorization is pending. A frame that carries one left the
     // stitcher after that authorization published the frame's own mask, and the
     // publication retired it: the mask saved for the frame's generation is the
@@ -346,9 +353,10 @@ absl::Status DsFieldMaskProcessSavedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* 
     ctx->detection_bit_mask = std::move(packed);
     ctx->detection_u8_mask = std::move(mask);
     ctx->loaded_output_generation = id->generation();
-    ctx->loaded_output_authorization_id = id->authorization_id();
     ctx->saved_hugin_generation = id->hugin_generation();
   }
+  // What is attached names the frame's own epoch.
+  ctx->loaded_output_authorization_id = id->authorization_id();
   if (frame->source_frame_width != static_cast<guint>(ctx->detection_u8_mask.cols) ||
       frame->source_frame_height != static_cast<guint>(ctx->detection_u8_mask.rows) ||
       frame->pipeline_width != frame->source_frame_width || frame->pipeline_height != frame->source_frame_height)
