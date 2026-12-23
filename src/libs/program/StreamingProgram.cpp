@@ -432,9 +432,9 @@ ProgramElements AddProgramElements(
       "The saved scoreboard polygon belongs to another stitched output; select it again");
   // The reader samples those corners in the panorama, which the stitcher has
   // toned. Where a reader does, the stitcher is given the corners and leaves
-  // them as the cameras gave them. They belong to the unrotated output this
-  // runner stitches, which is the rotation in force when the stitcher reads
-  // the entry.
+  // them as the cameras gave them. They belong to the output this runner
+  // stitches, turned by the rotation in the stitcher's settings. The entry
+  // follows that rotation, which is then in force when the stitcher reads it.
   if (!scoreboard.stitcher.empty())
     AppendPrivateConfig(stitch, scoreboard.stitcher);
   std::ostringstream crop_properties;

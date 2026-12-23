@@ -68,9 +68,11 @@ On each due frame, Program immediately emits a line beginning
 with `HSTREAM_SCOREBOARD_READING ` followed by one JSON object. Its `time_ns`
 is the game presentation time of that frame, including the recording start/seek
 position for files and running presentation time for live games. The generated
-graphic holds the published display until the next reading. A field that stops
-reading keeps its value for up to a second, a clock for a quarter of a second,
-and is then cleared. A seek or selection change clears the previous observation.
+graphic holds the published display until the next reading. A number that
+stops reading keeps its value for up to a second, and a clock in minutes and
+seconds for a quarter of a second. A clock in tenths counts on, or stands, for
+half a second. The field is then cleared. A seek or selection change clears
+the previous observation.
 A displayed zero stays zero. An unavailable value appears as a dash.
 
 The native reader keeps the rectified arena board and its seven-segment
@@ -116,10 +118,12 @@ stitch still tones the board in these cases:
   stitcher when a seek rebuilds the pipeline or at the next Play.
 - Corners the cropper takes from the saved configuration by itself, after a
   first selection was cancelled, reach the stitcher at the next Play.
-- A run with no layout in use tones the board, the layout editor's frame
-  included. A first layout for an arena is therefore drawn on a toned board
-  and read afterwards from an untoned one. The digits are in the same places
-  on both; only their tones differ.
+- A run with no layout in use tones the board, the frame the layout editor
+  takes from that run included. A first layout drawn on a playing game's
+  frame is therefore drawn on a toned board and read afterwards from an
+  untoned one. The digits are in the same places on both; only their tones
+  differ. With playback stopped the editor's frame is the one kept for
+  rink-mask calibration, or comes from the recordings, and neither is toned.
 
 On AMD, Stitched playback and the streaming runner's Program always stitch in
 high bit depth and follow the same rule. They take the corners at launch
@@ -184,6 +188,16 @@ even when a different field is selected. For example, an away penalty clock
 using `m:ss` needs three **Digit** boxes, then two **Lit separator** boxes,
 one for each dot of the colon. The message shows how many of each you mapped.
 Other mapped fields continue to show their readings while you finish the clock.
+
+**Clock alignment radius (px)** sets how far the reader looks around their
+boxes for the game clock's separator lamps, 0 to 32 reference pixels (step 5
+of [Set up another board](#set-up-another-board)). With a radius above 0 the
+preview draws the board where the reader found those lamps, under the boxes
+as they are saved, and a box moved or drawn there is saved in the layout's
+own coordinates. A row that follows a colon of its own is read up to 8 pixels
+from there, so its boxes can sit a few pixels beside digits that read
+correctly. With radius 0, with no game clock mapped, or when the lamps were
+not found, the board is drawn at its saved place.
 
 Save the layout to reuse it across games. **Use as this rink’s default** assigns
 it to the selected rink. **Clear rink default** removes that assignment and keeps
@@ -268,7 +282,7 @@ scripts/read_scoreboard.py board.png --whole-board --layout configs/scoreboard-l
 
 Each line has schema `hstream-scoreboard-reading-v1`, the layout name,
 `time_ns` and a `fields` object. For example, a game clock reading of 7:43
-has the value `{"display":"7:43","milliseconds":463000}`. All three supplied layouts read
+has the value `{"display":"7:43","milliseconds":463000}`. All five bundled layouts read
 final-minute tenths. The Eagles recording shows `43.9` and `22.6`. City
 National also displays `0.0` at zero.
 
@@ -354,8 +368,10 @@ At a due frame each field gets the value its reads confirm.
 - A score, a period, a shot count or a player number needs the same value in a
   read 95 to 260 ms earlier. It is then published for one second after the
   last read that confirmed it.
-- A clock in minutes and seconds needs a read 95 to 260 ms earlier that showed
-  the same value or exactly one second more. It is published for 260 ms.
+- A clock in minutes and seconds needs a read 95 to 460 ms earlier that showed
+  the same value or exactly one second more. Its window is wider than a
+  number's because a digit can take two reads to change. It is published for
+  260 ms.
 - A clock in tenths changes every tenth of a second, and most frames show a
   ghost of the digit before. The reader therefore keeps a model of it instead
   of trusting a frame: the clock runs at real time, or it stands.
@@ -377,14 +393,17 @@ At a due frame each field gets the value its reads confirm.
     the clock is unknown until the reads give a new one. `0.0` is published
     only while the board is read as showing it.
 - With a `clock_registration_radius`, a read is taken where the game clock's
-  lamps put the board, or at the saved boxes when the lamps were not found. A
-  read counts for nothing when the lamps put the board more than 3 pixels from
-  where a read at most 120 ms earlier found it, or, with no such read, from
-  the one before it if that is at most 260 ms old. The camera was bumped, and
-  the picture is smeared. A read taken at the saved boxes counts for nothing
-  once the lamps have put the board more than 3 pixels from them. The board
-  is taken to be where the lamps last put it, however long ago, until they
-  are found again or the reader starts over.
+  lamps put the board, or at the saved boxes when the lamps were not found.
+  The board moved when the lamps put it more than 3 pixels from where a read
+  at most 120 ms earlier found it, or, with no such read, from the one before
+  it if that is at most 260 ms old. The camera was bumped, and the picture is
+  smeared. Such a read counts only for what it repeats: a value the field's
+  reads confirmed in the last 460 ms, or, on a clock in minutes and seconds,
+  the second after that value. It can keep a value and move a clock on by a
+  second, and brings in nothing else. A read taken at the saved boxes counts
+  for nothing once the lamps have put the board more than 3 pixels from them.
+  The board is taken to be where the lamps last put it, however long ago,
+  until they are found again or the reader starts over.
 
 ### What stays unknown
 
@@ -394,23 +413,33 @@ A field is `null` at a due frame when its reads confirm no value there:
 - a field that has not read for longer than its value is kept, such as a dark
   penalty row or a digit behind glare;
 - a clock in tenths whose reads give no model yet. After a seek into the last
-  minute the first read is published for 260 ms; the clock is then unknown
-  until three values have run out and a fourth is read, 0.3 to 0.4 s after
-  the seek, or until its reads show it standing. A clock set from minutes and
-  seconds to a standing value in tenths is unknown from 260 ms after its last
-  confirmed second until its reads show it standing;
-- every field, while the board moves, and while the lamps are not found on a
-  board that sits away from its saved boxes.
+  minute the first read is published for 260 ms. The model needs three values
+  to have run out and a fourth to be read: 0.2 to 0.3 s after the seek when
+  every read is clean, often before those 260 ms end, and about half a second
+  in the recorded reads, where ghosts make the values run out late. The clock
+  is unknown between the two, unless its reads show it standing first. A clock
+  set from minutes and seconds to a standing value in tenths is unknown from
+  260 ms after its last confirmed second until its reads show it standing;
+- a field whose reads of a moving board do not repeat its value, and every
+  field while the lamps are not found on a board that sits away from its
+  saved boxes.
 
-Frames more than 260 ms apart confirm nothing. A recording with fewer than
-four frames a second gives nothing after what its first frame read.
+Frames more than 260 ms apart confirm no number, and frames more than 460 ms
+apart no clock. A recording at three frames a second gives only its clocks in
+minutes and seconds after what its first frame read, and one at two frames a
+second nothing.
 
-Two limits remain for a clock in tenths. For a tenth of a second after it
-stops, the reading is one tenth lower than the board: the count runs on until
-the reads show that the clock stands. On a value that ends in 8 that takes a
-quarter of a second, and the reading gets up to three tenths low. And for the
-first half second after the clock starts again, the reading can follow a
-tenth of a second late.
+Limits remain for a clock in tenths. For a tenth of a second after it stops,
+the reading is one tenth lower than the board: the count runs on until the
+reads show that the clock stands. That takes every read of the standing value
+there to succeed. When one gives no value, the stop shows only after 14 reads
+in a row, about a quarter of a second, and the reading gets three tenths low;
+each further read without a value adds up to 0.22 s and two tenths. A value
+that ends in 8 takes a quarter of a second whatever its reads, and up to
+three tenths. A standing clock that one read shows one or two tenths low is
+taken to have started: the reading falls for 0.22 s, to four tenths below the
+board. And for the first half second after the clock starts again, the
+reading can follow a tenth of a second late.
 
 The reader reports what the board showed and does not infer goal or penalty
 events. A wrong value that two reads agree on is published.
@@ -507,7 +536,7 @@ there. Its individually extracted frames remain usable for reading the board.
 Run `python3 scripts/read_scoreboard_test.py` for generated digit, clock,
 perspective, file-decode and timestamp regressions, and for what a recording
 with changing digits publishes. `python3 scripts/scoreboard_reading_filter_test.py`
-and `//src/libs/scoreboard:reading_filter_test` replay the same 13 recorded
+and `//src/libs/scoreboard:reading_filter_test` replay the same 15 recorded
 sequences of reads in `src/libs/scoreboard/testdata/reading_filter` and hold
 the same case for each rule above. `reading_gpu_test` also runs the kernel by
 itself for the registration flag, boxes at the board's edges and red boards.
@@ -516,7 +545,10 @@ The offline reference and the GPU reader resample a digit differently, so a
 position's brightness can differ by one between them, and now and then a
 digit at a threshold reads in one and not in the other: one field on one board
 in each of two generated suites of 696 and 632 boards, one field on one of
-1,200 real Vallco boards and none on 76 real Dublin boards.
+1,200 real Vallco boards and none on 76 real Dublin boards. A separator lamp
+whose contrast falls between 27.5 and 28 is lit for the GPU reader and dark
+for the offline one, because the kernel rounds each pixel's contrast to a
+whole number before it compares with 28.
 
 ### Vallco
 
