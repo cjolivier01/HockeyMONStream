@@ -1,0 +1,664 @@
+"""Opt-in real-camera qualification of `@capture-preview-frame` on the AMD runners.
+
+Requires HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated calibrated game with
+at least fifty seconds remaining, as the lifecycle suite does, plus ffmpeg/ffprobe, PyYAML, numpy and Pillow.
+The game's two cameras must not be flipped. The previews draw offscreen, so the test needs no display.
+
+Each capture is checked twice. Its records: the three the NVIDIA application gives, under the request that
+showed the channel, with a receipt that names the two camera frames and, on Program, the crop. And its picture:
+the camera frames the receipt names are decoded here on the CPU, with the frames before and after them, put
+through the game's saved maps and the receipt's crop, and compared with the captured image. The picture must
+be the named frames', and no neighbour's. Video readback here is solely an offline output verifier.
+
+Cases, taken from the command line after the runner, or both by default:
+  program      Program, and with --streaming also Stitched and the first camera; a seek with a capture
+               straight behind it; a paused capture; the channels the runner refuses. Then a second launch
+               with a window of the run's own, without the desktop's channels: request zero.
+  calibration  --stitching-calibration-only: Stitched as the main channel, and a seek.
+HSTREAM_AMD_CAPTURE_KEEP names a directory that keeps every capture, its records and the comparison's numbers;
+`--compare DIRECTORY` in the runner's place compares kept captures again, with no runner and no GPU. With
+HSTREAM_AMD_CAPTURE_DEFER_COMPARE=1 as well, the run checks the records and leaves the pictures to that later
+comparison, which decodes on the CPU and needs no turn at the GPU.
+"""
+
+from fractions import Fraction
+import json
+import math
+import os
+from pathlib import Path
+import queue
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+def clean_environment():
+    """The caller's environment without what would make a run a desktop's or a managed job's."""
+    env = os.environ.copy()
+    for name in ["HSTREAM_UI_PREVIEW_OVERLAYS", "HSTREAM_JOB_MANIFEST", "HSTREAM_UI_PARENT_PID",
+                 "HSTREAM_UI_PREVIEW_RINK_MAP", "HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "HSTREAM_UI_PREVIEW_RINK_MAP_SIZE",
+                 "HSTREAM_UI_PREVIEW_RINK_MAP_POSITION"]:
+        env.pop(name, None)
+    return env
+
+
+class Run:
+    """One launch, talked to as the desktop talks to it: commands on its input, records from its output."""
+
+    def __init__(self, args, env):
+        self.process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True, bufsize=1)
+        self.lines = queue.Queue()
+        self.log = []
+        self.fence = 100
+
+        def read():
+            for line in self.process.stdout:
+                self.lines.put(line)
+            self.lines.put(None)
+
+        self.reader = threading.Thread(target=read, daemon=True)
+        self.reader.start()
+
+    def say(self, *commands):
+        self.process.stdin.write("".join(command + "\n" for command in commands))
+        self.process.stdin.flush()
+
+    def wait(self, text, limit=240):
+        """The next line the run prints that holds `text`. The lines before it are kept in the log."""
+        deadline = time.monotonic() + limit
+        while time.monotonic() < deadline:
+            try:
+                line = self.lines.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            assert line is not None, ("the run ended before it said", text, "".join(self.log[-40:]))
+            self.log.append(line)
+            if text in line:
+                return line
+        raise AssertionError(("the run did not say", text, "".join(self.log[-40:])))
+
+    def capture(self, channel, path, before=()):
+        """Sends a capture, behind `before`, and returns its records.
+
+        The run answers each command in its turn. A rate reset sent behind the capture is answered after every
+        record of the capture, so the records are the lines up to that answer. `seconds` is the time from the
+        command to that answer: on a paused run, which takes a command at once, what one capture costs.
+        """
+        self.fence += 1
+        start = len(self.log)
+        began = time.monotonic()
+        self.say(*before, "@capture-preview-frame %s %s" % (channel, path), "@reset-progress-rate %d" % self.fence)
+        self.wait("HSTREAM_PROGRESS status=reset generation=%d " % self.fence)
+        answer = {"channel": channel, "path": str(path), "seconds": round(time.monotonic() - began, 3)}
+        named = " channel=%s path=%s" % (channel, path)
+        for line in self.log[start:]:
+            at = line.find("runtime preview frame ")
+            if at >= 0 and named in line:
+                record = line[at:].rstrip("\n")
+                words = record.split()
+                if words[3] == "identity":
+                    fields = dict(word.split("=", 1) for word in words[4:])
+                    answer["generation"] = int(fields["generation"])
+                    answer["pts"] = int(fields["pipeline-pts-ns"])
+                elif words[3] in ("unavailable", "failed"):
+                    answer["refused"] = words[3]
+                    answer["message"] = record.split(" message=", 1)[1] if " message=" in record else ""
+                else:
+                    fields = dict(word.split("=", 1) for word in words[3:] if "=" in word)
+                    answer["width"], answer["height"] = int(fields["width"]), int(fields["height"])
+            at = line.find("HSTREAM_PREVIEW_CAPTURE ")
+            if at >= 0:
+                receipt = json.loads(line[at + len("HSTREAM_PREVIEW_CAPTURE "):])
+                if receipt["path"] == str(path):
+                    # The console frames this record: it begins its line.
+                    assert at == 0, ("the receipt does not begin its line", line)
+                    answer["receipt"] = receipt
+        assert "width" in answer or "refused" in answer, ("the capture was not answered", channel, self.log[start:])
+        return answer
+
+    def finish(self):
+        """An ordinary stop, and the run's exit code."""
+        self.say("@quit")
+        try:
+            while True:
+                line = self.lines.get(timeout=120)
+                if line is None:
+                    break
+                self.log.append(line)
+            return self.process.wait(timeout=120)
+        finally:
+            self.close()
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        self.reader.join(timeout=2)
+        self.process.stdout.close()
+        if not self.process.stdin.closed:
+            self.process.stdin.close()
+
+
+class Calibration:
+    """The game's saved maps: for each panorama pixel, the camera it shows and the place in that camera's picture."""
+
+    def __init__(self, game):
+        import numpy
+        from PIL import Image
+        Image.MAX_IMAGE_PIXELS = None
+        state = game / "_hockeymon"
+        self.cameras = []
+        for index in (0, 1):
+            placement = Image.open(state / ("mapping_%04d.tif" % index))
+            tags = placement.tag_v2
+            # A camera's place on the uncropped canvas, in resolution units, as nona writes it.
+            left = float(tags.get(286, 0)) * float(tags[282])
+            top = float(tags.get(287, 0)) * float(tags[283])
+            self.cameras.append({
+                "x": numpy.asarray(Image.open(state / ("mapping_%04d_x.tif" % index))),
+                "y": numpy.asarray(Image.open(state / ("mapping_%04d_y.tif" % index))),
+                "left": round(left), "top": round(top)})
+        origin = (min(camera["left"] for camera in self.cameras), min(camera["top"] for camera in self.cameras))
+        for camera in self.cameras:
+            camera["left"] -= origin[0]
+            camera["top"] -= origin[1]
+        # Which camera each panorama pixel shows under a hard seam: the first where the seam is zero.
+        self.seam = numpy.asarray(Image.open(state / "seam_file.png").convert("L"))
+        self.height, self.width = self.seam.shape
+
+    def panorama(self, x, y, frames, sizes):
+        """The panorama's grey at the places (x, y), from the two cameras' decoded pictures.
+
+        `frames` are the cameras' pictures at any size, and `sizes` the sizes the maps count them in. Returns
+        the greys and which of them the maps cover.
+        """
+        import numpy
+        column = numpy.rint(x).astype(numpy.int64)
+        row = numpy.rint(y).astype(numpy.int64)
+        inside = (column >= 0) & (column < self.width) & (row >= 0) & (row < self.height)
+        column = numpy.clip(column, 0, self.width - 1)
+        row = numpy.clip(row, 0, self.height - 1)
+        second = self.seam[row, column] != 0
+        grey = numpy.zeros(x.shape, numpy.float32)
+        covered = numpy.zeros(x.shape, bool)
+        for index, camera in enumerate(self.cameras):
+            cx, cy = column - camera["left"], row - camera["top"]
+            height, width = camera["x"].shape
+            chosen = inside & (second == bool(index)) & (cx >= 0) & (cx < width) & (cy >= 0) & (cy < height)
+            sx = camera["x"][cy[chosen], cx[chosen]].astype(numpy.int64)
+            sy = camera["y"][cy[chosen], cx[chosen]].astype(numpy.int64)
+            mapped = (sx != 65535) & (sy != 65535)
+            picture = frames[index]
+            px = numpy.clip(sx * picture.shape[1] // sizes[index][0], 0, picture.shape[1] - 1)
+            py = numpy.clip(sy * picture.shape[0] // sizes[index][1], 0, picture.shape[0] - 1)
+            values = numpy.zeros(px.shape, numpy.float32)
+            values[mapped] = picture[py[mapped], px[mapped]]
+            grey[chosen] = values
+            covered[chosen] = mapped
+        return grey, covered
+
+
+def chapter_rate(chapter):
+    rate = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0",
+         str(chapter)], text=True, timeout=60).strip().split(",")[0]
+    numerator, denominator = rate.split("/")
+    return Fraction(int(numerator), int(denominator))
+
+
+def decode(chapter, pts, rate, around, width):
+    """Frames of a chapter as grey pictures `width` wide: the one at `pts` nanoseconds and `around` on each side.
+
+    The frames are chosen by their own times in the file, so where the decoder started does not matter.
+    Returns the pictures by their place from the named frame, -around to +around.
+    """
+    import numpy
+    period = 1 / rate
+    centre = Fraction(pts, 10**9)
+    first, last = centre - (around + Fraction(1, 2)) * period, centre + (around + Fraction(1, 2)) * period
+    count = 2 * around + 1
+    size = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:stream_side_data=rotation",
+         "-of", "json", str(chapter)], text=True, timeout=60)
+    stream = json.loads(size)["streams"][0]
+    turned = any(abs(int(data.get("rotation", 0))) % 180 == 90 for data in stream.get("side_data_list", []))
+    shown = (stream["height"], stream["width"]) if turned else (stream["width"], stream["height"])
+    height = max(2, round(width * shown[1] / shown[0] / 2) * 2)
+    raw = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-ss", "%.6f" % max(0.0, float(first) - 1.5), "-copyts", "-i", str(chapter),
+         "-vf", "select='between(t\\,%.6f\\,%.6f)',scale=%d:%d:flags=area,format=gray" % (float(first), float(last), width, height),
+         "-fps_mode", "passthrough", "-frames:v", str(count), "-f", "rawvideo", "-"],
+        stdout=subprocess.PIPE, check=True, timeout=600).stdout
+    assert len(raw) == count * width * height, (str(chapter), pts, "decoded", len(raw) // (width * height), "of", count)
+    pictures = numpy.frombuffer(raw, numpy.uint8).reshape(count, height, width)
+    return {place - around: pictures[place] for place in range(count)}, shown
+
+
+def chapter_path(uri):
+    assert uri.startswith("file://"), uri
+    from urllib.parse import unquote, urlparse
+    return Path(unquote(urlparse(uri).path))
+
+
+def compare(image, references, covered):
+    """How well a captured image is each candidate reference: the named frames' and their neighbours'.
+
+    `references` maps a place (0 for the named frames) to a grey reference of the image's size. Returns the
+    whole pictures' correlation with the named one, and each candidate's error over the pixels in which the
+    candidates differ, which are the ones that move: there the right frame has the least error. The image is
+    first fitted to the named reference by one gain and offset, since the two were made by different decoders.
+    """
+    import numpy
+    named = references[0]
+    weight = covered.astype(numpy.float32)
+    count = float(weight.sum())
+    assert count > 1000, ("the maps cover too little of the picture", count)
+    mean_image = float((image * weight).sum() / count)
+    mean_named = float((named * weight).sum() / count)
+    di, dn = (image - mean_image) * weight, (named - mean_named) * weight
+    variance = float((di * di).sum())
+    correlation = float((di * dn).sum() / math.sqrt(max(1e-9, variance * float((dn * dn).sum()))))
+    gain = float((di * dn).sum() / max(1e-9, variance))
+    fitted = (image - mean_image) * gain + mean_named
+    spread = numpy.zeros(image.shape, numpy.float32)
+    for place, reference in references.items():
+        if place:
+            spread = numpy.maximum(spread, numpy.abs(reference - named))
+    moving = covered & (spread > 20)
+    errors = {}
+    if int(moving.sum()) >= 150:
+        for place, reference in references.items():
+            errors[place] = float(numpy.abs(fitted - reference)[moving].mean())
+    return {"correlation": round(correlation, 4), "gain": round(gain, 3), "moving": int(moving.sum()),
+            "errors": {str(place): round(error, 2) for place, error in sorted(errors.items())}}
+
+
+def output_places(crop, width, height):
+    """Where in the panorama each pixel of a Program picture of this size comes from, by the receipt's crop."""
+    import numpy
+    v, u = numpy.mgrid[0:height, 0:width].astype(numpy.float32)
+    out_x = (u + 0.5) * crop["outputWidth"] / width - 0.5
+    out_y = (v + 0.5) * crop["outputHeight"] / height - 0.5
+    cx = crop["left"] + out_x * crop["width"] / crop["outputWidth"]
+    cy = crop["top"] + out_y * crop["height"] / crop["outputHeight"]
+    # The cropper turns the panorama about the anchor by the angle; a picture's place is turned back.
+    radians = -crop["angleDegrees"] * math.pi / 180
+    dx, dy = cx - crop["anchorX"], cy - crop["anchorY"]
+    x = crop["anchorX"] + dx * math.cos(radians) - dy * math.sin(radians) + crop["sourceLeft"]
+    y = crop["anchorY"] + dx * math.sin(radians) + dy * math.cos(radians) + crop["sourceTop"]
+    return x, y
+
+
+class Verifier:
+    """Compares captures with the frames their receipts name, and keeps what it measured."""
+
+    def __init__(self, game_root, game):
+        import yaml
+        self.game = game_root / game
+        saved = yaml.safe_load((self.game / "_hockeymon" / "config.yaml").read_text())
+        for name, camera in (saved.get("stitching", {}).get("input_cameras") or {}).items():
+            assert not any("flip" in key and value for key, value in (camera or {}).items()), (
+                "this test does not turn a flipped camera", name)
+        self.calibration = None
+        self.measured = []
+        self.rates = {}
+        # The captures to compare once their run has ended: what each is, its records, and for a camera's
+        # picture the frame it should show.
+        self.noted = []
+
+    def frames(self, source, around, width):
+        chapter = chapter_path(source["uri"])
+        if chapter not in self.rates:
+            self.rates[chapter] = chapter_rate(chapter)
+        return decode(chapter, int(source["ptsNs"]), self.rates[chapter], around, width)
+
+    def picture(self, answer, what, around=2):
+        """The captured image against the frames its receipt names. Returns the numbers."""
+        import numpy
+        from PIL import Image
+        image = numpy.asarray(Image.open(answer["path"]).convert("L")).astype(numpy.float32)
+        assert image.shape == (answer["height"], answer["width"]), (what, image.shape, answer)
+        receipt = answer["receipt"]
+        sources = receipt["physicalSources"]
+        assert len(sources) == 2 and receipt["physicalIdentityValid"], (what, receipt)
+        if self.calibration is None:
+            self.calibration = Calibration(self.game)
+        decoded = [self.frames(source, around, 3840) for source in sources]
+        # The maps count each camera's picture in the size it is displayed at, which the calibration saw.
+        sizes = [shown for pictures, shown in decoded]
+        height, width = image.shape
+        if receipt["crop"] is None:
+            v, u = numpy.mgrid[0:height, 0:width].astype(numpy.float32)
+            x = (u + 0.5) * self.calibration.width / width - 0.5
+            y = (v + 0.5) * self.calibration.height / height - 0.5
+        else:
+            crop = receipt["crop"]
+            assert (crop["inputWidth"], crop["inputHeight"]) == (self.calibration.width, self.calibration.height), (
+                what, "the crop is not of the saved panorama", crop)
+            x, y = output_places(crop, width, height)
+        references, covered = {}, None
+        for place in range(-around, around + 1):
+            grey, covered = self.calibration.panorama(
+                x, y, [decoded[0][0][place], decoded[1][0][place]], sizes)
+            references[place] = grey
+        numbers = compare(image, references, covered)
+        numbers.update(what=what, channel=answer["channel"], size=[width, height],
+                       covered=round(float(covered.mean()), 3),
+                       cameras=[[int(source["width"]), int(source["height"])] for source in sources])
+        self.measured.append(numbers)
+        return numbers
+
+    def camera_picture(self, answer, source, what, around=2):
+        """A source channel's image against one camera frame and its neighbours."""
+        import numpy
+        from PIL import Image
+        image = numpy.asarray(Image.open(answer["path"]).convert("L")).astype(numpy.float32)
+        height, width = image.shape
+        pictures, shown = self.frames(source, around, max(width, 2) // 2 * 2)
+        references = {}
+        for place, picture in pictures.items():
+            resized = numpy.asarray(Image.fromarray(picture).resize((width, height), Image.BILINEAR))
+            references[place] = resized.astype(numpy.float32)
+        numbers = compare(image, references, numpy.ones(image.shape, bool))
+        numbers.update(what=what, channel=answer["channel"], size=[width, height], covered=1.0)
+        self.measured.append(numbers)
+        return numbers
+
+
+def judge(numbers, report_only):
+    """The picture is the named frames': it correlates with them, and where pictures move the named frames are
+    half again nearer than any neighbour. On the two Radeons the correlation was 0.994 or more and the nearest
+    neighbour's error 2.5 to 49 times the named frames'."""
+    errors = {int(place): error for place, error in numbers["errors"].items()}
+    good = (numbers["correlation"] >= 0.97 and errors and
+            1.5 * errors[0] <= min(error for place, error in errors.items() if place))
+    print(json.dumps(dict(numbers, good=bool(good))), flush=True)
+    assert good or report_only, ("the captured picture is not the frames its records name", numbers)
+
+
+def judge_noted(verifier, report_only, root=None):
+    """Compares every capture noted and not yet compared. `root` is where kept captures are, for a later look."""
+    if root is None and os.environ.get("HSTREAM_AMD_CAPTURE_DEFER_COMPARE") == "1":
+        assert os.environ.get("HSTREAM_AMD_CAPTURE_KEEP"), "a deferred comparison needs HSTREAM_AMD_CAPTURE_KEEP"
+        return
+    for entry in verifier.noted:
+        if entry.get("judged"):
+            continue
+        answer = dict(entry["answer"])
+        if root is not None:
+            answer["path"] = str(Path(root) / entry["file"])
+        if entry.get("camera_frame"):
+            judge(verifier.camera_picture(answer, entry["camera_frame"], entry["what"]), report_only)
+        else:
+            judge(verifier.picture(answer, entry["what"]), report_only)
+        entry["judged"] = True
+
+
+def identity(answer, channel, generation, what):
+    assert "refused" not in answer, (what, answer)
+    assert answer.get("generation") == generation, (what, "no identity under the request that showed it", answer)
+    assert Path(answer["path"]).stat().st_size > 0, (what, "no image")
+    return answer
+
+
+def receipt(answer, what, pair, crop):
+    """The receipt's context, and whether it names a camera pair and a crop."""
+    found = answer.get("receipt")
+    assert found, (what, "no receipt", answer)
+    assert (found["version"], found["interface"], found["channel"]) == (1, "qt", answer["channel"]), (what, found)
+    assert found["run"].startswith("native-pid:") and found["path"] == answer["path"], (what, found)
+    assert found["rendererGeneration"] == str(answer["generation"]) and found["sourcePts"] == str(answer["pts"]), (
+        what, "the receipt is not the identity's", found, answer)
+    assert (len(found["physicalSources"]) == 2) == pair and found["physicalIdentityValid"] == pair, (what, found)
+    assert (found["crop"] is not None) == crop, (what, found)
+    return found
+
+
+def placed(answer, start, position, what):
+    """The receipt's camera frames are the run's at this place: `position` nanoseconds after its start, each
+    camera within a quarter of a second on its own clock, which its saved trim sets against the game's."""
+    expected = int(Fraction(start) * 10**9) + position
+    for source in answer["receipt"]["physicalSources"]:
+        assert abs(int(source["ptsNs"]) - expected) < 250_000_000, (
+            what, "the receipt names a frame of another place", source, expected)
+
+
+def same_paused(paused, again, what):
+    """A paused run shows one picture: two captures of it are the same image, of the same frames."""
+    for name in ("pts", "generation", "width", "height"):
+        assert paused[name] == again[name], (what, "a paused run changed its picture", paused, again)
+    assert paused["receipt"] == dict(again["receipt"], path=paused["path"]), (what, paused, again)
+    assert Path(paused["path"]).read_bytes() == Path(again["path"]).read_bytes(), (what, "a paused picture changed")
+    return {"size": [paused["width"], paused["height"]], "bytes": Path(paused["path"]).stat().st_size,
+            "seconds": [paused["seconds"], again["seconds"]]}
+
+
+def refused(answer, message, what):
+    assert answer.get("refused") == "unavailable" and answer.get("message") == message, (what, answer)
+    assert "generation" not in answer and "receipt" not in answer and not Path(answer["path"]).exists(), (what, answer)
+
+
+ABSENT = "GPU preview has not presented a frame"
+NO_CHANNEL = "This run has no preview of that channel"
+
+
+def launch(cli, game, start, directory, extra):
+    env = clean_environment()
+    env["HSTREAM_AMD_PREVIEW_OFFSCREEN"] = "1"
+    env["HSTREAM_PREVIEW_CAPTURE_METADATA"] = "1"
+    args = [cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER", "--start-time=" + start,
+            "-t=40", "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey_fp16.yaml",
+            "--options=pipeline.hmaudio.enable=0",
+            # Each side of the panorama is one camera's pixels, which is what the comparison rebuilds.
+            "--options=stitching.blend_mode=gpu-hard-seam"] + extra
+    return Run(args, env)
+
+
+def program_case(cli, game, start, directory, streaming, verifier, report_only):
+    """Program's preview, and with the shared graph Stitched and the first camera's."""
+    run = launch(cli, game, start, directory,
+                 ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program"])
+    try:
+        ready = "HSTREAM_PREVIEW channel=%s status=ready generation=%d "
+        # A host that has not compiled the game's detector yet does so first.
+        run.wait(ready % ("program", 1), limit=1500)
+        # Program, as it plays: the picture, its identity under the request that showed it, and a receipt with
+        # the camera pair and the crop.
+        def note(answer, what, camera_frame=None):
+            verifier.noted.append({"what": what, "answer": answer, "camera_frame": camera_frame,
+                                   "file": str(Path(answer["path"]).relative_to(directory.parent))})
+
+        first = identity(run.capture("program", directory / "program.png"), "program", 1, "Program")
+        receipt(first, "Program", pair=True, crop=True)
+        # Before any seek the preview's time counts from the run's start.
+        placed(first, start, first["pts"], "Program")
+        note(first, "program")
+        # `main` is the same window.
+        named = identity(run.capture("main", directory / "main.png"), "main", 1, "main")
+        assert named["pts"] >= first["pts"], ("a capture went back in time", first, named)
+        # A paused run still shows its picture, and shows the same one twice.
+        run.say("@process-pause 2")
+        run.wait("HSTREAM_PROCESS_PAUSE status=prepared generation=2")
+        # The window comes to its last picture a moment after the pause is acknowledged.
+        identity(run.capture("program", directory / "pausing.png"), "program", 1, "pausing")
+        time.sleep(1)
+        paused = identity(run.capture("program", directory / "paused.png"), "program", 1, "paused")
+        again = identity(run.capture("program", directory / "paused-again.png"), "program", 1, "paused again")
+        cost = same_paused(paused, again, "Program")
+        note(paused, "program-paused")
+        run.say("@process-resume 2")
+        run.wait("HSTREAM_PROCESS_PAUSE status=resumed generation=2")
+        # A channel the run has no preview of is refused by its name.
+        refused(run.capture("source1", directory / "source1.png"), NO_CHANNEL, "a channel without a window")
+        refused(run.capture("bogus", directory / "bogus.png"), NO_CHANNEL, "an unknown channel")
+        if not streaming:
+            refused(run.capture("stitched", directory / "stitched.png"), NO_CHANNEL, "Stitched on the default runner")
+        else:
+            # Stitched has a preview, which is not the shown one.
+            refused(run.capture("stitched", directory / "hidden.png"), ABSENT, "a hidden channel")
+            run.say("@set-preview-active stitched 3")
+            run.wait(ready % ("stitched", 3))
+            stitched = identity(run.capture("stitched", directory / "stitched.png"), "stitched", 3, "Stitched")
+            receipt(stitched, "Stitched", pair=True, crop=False)
+            note(stitched, "stitched")
+            refused(run.capture("program", directory / "program-hidden.png"), ABSENT, "Program switched off")
+            # The camera's picture. Its receipt names no pair, as the NVIDIA application's for a source channel:
+            # the frame is the one the game clock gives the camera's own clock, which the Stitched receipt showed.
+            run.say("@set-preview-active source0 4")
+            run.wait(ready % ("source0", 4))
+            camera = identity(run.capture("source0", directory / "source0.png"), "source0", 4, "the camera")
+            receipt(camera, "the camera", pair=False, crop=False)
+            # Both previews count their time from the run's first pair, and the first camera plays one frame a pair.
+            left = stitched["receipt"]["physicalSources"][0]
+            note(camera, "source0", dict(left, ptsNs=str(int(left["ptsNs"]) + camera["pts"] - stitched["pts"])))
+            run.say("@set-preview-active program 5")
+            run.wait(ready % ("program", 5))
+        # A seek, with a capture straight behind it: the picture is the new place's first, at time zero of
+        # the preview's new timeline, and its receipt names the frames ten seconds into the run. Then a second
+        # seek at once, from a timeline that had hardly begun: its first picture has the time the last
+        # timeline's first had, and the receipt names the frames of the new place, twelve seconds in.
+        shown = 5 if streaming else 1
+        before = identity(run.capture("program", directory / "before-seek.png"), "program", shown, "before the seek")
+        moved = []
+        for request, seconds in ((6, 10), (7, 12)):
+            what = "after the seek to %d s" % seconds
+            sought = run.capture("program", directory / ("after-seek-%d.png" % seconds),
+                                 before=["@seek %d %d" % (seconds * 10**9, request)])
+            assert any("HSTREAM_SEEK status=ok generation=%d " % request in line for line in run.log), (
+                what, "the seek was not taken")
+            identity(sought, "program", shown, what)
+            receipt(sought, what, pair=True, crop=True)
+            assert sought["pts"] == 0, (what, "the capture is not the new timeline's first picture", sought)
+            placed(sought, start, seconds * 10**9, what)
+            moved.append([int(sought["receipt"]["physicalSources"][side]["ptsNs"]) -
+                          int(before["receipt"]["physicalSources"][side]["ptsNs"]) for side in (0, 1)])
+            note(sought, "program-after-seek-%d" % seconds)
+        code = run.finish()
+        assert code == 0, ("the run did not end well", code, "".join(run.log[-30:]))
+        print(json.dumps(dict(case="program", streaming=streaming, exit=code, seek_moved_ns=moved,
+                              paused_capture=cost)), flush=True)
+    except BaseException:
+        print("".join(run.log), file=sys.stderr)
+        raise
+    finally:
+        run.close()
+    # A window of the run's own, launched without the desktop's channels: it is always shown, and its
+    # pictures are identified under request zero. `main` and `program` name it.
+    run = launch(cli, game, start, directory, [])
+    try:
+        run.wait("HSTREAM_AMD_FRAME sequence=8 ", limit=1500)
+        plain = identity(run.capture("main", directory / "plain-main.png"), "main", 0, "a plain window")
+        receipt(plain, "a plain window", pair=True, crop=True)
+        placed(plain, start, plain["pts"], "a plain window")
+        verifier.noted.append({"what": "program-plain", "answer": plain, "camera_frame": None,
+                               "file": str(Path(plain["path"]).relative_to(directory.parent))})
+        identity(run.capture("program", directory / "plain-program.png"), "program", 0, "a plain window by name")
+        refused(run.capture("stitched", directory / "plain-stitched.png"), NO_CHANNEL, "Stitched in a plain window")
+        code = run.finish()
+        assert code == 0, ("the plain run did not end well", code, "".join(run.log[-30:]))
+        print(json.dumps(dict(case="program-plain", streaming=streaming, exit=code)), flush=True)
+    except BaseException:
+        print("".join(run.log), file=sys.stderr)
+        raise
+    finally:
+        run.close()
+    # The runs have ended: the pictures are compared with the frames their receipts name.
+    judge_noted(verifier, report_only)
+
+
+def calibration_case(cli, game, start, directory, verifier, report_only):
+    """Calibration playback: the panorama is the main channel, as the desktop's Stitching Calibration shows it."""
+    run = launch(cli, game, start, directory,
+                 ["--stitching-calibration-only", "--ui-preview-windows=stitched:1002,source0:1003",
+                  "--ui-preview-active=stitched"])
+    try:
+        run.wait("HSTREAM_PREVIEW channel=stitched status=ready generation=1 ")
+        def note(answer, what):
+            verifier.noted.append({"what": what, "answer": answer, "camera_frame": None,
+                                   "file": str(Path(answer["path"]).relative_to(directory.parent))})
+
+        first = identity(run.capture("stitched", directory / "calibration.png"), "stitched", 1, "Stitched")
+        receipt(first, "Stitched", pair=True, crop=False)
+        note(first, "calibration-stitched")
+        identity(run.capture("main", directory / "calibration-main.png"), "main", 1, "main")
+        refused(run.capture("program", directory / "calibration-program.png"), NO_CHANNEL, "Program in calibration")
+        refused(run.capture("source0", directory / "calibration-hidden.png"), ABSENT, "a hidden camera")
+        # Paused, as the desktop's seek check captures it: the same picture twice.
+        run.say("@process-pause 8")
+        run.wait("HSTREAM_PROCESS_PAUSE status=prepared generation=8")
+        identity(run.capture("stitched", directory / "calibration-pausing.png"), "stitched", 1, "pausing")
+        time.sleep(1)
+        paused = identity(run.capture("stitched", directory / "calibration-paused.png"), "stitched", 1, "paused")
+        again = identity(run.capture("stitched", directory / "calibration-paused-again.png"), "stitched", 1, "paused")
+        cost = same_paused(paused, again, "Stitched")
+        note(paused, "calibration-paused")
+        run.say("@process-resume 8")
+        run.wait("HSTREAM_PROCESS_PAUSE status=resumed generation=8")
+        for request, seconds in ((2, 10), (3, 12)):
+            what = "after the seek to %d s" % seconds
+            sought = run.capture("stitched", directory / ("calibration-after-seek-%d.png" % seconds),
+                                 before=["@seek %d %d" % (seconds * 10**9, request)])
+            assert any("HSTREAM_SEEK status=ok generation=%d " % request in line for line in run.log), (
+                what, "the seek was not taken")
+            identity(sought, "stitched", 1, what)
+            receipt(sought, what, pair=True, crop=False)
+            assert sought["pts"] == 0, (what, "the capture is not the new timeline's first picture", sought)
+            placed(sought, start, seconds * 10**9, what)
+            note(sought, "calibration-after-seek-%d" % seconds)
+        code = run.finish()
+        assert code == 0, ("the run did not end well", code, "".join(run.log[-30:]))
+        print(json.dumps(dict(case="calibration", exit=code, paused_capture=cost)), flush=True)
+        judge_noted(verifier, report_only)
+    except BaseException:
+        print("".join(run.log), file=sys.stderr)
+        raise
+    finally:
+        run.close()
+
+
+if __name__ == "__main__":
+    game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
+    if len(sys.argv) == 3 and sys.argv[1] == "--compare":
+        # A later look at kept captures: the comparison alone, with no runner and no GPU.
+        root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+        verifier = Verifier(root, game)
+        verifier.noted = [dict(entry, judged=False) for entry in json.loads((Path(sys.argv[2]) / "noted.json").read_text())]
+        judge_noted(verifier, os.environ.get("HSTREAM_AMD_CAPTURE_REPORT_ONLY") == "1", sys.argv[2])
+        sys.exit(0)
+    start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
+    cli = os.path.abspath(sys.argv[1])
+    streaming = "--streaming" in sys.argv[2:]
+    cases = [arg for arg in sys.argv[2:] if arg != "--streaming"] or ["program", "calibration"]
+    keep = os.environ.get("HSTREAM_AMD_CAPTURE_KEEP")
+    # The numbers are printed either way. With this set, a picture that is not its frames' does not fail the
+    # run: for a first look at a new game or a new host.
+    report_only = os.environ.get("HSTREAM_AMD_CAPTURE_REPORT_ONLY") == "1"
+    game_root = Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos")))
+    with tempfile.TemporaryDirectory(prefix="amd-preview-capture-") as name:
+        verifier = Verifier(game_root, game)
+        try:
+            for case in cases:
+                directory = Path(name) / case
+                directory.mkdir()
+                if case == "program":
+                    program_case(cli, game, start, directory, streaming, verifier, report_only)
+                elif case == "calibration":
+                    calibration_case(cli, game, start, directory, verifier, report_only)
+                else:
+                    raise SystemExit("unknown case " + case)
+            assert not (game_root / game / "_hockeymon" / "game-operation.yaml").exists(), "claim left"
+        finally:
+            if keep:
+                kept = Path(keep)
+                kept.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(name, kept, dirs_exist_ok=True)
+                (kept / "measured.json").write_text(json.dumps(verifier.measured, indent=1))
+                (kept / "noted.json").write_text(json.dumps(verifier.noted, indent=1))

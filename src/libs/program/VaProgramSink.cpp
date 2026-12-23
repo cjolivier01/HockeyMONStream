@@ -23,6 +23,14 @@
 #include "hstream/src/libs/media/Mp4AudioEdit.h"
 #include "hstream/src/libs/program/EncodedColorimetry.h"
 
+// OpenGL 3 and OpenGL ES 3 names, for a build whose GL headers are OpenGL ES 2's.
+#ifndef GL_PIXEL_PACK_BUFFER
+#define GL_PIXEL_PACK_BUFFER 0x88EB
+#endif
+#ifndef GL_PIXEL_PACK_BUFFER_BINDING
+#define GL_PIXEL_PACK_BUFFER_BINDING 0x88ED
+#endif
+
 namespace hm::program {
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -58,13 +66,119 @@ struct PreviewEpoch {
   PreviewEpoch(bool visible, GstClockTime time, GstClockTime drawn_from)
       : visible(visible), minimum_time(time), drawn_from(drawn_from) {}
 };
+absl::Status NothingPresented() {
+  return absl::NotFoundError("GPU preview has not presented a frame");
+}
+// One diagnostic capture, armed by the processing owner and answered by the
+// GL thread at the sink's next draw: with the picture that draw presents, or
+// with none where it clears the window.
+struct PreviewCapture {
+  size_t maximum_bytes{};
+  std::mutex mutex;
+  std::condition_variable answered;
+  bool done{false};
+  absl::StatusOr<PreviewFrameCapture> result = NothingPresented();
+  void Answer(absl::StatusOr<PreviewFrameCapture> answer) {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      result = std::move(answer);
+      done = true;
+    }
+    answered.notify_all();
+  }
+};
 struct PreviewState {
   std::shared_ptr<PreviewEpoch> epoch = std::make_shared<PreviewEpoch>(true, 0, 0);
   // What the GL callback has done since the sink was made: let a picture be
   // drawn, or cleared the window instead.
   std::atomic<uint64_t> pictures{0}, cleared{0};
   std::atomic<bool> sampling_failed{false};
+  // The armed capture, if any. `capturing` lets a draw that has none pass
+  // with one load.
+  std::atomic<bool> capturing{false};
+  std::shared_ptr<PreviewCapture> capture;
+  // The capture a draw has to answer, taken from the state.
+  std::shared_ptr<PreviewCapture> TakeCapture() {
+    if (!capturing.load(std::memory_order_acquire))
+      return {};
+    return std::atomic_exchange(&capture, std::shared_ptr<PreviewCapture>());
+  }
 };
+// The one readback of a preview picture: the texture a draw is about to
+// present, at the first level of its mip pyramid that fits the request's
+// bound. FilterGlPreview has just built the pyramid and checked that the
+// sample is one 2D GL texture. The rows of a GStreamer video texture start at
+// the picture's top, and so do the rows read here.
+absl::StatusOr<PreviewFrameCapture> ReadPresented(
+    GstGLContext* context,
+    GstSample* sample,
+    bool current,
+    size_t maximum_bytes) noexcept {
+  absl::StatusOr<PreviewFrameCapture> result = absl::UnavailableError("OpenGL presented-frame readback failed");
+  try {
+    auto* buffer = gst_sample_get_buffer(sample);
+    auto* image = reinterpret_cast<GstGLMemory*>(gst_buffer_peek_memory(buffer, 0));
+    const auto level = PreviewFrameCaptureLevel(
+        static_cast<unsigned>(gst_gl_memory_get_texture_width(image)),
+        static_cast<unsigned>(gst_gl_memory_get_texture_height(image)),
+        maximum_bytes);
+    // A level other than the texture itself can be attached from OpenGL 3 and OpenGL ES 3 on.
+    const bool levels =
+        gst_gl_context_check_gl_version(context, GstGLAPI(GST_GL_API_OPENGL | GST_GL_API_OPENGL3), 3, 0) ||
+        gst_gl_context_check_gl_version(context, GST_GL_API_GLES2, 3, 0);
+    if (!level.width) {
+      result = absl::OutOfRangeError("The capture bound holds no pixel of the presented frame");
+    } else if (level.level && !levels) {
+      result =
+          absl::OutOfRangeError("The presented frame exceeds the capture bound and this OpenGL reads no reduced level");
+    } else {
+      PreviewFrameCapture picture;
+      picture.rgba.resize(static_cast<size_t>(level.width) * level.height * 4u);
+      const auto* gl = context->gl_vtable;
+      // Attribute errors to this readback, not to an earlier draw.
+      for (int i = 0; i < 16 && gl->GetError() != GL_NO_ERROR; ++i) {
+      }
+      GLint framebuffer = 0, alignment = 4, pack_buffer = 0;
+      gl->GetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+      gl->GetIntegerv(GL_PACK_ALIGNMENT, &alignment);
+      if (levels) {
+        // A bound pack buffer would take the pixels instead of the host's memory.
+        gl->GetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack_buffer);
+        if (pack_buffer)
+          gl->BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+      }
+      GLuint target = 0;
+      gl->GenFramebuffers(1, &target);
+      gl->BindFramebuffer(GL_FRAMEBUFFER, target);
+      gl->FramebufferTexture2D(
+          GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gst_gl_memory_get_texture_id(image), GLint(level.level));
+      const bool complete = gl->CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+      if (complete) {
+        gl->PixelStorei(GL_PACK_ALIGNMENT, 1);
+        gl->ReadPixels(
+            0, 0, GLsizei(level.width), GLsizei(level.height), GL_RGBA, GL_UNSIGNED_BYTE, picture.rgba.data());
+        gl->PixelStorei(GL_PACK_ALIGNMENT, alignment);
+      }
+      // The draw that follows finds the state it left.
+      gl->BindFramebuffer(GL_FRAMEBUFFER, GLuint(framebuffer));
+      gl->DeleteFramebuffers(1, &target);
+      if (pack_buffer)
+        gl->BindBuffer(GL_PIXEL_PACK_BUFFER, GLuint(pack_buffer));
+      if (complete && gl->GetError() == GL_NO_ERROR) {
+        picture.width = level.width;
+        picture.height = level.height;
+        picture.time = GST_BUFFER_PTS(buffer);
+        picture.current = current;
+        result = std::move(picture);
+      }
+    }
+  } catch (const std::bad_alloc&) {
+    result = absl::ResourceExhaustedError("presented-frame capture allocation failed");
+  } catch (...) {
+    result = absl::InternalError("presented-frame capture failed with a C++ exception");
+  }
+  return result;
+}
 gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpointer data) noexcept {
   const auto& state = *static_cast<std::shared_ptr<PreviewState>*>(data);
   const auto epoch = std::atomic_load(&state->epoch);
@@ -76,6 +190,9 @@ gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpoi
     context->gl_vtable->ClearColor(0, 0, 0, 1);
     context->gl_vtable->Clear(GL_COLOR_BUFFER_BIT);
     state->cleared.fetch_add(1, std::memory_order_relaxed);
+    // An armed capture is answered by the sink's next draw, and this one presents nothing.
+    if (const auto capture = state->TakeCapture())
+      capture->Answer(NothingPresented());
     return TRUE; // Suppress glimagesink's video drawing, including exposes.
   }
   if (sample && !hm::preview::FilterGlPreview(context, sample)) {
@@ -85,6 +202,10 @@ gboolean PreviewDraw(GstElement*, GstGLContext* context, GstSample* sample, gpoi
   if (current)
     epoch->observed.store(true, std::memory_order_release);
   state->pictures.fetch_add(1, std::memory_order_relaxed);
+  // An armed capture reads the picture this draw presents. Any other draw
+  // passes with one load.
+  if (const auto capture = state->TakeCapture())
+    capture->Answer(sample ? ReadPresented(context, sample, current, capture->maximum_bytes) : NothingPresented());
   return FALSE; // Let glimagesink render the imported GPU texture.
 }
 void FencePreview(GstElement* sink) {
@@ -96,6 +217,19 @@ void FencePreview(GstElement* sink) {
   // synchronous message runs after the current draw callback and buffer swap.
   // Scheduling an async message *inside* client-draw is insufficient: GLib
   // may dispatch it immediately on the same thread, before the default draw.
+  gst_gl_context_thread_add(context, [](GstGLContext*, gpointer) {}, nullptr);
+  gst_object_unref(context);
+}
+// Asks the sink to draw the picture it holds once more, and returns when the
+// GL thread has done so. A sink that holds none draws nothing: one that has
+// not taken its timeline's first picture yet. Called from the processing
+// owner.
+void RedrawPreview(GstElement* sink) {
+  GstGLContext* context{};
+  g_object_get(sink, "context", &context, nullptr);
+  if (!context)
+    return; // No GL context means no draw has started yet.
+  gst_video_overlay_expose(GST_VIDEO_OVERLAY(sink));
   gst_gl_context_thread_add(context, [](GstGLContext*, gpointer) {}, nullptr);
   gst_object_unref(context);
 }
@@ -696,6 +830,53 @@ absl::StatusOr<VaProgramSink::PreviewDraws> VaProgramSink::PreviewDrawn() {
     return absl::FailedPreconditionError("Draw counts require a Program preview");
   return PreviewDraws{
       impl.preview->pictures.load(std::memory_order_relaxed), impl.preview->cleared.load(std::memory_order_relaxed)};
+}
+absl::Status VaProgramSink::CapturePresented(size_t maximum_bytes, absl::StatusOr<PreviewFrameCapture>* captured) {
+  auto& impl = *impl_;
+  auto status = impl.Poll();
+  if (!status.ok())
+    return status;
+  if (!impl.preview || !captured || !maximum_bytes)
+    return absl::FailedPreconditionError("A capture needs a preview, a place for its picture and a size bound");
+  *captured = NothingPresented();
+  const auto capture = std::make_shared<PreviewCapture>();
+  capture->maximum_bytes = maximum_bytes;
+  std::atomic_store(&impl.preview->capture, capture);
+  impl.preview->capturing.store(true, std::memory_order_release);
+  // The sink draws the picture it holds once more, and that draw answers:
+  // with the picture, or with none where the preview is hidden or holds a
+  // picture older than its selection draws.
+  RedrawPreview(impl.sink);
+  // No draw means the sink holds no picture yet. Where one has been pushed on
+  // this timeline, the run's first or a seek's, it is on its way to the sink,
+  // and its draw answers. Otherwise the capture has no picture, at once.
+  if (GST_CLOCK_TIME_IS_VALID(impl.previous)) {
+    const auto deadline = Deadline(impl.config.operation_timeout);
+    while (status.ok() && Clock::now() < deadline) {
+      {
+        std::unique_lock<std::mutex> lock(capture->mutex);
+        if (capture->answered.wait_until(
+                lock, std::min(deadline, Deadline(impl.config.cancellation_poll)), [&] { return capture->done; }))
+          break;
+      }
+      // A failure of the output, its cancellation or a seek's interruption ends the wait.
+      status = impl.Poll();
+      if (impl.timeline_interrupted.load(std::memory_order_relaxed))
+        break;
+    }
+  }
+  // Withdraw the request. A draw that has taken it is answering now.
+  impl.preview->capturing.store(false, std::memory_order_release);
+  if (std::atomic_exchange(&impl.preview->capture, std::shared_ptr<PreviewCapture>()) != capture) {
+    std::unique_lock<std::mutex> lock(capture->mutex);
+    capture->answered.wait(lock, [&] { return capture->done; });
+  }
+  if (!status.ok())
+    return status;
+  std::lock_guard<std::mutex> lock(capture->mutex);
+  if (capture->done)
+    *captured = std::move(capture->result);
+  return absl::OkStatus();
 }
 absl::Status VaProgramSink::SetPaused(bool paused) {
   auto& impl = *impl_;

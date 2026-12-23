@@ -1730,6 +1730,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   GstClockTime next_preview_time = 0;
   bool preview_waiting = false;
   std::string preview_channel = "none";
+  // The request Program was last shown under, which a capture of it names.
+  uint64_t preview_shown_request = 0;
   const auto select_preview = [&](const std::string& channel, uint64_t generation) {
     if (args.preview_windows.empty() || !preview_output) {
       g_print(
@@ -1774,6 +1776,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     }
     preview_channel = available ? "program" : "none";
     preview_waiting = available;
+    if (available)
+      preview_shown_request = generation;
     g_print(
         "HSTREAM_PREVIEW channel=%s status=%s generation=%" G_GUINT64_FORMAT " message=%s\n",
         channel.c_str(),
@@ -1796,6 +1800,60 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           output_info.width,
           output_info.height);
     }
+  };
+  // A capture's receipt names the camera frames and the crop of the picture the preview presented. A run
+  // launched with HSTREAM_PREVIEW_CAPTURE_METADATA=1 remembers both for each picture it hands the preview, by
+  // the picture's time, as scalars; a seek starts the preview's timeline again and forgets them.
+  std::optional<hm::program::PresentedFrames> presented_frames;
+  if (preview_output && hm::program::PreviewCaptureMetadataEnabled())
+    presented_frames.emplace(launch.amd.output_pool_frames + 8);
+  const auto presented_metadata = [&](const hm::gpu::VaStereoFrame& shown,
+                                      const GstVideoInfo& info,
+                                      const hm::program::ProgramRenderSettings& settings,
+                                      const std::optional<hm::BBox>& crop) {
+    const auto camera = [&](guint index) {
+      return hm::DecodedFrameSequence{
+          index, shown.sequence, shown.cameras[index].source_uri, shown.cameras[index].source_pts};
+    };
+    hm::preview::CaptureMetadata metadata;
+    metadata.pair = hm::StitchingFramePair{
+        camera(0),
+        camera(1),
+        shown.time - first,
+        uint32_t(source->video_info(0).displayWidth()),
+        uint32_t(source->video_info(0).displayHeight()),
+        uint32_t(source->video_info(1).displayWidth()),
+        uint32_t(source->video_info(1).displayHeight())};
+    metadata.crop = Take(
+        hm::program::ProgramCaptureCrop(
+            processor->width(),
+            processor->height(),
+            info.width,
+            info.height,
+            crop,
+            settings.no_crop,
+            settings.fixed_edge_rotation_angle_left,
+            settings.fixed_edge_rotation_angle_right));
+    return metadata;
+  };
+  // `@capture-preview-frame`: one diagnostic picture of what the Program preview presents, answered as the
+  // NVIDIA application answers it. `main` names the same window. This runner shows Program alone and refuses
+  // another channel by its name. The identity is given under the request Program was shown under; a window
+  // launched without the desktop's channels has request zero. A Program that is switched off presents
+  // nothing, and its capture has no picture to identify.
+  const auto capture_preview = [&](const std::string& channel, const std::string& path) {
+    absl::StatusOr<hm::program::PreviewFrameCapture> captured =
+        absl::NotFoundError("This run has no preview of that channel");
+    if (preview_output && (channel == "program" || channel == "main"))
+      Status(preview_output->CapturePresented(hm::program::kMaximumPreviewFrameCaptureBytes, &captured));
+    for (const auto& record : hm::program::AnswerPreviewFrameCapture(
+             channel,
+             path,
+             captured,
+             args.preview_windows.empty() ? 0 : preview_shown_request,
+             captured.ok() && presented_frames ? presented_frames->Find(captured->time) : std::nullopt))
+      g_print("%s", record.c_str());
+    return absl::OkStatus();
   };
   hm::AmdPlaybackRecord record(std::chrono::steady_clock::now());
   const hm::program::ProgressScreenRun screen_run{args.game, static_cast<int>(args.sinks.size()), bool(audio)};
@@ -1881,6 +1939,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
               }
               for (const auto& output : outputs)
                 Status(output->ResetTimeline());
+              if (presented_frames)
+                presented_frames->Clear();
               next_preview_time = 0;
               preview_boxes.Reset();
               preview_waiting = !args.preview_windows.empty() && preview_channel == "program";
@@ -1919,6 +1979,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             return absl::OkStatus();
           },
           [] { Stop(SIGINT); },
+          // This runner takes no property, drawing or inspection command.
+          {},
+          {},
+          {},
+          capture_preview,
       }));
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
   if (!args.preview_windows.empty()) {
@@ -1996,6 +2061,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           settings,
           output.get() == preview_output && overlay_state.selection().players ? &preview_boxes : nullptr)));
       Status(output->Push(buffer.release(), pair->time - first, pair->duration));
+      if (presented_frames && output.get() == preview_output)
+        presented_frames->Remember(
+            pair->time - first,
+            presented_metadata(*pair, render_settings[index].first, settings, completed.observation.crop));
     }
     if (audio) {
       for (;;) {

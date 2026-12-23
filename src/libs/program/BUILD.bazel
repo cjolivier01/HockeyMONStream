@@ -231,6 +231,29 @@ cc_test(
     deps = [":output_config"],
 )
 
+# `@capture-preview-frame` on the AMD runners: the records, the image, the bound and what a capture's receipt
+# says of a picture. It reads no GPU memory itself and builds for both backends.
+cc_library(
+    name = "preview_frame_capture",
+    srcs = ["PreviewFrameCapture.cpp"],
+    hdrs = ["PreviewFrameCapture.h"],
+    include_prefix = "hstream/src/libs/program",
+    deps = [
+        ":frame_geometry",
+        "//src/apps/apps-common:preview_capture_receipt",
+        "@com_google_absl//absl/status:statusor",
+        "@gstreamer",
+        "@hm//hockeymon/csrc/play_tracker",
+        "@opencv_linux//:opencv",
+    ],
+)
+
+cc_test(
+    name = "preview_frame_capture_test",
+    srcs = ["PreviewFrameCaptureTest.cpp"],
+    deps = [":preview_frame_capture", "@json_glib", "@opencv_linux//:opencv"],
+)
+
 cc_library(
     name = "va_program_sink",
     tags = ["amd-only"],
@@ -238,7 +261,7 @@ cc_library(
     hdrs = ["VaProgramSink.h"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = ["//src/libs/common:gl_preview_sampling", "@mesa_interop//:gstreamer_gl", ":encoded_colorimetry", "//src/libs/common:paced_playback", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_audio_reader", "//src/libs/media:mp4_audio_edit"],
+    deps = [":preview_frame_capture", "//src/libs/common:gl_preview_sampling", "@mesa_interop//:gstreamer_gl", ":encoded_colorimetry", "//src/libs/common:paced_playback", "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/gpu/vaapi:va_element", "//src/libs/media:mp4_audio_reader", "//src/libs/media:mp4_audio_edit"],
 )
 
 cc_library(
@@ -822,7 +845,7 @@ cc_library(
     tags = ["amd-only"],
     include_prefix = "hstream/src/libs/program",
     target_compatible_with = AMD_ONLY,
-    deps = [":archive_interpolation", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/dsbase:sdk_enum_code", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/common:preview_overlay_meta", "//src/libs/draw_display:rink_mini_map", "//src/libs/media:audio_playlist"],
+    deps = [":archive_interpolation", ":preview_frame_capture", ":program_handoff_sink", ":va_program_sink", ":va_sink_conversion", "//src/libs/dsbase:sdk_enum_code", "//src/libs/common:gst_video_color_validation", "//src/libs/common:packed_frame_color", "//src/libs/common:preview_overlay_meta", "//src/libs/draw_display:rink_mini_map", "//src/libs/media:audio_playlist"],
 )
 
 cc_test(
@@ -834,8 +857,9 @@ cc_test(
     timeout = "moderate",
     target_compatible_with = AMD_ONLY,
     deps = [
-        ":archive_config", ":va_offscreen_display", ":va_program_bridge", "//src/libs/gpu/vaapi:va_import_test_modes",
-        "//src/libs/gpu/vaapi:va_output_pool", "//src/libs/media:mp4_video_track", "//src/libs/media:test_mp4",
+        ":archive_config", ":va_offscreen_display", ":va_program_bridge", "//src/libs/common:stitching_frame_pair_meta",
+        "//src/libs/gpu/vaapi:va_import_test_modes", "//src/libs/gpu/vaapi:va_output_pool",
+        "//src/libs/media:mp4_video_track", "//src/libs/media:test_mp4",
     ],
 )
 
@@ -1130,6 +1154,28 @@ cc_library(
         ":preview_overlay_config",
         "//src/libs/common:status_macros",
         "//src/libs/stitching:stitching_core",
+    ],
+)
+
+# The capture command on the shared graph, with synthetic cameras whose frames name themselves: the captured
+# picture against the frames its records name, a seek, the channels and a window without them.
+cc_test(
+    name = "preview_capture_graph_test",
+    srcs = ["PreviewCaptureGraphTest.cpp", "SavedStitcherTestGame.h"],
+    args = ["$(location //configs:amd_streaming_archive.yaml)"],
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:amd_streaming_archive.yaml",
+        "//src/gst-plugins/gst-dsxvideoconvert/hip:libgstdsxvideoconvert.so",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_stitched_playback", ":va_offscreen_display",
+        "//src/libs/gpu/vaapi:va_hip_frame", "//src/libs/media:test_mp4",
+        "//src/libs/stitching:homography_maps",
+        "@json_glib", "@opencv_linux//:opencv",
     ],
 )
 
