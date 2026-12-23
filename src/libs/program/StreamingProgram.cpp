@@ -1640,7 +1640,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     }
     // An open scoreboard selector counts as settled for this, as it does for
     // a pause: the pairs behind the cropper wait for the operator, and the
-    // window shows the last picture drawn before them.
+    // window shows the last picture drawn before them. The wait ends as soon
+    // as the selection is active, so in the first moments of a page a picture
+    // that has left the cropper can still be on its way to the window: the
+    // capture then reports the one the sink holds, and the window goes on to
+    // the next.
     if (settle([&] { return selection.active(); }) == Settle::kTimedOut)
       return absl::DeadlineExceededError("Timed out waiting for the Program outputs before a capture");
     {

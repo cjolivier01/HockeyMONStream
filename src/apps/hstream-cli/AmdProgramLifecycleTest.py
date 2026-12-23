@@ -774,7 +774,9 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
     plays these games on the shared graph, which is the one with the selector, and admits them as its default
     runner would: a launch that runner refuses is refused with the corners unselected too.
 
-    `scoreboard_reselect` is the streaming runner's: the footer's commands on a game with saved corners. While
+    `scoreboard_reselect` is the streaming runner's: the footer's commands on a game with saved corners. A
+    capture of the preview asked for while the page is open is answered at once with a picture, and the run
+    plays on when the page is answered. While
     the page is open, or asked for, a seek is refused by name, a cropper setting that would wait for the
     operator is refused by name, the placement and the players' drawing are taken, a pause is prepared and
     resumed, and a Stop ends the run cleanly with the corners as they were, in the middle of a run and at its

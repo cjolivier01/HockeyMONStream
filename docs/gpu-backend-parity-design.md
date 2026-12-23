@@ -595,8 +595,9 @@ sequence remains in which a cropper setting waits inside the cropper for a
 whole page: a selection asked for by a command before the first picture of a
 game without corners, and declined. The desktop cannot send it; the section
 linked below says what ends such a run and how the window can be closed. A
-game with saved corners that records nothing, on an unrotated output, still
-plays on the default runner, which refuses the footer's two commands by name.
+game with saved corners that records nothing, on an unrotated output and
+without the variable's request, still plays on the default runner, which
+refuses the footer's two commands by name.
 [Scoreboard selection on AMD](amd-gpu.md#scoreboard-selection-on-amd)
 [https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)
 
@@ -769,7 +770,7 @@ What stands between the shared graph and the default:
   feature table's row on that replay. After the cutover that is every AMD
   recording.
 - **Tests that hold the default runner's answers.** `amd_program_lifecycle_test`
-  runs its 27 cases with the default runner's expectations: `preview_protocol`
+  runs its 29 cases with the default runner's expectations: `preview_protocol`
   and `preview_realtime` expect `unavailable` for Stitched and
   `unsupported-layer` for Play, and `rink_map` writes Program's archive alone.
   At the cutover that target takes the streaming list, which
@@ -1604,7 +1605,9 @@ What stands between the shared graph and the default:
   treats a new rotation: it logs "stitch rotation saved; invalidated N
   scoreboard/ice-mask artifact(s)" and nulls the saved polygon, though the
   output has not moved. The next Program Play then asks for the scoreboard
-  again on NVIDIA and stops at it on AMD, as after a view edit.
+  again on NVIDIA. On AMD it stopped at it, as after a view edit, until
+  [https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)
+  gave it the selector.
 - **The pair a timed ice mask is made from is a frame later on AMD.** For one
   second before the recording's end (5,246,457,837,505 ns in both records)
   the NVIDIA pass names 633.8666 s and 633.8332 s in the two cameras' last
@@ -2885,8 +2888,10 @@ variable. [What both found on the two GPUs](#the-desktops-cases-on-the-shared-gr
 CLI already does it, and cutover must keep it. Where a row distinguishes the
 default and streaming runners, a telemetry capture through the desktop or
 default CLI uses the streaming runner, and so do a default CLI run whose
-stitched output is rotated after stitching and one that draws a scoreboard
-nobody has chosen corners for. Other default CLI runs use the legacy runner.
+stitched output is rotated after stitching, one that draws a scoreboard
+nobody has chosen corners for, and one that
+`HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it. Other default CLI runs use
+the legacy runner.
 "Refused" means startup rejects the feature by name.
 
 Milestones 5 and 6 exercise the streaming elements in the graph fixture.
@@ -2969,7 +2974,7 @@ separate options.
 | `settings-overlay`, which applies a bounded YAML overlay | 7, available in the shipped AMD runner |
 | `clip-end-time`, a source time whose distance from the start is the run's length | 7, available in the shipped AMD runner |
 | `input-uri` | 7 for a single panorama; 11 for a live source |
-| `stitch-rotate-degrees` | 7, available in the shipped AMD runner. A value that differs from the saved mask's rotation drops the rink mask and the scoreboard polygon and makes the mask again at the launch; selecting the polygon again needs 9d |
+| `stitch-rotate-degrees` | 7, available in the shipped AMD runner. A value that differs from the saved mask's rotation drops the rink mask and the scoreboard polygon and makes the mask again at the launch; with the overlay on and no scoreboard camera, the Program that follows asks for the polygon again |
 | `show-stitching`, `show-playtracker`, `show-scaled`, `ui-preview-realtime`, `source-render-window-ids` | 8 |
 | `headless-render-video`, which keeps render audio routing without a window | 8 |
 | `progress-ui`, `progress-bar-lines`, `progress-ui-{lines,refresh-ms,start-threshold,graph,no-graph,no-capture}` | 8 |

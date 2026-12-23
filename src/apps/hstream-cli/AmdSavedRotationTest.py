@@ -278,10 +278,10 @@ def main():
         assert kept["invalidation_id"] == owner and kept["status"] == kept["rink_mask_status"] == "complete", kept
         # With the scoreboard overlay on, as the shipped settings have it, a launch at another rotation of a
         # game that has corners drops them and makes the mask, and says where it drops them that the Program
-        # which follows asks for them again. That Program has no corners, so it plays on the shared graph,
-        # whose cropper asks at its first picture. Nobody answers here (HM_NO_SCOREBOARD): the selector is not
-        # opened, the scoreboard is switched off, which is saved as four zeros, and the run plays. The game is
-        # left whole: the new mask, its record, and none of the old output's corners.
+        # which follows asks for them again. That Program is the shared graph's by its rotation, and its
+        # cropper, which finds no corners, asks at its first picture. Nobody answers here (HM_NO_SCOREBOARD):
+        # the selector is not opened, the scoreboard is switched off, which is saved as four zeros, and the
+        # run plays. The game is left whole: the new mask, its record, and none of the old output's corners.
         config.write_text(set_saved_scalar(config.read_text(), ["rink", "scoreboard", "perspective_polygon"],
                                            "[[100, 100], [300, 100], [300, 180], [100, 180]]"))
         shown = run(cli, game, start, dict(env, HM_NO_SCOREBOARD="1"), "--stitch-rotate-degrees=5", scoreboard="1")

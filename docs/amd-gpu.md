@@ -8,7 +8,9 @@ filtering. The existing experiment and browser qualification gaps remain.
 
 Checking **DriveGPT database** in the AMD desktop runs the shared play
 tracker inside the normal `hstream-cli` process. Leave video export off
-to save only the database, or select archives to save them alongside it. With capture disabled, the default
+to save only the database, or select archives to save them alongside it. With capture disabled, the output
+not rotated after stitching, no request for the shared graph in `HSTREAM_AMD_PROGRAM_RUNNER` and the
+scoreboard's corners saved or switched off, the default
 CLI uses its existing Program loop. Both graphs can also read a previous run's
 detections or tracks. [Historical telemetry replacement](telemetry-reuse.md)
 
@@ -1840,7 +1842,13 @@ that does not record a completed calibration and its owner, with both angles
 (the mask pass keeps the alignment only of such a calibration, and would
 otherwise solve the game again); and what the launch's own settings and sinks
 rule out, a Laplacian blend of other than eleven levels on the shared graph
-and the stitched archive on the default runner. On the calibration's way in: a
+and the stitched archive on the default runner. One of these can come behind
+the drop since the scoreboard is selected on AMD: a launch at no rotation of a
+game saved at another, with the overlay on, saved corners and a Laplacian
+blend of other than eleven levels, is the default runner's until its corners
+are dropped, plays on the shared graph for the selector after that, and is
+refused for the blend once the mask is made (by the code; not run). On the
+calibration's way in: a
 launch that must replay a recording (`--require-telemetry-replay`, or a reuse
 mode in the settings), which needs the calibration the recording was made
 with; owners in the launch that conflict, and a control-point limit or a
@@ -2866,7 +2874,9 @@ the run.
   pairs behind the cropper wait for the operator, which no deadline bounds,
   and each output finishes the picture it has. A seek is refused with
   `reason=scoreboard-selection`. `@capture-preview-frame` waits as a pause
-  does, and is answered at once with the picture the window shows.
+  does, and is answered at once: with the picture the window shows where it
+  shows one, and at the page of a first picture, where it shows none yet,
+  with `GPU preview has not presented a frame` (by the code; not run).
 - The cropper holds its process lock while it waits. A property command that
   would take that lock is refused by name (`the scoreboard selector is
   open`), and a Pipeline tab edit in the tab's own words (`This run does not
@@ -2952,7 +2962,9 @@ the first picture gets the run without a scoreboard and nothing saved. With
 the snapshot removed as well, the first picture waits 32 s for the operator,
 longer than the 30 s the run gives each of its own waits, and the corners are
 on every frame.
-`scoreboard_reselect`: with the page open a seek and a cropper setting are
+`scoreboard_reselect`: a capture of the preview asked for while the page is
+open is answered with a picture, and the run plays on when the page is
+answered. With the page open a seek and a cropper setting are
 refused by name, the setting also when it comes in one write with the
 request; the placement and the players' drawing are taken, a pause is
 prepared and resumed, and a Stop ends the run with the corners as they were,
@@ -3002,10 +3014,14 @@ and 36.6 dB, with the default runner's at 36 to 38 dB and with the RTX 4090's
 the ROCm build and the NVIDIA build propose the same four corners at
 confidence 0.9945, in 14 s on a CPU where CUDA takes 1.6 s.
 
-On the RX 9060 XT the other 45 cases of the streaming target's list ran with
-this change, each in a test run of its own: 41 pass, and `preview_protocol`,
-`preview_realtime`, `preview_rink_map` and `seek_camera` fail as they fail at
-master there, on the same assertion with the same numbers. The three tests of
+On the RX 9060 XT the other 45 cases of the streaming target's list, 48
+cases then, ran with this change before master was merged into it, each in a
+test run of its own: 41 passed, and `preview_protocol`, `preview_realtime`,
+`preview_rink_map` and `seek_camera` failed as they failed at master there,
+on the same assertion with the same numbers. Master repaired the four since
+([the desktop's cases on the shared graph](gpu-backend-parity-design.md#the-desktops-cases-on-the-shared-graph)).
+The list has 51 cases now; on the merged tree the three scoreboard cases,
+`runner_variable`, `seek_clip` and `limit_one` ran. The three tests of
 `make test-amd-video` that run this runner or link its source pump pass
 (`amd_stitched_playback_test`, `saved_stitcher_graph_test`,
 `va_stereo_mux_graph_test`).
@@ -3016,9 +3032,10 @@ played in Program with DriveGPT off. The calibration dialog closed 0.3 s after
 the runner acknowledged the restart. The scoreboard dialog opened 16 and 18 s
 later, the time the proposal takes, on the first Program picture with the
 suggested corners. No pair was completed while it stood open, and the first
-pair was completed within a second of Save Selection. With master's CLI the same
-steps end in the dialog "Stitching calibration failed", with the cause `AMD
-scoreboard requires a saved polygon; select it before playback`. Clean removes
+pair was completed within a second of Save Selection. With the CLI of master
+before this change the same steps ended in the dialog "Stitching calibration
+failed", with the cause `AMD scoreboard requires a saved polygon; select it
+before playback`. Clean removes
 the crop, so that game calibrates to its uncropped canvas, 16599x5617 in the
 780M's run and 16577x5517 in the RX 9060 XT's; the 780M plays it at 1.6 fps
 on its virtual display.

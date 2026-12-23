@@ -1033,7 +1033,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Status(
         hm::program::ValidateAmdProgramAdmission(launch.configuration, shared, shared, shared, shared, shared));
     // What the launch's own settings and sinks rule out is refused before
-    // the launch takes the calibration's way in.
+    // the launch takes the calibration's way in, but for one case: a launch
+    // that is the default runner's here and needs the selector once its
+    // calibration has dropped the corners is asked for the eleven levels
+    // behind that calibration, where the question is asked again.
     if (streaming)
       Require(
           launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
@@ -1046,7 +1049,11 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     // that output once the launch can no longer be turned down for anything of
     // its own, and makes the mask again with the alignment kept. Nothing of the
     // game is written here, and a launch that must replay a recording is
-    // refused below, where every launch on that way is.
+    // refused below, where every launch on that way is. One refusal of the
+    // launch's own can follow the drop: an unrotated launch that draws the
+    // scoreboard, with corners saved for the other output and a Laplacian
+    // blend of other than eleven levels, is refused for the blend after the
+    // mask is made.
     if (launch.stages == LaunchStages::kProgram &&
         hm::program::SavedOutputIsOfAnotherRotation(launch.saved_game, rotation)) {
       Status(hm::program::ValidateMaskOfAnotherRotation(launch.saved_game, rotation));
