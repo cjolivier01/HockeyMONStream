@@ -267,21 +267,33 @@ void RequireOriginalCalibrationUnused(
 // A launch whose stitched output is rotated otherwise than the output the
 // game's rink mask was made for. The NVIDIA launcher drops that mask and the
 // scoreboard corners at such a launch and makes the mask again; this drops
-// them, and the calibration's mask pass makes the mask. Returns whether the
-// saved output was of another rotation.
-bool RetireOutputOfAnotherRotation(hm::program::ProgramLaunchConfig& launch, double rotation) {
+// them, and the calibration's mask pass makes the mask. `reserved_owner` is
+// the calibration the launch has reserved, once it has one. Returns whether an
+// output was dropped.
+bool RetireOutputOfAnotherRotation(
+    hm::program::ProgramLaunchConfig& launch,
+    double rotation,
+    const std::string& reserved_owner = {}) {
   const auto saved = hm::program::SavedOutputRotation(launch.saved_game);
-  if (!Take(hm::program::DropOutputOfAnotherRotation(launch.game, launch.saved_game, rotation)))
+  const auto corners = hm::get_node(launch.saved_game, "rink.scoreboard.perspective_polygon");
+  const bool had_corners = corners && corners->IsSequence() && corners->size() != 0;
+  if (!Take(hm::program::DropOutputOfAnotherRotation(launch.game, launch.saved_game, rotation, reserved_owner)))
     return false;
   const auto degrees = [](double angle) {
     char text[32];
     return std::string(text, std::to_chars(text, text + sizeof(text), angle).ptr);
   };
+  // The corners cannot be selected again on AMD yet, and Program asks for them
+  // after the mask is made: the ways on are said here, where the launch drops them.
   g_print(
       "The stitched output is rotated by %s degrees and the game's rink mask was made for %s: making the mask "
-      "again. Scoreboard corners saved for that output are dropped\n",
+      "again.%s\n",
       degrees(rotation).c_str(),
-      degrees(*saved).c_str());
+      degrees(*saved).c_str(),
+      had_corners
+          ? " The scoreboard corners saved for that output are dropped, and AMD cannot select them again yet: play "
+            "with the overlay off (pipeline.hmplaycropper.show-scoreboard=0) or with the scoreboard camera"
+          : "");
   return true;
 }
 
@@ -366,10 +378,16 @@ hm::program::ProgramCalibrationRequest Calibrate(
       completed.mask_fingerprint = std::move(selected.fingerprint);
       return playback;
     }
-    // The mask publication does not replace a completed calibration's mask
-    // with one for another rotation: that output goes first.
-    RetireOutputOfAnotherRotation(launch, angle);
   }
+  // A mask is about to be made, and the game may still name the output of
+  // another rotation. The mask's publication does not replace a completed
+  // calibration's, and where the calibration is pending, as when the desktop
+  // invalidated the mask alone, it would leave the new mask beside the old
+  // record. So that output goes first, whatever the state of the calibration
+  // this launch has reserved. A cleanup removes it itself. A saved view edit is
+  // left to its passes, and the record is written again after them.
+  if (make_mask && reserved.cleanup == Cleanup::kNone)
+    RetireOutputOfAnotherRotation(launch, rotation, reserved.owner);
   check();
   Status(hm::program::PrepareAmdCalibrationAssets(
       launch.application_file, launch.configuration.values, launch.saved_game, reuse_cameras, make_mask, cancelled));
@@ -446,8 +464,9 @@ hm::program::ProgramCalibrationRequest Calibrate(
   };
   // The NVIDIA launcher takes a rotated mask for stale unless the game records
   // the rotation it was made for, and writes that record when it commits to
-  // the mask. Written here, before the first pass that makes one, a launch
-  // stopped later leaves no published mask without its record.
+  // the mask. Written here, before the first pass, a launch stopped later
+  // leaves no published mask without its record. The game names no output by
+  // now, or one of this rotation, but for a saved view edit that is pending.
   if (make_mask)
     Status(hm::program::RecordMaskRotation(launch.game, reserved.owner, rotation));
   if (!reserved.alignment_complete || (make_mask && !at.mask_ns)) {
@@ -456,6 +475,12 @@ hm::program::ProgramCalibrationRequest Calibrate(
   }
   if (make_mask && at.mask_ns)
     run(AmdCalibrationPass::kTimedMask, *at.mask_ns);
+  // The passes of a saved view edit drop the output they found and publish
+  // this launch's, and the write ahead of them found the old output and wrote
+  // nothing. Here the game names the new mask. Everywhere else this writes
+  // nothing: the record is the one written before the first pass.
+  if (make_mask)
+    Status(hm::program::RecordMaskRotation(launch.game, reserved.owner, rotation));
   check();
   return playback;
 }
@@ -873,6 +898,16 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     Status(
         hm::program::ValidateAmdProgramAdmission(
             launch.configuration, streaming, streaming, streaming, streaming, streaming));
+    // What the launch's own settings and sinks rule out is refused before
+    // anything of the game is dropped.
+    if (streaming) {
+      Require(
+          launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
+              launch.blend.mode != "laplacian",
+          "Streaming Program supports eleven Laplacian blend levels");
+    } else {
+      Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
+    }
     // A launch that makes no rink mask plays the output its saved one was made
     // for. At another rotation that output is dropped, and the launch takes the
     // calibration's way in, which makes the mask again with the alignment kept.
@@ -883,14 +918,6 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       launch = Take(
           hm::program::LoadProgramLaunchConfig(
               args.game, application, args.options, args.settings_overlay, LaunchStages::kPrepareCalibration));
-    }
-    if (streaming) {
-      Require(
-          launch.configuration.values["stitching"]["max_blend_levels"].as<int>() == 11 ||
-              launch.blend.mode != "laplacian",
-          "Streaming Program supports eleven Laplacian blend levels");
-    } else {
-      Require(!args.sinks.count("ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink");
     }
   }
   hm::program::ProgramCalibrationRequest calibration{args.saved_stitch_time, args.expected_invalidation};

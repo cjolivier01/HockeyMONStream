@@ -212,6 +212,31 @@ def main():
         assert final["invalidation_id"] == owner and final["status"] == "complete" and final["rink_mask_status"] == "omitted"
         assert (state / "stitching_generation_id").read_bytes() == generation, "Cached playback replaced the maps"
 
+        # That mask-only state again, launched at another rotation than the output the game still names. The
+        # calibration is pending, so it is this launch's to finish, and its passes replace that output. The
+        # launch drops it first and records the mask it is about to make: the mask of a selected time is then
+        # published over no completed output, and neither kind of mask is left beside the old one's record.
+        # The alignment and its owner stay.
+        for angle, mask_time in ((3, "-00:00:01"), (5, "auto")):
+            saved_text = config.read_text()
+            named = yaml.safe_load(saved_text)["rink"]["stitched_output_generation"]
+            assert "\npost-stitch-rotate-degrees:%d\n" % angle not in named, named
+            for key, value in (("status", "pending"), ("rink_mask_status", "pending"), ("stale_from", "rink-mask"),
+                               ("artifacts_invalidated", "true")):
+                saved_text = set_saved_scalar(saved_text, ["hstream_ui", "stitching_calibration", key], value)
+            config.write_text(saved_text)
+            turned = run(cli, game, start, env, "--stitch-rotate-degrees=%d" % angle,
+                         "--options=stitching.rink_mask_frame_time=" + mask_time, width=1536)
+            assert "rotated by %d degrees and the game's rink mask was made for" % angle in turned, turned[-4000:]
+            assert check_restart(turned) > 0, "A pending mask's game did not play at another rotation"
+            now = yaml.safe_load(config.read_text())
+            assert "\npost-stitch-rotate-degrees:%d\n" % angle in now["rink"]["stitched_output_generation"], now["rink"]
+            assert now["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == angle, now["stitching"]
+            calibration = now["hstream_ui"]["stitching_calibration"]
+            assert calibration["invalidation_id"] == owner, calibration
+            assert calibration["status"] == calibration["rink_mask_status"] == "complete", calibration
+            assert (state / "stitching_generation_id").read_bytes() == generation, "The launch replaced the maps"
+
 
 if __name__ == "__main__":
     main()

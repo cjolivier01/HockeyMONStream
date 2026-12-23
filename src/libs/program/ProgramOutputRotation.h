@@ -38,13 +38,24 @@ bool SavedOutputIsOfAnotherRotation(const YAML::Node& saved_game, double rotatio
 // The same edit writes the NVIDIA launcher's record (see below) of the mask
 // that is about to be made, as that launcher does when it drops a mask. A
 // launch stopped before the mask is published leaves no mask and that record;
-// stopped after it, the mask and its record. The record is never an older
-// mask's beside the new one. A rotation NVIDIA cannot name is refused before
-// anything is dropped (`ValidateMaskRotation`).
+// stopped after it, the mask and its record. A rotation NVIDIA cannot name is
+// refused before anything is dropped (`ValidateMaskRotation`).
+//
+// Which games. Before a launch has reserved a calibration (`reserved_owner`
+// empty) only a game that records a completed calibration and its owner: the
+// mask pass keeps the alignment of such a calibration alone, and any other
+// game is refused by name. With the owner of the calibration the launch has
+// reserved, a pending one too: its passes replace the output in any case, and
+// a mask pass that replaced it would leave the new mask beside the old
+// record. One state is left to the passes, and false is returned for it: a
+// saved view edit that is still pending. Its first pass carries the edit out
+// from the game as the edit found it, and the edit's commit drops the output
+// itself. The record of that mask is `RecordMaskRotation`'s after the passes.
 absl::StatusOr<bool> DropOutputOfAnotherRotation(
     const std::filesystem::path& game,
     YAML::Node& saved_game,
-    double rotation);
+    double rotation,
+    const std::string& reserved_owner = {});
 
 // The NVIDIA launcher keeps the rotation its rotation-dependent rink state was
 // made for in `stitching.generated_field_mask_post_stitch_rotate_degrees`. At
@@ -69,16 +80,21 @@ bool NvidiaNamesRotation(double rotation);
 // without an ice mask, plays at any angle.
 absl::Status ValidateMaskRotation(double rotation);
 
-// Before a calibration of `owner` makes a rink mask for `rotation`: writes the
-// record above where the NVIDIA launcher would otherwise make that mask again,
-// as that launcher writes it when it commits to a mask, before the pass. A
-// launch stopped at any point then leaves the record with no mask yet, or the
-// mask and its record, and never a published mask the record does not
-// describe. A record ahead of its mask is harmful only beside a completed
-// mask of another rotation, which that launcher would keep at a launch of the
-// record's angle: nothing is written there, and no mask pass starts in that
-// state (the launch has dropped that mask, or a cleanup or the desktop's Save
-// Preset has). Refuses a rotation NVIDIA cannot name.
+// For a calibration of `owner` that makes a rink mask for `rotation`: writes
+// the record above where the NVIDIA launcher would otherwise make that mask
+// again. Nothing is written beside a mask of another rotation, which that
+// launcher would then keep at a launch of the record's angle. Refuses a
+// rotation NVIDIA cannot name.
+//
+// A calibration calls it twice. Before its first pass, as the NVIDIA launcher
+// writes its record when it commits to a mask: the game then names no output
+// (a fresh game, a cleanup, the drop above, the desktop's Save Preset) or one
+// of this rotation, and a launch stopped later leaves the record with no mask
+// yet, or the mask and its record. And after its passes, where it writes
+// nothing unless the first call found the output of another rotation: that is
+// a saved view edit, whose passes replace the output themselves. There alone a
+// launch stopped between the mask's publication and the second call leaves
+// the new mask beside the old record.
 absl::Status RecordMaskRotation(const std::filesystem::path& game, const std::string& owner, double rotation);
 
 } // namespace hm::program

@@ -179,7 +179,9 @@ def main():
         assert "HSTREAM_CALIBRATION " not in named and frames(named) > 0, named[-4000:]
         unchanged("Play at the saved rotation")
         # A benchmark measures the default runner's stitch stage, which does not rotate. The rotation in this
-        # game's settings is refused there as the option's is, before a frame is read.
+        # game's settings is refused there as the option's is, before a frame is read. This game's saved
+        # output is rotated too, which that stage refuses by itself: this step holds the message, and the one
+        # after the unrotated launch below holds that such a benchmark does not run.
         bench = run(cli, game, start, env, "--benchmark-stitching", succeeds=False)
         assert "A benchmark measures the unrotated stitch" in bench and frames(bench) == 0, bench[-4000:]
         unchanged("A refused benchmark")
@@ -213,6 +215,18 @@ def main():
         assert "Historical telemetry requires its original completed calibration" in replay, replay[-4000:]
         assert "HSTREAM_CALIBRATION " not in replay and frames(replay) == 0, replay[-4000:]
         assert config.read_bytes() == cornered and mask.read_bytes() == picture, "A refused launch changed the game"
+        # So is what the launch's own settings and sinks rule out: a blend the shared graph does not take, and
+        # the stitched archive on the default runner, which an unrotated launch without telemetry is.
+        for extra, said in ((("--stitch-rotate-degrees=4", "--options=stitching.max_blend_levels=5"),
+                             "Streaming Program supports eleven Laplacian blend levels"),
+                            (("--options=stitching.post_stitch_rotate_degrees=null",
+                              "--enable-sinks=ENCODE_STITCHED_FILE"), "AMD Program has no stitched archive sink")):
+            ruled_out = run(cli, game, start, env, *extra, succeeds=False)
+            assert said in ruled_out and frames(ruled_out) == 0, (extra, ruled_out[-4000:])
+            assert "making the mask again" not in ruled_out and "HSTREAM_CALIBRATION " not in ruled_out, (
+                extra, ruled_out[-4000:])
+            assert config.read_bytes() == cornered and mask.read_bytes() == picture, (
+                "A refused launch changed the game", extra)
         turned = played_another(run(cli, game, start, env, "--stitch-rotate-degrees=4"), "4", True)
         assert mask.read_bytes() != picture, "The mask of another rotation is the old one"
         settled, picture = config.read_bytes(), mask.read_bytes()
@@ -238,6 +252,26 @@ def main():
         assert (state / "stitching_generation_id").read_bytes() == alignment, "The launch replaced the maps"
         kept = made["hstream_ui"]["stitching_calibration"]
         assert kept["invalidation_id"] == owner and kept["status"] == kept["rink_mask_status"] == "complete", kept
+        # With the scoreboard overlay on, as the shipped settings have it, a launch at another rotation of a
+        # game that has corners drops them, makes the mask, and ends where Program asks for corners, which
+        # AMD cannot select yet. The launch says so where it drops them, with the ways on. The game is left
+        # whole: the new mask, its record, no corners.
+        config.write_text(set_saved_scalar(config.read_text(), ["rink", "scoreboard", "perspective_polygon"],
+                                           "[[100, 100], [300, 100], [300, 180], [100, 180]]"))
+        shown = run(cli, game, start, env, "--stitch-rotate-degrees=5",
+                    "--options=pipeline.hmplaycropper.show-scoreboard=1", succeeds=False)
+        assert "rotated by 5 degrees and the game's rink mask was made for 7: making the mask again." in shown, (
+            shown[-4000:])
+        assert "AMD cannot select them again yet" in shown and "show-scoreboard=0" in shown, shown[-4000:]
+        assert "the scoreboard camera" in shown, shown[-4000:]
+        assert "HSTREAM_CALIBRATION stage=rink-mask status=complete" in shown, shown[-4000:]
+        assert "AMD scoreboard requires a saved polygon" in shown and frames(shown) == 0, shown[-4000:]
+        cornerless = yaml.safe_load(config.read_text())
+        assert "\npost-stitch-rotate-degrees:5\n" in cornerless["rink"]["stitched_output_generation"], cornerless["rink"]
+        assert cornerless["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == 5, cornerless["stitching"]
+        assert cornerless["rink"]["scoreboard"]["perspective_polygon"] is None and mask.exists(), cornerless["rink"]
+        kept = cornerless["hstream_ui"]["stitching_calibration"]
+        assert kept["invalidation_id"] == owner and kept["status"] == kept["rink_mask_status"] == "complete", kept
         # No rotation at all is another output too, and the default runner's. This launch is one the desktop
         # marks as calibrating, which takes the calibration's way in with its completed alignment.
         flat = played_another(
@@ -247,6 +281,12 @@ def main():
         # A game that does not record its completed calibration would be solved again by the mask pass, so
         # the launch is refused before it drops anything, with both angles.
         settled, picture = config.read_bytes(), mask.read_bytes()
+        # The saved output is unrotated now and the game's own setting still rotates. A benchmark there would
+        # measure the unrotated stitch as if the setting were not there: neither kind runs.
+        for kind in ("--benchmark-stitching", "--benchmark-detection"):
+            bench = run(cli, game, start, env, kind, succeeds=False)
+            assert "A benchmark measures the unrotated stitch" in bench and frames(bench) == 0, (kind, bench[-4000:])
+            unchanged("A refused benchmark")
         text, entry = config.read_text(), yaml.compose(config.read_text())
         for name in ("hstream_ui", "stitching_calibration", "invalidation_id"):
             key, entry = next((key, child) for key, child in entry.value if key.value == name)
@@ -347,6 +387,12 @@ def main():
         assert "A rink mask is not made for a stitched output rotated by %s degrees" % fine in refused, refused[-4000:]
         assert "Set the rotation to 2.5 degrees" in refused and frames(refused) == 0, refused[-4000:]
         assert "HSTREAM_CALIBRATION stage=rink-mask" not in refused, "A refused launch started a mask pass"
+        assert config.read_bytes() == pending and not mask.exists(), "A refused launch changed the game"
+        # Stitched playback that makes the ice mask is refused the same way.
+        masked = run(cli, game, start, env, "--stitching-calibration-only", "--stitching-calibration-with-ice-mask",
+                     succeeds=False)
+        assert "Set the rotation to 2.5 degrees" in masked and frames(masked) == 0, masked[-4000:]
+        assert "HSTREAM_CALIBRATION stage=rink-mask" not in masked, "A refused launch started a mask pass"
         assert config.read_bytes() == pending and not mask.exists(), "A refused launch changed the game"
         # Stitched playback without an ice mask makes none, and plays the panorama turned by that angle. Every
         # frame is checked against the output the launch names, so it plays only if the stitcher turns by the

@@ -1,14 +1,18 @@
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 #include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 
@@ -419,6 +423,7 @@ int main() {
           absl::IsFailedPrecondition(dropped.status()) &&
               dropped.status().message().find("rotated by 4 degrees") != std::string::npos &&
               dropped.status().message().find("saved for one rotated by 3.") != std::string::npos &&
+              dropped.status().message().find("play this one at 3 degrees") != std::string::npos &&
               dropped.status().message().find("--force-reconfigure") != std::string::npos,
           "A game whose alignment would not be kept was not refused by name: " + dropped.status().ToString());
       Check(snapshot() == untouched, "A refused launch changed the game: " + key);
@@ -499,6 +504,168 @@ int main() {
           "stitched_output_pending_generation",
           "stitched_output_pending_authorization_id"})
       Check(!read["rink"][gone].IsDefined(), std::string("An abandoned live rotation left rink.") + gone);
+
+    // The live authorization is read from the file under the locks, like the rest: one written since the
+    // launch read the game changes neither the calibration's state, its owner nor the saved output's name.
+    write(calibrated());
+    read = YAML::LoadFile(settings.string());
+    live["rink"]["stitched_output_pending_owner_process"] = *identity;
+    write(live);
+    untouched = snapshot();
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4);
+    Check(
+        absl::IsAborted(dropped.status()) && dropped.status().message().find("live rotation") != std::string::npos &&
+            snapshot() == untouched,
+        "A live rotation begun since the launch read the game lost its output: " + dropped.status().ToString());
+
+    // The saved rotation is compared exactly, as everywhere: an angle within the launcher's tolerance of it
+    // is another output, and here one NVIDIA cannot name, so it is refused and not taken for the saved one.
+    write(calibrated());
+    read = YAML::LoadFile(settings.string());
+    untouched = snapshot();
+    dropped = DropOutputOfAnotherRotation(played.path, read, 3.0000001);
+    Check(
+        absl::IsFailedPrecondition(dropped.status()) && snapshot() == untouched,
+        "An angle within the launcher's tolerance of the saved one was taken for it: " + dropped.status().ToString());
+
+    // The edit is made under the stitching artifacts' lock and the settings' lock: while another holder has
+    // either, nothing is written, and the drop goes on once it is free.
+    for (const bool artifacts : {true, false}) {
+      write(calibrated());
+      read = YAML::LoadFile(settings.string());
+      untouched = snapshot();
+      std::atomic<bool> finished{false};
+      absl::StatusOr<bool> result = false;
+      std::thread launch;
+      const auto waits = [&] {
+        launch = std::thread([&] {
+          result = DropOutputOfAnotherRotation(played.path, read, 4);
+          finished = true;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        return !finished && snapshot() == untouched;
+      };
+      bool waited = false;
+      absl::Status saved_meanwhile;
+      if (artifacts) {
+        const auto held = hm::stitching::lock_canvas_constraint_artifacts(played.path);
+        Check(held.ok(), held.status().ToString());
+        waited = waits();
+      } else {
+        const auto held = hm::stitching::GameConfigTransactionLock::Acquire(played.path);
+        Check(held.ok(), held.status().ToString());
+        waited = waits();
+        // What the holder saves meanwhile is what the drop then reads, under the lock.
+        auto meanwhile = calibrated();
+        meanwhile["stitching"]["post_stitch_rotate_degrees"] = 5;
+        saved_meanwhile = hm::stitching::publish_game_config(played.path, YAML::Dump(meanwhile) + "\n");
+      }
+      launch.join();
+      Check(
+          waited,
+          artifacts ? "The drop did not wait for the stitching artifacts' lock"
+                    : "The drop did not wait for the settings' lock");
+      Check(result.ok() && *result, "The drop did not go on once the lock was free: " + result.status().ToString());
+      Check(saved_meanwhile.ok(), saved_meanwhile.ToString());
+      Check(
+          artifacts || YAML::LoadFile(settings.string())["stitching"]["post_stitch_rotate_degrees"].as<double>() == 5,
+          "The drop read the game before it held the settings' lock");
+    }
+
+    // A launch that has reserved the calibration drops the output of another rotation whatever the
+    // calibration's state. Where the desktop invalidated the mask alone the calibration is pending and
+    // still names the old output: its passes replace that output, and without the drop they would leave the
+    // new mask beside the old record.
+    const auto mask_only = [&] {
+      auto pending = calibrated();
+      auto calibration = pending["hstream_ui"]["stitching_calibration"];
+      calibration["status"] = "pending";
+      calibration["stale_from"] = "rink-mask";
+      calibration["artifacts_invalidated"] = true;
+      calibration["rink_mask_status"] = "pending";
+      return pending;
+    };
+    write(mask_only());
+    read = YAML::LoadFile(settings.string());
+    untouched = snapshot();
+    // Another launch's calibration is not this launch's to drop.
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4, "another");
+    Check(
+        absl::IsAborted(dropped.status()) && snapshot() == untouched,
+        "A calibration this launch did not reserve was dropped: " + dropped.status().ToString());
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
+    Check(
+        dropped.ok() && *dropped,
+        "A reserved pending calibration kept the output of another rotation: " + dropped.status().ToString());
+    {
+      const auto now = YAML::LoadFile(settings.string());
+      const auto calibration = now["hstream_ui"]["stitching_calibration"];
+      Check(
+          !SavedOutputRotation(now) && now["rink"]["scoreboard"]["perspective_polygon"].IsNull() &&
+              now["stitching"]["generated_field_mask_post_stitch_rotate_degrees"].as<double>() == 4,
+          "The pending calibration's old output was not dropped with the record of the mask to be made");
+      Check(
+          calibration["status"].as<std::string>() == "pending" &&
+              calibration["stale_from"].as<std::string>() == "rink-mask" &&
+              calibration["invalidation_id"].as<std::string>() == "solve" &&
+              calibration["rink_mask_status"].as<std::string>() == "pending",
+          "The drop changed the pending calibration's own state");
+      Check(
+          snapshot().find("-rink_mask_0.png-rink_mask_1.png-s.png+seam_file.png+mapping_0000.tif") != std::string::npos,
+          "The pending calibration's mask files were not removed, or its alignment's were");
+    }
+    // A completed calibration the launch has reserved is dropped as before, and a calibration that is neither
+    // is not.
+    write(calibrated());
+    read = YAML::LoadFile(settings.string());
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
+    Check(dropped.ok() && *dropped, "A reserved completed calibration was not dropped: " + dropped.status().ToString());
+    {
+      auto failed = calibrated();
+      failed["hstream_ui"]["stitching_calibration"]["status"] = "failed";
+      write(failed);
+      read = YAML::LoadFile(settings.string());
+      untouched = snapshot();
+      dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
+      Check(
+          absl::IsAborted(dropped.status()) && snapshot() == untouched,
+          "A calibration in no state the launch can have reserved was dropped: " + dropped.status().ToString());
+    }
+    {
+      // A saved view edit that is still pending is carried out by the calibration's first pass, from the game
+      // as the edit found it, and its commit drops the output itself. The drop leaves it alone, and so does
+      // the record's write ahead of the passes, which would stand beside the old mask. After the passes the
+      // game names the new mask, and the same call writes its record.
+      auto edited_view = mask_only();
+      edited_view["hstream_ui"]["stitching_calibration"]["stale_from"] = "canvas";
+      edited_view["hstream_ui"]["stitching_calibration"]["reframe"]["desired_owner"] = "solve";
+      write(edited_view);
+      read = YAML::LoadFile(settings.string());
+      untouched = snapshot();
+      dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
+      Check(dropped.ok() && !*dropped && snapshot() == untouched, "A pending view edit's game was dropped");
+      Check(
+          RecordMaskRotation(played.path, "solve", 4).ok() && snapshot() == untouched,
+          "A record was written beside the mask a pending view edit still names");
+      // An edit staged since the launch read the game is caught under the locks.
+      write(mask_only());
+      read = YAML::LoadFile(settings.string());
+      write(edited_view);
+      untouched = snapshot();
+      dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
+      Check(
+          absl::IsAborted(dropped.status()) && snapshot() == untouched,
+          "A view edit staged since the launch read the game was dropped: " + dropped.status().ToString());
+      // What the passes leave: the calibration complete, the new output named, the old record.
+      auto passed = calibrated();
+      passed["rink"]["stitched_output_generation"] = Saved(4)["rink"]["stitched_output_generation"];
+      write(passed);
+      Check(
+          RecordMaskRotation(played.path, "solve", 4).ok() &&
+              YAML::LoadFile(settings.string())["stitching"]["generated_field_mask_post_stitch_rotate_degrees"]
+                      .as<double>() == 4,
+          "The record of a view edit's new mask was not written after its passes");
+    }
 
     // A game and an angle are required.
     auto any = calibrated();

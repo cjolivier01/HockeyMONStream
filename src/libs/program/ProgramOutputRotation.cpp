@@ -14,6 +14,7 @@
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
 
 namespace hm::program {
 namespace {
@@ -88,7 +89,8 @@ bool SavedOutputIsOfAnotherRotation(const YAML::Node& saved_game, double rotatio
 absl::StatusOr<bool> DropOutputOfAnotherRotation(
     const std::filesystem::path& game,
     YAML::Node& saved_game,
-    double rotation) {
+    double rotation,
+    const std::string& reserved_owner) {
   constexpr const char* kState = "hstream_ui.stitching_calibration.status";
   constexpr const char* kOwner = "hstream_ui.stitching_calibration.invalidation_id";
   constexpr const char* kOutput = "rink.stitched_output_generation";
@@ -102,10 +104,20 @@ absl::StatusOr<bool> DropOutputOfAnotherRotation(
     const auto nameable = ValidateMaskRotation(rotation);
     if (!nameable.ok())
       return nameable;
-    // The calibration resumes a completed calibration it can name, and then
-    // makes only the mask. Any other game it would solve again.
+    const auto state = Text(saved_game, kState);
     const auto owner = Text(saved_game, kOwner);
-    if (Text(saved_game, kState) != "complete" || owner.empty())
+    if (!reserved_owner.empty()) {
+      // The launch has reserved this calibration, complete or pending, and its
+      // passes replace the output whatever is done here.
+      if (owner != reserved_owner || (state != "complete" && state != "pending"))
+        return absl::AbortedError("The calibration this launch reserved is no longer the game's");
+      // A saved view edit is carried out by the calibration's first pass from
+      // the game as the edit found it, and its commit drops the output itself.
+      if (stitching::HasStitchingReframeIntent(saved_game))
+        return false;
+    } else if (state != "complete" || owner.empty()) {
+      // The calibration resumes a completed calibration it can name, and then
+      // makes only the mask. Any other game it would solve again.
       return absl::FailedPreconditionError(
           absl::StrCat(
               "This launch's stitched output is rotated by ",
@@ -115,6 +127,7 @@ absl::StatusOr<bool> DropOutputOfAnotherRotation(
               ". The mask is made again only for a game that records its completed calibration: play this one at ",
               Degrees(*saved),
               " degrees, or calibrate it again with --force-reconfigure (Clean Stitching in the desktop)"));
+    }
     const auto artifacts = stitching::lock_canvas_constraint_artifacts(game);
     if (!artifacts.ok())
       return artifacts.status();
@@ -124,8 +137,9 @@ absl::StatusOr<bool> DropOutputOfAnotherRotation(
     // The file is what is changed, so a setting saved since the launch read
     // the game is kept. The calibration and the output must be the ones read.
     auto current = YAML::LoadFile(game_storage::StatePath(game, "config.yaml").string());
-    if (Text(current, kState) != "complete" || Text(current, kOwner) != owner ||
-        Text(current, kOutput) != Text(saved_game, kOutput))
+    if (Text(current, kState) != state || Text(current, kOwner) != owner ||
+        Text(current, kOutput) != Text(saved_game, kOutput) ||
+        stitching::HasStitchingReframeIntent(current) != stitching::HasStitchingReframeIntent(saved_game))
       return absl::AbortedError(
           "The game's calibration or its saved output changed before the launch could drop the mask of another "
           "rotation");
@@ -212,10 +226,10 @@ absl::Status RecordMaskRotation(const std::filesystem::path& game, const std::st
     status = stitching::validate_stitching_generation_owner(current, owner);
     if (!status.ok())
       return status;
-    // A record ahead of its mask is harmful only beside a completed mask of
-    // another rotation: the NVIDIA launcher would keep that mask at a launch
-    // of the record's angle. No mask pass starts in that state, so there is
-    // nothing to record for.
+    // A record ahead of its mask is harmful only beside a mask of another
+    // rotation: the NVIDIA launcher would keep that mask at a launch of the
+    // record's angle. The one calibration that reaches its first pass in that
+    // state is a saved view edit's, and its record is the call after the passes.
     const auto made = SavedOutputRotation(current);
     if (made && *made != rotation)
       return absl::OkStatus();
