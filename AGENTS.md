@@ -102,7 +102,7 @@ Notes:
 - Owned device allocations use `cudaMallocAsync` / `cudaFreeAsync` (HIP equivalents on AMD). Keep stream ordering and explicit streamless lifetime boundaries; see `docs/gpu-memory-ownership.md`.
 - Keep NVIDIA (CUDA/DeepStream) and AMD (HIP/VA-API) plugins and features in lock-step, including output overlays such as `hmrinkmap`. Changes to processing behavior, configuration, metadata, runtime controls, or plugin interfaces must include the corresponding implementation and regression coverage for both backends. Record backend parity and validation results in the PR; track existing AMD port gaps explicitly in `docs/amd-gpu.md`.
 - `docs/gpu-backend-parity-design.md` is the explicitly proposed plan for reaching that: the same plugin sources and one streaming graph on both backends, with AMD compiling the batch layer NVIDIA publishes. It is ahead of implementation; `docs/amd-gpu.md` remains the description of what the ROCm build does. `docs/gpu-backend-element-contracts.md` holds its testable contracts, and `scripts/batch_contract_inventory.py` and `scripts/sdk_provenance_report.py` regenerate the two reports it quotes. `docs/gpu-backend-provenance-audit.md` says which of the files that share code with NVIDIA's samples an AMD build may compile, which are held out, and why; read it before making such a file portable.
-- AMD GPU validation is available on host `ripper`. Run AMD hardware tests there when the current host cannot run them. NVIDIA GPU checks may use `monster`, `mini`, or `meshy` when local hardware is unsuitable; Jetson checks use `stubby`.
+- AMD GPU validation is available on hosts `ripper` (Radeon RX 9060 XT) and `rocky` (Radeon 780M). Run AMD hardware tests there when the current host cannot run them. NVIDIA GPU checks may use `monster`, `mini`, or `meshy` when local hardware is unsuitable; Jetson checks use `stubby`.
 - Keep video frames GPU-resident whenever possible. Avoid device-to-host (D2H) copies, CPU mapping/readback, and GPU-to-CPU-to-GPU round trips unless they are functionally required.
 - Preview and display paths should prefer zero-copy GPU-native interop (for example NVMM/EGL/OpenGL/CUDA-compatible rendering) over conversion to system-memory images.
 - When a D2H transfer is unavoidable, isolate it from the main pipeline, bound its frequency and resolution, and document why the transfer is necessary and what prevents a GPU-native path.
@@ -156,7 +156,7 @@ Native preview widgets share `NativePreviewSurface`: while an external sink owns
 
 ## Testing Guidelines
 - Keep tests small and colocated. Name sources `*Test.cpp` and targets `<name>_test`.
-- Tests are simple binaries; run via `bazelisk run //<path>:<target>`. If using frameworks (e.g., Abseil), follow existing library deps.
+- Tests are simple binaries; run via `bazelisk run //<path>:<target>` (a test with a `shard_count` runs with `bazelisk test`, or with `bazelisk run --test_sharding_strategy=disabled`). If using frameworks (e.g., Abseil), follow existing library deps.
 
 ## Commit & PR Guidelines
 - Commits: imperative and scoped (preferred Conventional Commits). Example: `feat(stitching): improve synchronization for dual-camera`.

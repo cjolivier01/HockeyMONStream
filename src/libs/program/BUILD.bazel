@@ -952,6 +952,7 @@ cc_library(
     srcs = ["AmdGraphPlugins.cpp"],
     hdrs = ["AmdGraphPlugins.h"],
     include_prefix = "hstream/src/libs/program",
+    tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = ["@com_google_absl//absl/cleanup", "@com_google_absl//absl/status:statusor", "@gstreamer"],
 )
@@ -965,6 +966,7 @@ cc_library(
         "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
     ],
     include_prefix = "hstream/src/libs/program",
+    tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [
         ":amd_graph_plugins", ":calibration", ":calibration_sources", ":launch_config", ":va_stereo_graph_source",
@@ -1124,6 +1126,7 @@ cc_library(
     srcs = ["AmdStitchedPlayback.cpp"],
     hdrs = ["AmdStitchedPlayback.h"],
     include_prefix = "hstream/src/libs/program",
+    tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [
         ":streaming_program",

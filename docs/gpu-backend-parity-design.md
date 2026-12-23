@@ -4,12 +4,16 @@
 
 ## Current status
 
-Updated December 20, 2026.
+Updated December 22, 2026.
 
 Desktop Play published telemetry with all video archives off on the Radeon
 780M and RX 9060 XT. On each GPU the database passed SQLite integrity and
 foreign-key checks with **Render video** on and off.
 [Telemetry-only hardware checks](amd-gpu.md#desktop-telemetry-only-qualification)
+
+The two AMD GPUs are on the development hosts `rocky` (Radeon 780M) and
+`ripper` (Radeon RX 9060 XT). AMD hardware results in this document come from
+those two hosts.
 
 The shipped ROCm CLI and desktop select the shared graph when recording
 telemetry, including runs with every video archive disabled. Other saved-calibration runs use the existing AMD Program pipeline.
@@ -320,6 +324,21 @@ The RTX 4090 ran the three exports at a median 77.227 fps on master and
 runs.
 [https://github.com/cjolivier01/HockeyMONStream/pull/666](https://github.com/cjolivier01/HockeyMONStream/pull/666)
 
+The three debts that review left are settled, with no production source
+changed. `CleanSelectedFramesTest.h` holds the two refusals that had no test,
+both on a pending solve whose frame count neither its stamp nor the game's
+canonical key records, beside a promoted frame selection. Each of the two
+single edits that had passed the focused tests of every build that compiles
+it now fails one: `edit_reference` given as `true` where the ROCm cleaner
+compares for an active stitcher fails `amd_clean_only_test`, and the last
+operand of `replaces_selection` dropped fails both CLI tests.
+`pipeline_clean_only_test` picks its checks by shard and runs as four, of 88
+to 133 s on the RTX 4090 and 91 to 140 s on the Jetson, where one process took
+406 to 459 s of its 900 s limit. The three rules of `//src/libs/program` that
+a CUDA build left out without the `amd-only` tag carry it, and
+`make check-target-kinds-cuda` passes.
+[https://github.com/cjolivier01/HockeyMONStream/pull/676](https://github.com/cjolivier01/HockeyMONStream/pull/676)
+
 Qt also saved a change from General Panini to Cylindrical. Both Radeons and
 the RTX 4090 produced identical projects, maps, seam and panorama from that
 edit. The one-second run delivered 60 frames on each Radeon and 63 at the
@@ -430,35 +449,17 @@ already had them.
   after its options are parsed is held only by the hardware tests tagged
   `manual`; `launch_config_test` holds what it does when it reads the game,
   and `output_config_test` how it resolves its playback start.
-- **Two refusals of the cleaners have no test.** Both are on a pending stamp
-  that records no frame count beside a promoted frame selection, cleaned with
-  a launch that names a frame count. An active stitcher's `--clean
-  --options=stitching.calibration_frame_count=3` is refused there
-  ("Stitching calibration frame count changed before cleanup"), and so is a
-  guarded cleanup with `--stitch-frame-time` at the plan's own reference whose
-  launch names the plan's own size. One edit of each comparison lets the
-  cleanup through and passes the focused tests of every build that compiles
-  it: `edit_reference` given as `true` where `AmdPipelineApp.cpp`, which only
-  a ROCm build compiles, compares for an active stitcher, and the last
-  operand of `replaces_selection` dropped in `StitchFrameTimeOverride.cpp`.
-  The cases belong in `CleanSelectedFramesTest.h`, which both CLI tests run.
-  In that state an owner reads the unrecorded count as the baseline's and not
-  as the size of the selection's plan. So a launch that names the plan's own
-  size is refused, and one that names the baseline's cleans: with
-  `--stitch-frame-time` it replaces the selection, and without it the
-  selection stays.
-- **`pipeline_clean_only_test` takes 406 to 459 s of its 900 s limit**, alone
-  and in a whole suite, on the RTX 4090 and on the Jetson, and up to 486 s
-  beside other copies of itself. That is enough for a suite today and not for
-  another set of cases of the size the review added. Each shared check has a
-  game of its own, so no case would have to change for the test to be split
-  into shards; its `main` would have to pick its checks by `TEST_SHARD_INDEX`
-  and touch `TEST_SHARD_STATUS_FILE`, and keep its own cases and the nine
-  ordinary launches, which reuse two games in turn, in one shard.
-- **`scripts/check_target_kinds.py cuda` fails on `master`.** Three rules are
-  left out of a CUDA build and not tagged `amd-only`:
-  `//src/libs/program:amd_calibration_graph`, `amd_graph_plugins` and
-  `amd_stitched_playback`.
+- **Beside a promoted frame selection, a cleanup that owns the pending solve
+  reads a frame count that neither its stamp nor the game's canonical key
+  records as the baseline's**, and not as the size of the selection's plan. So
+  a launch that names the plan's own size is refused there ("Stitching
+  calibration frame count changed before cleanup"), and one that names the
+  baseline's cleans: with `--stitch-frame-time` it replaces the selection, and
+  without it the selection stays. `CleanSelectedFramesTest.h` holds both
+  cleaners to that. The review of
+  [https://github.com/cjolivier01/HockeyMONStream/pull/666](https://github.com/cjolivier01/HockeyMONStream/pull/666)
+  wrote the state by hand and found no code that leaves such a stamp and a
+  selection in one game.
 - **Eleven tests failed now and then** in the whole suites that ran for
   [https://github.com/cjolivier01/HockeyMONStream/pull/666](https://github.com/cjolivier01/HockeyMONStream/pull/666)
   on monster and on rocky. The counts below are of those suites. On monster:
@@ -997,7 +998,8 @@ compiled models. Abort cancels and lets storage come back later. Two
 constraints hold in all three: wake a waiter before joining its thread, and
 complete GPU work on a buffer before releasing the last reference to it.
 
-**Memory headroom is thin on the validation card.** ripper's RX 9060 XT has
+**Memory headroom is thin on ripper's validation card.** Both AMD hosts run
+the AMD hardware tests; of their two GPUs, ripper's RX 9060 XT has
 8 GB, and today's path peaks at 6,308 MiB on the reference run with one
 archive.
 AMD is qualified there with the buffer counts the low-memory profile selects.
@@ -1575,8 +1577,9 @@ whose RTX 4090 selects the standard memory profile; `mini` and `meshy` have
 RTX 5090s. The RTX 4090 also produces a 4K HEVC/AAC file when the
 low-memory profile is explicitly selected. The 8 GB NVIDIA card still
 needs an end-to-end run on a compatible driver.
-`rocky` has ROCm 10.2 and no NVIDIA SDK, which makes it the check that AMD
-targets build without one. `stubby` is the Jetson. Validation runs use a
+`rocky` has a Radeon 780M with ROCm 10.2 and no NVIDIA SDK, which makes it the
+check that AMD targets build without one; the AMD hardware tests run there and
+on `ripper`. `stubby` is the Jetson. Validation runs use a
 private copy of a game's calibration state, so an aborted run cannot leave a
 claim on a real game.
 
@@ -1991,7 +1994,9 @@ refusal is removed, and the shared application code is what runs it.
   and 380 to 886 MiB at the structural and compiled defaults of three to
   seven. The mux adds a wait of its own: a camera can have three buffers in
   front of it, a gigabyte of 8K at the converter's default of four.
-- **The Radeon 780M** ran the current path at about 2 fps. It is a build host.
+- **The Radeon 780M** ran the current path at about 2 fps. Its host, `rocky`,
+  is the check that AMD targets build without an NVIDIA SDK, and it runs the
+  AMD hardware tests as `ripper` does.
 - **Tracker parity is functional.** AMD tracks will not match NvDCF's. NvDCF
   is a visual tracker that keeps a lost target for 51 frames in the shipped
   profile; `NativeTracker` uses metadata only, keeps one for 30, and never
