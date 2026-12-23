@@ -1332,7 +1332,7 @@ cc_test(
 
 cc_test(
     name = "hstream_ui_test",
-    srcs = ["HStreamWindowTest.cpp", "FreshCalibrationEvidence.h"],
+    srcs = ["HStreamWindowTest.cpp", "FreshCalibrationEvidence.h", "SavedViewEditE2E.h"],
     # Drives the whole window through several thousand assertions, including
     # fake pipeline processes and crop-dialog round trips; the medium default
     # implied by size is not enough.

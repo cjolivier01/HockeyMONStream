@@ -50,7 +50,7 @@ NVIDIA application sources stay outside the AMD build.
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. The shipped FP32 hockey-roles detector passed full-frame and tiled comparisons on both AMD GPUs across two 32-frame corpora. All nine full-frame and eight tiled goalie boxes agreed with the RTX 5090. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | Both AMD GPUs missed the low-memory NVIDIA hockey-roles reference in both modes at stock FP32 and explicit FP16. The person-only CrowdHuman FP16 model misses the 99% gate in both modes. Ground-truth goalie accuracy remains unmeasured. Stitched-game cross-backend tracking still needs qualification. |
 | 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Desktop Play and the default CLI record with the shared play tracker. Managed runs publish the database alone or with the selected archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The [cutover gate](#feature-ownership), which is every feature row with an M of 8 or less and not only the ones AMD has. Of those, five are still refused: single-panorama playback, other detector output contracts, other codecs and containers, independent audio, and running with a mandatory stage off. Then the desktop cases against the streaming CLI, package and installed-run checks, and the installed performance comparison on the 8 GiB card. |
-| 9–12 — calibration, analytics, services and retirement | AMD Play calibrates fresh stereo recordings and restarts Program or Stitched playback. Both AMD GPUs passed automatic and separately timed rink-mask generation, saved leveling and Cylindrical projection edits, and a fixed 150° field of view. The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | [Remaining calibration and editing workflows](#stitching-calibration-on-amd), streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
+| 9–12 — calibration, analytics, services and retirement | AMD Play calibrates fresh stereo recordings and restarts Program or Stitched playback. Both AMD GPUs passed automatic and separately timed rink-mask generation, saved leveling and Cylindrical projection edits, and a fixed 150° field of view, and then every other saved-view edit the desktop saves. The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | [Remaining calibration and editing workflows](#stitching-calibration-on-amd), streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 With **DriveGPT database** checked and video exports off, AMD desktop Play
 published a database on the Radeon 780M. The headless RX 9060 XT run also
@@ -395,7 +395,22 @@ the RTX 4090 produced identical projects, maps, seam and panorama from that
 edit. The one-second run delivered 60 frames on each Radeon and 63 at the
 NVIDIA sink. Saving a fixed 150° horizontal field of view on that recording
 also produced identical projects, maps and a 2,047×1,114 panorama on all three
-GPUs. Other saved-view edits and live rotation remain open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
+GPUs. Live rotation remains open. [AMD validation and scope](amd-gpu.md#amd-stitching-calibration-graph)
+
+The desktop's other saved-view edits were then made through their controls on
+both Radeons and the RTX 4090: each of the 21 other projections, the
+projection parameters, the field of view, the width limit, the crop and the
+leveling angles, 41 edits in all. Each reframed with its 798 control points,
+lens lines and stills kept and no stage of the solver. With the same Hugin
+tools, the projects and coordinate maps of every edit are the RTX 4090's byte
+for byte, and so are the other maps, the seam and the panorama of the 28
+edits the in-process renderer makes. For the 13 that `nona` and `enblend`
+render, the remapped pictures and the panorama, and in eleven of them the
+seam, differ as two runs of the tools on one host do. A reframe that failed
+and one its operator stopped kept the generation and the request, and the
+next Play completed the view. The AMD launcher reported that stop as a failed
+calibration and no longer does.
+[The table, the Program rows and the limits](amd-gpu.md#saved-view-edits-on-amd)
 
 The Rink map editor's mask assistance works in a ROCm desktop. With the saved
 ice mask missing or of another size, **Use rink mask** starts the AMD CLI's
@@ -1128,6 +1143,73 @@ already had them.
   budget (`NativePreviewSize`), 7102x1874 for a 12348x3258 panorama.
   `seek_camera` stops answering at its first step. The first and the third
   fail the same way on a rotated game, before they read what was drawn.
+- **`nona` and `enblend` do not repeat their own pictures.** Two runs of
+  `nona` on one host, from one project and the same stills, write the same
+  coordinate maps and remapped pictures that differ by one count of 65,535 in
+  a quarter of their samples: it rounds with a dither. `enblend` searches its
+  seam differently each time, and now and then finds one well away from the
+  others. A comparison of two backends can hold a view those tools render to
+  its projects and coordinate maps, and to nothing else.
+  [Saved-view edits on AMD](amd-gpu.md#saved-view-edits-on-amd)
+- **A Stitched-only launch on AMD prints calibration records with nothing
+  pending.** Every such launch that was run, with a completed calibration,
+  printed `HSTREAM_CALIBRATION stage=calibration status=complete` and
+  `playback-restart` `started` and `complete`, where the NVIDIA application
+  prints no calibration record. By the code the AMD launcher goes through its
+  calibration step for that mode whatever is saved. The desktop was not
+  waiting for a calibration and shows nothing.
+- **After a Stitched-only Play of an edited view the ice mask is `omitted` on
+  AMD and `pending` on NVIDIA.** By the code, the AMD launcher records the
+  optional mask it did not make, and on NVIDIA the stitcher's commit leaves
+  `pending` and the desktop does not touch a record its runner completed.
+  Program made the mask from either.
+- **Program after a view edit stops at the scoreboard on AMD.** A Save that
+  changes the output geometry nulls the saved scoreboard corners on both
+  backends. The NVIDIA Program then opens the selector. The AMD Program makes
+  the view and the ice mask and then ends with "AMD scoreboard requires a
+  saved polygon; select it before playback", until
+  [https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)
+  gives it the selector.
+- **A run stopped during its playback restart still reports a failure on
+  AMD.** The AMD launcher prints `playback-restart status=failed
+  message=Playback did not start` for every run that went through its
+  calibration step and ends before its first picture, one its operator
+  stopped included, and by the code the main window takes that record for a
+  failed calibration while one is pending. So on AMD the same Stop
+  calibration button ends a run as stopped while it calibrates and as failed
+  while its playback restarts. It was not run here. The record a stop gave
+  during the calibration itself is gone:
+  [Saved-view edits on AMD](amd-gpu.md#saved-view-edits-on-amd).
+- **The desktop suite's crop helper gives the crop editor ten seconds**
+  (`confirm_projection_crop` in `HStreamWindowTest.cpp`). On an 8K game the
+  editor's preview and its Auto estimate took twelve on the RTX 4090's host,
+  and the helper opened the editor eight times before one attempt got through.
+  The saved-view case drives the editor itself and waits for the estimate.
+- **Save Preset and the Stitched controls are disabled for a poll interval**
+  right after a game loads and after a save. A plan that edited or saved in
+  that interval found the control disabled; the saved-view case waits for it.
+  By the code, that is the window's look at the game's admission finding the
+  lock held by one of its own readers.
+- **The crop editor does not honour the Hugin tool variables.** The
+  calibration and Level rink take `pano_modify` and `nona` from
+  `HM_PANO_MODIFY` and `HM_NONA`; Adjust crop's own preview takes them from
+  the `PATH` (`ProjectionCropDialog.cpp`). On a host with two Hugin releases
+  the editor's preview and the calibration it previews for can use different
+  ones. The crop it saves is the typed trims.
+- **A Save that changes only the ice mask frame retires the scoreboard
+  corners too**, on both backends. The window treats a new mask time as it
+  treats a new rotation: it logs "stitch rotation saved; invalidated N
+  scoreboard/ice-mask artifact(s)" and nulls the saved polygon, though the
+  output has not moved. The next Program Play then asks for the scoreboard
+  again on NVIDIA and stops at it on AMD, as after a view edit.
+- **The pair a timed ice mask is made from is a frame later on AMD.** For one
+  second before the recording's end (5,246,457,837,505 ns in both records)
+  the NVIDIA pass names 633.8666 s and 633.8332 s in the two cameras' last
+  chapters and the AMD pass 633.8833 s and 633.8666 s: one frame later on one
+  camera and two on the other. Two seconds before the end and at the
+  calibration's reference frame, both cameras are one frame later on AMD. The
+  two Radeons' masks are the same bytes; the RTX 4090's differ from them in
+  96 to 1,352 of two million pixels.
 
 This is revision 6, after six review rounds. Revision 5 changed the base of
 the design: AMD does not get a new batch layer written here. It compiles the
@@ -2449,7 +2531,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Runtime property controls, live tone controls, Pipeline tab | Missing in the default CLI. The opt-in streaming CLI takes the desktop's property commands, with them its tone sliders, the players' drawing command, and the Pipeline tab's requests. Live rotation's epoch and the scoreboard selector's two properties stay refused | 8 |
 | Terminal progress UI and its options | Both AMD runners draw the NVIDIA application's screen under `--progress-ui`, with its options. The opt-in streaming CLI's graph panel shows its graph | 8 |
 | AMD package, installed runtime layout, installed `run.sh` | Missing | 8 |
-| Automatic calibration, stitching calibration mode, reframe, and their CLI options | Fresh Program and Stitched-only calibration work. Both AMD GPUs and the RTX 4090 produced identical maps for saved leveling and projection edits with the same Hugin tool. Standalone clean passed with and without an expected generation. Other saved-view edits remain open. | 9a |
+| Automatic calibration, stitching calibration mode, reframe, and their CLI options | Fresh Program and Stitched-only calibration work. Both AMD GPUs and the RTX 4090 produced identical maps for saved leveling and projection edits with the same Hugin tool. Standalone clean passed with and without an expected generation. Every saved-view edit the desktop saves reframes on both AMD GPUs with the alignment kept ([table](amd-gpu.md#saved-view-edits-on-amd)). | 9a |
 | Timed rink mask | The graph passed on both AMD GPUs. Normal CLI Play generated its timed mask and reached Program on the Radeon 780M. | 9b |
 | Live rotation | Missing | 9b: a changed output regenerates the mask |
 | Rink map editor's mask assistance | Have. The editor starts the AMD CLI's mask run for a missing or stale mask, shows its progress and takes the mask after the same check as on NVIDIA. A stopped run and a failed run give the game back. | 9b |
