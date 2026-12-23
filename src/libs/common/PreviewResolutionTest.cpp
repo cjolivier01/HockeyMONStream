@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <utility>
 
 namespace {
 void Check(bool condition, const char* message) {
@@ -28,6 +29,24 @@ int main() {
           size.ok() && hm::preview::PreviewStorageBytes(size->first, size->second, pool) <= low->max_gpu_bytes,
           "Low-memory preview exceeded the route budget");
     }
+  }
+  // The sizes the AMD lifecycle list expects of its previews (AmdProgramLifecycleTest.py, native_preview_size, a
+  // copy of this rule in Python), under the limits its preview cases name: 32 MiB for one preview, sides of at
+  // most 16384, a pool of eight. That list runs on hardware alone. These are the pairs its picture test holds
+  // the copy to, so a change of the rule fails here, in a test every build runs.
+  auto lifecycle = *low;
+  lifecycle.max_width = lifecycle.max_height = 16384;
+  lifecycle.max_gpu_bytes = 32ULL * 1024 * 1024;
+  const std::pair<std::pair<unsigned, unsigned>, std::pair<unsigned, unsigned>> pinned[] = {
+      {{3840, 2160}, {1192, 670}},
+      {{12348, 3258}, {1778, 468}},
+      {{12050, 3258}, {1736, 468}},
+      {{7680, 4320}, {1192, 670}},
+      {{640, 360}, {640, 360}},
+      {{32768, 8}, {16384, 4}}};
+  for (const auto& [picture, shown] : pinned) {
+    const auto size = hm::preview::NativePreviewSize(lifecycle, picture.first, picture.second, 8);
+    Check(size.ok() && *size == shown, "A preview size the AMD lifecycle list pins changed");
   }
   const auto small = hm::preview::NativePreviewSize(*limits, 640, 360, 2);
   Check(small.ok() && *small == std::make_pair(640U, 360U), "Small source was upscaled");
