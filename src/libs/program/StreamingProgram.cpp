@@ -1696,6 +1696,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     g_object_get(cropper, "player-drawing-layers", &layers, nullptr);
     if (live_layers ? *live_layers == layers : layers == 0)
       return;
+    // The layers came by another route, a property command or the Pipeline
+    // tab, and are the newer choice: layers still held for the selector are
+    // not given over them.
+    held_layers.reset();
     apply_player_drawing(layers);
   };
   const auto give_held_layers = [&] {
