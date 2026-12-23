@@ -44,6 +44,9 @@ int main() {
           !is_allowlisted_runtime_property("hmstitcher0", "high-bit-depth"),
           "High-bit mode must remain restart-only") ||
       !expect(
+          !is_allowlisted_runtime_property("hmstitcher0", "scoreboard-ungraded-polygon"),
+          "The corners the stitcher leaves untoned follow the cropper's and are no command's to set") ||
+      !expect(
           is_allowlisted_runtime_property("playcropper0", "fixed-edge-rotation-angle"),
           "Existing playcropper runtime controls must remain allowlisted") ||
       !expect(

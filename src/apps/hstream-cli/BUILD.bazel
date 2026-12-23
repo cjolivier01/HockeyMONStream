@@ -97,6 +97,7 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/common:step_timing",
     "//src/libs/common:shutdown_watchdog",
     "//src/libs/scoreboard:placement",
+    "//src/libs/scoreboard:polygon",
     "//src/libs/program:scoreboard_reading_property",
     "//src/libs/stitching:rink_mask_frame_time",
     "//src/libs/stitching:transaction_state",
@@ -509,6 +510,17 @@ cc_test(
     name = "pipeline_tone_controls_test",
     tags = ["nvidia-only"],
     srcs = ["PipelineToneControlsTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
+# The scoreboard corners the application gives a running stitcher, on stand-in elements.
+cc_test(
+    name = "pipeline_scoreboard_corners_test",
+    tags = ["nvidia-only"],
+    srcs = ["PipelineScoreboardCornersTest.cpp"],
+    data = ["//configs:baseline.yaml"],
     copts = HSTREAM_CLI_COPTS,
     target_compatible_with = NVIDIA_ONLY,
     deps = [":pipeline_application_test_library"],

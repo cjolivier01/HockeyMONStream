@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <string>
 #include <vector>
 
 namespace {
@@ -49,6 +50,234 @@ uint32_t composed_grade_10(float value, float shadow_lift_percent, float exposur
   const float graded =
       hm::playcropper::clamp_shadow_value(normalized * 255.0f * hm::playcropper::exposure_gain(exposure), 0.0f, 255.0f);
   return static_cast<uint32_t>(std::lrint(graded * (1023.0f / 255.0f)));
+}
+
+using hm::stitcher::UngradedQuad;
+
+// How far beyond one of the quad's edges a pixel centre lies, at most: negative inside the quad.
+// The conversions move every edge out by the margin, so a pixel beyond that is graded.
+double beyond_quad_edges(const UngradedQuad& quad, double x, double y) {
+  const double cross =
+      (quad[1][0] - quad[0][0]) * (quad[2][1] - quad[1][1]) - (quad[1][1] - quad[0][1]) * (quad[2][0] - quad[1][0]);
+  const double turn = cross > 0 ? 1.0 : -1.0;
+  double beyond = -1e30;
+  for (size_t i = 0; i < quad.size(); ++i) {
+    const auto& from = quad[i];
+    const auto& to = quad[(i + 1) % quad.size()];
+    const double dx = to[0] - from[0], dy = to[1] - from[1];
+    const double inward = ((y - from[1]) * dx - (x - from[0]) * dy) * turn / std::hypot(dx, dy);
+    beyond = std::max(beyond, -inward);
+  }
+  return beyond;
+}
+
+// The distance from a pixel centre to the quad, zero inside it. A pixel within the margin is left
+// ungraded.
+double distance_to_quad(const UngradedQuad& quad, double x, double y) {
+  if (beyond_quad_edges(quad, x, y) <= 0.0)
+    return 0.0;
+  double distance = 1e30;
+  for (size_t i = 0; i < quad.size(); ++i) {
+    const auto& from = quad[i];
+    const auto& to = quad[(i + 1) % quad.size()];
+    const double dx = to[0] - from[0], dy = to[1] - from[1];
+    const double along = std::clamp(((x - from[0]) * dx + (y - from[1]) * dy) / (dx * dx + dy * dy), 0.0, 1.0);
+    distance = std::min(distance, std::hypot(x - (from[0] + along * dx), y - (from[1] + along * dy)));
+  }
+  return distance;
+}
+
+// Both conversions leave the pixels of a quad ungraded: inside it, and up to the margin around
+// it, they give what an ungraded conversion gives, byte for byte, and beyond the margin what a
+// graded one gives. Without a quad they give what a caller that names none gets.
+bool expect_ungraded_quad(cudaStream_t stream) {
+  constexpr int kWidth = 96;
+  constexpr int kHeight = 64;
+  constexpr float kLift = 100.0f;
+  constexpr float kExposure = 0.6f;
+  constexpr double kMargin = hm::stitcher::kUngradedQuadMarginPixels;
+  // A picture every part of the tone changes: three channels that differ, none black or white,
+  // and dark enough for the black-point toe.
+  std::vector<uint32_t> packed(kWidth * kHeight);
+  for (int y = 0; y < kHeight; ++y) {
+    for (int x = 0; x < kWidth; ++x) {
+      packed[y * kWidth + x] = pack_rgb10a2(150 + (x * 5) % 500, 200 + (y * 9) % 450, 120 + ((x + y) * 3) % 600);
+    }
+  }
+  uint32_t* device_packed = nullptr;
+  half4* device_half = nullptr;
+  uint32_t* device_out = nullptr;
+  const size_t half_pitch = (kWidth * sizeof(half4) + 255) & ~size_t(255);
+  const size_t out_pitch = (kWidth * sizeof(uint32_t) + 255) & ~size_t(255);
+  NvBufSurfaceParams input{};
+  input.width = kWidth;
+  input.height = kHeight;
+  input.pitch = kWidth * sizeof(uint32_t);
+  input.colorFormat = NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709;
+  bool ok =
+      cuda_ok(hm::gpu::AllocateDeviceReady(&device_packed, packed.size() * sizeof(uint32_t)), "allocate quad input") &&
+      cuda_ok(hm::gpu::AllocateDeviceReady(&device_half, half_pitch * kHeight), "allocate quad canvas") &&
+      cuda_ok(hm::gpu::AllocateDeviceReady(&device_out, out_pitch * kHeight), "allocate quad output") &&
+      cuda_ok(
+          cudaMemcpyAsync(
+              device_packed, packed.data(), packed.size() * sizeof(uint32_t), cudaMemcpyHostToDevice, stream),
+          "upload quad input");
+  input.dataPtr = device_packed;
+  ok = ok && cuda_ok(hm::stitcher::unpackRgb10A2ToHalf4(&input, device_half, half_pitch, stream), "unpack quad input");
+
+  NvBufSurfaceParams output{};
+  output.width = kWidth;
+  output.height = kHeight;
+  output.pitch = out_pitch;
+  output.dataPtr = device_out;
+  const auto download = [&](std::vector<uint32_t>* pixels) {
+    pixels->assign(kWidth * kHeight, 0);
+    const cudaError_t copied = cudaMemcpy2DAsync(
+        pixels->data(),
+        kWidth * sizeof(uint32_t),
+        device_out,
+        out_pitch,
+        kWidth * sizeof(uint32_t),
+        kHeight,
+        cudaMemcpyDeviceToHost,
+        stream);
+    return copied == cudaSuccess ? cudaStreamSynchronize(stream) : copied;
+  };
+  // One conversion of the picture, as 32-bit words in either format.
+  const auto convert =
+      [&](bool ten_bit, double rotation, bool graded, const UngradedQuad* quad, std::vector<uint32_t>* pixels) {
+        output.colorFormat = ten_bit ? NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709 : NVBUF_COLOR_FORMAT_RGBA;
+        const auto conversion = ten_bit ? hm::stitcher::convertHalf4ToBgr10A2 : hm::stitcher::convertHalf4ToRgba8;
+        const cudaError_t converted = conversion(
+            device_half,
+            half_pitch,
+            kWidth,
+            kHeight,
+            &output,
+            rotation,
+            graded ? kLift : 0.0f,
+            /*lift_shadow_black_point=*/graded,
+            graded ? kExposure : 0.0f,
+            stream,
+            quad);
+        return converted == cudaSuccess ? download(pixels) : converted;
+      };
+
+  const UngradedQuad rectangle{{{20.0f, 10.0f}, {60.0f, 10.0f}, {60.0f, 40.0f}, {20.0f, 40.0f}}};
+  const UngradedQuad slanted{{{22.3f, 14.6f}, {70.8f, 11.2f}, {66.1f, 47.9f}, {18.4f, 41.5f}}};
+  const UngradedQuad reversed{{slanted[3], slanted[2], slanted[1], slanted[0]}};
+  const UngradedQuad off_the_edge{{{-10.0f, -6.0f}, {14.0f, -6.0f}, {14.0f, 11.0f}, {-10.0f, 11.0f}}};
+  const UngradedQuad elsewhere{{{300.0f, 300.0f}, {340.0f, 300.0f}, {340.0f, 330.0f}, {300.0f, 330.0f}}};
+  // Corners far beyond what a pixel coordinate can hold: the quad is cut to the output first.
+  const UngradedQuad everything{{{-1e30f, -1e30f}, {1e30f, -1e30f}, {1e30f, 1e30f}, {-1e30f, 1e30f}}};
+
+  for (const bool ten_bit : {false, true}) {
+    for (const double rotation : {0.0, 5.0}) {
+      const std::string where =
+          std::string(ten_bit ? "BGR10A2" : "RGBA") + (rotation == 0.0 ? "" : " rotated") + " conversion";
+      std::vector<uint32_t> graded, ungraded, mixed, other;
+      ok = ok && cuda_ok(convert(ten_bit, rotation, true, nullptr, &graded), "graded conversion") &&
+          cuda_ok(convert(ten_bit, rotation, false, nullptr, &ungraded), "ungraded conversion");
+      if (!ok)
+        break;
+
+      // The argument defaults to no quad: a call that leaves it out, as every call did before there
+      // was one, is a call that names none. This holds the header's default and nothing of the
+      // kernel, which no build can compare with the source it replaced.
+      output.colorFormat = ten_bit ? NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709 : NVBUF_COLOR_FORMAT_RGBA;
+      const cudaError_t unnamed = ten_bit
+          ? hm::stitcher::convertHalf4ToBgr10A2(
+                device_half, half_pitch, kWidth, kHeight, &output, rotation, kLift, true, kExposure, stream)
+          : hm::stitcher::convertHalf4ToRgba8(
+                device_half, half_pitch, kWidth, kHeight, &output, rotation, kLift, true, kExposure, stream);
+      ok = cuda_ok(unnamed, "conversion without a quad") && cuda_ok(download(&other), "download") && ok;
+      if (other != graded) {
+        std::cerr << where << ": a call without the quad argument differs from one that names no quad\n";
+        ok = false;
+      }
+
+      // The quad's own pixels, and those within the margin, are ungraded. Those beyond an edge
+      // moved out by the margin are graded. Only the band between the two is left open.
+      for (const UngradedQuad* quad : {&rectangle, &slanted, &off_the_edge}) {
+        ok = cuda_ok(convert(ten_bit, rotation, true, quad, &mixed), "conversion with a quad") && ok;
+        size_t kept = 0, toned = 0, wrong = 0;
+        for (int y = 0; ok && y < kHeight; ++y) {
+          for (int x = 0; x < kWidth; ++x) {
+            const size_t index = y * kWidth + x;
+            const bool changes = graded[index] != ungraded[index];
+            if (distance_to_quad(*quad, x, y) <= kMargin - 0.25) {
+              kept += changes;
+              wrong += mixed[index] != ungraded[index];
+            } else if (beyond_quad_edges(*quad, x, y) > kMargin + 0.25) {
+              toned += changes;
+              wrong += mixed[index] != graded[index];
+            }
+          }
+        }
+        // Without pixels the tone changes on both sides, the comparison would prove nothing.
+        if (wrong || kept < 100 || toned < 100) {
+          std::cerr << where << ": " << wrong << " pixels were not graded as the quad says (" << kept
+                    << " ungraded and " << toned << " graded pixels compared)\n";
+          ok = false;
+        }
+      }
+
+      // Corners on whole pixels show the margin exactly: the edges move out by it, so the
+      // ungraded pixels are the rectangle two pixels larger on every side, corners included.
+      ok = cuda_ok(convert(ten_bit, rotation, true, &rectangle, &mixed), "conversion with a rectangle") && ok;
+      for (int y = 0; ok && y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+          const bool inside = x >= 18 && x <= 62 && y >= 8 && y <= 42;
+          const size_t index = y * kWidth + x;
+          if (mixed[index] != (inside ? ungraded : graded)[index]) {
+            std::cerr << where << ": pixel " << x << "," << y << " is on the wrong side of the rectangle's margin\n";
+            ok = false;
+            break;
+          }
+        }
+      }
+
+      // The corners may run either way round.
+      ok = cuda_ok(convert(ten_bit, rotation, true, &slanted, &mixed), "conversion with a quad") &&
+          cuda_ok(convert(ten_bit, rotation, true, &reversed, &other), "conversion with a reversed quad") && ok;
+      if (mixed != other) {
+        std::cerr << where << ": the order of the corners changed the output\n";
+        ok = false;
+      }
+      // A quad outside the output leaves nothing ungraded, and one around it everything.
+      ok = cuda_ok(convert(ten_bit, rotation, true, &elsewhere, &mixed), "conversion with a quad elsewhere") &&
+          cuda_ok(convert(ten_bit, rotation, true, &everything, &other), "conversion with a quad around it") && ok;
+      if (mixed != graded || other != ungraded) {
+        std::cerr << where << ": a quad outside the output, or one around it, was not applied whole\n";
+        ok = false;
+      }
+
+      // Corners that do not make a convex quad are refused, and nothing is converted.
+      const float nan = std::nanf("");
+      for (const UngradedQuad& refused :
+           {UngradedQuad{{rectangle[0], rectangle[2], rectangle[1], rectangle[3]}},
+            UngradedQuad{{{20.0f, 10.0f}, {40.0f, 10.0f}, {60.0f, 10.0f}, {20.0f, 40.0f}}},
+            UngradedQuad{{{20.0f, 10.0f}, {60.0f, 10.0f}, {30.0f, 15.0f}, {20.0f, 40.0f}}},
+            UngradedQuad{{{20.0f, 10.0f}, {20.0f, 10.0f}, {60.0f, 40.0f}, {20.0f, 40.0f}}},
+            UngradedQuad{{{20.0f, 10.0f}, {60.0f, nan}, {60.0f, 40.0f}, {20.0f, 40.0f}}},
+            UngradedQuad{}}) {
+        if (hm::stitcher::isConvexQuad(refused) ||
+            convert(ten_bit, rotation, true, &refused, &mixed) != cudaErrorInvalidValue) {
+          std::cerr << where << ": corners that make no convex quad were accepted\n";
+          ok = false;
+        }
+      }
+      if (!hm::stitcher::isConvexQuad(rectangle) || !hm::stitcher::isConvexQuad(reversed)) {
+        std::cerr << "A convex quad was refused\n";
+        ok = false;
+      }
+    }
+  }
+
+  hm::gpu::FreeDeviceReady(device_out);
+  hm::gpu::FreeDeviceReady(device_half);
+  hm::gpu::FreeDeviceReady(device_packed);
+  return ok;
 }
 
 } // namespace
@@ -417,6 +646,8 @@ int main() {
     std::cerr << "RGB10A2 format validation failed\n";
     ok = false;
   }
+
+  ok = expect_ungraded_quad(stream) && ok;
 
   cudaStreamDestroy(stream);
   hm::gpu::FreeDeviceReady(device_rgba);

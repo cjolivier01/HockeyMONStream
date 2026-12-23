@@ -1084,6 +1084,22 @@ cc_test(
     ], testonly = True),
 )
 
+# The stitcher's bin gives its element the section's private properties after its own settings.
+cc_test(
+    name = "stitcher_bin_private_properties_test",
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["StitcherBinPrivatePropertiesTest.cpp"],
+    args = ["$(location //src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so)"],
+    data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
+    deps = cuda_dependencies("stitcher_bin_private_properties_test", [
+        ":deepstream_apps_common",
+        ":gst_plugin_properties",
+        "@gstreamer",
+        "@yaml-cpp",
+    ], testonly = True),
+)
+
 cc_library(
     name = "player_analytics_bin",
     srcs = ["PlayerAnalyticsBin.cpp"],

@@ -16,6 +16,16 @@ not required. The browser contract and Qt controls read those same keys.
 | `playback.realtime` | Pace interactive playback; archive-only jobs remain unpaced. |
 | `telemetry.enabled` | Initial Program capture selection and managed-job default. |
 
+Who applies the tone follows the stitch precision. An 8-bit stitch leaves the
+panorama untoned and the cropper applies the tone to its own output; a high-bit
+stitch applies it to the panorama in the stitcher. Auto stitches in high bit
+depth when every source is 10-bit or deeper, and the **10-bit / FP16 mode**
+control forces it on or off. The AMD runners are described in `amd-gpu.md`.
+Where a scoreboard reading layout is in use, a high-bit stitch leaves the
+pixels inside the scoreboard's corners untoned: the corners the run starts
+with and, on NVIDIA, the ones selected during it. `scoreboard-readings.md` has
+the rule and the cases it does not cover.
+
 The four `rink.camera.max_speed_ratio_*` / `max_accel_ratio_*` keys remain
 multipliers. They affect translation and resizing before absolute per-box native
 limits. Motion overrides affect translation only, on the selected fast/follower

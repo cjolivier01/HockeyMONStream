@@ -76,6 +76,10 @@ int main(int argc, char** argv) {
     Check(corners.size() == 8, "The polygon is not eight coordinates");
     for (size_t i = 0; i < 8; ++i)
       Check(std::stof(corners[i]) == expected[i], "A polygon coordinate lost precision: " + corners[i]);
+    // Nothing reads this board, so the stitcher tones it with the rest of the panorama.
+    Check(
+        !result->panoramic_readings && result->stitcher.empty(),
+        "Saved corners without a reader changed the stitcher's tone: " + result->stitcher);
 
     result = resolve(
         saved,
@@ -129,6 +133,13 @@ int main(int argc, char** argv) {
         result->panoramic_readings && result->saved_generation == "saved" && entries.at("show-scoreboard") == "0" &&
             entries.count("scoreboard-perspective-polygon"),
         "A hidden board must retain its reading clock and corners");
+    // The reader samples those corners in the panorama, which this runner's stitcher tones. The
+    // stitcher is given the same corners, as its one private entry, to leave them ungraded.
+    const auto ungraded = Entries(result->stitcher);
+    Check(
+        ungraded.size() == 1 &&
+            ungraded.at("scoreboard-ungraded-polygon") == entries.at("scoreboard-perspective-polygon"),
+        "A board read in the panorama must reach the stitcher as the cropper's corners: " + result->stitcher);
     auto missing = YAML::Clone(reading);
     missing["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node();
     missing["rink"]["scoreboard"]["display"] = "generated";
@@ -156,6 +167,44 @@ int main(int argc, char** argv) {
         result->camera && result->saved_generation.empty() && !entries.count("scoreboard-perspective-polygon") &&
             entries.at("show-scoreboard") == "1" && entries.at("scoreboard-projected-width") == "%10",
         "The scoreboard camera's properties changed: " + result->text);
+    // A board read from its own camera is not read in the panorama, with a layout or without.
+    auto camera_reading = YAML::Clone(camera);
+    camera_reading["rink"]["scoreboard"]["readings"]["layout"] = layout.string();
+    const auto read_by_camera = resolve(camera_reading);
+    Check(read_by_camera.ok(), read_by_camera.status().ToString());
+    Check(
+        result->stitcher.empty() && read_by_camera->camera && read_by_camera->stitcher.empty(),
+        "The scoreboard camera's board changed the stitcher's tone");
+
+    // Playback of the panorama alone has no cropper, and its stitcher tones the panorama too. It
+    // gets the entry a Program run gives its stitcher when the corners were saved for the output
+    // it stitches, and none for another output, without a reader or for the scoreboard camera.
+    const auto playback =
+        [&](const YAML::Node& game, const std::string& generation, const std::vector<std::string>& options = {}) {
+          const auto config =
+              hm::config::ResolveProgramConfiguration(baseline, YAML::Node(YAML::NodeType::Map), game, native, options);
+          Check(config.ok(), config.status().ToString());
+          return hm::program::StitchedPlaybackUngradedCorners(*config, directory, 3840, 2160, generation);
+        };
+    const auto program_run = resolve(reading);
+    Check(program_run.ok() && !program_run->stitcher.empty(), "The Program run of the reading game has no entry");
+    Check(
+        playback(reading, "saved") == program_run->stitcher,
+        "Stitched playback of the output the corners were saved for must leave them ungraded as Program does: " +
+            playback(reading, "saved"));
+    Check(
+        playback(reading, "another").empty() && playback(reading, "").empty(),
+        "Stitched playback left corners ungraded that were saved for another stitched output");
+    Check(
+        playback(saved, "saved").empty() && playback(camera_reading, "saved").empty() &&
+            playback(camera_reading, "").empty(),
+        "Stitched playback changed the stitcher's tone for a board that is not read in the panorama");
+    // Settings that stop a Program run do not stop this one: they give it no entry.
+    Check(
+        !resolve(missing).ok() && playback(missing, "saved").empty() &&
+            !resolve(reading, {"rink.scoreboard.resize_filter=nearest"}).ok() &&
+            playback(reading, "saved", {"rink.scoreboard.resize_filter=nearest"}).empty(),
+        "Scoreboard settings a Program run refuses must give stitched playback no entry");
     auto encoded = entries.at("scoreboard-camera");
     while (encoded.size() % 4)
       encoded.push_back('=');

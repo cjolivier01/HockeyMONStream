@@ -75,6 +75,8 @@ struct GstVideoPrep
   gchar* plugin_type;
   gchar* plugin_private_config;
   gchar* scoreboard_perspective_polygon;
+  // Scoreboard corners given to the stitcher while it runs, which it leaves untoned.
+  gchar* scoreboard_ungraded_polygon;
   gchar* scoreboard_position;
   gchar* stitched_output_authorization_id;
   gchar* stitched_output_scoreboard_polygon;
@@ -108,6 +110,7 @@ struct GstVideoPrep
   gboolean shadow_lift_black_point_set;
   gboolean exposure_set;
   gboolean scoreboard_perspective_polygon_set;
+  gboolean scoreboard_ungraded_polygon_set;
   gboolean scoreboard_position_set;
   guint property_set_sequence;
   guint plugin_private_config_sequence;
@@ -124,6 +127,7 @@ struct GstVideoPrep
   guint shadow_lift_black_point_sequence;
   guint exposure_sequence;
   guint scoreboard_perspective_polygon_sequence;
+  guint scoreboard_ungraded_polygon_sequence;
   guint scoreboard_position_sequence;
 
   // GstBufferPool *pool;            /**< Internal buffer pool for output buffers  */

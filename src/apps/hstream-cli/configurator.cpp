@@ -14,6 +14,7 @@
 #include "hstream/src/libs/recording/Database.h"
 #include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
+#include "hstream/src/libs/scoreboard/ScoreboardPolygon.h"
 #include "hstream/src/libs/scoreboard/SourceSegmentClock.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
@@ -6844,11 +6845,53 @@ absl::Status Configurator::configure_stitching_calibration_archive_name(YAML::No
   return absl::OkStatus();
 }
 
+namespace {
+
+// The scoreboard corners the play cropper is launched with, as the text it reads them from, or
+// nothing when it has none or its settings name two that differ. Its bin gives it the section's
+// own key and then a private property, which replaces that. A typed property is set after both,
+// but the element goes by whichever of the typed property and the private settings was set last,
+// and a recorded run that reads the board sets the private ones once more after the bin
+// (prepare_scoreboard_timeline). Typed corners that are not the private ones therefore do not
+// say which the cropper reads. Eight zeros switch the scoreboard off.
+std::string launch_scoreboard_corners(const YAML::Node& cropper) {
+  using Text = std::optional<std::string>;
+  const auto take = [](const YAML::Node& values, Text& text) {
+    if (!values.IsMap())
+      return;
+    for (const auto& entry : values) {
+      if (!entry.first.IsScalar() || !entry.second.IsScalar())
+        continue;
+      std::string key = entry.first.Scalar();
+      std::replace(key.begin(), key.end(), '_', '-');
+      if (key == "scoreboard-perspective-polygon")
+        text = entry.second.Scalar();
+    }
+  };
+  Text in_private, typed;
+  take(cropper, in_private);
+  take(cropper["private-properties"], in_private);
+  take(cropper["properties"], typed);
+  const Text& text = typed ? typed : in_private;
+  if (!text)
+    return {};
+  const std::optional<scoreboard::Polygon> corners = scoreboard::ParsePolygon(*text);
+  if (!corners || scoreboard::IsDisabledPolygon(*corners))
+    return {};
+  if (typed && in_private && scoreboard::ParsePolygon(*in_private) != corners)
+    return {};
+  return *text;
+}
+
+} // namespace
+
 absl::Status Configurator::configure_source_bit_depth(
     YAML::Node& pipeline,
     const std::vector<std::optional<std::string>>& source_video_paths,
     bool stitching_calibration_only,
     hm::ScopedStepTimer* timing) {
+  // Decided below, once the stitch precision is known. A launch without a stitcher has none.
+  stitcher_leaves_scoreboard_untoned_ = false;
   YAML::Node stitcher = pipeline["hmstitcher"];
   if (!stitcher.IsMap()) {
     if (timing)
@@ -7059,6 +7102,30 @@ absl::Status Configurator::configure_source_bit_depth(
       active_properties[spec.native_name] = normalized_value;
       inactive_properties[spec.native_name] = 0;
     }
+  }
+
+  // The scoreboard reader samples the board's corners in the panorama the cropper is given. A
+  // high-bit stitcher has toned that panorama, and the tone clips the board's lamps, so there the
+  // stitcher is told the corners the cropper starts with and leaves them ungraded. An 8-bit run
+  // tones in the cropper, after the reader, and an independent scoreboard camera's picture is not
+  // taken from the panorama. The setting follows from those and has no key of its own. The same
+  // three decide whether the application gives the stitcher corners that are selected later in
+  // the run, so they are kept for it.
+  const char* const ungraded_key = "scoreboard-ungraded-polygon";
+  std::string ungraded_corners;
+  if (high_bit_depth && scoreboard_readings_enabled_) {
+    const std::optional<YAML::Node> camera = get_node(config_, "rink.scoreboard.camera");
+    stitcher_leaves_scoreboard_untoned_ = !(camera && camera->IsMap() && (*camera)["enabled"].as<bool>(false));
+  }
+  if (stitcher_leaves_scoreboard_untoned_)
+    ungraded_corners = launch_scoreboard_corners(cropper);
+  YAML::Node stitcher_private = stitcher["private-properties"];
+  if (!ungraded_corners.empty()) {
+    if (stitcher_private.IsDefined() && !stitcher_private.IsNull() && !stitcher_private.IsMap())
+      return absl::InvalidArgumentError("pipeline.hmstitcher.private-properties must be a map");
+    stitcher["private-properties"][ungraded_key] = ungraded_corners;
+  } else if (stitcher_private.IsMap()) {
+    stitcher_private.remove(ungraded_key);
   }
 
   g_print(

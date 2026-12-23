@@ -17,7 +17,8 @@ cc_library(
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = ["//src/libs/gpu:runtime", "//src/libs/program:scoreboard_reading_property", "//src/libs/program:scoreboard_config",
-            "//src/libs/scoreboard:paused_layout_frame", "//src/libs/scoreboard:readings", "//src/libs/draw_display:scorebug"] + select({
+            "//src/libs/scoreboard:paused_layout_frame", "//src/libs/scoreboard:polygon", "//src/libs/scoreboard:readings",
+            "//src/libs/draw_display:scorebug"] + select({
         "//:use_hip": [
             "//src/libs/common:game_storage",
             "//src/libs/common:person_roles",
@@ -77,6 +78,34 @@ cc_test(
         "//conditions:default": cuda_dependencies("playcropper_runtime_sizing_test", [
             ":playcropper",
             "//src/libs/common:preview_overlay_meta",
+            "//src/libs/stitching",
+            "@deepstream//:deepstream_lib",
+            "@gstreamer",
+            "@local_cuda//:nppc",
+            "@local_cuda//:nppif",
+            "@local_cuda//:nppig",
+            "//toolchains/jetson:cuda_runtime",
+        ], testonly = True),
+    }),
+    copts = [
+        "-x",
+        "c++",
+        "-std=c++17",
+    ],
+    linkopts = select({"//:use_hip": [], "//conditions:default": ["-lnvdsbufferpool"]}),
+)
+
+# The cropper announces the scoreboard selection it makes by itself, as it does one it is asked for.
+cc_test(
+    name = "playcropper_selection_receipt_test",
+    srcs = ["PlayCropperSelectionReceiptTest.cpp"],
+    deps = select({
+        "//:use_hip": [
+            ":playcropper",
+            "//src/libs/stitching",
+        ],
+        "//conditions:default": cuda_dependencies("playcropper_selection_receipt_test", [
+            ":playcropper",
             "//src/libs/stitching",
             "@deepstream//:deepstream_lib",
             "@gstreamer",

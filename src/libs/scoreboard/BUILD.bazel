@@ -103,6 +103,20 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# The text the scoreboard's four corners travel as, for the cropper and the stitcher.
+cc_library(
+    name = "polygon",
+    hdrs = ["ScoreboardPolygon.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "polygon_test",
+    srcs = ["ScoreboardPolygonTest.cpp"],
+    deps = [":polygon"],
+)
+
 cc_library(
     name = "rectangle",
     hdrs = ["ScoreboardRectangle.h"],

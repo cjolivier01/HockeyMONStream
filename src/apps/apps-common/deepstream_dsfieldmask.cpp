@@ -751,6 +751,8 @@ gboolean create_hmstitcher_bin(
       "post-stitch-rotate-degrees",
       static_cast<gdouble>(config->post_stitch_rotate_degrees),
       NULL);
+  // The private properties follow the entries above. The stitcher reads them in order, and takes
+  // `scoreboard-ungraded-polygon` as belonging to the rotation it was given before it.
   private_config = hm::gst::serialize_plugin_properties(config->private_properties, ppc.str());
   g_object_set(G_OBJECT(bin->elem_hmstitcher), "plugin-private-config", private_config.c_str(), NULL);
 

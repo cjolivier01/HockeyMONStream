@@ -73,14 +73,32 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     }
     return ScoreboardCropperProperties{text.str(), true, {}};
   }
-  text << ";scoreboard-perspective-polygon=" << std::setprecision(9);
+  std::ostringstream corners;
+  corners.imbue(std::locale::classic());
+  corners << std::setprecision(9);
   const char* separator = "";
   for (const auto& point : settings.polygon)
     for (const float coordinate : point) {
-      text << separator << coordinate;
+      corners << separator << coordinate;
       separator = ",";
     }
-  return ScoreboardCropperProperties{text.str(), false, settings.generation, !readings->profile.empty()};
+  text << ";scoreboard-perspective-polygon=" << corners.str();
+  ScoreboardCropperProperties result{text.str(), false, settings.generation, !readings->profile.empty()};
+  // The reader samples these corners in the panorama, which this runner's
+  // stitcher has toned. It is given the same corners to leave ungraded.
+  if (result.panoramic_readings)
+    result.stitcher = ";scoreboard-ungraded-polygon=" + corners.str();
+  return result;
+}
+
+std::string StitchedPlaybackUngradedCorners(
+    const config::ProgramConfiguration& config,
+    const std::filesystem::path& game,
+    int output_width,
+    int output_height,
+    const std::string& generation) {
+  const auto program = ResolveScoreboardCropperProperties(config, game, output_width, output_height);
+  return program.ok() && program->saved_generation == generation ? program->stitcher : std::string();
 }
 
 std::string ScoreboardCameraTimelineValue(uint64_t start_ns, int fps_n, int fps_d, uint64_t pairs_on) {

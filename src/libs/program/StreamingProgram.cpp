@@ -268,6 +268,16 @@ ProgramElements AddStitchedPlaybackElements(
   ProgramElements result{};
   result.stitch = Add(graph, gst_element_factory_make("hmstitcher", "hmstitcher0"), "hmstitcher");
   ConfigurePlaybackStitcher(result.stitch, r, rotation);
+  // This stitcher tones the panorama as well. Where the game reads its board
+  // through a layout and the corners were saved for the output stitched here,
+  // they are left as the cameras gave them, as a Program run leaves them: the
+  // Stitched preview and the layout editor's frame then show the board the
+  // reader samples. The entry follows the rotation in the stitcher's settings,
+  // which is the rotation of that output.
+  const auto ungraded = StitchedPlaybackUngradedCorners(
+      r.launch.configuration, r.launch.game, r.program.width, r.program.height, observed.generation);
+  if (!ungraded.empty())
+    AppendPrivateConfig(result.stitch, ungraded);
   g_object_set(result.stitch, "high-bit-depth-output", TRUE, nullptr);
   result.cameras = AttachCameraPreviews(graph, result.stitch, r);
   const bool discard = r.outputs.front().kind == VaProgramSinkKind::kDiscard;
@@ -407,6 +417,13 @@ ProgramElements AddProgramElements(
   Require(
       scoreboard.saved_generation.empty() || scoreboard.saved_generation == observed.generation,
       "The saved scoreboard polygon belongs to another stitched output; select it again");
+  // The reader samples those corners in the panorama, which the stitcher has
+  // toned. Where a reader does, the stitcher is given the corners and leaves
+  // them as the cameras gave them. They belong to the unrotated output this
+  // runner stitches, which is the rotation in force when the stitcher reads
+  // the entry.
+  if (!scoreboard.stitcher.empty())
+    AppendPrivateConfig(stitch, scoreboard.stitcher);
   std::ostringstream crop_properties;
   crop_properties << "transform-object-meta=1;no-crop=" << out.render.no_crop
                   << ";shadow-lift=0;shadow-lift-black-point=0;exposure=0"

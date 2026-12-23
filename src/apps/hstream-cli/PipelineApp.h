@@ -125,6 +125,7 @@ class PipelineApplication {
   unsigned failure_generation_{};
   friend struct PipelineToneControlsTestAccess;
   friend struct PipelineSeekAdmissionTestAccess;
+  friend struct PipelineScoreboardCornersTestAccess;
   // Callback and helper functions.
   static void all_bbox_generated(AppCtx* app_ctx, GstBuffer* buf, NvDsBatchMeta* batch_meta, guint index);
   static void _intr_handler(void* application, int signum);
@@ -220,6 +221,11 @@ class PipelineApplication {
   static gboolean handle_element_message_static(AppCtx* app_ctx, GstMessage* message);
   gboolean handle_element_message(AppCtx* app_ctx, GstMessage* message);
   void remember_scoreboard_selection(AppCtx* app_ctx, GstObject* source, const std::string& epoch);
+  // Gives the stitcher the scoreboard corners the cropper takes during the run, by a selection or
+  // by a command. A stitcher that tones the panorama leaves them untoned. They are recorded for
+  // the stitcher a rebuild creates. Does nothing in a run whose launch would have given its
+  // stitcher no corners.
+  void give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners);
   static void handle_bus_message_static(AppCtx* app_ctx, GstMessage* message);
   void handle_bus_message(AppCtx* app_ctx, GstMessage* message);
   bool try_complete_runtime_seek();

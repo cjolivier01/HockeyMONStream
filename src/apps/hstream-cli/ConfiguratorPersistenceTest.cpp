@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -1511,6 +1512,177 @@ int main() {
         "Calibration tone controls must route through the high-bit stitcher and remain disabled in 8-bit mode");
   } else {
     ok = false;
+  }
+
+  // The scoreboard reader samples the saved corners in the panorama, which a high-bit stitcher has
+  // toned. The stitcher is told those corners, to leave them ungraded, exactly when the launch
+  // stitches in high bit depth, has a reading layout in use, has corners for the cropper to start
+  // with and takes the board from the panorama and not from a camera of its own. A stage that only
+  // stitches has no reader, and is told them as well: its panorama is the one the layout editor
+  // shows. Nothing else sets the property: a value a configuration already holds is replaced where
+  // all four hold and removed where one does not.
+  {
+    struct ScoreboardTone {
+      const char* game;
+      const char* high_bit;
+      // The game's rink.scoreboard, and its pipeline.hmplaycropper where it has one.
+      std::string scoreboard;
+      const char* cropper;
+      bool stitching_only;
+      // The corners the stitcher is given, or null when it is given none.
+      const char* expected;
+      // The game's pipeline.hmstitcher where it has one, and what the refusal says where the
+      // launch is refused.
+      const char* stitcher = nullptr;
+      const char* refused = nullptr;
+    };
+    const std::string corners = "perspective_polygon: [[100, 100], [300, 100], [300, 200], [100, 200]]";
+    const std::string layout = "readings: {layout: city-national}";
+    const char* const saved = "100,100,300,100,300,200,100,200";
+    const ScoreboardTone scoreboard_tones[] = {
+        {"scoreboard-tone", "1", corners + ", " + layout, nullptr, false, saved},
+        {"scoreboard-tone-stitched-only", "1", corners + ", " + layout, nullptr, true, saved},
+        {"scoreboard-tone-eight-bit", "0", corners + ", " + layout, nullptr, false, nullptr},
+        {"scoreboard-tone-no-layout", "1", corners + ", readings: {layout: ~}", nullptr, false, nullptr},
+        {"scoreboard-tone-no-corners", "1", layout, nullptr, false, nullptr},
+        {"scoreboard-tone-corners-off",
+         "1",
+         "perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]], " + layout,
+         nullptr,
+         false,
+         nullptr},
+        {"scoreboard-tone-camera", "1", corners + ", " + layout + ", camera: {enabled: true}", nullptr, false, nullptr},
+        // A private property of the cropper replaces the corners its section names, and is what
+        // the cropper starts with.
+        {"scoreboard-tone-private-corners",
+         "1",
+         corners + ", " + layout,
+         "{private-properties: {scoreboard_perspective_polygon: '5,6,70,6,70,40,5,40'}}",
+         false,
+         "5,6,70,6,70,40,5,40"},
+        {"scoreboard-tone-private-off",
+         "1",
+         corners + ", " + layout,
+         "{private-properties: {scoreboard-perspective-polygon: '0,0,0,0,0,0,0,0'}}",
+         false,
+         nullptr},
+        // The cropper's bin reads its section's key as numbers and takes fewer than eight. Text
+        // that is not four corners must not reach the stitcher, which would refuse the launch.
+        {"scoreboard-tone-short-corners", "1", layout, "{scoreboard-perspective-polygon: '1,2,3,4'}", false, nullptr},
+        // A typed property of the cropper names its corners where nothing else does.
+        {"scoreboard-tone-typed-corners",
+         "1",
+         layout,
+         "{properties: {scoreboard-perspective-polygon: '5,6,70,6,70,40,5,40'}}",
+         false,
+         "5,6,70,6,70,40,5,40"},
+        // The same corners under both spellings are those corners, however each is written.
+        {"scoreboard-tone-typed-same",
+         "1",
+         corners + ", " + layout,
+         "{properties: {scoreboard-perspective-polygon: '100.0,100,300,100,300,200,100,200'}}",
+         false,
+         "100.0,100,300,100,300,200,100,200"},
+        // The element goes by whichever of its typed property and its private settings was set
+        // last, and a recorded run sets the private ones again after the bin. Typed corners that
+        // are not the private ones do not say what the cropper reads: the stitcher is given none.
+        {"scoreboard-tone-typed-differs",
+         "1",
+         corners + ", " + layout,
+         "{properties: {scoreboard-perspective-polygon: '5,6,70,6,70,40,5,40'}}",
+         false,
+         nullptr},
+        {"scoreboard-tone-typed-off",
+         "1",
+         corners + ", " + layout,
+         "{properties: {scoreboard-perspective-polygon: '0,0,0,0,0,0,0,0'}}",
+         false,
+         nullptr},
+        {"scoreboard-tone-typed-over-private-off",
+         "1",
+         layout,
+         "{private-properties: {scoreboard-perspective-polygon: '0,0,0,0,0,0,0,0'}, "
+         "properties: {scoreboard-perspective-polygon: '5,6,70,6,70,40,5,40'}}",
+         false,
+         nullptr},
+        // A stitcher that is switched off stitches nothing, whatever precision the launch asks for.
+        {"scoreboard-tone-stitcher-off", "1", corners + ", " + layout, nullptr, false, nullptr, "{enable: 0}"},
+        // The corners go into the stitcher's private properties, which have to be a map.
+        {"scoreboard-tone-private-not-a-map",
+         "1",
+         corners + ", " + layout,
+         nullptr,
+         false,
+         nullptr,
+         "{private-properties: 5}",
+         "pipeline.hmstitcher.private-properties must be a map"},
+    };
+    // Whether a launch's stitcher leaves the scoreboard untoned at all is the same three
+    // conditions without the corners: the application asks it before it gives the stitcher
+    // corners that are selected during the run. These launches fail one of the three.
+    const std::set<std::string> toned_whole = {
+        "scoreboard-tone-eight-bit",
+        "scoreboard-tone-no-layout",
+        "scoreboard-tone-camera",
+        "scoreboard-tone-stitcher-off"};
+    for (const ScoreboardTone& item : scoreboard_tones) {
+      fs::create_directories(games / item.game / "_hockeymon");
+      std::ofstream settings(games / item.game / "_hockeymon/config.yaml");
+      settings << "rink: {scoreboard: {" << item.scoreboard << "}}\n";
+      if (item.cropper || item.stitcher) {
+        settings << "pipeline: {";
+        if (item.cropper)
+          settings << "hmplaycropper: " << item.cropper << (item.stitcher ? ", " : "");
+        if (item.stitcher)
+          settings << "hmstitcher: " << item.stitcher;
+        settings << "}\n";
+      }
+      settings.close();
+      hm::Configurator configurator(item.game, baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const char* const property = "pipeline.hmstitcher.private-properties.scoreboard-ungraded-polygon";
+      // Every launch starts with a stale value, except the one whose private properties hold none.
+      const bool loaded = configurator.configure().ok() &&
+          configurator.underlay_config("pipeline", mapping_structure_path.string()) &&
+          (item.refused || configurator.apply_config_item(property, "1,2,3,4,5,6,7,8").ok());
+      const absl::Status mapped = loaded ? configurator.apply_supported_baseline_mappings()
+                                         : absl::InternalError("scoreboard tone fixture did not load");
+      const absl::Status routed = mapped.ok() &&
+              configurator.apply_config_item("pipeline.hmstitcher.properties.high-bit-depth", item.high_bit).ok()
+          ? hm::ConfiguratorTestAccess::configure_source_bit_depth(&configurator, item.stitching_only)
+          : mapped;
+      const std::optional<YAML::Node> given = hm::get_node(configurator.config(), property);
+      const bool refused = item.refused && !routed.ok() && routed.message().find(item.refused) != std::string::npos;
+      const bool given_as_expected = item.expected
+          ? given.has_value() && given->IsScalar() && given->Scalar() == item.expected
+          : !given.has_value() || !given->IsDefined();
+      const bool untoned_as_expected =
+          configurator.stitcher_leaves_scoreboard_untoned() == (toned_whole.count(item.game) == 0);
+      const bool as_expected = item.refused ? refused : routed.ok() && given_as_expected && untoned_as_expected;
+      if (!as_expected)
+        std::cerr << item.game << ": status=" << routed << " stitcher corners="
+                  << (given.has_value() && given->IsScalar() ? given->Scalar() : std::string("none"))
+                  << " leaves the scoreboard untoned=" << configurator.stitcher_leaves_scoreboard_untoned() << '\n';
+      ok &= expect(
+          as_expected,
+          "The stitcher must be given the cropper's scoreboard corners exactly when a high-bit stitch has a reading "
+          "layout in use and takes the board from the panorama");
+    }
+    // The answer is each configuration's own. Asked again for an 8-bit stitch, a configurator that
+    // answered for a high-bit one no longer says that its stitcher leaves the scoreboard untoned.
+    {
+      hm::Configurator configurator("scoreboard-tone", baseline_root.string(), hm::Configurator::kUseConfigFileGpu);
+      const auto untoned = [&](const char* high_bit) {
+        return configurator.apply_config_item("pipeline.hmstitcher.properties.high-bit-depth", high_bit).ok() &&
+            hm::ConfiguratorTestAccess::configure_source_bit_depth(&configurator, false).ok() &&
+            configurator.stitcher_leaves_scoreboard_untoned();
+      };
+      const bool loaded = configurator.configure().ok() &&
+          configurator.underlay_config("pipeline", mapping_structure_path.string()) &&
+          configurator.apply_supported_baseline_mappings().ok();
+      ok &= expect(
+          loaded && untoned("1") && !untoned("0") && untoned("1"),
+          "Whether the stitcher leaves the scoreboard untoned must follow the configuration it was last asked for");
+    }
   }
 
   auto calibration_archive = prepare_tone_routing("calibration-archive-name", "0");

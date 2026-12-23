@@ -46,6 +46,7 @@
 #include "hstream/src/libs/draw_display/Watermark.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/ScoreboardReadingProperty.h"
+#include "hstream/src/libs/scoreboard/ScoreboardPolygon.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
@@ -509,19 +510,13 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
 bool PlayCropperPriv::SetScoreboardPerspectiveValue(std::string_view value) {
   if (layout_frame_)
     layout_frame_->Reset("Waiting for a frame with the selected scoreboard corners.");
-  std::vector<std::string> points = absl::StrSplit(value, ',');
-  if (points.size() != 8)
+  const auto corners = scoreboard::ParsePolygon(value);
+  if (!corners)
     return false;
   std::vector<cv::Point2f> parsed_polygon;
-  parsed_polygon.reserve(4);
-  for (size_t i = 0, n = points.size() >> 1; i < n; ++i) {
-    const size_t index = i << 1;
-    float x = 0.0f;
-    float y = 0.0f;
-    if (!parse_finite_float(points[index], &x) || !parse_finite_float(points[index + 1], &y))
-      return false;
-    parsed_polygon.emplace_back(x, y);
-  }
+  parsed_polygon.reserve(corners->size());
+  for (const auto& corner : *corners)
+    parsed_polygon.emplace_back(corner[0], corner[1]);
   if (scoreboard_reader_)
     scoreboard_reader_->Reset();
   scoreboard_perspective_polygion_ = std::move(parsed_polygon);
@@ -1239,7 +1234,9 @@ absl::Status PlayCropperPriv::EnsureScoreboardPerspectiveConfigured(
     return absl::OkStatus(); // Keep draining queued output for EOS finalization.
   HM_RETURN_IF_ERROR(selection);
   HM_RETURN_IF_ERROR(LoadScoreboardPerspectiveFromConfig());
-  if (reselect && m_element) {
+  // The corners in force from this frame on, with the stitched output this frame is of: the
+  // selection the application asked for, and the first one, which the cropper opens by itself.
+  if (m_element) {
     const auto* epoch = stitching::find_stitched_output_generation_meta(frame_meta);
     std::string polygon;
     for (size_t i = 0; i < 4; ++i) {

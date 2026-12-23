@@ -18,6 +18,11 @@ struct ScoreboardCropperProperties {
   // run that stitches another.
   std::string saved_generation;
   bool panoramic_readings{};
+  // The entry for the stitcher's private configuration, led by a semicolon,
+  // where the reader reads the board in the panorama: the saved corners, as
+  // `scoreboard-ungraded-polygon`. The stitcher tones the panorama and leaves
+  // those corners as the cameras gave them. Empty where no reader does.
+  std::string stitcher;
 };
 
 // What the shared play cropper needs to draw this launch's scoreboard, or the
@@ -29,6 +34,19 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     int output_width,
     int output_height,
     const std::string& layout_generation = {});
+
+// The stitcher's private entry for playback of the panorama alone, which has
+// no cropper and reads no board, but whose stitcher tones the panorama too:
+// the `stitcher` entry a Program run of this configuration resolves, when the
+// saved corners belong to the stitched output `generation` names. Empty
+// otherwise, and where the scoreboard's settings do not resolve: they stop a
+// Program run, and must not stop a run that draws no scoreboard.
+std::string StitchedPlaybackUngradedCorners(
+    const config::ProgramConfiguration& config,
+    const std::filesystem::path& game,
+    int output_width,
+    int output_height,
+    const std::string& generation);
 
 // The cropper's `scoreboard-camera-timeline` entry, led by a semicolon: the
 // first picture's frame number on the game's clock, and that clock's rate.

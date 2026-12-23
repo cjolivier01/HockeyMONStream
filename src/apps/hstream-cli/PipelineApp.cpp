@@ -6593,7 +6593,10 @@ bool PipelineApplication::set_element_property_runtime(
     g_printerr("runtime command failed: missing element or property\n");
     return false;
   }
-  if (!hm::pipeline::is_allowlisted_runtime_property(element_name, property_name)) {
+  // The list is of what a command may name. A replay restores what this application recorded,
+  // which is a command the list admitted when it was given, or a setting of the application's
+  // own that no command may name: the scoreboard corners it hands to the stitcher.
+  if (!replaying_runtime_properties_ && !hm::pipeline::is_allowlisted_runtime_property(element_name, property_name)) {
     g_printerr(
         "runtime command failed: property is not live-mutable here: %s.%s\n",
         element_name.c_str(),
@@ -6671,10 +6674,16 @@ bool PipelineApplication::set_element_property_runtime(
         return false;
       }
     }
+    // A command that moved the cropper's scoreboard corners: the stitcher leaves the same corners
+    // untoned. A replay gives each element what was recorded for it.
+    const bool cropper_corners = !replaying_runtime_properties_ && property_name == "scoreboard-perspective-polygon" &&
+        element == app->pipeline.common_elements.hmplaycropper_bin.playcropper;
     gst_object_unref(element);
     if (!replaying_runtime_properties_) {
       commit_runtime_property(element_name, property_name, prepared);
     }
+    if (cropper_corners)
+      give_stitcher_scoreboard_corners(app.get(), prepared.original_value);
     g_print(
         "runtime property %s %s=%s\n", element_name.c_str(), property_name.c_str(), prepared.original_value.c_str());
     return true;
@@ -6696,6 +6705,8 @@ bool PipelineApplication::set_element_properties_runtime(
   };
   struct PendingAssignment {
     GstElement* element{nullptr};
+    // The graph the element is in.
+    AppCtx* app{nullptr};
     std::string element_name;
     std::string property_name;
     PreparedRuntimeProperty prepared;
@@ -6730,9 +6741,11 @@ bool PipelineApplication::set_element_properties_runtime(
       return fail("property-not-live: " + element_name + "." + property_name);
     }
     GstElement* element = nullptr;
+    AppCtx* owner = nullptr;
     for (const auto& app : app_ctx) {
       if (app && app->pipeline.pipeline &&
           (element = gst_bin_get_by_name(GST_BIN(app->pipeline.pipeline), element_name.c_str()))) {
+        owner = app.get();
         break;
       }
     }
@@ -6742,6 +6755,7 @@ bool PipelineApplication::set_element_properties_runtime(
     }
     PendingAssignment assignment;
     assignment.element = element;
+    assignment.app = owner;
     assignment.element_name = element_name;
     assignment.property_name = property_name;
     if (!prepare_runtime_property(element_name, property_name, value, &assignment.prepared)) {
@@ -6825,6 +6839,10 @@ bool PipelineApplication::set_element_properties_runtime(
   for (const PendingAssignment& assignment : pending) {
     if (!replaying_runtime_properties_) {
       commit_runtime_property(assignment.element_name, assignment.property_name, assignment.prepared);
+      // As for a single command: the stitcher follows corners a command gave the cropper.
+      if (assignment.property_name == "scoreboard-perspective-polygon" &&
+          assignment.element == assignment.app->pipeline.common_elements.hmplaycropper_bin.playcropper)
+        give_stitcher_scoreboard_corners(assignment.app, assignment.prepared.original_value);
     }
     if (emit_legacy_ack)
       g_print(
@@ -8881,7 +8899,43 @@ void PipelineApplication::remember_scoreboard_selection(
       assignment.value = hm::stitching::serialize_live_output_epoch(*epoch);
     }
   }
+  // The cropper reads the board at these corners from now on, whether the application asked for
+  // the selection or the cropper opened it by itself in a run that started without corners. A
+  // stitcher that tones the panorama is given them, as a launch gives it corners that were saved
+  // before the run. The checks above are on the frame the corners were selected on: its stitched
+  // output is the saved one, and its authorization is still the stitcher's.
+  give_stitcher_scoreboard_corners(app_ctx, polygon);
   g_print("HSTREAM_SCOREBOARD_SELECTION status=committed generation=%s\n", generation);
+}
+
+void PipelineApplication::give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners) {
+  static constexpr char kElement[] = "hmstitcher0";
+  static constexpr char kProperty[] = "scoreboard-ungraded-polygon";
+  // The configurator decides which stitchers leave the board untoned, for the launch and for this.
+  if (!static_cast<HmApp*>(app_ctx)->configurator().stitcher_leaves_scoreboard_untoned())
+    return;
+  // A running stitcher takes the corners now, for the frames it stitches from here on. One that
+  // was torn down for a rebuild has no element left, and its successor takes them from the record.
+  if (GstElement* stitcher = app_ctx->pipeline.hmstitcher_bin.elem_hmstitcher) {
+    const GParamSpec* spec = g_object_class_find_property(G_OBJECT_GET_CLASS(stitcher), kProperty);
+    if (!spec || G_PARAM_SPEC_VALUE_TYPE(spec) != G_TYPE_STRING) {
+      g_printerr("The stitcher takes no scoreboard corners while it runs\n");
+      return;
+    }
+    g_object_set(G_OBJECT(stitcher), kProperty, corners.c_str(), nullptr);
+    gboolean accepted = FALSE;
+    g_object_get(G_OBJECT(stitcher), "last-property-set-ok", &accepted, nullptr);
+    if (!accepted) {
+      g_printerr("The stitcher refused the selected scoreboard corners: %s\n", corners.c_str());
+      return;
+    }
+  }
+  // Recorded as the cropper's own polygon is, so that the stitcher a seek rebuilds is given them.
+  PreparedRuntimeProperty prepared;
+  if (!prepare_runtime_property(kElement, kProperty, corners, &prepared))
+    return;
+  commit_runtime_property(kElement, kProperty, prepared);
+  g_print("hmstitcher: scoreboard corners to leave untoned: %s\n", corners.c_str());
 }
 
 gboolean PipelineApplication::handle_element_message(AppCtx* app_ctx, GstMessage* message) {

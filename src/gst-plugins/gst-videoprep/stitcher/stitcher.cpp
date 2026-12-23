@@ -214,6 +214,22 @@ bool should_defer_validated_artifact_load_failure(bool one_pass_mode, bool retry
   return one_pass_mode && !retry_already_failed;
 }
 
+std::optional<scoreboard::Polygon> select_ungraded_scoreboard_polygon(
+    const std::optional<LaunchScoreboardPolygon>& given,
+    const stitching::LiveOutputEpoch& epoch) {
+  if (!given)
+    return std::nullopt;
+  std::optional<scoreboard::Polygon> corners;
+  if (!epoch.scoreboard_property_value.empty())
+    corners = scoreboard::ParsePolygon(epoch.scoreboard_property_value);
+  else if (epoch.post_stitch_rotate_degrees == given->post_stitch_rotate_degrees)
+    corners = given->polygon;
+  // Eight zeros, the scoreboard switched off, make no quad either.
+  if (!corners || !isConvexQuad(*corners))
+    return std::nullopt;
+  return corners;
+}
+
 bool OnePassCalibrationCompletionLatch::delivered(const std::string& calibration_scope) const {
   std::lock_guard<std::mutex> lock(mutex_);
   const auto state = state_by_scope_.find(calibration_scope);
@@ -260,6 +276,22 @@ void StitcherPriv::update_live_output_epoch(
     updated->scoreboard_property_value = std::move(*scoreboard_property_value);
   std::shared_ptr<const stitching::LiveOutputEpoch> published = std::move(updated);
   std::atomic_store_explicit(&live_output_epoch_, std::move(published), std::memory_order_release);
+}
+
+const scoreboard::Polygon* StitcherPriv::ungraded_scoreboard_polygon(
+    const std::shared_ptr<const stitching::LiveOutputEpoch>& epoch) {
+  const std::shared_ptr<const LaunchScoreboardPolygon> given =
+      std::atomic_load_explicit(&given_scoreboard_, std::memory_order_acquire);
+  // An epoch and the given corners are each replaced, never changed, so one answer serves every
+  // frame that has the same two. Corners given while frames are converted make a new answer here.
+  if (epoch != ungraded_epoch_ || given != ungraded_given_) {
+    ungraded_epoch_ = epoch;
+    ungraded_given_ = given;
+    ungraded_polygon_ = epoch && given
+        ? select_ungraded_scoreboard_polygon(std::optional<LaunchScoreboardPolygon>(*given), *epoch)
+        : std::nullopt;
+  }
+  return ungraded_polygon_ ? &*ungraded_polygon_ : nullptr;
 }
 
 void StitcherPriv::Shutdown() {
@@ -1917,6 +1949,25 @@ bool StitcherPriv::SetProperty(const Property& prop) {
       return false;
     }
     exposure_.store(static_cast<float>(parsed), std::memory_order_relaxed);
+  } else if (prop.key == "scoreboard-ungraded-polygon") {
+    // A value that is not four corners is refused, and the corners in force stay.
+    const std::optional<scoreboard::Polygon> polygon = scoreboard::ParsePolygon(prop.value);
+    if (!polygon) {
+      std::cerr << "Invalid scoreboard-ungraded-polygon value: " << prop.value << std::endl;
+      return false;
+    }
+    // The corners are in the output the stitcher produces now, at its launch or while it runs: the
+    // rotation in force is theirs. Eight zeros give none, and every frame is toned whole again.
+    // Frames may be converting on another thread, so the new corners are published whole and the
+    // frames' own record of what they last chose is left to them.
+    std::shared_ptr<const LaunchScoreboardPolygon> given;
+    if (!scoreboard::IsDisabledPolygon(*polygon)) {
+      const std::shared_ptr<const stitching::LiveOutputEpoch> epoch =
+          std::atomic_load_explicit(&live_output_epoch_, std::memory_order_acquire);
+      given = std::make_shared<const LaunchScoreboardPolygon>(
+          LaunchScoreboardPolygon{*polygon, epoch ? epoch->post_stitch_rotate_degrees : 0.0});
+    }
+    std::atomic_store_explicit(&given_scoreboard_, std::move(given), std::memory_order_release);
   } else if (prop.key == "cancel-pending-work") {
     calibration_cancelled_.store(true, std::memory_order_release);
     RequestShutdown();
@@ -2694,6 +2745,8 @@ absl::Status StitcherPriv::GenerateOutput(
       stitched_output->planeParams.width[0] = stitched_output->width;
       stitched_output->planeParams.height[0] = stitched_output->height;
       const auto conversion = high_bit_depth_output_ ? convertHalf4ToBgr10A2 : convertHalf4ToRgba8;
+      // The tone is applied here, and whatever reads the scoreboard downstream reads these pixels:
+      // inside its corners they keep the camera's tones.
       HM_RETURN_IF_ERROR(to_status(conversion(
           high_bit_canvas->data(),
           high_bit_canvas->pitch(),
@@ -2704,7 +2757,8 @@ absl::Status StitcherPriv::GenerateOutput(
           shadow_lift_percent_.load(std::memory_order_relaxed),
           lift_shadow_black_point_.load(std::memory_order_relaxed),
           exposure_.load(std::memory_order_relaxed),
-          cuda_stream_)));
+          cuda_stream_,
+          ungraded_scoreboard_polygon(output_epoch))));
       // Cache owned output; borrowed scratch stays local.
       if (high_bit_canvas->owns_memory())
         high_bit_canvas_ = std::move(high_bit_canvas);

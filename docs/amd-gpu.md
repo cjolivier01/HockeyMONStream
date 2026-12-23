@@ -1470,6 +1470,18 @@ frame after a jump. Calibration-only playback currently accepts RENDER and FAKE.
 archive in the desktop prevents that launch. Stitched archive output in this mode,
 live Program rotation, and scoreboard polygon selection remain open.
 
+Stitched playback stitches in high bit depth whatever the sources are, and its
+stitcher applies the tone to the panorama. Where a scoreboard reading layout is
+in use and the game's corners were saved for the output this playback
+stitches, it gives the stitcher those corners as `scoreboard-ungraded-polygon`
+and the board keeps the cameras' tones, as in the NVIDIA stitched-only stage.
+The Stitched preview and the layout editor's frame then show the board a
+Program run reads. That output has the saved rotation, where Program's has
+none. With a rotation the two are different outputs and saved corners belong
+to one of them: corners saved for Program's leave the board toned here.
+Scoreboard settings a Program run refuses also leave it toned, and do not stop
+playback.
+
 A Qt Save on a private, completed 14-chapter recording requested a −1.25°
 pitch adjustment. The shipped CLI applied the saved edit on the Radeon 780M
 and RX 9060 XT. Both runs kept all 159 control points, the input project and
@@ -2923,7 +2935,21 @@ This runner stitches in high bit depth, and the tone controls are the
 stitcher's there, as in the NVIDIA configurator: the shadow lift and the
 exposure are applied to the panorama once, reach the Program picture and the
 stitched archive alike, and the cropper is given none. The detector then sees
-the toned panorama, as it does behind the NVIDIA high-bit stitcher.
+the toned panorama, as it does behind the NVIDIA high-bit stitcher. Where the
+run reads the scoreboard from its saved corners in the panorama, the runner
+gives the stitcher those corners as `scoreboard-ungraded-polygon` and the
+stitcher leaves the pixels inside them untoned, as the NVIDIA configurator
+arranges for a high-bit run; `scoreboard-readings.md` says why. Stitched
+playback gives its stitcher the same entry, as described with that mode.
+`scoreboard_cropper_properties_test` holds both entries' text and conditions.
+The stitcher also takes that setting while it runs, through its element's
+`scoreboard-ungraded-polygon` property. Neither AMD runner sets it then,
+because neither has a scoreboard selection during a run, and `@set-property`
+does not admit it: it is not in `RuntimePropertyAllowlist.h`.
+On an RX 9060 XT the board the streaming runner sampled in a Program run of
+`blackhawks-e1`, and the board in that game's Stitched playback, had 2.45%
+and 2.36% of their values at 250 or more, as the untoned board has on NVIDIA
+(2.37%); a toned one has 4.21%.
 
 The archive's size is the panorama's shape inside the selected VA HEVC
 encoder's bounds, even, and never larger than the panorama: the runner asks
