@@ -177,6 +177,9 @@ __device__ void classify_dot(const uchar4* board, int width, int height, Reading
 }
 constexpr int kNoAnchor = -999999;
 
+__device__ bool inside(ReadingCell cell, int dx, int dy, int w, int h) {
+  return cell.x + dx >= 0 && cell.y + dy >= 0 && cell.x + dx + cell.w <= w && cell.y + dy + cell.h <= h;
+}
 __device__ int lamp_light(const uchar4* board, int w, int h, int x, int y) {
   const uchar4 p = board[bound(y, h) * w + bound(x, w)];
   return (p.x * p.x + p.y * p.y + p.z * p.z + 382) / 765;
@@ -204,6 +207,16 @@ __device__ bool has_stroke(const uchar4* board, int w, int h, ReadingCell blank,
   return grid(8, 2) > ceiling || grid(3, 5) > ceiling || grid(13, 5) > ceiling || grid(8, 8) > ceiling ||
       grid(3, 11) > ceiling || grid(13, 11) > ceiling || grid(8, 14) > ceiling;
 }
+// A colon anchors where both of its lamps are on the board and lit.
+__device__ int colon_score(const uchar4* board, int w, int h, ReadingCell upper, ReadingCell lower, int dx, int dy) {
+  if (!inside(upper, dx, dy, w, h) || !inside(lower, dx, dy, w, h))
+    return kNoAnchor;
+  const int first = lamp_contrast(board, w, h, upper, dx, dy);
+  if (first < 48)
+    return kNoAnchor;
+  const int second = lamp_contrast(board, w, h, lower, dx, dy);
+  return second >= 48 ? 5 * (first + second) + 2 * min(first, second) : kNoAnchor;
+}
 __global__ void registration_scores(
     const uchar4* board,
     int w,
@@ -218,27 +231,29 @@ __global__ void registration_scores(
   int best = kNoAnchor;
   for (int i = 0; i < anchors.count; ++i) {
     const auto& format = anchors.formats[i];
-    const int first = lamp_contrast(board, w, h, cells[format.dots[0]], dx, dy);
+    const auto upper = cells[format.dots[0]];
+    if (format.dot_count == 2) {
+      best = max(best, colon_score(board, w, h, upper, cells[format.dots[1]], dx, dy));
+      continue;
+    }
+    if (!inside(upper, dx, dy, w, h))
+      continue;
+    const int first = lamp_contrast(board, w, h, upper, dx, dy);
     if (first < 48)
       continue;
-    if (format.dot_count == 2) {
-      const int second = lamp_contrast(board, w, h, cells[format.dots[1]], dx, dy);
-      if (second >= 48)
-        best = max(best, 5 * (first + second) + 2 * min(first, second));
-    } else {
-      bool blank = true;
-      for (int j = 0; j < format.blank_count && blank; ++j)
-        blank = !has_stroke(board, w, h, cells[format.blanks[j]], dx, dy);
-      if (blank)
-        best = max(best, 9 * first);
+    bool blank = true;
+    for (int j = 0; j < format.blank_count && blank; ++j) {
+      const auto spare = cells[format.blanks[j]];
+      blank = inside(spare, dx, dy, w, h) && !has_stroke(board, w, h, spare, dx, dy);
     }
+    if (blank)
+      best = max(best, 9 * first);
   }
   scores[index] = best;
 }
 // Every thread uses the same total order: strength, distance from nominal,
-// then row and column. Repeated punctuation must have a distinct winning peak.
-__global__ void choose_registration(const int* scores, int radius, int* offset) {
-  __shared__ int indices[kThreads];
+// then row and column.
+__device__ int strongest(const int* scores, int radius, int* indices) {
   const int lane = threadIdx.x, side = 2 * radius + 1;
   const auto rank = [&](int i) {
     const int dx = i % side - radius, dy = i / side - radius;
@@ -262,7 +277,13 @@ __global__ void choose_registration(const int* scores, int radius, int* offset) 
       indices[lane] = better(indices[lane], indices[lane + stride]);
     __syncthreads();
   }
-  const int peak = indices[0], x = peak % side, y = peak / side;
+  return indices[0];
+}
+// Repeated punctuation must have a distinct winning peak.
+__global__ void choose_registration(const int* scores, int radius, int* offset, int* found) {
+  __shared__ int indices[kThreads];
+  const int lane = threadIdx.x, side = 2 * radius + 1;
+  const int peak = strongest(scores, radius, indices), x = peak % side, y = peak / side;
   int runner = kNoAnchor;
   for (int i = lane; i < side * side; i += kThreads)
     if (max(abs(i % side - x), abs(i / side - y)) >= 7)
@@ -279,26 +300,118 @@ __global__ void choose_registration(const int* scores, int radius, int* offset) 
     const bool accept = scores[peak] > 0 && (scores[peak] - indices[0]) * 8 >= scores[peak];
     offset[0] = accept ? x - radius : 0;
     offset[1] = accept ? y - radius : 0;
+    *found = accept;
+  }
+}
+// A corner picked a few pixels off moves the small digits at the edge of the
+// board out of their cells. One block for each field with a colon of its own
+// finds that colon near the game clock's offset, by the game clock's colon
+// score and order and without its runner-up test. With a dark colon every
+// score is equal and the nearest translation, none, wins.
+constexpr int kLocalRadius = 8, kLocalSide = 2 * kLocalRadius + 1;
+__global__ void local_registration(
+    const uchar4* board,
+    int w,
+    int h,
+    const ReadingCell* cells,
+    ClockRegistration anchors,
+    int* offsets,
+    int* found) {
+  __shared__ int scores[kLocalSide * kLocalSide];
+  __shared__ int indices[kThreads];
+  // Without a game clock lamp to register on, the search is around the saved cells.
+  const int gx = anchors.count ? offsets[0] : 0, gy = anchors.count ? offsets[1] : 0;
+  const auto upper = cells[anchors.locals[blockIdx.x][0]], lower = cells[anchors.locals[blockIdx.x][1]];
+  for (int i = threadIdx.x; i < kLocalSide * kLocalSide; i += kThreads)
+    scores[i] =
+        colon_score(board, w, h, upper, lower, gx + i % kLocalSide - kLocalRadius, gy + i / kLocalSide - kLocalRadius);
+  __syncthreads();
+  const int peak = strongest(scores, kLocalRadius, indices);
+  if (threadIdx.x == 0) {
+    offsets[2 * blockIdx.x + 2] = gx + peak % kLocalSide - kLocalRadius;
+    offsets[2 * blockIdx.x + 3] = gy + peak / kLocalSide - kLocalRadius;
+    if (!anchors.count && blockIdx.x == 0)
+      offsets[0] = offsets[1] = *found = 0;
   }
 }
 
+// Moves a cell with its anchor to where it is read. False when that takes it
+// off the board.
+__device__ bool placed(ReadingCell& cell, const int* offsets, int w, int h) {
+  if (offsets) {
+    const int* offset = offsets + 2 * cell.anchor;
+    if (!inside(cell, offset[0], offset[1], w, h))
+      return false;
+    cell.x += offset[0];
+    cell.y += offset[1];
+  }
+  return true;
+}
+// A digit cell's strength, for the decode to compare with its neighbours: how
+// bright the strongest segment of its centre sample is, before the holes'
+// median is taken off.
+__device__ uint8_t cell_strength(const float* levels) {
+  float peak = 0;
+  for (int i = 0; i < 7; ++i)
+    peak = fmaxf(peak, levels[i]);
+  return min(255, rounded(peak));
+}
+// The strengths of a board of red LEDs in the camera's light, from the pixels
+// as they are. Its digits are read by their red light alone, and
+// classify_kernel measures their strengths in that light. A white reflection
+// takes most of a lit segment's red light and adds to the camera's, so neither
+// strength compares a cell under one with a clear cell: the decode takes both.
+__global__ void strength_kernel(
+    const uchar4* board,
+    int w,
+    int h,
+    const ReadingCell* cells,
+    const int* offsets,
+    uint8_t* seen) {
+  __shared__ float light[kPixels];
+  __shared__ float levels[7];
+  auto cell = cells[blockIdx.x];
+  const bool on_board = placed(cell, offsets, w, h);
+  if (!on_board || cell.dot) {
+    if (threadIdx.x == 0)
+      seen[blockIdx.x] = on_board ? 0 : kOffBoard;
+    return;
+  }
+  for (int i = threadIdx.x; i < kPixels; i += blockDim.x)
+    light[i] = brightness(normalized(board, w, h, cell, i % kWidth, i / kWidth, 0, 0));
+  __syncthreads();
+  if (threadIdx.x < 7)
+    levels[threadIdx.x] = segment(light, threadIdx.x);
+  __syncthreads();
+  if (threadIdx.x == 0)
+    seen[blockIdx.x] = cell_strength(levels);
+}
+// A cell's strength in the light it is read by, and in the camera's where that
+// is the same light.
+__device__ void put_strength(uint8_t* strength, uint8_t* seen, int cell, uint8_t value) {
+  strength[cell] = value;
+  if (seen)
+    seen[cell] = value;
+}
+// `seen` is null when strength_kernel has measured the camera's light already.
 __global__ void classify_kernel(
     const uchar4* board,
     int w,
     int h,
     const ReadingCell* cells,
-    const int* offset,
-    int8_t* output) {
+    const int* offsets,
+    int8_t* output,
+    uint8_t* strength,
+    uint8_t* seen) {
   __shared__ Scratch s;
   auto cell = cells[blockIdx.x];
-  if (offset) {
-    cell.x += offset[0];
-    cell.y += offset[1];
-    if (cell.x < 0 || cell.y < 0 || cell.x + cell.w > w || cell.y + cell.h > h) {
-      if (threadIdx.x == 0)
-        output[blockIdx.x] = kUnreadable;
-      return;
-    }
+  const bool on_board = placed(cell, offsets, w, h);
+  if (threadIdx.x == 0)
+    put_strength(strength, seen, blockIdx.x, on_board ? 0 : kOffBoard);
+  if (!on_board) {
+    if (threadIdx.x == 0)
+      output[blockIdx.x] = kUnreadable;
+    return;
   }
   if (cell.dot) {
     classify_dot(board, w, h, cell, s, output + blockIdx.x);
@@ -321,6 +434,10 @@ __global__ void classify_kernel(
       }
     }
     __syncthreads();
+    // The centre sample's segments before the holes' median is taken off:
+    // the cell's strength.
+    if (sample == 0 && threadIdx.x < 7)
+      s.levels[threadIdx.x] = segment(s.light, threadIdx.x);
     if (threadIdx.x < 3)
       s.floor[threadIdx.x] = percentile(s.hist[threadIdx.x], 96, .5f);
     // Retain the sub-code brightness of the dark gaps. Rounding it to an
@@ -336,6 +453,8 @@ __global__ void classify_kernel(
     if (threadIdx.x == 0)
       s.dark_pixels = 0;
     clear_hist(s);
+    if (sample == 0 && threadIdx.x == 0)
+      put_strength(strength, seen, blockIdx.x, cell_strength(s.levels));
     for (int i = threadIdx.x; i < kPixels; i += blockDim.x) {
       add_rgb(s, s.rgb[i]);
       s.light[i] -= (s.middle[0] + s.middle[1]) * .5f;
@@ -423,29 +542,46 @@ cudaError_t ClassifyCells(
     const ClockRegistration& registration,
     int* registration_scratch,
     int8_t* result,
+    uint8_t* strength,
     cudaStream_t stream) {
-  int* offset = nullptr;
+  const int n = RegistrationScores(registration);
+  int* offsets = RegistrationScratch(registration) ? registration_scratch + n : nullptr;
+  int* found = offsets ? registration_scratch + RegistrationFound(registration) : nullptr;
   if (registration.count) {
-    const int side = 2 * registration.radius + 1, n = side * side;
-    offset = registration_scratch + n;
     registration_scores<<<(n + kThreads - 1) / kThreads, kThreads, 0, stream>>>(
         board, width, height, cells, registration, registration_scratch);
     auto status = cudaGetLastError();
     if (status != cudaSuccess)
       return status;
-    choose_registration<<<1, kThreads, 0, stream>>>(registration_scratch, registration.radius, offset);
+    choose_registration<<<1, kThreads, 0, stream>>>(registration_scratch, registration.radius, offsets, found);
     status = cudaGetLastError();
     if (status != cudaSuccess)
       return status;
   }
-  if (red_only) {
-    const int pixels = width * height;
-    isolate_red<<<(pixels + 255) / 256, 256, 0, stream>>>(board, pixels);
+  // Like the game clock's lamps, a field's own are found before the red isolation.
+  if (registration.local_count) {
+    local_registration<<<registration.local_count, kThreads, 0, stream>>>(
+        board, width, height, cells, registration, offsets, found);
     const auto status = cudaGetLastError();
     if (status != cudaSuccess)
       return status;
   }
-  classify_kernel<<<count, kThreads, 0, stream>>>(board, width, height, cells, offset, result);
+  // Each cell's strength in the camera's light follows its strength in the light it is read by.
+  uint8_t* seen = strength + count;
+  if (red_only) {
+    // The camera's light is the board as it is, before only its red light is kept.
+    strength_kernel<<<count, kThreads, 0, stream>>>(board, width, height, cells, offsets, seen);
+    auto status = cudaGetLastError();
+    if (status != cudaSuccess)
+      return status;
+    const int pixels = width * height;
+    isolate_red<<<(pixels + 255) / 256, 256, 0, stream>>>(board, pixels);
+    status = cudaGetLastError();
+    if (status != cudaSuccess)
+      return status;
+  }
+  classify_kernel<<<count, kThreads, 0, stream>>>(
+      board, width, height, cells, offsets, result, strength, red_only ? nullptr : seen);
   return cudaGetLastError();
 }
 } // namespace hm::scoreboard

@@ -313,6 +313,7 @@ cc_library(
     deps = [
         ":plan",
         ":reading_fields",
+        ":reading_filter",
         "//src/libs/runtime_worker:json",
         ":reading_kernel",
         ":reading_kernel_headers",
@@ -339,6 +340,31 @@ cc_test(
     name = "reading_fields_test",
     srcs = ["ReadingFieldsTest.cpp"],
     deps = [":readings", "//src/libs/runtime_worker:json", "@yaml-cpp"],
+)
+
+# What the reader publishes of its reads, on the CPU alone. The offline reader has the same filter in
+# //scripts, and both tests replay the recorded reads below.
+cc_library(
+    name = "reading_filter",
+    srcs = ["ReadingFilter.cpp"],
+    hdrs = ["ReadingFilter.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "reading_filter_vectors",
+    srcs = glob(["testdata/reading_filter/*.json"]),
+    visibility = ["//scripts:__pkg__"],
+)
+
+cc_test(
+    name = "reading_filter_test",
+    size = "small",
+    srcs = ["ReadingFilterTest.cpp"],
+    args = ["$(locations :reading_filter_vectors)"],
+    data = [":reading_filter_vectors"],
+    deps = [":reading_filter", "//src/libs/runtime_worker:json"],
 )
 
 cc_library(

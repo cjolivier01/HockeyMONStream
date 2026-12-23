@@ -77,6 +77,18 @@ class LayoutInstallTest(unittest.TestCase):
     def install(self, package):
         self.dpkg("--install", package)
 
+    def test_registration_upgrade_keeps_local_fields_and_conflicting_radius(self):
+        base = sample("Arena", home_score=10, away_score=80)
+        local = sample("Arena", home_score=14, away_score=80)
+        incoming = {**base, "clock_registration_radius": 18}
+        updated, conflicts = merge_profile(base, local, incoming)
+        self.assertEqual(updated, {**local, "clock_registration_radius": 18})
+        self.assertEqual(conflicts, [])
+        custom = {**local, "clock_registration_radius": 7}
+        updated, conflicts = merge_profile(base, custom, incoming)
+        self.assertEqual(updated, custom)
+        self.assertEqual(conflicts, ["clock_registration_radius"])
+
     def test_fresh_package_publishes_all_shipped_profiles(self):
         source = SCRIPTS.parent / "configs/scoreboard-layouts"
         layouts = {p.stem: p.read_bytes() for p in source.glob("*.json")}

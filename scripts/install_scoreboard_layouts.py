@@ -39,7 +39,7 @@ def merge_profile(base, local, incoming):
         return ours
 
     result = {}
-    for key in ("name", "schema", "illumination"):
+    for key in ("name", "schema", "illumination", "clock_registration_radius"):
         value = choose(key, base.get(key, missing), local.get(key, missing), incoming.get(key, missing))
         if value is not missing:
             result[key] = value

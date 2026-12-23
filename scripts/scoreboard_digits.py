@@ -1,9 +1,11 @@
 """Read calibrated, illuminated seven-segment displays from a rectified BGR image."""
 
 if __package__:
-    from .scoreboard_layout_catalog import Layout, size_pair
+    from .scoreboard_layout_catalog import Display, Layout, size_pair
+    from .scoreboard_registration import clock_offset, field_offsets
 else:
-    from scoreboard_layout_catalog import Layout, size_pair
+    from scoreboard_layout_catalog import Display, Layout, size_pair
+    from scoreboard_registration import clock_offset, field_offsets
 
 import cv2
 import numpy as np
@@ -64,12 +66,24 @@ def classify_cell(cell):
     return gap, glyph
 
 
-def classify_strokes(light):
+def segment_levels(light):
     levels = []
     for i, (x, y, r, t) in enumerate(WINDOWS):
         lines = light[y:t, x:r].mean(axis=1 if i in (0, 3, 6) else 0)
         levels.append(np.convolve(lines, [0.25, 0.5, 0.25], mode="valid").max())
-    levels = np.array(levels)
+    return np.array(levels)
+
+
+def cell_strength(cell):
+    # How bright the cell's strongest segment is, 0..255, before the holes'
+    # median is taken off: an unlit digit beside a lit one is not dark, but it
+    # is far dimmer than its neighbour.
+    light = np.mean(np.square(cell.astype(np.float32)), axis=2) / 255
+    return min(255, int(np.floor(segment_levels(light).max() + 0.5)))
+
+
+def classify_strokes(light):
+    levels = segment_levels(light)
     peak = levels.max()
     if peak < 14:
         return (1, "") if np.percentile(light, 94) < 14 else (0, None)
@@ -88,26 +102,37 @@ def classify_strokes(light):
     return gap, glyph
 
 
-def digit(image, rect):
+def digit(image, rect, original=None):
+    """Read one cell: its numeral ("" when blank, None when unknown) and its two strengths.
+
+    The first strength is in the light the cell is read by, the second in the
+    camera's. A board of red LEDs gives `original`, the board before only its
+    red light was kept, for the second. On any other board the two are equal.
+    """
     # Sample slightly either side of the calibrated center. Two plausible
     # digits at nearly the same contrast are less useful than an unknown.
     x, y, w, h = rect
     candidates = {}
     for dx, dy in ((0, 0), (-0.09, 0), (0.09, 0), (0, -0.05), (0, 0.05)):
         center = (x + (w - 1) / 2 + dx * w, y + (h - 1) / 2 + dy * h)
-        cell = cv2.getRectSubPix(image, (w, h), center)
-        gap, glyph = classify_cell(cv2.resize(cell, (32, 48)))
+        cell = cv2.resize(cv2.getRectSubPix(image, (w, h), center), (32, 48))
+        if dx == dy == 0:
+            strength = seen = cell_strength(cell)
+            if original is not None:
+                seen = cell_strength(cv2.resize(cv2.getRectSubPix(original, (w, h), center), (32, 48)))
+            strengths = strength, seen
+        gap, glyph = classify_cell(cell)
         if glyph == "":
             if dx == dy == 0:
-                return ""
+                return "", strengths
         elif glyph is not None:
             candidates[glyph] = max(candidates.get(glyph, 0), gap)
     ranked = sorted(candidates, key=candidates.get, reverse=True)
     if not ranked or (len(ranked) > 1 and candidates[ranked[0]] - candidates[ranked[1]] < 0.16):
-        return None
+        return None, strengths
     if ranked[0] == "1" and right_edge_glow(image, rect):
-        return ""
-    return ranked[0]
+        return "", strengths
+    return ranked[0], strengths
 
 
 def right_edge_glow(image, rect):
@@ -137,12 +162,48 @@ def lit_dot(image, rect):
     return np.percentile(contrast, 65) >= 28
 
 
-def read_display(image, display):
+def blank_dim_digits(display, cells):
+    # An unlit digit left of a lit one is not dark: the lit one's glow and
+    # things in front of the board reach it, and it reads unknown or, now and
+    # then, as a numeral. Under half the brightness of the next numeral it is blank.
+    #
+    # A cell has two strengths, in the light it is read by and in the camera's.
+    # They are one number except on a board of red LEDs. There a white
+    # reflection takes most of a lit digit's red light and adds to the
+    # camera's, so under one a lit digit is dim by its red light, and a clear
+    # lit digit is dim in the camera's light beside a cell under one. A cell is
+    # blank only when both strengths put it under half. When they disagree it
+    # is unknown.
+    for position, box in enumerate(display.digits[:-1]):
+        glyph, strengths = cells[box]
+        if glyph == "":
+            continue
+        lit = next((cells[other][1] for other in display.digits[position + 1 :] if cells[other][0]), None)
+        if lit is None:
+            break
+        dim = [2 * strength < other for strength, other in zip(strengths, lit)]
+        if dim[0] != dim[1]:
+            cells[box] = None, strengths
+        if not all(dim):
+            break
+        cells[box] = "", strengths
+    # An unused digit has no fixed neighbour: it is blank under half of the
+    # dimmest numeral, in both lights.
+    lit = [strengths for glyph, strengths in map(cells.get, display.digits) if glyph]
+    for box in display.blank_digits:
+        strengths = cells[box][1]
+        if lit and all(2 * strength < min(others) for strength, others in zip(strengths, zip(*lit))):
+            cells[box] = "", strengths
+
+
+def read_display(image, display, original=None):
     if not all(lit_dot(image, box) for box in display.dots) or any(lit_dot(image, box) for box in display.dark_dots):
         return None
-    if any(digit(image, box) != "" for box in display.blank_digits):
+    cells = {box: digit(image, box, original) for box in display.digits + display.blank_digits}
+    blank_dim_digits(display, cells)
+    if any(cells[box][0] != "" for box in display.blank_digits):
         return None
-    digits = [digit(image, box) for box in display.digits]
+    digits = [cells[box][0] for box in display.digits]
     if None in digits:
         return None
     if display.pattern == "number":
@@ -166,9 +227,30 @@ def read_display(image, display):
     return {"display": prefix + delimiter + suffix, "milliseconds": milliseconds}
 
 
-def read_fields(image, layout):
+def shifted_display(display, offset, size):
+    dx, dy = offset
+    groups = []
+    for rects in (display.digits, display.dots, display.dark_dots, display.blank_digits):
+        result = []
+        for x, y, w, h in rects:
+            x, y = x + dx, y + dy
+            if x < 0 or y < 0 or x + w > size[0] or y + h > size[1]:
+                return None
+            result.append((x, y, w, h))
+        groups.append(tuple(result))
+    return Display(display.pattern, *groups)
+
+
+def read_fields(image, layout, *, offset=None):
+    if offset is None:
+        offset = clock_offset(image, layout)
+    # Like the game clock's lamps, a field's own are found before the red isolation.
+    offsets = field_offsets(image, layout, offset)
+    original = None
     if layout.red_only:
         # The rink glass reflects white light across this board's red segments.
+        # How bright a cell is in the camera's light comes from the board as it is.
+        original = image
         blue, green, red = cv2.split(image)
         excess = cv2.subtract(red, cv2.max(blue, green))
         # Keep the LED brightness once red clearly dominates the other channels.
@@ -176,6 +258,9 @@ def read_fields(image, layout):
         image = cv2.cvtColor(signal, cv2.COLOR_GRAY2BGR)
     fields = {}
     for name, formats in layout.fields.items():
-        readings = [reading for fmt in formats if (reading := read_display(image, fmt)) is not None]
+        shift = offsets.get(name, offset)
+        if shift != (0, 0):
+            formats = filter(None, (shifted_display(fmt, shift, layout.size) for fmt in formats))
+        readings = [reading for fmt in formats if (reading := read_display(image, fmt, original)) is not None]
         fields[name] = readings[0] if len(readings) == 1 else None
     return fields

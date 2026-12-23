@@ -6,10 +6,13 @@ import json
 from fractions import Fraction
 from pathlib import Path
 
+from scoreboard_reading_filter import ReadingFilter
+
 try:
     import cv2
     import numpy as np
-    from scoreboard_digits import Layout, read_fields, size_pair
+    from scoreboard_digits import Layout, clock_offset, field_offsets, read_fields, size_pair
+    from scoreboard_registration import clock_registration
 except ImportError as exc:
     raise SystemExit(f"read_scoreboard requires NumPy and OpenCV (python3-numpy and python3-opencv): {exc}") from exc
 
@@ -91,7 +94,9 @@ class Board:
         )
 
 
-def due_frames(frames, interval_ms, expected_size):
+def frames_to_read(frames, interval_ms, expected_size, wants):
+    """Yield (elapsed nanoseconds, whether a sample is due, frame) for the frames to read:
+    those at which a sample is due, and those between them that wants(time_ns) asks for."""
     origin = previous = None
     due = Fraction(0)
     for frame in frames:
@@ -102,16 +107,22 @@ def due_frames(frames, interval_ms, expected_size):
         pts = frame.pts * frame.time_base
         if previous is not None and pts < previous:
             raise ValueError("video presentation timestamp went backwards")
+        repeated = pts == previous
         previous = pts
         if origin is None:
             origin = pts
         elapsed_ms = (pts - origin) * 1000
-        if elapsed_ms >= due:
-            yield int(elapsed_ms * 1_000_000), frame
+        time_ns = int(elapsed_ms * 1_000_000)
+        sample = elapsed_ms >= due
+        if sample:
             due = (elapsed_ms // interval_ms + 1) * interval_ms
+        # The filter counts its reads, so a frame that repeats a timestamp is not read again.
+        if sample or (not repeated and wants(time_ns)):
+            yield time_ns, sample, frame
 
 
-def samples(path, interval_ms, inspect):
+def samples(path, interval_ms, inspect, wants):
+    """Yield (time_ns, due, image) for each frame to read. A still has no time and is due."""
     if not path.is_file():
         raise ValueError(f"input must be a local media file: {path}")
     if path.suffix.lower() in (".png", ".jpg", ".jpeg"):
@@ -120,7 +131,7 @@ def samples(path, interval_ms, inspect):
         image = cv2.imread(str(path), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
         if image is None:
             raise ValueError(f"cannot decode image: {path}")
-        yield None, image
+        yield None, True, image
         return
 
     if not inspect and interval_ms is None:
@@ -136,21 +147,26 @@ def samples(path, interval_ms, inspect):
         stream = source.streams.video[0]
         size = (stream.codec_context.width, stream.codec_context.height)
         stream.codec_context.options = {"err_detect": "explode"}
-        for time_ns, frame in due_frames(source.decode(stream), interval_ms or 1, size):
-            yield time_ns, frame.to_ndarray(format="bgr24")
+        for time_ns, due, frame in frames_to_read(source.decode(stream), interval_ms or 1, size, wants):
+            yield time_ns, due, frame.to_ndarray(format="bgr24")
 
 
 def inspect_image(path, board, layout):
     if layout:
+        offset = clock_offset(board, layout)
+        offsets = field_offsets(board, layout, offset)
         marked = board.copy()
         labels = []
         for index, (name, formats) in enumerate(layout.fields.items(), start=1):
+            # Where the reader samples this field: at the game clock's offset, or at its own colon's.
+            dx, dy = offsets.get(name, offset)
             color = ((0, 255, 255), (255, 190, 0), (100, 255, 100))[index % 3]
             for fmt in formats:
                 for x, y, w, h in (*fmt.digits, *fmt.dots, *fmt.dark_dots, *fmt.blank_digits):
+                    x, y = x + dx, y + dy
                     cv2.rectangle(marked, (x, y), (x + w - 1, y + h - 1), color, 1)
             x, y = formats[0].digits[0][:2]
-            cv2.putText(marked, str(index), (x, max(10, y)), cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
+            cv2.putText(marked, str(index), (x + dx, max(10, y + dy)), cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1)
             labels.append((f"{index}  {name}", color))
         legend = np.zeros((20 * len(labels) + 5, max(280, board.shape[1]), 3), dtype=np.uint8)
         for i, (label, color) in enumerate(labels):
@@ -166,6 +182,30 @@ def inspect_image(path, board, layout):
         output.write(encoded.tobytes())
 
 
+def display_texts(fields):
+    """What each field shows, as the filter compares it: a number's digits or a clock's display."""
+    texts = {}
+    for name, value in fields.items():
+        if isinstance(value, dict):
+            value = value["display"]
+        texts[name] = None if value is None else str(value)
+    return texts
+
+
+def field_values(texts):
+    """Published texts as a record's values: an integer, or a clock's display with its milliseconds."""
+    values = {}
+    for name, text in texts.items():
+        if text is None or not name.endswith("_clock"):
+            values[name] = None if text is None else int(text)
+            continue
+        separator = ":" if ":" in text else "."
+        first, last = (int(part) for part in text.split(separator))
+        milliseconds = (first * 60 + last) * 1000 if separator == ":" else first * 1000 + last * 100
+        values[name] = {"display": text, "milliseconds": milliseconds}
+    return values
+
+
 def run(args):
     if args.sample_ms is not None and args.sample_ms <= 0:
         raise ValueError("--sample-ms must be positive")
@@ -176,20 +216,32 @@ def run(args):
     if args.geometry and geometry is None:
         raise ValueError("empty geometry")
     board = None
-    frames = samples(args.input, args.sample_ms, args.inspect)
+    # One frame can show a value the board never held. A recording is read as often as the
+    # filter asks, and each sample is what the filter gives of those reads.
+    reader = ReadingFilter({name: name.endswith("_clock") for name in layout.fields}) if layout else None
+    frames = samples(args.input, args.sample_ms, args.inspect, reader.wants if reader else lambda time_ns: False)
     try:
-        for time_ns, frame in frames:
+        for time_ns, due, frame in frames:
             if board is None:
                 board = Board((frame.shape[1], frame.shape[0]), geometry, layout)
             rectified = board.rectify(frame)
             if args.inspect:
                 inspect_image(args.inspect, rectified, layout)
                 return
+            # Where the game clock's cells are read, and whether its lamps were found there.
+            offset, registered = clock_registration(rectified, layout)
+            fields = read_fields(rectified, layout, offset=offset)
+            # A still is published as it reads.
+            if time_ns is not None:
+                reader.push(time_ns, display_texts(fields), offset, registered)
+                if not due:
+                    continue
+                fields = field_values(reader.publish(time_ns))
             record = {
                 "schema": "hstream-scoreboard-reading-v1",
                 "layout": layout.name,
                 "time_ns": time_ns,
-                "fields": read_fields(rectified, layout),
+                "fields": fields,
             }
             print(json.dumps(record, separators=(",", ":")), flush=True)
     finally:

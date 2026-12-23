@@ -71,7 +71,7 @@ def main():
 
         request = request_json(23 * 1024 * 1024)
         board = base64.b64decode(request["image"], validate=True)
-        return {"fields": preview_fields(request["profile"], board)}
+        return preview_fields(request["profile"], board, include_offset=True)
     path = Path.home() / ".config/hstream-ui/scoreboard-layouts.json"
     catalog = load_catalog(path) if command == "catalog" else publish(path, request_json(MAX_CATALOG_BYTES))
     return {"catalog": catalog, "revision": catalog_revision(catalog)}

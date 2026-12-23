@@ -184,6 +184,7 @@ filegroup(
         "scoreboard_layout_catalog.py",
         "scoreboard_layout_preview.py",
         "scoreboard_digits.py",
+        "scoreboard_registration.py",
         "//configs:scoreboard_layouts",
     ],
     visibility = ["//visibility:public"],
@@ -204,10 +205,22 @@ sh_test(
     srcs = ["read_scoreboard_test.py"],
     data = [
         "read_scoreboard.py",
+        "scoreboard_reading_filter.py",
         ":scoreboard_layout_tool",
         "//configs:scoreboard_layouts",
     ],
     tags = ["manual"],
+)
+
+# The offline reader's filter of what it reads, on the recorded reads its native twin in
+# //src/libs/scoreboard replays.
+py_test(
+    name = "scoreboard_reading_filter_test",
+    size = "small",
+    srcs = ["scoreboard_reading_filter.py", "scoreboard_reading_filter_test.py"],
+    data = ["//src/libs/scoreboard:reading_filter_vectors"],
+    imports = ["."],
+    main = "scoreboard_reading_filter_test.py",
 )
 
 py_test(

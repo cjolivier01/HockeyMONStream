@@ -10,6 +10,7 @@
 #include "hstream/src/libs/common/RuntimeConsole.h"
 #include "hstream/src/libs/program/ProgramGpu.h"
 #include "hstream/src/libs/runtime_worker/Json.h"
+#include "hstream/src/libs/scoreboard/ReadingFilter.h"
 #include "hstream/src/libs/scoreboard/ReadingKernel.h"
 #include "hstream/src/libs/scoreboard/ScoreboardRectangle.h"
 
@@ -46,6 +47,13 @@ absl::StatusOr<Plan> ReadingPlan(
   if (!ValidatePlan(p))
     return absl::InvalidArgumentError("Invalid scoreboard reading homography");
   return p;
+}
+// Which fields the filter treats as clocks: those whose formats have a separator.
+std::map<std::string, bool> Clocks(const ReadingLayout& layout) {
+  std::map<std::string, bool> clocks;
+  for (const auto& [name, formats] : layout.fields)
+    clocks[name] = formats.front().pattern != "number";
+  return clocks;
 }
 } // namespace
 
@@ -157,8 +165,11 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
 struct Reader::Impl {
   ReadingLayout layout;
   uint64_t interval;
+  ReadingFilter filter;
+  // When the next observation is due, and the time of the last frame.
   std::optional<uint64_t> next, previous;
   std::optional<Observation> observation;
+  uint64_t reads{0};
   Quad polygon{};
   Orientation flip{};
   std::optional<Plan> plan;
@@ -166,9 +177,21 @@ struct Reader::Impl {
   uchar4* board{nullptr};
   ReadingCell* cells{nullptr};
   int8_t* results{nullptr};
+  uint8_t* strengths{nullptr};
   int* registration_scratch{nullptr};
   std::vector<int8_t> host;
+  std::vector<uint8_t> host_strengths;
+  // What the kernel leaves in its scratch after the scores: the offset it applied to the game clock's cells
+  // first, and whether it found the clock's lamps there. Empty for a layout without a scratch.
+  std::vector<int> host_registration;
   bool uploaded{false};
+  Impl(ReadingLayout parsed, uint64_t sample_ms)
+      : layout(std::move(parsed)),
+        interval(sample_ms * 1000000),
+        filter(Clocks(layout)),
+        host(layout.cells.size()),
+        host_strengths(2 * layout.cells.size()),
+        host_registration(RegistrationScratch(layout.registration) - RegistrationScores(layout.registration)) {}
   // Every Observe drains all submitted work, on error as well as success.
   ~Impl() {
     if (!board)
@@ -190,18 +213,20 @@ struct Reader::Impl {
       return absl::OkStatus();
     device = current;
     size_t pixels = size_t(layout.width) * layout.height, count = layout.cells.size();
-    const int diameter = 2 * layout.registration.radius + 1;
-    const size_t scratch_bytes = layout.registration.count ? (diameter * diameter + 2) * sizeof(int) : 0;
+    const size_t scratch_bytes = RegistrationScratch(layout.registration) * sizeof(int);
+    // The board, the cells, the registration scratch, then a code and two strengths for each cell.
     if (!board)
       error = cudaMallocAsync(
           reinterpret_cast<void**>(&board),
-          pixels * sizeof(uchar4) + count * (sizeof(ReadingCell) + sizeof(int8_t)) + scratch_bytes,
+          pixels * sizeof(uchar4) + count * (sizeof(ReadingCell) + sizeof(int8_t) + 2 * sizeof(uint8_t)) +
+              scratch_bytes,
           stream);
     if (error != cudaSuccess)
       return Gpu(error);
     cells = reinterpret_cast<ReadingCell*>(board + pixels);
     registration_scratch = scratch_bytes ? reinterpret_cast<int*>(cells + count) : nullptr;
     results = reinterpret_cast<int8_t*>(cells + count) + scratch_bytes;
+    strengths = reinterpret_cast<uint8_t*>(results + count);
     error = cudaMemcpyAsync(cells, layout.cells.data(), count * sizeof(ReadingCell), cudaMemcpyHostToDevice, stream);
     uploaded = error == cudaSuccess;
     return Gpu(error);
@@ -216,20 +241,20 @@ absl::StatusOr<std::unique_ptr<Reader>> Reader::Create(std::string_view profile,
   auto layout = ReadingLayout::Parse(std::string(profile));
   if (!layout.ok())
     return layout.status();
-  auto impl = std::make_unique<Impl>();
-  impl->layout = std::move(*layout);
-  impl->interval = sample_ms * 1000000;
-  impl->host.resize(impl->layout.cells.size());
-  return std::unique_ptr<Reader>(new Reader(std::move(impl)));
+  return std::unique_ptr<Reader>(new Reader(std::make_unique<Impl>(std::move(*layout), sample_ms)));
 }
 void Reader::Reset() {
   impl_->plan.reset();
   impl_->next.reset();
   impl_->previous.reset();
   impl_->observation.reset();
+  impl_->filter.Reset();
 }
 const Observation* Reader::latest() const {
   return impl_->observation ? &*impl_->observation : nullptr;
+}
+uint64_t Reader::reads() const {
+  return impl_->reads;
 }
 absl::Status Reader::Observe(
     const gpu::Image& image,
@@ -253,8 +278,11 @@ absl::Status Reader::Observe(
     p.polygon = polygon;
     p.flip = flip;
   }
+  const bool repeated = p.previous == time;
   p.previous = time;
-  if (p.next && time < *p.next)
+  const bool due = !p.next || time >= *p.next;
+  // Between observations the filter says which frames to read. It counts its reads, so a frame is read once.
+  if (!due && (repeated || !p.filter.Wants(static_cast<int64_t>(time))))
     return absl::OkStatus();
   auto status = p.Prepare(stream);
   if (status.ok())
@@ -279,18 +307,42 @@ absl::Status Reader::Observe(
         p.layout.registration,
         p.registration_scratch,
         p.results,
+        p.strengths,
         stream));
   if (status.ok())
     status = Gpu(cudaMemcpyAsync(p.host.data(), p.results, p.host.size(), cudaMemcpyDeviceToHost, stream));
+  if (status.ok())
+    status = Gpu(
+        cudaMemcpyAsync(p.host_strengths.data(), p.strengths, p.host_strengths.size(), cudaMemcpyDeviceToHost, stream));
+  if (status.ok() && p.registration_scratch)
+    status = Gpu(cudaMemcpyAsync(
+        p.host_registration.data(),
+        p.registration_scratch + RegistrationScores(p.layout.registration),
+        p.host_registration.size() * sizeof(int),
+        cudaMemcpyDeviceToHost,
+        stream));
   auto complete = Gpu(cudaStreamSynchronize(stream));
   if (!status.ok() || !complete.ok()) {
     p.uploaded = false;
     Reset();
     return status.ok() ? complete : status;
   }
-  const auto due = p.next.value_or(time);
-  p.next = due + ((time - due) / p.interval + 1) * p.interval;
-  p.observation = p.layout.Decode(time, p.host);
+  ++p.reads;
+  // A layout without a scratch is read where its cells are, and no lamps were found.
+  int dx = 0, dy = 0;
+  bool registered = false;
+  if (!p.host_registration.empty()) {
+    dx = p.host_registration[0];
+    dy = p.host_registration[1];
+    const int found = RegistrationFound(p.layout.registration) - RegistrationScores(p.layout.registration);
+    registered = p.host_registration[found] != 0;
+  }
+  p.filter.Push(static_cast<int64_t>(time), p.layout.Decode(time, p.host, p.host_strengths).fields, dx, dy, registered);
+  if (!due)
+    return absl::OkStatus();
+  const auto scheduled = p.next.value_or(time);
+  p.next = scheduled + ((time - scheduled) / p.interval + 1) * p.interval;
+  p.observation = Observation{p.layout.name, time, p.filter.Publish(static_cast<int64_t>(time))};
   WriteRuntimeRecord(("HSTREAM_SCOREBOARD_READING " + p.observation->JsonLine()).c_str());
   return absl::OkStatus();
 }

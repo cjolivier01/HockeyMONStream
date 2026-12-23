@@ -1,6 +1,7 @@
 #include "hstream/src/libs/scoreboard/ReadingFields.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <regex>
 #include <set>
@@ -131,13 +132,115 @@ absl::StatusOr<ReadingFormat> Format(
   }
   return format;
 }
-std::optional<std::string> Read(const ReadingFormat& format, const std::vector<int8_t>& cells) {
+std::array<std::vector<int>*, 4> Roles(ReadingFormat& format) {
+  return {&format.digits, &format.dots, &format.dark_dots, &format.blank_digits};
+}
+// A field with a colon of its own follows that colon in place of the game
+// clock's lamps, so it reads cells of its own, also where another field has
+// the same box. The first eight such fields do; a later one stays with the
+// game clock.
+void AnchorFields(const std::vector<std::string>& names, ReadingLayout* layout) {
+  auto& registration = layout->registration;
+  auto& cells = layout->cells;
+  const auto colon = [](const ReadingFormat& format) { return format.dots.size() == 2; };
+  for (const auto& name : names) {
+    auto& formats = layout->fields.at(name);
+    const auto first = std::find_if(formats.begin(), formats.end(), colon);
+    if (name == "game_clock" || first == formats.end() || registration.local_count == kLocalAnchors)
+      continue;
+    const int anchor = ++registration.local_count;
+    for (auto& format : formats)
+      for (auto* role : Roles(format))
+        for (int& index : *role) {
+          auto cell = cells[index];
+          cell.anchor = anchor;
+          const auto found = std::find_if(cells.begin(), cells.end(), [&](const ReadingCell& c) {
+            return c.x == cell.x && c.y == cell.y && c.w == cell.w && c.h == cell.h && c.dot == cell.dot &&
+                c.anchor == cell.anchor;
+          });
+          index = found - cells.begin();
+          if (found == cells.end())
+            cells.push_back(cell);
+        }
+    std::copy(first->dots.begin(), first->dots.end(), registration.locals[anchor - 1]);
+  }
+  if (!registration.local_count)
+    return;
+  // Keep only the cells a field still reads.
+  std::vector<int> moved(cells.size(), -1);
+  std::vector<ReadingCell> kept;
+  for (auto& [name, formats] : layout->fields)
+    for (auto& format : formats)
+      for (auto* role : Roles(format))
+        for (int& index : *role) {
+          if (moved[index] < 0) {
+            moved[index] = static_cast<int>(kept.size());
+            kept.push_back(cells[index]);
+          }
+          index = moved[index];
+        }
+  for (int i = 0; i < registration.local_count; ++i)
+    for (int& dot : registration.locals[i])
+      dot = moved[dot];
+  cells = std::move(kept);
+}
+bool Numeral(int8_t code) {
+  return code >= 0 && code <= 9;
+}
+// An unlit digit left of a lit one is not dark: the lit one's glow and things
+// in front of the board reach it, and it reads unknown or, now and then, as a
+// numeral. Under half the brightness of the next numeral it is blank. A cell
+// that left the board carries the highest strength, so it never is.
+//
+// A cell has two strengths, in the light it is read by and in the camera's.
+// They are one number except on a board of red LEDs. There a white reflection
+// takes most of a lit digit's red light and adds to the camera's, so under one
+// a lit digit is dim by its red light, and a clear lit digit is dim in the
+// camera's light beside a cell under one. A cell is blank only when both
+// strengths put it under half. When they disagree it is unknown.
+void BlankDimDigits(const ReadingFormat& format, const std::vector<uint8_t>& strengths, std::vector<int8_t>* cells) {
+  auto& read = *cells;
+  // The strengths in the camera's light follow the others.
+  const uint8_t* const seen = strengths.data() + read.size();
+  const auto numeral = [&](int cell) { return Numeral(read[cell]); };
+  for (size_t i = 0; i + 1 < format.digits.size(); ++i) {
+    const int cell = format.digits[i];
+    if (read[cell] == kBlank)
+      continue;
+    const auto next = std::find_if(format.digits.begin() + i + 1, format.digits.end(), numeral);
+    if (next == format.digits.end())
+      break;
+    const bool dim = 2 * strengths[cell] < strengths[*next], dim_seen = 2 * seen[cell] < seen[*next];
+    if (dim != dim_seen)
+      read[cell] = kUnreadable;
+    if (!dim || !dim_seen)
+      break;
+    read[cell] = kBlank;
+  }
+  // An unused digit has no fixed neighbour: it is blank under half of the
+  // dimmest numeral, in both lights.
+  int dimmest = 256, dimmest_seen = 256;
+  for (int cell : format.digits)
+    if (numeral(cell)) {
+      dimmest = std::min<int>(dimmest, strengths[cell]);
+      dimmest_seen = std::min<int>(dimmest_seen, seen[cell]);
+    }
+  for (int cell : format.blank_digits)
+    if (dimmest < 256 && 2 * strengths[cell] < dimmest && 2 * seen[cell] < dimmest_seen)
+      read[cell] = kBlank;
+}
+// Reads its own copy of the cells: what one format takes for blank, another need not.
+std::optional<std::string> Read(
+    const ReadingFormat& format,
+    std::vector<int8_t> cells,
+    const std::vector<uint8_t>& strengths) {
   for (int i : format.dots)
     if (cells[i] != 1)
       return {};
   for (int i : format.dark_dots)
     if (cells[i] != 0)
       return {};
+  BlankDimDigits(format, strengths, &cells);
   for (int i : format.blank_digits)
     if (cells[i] != kBlank)
       return {};
@@ -219,6 +322,8 @@ absl::StatusOr<ReadingLayout> ReadingLayout::Parse(const std::string& text) {
     }
     const auto clock = layout.fields.find("game_clock");
     if (layout.registration.radius && clock != layout.fields.end()) {
+      // Before the game clock's lamps are named: this renumbers the cells.
+      AnchorFields(names, &layout);
       const auto& formats = clock->second;
       const bool colon = std::any_of(formats.begin(), formats.end(), [](const auto& f) { return f.dots.size() == 2; });
       for (const auto& format : formats) {
@@ -238,14 +343,17 @@ absl::StatusOr<ReadingLayout> ReadingLayout::Parse(const std::string& text) {
     return absl::InvalidArgumentError(error.what());
   }
 }
-Observation ReadingLayout::Decode(uint64_t time_ns, const std::vector<int8_t>& cells_read) const {
+Observation ReadingLayout::Decode(
+    uint64_t time_ns,
+    const std::vector<int8_t>& cells_read,
+    const std::vector<uint8_t>& strengths) const {
   Observation result{name, time_ns, {}};
   for (const auto& [key, formats] : fields) {
     auto& value = result.fields[key];
-    if (cells_read.size() != cells.size())
+    if (cells_read.size() != cells.size() || strengths.size() != 2 * cells.size())
       continue;
     for (const auto& format : formats) {
-      if (auto candidate = Read(format, cells_read)) {
+      if (auto candidate = Read(format, cells_read, strengths)) {
         if (value) {
           value.reset();
           break;

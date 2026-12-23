@@ -30,7 +30,9 @@ struct ReadingLayout {
   std::vector<ReadingCell> cells;
   std::map<std::string, std::vector<ReadingFormat>> fields;
   static absl::StatusOr<ReadingLayout> Parse(const std::string& json);
-  Observation Decode(uint64_t time_ns, const std::vector<int8_t>& glyphs) const;
+  // One code for each cell and two strengths, as the kernel returns them: every cell's strength in the light it
+  // is read by, then every cell's in the camera's.
+  Observation Decode(uint64_t time_ns, const std::vector<int8_t>& glyphs, const std::vector<uint8_t>& strengths) const;
 };
 
 } // namespace hm::scoreboard

@@ -111,10 +111,11 @@ class Layout:
     size: tuple
     fields: dict
     red_only: bool
+    clock_registration_radius: int = 0
 
     @classmethod
     def parse(cls, data):
-        if not isinstance(data, dict) or set(data) - {"illumination"} != {"schema", "name", "size", "fields"}:
+        if not isinstance(data, dict) or set(data) - {"illumination", "clock_registration_radius"} != {"schema", "name", "size", "fields"}:
             raise ValueError("expected layout schema, name, size and fields")
         if (
             data["schema"] != "hstream-scoreboard-layout-v1"
@@ -126,6 +127,9 @@ class Layout:
             raise ValueError("Unknown scoreboard illumination")
         if "\x00" in data["name"]:
             raise ValueError("Invalid scoreboard layout name")
+        radius = data.get("clock_registration_radius", 0)
+        if type(radius) is not int or not 0 <= radius <= 32:
+            raise ValueError("Clock registration radius must be an integer from 0 to 32 pixels")
         size = size_pair(data["size"])
         if max(size) > 4096 or not isinstance(data["fields"], dict) or not 1 <= len(data["fields"]) <= 64:
             raise ValueError("layout exceeds image or field limits")
@@ -140,7 +144,7 @@ class Layout:
                 cells.update((True, box) for box in fmt.dots + fmt.dark_dots)
         if len(cells) > 512:
             raise ValueError("layout exceeds 512 distinct cells")
-        return cls(data["name"], size, fields, data.get("illumination") == "red")
+        return cls(data["name"], size, fields, data.get("illumination") == "red", radius)
 
 
 MAX_PROFILE_BYTES = 64 * 1024

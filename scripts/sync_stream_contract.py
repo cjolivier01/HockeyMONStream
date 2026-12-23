@@ -1704,7 +1704,7 @@ def generate(root, *, native_revision=None, include_revision=True):
 
 def sync_scoreboard_kernel(root, destination, *, check):
     sources = [root / "scripts" / name for name in (
-        "scoreboard_digits.py", "scoreboard_layout_catalog.py", "scoreboard_layout_preview.py",
+        "scoreboard_digits.py", "scoreboard_layout_catalog.py", "scoreboard_layout_preview.py", "scoreboard_registration.py",
     )]
     layouts = root / "configs/scoreboard-layouts"
     if not layouts.is_dir():
