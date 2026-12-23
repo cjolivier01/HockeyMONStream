@@ -1133,7 +1133,8 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
-# A game whose settings rotate the stitched output: calibration, Program, Stitched, and the rotations refused.
+# A game whose settings rotate the stitched output: calibration, Program, Stitched, and a launch at another
+# rotation than the saved mask's.
 py_test(
     name = "amd_saved_rotation_test",
     srcs = ["AmdSavedRotationTest.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
@@ -1180,6 +1181,37 @@ py_test(
     name = "amd_program_lifecycle_picture_test",
     srcs = ["AmdProgramLifecyclePictureTest.py", "AmdProgramLifecycleTest.py"],
     main = "AmdProgramLifecyclePictureTest.py",
+)
+
+# `@capture-preview-frame` on a real recording, for each runner: the records, and the captured picture against
+# the camera frames its receipt names, decoded on the CPU. Needs numpy and Pillow beside the lifecycle suite's
+# tools, and a game whose saved maps are in its `_hockeymon`.
+py_test(
+    name = "amd_preview_capture_test",
+    srcs = ["AmdPreviewCaptureTest.py"],
+    main = "AmdPreviewCaptureTest.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_CAPTURE_KEEP",
+        "HSTREAM_AMD_CAPTURE_REPORT_ONLY", "HSTREAM_AMD_CAPTURE_DEFER_COMPARE"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+py_test(
+    name = "streaming_preview_capture_test",
+    srcs = ["AmdPreviewCaptureTest.py"],
+    main = "AmdPreviewCaptureTest.py",
+    args = ["$(location :hstream-cli-streaming)", "--streaming"],
+    data = [":hstream-cli-streaming"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_CAPTURE_KEEP",
+        "HSTREAM_AMD_CAPTURE_REPORT_ONLY", "HSTREAM_AMD_CAPTURE_DEFER_COMPARE"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
 )
 
 py_test(
