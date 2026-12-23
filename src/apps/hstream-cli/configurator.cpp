@@ -1,5 +1,6 @@
 #include "configurator.h"
 #include "hstream/src/apps/apps-common/EncoderDimensions.h"
+#include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameStorage.h"
@@ -527,6 +528,25 @@ std::optional<double> saved_mask_output_rotation(const YAML::Node& config) {
   const size_t start = static_cast<size_t>(digits.ptr - name.data()) + 1;
   const auto rotation = stitching::stitched_output_generation_rotation(name, name.substr(start, length));
   return rotation.ok() ? std::optional<double>(*rotation) : std::nullopt;
+}
+
+// Whether the stitcher's own settings name a rotation, under any name it reads one by. Either bag outranks the
+// setting the application writes from the launch's rotation, and the launcher resolves neither.
+bool stitcher_settings_name_rotation(const YAML::Node& config) {
+  for (const char* bag : {"pipeline.hmstitcher.properties", "pipeline.hmstitcher.private-properties"}) {
+    const std::optional<YAML::Node> settings = get_node(config, bag);
+    if (!settings.has_value() || !settings->IsMap())
+      continue;
+    for (const char* name :
+         {"post-stitch-rotate-degrees",
+          "post_stitch_rotate_degrees",
+          "stitch-rotate-degrees",
+          "stitch_rotate_degrees"}) {
+      if ((*settings)[name].IsDefined())
+        return true;
+    }
+  }
+  return false;
 }
 
 absl::StatusOr<bool> get_yaml_bool_value(const YAML::Node& node, const std::string& key, bool default_value) {
@@ -6153,9 +6173,15 @@ absl::Status Configurator::invalidate_rotation_dependent_cache_if_needed(const f
     // without writing it. The mask preflight compares the launch's output with the saved output's own name,
     // rotation and all, and the mask pass it then asks for cannot replace a completed output. So where the
     // game names the output of its mask, a rotation there that is not this launch's is stale whatever the
-    // record says. The comparison is exact, as the names' is. A rotation in progress owns its output.
+    // record says. A launch has two rotations: the configured one, by which the preflight names its output,
+    // and the one the stitcher is given for it and names what it makes by. They differ where six digits do
+    // not hold the angle, and a saved output of either is this launch's. Each comparison is exact, as the
+    // names' is. Where the stitcher's own settings name a rotation the launcher does not know the second,
+    // and the record decides alone. A rotation in progress owns its output.
     const std::optional<double> saved_rotation = saved_mask_output_rotation(private_config_);
-    if (saved_rotation.has_value() && *saved_rotation != desired_rotation) {
+    if (saved_rotation.has_value() && *saved_rotation != desired_rotation &&
+        *saved_rotation != hm::gst::HmStitcherRotationGiven(desired_rotation) &&
+        !stitcher_settings_name_rotation(config_)) {
       bool live_rotation = false;
       HM_ASSIGN_OR_RETURN(live_rotation, stitching::live_stitched_output_authorization_is_active(private_config_));
       should_invalidate = !live_rotation;

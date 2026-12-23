@@ -872,6 +872,7 @@ cc_library(
         "deepstream_video_converter.cpp",
     ],
     hdrs = [
+        "HmStitcherRotation.h",
         "ProgramTrackColors.h",
         "PlayerAnalyticsRouting.h",
         "UriPlaylistDiscovery.h",

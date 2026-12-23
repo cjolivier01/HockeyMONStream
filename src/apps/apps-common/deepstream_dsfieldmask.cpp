@@ -1,6 +1,7 @@
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "deepstream_sinks.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
+#include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
 #include "hstream/src/apps/apps-common/ProgramWatchPlayout.h"
 #include "hstream/src/apps/apps-common/deepstream_common.h"
@@ -714,7 +715,7 @@ gboolean create_hmstitcher_bin(
   ppc << ";one-pass-mode=" << config->one_pass_mode;
   ppc << ";show=" << config->show;
   ppc << ";force-scoreboard-config=" << config->force_scoreboard_config;
-  ppc << ";post-stitch-rotate-degrees=" << config->post_stitch_rotate_degrees;
+  ppc << ";post-stitch-rotate-degrees=" << hm::gst::HmStitcherRotationSetting(config->post_stitch_rotate_degrees);
   ppc << ";use-cuda-pano-n=" << config->use_cuda_pano_n;
   ppc << ";calibration-frame-count=" << (config->calibration_frame_count ? config->calibration_frame_count : 4);
   if (config->calibration_sample_span_ns > 0) {
