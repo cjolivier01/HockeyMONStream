@@ -1296,37 +1296,6 @@ already had them.
   run stalled. The stall was the ALSA null device
   ([https://github.com/cjolivier01/HockeyMONStream/pull/669](https://github.com/cjolivier01/HockeyMONStream/pull/669)),
   so nothing waits on it.
-- **At `master` the NVIDIA launcher fails after a rotation during Play that
-  was not saved.** Its rule for a stale mask compares the launch's rotation
-  with `stitching.generated_field_mask_post_stitch_rotate_degrees` alone, and
-  the live rotation's transaction writes no record. After a rotation from 3 to
-  5 degrees during Play on the RTX 4090 the game holds the turned output's
-  mask beside a record of 3, and the NVIDIA launch at the game's own 3 finds
-  nothing stale, makes a mask pass, is refused its publication ("Cannot
-  replace a completed stitched-output generation outside a pending
-  calibration epoch"), waits five minutes for a restart and fails. AMD's
-  rotation during Play leaves the same settings, and the NVIDIA launch failed
-  the same way on a game the RX 9060 XT turned. The AMD launch reads the
-  rotation from the mask's own output name and makes the mask again.
-  [https://github.com/cjolivier01/HockeyMONStream/pull/688](https://github.com/cjolivier01/HockeyMONStream/pull/688)
-  gives the NVIDIA launcher that reading and ends the failure.
-  [Rotation during Play](amd-gpu.md#rotation-during-play)
-- **At `master` the desktop waits for a playback restart after a rotation
-  during Play, with either runner.** The stitcher announces the turned
-  output's mask pass with the records of a launch's calibration. The window
-  takes the first for a calibration found in a running pipeline, opens its
-  progress window, and after the last waits for
-  `stage=playback-restart status=complete`. No runner restarts for a
-  rotation, so playback goes on behind that window, and a Stop from there
-  offers no publication and publishes nothing ("Managed outputs not
-  published: pipeline did not complete successfully"). Run with the real
-  window on the RTX 4090 with the NVIDIA CLI and on both Radeons
-  (`HSTREAM_UI_E2E_LIVE_ROTATION=1`): the same lines from each, and the same
-  Play and Stop without the turn published its database on each. Not changed
-  with the rotation's AMD side: the window's handling of those records is a
-  change of its own,
-  [https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692).
-  [Rotation during Play](amd-gpu.md#rotation-during-play)
 - **GStreamer 1.24's VA encoders close a gap between two pictures.** They
   stamp each packet by its count, one frame length after the one before,
   whatever time its picture came with; 1.28's keep the pictures' times. No

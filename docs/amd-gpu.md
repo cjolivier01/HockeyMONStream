@@ -2481,22 +2481,20 @@ A rotation during Play is not saved, on either backend. The game keeps its own
 rotation, and the launcher's record
 (`stitching.generated_field_mask_post_stitch_rotate_degrees`) still names the
 launch's, beside the mask of the turned output: the shared transaction writes
-neither. The next AMD launch at the game's saved rotation reads the rotation of
-the mask's own output and makes the mask again
-([Saved post-stitch rotation](#saved-post-stitch-rotation)). The NVIDIA
-launcher at `master` compares its rotation with the record alone and finds
-nothing stale. After its own rotation from 3 to 5 degrees during Play on the
-RTX 4090, its launch at the game's 3 made a mask pass, was refused the mask's
-publication ("Cannot replace a completed stitched-output generation outside a
-pending calibration epoch") and ended as a failed run after five minutes, and
-on the game the RX 9060 XT had turned it did the same.
-[https://github.com/cjolivier01/HockeyMONStream/pull/688](https://github.com/cjolivier01/HockeyMONStream/pull/688)
-makes that launcher read the rotation from the saved mask's own output name as
-well, and with it the launch at the saved rotation makes the mask and plays.
-Until that is merged, an NVIDIA launch at the turned rotation, by the option or
-by the control left where it was, finds the record stale and makes the mask
-again, and `hstream-cli --clean`, the command line's Clean Stitching, is the
-way out otherwise: both by that launcher's code, and neither was run.
+neither. The next launch at the game's saved rotation reads the rotation of
+the mask's own output and makes the mask again, on AMD
+([Saved post-stitch rotation](#saved-post-stitch-rotation)) and, since
+[https://github.com/cjolivier01/HockeyMONStream/pull/688](https://github.com/cjolivier01/HockeyMONStream/pull/688),
+on NVIDIA. Before that change the NVIDIA launcher compared its rotation with
+the record alone and found nothing stale: after its own rotation from 3 to 5
+degrees during Play on the RTX 4090, its launch at the game's 3 made a mask
+pass, was refused the mask's publication ("Cannot replace a completed
+stitched-output generation outside a pending calibration epoch") and ended as
+a failed run after five minutes, and on the game the RX 9060 XT had turned it
+did the same. Those two launches were this change's, at the `master` of
+December 22. With that change the launch at the saved rotation makes the mask
+and plays, by that pull request's description; the two launches were not made
+again.
 
 Checked on 2026-12-23 on `ripper` (RX 9060 XT) and `rocky` (Radeon 780M).
 `amd_live_rotation_test` takes the one-pass calibration test's environment
@@ -2568,9 +2566,8 @@ the same mask byte for byte.
 The desktop turned its own Rotation control through the real window on the
 RTX 4090 with the NVIDIA CLI and on both Radeons
 (`HSTREAM_UI_E2E_LIVE_ROTATION=1`, below): the control was applied, the mask
-was made and the run went on, with the window as the limits say. Against a
-runner that refuses the epoch that case fails where it requires the control
-to be applied.
+was made and the run went on. Against a runner that refuses the epoch that
+case fails where it requires the control to be applied.
 
 Limits. The default runner (`AmdProgramGraph`) has no rotation during Play. It
 answers the desktop's command as one it does not have, and the run goes on;
@@ -2582,39 +2579,31 @@ DriveGPT capture, and any rotated launch, run the shared graph. After a
 rotation the scoreboard corners are gone on either backend, and AMD cannot
 select them again until its selector is in.
 
-The desktop's window takes a rotation's mask pass for a calibration it found
-in a running pipeline, with either backend's runner. The stitcher announces
-that pass as it announces a launch's: `HSTREAM_CALIBRATION stage=rink-mask
-status=started`, then `status=complete` for the mask and for the calibration.
-At the first record the window claims the run's calibration and opens its
-progress window ("running pipeline discovered stitching calibration at stage
-rink-mask; opening progress window"). At the last it waits for
-`stage=playback-restart status=complete` ("one-pass stitching calibration
-complete; waiting for continuous playback to restart"), which neither runner
-prints for a rotation: nothing restarts, and the NVIDIA application drops the
-stitcher's completion message as stale ("calibration scope does not match the
-active run"). Playback goes on behind the progress window. A Stop from there
-is the window's Stop of a calibration: it asks nothing about publication and
-publishes nothing ("Managed outputs not published: pipeline did not complete
-successfully"), and the run's working files stay with their manifest. This is
-the window's behaviour at `master` with either runner. It is not changed
-here:
-[https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692)
-changes the window, which then leaves a rotation's mask pass to the rotation.
-With that window, tried on the RX 9060 XT with that change's window as it
-stood at `c917697c0` put on this code locally, a turn of the control leaves no
-calibration pending and opens no progress window, and the Stop after one turn
-and after two is offered its publication and published. A Stop while the
-turned output's mask is being made was published too. The AMD runner has no
-deadline for the mask and lets it finish before the stream's end: in that run,
-with the game on the network home, the mask took 11.7 s and the run ended
-12.8 s after the Stop. The NVIDIA application gives the end of the stream five
-seconds. A mask that ends within them is drained and the run is published, and
-where the game is stored decides it: in that pull request's review the mask
-took 3 to 4 s on the RTX 4090 with the game on its local disk and the Stop was
-published, and 7 to 13 s with the game on the network home, where it was not.
-The window kills a run that has not ended thirty seconds after Stop
+The desktop's window leaves a rotation's mask pass to the rotation, with
+either backend's runner
+([https://github.com/cjolivier01/HockeyMONStream/pull/692](https://github.com/cjolivier01/HockeyMONStream/pull/692);
+[the desktop's end-to-end checks](hstream-ui-e2e-testing.md) have the window's
+rule and its hardware case): a turn of the control leaves no calibration
+pending and opens no progress window, and a Stop is offered its publication.
+What the runner does at that Stop is its own. The AMD runner has no deadline
+for a mask that is being made and lets it finish before the stream's end. The
+NVIDIA application gives the end of the stream five seconds: a mask that ends
+within them is drained and the run is published, and one that outlasts them
+ends the run as failed, so where the game is stored decides it. By that pull
+request's description the mask took 3.3 to 4.0 s on the RTX 4090 with the game
+on its local disk, where the Stop was published, and 7.0 to 12.6 s with the
+game on the network home, where it was not; its review ran the local-disk
+Stop, and the runs on the network home are its author's. The window kills a
+run that has not ended thirty seconds after Stop
 (`hstream_ui.runtime_controls.stop_timeout_ms`), which bounds both backends.
+
+Before that change was on `master`, its window as it stood at `c917697c0` was
+put on this code as it stood at `68c2a0c52`, on the RX 9060 XT: the Stop after
+one turn and after two was offered its publication and published, and so was
+a Stop while the turned output's mask was being made, where the mask took
+11.7 s with the game on the network home and the run ended 12.8 s after the
+Stop. The end of a run behind a mask has changed here since
+(`HSTREAM_AMD_ROTATION status=ending`, above).
 
 `hstream_ui_test`'s `HSTREAM_UI_E2E_LIVE_ROTATION=1` case plays a private copy
 of a calibrated game through the real window with DriveGPT capture and no
