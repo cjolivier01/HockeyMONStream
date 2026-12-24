@@ -23,8 +23,10 @@
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QToolButton>
 
+#include <functional>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 void check(bool value, QString message) {
@@ -89,6 +91,22 @@ void key(QWidget* target, Qt::Key code, bool repeat = false) {
   QApplication::sendEvent(target, &press);
   QKeyEvent release(QEvent::KeyRelease, code, Qt::NoModifier, {}, repeat);
   QApplication::sendEvent(target, &release);
+}
+// A wheel over a value control, as a trackpad's pixels and as one notch of a mouse wheel. A spin box and a combo
+// box step by the angle and take no notice of pixels, so only the notch can change one. Either form has to leave
+// the control as it was and scroll the pane.
+void checkWheelScrollsPane(
+    QWidget* control,
+    QScrollBar* bar,
+    const std::function<bool()>& unchanged,
+    const QString& message) {
+  for (const auto& [pixels, angle] : {std::pair{QPoint(0, -30), QPoint()}, std::pair{QPoint(), QPoint(0, -120)}}) {
+    bar->setValue(bar->minimum());
+    QWheelEvent wheel(
+        QPointF(1, 1), QPointF(1, 1), pixels, angle, Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
+    QApplication::sendEvent(control, &wheel);
+    check(unchanged() && bar->value() > bar->minimum(), message + (angle.isNull() ? " (pixels)" : " (one notch)"));
+  }
 }
 void checkLayoutReload(const QString& helper) {
   QTemporaryDir installed, external;
@@ -285,13 +303,10 @@ else:
   // A wheel over the radius leaves it alone and scrolls the pane it sits in.
   editor.resize(900, 350);
   QTest::qWait(20);
-  auto* bar = widget<QScrollArea>(editor, "layoutControlPane")->verticalScrollBar();
-  bar->setValue(bar->minimum());
-  QWheelEvent wheel(
-      QPointF(1, 1), QPointF(1, 1), QPoint(0, -30), QPoint(), Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
-  QApplication::sendEvent(radius, &wheel);
-  check(
-      radius->value() == 9 && bar->value() > bar->minimum(),
+  checkWheelScrollsPane(
+      radius,
+      widget<QScrollArea>(editor, "layoutControlPane")->verticalScrollBar(),
+      [&] { return radius->value() == 9; },
       "Wheel changed the alignment radius or did not scroll the editor");
   widget<QPushButton>(editor, "layoutSave")->click();
   check(editor.result() == QDialog::Accepted, widget<QLabel>(editor, "layoutStatus")->text());
@@ -349,14 +364,11 @@ int main(int argc, char** argv) {
     editor.resize(900, 350);
     QTest::qWait(20);
     auto* field = widget<QComboBox>(editor, "layoutField");
-    auto* bar = widget<QScrollArea>(editor, "layoutControlPane")->verticalScrollBar();
-    bar->setValue(bar->minimum());
     const auto previous = field->currentText();
-    QWheelEvent wheel(
-        QPointF(1, 1), QPointF(1, 1), QPoint(0, -30), QPoint(), Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
-    QApplication::sendEvent(field, &wheel);
-    check(
-        field->currentText() == previous && bar->value() > bar->minimum(),
+    checkWheelScrollsPane(
+        field,
+        widget<QScrollArea>(editor, "layoutControlPane")->verticalScrollBar(),
+        [&] { return field->currentText() == previous; },
         "Wheel changed a field or did not scroll the editor");
     editor.resize(1120, 760);
     QTest::qWait(30);
