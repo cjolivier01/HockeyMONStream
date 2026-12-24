@@ -18156,6 +18156,16 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
     applyScoreboardLayoutAvailability(*checked);
   });
   connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+  // HSTREAM_UI_TEST_SCOREBOARD_CHECK_HOLD_MS: before it checks, the check's thread keeps a snapshot of the game
+  // until it is asked to stop, for this long at most, as a check that has a generation to hash keeps one on a real
+  // game. The thread runs this before its own work.
+  if (const int hold_ms = qEnvironmentVariableIntValue("HSTREAM_UI_TEST_SCOREBOARD_CHECK_HOLD_MS"); hold_ms > 0)
+    connect(worker, &QThread::started, [game, hold_ms] {
+      const auto stopped = [] { return QThread::currentThread()->isInterruptionRequested(); };
+      const auto snapshot = hm::stitching::try_lock_canvas_constraint_snapshot(game.toStdString());
+      for (QDeadlineTimer held(hold_ms); snapshot.ok() && *snapshot && !stopped() && !held.hasExpired();)
+        QThread::msleep(1);
+    });
   worker->start();
 }
 
