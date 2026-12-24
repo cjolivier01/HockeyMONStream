@@ -1538,8 +1538,11 @@ What stands between the shared graph and the default:
   calibration in progress. The stitcher now announces nothing of a calibration
   for such a mask: none of the three records and no completion message, for a
   stitcher that has no calibration of its own to complete and stitches a frame
-  under a rotation's authorization (`docs/web-preview.md`). The two rules stay for a runner built before that,
-  and the analyzer reads no calibration in a run that was turned. What
+  under a rotation's authorization (`docs/web-preview.md`). The two rules stay
+  for a runner built before that, and the analyzer reads no calibration in a
+  run that was turned. With that stitcher the desktop's hardware case passed
+  its four modes on the RTX 4090 and on both Radeons, and two of them on the
+  Jetson Orin, on December 24 (`docs/amd-gpu.md`, Rotation during Play). What
   remains: a Stop with publication during the mask is published only when the
   mask ends within the five seconds the NVIDIA application gives the end of
   the stream (`PipelineApplication::stopPipeline`). On the RTX 4090 the mask

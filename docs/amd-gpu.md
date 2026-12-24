@@ -2976,8 +2976,8 @@ one before in that function alone. Its optimised build differs in more:
 `stitcher.cpp` is one translation unit compiled at `-O3`, the compiler decides
 what to inline over the whole unit, and an edit of one function lays other
 functions of the file out again, none of which has a changed line. Five ways
-of writing the condition were compiled and each moved other functions, so the
-plain one stayed.
+of writing the condition's first form were compiled and each moved other
+functions, as the form that stayed does.
 What the runner does at that Stop is its own. The AMD runner has no deadline
 for a mask that is being made and lets it finish before the stream's end. The
 NVIDIA application gives the end of the stream five seconds: a mask that ends
@@ -2990,22 +2990,29 @@ Stop, and the runs on the network home are its author's. The window kills a
 run that has not ended thirty seconds after Stop
 (`hstream_ui.runtime_controls.stop_timeout_ms`), which bounds both backends.
 
-Before that change was on `master`, its window as it stood at `c917697c0` was
-put on this code as it stood at `68c2a0c52`, on the RX 9060 XT: the Stop after
-one turn and after two was offered its publication and published, and so was
-a Stop while the turned output's mask was being made, where the mask took
-11.7 s with the game on the network home and the run ended 12.8 s after the
-Stop. The end of a run behind a mask has changed here since
-(`HSTREAM_AMD_ROTATION status=ending`, above).
+`hstream_ui_test`'s `HSTREAM_UI_E2E_LIVE_ROTATION` case plays a private copy of
+a calibrated game through the real window with DriveGPT capture and no video,
+and prints what the window had at each point ([the desktop's end-to-end
+checks](hstream-ui-e2e-testing.md)). It has four modes: `=1` turns the Rotation
+control by two degrees once frames flow, `=twice` turns it a second time once
+the first mask is made, `=mask` clicks Stop while the turned output's mask is
+being made, and `=0` is the same Play and Stop without a turn.
 
-`hstream_ui_test`'s `HSTREAM_UI_E2E_LIVE_ROTATION` case plays a private copy
-of a calibrated game through the real window with DriveGPT capture and no
-video, and prints what the window had at each point
-([the desktop's end-to-end checks](hstream-ui-e2e-testing.md)). It has four
-modes: `=1` turns the Rotation control by two degrees once frames flow, `=twice`
-turns it a second time once the first mask is made, `=mask` clicks Stop while
-the turned output's mask is being made, and `=0` is the same Play and Stop
-without a turn.
+The four modes ran on December 24, 2026, with this stitcher: with the NVIDIA
+runner on the RTX 4090, the game on local disk, and with the ROCm runner on the
+Radeon 780M and on the RX 9060 XT, the game on the network home. In all twelve
+runs no record of a rink-mask or calibration stage came from the turn on, no
+calibration was pending and no progress window was up at any point the case
+reports, and the Stop was offered its publication and published. By the
+stitcher's own line a mask took 3.2 to 3.3 s on the RTX 4090, 7.5 to 7.9 s on
+the Radeon 780M and 13.7 to 15.9 s on the RX 9060 XT. `=mask` clicked Stop 12
+ms after the read-back record or sooner; the run ended 3.9 s after the Stop on
+the RTX 4090, 7.7 s after it on the Radeon 780M and 15.5 s after it on the RX
+9060 XT, and was published on all three. On the Jetson Orin, with its NVIDIA
+runner and the game on local disk, `=0` and `=1` ran: the turned output's mask
+took 15.1 s, no record came, and both runs were published. Against a stitcher
+that prints the start record again, `=1` on the RTX 4090 fails at "A rotation's
+rink mask must announce no calibration".
 
 ## Shared Program configuration
 
