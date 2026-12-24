@@ -1321,8 +1321,8 @@ class ScoreboardTest(unittest.TestCase):
         spec = json.loads((ROOT.parent / "configs/scoreboard-layouts/dublin-iceland.json").read_text())
         layout = Layout.parse(spec)
         fields = spec["fields"]
-        # The home penalty clock is left out: three of its segments are dead, and its 7 reads as 1.
-        self.assertEqual(set(fields), {"away_score", "home_score", "period", "game_clock", "away_penalty_1_clock"})
+        clocks = {"game_clock", "away_penalty_1_clock", "home_penalty_1_clock"}
+        self.assertEqual(set(fields), {"away_score", "home_score", "period"} | clocks)
         self.assertEqual(spec["illumination"], "red")
         # The last minute shows no lamp, and a digit's stroke 10 pixels from the colon passes for one.
         self.assertEqual(spec["clock_registration_radius"], 3)
@@ -1359,17 +1359,33 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(scores["home"][1][2:], scores["away"][1][2:])
         self.assertEqual(len(fields["period"]["number"]["digits"]), 1)
         row = fields["away_penalty_1_clock"]["m:ss"]
-        self.assertEqual({tuple(box[1:]) for box in row["digits"]}, {tuple(row["digits"][0][1:])})
-        self.assertEqual({(dot[0], *dot[2:]) for dot in row["dots"]}, {(row["dots"][0][0], *row["dots"][0][2:])})
-        for x, _, width, _ in row["dots"]:
-            self.assertTrue(row["digits"][0][0] + row["digits"][0][2] <= x and x + width <= row["digits"][1][0])
+        home_row = fields["home_penalty_1_clock"]["m:ss"]
+        for penalty in (row, home_row):
+            self.assertEqual({tuple(box[1:]) for box in penalty["digits"]}, {tuple(penalty["digits"][0][1:])})
+            lamps = penalty["dots"]
+            self.assertEqual({(dot[0], *dot[2:]) for dot in lamps}, {(lamps[0][0], *lamps[0][2:])})
+            for x, _, width, _ in lamps:
+                first, second = penalty["digits"][:2]
+                self.assertTrue(first[0] + first[2] <= x and x + width <= second[0])
+        # The two rows are one lattice: the same boxes and lamps, each at its own place on the board.
+        def lattice(penalty):
+            x, y = penalty["digits"][0][:2]
+            return [[box[0] - x, box[1] - y, *box[2:]] for box in penalty["digits"] + penalty["dots"]]
+
+        self.assertEqual(lattice(row), lattice(home_row))
+        # Three segments of the home penalty clock never light: the upper left of its minutes, the middle
+        # of its seconds' tens and the top of its seconds' ones. The away row was never seen lit.
+        self.assertEqual(home_row["dead_segments"], ["f", "g", "a"])
+        self.assertNotIn("dead_segments", row)
+        self.assertEqual([fmt.dead_segments for fmt in layout.fields["home_penalty_1_clock"]], [("f", "g", "a")])
 
         led = (30, 40, 240)
 
-        def paint(board, box, number):
+        def paint(board, box, number, dead=""):
+            # A numeral in a box, less the segments that never light there.
             x, y, width, height = box
             tile = np.zeros((44, 24, 3), np.uint8)
-            draw(tile, (0, 0, 24, 44), SYMBOLS[number], led)
+            draw(tile, (0, 0, 24, 44), [stroke for stroke in SYMBOLS[number] if stroke not in dead], led)
             board[y : y + height, x : x + width] = cv2.resize(tile, (width, height))
 
         def light(board, boxes):
@@ -1391,7 +1407,13 @@ class ScoreboardTest(unittest.TestCase):
         for box, number in zip(row["digits"], (1, 2, 8)):
             paint(board, box, number)
         light(board, row["dots"])
+        # The home penalty clock shows 0:16 as the board does: a 0 without its upper left stroke, a 1, and a
+        # 6 without its top bar.
+        for box, number, dead in zip(home_row["digits"], (0, 1, 6), home_row["dead_segments"]):
+            paint(board, box, number, dead)
+        light(board, home_row["dots"])
         drawn = {"home_score": 12, "away_score": 7, "period": 2, "game_clock": "15:43", "away_penalty_1_clock": "1:28"}
+        drawn["home_penalty_1_clock"] = "0:16"
         self.assertEqual(shown(read_fields(board, layout)), drawn)
         self.assertEqual(read_fields(board, layout)["game_clock"]["milliseconds"], 943000)
         # A board that sits 3 pixels from the boxes is followed by its colon.
@@ -1407,6 +1429,7 @@ class ScoreboardTest(unittest.TestCase):
         for _, ones in scores.values():
             paint(single, ones, 0)
         dark = {"home_score": 0, "away_score": 0, "period": None, "game_clock": "8:07", "away_penalty_1_clock": None}
+        dark["home_penalty_1_clock"] = None
         self.assertEqual(shown(read_fields(single, layout)), dark)
         # The last minute: seconds and tenths with no lamp, read where the boxes are.
         last_minute = (
@@ -1425,6 +1448,44 @@ class ScoreboardTest(unittest.TestCase):
             self.assertEqual(read["game_clock"], expected)
             self.assertEqual((read["home_score"], read["away_score"], read["period"]), (10, 10, None))
             self.assertEqual(clock_registration(last, layout), ((0, 0), False))
+
+        # Every numeral in each position of the home penalty clock, drawn without the position's dead
+        # segment, beside numerals that no other shows like there. The read is every clock the digits can
+        # be showing: one where no numeral looks like another, or the alternatives the reader's filter
+        # chooses between. The minutes show 3 and 9 alike, the tens 0 and 8, the ones 1 and 7, and a clock
+        # has no 80 seconds.
+        def home_penalty(values, dead):
+            image = np.zeros_like(board)
+            for box, number, missing in zip(home_row["digits"], values, dead):
+                paint(image, box, number, missing)
+            light(image, home_row["dots"])
+            return image
+
+        def alike(value, dead):
+            lit = set(SYMBOLS[value]) - set(dead)
+            return [other for other in range(10) if set(SYMBOLS[other]) - set(dead) == lit]
+
+        dead = home_row["dead_segments"]
+        seen = set()
+        for position in range(3):
+            for value in range(10):
+                values = [2, 4, 5]
+                values[position] = value
+                classes = [alike(number, missing) for number, missing in zip(values, dead)]
+                expected = [f"{m}:{t}{o}" for m in classes[0] for t in classes[1] if t < 6 for o in classes[2]]
+                read = read_candidates(home_penalty(values, dead), layout)["home_penalty_1_clock"]
+                self.assertEqual([value["display"] for value in read], expected, values)
+                seen.add(tuple(expected))
+        self.assertIn(("3:45", "9:45"), seen)
+        self.assertIn(("2:41", "2:47"), seen)
+        self.assertIn(("2:05",), seen)
+        self.assertIn((), seen)
+        # Without the dead segments named the same pictures read nothing, or another clock: 2:17 reads 2:11.
+        named = {**home_row, "dead_segments": ["", "", ""]}
+        whole = Layout.parse({**spec, "fields": {**fields, "home_penalty_1_clock": {"m:ss": named}}})
+        self.assertEqual(shown(read_fields(home_penalty((0, 1, 6), dead), whole))["home_penalty_1_clock"], None)
+        self.assertEqual(shown(read_fields(home_penalty((2, 1, 7), dead), whole))["home_penalty_1_clock"], "2:11")
+        self.assertEqual(shown(read_fields(home_penalty((2, 1, 7), dead), layout))["home_penalty_1_clock"], None)
 
     def test_large_selector_canvas_and_full_width_board(self):
         picture = board_image()
