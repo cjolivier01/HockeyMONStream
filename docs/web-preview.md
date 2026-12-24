@@ -409,8 +409,10 @@ required `preview_overlays.players/play/rink` settings. The explicit launcher
 environment `HSTREAM_UI_PREVIEW_OVERLAYS=players,play,rink` replaces that selection;
 an empty value disables all three, while an absent value preserves the resolved
 baseline. Qt's top status bar reads the same settings and sends its explicit
-selection on launch. AMD reads the same required settings but still rejects
-unsupported Play/Rink diagnostics.
+selection on launch. AMD reads the same required settings; its default runner
+still rejects the Play and Rink diagnostics, and the shared graph draws them,
+except in a launch that plays there for the scoreboard's selector alone
+([Desktop Program preview](amd-gpu.md#desktop-program-preview)).
 
 Qt defers an overlay change made during startup, including Render-on, until
 `HSTREAM_PREVIEW_RUNTIME status=ready`. It preserves the latest checkbox choices

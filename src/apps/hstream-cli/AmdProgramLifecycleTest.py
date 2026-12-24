@@ -507,6 +507,13 @@ def scoreboard_reading_case(cli, game, start, directory):
                   "projected_width": "%10", "projected_height": "%20", "scoreboard_scale": 1,
                   "flip_horizontal": False, "flip_vertical": False})
     for mode in ("real", "generated", "both", "hidden"):
+        # Generated and hidden modes inherit quiet logging from the baseline.
+        # Real and both modes opt in, while all four keep reading the board.
+        logging = mode in ("real", "both")
+        if logging:
+            board["readings"]["log"] = True
+        else:
+            board["readings"].pop("log", None)
         board["display"] = "both" if mode == "hidden" else mode
         settings.write_text(json.dumps(options))
         path = directory / (mode + ".mp4")
@@ -515,8 +522,11 @@ def scoreboard_reading_case(cli, game, start, directory):
             ("0" if mode == "hidden" else "1")])
         readings = [json.loads(line.removeprefix("HSTREAM_SCOREBOARD_READING "))
                     for line in output.splitlines() if line.startswith("HSTREAM_SCOREBOARD_READING ")]
-        assert len(readings) == 1 and readings[0]["fields"] == {"home_score": 1}, (mode, readings)
-        assert abs(readings[0]["time_ns"] - int(Decimal(start) * 10 ** 9)) < 100_000_000, readings
+        if logging:
+            assert len(readings) == 1 and readings[0]["fields"] == {"home_score": 1}, (mode, readings)
+            assert abs(readings[0]["time_ns"] - int(Decimal(start) * 10 ** 9)) < 100_000_000, readings
+        else:
+            assert not readings, (mode, readings)
         video = video_stream(path)
         width, height = int(video["width"]), int(video["height"])
         # The real inset begins at the output corner. The generated panel has its own top margin.

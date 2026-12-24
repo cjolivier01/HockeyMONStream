@@ -118,7 +118,7 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
   void ReadScore(hm::scoreboard::DisplayMode mode = hm::scoreboard::DisplayMode::kReal, std::string home = "JETS") {
     const std::string profile = R"({"schema":"hstream-scoreboard-layout-v1","name":"test","size":[128,64],
         "fields":{"home_score":{"number":{"digits":[[88,8,24,44]]}}}})";
-    hm::scoreboard::ReadingSettings settings{mode, profile, 10, std::nullopt};
+    hm::scoreboard::ReadingSettings settings{mode, profile, 10, false, std::nullopt};
     if (mode == hm::scoreboard::DisplayMode::kGenerated || mode == hm::scoreboard::DisplayMode::kBoth)
       settings.teams = hm::scoreboard::Teams{{std::move(home), 0x30ff20}, {"Oaks", 0xfbdb20}};
     const auto value = hm::program::EncodeReadingProperty(settings);
