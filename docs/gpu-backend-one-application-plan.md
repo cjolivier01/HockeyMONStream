@@ -23,9 +23,8 @@ later units need into the repository.
 - **The thirteen files.** The outline said the measure does not prove they
   are the same file. A comparison of tokens with string contents kept does:
   eleven equal their 9.2 file token for token, and two differ in the order
-  of two `#include` lines. All thirteen are also equal, in that sense, to
-  their files in 7.1, 8.0 and 9.1.1. Nothing in them is a behaviour this
-  repository added.
+  of two `#include` lines. Each compares the same way with its file in 7.1,
+  8.0 and 9.1.1. Nothing in them is a behaviour this repository added.
 - **"Each other tagged file is rebuilt."** Of the other 54 tagged files, 45
   are rebuilt and one more is replaced. Eight need neither. The two largest
   tagged files, `deepstream_source_bin.cpp` and `deepstream_sink_bin.cpp`,
@@ -269,9 +268,12 @@ here: the columns **Earlier only** and **At import**.
 | 43 rebuilt tagged sources | 27 | 337 |
 | 8 untagged application files | 111 | 2,487 |
 
-- **Earlier only** is where NVIDIA's text of 7.1 or 8.0 would show, and
-  almost all of it is in those two releases and not in 9.1.1. Most lines are
-  not that. Ten tokens such as `#include <optional>` or a `g_print` with its
+- **Earlier only** is where NVIDIA's text of 7.1 or 8.0 would show. In the
+  tagged files almost all of it is in those two releases and not in 9.1.1.
+  `PipelineApp.cpp` is the exception: most of its 78 lines match 9.1.1, which
+  is Apache-2.0 already, and against the tag, whose sources hold more samples
+  than the installed SDK's, 54 of them are 9.2 text. Most lines are not
+  NVIDIA's earlier text at all. Ten tokens such as `#include <optional>` or a `g_print` with its
   string emptied occur in some sample by chance: 14 of the 22 lines in the
   source bin are this repository's own `HSTREAM_` records and the test
   switches around them. A unit reads each line and says which it is. A line
@@ -365,8 +367,8 @@ the pinned file by hash, and its NVIDIA object is equal by `cmp` with
   do change: the line numbers their error messages print. Nothing reads
   those.
 - **On the Jetson.** The same. Base and head are both compiled against the
-  installed 9.1.1 headers, and the thirteen are equal to 9.1.1's files too,
-  so the text asks nothing of 9.2's headers. The comparison is made where a
+  installed 9.1.1 headers, and the thirteen compare the same way with
+  9.1.1's files, so the text asks nothing of 9.2's headers. The comparison is made where a
   sysroot is, on `meshy`, or on `stubby`.
 
 A rebuilt source has the same problem and the same answer: its new notice is
@@ -655,9 +657,9 @@ Work on it that stops:
   logic moves out of `PipelineApp.cpp` into a library so that a second
   application can call it.
 - New options and new features in `AmdPipelineApp.cpp`,
-  `AmdPipelineOptions.cpp` and `StreamingProgram.cpp`: the ten options the
-  launcher lacks, the typed tone transaction, the five refused rows, the
-  stitched archive in calibration playback.
+  `AmdPipelineOptions.cpp` and `StreamingProgram.cpp`: the options the
+  launcher lacks, 17 of the application's 58, the typed tone transaction,
+  the five refused rows, the stitched archive in calibration playback.
 - New tests that hold an answer only the launcher gives.
 
 Work that continues:
@@ -778,3 +780,5 @@ not cover in a file the application cannot do without.
    it.
 5. The five differences above: kept or made the same.
 6. Whether an AMD package ships from the launcher before unit 28.
+7. That `WebRtcSignaling.cpp` and `deepstream_dsfieldmask.h` are his, so that
+   they lose the tag at units 5 and 3.
