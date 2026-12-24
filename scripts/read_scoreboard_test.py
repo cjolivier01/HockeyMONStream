@@ -1038,6 +1038,8 @@ class ScoreboardTest(unittest.TestCase):
                 | {f"{side}_penalty_{row}_clock" for side in ("home", "away") for row in (1, 2)},
                 name,
             )
+            # Neither camera held still: the search around the clock's lamps that follows the board is 24 pixels.
+            self.assertEqual(spec["clock_registration_radius"], 24, name)
             minutes, tenths = fields["game_clock"]["mm:ss"], fields["game_clock"]["ss.t"]
             clock = minutes["digits"]
             self.assertEqual({tuple(box[1:]) for box in clock}, {tuple(clock[0][1:])}, name)
@@ -1047,6 +1049,14 @@ class ScoreboardTest(unittest.TestCase):
             self.assertGreater(clock[2][0] - clock[1][0], pitch, name)
             for x, _, width, _ in minutes["dots"] + tenths["dots"]:
                 self.assertTrue(clock[1][0] + clock[1][2] <= x and x + width <= clock[2][0], name)
+            # The clock's lamp boxes as measured: the two colon lamps, then the decimal lamp. San Jose's decimal lamp
+            # is dim. With every lamp 7 wide the strokes of the digit beside it passed for a colon, and one frame in
+            # seven of sharks-14-p1's last minute did not register; with these boxes it is one in sixty-six.
+            lamps = {
+                "sharks-ice": [[406, 24, 6, 15], [403, 60, 6, 15], [405, 73, 9, 15]],
+                "sharks-ice-fremont": [[396, 23, 7, 15], [395, 59, 7, 15], [396, 71, 7, 15]],
+            }[name]
+            self.assertEqual(minutes["dots"] + tenths["dots"], lamps, name)
             self.assertEqual(tenths["digits"], clock[:3], name)
             self.assertEqual(tenths["blank_digits"], clock[3:], name)
             scores = [fields[side + "_score"]["number"]["digits"] for side in ("home", "away")]
