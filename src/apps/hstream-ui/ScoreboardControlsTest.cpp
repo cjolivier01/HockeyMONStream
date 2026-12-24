@@ -670,8 +670,8 @@ int main(int argc, char** argv) {
       rate->setValue(10);
       Check(HStreamWindowTestAccess::save(window) && rate->maximum() == 25, "The range kept a value no longer saved");
       // A saved number the reader would refuse does not load: the window names the key and the numbers it takes,
-      // as the reader does, and shows the baseline's. The reader's bound itself loads, and widens the range as any
-      // saved value does.
+      // as the reader does, and shows the baseline's. Digits with anything beside them are such a number, a
+      // newline after them included. The reader's bound itself loads, and widens the range as any saved value does.
       const QString refusal =
           "could not load saved camera controls: rink.scoreboard.readings.per_second must be a whole number from 1 "
           "to 1000";
@@ -683,7 +683,7 @@ int main(int argc, char** argv) {
         HStreamWindowTestAccess::reload(window);
         return window.logText().count(refusal) - refusals;
       };
-      for (const char* refused : {"0", "1001", "2.5", "ten", "+5", " 5", "5 "})
+      for (const char* refused : {"0", "1001", "2.5", "ten", "+5", " 5", "5 ", "5\n"})
         Check(load(refused) == 1 && rate->value() == 1, "A saved number the reader would refuse was loaded");
       Check(
           load("1000") == 0 && rate->value() == 1000 && rate->maximum() == 1000 && !save->isEnabled(),

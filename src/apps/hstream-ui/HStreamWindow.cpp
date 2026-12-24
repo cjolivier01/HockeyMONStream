@@ -18441,9 +18441,10 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   // Readings a second: a whole number from 1 to the reader's bound, in digits, as the reader takes it. A saved
   // number the reader would refuse is refused here, with the game's other settings, before a launch is. The
   // refusal names the key, as the reader's does: for the account's defaults, read when the window is built, it
-  // is all the desktop shows before it exits.
+  // is all the desktop shows before it exits. The text ends at \z: $ also matches before a newline that ends
+  // it, and toInt() passes such a newline by.
   const auto readings_rate = board["readings"]["per_second"];
-  static const QRegularExpression whole_number("^[0-9]{1,9}$");
+  static const QRegularExpression whole_number("\\A[0-9]{1,9}\\z");
   const QString rate_text = readings_rate.IsDefined() && readings_rate.IsScalar()
       ? QString::fromStdString(readings_rate.Scalar())
       : QString();
