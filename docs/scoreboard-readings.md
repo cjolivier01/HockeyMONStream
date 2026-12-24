@@ -707,6 +707,11 @@ can be set by hand, or its row can pass to another penalty. Where 7 shows as
 1:17, and a row that passes from a penalty at 0:27 to one with 0:21 left
 shows 0:27 until 0:20.
 
+These rules take a clock to count down. A clock that counts up moves to such
+a value by itself wherever a digit shows a numeral like the one two below it:
+without its upper right stroke 8 shows like 6 and 9 like 5, and 1:27, 1:28,
+1:29 is published as 1:27, 1:26, 1:25.
+
 The reader reports what the board showed and does not infer goal or penalty
 events. A wrong value that two reads agree on is published.
 
