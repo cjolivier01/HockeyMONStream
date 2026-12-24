@@ -18589,8 +18589,11 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
     if (url.isLocalFile() && !url.hasQuery() && !url.hasFragment() &&
         (url.host().isEmpty() || url.host().compare("localhost", Qt::CaseInsensitive) == 0)) {
       url.setHost({});
-      saved_scoreboard_layout_ = url.toLocalFile();
-      displayed_path = saved_scoreboard_layout_;
+      const auto path = url.toLocalFile();
+      if (QDir::isAbsolutePath(path)) {
+        saved_scoreboard_layout_ = path;
+        displayed_path = path;
+      }
     } else if (installed_name.match(saved_scoreboard_layout_).hasMatch()) {
       scoreboard_unlisted_layout_ = saved_scoreboard_layout_;
       displayed_path = QDir(baseline_config_root_).filePath("scoreboard-layouts/" + saved_scoreboard_layout_ + ".json");

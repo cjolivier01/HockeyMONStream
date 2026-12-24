@@ -1040,6 +1040,10 @@ int main(int argc, char** argv) {
     HStreamWindowTestAccess::reload(window);
     Check(!HStreamWindowTestAccess::save(window) && Read(config_path) == invalid_uri,
           "A relative file URI was treated as a bundled layout");
+    layout->setCurrentIndex(layout->findData("eagles"));
+    Check(save->isEnabled() && HStreamWindowTestAccess::save(window), "Choosing Eagles did not repair file:eagles");
+    HStreamWindowTestAccess::reload(window);
+    Check(layout->currentData() == "eagles", "Reopening the saved preset lost the repaired layout");
     auto with_polygon = YAML::Clone(saved);
     const auto polygon = YAML::Load("[[10,10],[30,10],[30,20],[10,20]]");
     with_polygon["rink"]["scoreboard"]["perspective_polygon"] = polygon;
