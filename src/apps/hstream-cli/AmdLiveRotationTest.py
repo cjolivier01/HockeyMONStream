@@ -105,6 +105,16 @@ def said(log, text):
     return [line.rstrip("\n") for line in log if line.startswith(text)]
 
 
+def announced_after_a_turn(log):
+    """The calibration's records a run printed from the first epoch it admitted. A playing stitcher announces
+    nothing of a calibration for a rotation's mask, so there are none. The records of a launch's own
+    calibration come before the launch plays, and so before any epoch it can admit."""
+    for index, line in enumerate(log):
+        if line.startswith("HSTREAM_AMD_ROTATION status=admitted "):
+            return [later.rstrip("\n") for later in log[index:] if later.startswith("HSTREAM_CALIBRATION ")]
+    return []
+
+
 def admission(log, degrees, name):
     """What the run said of the one epoch it admitted under `name`: the milliseconds its check of the game took,
     and the milliseconds it then waited before the stitcher was given the epoch."""
@@ -269,6 +279,8 @@ def main():
             assert taken == len(steps), (what, "stopped at step", taken, "".join(log)[-5000:])
             assert code == 0, (what, code, "".join(log)[-5000:])
             assert SHARED_GRAPH in "".join(log), (what, "did not run the shared graph")
+            assert not announced_after_a_turn(log), (
+                what, "A turned run printed a calibration's record", announced_after_a_turn(log))
             return log
 
         def write_corners():
@@ -1088,6 +1100,8 @@ def main():
                     desk.close()
                 text = "".join(log)
                 assert SHARED_GRAPH in text and MASK_PUBLISHED.search(text), (name, text[-5000:])
+                assert not announced_after_a_turn(log), (
+                    name, "A turned run printed a calibration's record", announced_after_a_turn(log))
                 assert game.rotation() == degrees and not game.pending(), game.saved()["rink"]
                 return code, text, taken == len(steps)
 
