@@ -92,7 +92,18 @@ class LayoutInstallTest(unittest.TestCase):
     def test_fresh_package_publishes_all_shipped_profiles(self):
         source = SCRIPTS.parent / "configs/scoreboard-layouts"
         layouts = {p.stem: p.read_bytes() for p in source.glob("*.json")}
-        self.assertLessEqual({"blaine-super-rink-1", "city-national", "dublin-iceland", "eagles", "vallco"}, layouts.keys())
+        self.assertLessEqual(
+            {
+                "blaine-super-rink-1",
+                "city-national",
+                "dublin-iceland",
+                "eagles",
+                "sharks-ice",
+                "sharks-ice-fremont",
+                "vallco",
+            },
+            layouts.keys(),
+        )
         self.install(self.package(1, layouts))
         self.assertEqual({p.stem: p.read_bytes() for p in self.active.glob("*.json")}, layouts)
 

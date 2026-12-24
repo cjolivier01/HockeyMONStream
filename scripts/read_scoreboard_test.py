@@ -993,7 +993,15 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(read_fields(board, self.layout)["home_penalty_1_clock"]["milliseconds"], 0)
 
     def test_validation_and_shipped_layouts(self):
-        for name in ("eagles", "city-national", "dublin-iceland", "vallco", "blaine-super-rink-1"):
+        for name in (
+            "eagles",
+            "city-national",
+            "dublin-iceland",
+            "vallco",
+            "blaine-super-rink-1",
+            "sharks-ice",
+            "sharks-ice-fremont",
+        ):
             path = ROOT.parent / "configs" / "scoreboard-layouts" / (name + ".json")
             layout = Layout.parse(json.loads(path.read_text()))
             self.assertTrue({"home_score", "away_score", "game_clock", "period"} <= layout.fields.keys(), name)
@@ -1006,6 +1014,125 @@ class ScoreboardTest(unittest.TestCase):
                 geometry_points({"size": SIZE, "corners": points}, tuple(SIZE))
         with self.assertRaises(ValueError):
             Board((640, 480), {"size": SIZE, "corners": []}, self.layout)
+
+    def test_sharks_ice_layouts_are_regular_and_read_drawn_boards(self):
+        """Each display has one digit size and one pitch, and a board drawn in the boxes reads as drawn."""
+
+        def paint(board, box, number):
+            x, y, width, height = box
+            tile = np.zeros((44, 24, 3), np.uint8)
+            draw(tile, (0, 0, 24, 44), SYMBOLS[number])
+            board[y : y + height, x : x + width] = cv2.resize(tile, (width, height))
+
+        def light(board, boxes):
+            for x, y, width, height in boxes:
+                board[y : y + height, x : x + width] = 230
+
+        for name in ("sharks-ice", "sharks-ice-fremont"):
+            spec = json.loads((ROOT.parent / "configs" / "scoreboard-layouts" / (name + ".json")).read_text())
+            layout = Layout.parse(spec)
+            fields = spec["fields"]
+            self.assertEqual(
+                set(fields),
+                {"home_score", "away_score", "period", "game_clock"}
+                | {f"{side}_penalty_{row}_clock" for side in ("home", "away") for row in (1, 2)},
+                name,
+            )
+            minutes, tenths = fields["game_clock"]["mm:ss"], fields["game_clock"]["ss.t"]
+            clock = minutes["digits"]
+            self.assertEqual({tuple(box[1:]) for box in clock}, {tuple(clock[0][1:])}, name)
+            pitch = clock[1][0] - clock[0][0]
+            self.assertEqual(clock[3][0] - clock[2][0], pitch, name)
+            # The separator lamps stand between the second and the third digit.
+            self.assertGreater(clock[2][0] - clock[1][0], pitch, name)
+            for x, _, width, _ in minutes["dots"] + tenths["dots"]:
+                self.assertTrue(clock[1][0] + clock[1][2] <= x and x + width <= clock[2][0], name)
+            self.assertEqual(tenths["digits"], clock[:3], name)
+            self.assertEqual(tenths["blank_digits"], clock[3:], name)
+            scores = [fields[side + "_score"]["number"]["digits"] for side in ("home", "away")]
+            # No score reached 10 in either game, so neither tens digit was seen lit. Each is a box of the ones
+            # digit's size to its left: 54 away in Fremont, where the score's window leaves room for nothing else,
+            # and 58 away in San Jose, whose wider window could hold a digit from 50 to 67 away.
+            tens_pitch = {"sharks-ice": 58, "sharks-ice-fremont": 54}[name]
+            for tens, ones in scores:
+                self.assertEqual(tens[1:], ones[1:], name)
+                self.assertEqual(ones[0] - tens[0], tens_pitch, name)
+                self.assertGreaterEqual(ones[0] - tens[0], ones[2], name)
+            self.assertEqual(scores[0][1][1:], scores[1][1][1:], name)
+            self.assertEqual(len(fields["period"]["number"]["digits"]), 1, name)
+            rows = {
+                (side, row): fields[f"{side}_penalty_{row}_clock"]["m:ss"]
+                for side in ("home", "away")
+                for row in (1, 2)
+            }
+            first = rows["home", 1]["digits"]
+            for (side, row), fmt in rows.items():
+                digits = fmt["digits"]
+                self.assertEqual({tuple(box[2:]) for box in digits}, {tuple(first[0][2:])}, (name, side, row))
+                self.assertEqual(len({box[1] for box in digits}), 1, (name, side, row))
+                self.assertEqual(
+                    [digits[1][0] - digits[0][0], digits[2][0] - digits[1][0]],
+                    [first[1][0] - first[0][0], first[2][0] - first[1][0]],
+                    (name, side, row),
+                )
+                self.assertEqual({tuple(dot[2:]) for dot in fmt["dots"]}, {tuple(rows["home", 1]["dots"][0][2:])}, name)
+            step = rows["home", 2]["digits"][0][1] - first[0][1]
+            for side in ("home", "away"):
+                upper, lower = rows[side, 1], rows[side, 2]
+                for group in ("digits", "dots"):
+                    moved = [[x, y + step, width, height] for x, y, width, height in upper[group]]
+                    self.assertEqual(moved, lower[group], (name, side))
+
+            board = np.zeros((spec["size"][1], spec["size"][0], 3), np.uint8)
+            for box, number in zip(clock, (1, 5, 4, 3)):
+                paint(board, box, number)
+            light(board, minutes["dots"])
+            for box, number in zip(scores[0], (1, 2)):
+                paint(board, box, number)
+            paint(board, scores[1][1], 7)
+            paint(board, fields["period"]["number"]["digits"][0], 2)
+            for key, value in ((("home", 1), (1, 2, 8)), (("away", 2), (0, 0, 9))):
+                for box, number in zip(rows[key]["digits"], value):
+                    paint(board, box, number)
+                light(board, rows[key]["dots"])
+            read = read_fields(board, layout)
+            self.assertEqual(
+                {key: value["display"] if isinstance(value, dict) else value for key, value in read.items()},
+                {
+                    "home_score": 12,
+                    "away_score": 7,
+                    "period": 2,
+                    "game_clock": "15:43",
+                    "home_penalty_1_clock": "1:28",
+                    "home_penalty_2_clock": None,
+                    "away_penalty_1_clock": None,
+                    "away_penalty_2_clock": "0:09",
+                },
+                name,
+            )
+            self.assertEqual(read["game_clock"]["milliseconds"], 943000, name)
+            # The last minute: three digits, the decimal lamp, and the fourth position dark.
+            board = np.zeros_like(board)
+            for box, number in zip(clock, (3, 0, 6)):
+                paint(board, box, number)
+            light(board, tenths["dots"])
+            for tens, ones in scores:
+                paint(board, tens, 1)
+                paint(board, ones, 0)
+            read = read_fields(board, layout)
+            self.assertEqual(read["game_clock"], {"display": "30.6", "milliseconds": 30600}, name)
+            self.assertEqual((read["home_score"], read["away_score"], read["period"]), (10, 10, None), name)
+            if name != "sharks-ice":
+                continue
+            # San Jose's tens digit may stand beside the ones (50 away) or at the window's left edge (67); 62 is
+            # between the two. A digit drawn at any of the three reads in the one box.
+            for side, (tens, ones) in zip(("home", "away"), scores):
+                for pitch in (50, 62, 67):
+                    for number in range(1, 8):
+                        board = np.zeros_like(board)
+                        paint(board, ones, 4)
+                        paint(board, [ones[0] - pitch] + ones[1:], number)
+                        self.assertEqual(read_fields(board, layout)[side + "_score"], 10 * number + 4, (pitch, number))
 
     def test_eagles_shifted_shots_and_final_minute(self):
         layout = Layout.parse(json.loads((ROOT.parent / "configs/scoreboard-layouts/eagles.json").read_text()))

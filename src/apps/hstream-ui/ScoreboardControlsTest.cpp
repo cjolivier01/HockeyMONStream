@@ -24,6 +24,7 @@
 
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 struct HStreamWindowTestAccess {
   static QString replaceConfigRoot(HStreamWindow& window, const QString& path) {
@@ -697,7 +698,7 @@ int main(int argc, char** argv) {
     Check(QDir().mkpath(QFileInfo(catalogPath).absolutePath()), "Cannot make catalog directory");
     Write(
         catalogPath,
-        R"({"version":1,"layouts":{"vallco":{"schema":"hstream-scoreboard-layout-v1","name":"Vallco","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}}},"rinks":{"sharks-ice":"eagles"}})");
+        R"({"version":1,"layouts":{"vallco":{"schema":"hstream-scoreboard-layout-v1","name":"Vallco","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}},"sharks-ice":{"schema":"hstream-scoreboard-layout-v1","name":"sharks-ice","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}},"sharks-ice-copy":{"schema":"hstream-scoreboard-layout-v1","name":"Sharks Ice","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}}},"rinks":{"sharks-ice":"eagles"}})");
     HStreamWindowTestAccess::reload(window);
     auto* rink = Find<QComboBox>(window, "stitchRinkConfigurationCombo");
     rink->setCurrentIndex(rink->findData("sharks-ice"));
@@ -731,6 +732,61 @@ int main(int argc, char** argv) {
     const auto factoryBlaine = layout->findData("blaine-super-rink-1");
     Check(factoryBlaine >= 0 && layout->itemText(factoryBlaine) == "Blaine Super Rink #1",
           "Blaine Super Rink #1 factory layout unavailable");
+    // A library that saved a layout as "sharks-ice" before a package shipped Sharks Ice under that identifier
+    // keeps it beside the factory layout. The two names differ, so neither needs a mark; a personal layout
+    // that has the factory layout's name gets one.
+    const auto factorySharks = layout->findData("sharks-ice"), factoryFremont = layout->findData("sharks-ice-fremont");
+    // By identifier, which the browser's list follows: by file name sharks-ice.json comes second.
+    Check(
+        factorySharks >= 0 && layout->itemText(factorySharks) == "Sharks Ice" && factoryFremont == factorySharks + 1 &&
+            layout->itemText(factoryFremont) == "Sharks Ice Fremont",
+        "The Sharks Ice factory layouts are unavailable or out of order");
+    const auto ownSharks = layout->findData("managed:sharks-ice"),
+               namedSharks = layout->findData("managed:sharks-ice-copy");
+    Check(
+        ownSharks > factoryFremont && layout->itemText(ownSharks) == "sharks-ice" && namedSharks > factoryFremont &&
+            layout->itemText(namedSharks) == "Sharks Ice (personal)",
+        "A factory layout hid or renamed the personal layout saved under its identifier");
+    // A game that saves either Sharks Ice entry has that entry, whichever of these four it had stored: that entry,
+    // the other one, Off or a third layout. The twelve saves put each of the two entries over each of the four, and
+    // Off and the third layout over each entry; they begin and end at Off. The first pass never loads the game
+    // again and the second does after every save, so each of the twelve is made once over what Save Preset itself
+    // kept and once over what a load found: the first save of the first pass follows the load above, and the first
+    // of the second pass the last save of the first. Before a save Save Preset is enabled exactly when the picked
+    // entry is not the stored one, and the layout options Play is given are then the picked entry alone and
+    // otherwise none; after it Save Preset is disabled.
+    const std::pair<QString, QString> own{"managed:sharks-ice", "sharks-ice"}, factory{"sharks-ice", "Sharks Ice"},
+        other{"vallco", "Vallco"}, off{"", "Readings off"};
+    const auto twoConfig = root.filePath("games/two/_hockeymon/config.yaml").toStdString();
+    const QString layoutOption = "--options=rink.scoreboard.readings.layout=";
+    QString stored; // Off, saved and loaded again above.
+    for (const bool reload : {false, true}) {
+      for (const auto& [choice, label] :
+           {own, own, factory, factory, other, factory, own, other, own, off, factory, off}) {
+        layout->setCurrentIndex(layout->findData(choice));
+        Check(
+            save->isEnabled() == (choice != stored) &&
+                HStreamWindowTestAccess::args(window).filter(layoutOption) ==
+                    (choice != stored ? QStringList{layoutOption + choice} : QStringList{}),
+            "Save Preset or Play did not tell the picked scoreboard layout entry from the stored one");
+        const bool saved = HStreamWindowTestAccess::save(window);
+        const auto written = YAML::LoadFile(twoConfig)["rink"]["scoreboard"]["readings"]["layout"];
+        Check(
+            saved &&
+                (choice.isEmpty() ? written.IsNull() : written.IsScalar() && written.Scalar() == choice.toStdString()),
+            "Save Preset stored another scoreboard layout entry than the picked one");
+        Check(
+            !save->isEnabled() && layout->currentData() == choice && layout->currentText() == label,
+            "Save Preset did not keep the scoreboard layout entry it had just stored");
+        stored = choice;
+        if (!reload)
+          continue;
+        HStreamWindowTestAccess::reload(window);
+        Check(
+            !save->isEnabled() && layout->currentData() == choice && layout->currentText() == label,
+            "A reload showed another scoreboard layout entry than the stored one");
+      }
+    }
     layout->setCurrentIndex(layout->findData("managed:vallco"));
     Check(
         layout->currentText() == "Vallco (personal)" && HStreamWindowTestAccess::save(window),
