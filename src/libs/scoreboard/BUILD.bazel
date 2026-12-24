@@ -97,6 +97,13 @@ cc_test(
 )
 
 cc_library(
+    name = "teams",
+    hdrs = ["ScoreboardTeams.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
     name = "placement",
     hdrs = ["ScoreboardPlacement.h"],
     include_prefix = INCLUDE_PREFIX,
@@ -328,6 +335,7 @@ cc_library(
         ":plan",
         ":reading_fields",
         ":reading_filter",
+        ":teams",
         "//src/libs/runtime_worker:json",
         ":reading_kernel",
         ":reading_kernel_headers",

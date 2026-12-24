@@ -30,6 +30,7 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/UserConfig.h"
+#include "hstream/src/libs/program/ScoreboardReadingProperty.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
@@ -1684,6 +1685,17 @@ int main() {
       ok &= expect(
           loaded && untoned("1") && !untoned("0") && untoned("1"),
           "Whether the stitcher leaves the scoreboard untoned must follow the configuration it was last asked for");
+      const bool changed = loaded && configurator.apply_config_item("rink.scoreboard.display", "both").ok() &&
+          configurator.apply_config_item("rink.scoreboard.teams.home.name", "O'Brien & Sons (U18)-AAA").ok() &&
+          configurator.apply_config_item("rink.scoreboard.teams.away.color", "#2ACfF0").ok() &&
+          hm::ConfiguratorTestAccess::apply_scoreboard(&configurator).ok();
+      const auto packed =
+          hm::get_node(configurator.config(), "pipeline.hmplaycropper.private-properties.scoreboard-readings");
+      const auto readings = hm::program::DecodeReadingProperty(packed && packed->IsScalar() ? packed->Scalar() : "");
+      ok &= expect(
+          changed && readings.ok() && readings->teams && readings->teams->home.name == "O'Brien & Sons (U18)-AAA" &&
+              readings->teams->away.rgb == 0x2acff0,
+          "The cropper must receive the configured team labels with its scoreboard layout");
     }
   }
 

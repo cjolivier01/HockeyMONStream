@@ -502,6 +502,8 @@ def scoreboard_reading_case(cli, game, start, directory):
                                   "size": [639, 320],
                                   "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}))
     board.update({"readings": {"layout": str(layout), "per_second": 1}, "position": "upper-left",
+                  "teams": {"home": {"name": "JETS", "color": "#FF20E0"},
+                            "away": {"name": "Owls", "color": "#08DDFF"}},
                   "projected_width": "%10", "projected_height": "%20", "scoreboard_scale": 1,
                   "flip_horizontal": False, "flip_vertical": False})
     for mode in ("real", "generated", "both", "hidden"):
@@ -526,6 +528,13 @@ def scoreboard_reading_case(cli, game, start, directory):
         top = int(20 * zoom)
         navy, _ = colour_share(path, (8, 4, left, top), (12, 23, 41), 25)
         assert (navy > 0.75) == (mode in ("generated", "both")), (mode, navy)
+        if mode in ("generated", "both"):
+            margin = min(14 * zoom, .02 * min(width, height))
+            x = int(margin + 12 * zoom) + (width // 10 if mode == "both" else 0)
+            y = int(8 * zoom + (0 if mode == "both" else margin))
+            region = (2 * int(28 * zoom), 2 * int(10.5 * zoom), x, y)
+            ink, _ = colour_share(path, region, (255, 32, 224), 65)
+            assert ink > .015, (mode, "missing team lettering", ink)
 
 
 def scoreboard_case(cli, game, start, directory, case):

@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
     full.polygon = {{{0, 0}, {639, 0}, {639, 319}, {0, 319}}};
     full.requested_width = 640;
     full.requested_height = 320;
-    full.show_generated = true;
+    full.graphic_teams = hm::scoreboard::Teams{{"International Ice Hockey", 0x110033}, {"Jets", 0x99ff88}};
     auto combined = hm::program::PrepareProgramScoreboard(full, "saved", 640, 320, 640, 320);
     Check(combined.ok() && combined->width < 640 && combined->height < 320, "Both must shrink a full-frame real board");
     const auto& h = combined->inverse;

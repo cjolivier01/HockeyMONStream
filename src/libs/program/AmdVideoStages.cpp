@@ -516,15 +516,17 @@ absl::Status AmdProgramRenderer::Render(
       commands.Clear();
       const auto& real = settings.scoreboard;
       Require(
-          draw_display::AppendScorebug(
-              &commands,
-              *settings.generated_scoreboard,
-              yuv.width,
-              yuv.height,
-              settings.scoreboard_position,
-              settings.scoreboard_scale,
-              real ? real->width : 0,
-              real ? real->height : 0),
+          settings.scoreboard_teams &&
+              draw_display::AppendScorebug(
+                  &commands,
+                  *settings.generated_scoreboard,
+                  *settings.scoreboard_teams,
+                  yuv.width,
+                  yuv.height,
+                  settings.scoreboard_position,
+                  settings.scoreboard_scale,
+                  real ? real->width : 0,
+                  real ? real->height : 0),
           absl::FailedPreconditionError(
               "Cannot fit the generated scoreboard. Reduce scoreboard scale or select generated only"));
       if (!impl.preview_compositor)

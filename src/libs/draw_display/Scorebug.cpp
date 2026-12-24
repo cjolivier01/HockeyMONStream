@@ -21,6 +21,7 @@ constexpr Color kGold{1, .79F, .38F, 1};
 constexpr Color kHome{.26F, .86F, .94F, 1};
 constexpr Color kAway{1, .48F, .41F, 1};
 constexpr float kTeamsWidth = 212;
+constexpr float kNameSize = 21;
 constexpr float kClockWidth = 142;
 constexpr float kRowHeight = 38;
 constexpr float kPenaltyHeight = 23;
@@ -29,6 +30,27 @@ constexpr float kFullWidth = kTeamsWidth + kClockWidth;
 constexpr float kCoreHeight = 2 * kRowHeight;
 // The extra band reports entries beyond the two displayed slots on either side.
 constexpr float kFullHeight = kCoreHeight + (kVisiblePenaltyRows + 1) * kPenaltyHeight;
+
+// Four monospace cells fit the original name panel. Keep the same type size and move
+// shots, scores and the clock together when either name needs more cells.
+float ExtraNameWidth(const scoreboard::Teams& labels) {
+  const int length = std::max(labels.home.name.size(), labels.away.name.size());
+  return std::max(0, length - 4) * (kNameSize * 2 / 3);
+}
+
+Color NameColor(uint32_t rgb) {
+  return {((rgb >> 16) & 255) / 255.F, ((rgb >> 8) & 255) / 255.F, (rgb & 255) / 255.F, 1};
+}
+
+std::optional<Color> ContrastPlate(Color ink) {
+  // Bright lettering needs no change to the board's navy or the score row's usual tint.
+  const float light = .2126F * ink.red * ink.red + .7152F * ink.green * ink.green + .0722F * ink.blue * ink.blue;
+  if (light < .20F)
+    return Color{1, 1, 1, 1};
+  if (light < .40F)
+    return Color{0, 0, 0, 1};
+  return std::nullopt;
+}
 
 std::string_view Field(const scoreboard::Observation& observation, const char* key) {
   const auto it = observation.fields.find(key);
@@ -40,8 +62,8 @@ std::string_view Field(const scoreboard::Observation& observation, const char* k
 struct Penalty {
   int slot = 0;
   std::string_view player, clock;
-  std::string Label(std::string_view side) const {
-    std::string result(side);
+  std::string Label(std::string_view prefix) const {
+    std::string result(prefix);
     result += std::to_string(slot);
     if (!player.empty())
       result.append("  #").append(player);
@@ -101,15 +123,15 @@ struct Rect {
   float x, y, w, h;
 };
 
-double PreferredZoom(float board_w, float board_h, int w, int h, double scale) {
+double PreferredZoom(float full_w, float board_w, float board_h, int w, int h, double scale) {
   // Reserve compositor tiles for the largest penalty panel and the watermark.
   constexpr double tile_pixels = analytics::kTileSize * analytics::kTileSize;
-  const double max_zoom = std::sqrt(.75 * analytics::kMaximumActiveTiles * tile_pixels / (kFullWidth * kFullHeight));
+  const double max_zoom = std::sqrt(.75 * analytics::kMaximumActiveTiles * tile_pixels / (full_w * kFullHeight));
   return std::min<double>({w / board_w, h / board_h, max_zoom, std::max(.74, std::min(w / 1920., h / 1080.)) * scale});
 }
 
-Rect PlaceGraphic(float board_w, float board_h, int w, int h, Position anchor, double scale) {
-  const float desired = PreferredZoom(board_w, board_h, w, h, scale);
+Rect PlaceGraphic(float full_w, float board_w, float board_h, int w, int h, Position anchor, double scale) {
+  const float desired = PreferredZoom(full_w, board_w, board_h, w, h, scale);
   const float margin = std::min(14.F * desired, std::min(w, h) * .02F);
   const float zoom = std::min({desired, (w - 2 * margin) / board_w, (h - 2 * margin) / board_h});
   const float width = zoom * board_w, available = w - 2 * margin - width;
@@ -126,17 +148,18 @@ std::optional<ScoreboardPair> PlacePair(
     double scale,
     int real_width,
     int real_height,
-    InsetSize input) {
+    InsetSize input,
+    float full_w) {
   if (real_width < 2 || real_width > width || real_height < 2 || real_height > height || !std::isfinite(scale) ||
       scale <= 0 ||
       (position != Position::kUpperLeft && position != Position::kUpperCenter && position != Position::kUpperRight))
     return std::nullopt;
-  const double zoom = PreferredZoom(kFullWidth, kFullHeight, width, height, scale);
+  const double zoom = PreferredZoom(full_w, full_w, kFullHeight, width, height, scale);
   const int gap = std::max(1, int(std::lround(std::min(14 * zoom, .02 * std::min(width, height)))));
   const int available = width - gap;
   if (available < 4)
     return std::nullopt;
-  const int graphic_target = std::max(2, int(std::floor(kFullWidth * zoom)));
+  const int graphic_target = std::max(2, int(std::floor(full_w * zoom)));
   const int64_t wanted = int64_t(real_width) + graphic_target;
   if (input == InsetSize::kRequested && wanted > available) {
     // Shrink both boards proportionally. Keep at least two pixels on each
@@ -161,13 +184,23 @@ std::optional<ScoreboardPair> FitScoreboardPair(
     Position position,
     double scale,
     int real_width,
-    int real_height) {
-  return PlacePair(width, height, position, scale, real_width, real_height, InsetSize::kRequested);
+    int real_height,
+    const scoreboard::Teams& labels) {
+  return PlacePair(
+      width,
+      height,
+      position,
+      scale,
+      real_width,
+      real_height,
+      InsetSize::kRequested,
+      kFullWidth + ExtraNameWidth(labels));
 }
 
 bool AppendScorebug(
     analytics::CommandList* commands,
     const scoreboard::Observation& observation,
+    const scoreboard::Teams& labels,
     int width,
     int height,
     Position position,
@@ -189,19 +222,21 @@ bool AppendScorebug(
     return true;
   // Paint the entire reserved width in Both mode, even for a clock-only layout.
   // Its visible edges and the real board stay anchored as penalties light up.
+  const float extra = ExtraNameWidth(labels);
+  const float full_w = kFullWidth + extra;
   const float board_w =
-      (real_width || penalties.configured) ? kFullWidth : (teams ? kTeamsWidth : 0) + (timer ? kClockWidth : 0);
+      (real_width || penalties.configured) ? full_w : (teams ? kTeamsWidth + extra : 0) + (timer ? kClockWidth : 0);
   const float team_w = teams ? board_w - (timer ? kClockWidth : 0) : 0;
   const float core_h = std::max(teams * kRowHeight, timer ? kCoreHeight : 0.F);
   const float board_h = core_h + penalties.Lines() * kPenaltyHeight;
   Rect bounds;
   if (real_width) {
-    const auto pair = PlacePair(width, height, position, scale, real_width, real_height, InsetSize::kFitted);
+    const auto pair = PlacePair(width, height, position, scale, real_width, real_height, InsetSize::kFitted, full_w);
     if (!pair)
       return false;
     bounds = {float(pair->graphic_left), 0, float(pair->graphic_width), pair->graphic_width * board_h / board_w};
   } else {
-    bounds = PlaceGraphic(board_w, board_h, width, height, position, scale);
+    bounds = PlaceGraphic(full_w, board_w, board_h, width, height, position, scale);
   }
   const float zoom = bounds.w / board_w;
   if (zoom <= 0)
@@ -226,11 +261,14 @@ bool AppendScorebug(
     const float mid = y + row_h / 2;
     const Color ink = side == 0 ? kHome : kAway;
     fill(0, y, 5, row_h, ink);
-    fill(5, y, 66, row_h, side == 0 ? Color{.09F, .22F, .29F, 1} : Color{.24F, .15F, .20F, 1});
-    text(12, mid - 11, 21, side == 0 ? "HOME" : "AWAY", kIce, bold);
+    const auto& label = side == 0 ? labels.home : labels.away;
+    const auto name_color = NameColor(label.rgb);
+    const auto tint = side == 0 ? Color{.09F, .22F, .29F, 1} : Color{.24F, .15F, .20F, 1};
+    fill(5, y, 66 + extra, row_h, ContrastPlate(name_color).value_or(tint));
+    text(12, mid - 11, kNameSize, label.name, name_color, bold);
     if (!shots[side].empty()) {
-      text(82, mid - 8, 15, "SOG", kMuted, regular);
-      text(114, mid - 9, 17, shots[side], kIce, bold);
+      text(82 + extra, mid - 8, 15, "SOG", kMuted, regular);
+      text(114 + extra, mid - 9, 17, shots[side], kIce, bold);
     }
     const float score_size = scores[side].size() > 2 ? 25 : 31;
     text(
@@ -266,11 +304,24 @@ bool AppendScorebug(
     const bool paired = penalties.count[0] && penalties.count[1];
     for (size_t side = 0; side < penalties.rows.size(); ++side) {
       const float x = paired && side == 1 ? 203 : 49;
-      const auto team = side == 0 ? (paired ? "H" : "HOME ") : (paired ? "A" : "AWAY ");
+      // A single column names its team. With two columns, H/A identify the slots even
+      // when both chosen names have the same initial.
+      const auto& team = side == 0 ? labels.home : labels.away;
       const auto ink = side == 0 ? kHome : kAway;
       for (size_t r = 0; r < std::min(penalties.count[side], kVisiblePenaltyRows); ++r) {
-        const std::string label = penalties.rows[side][r].Label(team);
-        text(x, core_h + 3 + r * kPenaltyHeight, paired ? 14 : 17, label, ink, bold);
+        const auto& penalty = penalties.rows[side][r];
+        const float top = core_h + 3 + r * kPenaltyHeight;
+        if (paired) {
+          text(x, top, 14, penalty.Label(side == 0 ? "H" : "A"), ink, bold);
+        } else {
+          constexpr float size = 17, advance = size * 2 / 3;
+          const float name_width = team.name.size() * advance;
+          const auto color = NameColor(team.rgb);
+          if (const auto plate = ContrastPlate(color))
+            fill(x - 2, top - 1, name_width + 4, size + 2, *plate);
+          text(x, top, size, team.name, color, bold);
+          text(x + name_width + advance, top, size, penalty.Label(""), ink, bold);
+        }
       }
       if (penalties.count[side] > kVisiblePenaltyRows) {
         const std::string more = "+" + std::to_string(penalties.count[side] - kVisiblePenaltyRows) + " MORE";
