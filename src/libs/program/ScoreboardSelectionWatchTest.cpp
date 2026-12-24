@@ -207,6 +207,17 @@ void Test() {
         watch.TakeSelected("this output") == std::optional<std::string>("9,9,9,9,9,9,9,9") &&
             !watch.TakeSelected("this output"),
         "The newest saved corners did not replace the ones the run had not taken");
+    // A request for another selection can be taken between a save and the run's
+    // next turn. The saved corners still wait for the run.
+    Selected(cropper, "this output", "4,4,4,4,4,4,4,4");
+    Check(Printed().size() == 1, "The selection saved just ahead of a request was not reported");
+    watch.Expect("this output");
+    Check(
+        watch.TakeSelected("this output") == std::optional<std::string>("4,4,4,4,4,4,4,4"),
+        "A request for another selection forgot the corners that waited for the run");
+    Phase(cropper, true);
+    Phase(cropper, false);
+    Check(!watch.pending(), "The request taken behind saved corners did not end at its page");
     // The run takes corners for the output its stitcher was last given. A
     // rotation can reach the stitcher between a save and the run's next turn:
     // corners saved for the output the run was on name a wrong place in the
@@ -242,8 +253,8 @@ void Test() {
         "Corners chosen on a turned output were not kept for the run, once");
 
     // Every message is still on the bus for its reader, and each opening was told.
-    Check(Queued(graph) == 26, "The watch took messages off the bus");
-    Check(openings == 8, "An opening of the selector was not told");
+    Check(Queued(graph) == 29, "The watch took messages off the bus");
+    Check(openings == 9, "An opening of the selector was not told");
 
     // A stopping run ends the selection once, and expects none after it.
     Phase(cropper, true);
