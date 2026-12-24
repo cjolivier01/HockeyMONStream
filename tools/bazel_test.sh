@@ -18,7 +18,7 @@ expect_equal() {
 root=$(mktemp -d "${TEST_TMPDIR:-/tmp}/tools-bazel.XXXXXX")
 trap 'rm -rf "${root}"' EXIT
 
-# Bazelisk passes by a wrapper it cannot execute and starts Bazel on the caller's PATH.
+# Bazelisk passes by a wrapper it cannot execute and starts Bazel itself.
 [[ -x "${wrapper}" ]] || fail "tools/bazel is not executable"
 
 # Bazel: writes down the PATH, one variable of the caller's and the arguments it was started with.

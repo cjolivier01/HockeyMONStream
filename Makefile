@@ -1,7 +1,6 @@
 TOPDIR := $(shell pwd)
-# Bazelisk starts Bazel through tools/bazel, which gives every launch one PATH
-# whatever this shell's is. A Bazel binary named here directly keeps this
-# shell's.
+# Bazelisk starts Bazel through tools/bazel, which gives it one PATH whatever
+# this shell's is. A Bazel binary named here directly keeps this shell's.
 BAZEL ?= bazelisk
 BUILD_CONFIG ?= opt
 HOST_OS_VERSION := $(shell . /etc/os-release 2>/dev/null && printf '%s' "$$VERSION_ID")

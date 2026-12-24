@@ -184,7 +184,7 @@ This repo also includes DeepStream-Yolo-derived model conversion/config docs und
    - `make jetson-qt` to include Qt applications on Jetson (native or cross-built; see [Qt prerequisites](docs/jetson-cross-build.md#optional-qt-applications-native-and-cross-builds))
    - Bazelisk starts Bazel through `tools/bazel`, which gives it one `PATH`: the Python user scripts directory
      (`~/.local/bin`), `/usr/bin` and `/bin`. The build does not see what else your shell's `PATH` holds, such as a
-     conda or virtual-environment `python3`; `BAZELISK_SKIP_WRAPPER=1 bazelisk ...` starts Bazel on your own `PATH`.
+     conda or virtual-environment `python3`; `BAZELISK_SKIP_WRAPPER=1 bazelisk ...` skips the wrapper.
 
 3. Prepare a game directory:
    - Default: `$HOME/Videos/<game_id>`
