@@ -78,8 +78,7 @@ live-boxes:
     // aspect turns into a narrower frame than the canvas allows.
     for (const auto& box : scaled_config.living_boxes) {
       Check(
-          std::abs(box.max_width - canvas.width()) < .001f &&
-              std::abs(box.max_height - canvas.height()) < .001f,
+          std::abs(box.max_width - canvas.width()) < .001f && std::abs(box.max_height - canvas.height()) < .001f,
           "Scaled camera size limits must follow the canvas, not the rink");
     }
     Check(
@@ -96,8 +95,7 @@ live-boxes:
         canvas, small_rink_yaml, true, gst_hm_playtracker::CameraGeometry{rink, 60});
     for (const auto& box : small_rink_config.living_boxes) {
       Check(
-          std::abs(box.max_width - canvas.width()) < .001f &&
-              std::abs(box.max_height - canvas.height()) < .001f,
+          std::abs(box.max_width - canvas.width()) < .001f && std::abs(box.max_height - canvas.height()) < .001f,
           "Size limits must follow the canvas when the rink is under the reference");
     }
     hm::play_tracker::PlayTracker expected_camera(canvas, scaled_config);
@@ -145,6 +143,47 @@ live-boxes:
         Check(
             output.ok() && output->has_value() != excluded,
             "Role camera inclusion did not follow its independent switch");
+      }
+    }
+    // Compare AMD's metadata camera adapter to an independently selected subject
+    // list. A large ref, a smaller ref, mixed top-two and sparse frames all use
+    // the same motion history across repeated frames.
+    for (int role : {1, 2}) {
+      for (int scenario = 0; scenario < 4; ++scenario) {
+        auto settings = YAML::Clone(yaml);
+        settings["person-roles"]["goalie"] = 1;
+        settings["person-roles"]["referee"] = 2;
+        settings["ignore-referees"] = settings["ignore-goalies"] = true;
+        settings["ignore-largest-bbox"] = true;
+        settings["ignore-largest-bbox-count"] = scenario == 2 ? 2 : 1;
+        const hm::BBox arena(0, 0, 2000, 1000);
+        auto camera = hm::tracking::ProgramCamera::Create(arena, settings);
+        Check(camera.ok(), camera.status().ToString());
+        auto expected_config = gst_hm_playtracker::create_play_tracker_config(arena, settings);
+        expected_config.ignore_largest_bbox_count = scenario == 1 || scenario == 2 ? 1 : 0;
+        hm::play_tracker::PlayTracker expected_camera(arena, expected_config);
+        for (int frame = 0; frame < 25; ++frame) {
+          std::vector<hm::tracking::Observation> observations;
+          std::vector<size_t> ids;
+          std::vector<hm::BBox> boxes;
+          for (int i = 0; i < (scenario == 3 ? 4 : 6); ++i) {
+            const bool excluded = i == (scenario == 1 ? 1 : 0) || (scenario == 2 && i == 2);
+            const float x = 200 + i * 200 + frame;
+            const float w = 100 - i * 10;
+            observations.push_back({size_t(i + 1), {x, 300, x + w, 400, .9f, excluded ? role : 0, 0}});
+            if (!excluded) {
+              ids.push_back(i + 1);
+              boxes.emplace_back(x, 300, x + w, 400);
+            }
+          }
+          const auto actual = (*camera)->Process(observations);
+          const auto expected = expected_camera.forward(ids, boxes).tracking_boxes.back();
+          Check(
+              actual.ok() && actual->has_value() && std::abs((**actual).left - expected.left) < .001f &&
+                  std::abs((**actual).top - expected.top) < .001f &&
+                  std::abs((**actual).width() - expected.width()) < .001f,
+              "AMD camera must rank people before excluding roles");
+        }
       }
     }
     cv::Mat mask(1000, 2000, CV_8UC1, cv::Scalar(0));

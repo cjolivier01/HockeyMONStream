@@ -11,6 +11,7 @@
 #include "hstream/src/libs/common/PreviewOverlayMeta.h"
 #include "hstream/src/libs/common/Status.h"
 #include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
+#include "hstream/src/libs/tracking/CameraRoleFilter.h"
 #include "hstream/src/libs/tracking/CameraSeekState.h"
 
 #include <nvdsmeta.h>
@@ -749,8 +750,8 @@ absl::StatusOr<DsPlayTrackerCtx::PlayTracker> DsPlayTrackerCreateCpuTracker(
     result.ignore_goalies = yaml["ignore-goalies"] && yaml["ignore-goalies"].as<bool>();
     result.base_play_tracker_config = gst_hm_playtracker::create_play_tracker_config(arena, yaml, false, geometry);
     if (!result.base_play_tracker_config.living_boxes.empty()) {
-      const int zoom = yaml["zoom-in-aggressiveness"]
-          ? yaml["zoom-in-aggressiveness"].as<int>() : kDefaultZoomInAggressiveness;
+      const int zoom =
+          yaml["zoom-in-aggressiveness"] ? yaml["zoom-in-aggressiveness"].as<int>() : kDefaultZoomInAggressiveness;
       auto& follower = result.base_play_tracker_config.living_boxes.back();
       const float multiplier = DsPlayTrackerZoomInThresholdMultiplier(zoom);
       follower.size_ratio_thresh_shrink_dw /= multiplier;
@@ -764,24 +765,31 @@ absl::StatusOr<DsPlayTrackerCtx::PlayTracker> DsPlayTrackerCreateCpuTracker(
 }
 
 absl::Status DsPlayTrackerApplyCpuRuntimeTuning(
-    DsPlayTrackerCtx::PlayTracker* tracker, const DsPlayTrackerRuntimeTuning& tuning) {
+    DsPlayTrackerCtx::PlayTracker* tracker,
+    const DsPlayTrackerRuntimeTuning& tuning) {
   return gst_hm_playtracker::apply_runtime_tuning_to_tracker(tracker, tuning);
 }
 
 hm::play_tracker::PlayTrackerResults DsPlayTrackerStepCpu(
-    DsPlayTrackerCtx::PlayTracker* tracker, std::vector<size_t> ids, std::vector<hm::BBox> boxes) {
+    DsPlayTrackerCtx::PlayTracker* tracker,
+    std::vector<size_t> ids,
+    std::vector<hm::BBox> boxes,
+    std::optional<int> largest_count) {
   if (boxes.empty() && !tracker->has_received_tracks)
     return {};
   if (!boxes.empty())
     tracker->has_received_tracks = true;
-  auto results = tracker->play_tracker->forward(ids, boxes);
+  auto results = tracker->play_tracker->forward(ids, boxes, false, largest_count);
   tracker->overlay_history.Update(*tracker->play_tracker, tracker->play_tracker_config);
   return results;
 }
 
 DsPlayTrackerReplayInput DsPlayTrackerCaptureReplayInput(
-    const DsPlayTrackerCtx::PlayTracker& tracker, const hm::BBox& arena,
-    const std::vector<size_t>& ids, const std::vector<hm::BBox>& boxes, bool checkpoint) {
+    const DsPlayTrackerCtx::PlayTracker& tracker,
+    const hm::BBox& arena,
+    const std::vector<size_t>& ids,
+    const std::vector<hm::BBox>& boxes,
+    bool checkpoint) {
   DsPlayTrackerReplayInput result;
   result.arena = arena;
   result.tracking_ids = ids;
@@ -814,8 +822,8 @@ bool DsPlayTrackerProcessFrame(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& fra
       const cv::Rect2i& field_box = fieldmask_payload->field_box();
       ctx->rink_box = hm::BBox(field_box.x, field_box.y, field_box.x + field_box.width, field_box.y + field_box.height);
       ctx->arena_box = gst_hm_playtracker::program_camera_arena(
-          ctx->arena_box, hm::BBox(field_box.x, field_box.y,
-                                  field_box.x + field_box.width, field_box.y + field_box.height));
+          ctx->arena_box,
+          hm::BBox(field_box.x, field_box.y, field_box.x + field_box.width, field_box.y + field_box.height));
 #if 0 && !defined(NDEBUG)
       plot_context.plot_rect(
           ctx->arena_box,
@@ -884,6 +892,7 @@ bool DsPlayTrackerProcessFrame(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& fra
   }
   std::vector<size_t> tracking_ids;
   std::vector<hm::BBox> tracking_boxes;
+  std::vector<bool> role_keep;
   std::optional<std::array<hm::playtracker_replay::RinkCameraGuide::Track, 256>> rink_tracks;
   if (ctx->initParams.rink_camera.map)
     rink_tracks.emplace();
@@ -904,9 +913,6 @@ bool DsPlayTrackerProcessFrame(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& fra
     if (!hm::IsPerson(obj_meta->class_id, obj_meta->obj_label)) {
       continue;
     }
-    if ((play_tracker_ctx->ignore_referees && hm::IsReferee(obj_meta->obj_label)) ||
-        (play_tracker_ctx->ignore_goalies && hm::IsGoalie(obj_meta->obj_label)))
-      continue;
     if (obj_meta->object_id == UNTRACKED_OBJECT_ID) {
       // ignore untracked objects
       continue;
@@ -920,14 +926,29 @@ bool DsPlayTrackerProcessFrame(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& fra
             (tracker_bbox_info.org_bbox_coords.top + tracker_bbox_info.org_bbox_coords.height) * scale_y));
     size_t tracking_id = obj_meta->object_id;
     tracking_ids.push_back(tracking_id);
-    if (rink_tracks && rink_count < rink_tracks->size())
+    role_keep.push_back(
+        !((play_tracker_ctx->ignore_referees && hm::IsReferee(obj_meta->obj_label)) ||
+          (play_tracker_ctx->ignore_goalies && hm::IsGoalie(obj_meta->obj_label))));
+    if (role_keep.back() && rink_tracks && rink_count < rink_tracks->size())
       (*rink_tracks)[rink_count++] = {tracking_id, tracking_boxes.back(), false};
   }
 
+  // Preserve the exact pre-role TLBR floats; independently scaled telemetry
+  // widths cannot reconstruct them at near area ties.
+  std::vector<size_t> ranking_ids;
+  std::vector<hm::BBox> ranking_boxes;
+  if (frame.capture_replay) {
+    ranking_ids = tracking_ids;
+    ranking_boxes = tracking_boxes;
+  }
+  const int largest_count =
+      hm::tracking::FilterCameraRoles(tracking_ids, tracking_boxes, role_keep, play_tracker_ctx->play_tracker_config);
   if (frame.capture_replay) {
     try {
       frame.replay_input = DsPlayTrackerCaptureReplayInput(
           *play_tracker_ctx, ctx->arena_box, tracking_ids, tracking_boxes, frame.checkpoint_replay);
+      frame.replay_input->ranking_ids = std::move(ranking_ids);
+      frame.replay_input->ranking_boxes = std::move(ranking_boxes);
     } catch (const std::exception& error) {
       g_printerr("Could not capture playtracker replay state: %s\n", error.what());
       return false;
@@ -944,7 +965,7 @@ bool DsPlayTrackerProcessFrame(DsPlayTrackerCtx* ctx, GstDsPlayTrackerFrame& fra
   }
 
   frame.play_tracker_results =
-      DsPlayTrackerStepCpu(play_tracker_ctx, std::move(tracking_ids), std::move(tracking_boxes));
+      DsPlayTrackerStepCpu(play_tracker_ctx, std::move(tracking_ids), std::move(tracking_boxes), largest_count);
   if (rink_setup.map) {
     auto& tracker = *play_tracker_ctx;
     if (tracker.rink_guide) {
@@ -987,7 +1008,9 @@ absl::Status DsPlayTrackerDrawToDisplayMeta(DsPlayTrackerCtx* ctx, GstDsPlayTrac
 }
 
 absl::Status DsPlayTrackerDrawCpuToDisplayMeta(
-    const DsPlayTrackerCtx::PlayTracker& play_tracker_ctx, const hm::BBox& arena, GstDsPlayTrackerFrame& frame) {
+    const DsPlayTrackerCtx::PlayTracker& play_tracker_ctx,
+    const hm::BBox& arena,
+    GstDsPlayTrackerFrame& frame) {
   if (!play_tracker_ctx.play_tracker)
     return absl::OkStatus();
   namespace overlay = gst_hm_playtracker::overlay;

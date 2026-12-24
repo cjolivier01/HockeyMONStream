@@ -21,3 +21,4 @@ output_workdirs
 /dist
 /projection-review
 .claude
+.nfs*
