@@ -375,11 +375,10 @@ int largest_count_for_sample(
     return hm::play_tracker::largest_count_after_role_filter(boxes, keep, count);
   }
   require(
-      !require_exact_roles || sample.role_identity_complete,
-      "Recording lacks exact pre-role camera inputs required by its checkpoint");
+      sample.role_identity_complete,
+      "Largest-person ranking requires original role observations or exact pre-role camera inputs");
   if (sample.roles.empty())
     return count;
-  require(sample.role_identity_complete, "Largest-person ranking requires original role observations");
   std::map<size_t, hm::BBox> boxes;
   for (size_t i = 0; i < sample.ids.size(); ++i)
     require(boxes.emplace(sample.ids[i], sample.boxes[i]).second, "Duplicate replay person identity");

@@ -343,3 +343,6 @@ Python camera-only capture stores ordered exact boxes in a per-frame
 `native-ranking` configuration event instead of raw track attributes. This keeps
 largest-count replay and trials exact without requiring the tracking save stage.
 Changing referee/goalie exclusions still requires archived class observations.
+Older camera-only recordings without ranking metadata cannot recompute a
+largest-count baseline or trial; they remain available for recorded-only
+playback and for trials that leave an already-disabled largest filter off.

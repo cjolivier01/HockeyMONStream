@@ -783,6 +783,57 @@ int main(int argc, char** argv) {
           !missing.ok() && missing.status().message().find("exact pre-role camera inputs") != std::string::npos,
           "Camera-only current checkpoints reject absent ranking provenance");
     }
+    for (const int count : {0, 1}) {
+      // Older camera-only captures have neither original role observations nor
+      // exact ranking events. Their historical rule can be verified, but a
+      // current largest-count trial cannot reconstruct the missing inputs.
+      auto options = drawing_options;
+      options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+          directory / ("old-camera-only-" + std::to_string(count)),
+          false,
+          false,
+          3840,
+          2160,
+          10,
+          false,
+          60,
+          true,
+          false,
+          true,
+          count);
+      options.start_seconds = 1;
+      options.duration_seconds = 3;
+      hm::recording::Database db(options.manifest_path, true);
+      db.Exec("DELETE FROM tracks");
+      db.Exec("UPDATE frames SET track_count=0");
+      if (!count) {
+        hm::recording::Statement states(db.get(), "SELECT sample_id,state FROM checkpoints");
+        while (states.Next()) {
+          auto snapshot = hm::play_tracker::deserialize_snapshot(states.Text(1));
+          snapshot.implementation = hm::play_tracker::kPlayTrackerSnapshotBeforeRoleSize;
+          hm::recording::Statement update(db.get(), "UPDATE checkpoints SET state=? WHERE sample_id=?");
+          update.Bind(1, hm::play_tracker::serialize_snapshot(snapshot));
+          update.Bind(2, uint64_t(states.Int(0)));
+          update.Execute();
+        }
+      }
+      auto session = ReplaySession::Prepare(options);
+      if (count) {
+        check(
+            !session.ok() && session.status().message().find("original role observations") != std::string::npos,
+            "Current baseline cannot infer largest-N overlap from an old camera-only checkpoint");
+      } else {
+        check(session.ok(), session.status().ToString());
+        DsPlayTrackerRuntimeTuning largest;
+        largest.ignore_largest_bbox_count = 1;
+        auto trial = (*session)->RunTrial("enable largest without provenance", largest);
+        check(
+            !trial.ok() && trial.status().message().find("original role observations") != std::string::npos,
+            "Enabling largest in a trial requires original ranking inputs");
+      }
+      options.recompute = false;
+      check(ReplaySession::Prepare(options).ok(), "Missing ranking does not prevent recorded-only playback");
+    }
     // Exact pre-role TLBR must survive both writers. Reconstructing the ref
     // from independently scaled TLWH would change this frame's largest person.
     for (const auto& recording :
