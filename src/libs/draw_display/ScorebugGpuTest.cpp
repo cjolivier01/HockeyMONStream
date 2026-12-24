@@ -21,6 +21,7 @@ void Check(cudaError_t result) {
 void CheckLargeArchive(cudaStream_t stream) {
   namespace graphics = hm::draw_display::analytics;
   constexpr unsigned width = 7680, height = 4320;
+  const hm::scoreboard::Teams labels{{"O'Brien & Sons (U18)-AAA", 0x102030}, {"South. Eastern Ice Bears", 0xf7c503}};
   const size_t pitch = width * sizeof(Pixel);
   void* pixels = nullptr;
   Check(cudaMallocAsync(&pixels, pitch * height, stream));
@@ -48,6 +49,7 @@ void CheckLargeArchive(cudaStream_t stream) {
         !hm::draw_display::AppendScorebug(
             &commands,
             reading,
+            labels,
             width,
             height,
             hm::scoreboard::Position::kUpperRight,
@@ -80,13 +82,14 @@ int main() {
       graphics::ImageView frame{device, kWidth * sizeof(Pixel), kWidth, kHeight, graphics::PixelFormat::kRgba8};
       hm::scoreboard::Observation sample{};
       sample.fields = {{"home_score", "0"}, {"away_score", "5"}, {"game_clock", "11.0"}, {"period", "2"}};
+      const hm::scoreboard::Teams labels{{"JETS", 0x30ff20}, {"Owls", 0xff15d7}};
       graphics::CommandList commands;
       std::vector<Pixel> first;
       for (std::string clock : {"11.0", "10.9"}) {
         sample.fields["game_clock"] = clock;
         commands.Clear();
         if (!hm::draw_display::AppendScorebug(
-                &commands, sample, kWidth, kHeight, hm::scoreboard::Position::kUpperLeft, 1, 160, 74))
+                &commands, sample, labels, kWidth, kHeight, hm::scoreboard::Position::kUpperLeft, 1, 160, 74))
           throw std::runtime_error("Cannot place graphic");
         Check(cudaMemcpyAsync(device, ice.data(), bytes, cudaMemcpyHostToDevice, stream));
         const auto result = renderer.Render(frame, commands, stream);
@@ -94,7 +97,7 @@ int main() {
           throw std::runtime_error(graphics::ToString(result.status));
         Check(cudaMemcpyAsync(picture.data(), device, bytes, cudaMemcpyDeviceToHost, stream));
         Check(cudaStreamSynchronize(stream));
-        int teal = 0, coral = 0, gold = 0;
+        int teal = 0, coral = 0, gold = 0, green = 0, pink = 0;
         for (int y = 0; y < kHeight; ++y) {
           for (int x = 0; x < kWidth; ++x) {
             const auto& pixel = picture[y * kWidth + x];
@@ -105,10 +108,12 @@ int main() {
               throw std::runtime_error("Scorebug modified the real inset or unrelated ice pixels");
             teal += pixel[0] < 100 && pixel[1] > 185 && pixel[2] > 210;
             coral += pixel[0] > 230 && pixel[1] < 155 && pixel[2] < 150;
+            green += pixel[0] < 110 && pixel[1] > 150 && pixel[2] < 100;
+            pink += pixel[0] > 150 && pixel[1] < 100 && pixel[2] > 115;
             gold += pixel[0] > 230 && pixel[1] > 165 && pixel[2] < 150;
           }
         }
-        if (teal < 16 || coral < 16 || gold < 20)
+        if (teal < 16 || coral < 16 || gold < 20 || green < 5 || pink < 5)
           throw std::runtime_error("Missing team colors or clock");
         if (first.empty())
           first = picture;

@@ -709,6 +709,48 @@ def canvas_renderer_control(root):
     }
 
 
+def scoreboard_team_editor(root, qt):
+    """Read the desktop editor's shared presentation and catalog bounds."""
+    team_header = (root / "src/libs/scoreboard/ScoreboardTeams.h").read_text()
+    team_dialog = (root / "src/apps/hstream-ui/ScoreboardTeamsDialog.cpp").read_text()
+    maximum = re.search(r"kMaximumTeamNameLength = (\d+);", team_header)
+    punctuation = re.search(r'std::string_view\("([^"\n]+)"\)\.find\(c\)', team_header)
+    limit = re.search(r"kMaximumTeams = (\d+);", team_dialog)
+    refusals = dict(
+        re.findall(
+            r'if \(!scoreboard::ValidTeam(Name|Color)\([^;]+?\n\s*return (?:QString\(\s*)?"([^"]+)"',
+            team_dialog,
+        )
+    )
+    button = re.search(
+        r'scoreboard_teams_button_\s*=\s*new QPushButton\(action_icon\(ActionIcon::(\w+)\), "([^"]+)"\);\s*'
+        r'scoreboard_teams_button_->setObjectName\("([^"]+)"\);\s*'
+        r'scoreboard_teams_button_->setToolTip\(\s*"([^"]+)"\);',
+        qt,
+    )
+    if not all((button, maximum, punctuation, limit)) or set(refusals) != {
+        "Name",
+        "Color",
+    }:
+        raise ValueError("Review the native scoreboard Teams dialog")
+    refusals["Name"] = refusals["Name"].replace("%1", maximum[1])
+    patterns = {
+        "name": rf"[A-Za-z0-9][A-Za-z0-9{re.escape(punctuation[1])}]{{0,{int(maximum[1]) - 1}}}(?<! )",
+        "color": r"#[0-9A-Fa-f]{6}",
+    }
+    return (
+        {
+            "id": button[3],
+            "icon": button[1].lower(),
+            "label": button[2],
+            "description": button[4],
+            "limit": int(limit[1]),
+        },
+        patterns,
+        refusals,
+    )
+
+
 def scoreboard_reading_rate_control(root):
     """The Program scoreboard row's readings per second as Qt builds it.
 
@@ -1026,6 +1068,28 @@ def generate(root, *, native_revision=None, include_revision=True):
         )
         if key.endswith(".layout"):
             fields[-1]["type"] = "scoreboard_layout"
+
+    team_editor, patterns, refusals = scoreboard_team_editor(root, mini_map_source)
+    for side in ("home", "away"):
+        for part, pattern in patterns.items():
+            key = f"rink.scoreboard.teams.{side}.{part}"
+            default = value(key)
+            if not isinstance(default, str) or not re.fullmatch(pattern, default):
+                raise ValueError(f"Invalid native scoreboard baseline: {key}")
+            fields.append(
+                {
+                    "key": key,
+                    "group": "Program scoreboard",
+                    "label": f"{side.title()} team {part}",
+                    "type": "scoreboard_team",
+                    "default": default,
+                    "pattern": pattern,
+                    "refusal": refusals[part.title()],
+                    "qt_stage": "program",
+                    "qt_tab": "Runtime",
+                    "dialog_button": team_editor["id"],
+                }
+            )
 
     reading_rate = scoreboard_reading_rate_control(root)
     add(
@@ -1501,6 +1565,7 @@ def generate(root, *, native_revision=None, include_revision=True):
         "src/apps/hstream-ui/ScoreboardCameraDialog.cpp",
         "src/libs/scoreboard/CameraConfig.cpp",
         "src/libs/scoreboard/ScoreboardPlacement.h",
+        "src/libs/scoreboard/ScoreboardTeams.h",
         "src/libs/stitching/VideoDiscovery.cpp",
         "src/libs/common/GameStorage.h",
         "src/libs/common/GameStorage.cpp",
@@ -1615,6 +1680,7 @@ def generate(root, *, native_revision=None, include_revision=True):
         "rotation_controls": rotations,
         "calibration_stages": calibration_stages(root),
         "highlight_defaults": {"base_name": highlight_base_name},
+        "scoreboard_team_editor": team_editor,
         "scoreboard_camera_defaults": baseline["rink"]["scoreboard"]["camera"],
         "scoreboard_rink_mask_defaults": {
             "selection": baseline["stitching"]["rink_mask_frame_time_default"],
@@ -1695,6 +1761,7 @@ def generate(root, *, native_revision=None, include_revision=True):
             name: hashlib.sha256((root / name).read_bytes()).hexdigest()
             for name in (
                 "src/apps/hstream-ui/HStreamWindow.cpp",
+                "src/apps/hstream-ui/ScoreboardTeamsDialog.cpp",
                 "src/apps/hstream-ui/ProjectionCropDialog.cpp",
                 "src/apps/hstream-ui/ProgramJobDialog.cpp",
                 "src/apps/hstream-ui/ClusterPreferences.cpp",

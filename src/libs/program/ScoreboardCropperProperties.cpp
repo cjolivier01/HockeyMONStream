@@ -46,7 +46,7 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
   // take every form the resolver's parse does.
   std::ostringstream text;
   text.imbue(std::locale::classic());
-  text << property << ";show-scoreboard=" << (settings.show_real || settings.show_generated)
+  text << property << ";show-scoreboard=" << (settings.show_real || settings.graphic_teams)
        << ";scoreboard-projected-width=" << settings.projected_width
        << ";scoreboard-projected-height=" << settings.projected_height
        << ";scoreboard-scale=" << std::setprecision(std::numeric_limits<double>::max_digits10) << settings.scale
