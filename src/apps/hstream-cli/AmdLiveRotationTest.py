@@ -1514,7 +1514,7 @@ def main():
             layout.write_text(json.dumps({"schema": "hstream-scoreboard-layout-v1", "name": "fixture",
                                           "size": [639, 320],
                                           "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}))
-            return "--options=rink.scoreboard.readings.layout=%s,rink.scoreboard.readings.per_second=1000" % layout
+            return "--options=rink.scoreboard.readings.layout=%s,rink.scoreboard.readings.per_second=1000,rink.scoreboard.readings.log=true" % layout
 
         def read_through_turn():
             """A run that reads the scoreboard through a layout is turned, with the overlay hidden. The reader

@@ -214,10 +214,14 @@ int main(int argc, char** argv) {
     auto payload = hm::program::DecodeReadingProperty(entries.at("scoreboard-readings"));
     Check(
         payload.ok() && payload->display == hm::scoreboard::DisplayMode::kBoth && payload->profile == profile &&
-            payload->per_second == 30 && payload->teams && payload->teams->home.name == "O'Brien & Sons (U18)-AAA" &&
-            payload->teams->away.name == "null" && payload->teams->home.rgb == 0x07ffab &&
-            payload->teams->away.rgb == 0xac001c,
+            payload->per_second == 30 && !payload->log_readings && payload->teams &&
+            payload->teams->home.name == "O'Brien & Sons (U18)-AAA" && payload->teams->away.name == "null" &&
+            payload->teams->home.rgb == 0x07ffab && payload->teams->away.rgb == 0xac001c,
         "The cropper must receive the admitted layout, rate, and exact team labels");
+    const auto logging = resolve(reading, {"rink.scoreboard.readings.log=true"});
+    Check(logging.ok(), logging.status().ToString());
+    const auto logging_payload = hm::program::DecodeReadingProperty(Entries(logging->text).at("scoreboard-readings"));
+    Check(logging_payload.ok() && logging_payload->log_readings, "The CLI logging override did not reach the cropper");
     auto corrupt = *payload;
     corrupt.teams->away.name = " Bad";
     Check(

@@ -364,7 +364,7 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
     }
     std::unique_ptr<scoreboard::Reader> reader;
     if (!settings->profile.empty()) {
-      auto created = scoreboard::Reader::Create(settings->profile, settings->per_second);
+      auto created = scoreboard::Reader::Create(settings->profile, settings->per_second, settings->log_readings);
       if (!created.ok()) {
         g_printerr("Scoreboard readings: %s\n", created.status().ToString().c_str());
         return false;
