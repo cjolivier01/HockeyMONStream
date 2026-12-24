@@ -7,7 +7,7 @@ namespace hm::program {
 std::string EncodeReadingProperty(const scoreboard::ReadingSettings& settings) {
   YAML::Node payload;
   payload["display"] = static_cast<int>(settings.display);
-  payload["sample_ms"] = settings.sample_ms;
+  payload["per_second"] = settings.per_second;
   payload["profile"] = settings.profile;
   auto encoded = absl::Base64Escape(YAML::Dump(payload));
   while (!encoded.empty() && encoded.back() == '=')
@@ -21,7 +21,7 @@ absl::StatusOr<scoreboard::ReadingSettings> DecodeReadingProperty(const std::str
   try {
     const auto payload = YAML::Load(text);
     scoreboard::ReadingSettings result;
-    result.sample_ms = payload["sample_ms"].as<uint64_t>();
+    result.per_second = payload["per_second"].as<uint64_t>();
     result.display = static_cast<scoreboard::DisplayMode>(payload["display"].as<int>());
     result.profile = payload["profile"].as<std::string>();
     using Mode = scoreboard::DisplayMode;

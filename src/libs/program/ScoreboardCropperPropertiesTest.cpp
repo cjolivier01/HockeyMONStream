@@ -157,6 +157,7 @@ int main(int argc, char** argv) {
     auto reading = YAML::Clone(saved);
     reading["rink"]["scoreboard"]["readings"]["layout"] = layout.string();
     reading["rink"]["scoreboard"]["display"] = "both";
+    reading["rink"]["scoreboard"]["readings"]["per_second"] = 30;
     result = resolve(reading, {"pipeline.hmplaycropper.show-scoreboard=0"});
     Check(result.ok(), result.status().ToString());
     entries = Entries(result->text);
@@ -203,8 +204,8 @@ int main(int argc, char** argv) {
     auto payload = hm::program::DecodeReadingProperty(entries.at("scoreboard-readings"));
     Check(
         payload.ok() && payload->display == hm::scoreboard::DisplayMode::kBoth && payload->profile == profile &&
-            payload->sample_ms == 1000,
-        "The cropper must receive exactly the admitted layout and interval");
+            payload->per_second == 30,
+        "The cropper must receive exactly the admitted layout and rate");
 
     // The independent camera replaces the saved corners. Its settings travel as
     // one unpadded base64 value, which the cropper pads and decodes.

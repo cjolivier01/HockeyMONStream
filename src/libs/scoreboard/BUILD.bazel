@@ -353,7 +353,7 @@ cc_test(
 cc_test(
     name = "reading_fields_test",
     srcs = ["ReadingFieldsTest.cpp"],
-    deps = [":readings", "//src/libs/runtime_worker:json", "@yaml-cpp"],
+    deps = [":readings", "//src/libs/common:baseline_config", "//src/libs/runtime_worker:json", "@yaml-cpp"],
 )
 
 # What the reader publishes of its reads, on the CPU alone. The offline reader has the same filter in

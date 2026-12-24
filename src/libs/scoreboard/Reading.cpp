@@ -20,10 +20,25 @@ using Quad = std::array<std::array<float, 2>, 4>;
 absl::Status Gpu(cudaError_t error) {
   return error == cudaSuccess ? absl::OkStatus() : absl::InternalError(cudaGetErrorString(error));
 }
-absl::Status CheckInterval(uint64_t ms) {
-  if (ms < 100 || ms > 60000)
-    return absl::InvalidArgumentError("Scoreboard sample_ms must be between 100 and 60000");
+absl::Status CheckRate(uint64_t per_second) {
+  if (per_second < 1 || per_second > uint64_t{kMaximumReadingsPerSecond})
+    return absl::InvalidArgumentError(
+        "rink.scoreboard.readings.per_second must be a whole number from 1 to " +
+        std::to_string(kMaximumReadingsPerSecond));
   return absl::OkStatus();
+}
+// The rate as it is configured: decimal digits and nothing else. A key that is absent is no scalar either.
+absl::StatusOr<uint64_t> ReadRate(const YAML::Node& node) {
+  uint64_t rate = 0;
+  if (node.IsDefined() && node.IsScalar()) {
+    const auto& text = node.Scalar();
+    if (!text.empty() && text.size() <= 9 && text.find_first_not_of("0123456789") == std::string::npos)
+      rate = std::stoull(text);
+  }
+  auto status = CheckRate(rate);
+  if (!status.ok())
+    return status;
+  return rate;
 }
 absl::StatusOr<Plan> ReadingPlan(
     const Quad& polygon,
@@ -73,10 +88,18 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
       result.display = DisplayMode::kGenerated;
     else
       return absl::InvalidArgumentError("Scoreboard display must be real, generated, both, or none");
-    result.sample_ms = readings["sample_ms"].as<uint64_t>();
-    auto interval = CheckInterval(result.sample_ms);
-    if (!interval.ok())
-      return interval;
+    const auto rate = ReadRate(readings["per_second"]);
+    if (!rate.ok())
+      return rate.status();
+    result.per_second = *rate;
+    // The interval's former key is not an alias. A run that reads a board would have published by it.
+    const auto reads_board = [&]() -> absl::StatusOr<ReadingSettings> {
+      if (readings["sample_ms"].IsDefined())
+        return absl::InvalidArgumentError(
+            "rink.scoreboard.readings.sample_ms is no longer read: remove it and set "
+            "rink.scoreboard.readings.per_second, a whole number of readings a second");
+      return result;
+    };
     const auto selection = readings["layout"];
     if (!selection.IsDefined())
       return absl::InvalidArgumentError("Missing scoreboard readings.layout");
@@ -114,7 +137,7 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
           const auto layout = ReadingLayout::Parse(result.profile);
           if (!layout.ok())
             return layout.status();
-          return result;
+          return reads_board();
         }
       }
     }
@@ -157,7 +180,7 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
     const auto layout = ReadingLayout::Parse(result.profile);
     if (!layout.ok())
       return layout.status();
-    return result;
+    return reads_board();
   } catch (const std::exception& e) {
     return absl::InvalidArgumentError(std::string("Invalid scoreboard settings: ") + e.what());
   }
@@ -185,9 +208,10 @@ struct Reader::Impl {
   // first, and whether it found the clock's lamps there. Empty for a layout without a scratch.
   std::vector<int> host_registration;
   bool uploaded{false};
-  Impl(ReadingLayout parsed, uint64_t sample_ms)
+  Impl(ReadingLayout parsed, uint64_t per_second)
       : layout(std::move(parsed)),
-        interval(sample_ms * 1000000),
+        // In whole nanoseconds, rounded down: a rate at or above the frame rate is due at every frame.
+        interval(1000000000 / per_second),
         filter(Clocks(layout)),
         host(layout.cells.size()),
         host_strengths(2 * layout.cells.size()),
@@ -234,14 +258,14 @@ struct Reader::Impl {
 };
 Reader::Reader(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Reader::~Reader() = default;
-absl::StatusOr<std::unique_ptr<Reader>> Reader::Create(std::string_view profile, uint64_t sample_ms) {
-  auto status = CheckInterval(sample_ms);
+absl::StatusOr<std::unique_ptr<Reader>> Reader::Create(std::string_view profile, uint64_t per_second) {
+  auto status = CheckRate(per_second);
   if (!status.ok())
     return status;
   auto layout = ReadingLayout::Parse(std::string(profile));
   if (!layout.ok())
     return layout.status();
-  return std::unique_ptr<Reader>(new Reader(std::make_unique<Impl>(std::move(*layout), sample_ms)));
+  return std::unique_ptr<Reader>(new Reader(std::make_unique<Impl>(std::move(*layout), per_second)));
 }
 void Reader::Reset() {
   impl_->plan.reset();
@@ -281,9 +305,27 @@ absl::Status Reader::Observe(
   const bool repeated = p.previous == time;
   p.previous = time;
   const bool due = !p.next || time >= *p.next;
-  // Between observations the filter says which frames to read. It counts its reads, so a frame is read once.
-  if (!due && (repeated || !p.filter.Wants(static_cast<int64_t>(time))))
+  // The filter alone says which frames to read, so that what is read does not depend on how often a reading is
+  // published. It counts its reads, so a frame is read once. The first frame after a reset is one it asks for.
+  const bool read = !repeated && p.filter.Wants(static_cast<int64_t>(time));
+  if (!due && !read)
     return absl::OkStatus();
+  if (read) {
+    auto status = Read(image, time, stream);
+    if (!status.ok())
+      return status;
+  }
+  if (!due)
+    return absl::OkStatus();
+  const auto scheduled = p.next.value_or(time);
+  p.next = scheduled + ((time - scheduled) / p.interval + 1) * p.interval;
+  p.observation = Observation{p.layout.name, time, p.filter.Publish(static_cast<int64_t>(time))};
+  WriteRuntimeRecord(("HSTREAM_SCOREBOARD_READING " + p.observation->JsonLine()).c_str());
+  return absl::OkStatus();
+}
+
+absl::Status Reader::Read(const gpu::Image& image, uint64_t time, cudaStream_t stream) {
+  auto& p = *impl_;
   auto status = p.Prepare(stream);
   if (status.ok())
     status =
@@ -338,12 +380,6 @@ absl::Status Reader::Observe(
     registered = p.host_registration[found] != 0;
   }
   p.filter.Push(static_cast<int64_t>(time), p.layout.Decode(time, p.host, p.host_strengths).fields, dx, dy, registered);
-  if (!due)
-    return absl::OkStatus();
-  const auto scheduled = p.next.value_or(time);
-  p.next = scheduled + ((time - scheduled) / p.interval + 1) * p.interval;
-  p.observation = Observation{p.layout.name, time, p.filter.Publish(static_cast<int64_t>(time))};
-  WriteRuntimeRecord(("HSTREAM_SCOREBOARD_READING " + p.observation->JsonLine()).c_str());
   return absl::OkStatus();
 }
 } // namespace hm::scoreboard

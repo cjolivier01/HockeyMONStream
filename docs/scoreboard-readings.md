@@ -30,7 +30,7 @@ rink:
     display: both
     readings:
       layout: city-national
-      sample_ms: 100
+      per_second: 10
 ```
 
 Vallco was calibrated on `blackhawks-e1` and checked on `blackhawks-p2`, a
@@ -60,9 +60,11 @@ identifies the digit and separator positions within it. In interactive NVIDIA
 playback a missing selection opens the selector. A detached run or AMD Program
 launch needs saved corners before it can read the board.
 
-The default interval is one second. A 100 ms interval can follow tenths in
-the last minute. The interval sets how often a reading is published. The
-board itself is read more often, and the reads around a frame decide what is
+`rink.scoreboard.readings.per_second` is how many readings a second Program
+publishes: a whole number from 1 to 1000. The default is 1. Ten a second
+follow the tenths of the last minute, and a number at or above the
+recording's frame rate publishes at every frame. The number does not change
+how often the board is read, and the reads around a frame decide what is
 published at it: see [What the reader publishes](#what-the-reader-publishes).
 On each due frame, Program immediately emits a line beginning
 with `HSTREAM_SCOREBOARD_READING ` followed by one JSON object. Its `time_ns`
@@ -240,7 +242,7 @@ upgrade support still use their original overwrite behavior on downgrade.
 
 `hstream-read-scoreboard` is a separate CPU tool for calibrating a layout or
 reading a previously rendered recording. It takes a Program export, fixed arena
-camera, stitched video, or PNG/JPEG still and writes one JSON line per sample.
+camera, stitched video, or PNG/JPEG still and writes one JSON line per reading.
 
 Use the board already located by the [scoreboard selector](scoreboard-proposals.md)
 and rendered in the Program export. Mark the corners **in that export** once,
@@ -259,7 +261,7 @@ before reading the timeline. From a checkout:
 ```sh
 layout=configs/scoreboard-layouts/city-national.json
 scripts/read_scoreboard.py program.mp4 --geometry board.json --layout "$layout" --inspect check.png
-scripts/read_scoreboard.py program.mp4 --geometry board.json --layout "$layout" --sample-ms 1000 > readings.jsonl
+scripts/read_scoreboard.py program.mp4 --geometry board.json --layout "$layout" --per-second 1 > readings.jsonl
 ```
 
 The installed command is `hstream-read-scoreboard`. Packaged layouts live in
@@ -298,9 +300,10 @@ including the player and clock of each penalty. Unconfigured fields are
 absent. A null clock supplies no evidence that a penalty ended.
 
 In the offline tool, video time starts at the first displayed frame of the selected file's first
-video stream. Each sample uses the first frame at or after a multiple of
-`--sample-ms` and reports its actual elapsed presentation time, rounded down to
-nanoseconds. A gap skips expired sample times. Missing or decreasing timestamps
+video stream. `--per-second` takes a whole number from 1 to 1000. Each reading
+uses the first frame at or after a multiple of one second divided by it and
+reports that frame's actual elapsed presentation time, rounded down to
+nanoseconds. A gap skips the times it passed. Missing or decreasing timestamps
 fail the command. A still has `time_ns: null`. A separate camera chapter has
 its own time origin. Account for chapter durations and the configured
 [start offset](scoreboard-camera.md) when aligning that timeline to game video.
@@ -312,7 +315,7 @@ failure describe only that prefix.
 One frame is not enough to trust. A digit that changes shows its old strokes
 with its new ones for about five frames, so 7 to 6 looks like 8, and 5 to 4 and
 4 to 3 look like 9. A bumped camera smears the board. The reader therefore
-reads the board more often than it publishes, and publishes what its reads
+reads the board on a schedule of its own, and publishes what its reads
 agree on. Program's reader and `hstream-read-scoreboard` on a video follow the
 same rules. A still is read once and published as it reads.
 
@@ -321,13 +324,23 @@ same rules. A still is read once and published as it reads.
 The reader reads a frame every 100 ms, counted from its first frame. While the
 game clock shows tenths, or 1:01 or less, it reads every frame. It goes on
 doing so for two seconds after the last such read, unless a read shows the
-clock above 1:01. It also reads every frame at which a reading is due.
+clock above 1:01.
 
-`sample_ms`, or `--sample-ms` offline, only sets when a reading is published:
-at the first frame, and then at the first frame at or after each multiple of
-the interval from there. A start, a seek, a change of corners and a timestamp
-that goes back each begin again with a first frame. Reading a long recording
-offline therefore takes longer than its number of samples suggests.
+`per_second`, or `--per-second` offline, only sets when a reading is
+published: at the first frame, and then at the first frame at or after each
+multiple of one second divided by it from there. That step is kept in whole
+nanoseconds, rounded down, so 60 a second are due 16,666,666 ns apart and
+publish at every frame of a recording at 60 or at 59.94 frames a second. A
+container that rounds its frame times, as Matroska does to the millisecond,
+can put two frames less than a step apart, and the second is then not due: a
+Matroska recording at 60 frames a second has frames 16 ms apart, and takes 63
+readings a second to publish at every frame. A start, a seek, a change of
+corners and a timestamp that goes back each begin again with a first frame.
+
+A frame is not read for being due. Between two reads a reading is what the
+reads before it give at that frame, so two rates publish the same reading at
+a frame they share, and a recording takes as long to read offline at one
+reading a second as at sixty.
 
 ### What one read gives
 
@@ -556,8 +569,8 @@ whole number before it compares with 28.
 ### Vallco
 
 `blackhawks-e1` is 94 minutes at the arena, filmed in 10 bits at 59.94 frames a
-second. Program read its first 5,640 s, of 5,648, on an RTX 5090 with a reading
-every 100 ms. Each of the 56,400 readings was compared with what the board
+second. Program read its first 5,640 s, of 5,648, on an RTX 5090 at ten
+readings a second. Each of the 56,400 readings was compared with what the board
 showed from 0.3 s before it to 0.11 s after. That reference was read from every
 sixth frame of the recording, and an independent transcription of 120 board
 pictures, each read twice, agreed with it on 1,919 of 1,920 values.
@@ -585,10 +598,17 @@ the game, 0.1 and 0.8 s long, while the clock's lamps were not found. The
 fourth is one reading as a penalty row went dark.
 
 At the default of one reading a second Program publishes every tenth of these
-readings. A run at that interval, made before the filter's last two rules,
-published 5,641 readings, each the one the 100 ms run of the same build
-published at that frame. Of the 5,640 such readings here, none was wrong. The
-clock was not read on 1 of them and a penalty row on 1.
+readings. A run at that rate, made before the filter's last two rules,
+published 5,641 readings, each the one the run at ten a second of the same
+build published at that frame. Of the 5,640 such readings here, none was
+wrong. The clock was not read on 1 of them and a penalty row on 1.
+
+A rate above ten a second, or one that does not divide ten, publishes at
+frames the reader does not read. For those the filter was given the stored
+reads of every sixth frame of both games and asked, outside the tenths, for
+its value at the five frames between each two reads: 1,147,806 values on
+`blackhawks-e1` and 1,094,130 on `blackhawks-p2`, none of them wrong, with 259
+and 1,995 not read. In the tenths every frame is read.
 
 The clock showed tenths on 5,860 readings. From one reading to the next it
 stayed or fell by one or two tenths, except four times when it rose, three
