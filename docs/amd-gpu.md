@@ -250,7 +250,7 @@ well. The kernels unpack packed RGB10A2 to the half-float canvas and turn the
 canvas into 8-bit and 10-bit output, with rotation, shadow lift and exposure.
 The adapter has no kernel of its own: it hands a packed surface of the batch
 layer to the Program kernel. The shared graph uses these kernels in
-`hmstitcher` and `playcropper` on both backends. The shipped AMD runner
+`hmstitcher` and `playcropper` on both backends. The default AMD runner
 continues to use `gpu/ConvertImage` and `ProgramGpu` directly.
 `high_bit_stitch_kernel_test` and
 `play_cropper_kernel_test` run the sources of NVIDIA's two tests on either
@@ -710,11 +710,11 @@ compact detection metadata, using HockeyMON's native Kalman filter without its
 Torch/CUDA wrapper. High-score observations can recover retained tracks;
 low-score observations maintain only previously observed tracks. Assignment
 memory, track counts, confirmation and retention are explicit caller settings.
-The shipped Program runner calls `Update` on each measured frame. A measured
+The default runner calls `Update` on each measured frame. A measured
 miss removes the track from that frame's output while retaining its association
 state for the configured recovery period.
 
-The opt-in shared-graph `hmtracker` also accepts intentionally skipped
+The shared graph's `hmtracker` also accepts intentionally skipped
 inference frames. Its confirmed active tracks advance by a Kalman prediction
 on each skip. Tentative tracks survive a skip without gaining a confirmation
 hit. A track lost on a measured frame reappears only after association with a
@@ -1117,7 +1117,7 @@ RGB independently. The SDK resizes the storage bytes in that case. The
 shared archive preflight resolves the 4K and mobile filters independently.
 A sink-local override wins at the same layer. The VA bridge resolves the
 method once at startup and reports the nearest fallback for Algo4.
-The limited CLI still draws its archive crops at the target resolution.
+The default runner still draws its archive crops at the target resolution.
 
 `//src/gst-plugins/gst-dsxvideoconvert/hip:decode_element_test` follows a
 retained old output across a size and depth change. It also negotiates an
@@ -1173,12 +1173,15 @@ that a loaded module and the host enforce the same admission rules.
 
 ## Application work still required
 
-Both columns describe the default ROCm CLI on its default runner. The same CLI
-plays a launch on the shared graph when it records telemetry, when its
-stitched output is rotated after stitching or when
-`HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks, and such a launch has what the rows
-give the streaming CLI; a launch that plays there only for the scoreboard
-selector is admitted as the default runner admits it. Where the
+Both columns describe the default ROCm CLI, which plays a launch on one of two
+runners: the shared graph when the launch records telemetry, when its stitched
+output is rotated after stitching, when it draws or reads a scoreboard without
+saved corners or when `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks, and its
+default runner otherwise. A row names the runner where an item is one runner's
+alone. What a row gives the streaming CLI, a launch of the default CLI on the
+shared graph has too, with one exception: a launch that plays there for the
+scoreboard's selector alone is admitted as the default runner admits it, with
+the Players layer alone, no preview rink map and no stitched archive. Where the
 opt-in `hstream-cli-streaming` has a row's remaining item whole, the row says so.
 It has part of some of the others — the stitched archive sink, the stitcher's
 three tone properties, and the live controls less one property, the
@@ -1190,9 +1193,9 @@ separates the two runners item by item.
 
 | Boundary | Current implementation | Remaining AMD work |
 | --- | --- | --- |
-| Decode and encode | VA H.264/HEVC stereo readers and HEVC/MP4 output in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
+| Decode and encode | VA H.264/HEVC stereo readers, HEVC/MP4 output and the mobile copy's H.264/MP4 in the ROCm CLI | Additional application sink modes, including RTMP/RTSP network output and its configured branch dimensions |
 | Allocation and pairing | Bounded VA DMA-BUF pools, HIP imports and exact stereo clock | Broader codec/device qualification |
-| Stitching | Fresh or saved alignment, every saved-view edit the desktop saves, a saved post-stitch rotation, a rotation during Play on the shared graph, timed ice mask and HIP `hm-cupano` playback | A rotation during Play on the default runner's own graph, which plays an unrotated game that records no telemetry |
+| Stitching | Whichever runner plays: fresh or saved alignment, every saved-view edit the desktop saves, timed ice mask and HIP `hm-cupano` playback. On the shared graph alone: a saved post-stitch rotation and a rotation during Play | A rotation during Play on the default runner, which plays a launch that records no telemetry, is not rotated, needs no scoreboard selector and is not asked for the shared graph |
 | Model execution | Native MIGraphX inference in the ROCm CLI | Broader numerical qualification and optional analytics |
 | Tracking | Native geometric association, shared rink filter and camera policy | Appearance reassociation; telemetry-backed seek history, which the streaming CLI has |
 | Crop and preview | Shared HIP crop into VA output; native-window EGL Program preview with tracked-player boxes | Source/Stitched channels, the Play and Rink diagnostics and the preview mini-map, which the streaming CLI shows |
@@ -1540,8 +1543,12 @@ CLI run reopened the same kind of preview with its mask model unavailable. The A
 test covers source selection and display scaling. The saved-calibration Qt seek
 test verifies the displayed frame after each jump with the
 [diagnostic frame capture](#diagnostic-preview-frame-capture). It plays at
-normal speed with sound, and what it did on AMD depended on the sound device
-until the three later changes named below.
+normal speed with sound, and what it does on AMD depends on the sound device.
+On the two it was run on, which take the track's sample rate, it passes since
+the three later changes named below. A device of another rate still makes
+every paced picture wait for the next pair's audio
+([Program audio on AMD](#program-audio-on-amd)), and the check was not run on
+one.
 Every AMD run of it that verified a picture after a jump had the runner's
 previews offscreen (`HSTREAM_AMD_PREVIEW_OFFSCREEN=1`). It was started four
 times in a window under Xvfb and got past its first stage, the pictures at
@@ -1555,13 +1562,14 @@ with advancing pictures behind it, and an ordinary Stop. It passed in both
 of its runs on each GPU. On the 780M a run could then end at a capture
 straight behind a seek, where the command reaches the runner before the new
 place's second pair: [the capture's wait](#diagnostic-preview-frame-capture)
-has why, and what removed it.
+has why, and what removed it on a sound device that takes the track's sample
+rate.
 With sound to ALSA's null device, which keeps no time, the check finished on
 neither GPU in the runs made for this capture. On the RX 9060 XT the pictures
 at the start and after both jumps verified, and Resume ended the runner with
 `Program audio device refused resume`. At `599f93a0c` each of the three
 places gave a first picture and then the one a second in. With the preview's
-sink as that change left it, the start gave the pictures 16.7 ms and 617 ms in, and
+sink as the capture's change left it, the start gave the pictures 16.7 ms and 617 ms in, and
 each jump a first picture and the one 1.001 s in. On the Radeon 780M, at
 `599f93a0c`, the start verified, and after the forward jump the preview
 stood at the new place's first picture for the 10.5 s the check looked; the
@@ -3349,8 +3357,14 @@ Use `RENDER` for a GL preview, optionally with `--render-window-id=XID` and
 `ENCODE_PROGRAM_4K_FILE` for an independent copy fitted within 3840×2160.
 Both use HEVC Main 10. `ENCODE_PROGRAM_MOBILE_FILE` writes H.264 High
 within the configured mobile size. Each `HSTREAM_OUTPUT` archive record
-reports the codec of its own stream. `ENCODE_STITCHED_FILE` writes the
-stitched archive on the shared graph; the default runner refuses it.
+reports the codec of its own stream. `ENCODE_STITCHED_FILE` is refused by the
+default runner, and by a launch that plays on the shared graph for the
+scoreboard's selector alone. A launch that records telemetry, whose stitched
+output is rotated or that `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for
+writes the stitched archive once a launch, the user or the game names its
+scaling filter, `pipeline.sink5.interpolation-method`: this CLI's structural
+file names none, and until then the launch ends at the missing filter
+([the two structural files](#asking-the-standard-cli-for-the-shared-graph)).
 
 `ENCODE_FILE` and `ENCODE_PROGRAM_4K_FILE` produce the same file on this
 backend, and selecting both spends two encode sessions on it. With the mobile
@@ -5226,8 +5240,8 @@ parser and generation state; successful requests receive `status=applied`.
 Unsupported Play/Rink layers and stale requests receive `status=failed` and
 leave the previous selection intact. These two diagnostic layers remain pending
 in the default runner, as does its preview's rink mini-map; the shared graph
-draws all three, but in a launch that plays there for the scoreboard selector
-alone. Team affiliation remains unavailable in either AMD
+draws all three, except in a launch that plays there for the scoreboard's
+selector alone. Team affiliation remains unavailable in either AMD
 preview, so the mini-map's navy Home and orange Away markers are drawn by the
 NVIDIA preview alone.
 
@@ -5263,11 +5277,20 @@ those offline checks are the only video readback in the test.
 
 ### Managed Program archives
 
-The desktop can save Program and 4K Program together with native preview. Each
+This section describes the default runner's archives: those of a launch that
+records no telemetry, is not rotated, needs no scoreboard selector and is not
+asked for the shared graph. A launch on the shared graph, which a desktop Play
+with **DriveGPT database** checked is, takes every Program archive from the
+cropper's one picture instead and fits the 4K and mobile copies with each
+copy's own filter
+([Opt-in streaming Program archive CLI](#opt-in-streaming-program-archive-cli)).
+
+The desktop can save Program, 4K Program and the mobile Program copy together
+with native preview. Each
 branch has a bounded VA pool and renders the same processed panorama directly
 into its output size; detection/tracking runs once per pair. Scoreboard plans
 are prepared separately for each output, and preview diagnostic boxes never
-enter either archive. Native sink IDs, output names and bitrate overrides follow
+enter an archive. Native sink IDs, output names and bitrate overrides follow
 configuration layer precedence. The 4K branch preserves Program aspect without
 upscaling; native per-sink Program scaling must preserve the same aspect.
 
@@ -5276,13 +5299,14 @@ chapters and scales its per-pixel density to each archive size, using the shared
 integer bitrate helper. Metadata comes from the native MP4 header reader without
 opening a decoder or subprocess. Explicit native/canonical/AMD bitrates retain
 precedence; missing source bitrate retains the configured fallback and reports
-that choice. The AMD archive path supports hardware Main10 HEVC in MP4 and
+that choice. The default runner's archive path supports hardware Main10 HEVC in
+MP4, and H.264 for the mobile copy, and
 fits 4K by choosing the output size and rendering the crop straight into it;
 there is no separate resample. Incompatible explicit codec, profile,
 container and scaling settings fail before GPU preparation. Duplicate output
 paths and sink IDs also fail preflight.
 
-The limited CLI validates `video_out.program_4k_interpolation` and the
+The default runner validates `video_out.program_4k_interpolation` and the
 mobile interpolation setting at startup, then reports the unused methods
 because it draws the crop directly at the output size. The NVIDIA sink renders Program at its
 full size and resizes to UHD with a separate `nvvideoconvert`, which is what
@@ -5493,7 +5517,7 @@ runs before the completion sink can retain that frame. The existing output pool
 bounds memory. HIP import/completion fences the VA encoder without pixel readback.
 Preview and discard outputs remain clean.
 
-The opt-in streaming runner draws the same map without that element, because
+The shared graph draws the same map without that element, because
 its outputs are converted in bridges and nothing can stand between a bridge's
 conversion and its sink. `VaArchiveRinkMap` draws on the VA surface the
 conversion just wrote, after the stitched archive's watermark and before the
@@ -5512,7 +5536,8 @@ The existing AMD team/jersey inference and RTSP/WebRTC output gaps remain;
 tracked-player map dots are available for AMD file encoding. The portable map
 accepts team/jersey results when supplied; it never invents missing labels.
 The default AMD runner's preview still has no minimap; the shared graph's
-Program and Stitched previews draw it.
+Program and Stitched previews draw it, except in a launch that plays there for
+the scoreboard's selector alone.
 
 `//src/gst-plugins/gst-rink-map:rink_map_gpu_test` validates 720p/4K P010 output
 on both backends, including real GPU pixel changes, timing, stale-map suppression
@@ -5523,8 +5548,9 @@ Qt and both CLI backends now resolve initial Player boxes / Play tracking /
 Rink mask selections from required `preview_overlays` baseline settings. An
 explicit `HSTREAM_UI_PREVIEW_OVERLAYS` launch selection replaces those values.
 The default AMD runner's preview still supports only Player boxes: Play/Rink
-settings fail explicitly. The opt-in streaming runner draws Play and Rink
-too. The fenced selectable-browser overlay protocol, mask and
+settings fail explicitly. The shared graph draws Play and Rink
+too, except in a launch that plays there for the scoreboard's selector alone.
+The fenced selectable-browser overlay protocol, mask and
 next-Play mini-map consumer belong to the NVIDIA WebPreviewSession; no AMD browser-target or
 EGL/HIP interoperability qualification is implied.
 
@@ -5534,7 +5560,8 @@ play tracker and build for ROCm; their tests pass on `rocky`. The default AMD
 runner shows no Play layer and sends no tracker runtime tuning, so there the
 breakaway settings are read at startup like the other tracker settings. The
 shared graph draws the Play layer on its Program and Stitched
-previews, and takes `dsplaytracker0 runtime-tuning-config-file` with the rest
+previews, except in a launch that plays there for the scoreboard's selector
+alone, and takes `dsplaytracker0 runtime-tuning-config-file` with the rest
 of the allowlist. The follower scale setter, parser, accumulation and checkpoint
 support are shared too; the live-command gap applies to this control on the
 default runner, which the table under "Application work still required" above
@@ -6169,7 +6196,7 @@ counts as current on every frame, passed by or not, so
 `runtime.amd.tracker.keep_lost_frames` never retires one across a gap. What
 ends the carry is the box collapsing, which happens the sooner the faster the
 track was shrinking when it was last measured. The prediction and that drop
-are in the shared `tracking/NativeTracker`, so the default CLI has them too,
+are in the shared `tracking/NativeTracker`, so the default runner has them too,
 where the only track carried on prediction alone is one the detector missed.
 
 That key bounds a different thing, and it is why the interval is bounded by
@@ -6211,7 +6238,7 @@ already linked stay published, each failure is reported as
 the rest have had their turn. A managed run
 publishes its set through the finalizer. The ordinary
 `hstream-finalize --game-dir DIR --new-run -- RUNNER ARGS...` wrapper runs the
-same managed publication and cleanup transaction as the default CLI.
+same managed publication and cleanup transaction as for the default runner.
 
 The runner takes `@process-pause N` and `@process-resume N` as the default
 runner does, on any run. The acknowledgement of a pause is the last step of

@@ -55,7 +55,7 @@ NVIDIA application sources stay outside the AMD build.
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. The shipped FP32 hockey-roles detector passed full-frame and tiled comparisons on both AMD GPUs across two 32-frame corpora. All nine full-frame and eight tiled goalie boxes agreed with the RTX 5090. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | Both AMD GPUs missed the low-memory NVIDIA hockey-roles reference in both modes at stock FP32 and explicit FP16. The person-only CrowdHuman FP16 model misses the 99% gate in both modes. Ground-truth goalie accuracy remains unmeasured. Stitched-game cross-backend tracking still needs qualification. |
 | 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Desktop Play and the default CLI record with the shared play tracker. Managed runs publish the database alone or with the selected archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both AMD runners answer the diagnostic preview frame capture, and a paced preview keeps a picture that comes late. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The [cutover gate](#feature-ownership), which is every feature row with an M of 8 or less and not only the ones AMD has. Of those, five are still refused: single-panorama playback, other detector output contracts, other codecs and containers, independent audio, and running with a mandatory stage off. Then [what the desktop's cases found on the shared graph](#the-desktops-cases-on-the-shared-graph), package and installed-run checks, and the performance comparison from an installed package on the 8 GiB card; the build tree's is measured. |
-| 9–12 — calibration, analytics, services and retirement | AMD Play calibrates fresh stereo recordings and restarts Program or Stitched playback. Both AMD GPUs passed automatic and separately timed rink-mask generation, saved leveling and Cylindrical projection edits, and a fixed 150° field of view, and then every other saved-view edit the desktop saves. A game saved with a post-stitch rotation plays, a launch at another rotation makes the mask again, and the desktop's Rotation control turns a running Play on the shared graph. The shared graph selects the scoreboard's corners. Stitching Experiments' candidates, its player frame scan and the match editor's check run in a ROCm desktop, and so does the Rink map editor's mask assistance. The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Of the [calibration and editing workflows](#stitching-calibration-on-amd): detector BF16 and INT8 with INT8 preparation, the distributed task's GPU stages on a ROCm profile, AMD patterns for the calibration failure analysis, and a rotation during Play and the scoreboard's selection on the default runner, which wait for the cutover. Then streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
+| 9–12 — calibration, analytics, services and retirement | AMD Play calibrates fresh stereo recordings and restarts Program or Stitched playback. Both AMD GPUs passed automatic and separately timed rink-mask generation, saved leveling and Cylindrical projection edits, and a fixed 150° field of view, and then every other saved-view edit the desktop saves. A game saved with a post-stitch rotation plays, a launch at another rotation makes the mask again, and the desktop's Rotation control turns a running Play on the shared graph. The shared graph selects the scoreboard's corners. Stitching Experiments' candidates, its player frame scan and the match editor's check run in a ROCm desktop, and so does the Rink map editor's mask assistance. The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Of the calibration family: detector BF16 and INT8 with INT8 preparation ([feature table](#feature-ownership)), AMD patterns for the calibration failure analysis ([risks](#risks-and-known-limits)), and, in [Stitching calibration on AMD](#stitching-calibration-on-amd), the distributed task's GPU stages on a ROCm profile and a rotation during Play and the scoreboard's selection on the default runner, which wait for the cutover. Then streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
 
 With **DriveGPT database** checked and video exports off, AMD desktop Play
 published a database on the Radeon 780M. The headless RX 9060 XT run also
@@ -377,18 +377,19 @@ ownership and selection guards, and a flag spelled with a value (`--clean=1`)
 names the same cleanup. Both cleaners compare a launch with a pending solve
 before they publish or delete, and not again after, through one library
 (`stitching/StitchFrameTimeOverride`). An ordinary NVIDIA launch keeps the
-configurator's own reference edit, which is master's apart from one line that
+configurator's own reference edit, which is what `master` had before this
+change, apart from one line that
 reads a reserved reference with the shared parser. The two cleaners ran the
 same 28,328 command lines against private games, with the bundled application
 and with one that enables the stitcher; most of the lines were written or made
 from seeds during the review. They agree on admit or refuse, on the files
 removed and on the saved configuration in 28,254, and no refused cleanup
 changed anything on AMD. The other 74 are differences that master's NVIDIA
-launcher already had, apart from two small new ones;
+launcher already had before this change, apart from two small new ones;
 [Seen along the way](#seen-along-the-way) lists them. They answer 345 more
 alike, which put a promoted frame selection, a frame count in the launch and a
 worker variable together. Of 3,863 ordinary NVIDIA launches, 3,847 answer as
-master's launcher does. The other 16 run under a live output authorization,
+master's launcher did before this change. The other 16 run under a live output authorization,
 where a launch that has to clean its pending generation is now refused before
 it removes anything. Two more changes reach a launch only in hand-made
 states: a launch on a saved reference in a short spelling (`5.25`) now gets
@@ -479,7 +480,8 @@ saved-calibration seek check verifies the pictures after each jump, the
 queued jumps at Resume and the Stop on both AMD GPUs, with the previews
 offscreen and sound to a device that keeps time, PipeWire's dummy output.
 On the 780M a run of it could then end at a capture straight behind a seek.
-A later change removed the cause (Related PR:
+A later change removed the cause on a sound device that takes the track's
+sample rate (Related PR:
 https://github.com/cjolivier01/HockeyMONStream/pull/695): with it the check
 passed 32 of 32 runs there (above).
 With ALSA's null device it finished on neither in this change's runs: the
@@ -855,7 +857,9 @@ What stands between the shared graph and the default:
   ends its source pad when the event arrives and refuses the picture that
   follows. With the cameras bounded to 60 pairs and nothing else changed, the
   cropper rendered 60 pictures and the Program and stitched archives held 59.
-  At `master` the cropper's count is one more than the archive's as well: in
+  At `master` before the bound
+  (https://github.com/cjolivier01/HockeyMONStream/pull/683) the cropper's
+  count was one more than the archive's as well: in
   the three one-second runs the review of that change made, it rendered 72,
   72 and 71 pictures for 71, 71 and 70 packets. In a GStreamer debug log of
   such a run, which was not kept, the last picture reaches the stitcher, the
@@ -863,7 +867,7 @@ What stands between the shared graph and the default:
   A bounded run now retires its cameras only after every picture has reached
   the outputs, so it loses none. The end of a recording still can, and more
   than one: in the review's run to the end of the recording the cropper
-  rendered 34 pictures and the archive held 29, at `master` and with the
+  rendered 34 pictures and the archive held 29, at that `master` and with the
   bound. By the same mechanism a Stop can too; no run of one was counted.
   Keeping that event behind the pictures queued in a video stage, as EOS is
   kept, would close it for both.
@@ -1385,8 +1389,9 @@ What stands between the shared graph and the default:
   `hmstitcher: {enable: true}` ends the launcher on an uncaught yaml-cpp
   conversion in `complete_configuration`, for a cleanup with a reference edit
   after that edit was published. The AMD launcher takes both spellings. The
-  NVIDIA cleaner now refuses `enable: 2`, which master's cleaner and the AMD
-  one read as enabled.
+  NVIDIA cleaner now refuses `enable: 2`, which it read as enabled on `master`
+  before (https://github.com/cjolivier01/HockeyMONStream/pull/666) and the AMD
+  one reads as enabled.
 - **The NVIDIA launcher trusted its record of a mask's rotation over the
   mask's own output.** It found a saved rink mask stale by its record alone,
   `stitching.generated_field_mask_post_stitch_rotate_degrees`, the rotation of

@@ -48,7 +48,7 @@ calibration uses native C++/ONNX and does not invoke Python.
 
 A ROCm build of `hstream-cli` and `hstream-ui` calibrates a fresh stereo game and plays Program on AMD,
 including stitching, detection, tracking, crop, native preview, audio and HEVC or H.264 archives.
-Player analytics, Camera Experiments, Highlights and browser workflows are not on AMD yet; see [AMD status and tests](docs/amd-gpu.md)
+Live inputs, RTMP/RTSP outputs, exported jobs, player analytics, Camera Experiments, Highlights and browser workflows are among what is not on AMD yet; see [AMD status and tests](docs/amd-gpu.md)
 for supported commands, private runtime requirements and current limits.
 
 ### Who it is for

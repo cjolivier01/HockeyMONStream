@@ -63,6 +63,6 @@ Validation covers layer precedence, native units, saved presets, launch argument
 legacy tone snapshots and calibration-reference inheritance. The full x86 build,
 Jetson CLI cross-build and focused ROCm configuration/GPU tests passed. Jetson
 hardware was unreachable, and the full AMD application build was blocked then by
-the toolchain include failure recorded in `amd-gpu.md`; it builds on that host
-since. These checks do not claim
+the toolchain include failure recorded in `amd-gpu.md`; it builds on `ripper`,
+where that failure was, since. These checks do not claim
 new backend workflow support.
