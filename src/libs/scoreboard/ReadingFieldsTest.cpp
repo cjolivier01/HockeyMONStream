@@ -753,12 +753,53 @@ void CheckSettings() {
   const auto path = dir / "arena,=layout.json";
   std::ofstream(path) << kLayout;
   board["readings"]["layout"] = "file://" + dir.string() + "/arena%2C%3Dlayout.json";
+  const auto missing_teams = ResolveReadingSettings(config).status();
+  board["teams"] = YAML::Clone(baseline->values["rink"]["scoreboard"]["teams"]);
   options = ResolveReadingSettings(config);
   // The interval's former key, beside a layout read from a file.
   const std::string former = "rink.scoreboard.readings.sample_ms", rate = "rink.scoreboard.readings.per_second";
   const auto names = [](const absl::Status& status, const std::string& key) {
     return !status.ok() && status.message().find(key) != absl::string_view::npos;
   };
+  Check(names(missing_teams, "rink.scoreboard.teams.home.name"), "Generated display accepted missing team labels");
+  Check(
+      options.ok() && options->teams && options->teams->home.name == "HOME" && options->teams->away.name == "AWAY" &&
+          options->teams->home.rgb == 0xf0f7ff && options->teams->away.rgb == 0xf0f7ff,
+      "The shipped graphic changed its team labels or colors");
+  for (const char* side : {"home", "away"}) {
+    const auto path = std::string("rink.scoreboard.teams.") + side;
+    auto team = board["teams"][side];
+    const auto original = YAML::Clone(team);
+    for (const char* name :
+         {"",
+          "-Bears",
+          " Jets",
+          "Jets ",
+          "Ice,Bears",
+          "A/B",
+          "A=B",
+          "A;B",
+          "A\nB",
+          "Städt",
+          "0123456789012345678901234"}) {
+      team["name"] = name;
+      Check(names(ResolveReadingSettings(config).status(), path + ".name"), "Accepted an invalid team name");
+    }
+    team["name"] = "O'Brien & Sons (U18)-AAA";
+    for (const char* color : {"#abc", "FFFFFF", "#zz0000", "#ffffff00", "#123456 "}) {
+      team["color"] = color;
+      Check(names(ResolveReadingSettings(config).status(), path + ".color"), "Accepted an invalid team color");
+    }
+    team.remove("color");
+    Check(names(ResolveReadingSettings(config).status(), path + ".color"), "Accepted a missing team color");
+    team["color"] = "#00eAfF";
+    const auto custom = ResolveReadingSettings(config);
+    Check(
+        custom.ok() && custom->teams &&
+            (std::string_view(side) == "home" ? custom->teams->home : custom->teams->away).rgb == 0x00eaff,
+        "A 24-character name or mixed-case color did not resolve");
+    team = original;
+  }
   board["readings"]["sample_ms"] = 1000;
   const auto file_layout = ResolveReadingSettings(config).status();
   board["readings"].remove("sample_ms");
@@ -770,6 +811,7 @@ void CheckSettings() {
   board["readings"]["layout"] = "file://another-host/path";
   Check(!ResolveReadingSettings(config).ok(), "Accepted remote file URI");
   board["display"] = "real";
+  board.remove("teams"); // Real and hidden displays can still read without team settings.
   board["readings"]["layout"] = YAML::Node();
   Json catalog, profiles, rinks;
   catalog.Set("version", int64_t{1});
@@ -787,6 +829,11 @@ void CheckSettings() {
   config["stitching"]["rink_config"] = "another-rink";
   board["readings"]["layout"] = "managed:north";
   Check(!ResolveReadingSettings(config)->profile.empty(), "Lost the explicit game layout");
+  board["display"] = "none";
+  board["teams"] = "unused";
+  const auto hidden = ResolveReadingSettings(config);
+  Check(hidden.ok() && !hidden->profile.empty() && !hidden->teams, "Team labels interfered with hidden readings");
+  board["display"] = "real";
   board["readings"]["layout"] = "managed:missing";
   Check(!ResolveReadingSettings(config).ok(), "Accepted a missing named layout");
   // The rate is a whole number from 1 to 1000, with a layout in use and without one.

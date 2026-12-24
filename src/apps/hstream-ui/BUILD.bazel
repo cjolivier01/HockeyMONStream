@@ -62,6 +62,8 @@ filegroup(
         "ScoreboardBoxCanvas.h",
         "ScoreboardLayoutDialog.cpp",
         "ScoreboardLayoutDialog.h",
+        "ScoreboardTeamsDialog.cpp",
+        "ScoreboardTeamsDialog.h",
         "StitchingStillPreview.cpp",
         "StitchingStillPreview.h",
         "StitchingStillImage.cpp",
@@ -1166,6 +1168,7 @@ cc_library(
         "@yaml-cpp",
         ":scoreboard_camera_dialog",
         ":scoreboard_layout_dialog",
+        ":scoreboard_teams_dialog",
         "//src/libs/scoreboard:layout_frame_eligibility",
     ] + select({
         "//:use_hip": [],
@@ -1499,7 +1502,7 @@ cc_binary(
     testonly = True,
     srcs = ["StitchingMatchEditorE2e.cpp"],
     copts = COMMON_COPTS,
-    # The check refuses the capture that only the NVIDIA runner answers in a ROCm build.
+    # In a ROCm build the check refuses the capture whose reader takes only the NVIDIA runner's picture.
     local_defines = select({"//:use_hip": ["HSTREAM_USE_HIP"], "//conditions:default": []}),
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
@@ -2135,7 +2138,10 @@ cc_test(
         ":hstream_window",
         ":source_camera_track",
         ":value_control_wheel",
+        "//src/libs/common:baseline_config",
+        "//src/libs/common:config_layers",
         "//src/libs/media:test_mp4",
+        "//src/libs/scoreboard:readings",
         "//src/libs/stitching:canvas_constraint_check",
         "@qt//:qt_test",
         "@qt//:qt_widgets",
@@ -2221,6 +2227,21 @@ sh_test(
         "//configs:baseline.yaml",
     ],
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+)
+
+cc_library(
+    name = "scoreboard_teams_dialog",
+    srcs = ["ScoreboardTeamsDialog.cpp"],
+    hdrs = ["ScoreboardTeamsDialog.h"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        ":action_icons",
+        "//src/libs/common:user_config",
+        "//src/libs/scoreboard:teams",
+        "@qt//:qt_widgets",
+        "@yaml-cpp",
+    ],
 )
 
 cc_library(

@@ -7,6 +7,7 @@
 
 namespace hm::scoreboard {
 struct Observation;
+struct Teams;
 }
 namespace hm::program {
 // Resolved rendering controls, shared independently of any GPU SDK.
@@ -23,5 +24,6 @@ struct ProgramRenderSettings {
   const scoreboard::Observation* generated_scoreboard{};
   scoreboard::Position scoreboard_position{};
   double scoreboard_scale{};
+  const scoreboard::Teams* scoreboard_teams{}; // Borrowed from the launch for generated_scoreboard.
 };
 } // namespace hm::program

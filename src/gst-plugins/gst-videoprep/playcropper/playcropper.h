@@ -111,6 +111,7 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   bool layout_camera_failed_ = false;
   void ObserveLayoutPanorama(surface::Surface image, const NvDsFrameMeta* frame);
   std::unique_ptr<scoreboard::Reader> scoreboard_reader_;
+  std::optional<scoreboard::Teams> scoreboard_teams_;
   scoreboard::DisplayMode scoreboard_display_{scoreboard::DisplayMode::kReal}; // Legacy plugin clients.
 
   std::optional<scoreboard::CameraSessionConfig> scoreboard_camera_config_;

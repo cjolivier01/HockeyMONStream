@@ -158,7 +158,12 @@ int main(int argc, char** argv) {
     reading["rink"]["scoreboard"]["readings"]["layout"] = layout.string();
     reading["rink"]["scoreboard"]["display"] = "both";
     reading["rink"]["scoreboard"]["readings"]["per_second"] = 30;
-    result = resolve(reading, {"pipeline.hmplaycropper.show-scoreboard=0"});
+    reading["rink"]["scoreboard"]["teams"]["home"]["name"] = "O'Brien & Sons (U18)-AAA";
+    reading["rink"]["scoreboard"]["teams"]["away"]["color"] = "#ac001C";
+    result = resolve(
+        reading,
+        {"pipeline.hmplaycropper.show-scoreboard=0",
+         "rink.scoreboard.teams.home.color=#07fFaB,rink.scoreboard.teams.away.name=null"});
     Check(result.ok(), result.status().ToString());
     entries = Entries(result->text);
     Check(
@@ -209,8 +214,23 @@ int main(int argc, char** argv) {
     auto payload = hm::program::DecodeReadingProperty(entries.at("scoreboard-readings"));
     Check(
         payload.ok() && payload->display == hm::scoreboard::DisplayMode::kBoth && payload->profile == profile &&
-            payload->per_second == 30,
-        "The cropper must receive exactly the admitted layout and rate");
+            payload->per_second == 30 && payload->teams && payload->teams->home.name == "O'Brien & Sons (U18)-AAA" &&
+            payload->teams->away.name == "null" && payload->teams->home.rgb == 0x07ffab &&
+            payload->teams->away.rgb == 0xac001c,
+        "The cropper must receive the admitted layout, rate, and exact team labels");
+    auto corrupt = *payload;
+    corrupt.teams->away.name = " Bad";
+    Check(
+        !hm::program::DecodeReadingProperty(hm::program::EncodeReadingProperty(corrupt)).ok(),
+        "The cropper accepted an invalid team in its native property");
+    corrupt.teams.reset();
+    Check(
+        !hm::program::DecodeReadingProperty(hm::program::EncodeReadingProperty(corrupt)).ok(),
+        "The cropper supplied its own team labels");
+    corrupt.display = hm::scoreboard::DisplayMode::kReal;
+    Check(
+        hm::program::DecodeReadingProperty(hm::program::EncodeReadingProperty(corrupt)).ok(),
+        "A read without a graphic needs no team labels");
 
     // The independent camera replaces the saved corners. Its settings travel as
     // one unpadded base64 value, which the cropper pads and decodes.

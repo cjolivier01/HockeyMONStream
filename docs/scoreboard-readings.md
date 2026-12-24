@@ -19,6 +19,32 @@ The usual scoreboard position, scale and Show Scoreboard settings still apply.
 At large scales the generated graphic fits within both the picture and the
 GPU drawing budget, including room for penalty rows.
 
+With **Generated graphic** or **Real board and graphic** selected, choose
+**Teams…** to set the Home and Away labels. Use **Add team…** to save a name and
+text color to your team list. The desktop keeps that list in
+`scoreboard-teams.json` beside `defaults.yaml` in its user configuration
+directory. Adding a team saves it there immediately. You can reuse it on
+either side in another game. Confirm the matchup for the next Play, or choose
+**Save Preset** to keep it with this game. A changed side saves its name and
+color together, not a link to the team list. The sides inherit independently:
+saving a new Home team leaves Away following the account's Defaults if the
+game hasn't overridden Away. In **Defaults**, selecting the generic choice
+removes that side's override. The shipped labels are `HOME` and `AWAY`. The
+reading records continue to identify fields by side (`home_score`, `away_score`).
+
+A desktop **Save job script** for either graphic display freezes the display,
+both team labels and colors, and the selected layout reference. For an account
+rink assignment to Eagles, the script asks for `eagles` from the execution
+host's installation, not the exporter's file. If the game sets
+`rink.scoreboard.readings.catalog`, the script instead keeps `@rink` so the
+runner uses the game's assignment. A null or invalid game catalog does not
+fall back to the account. A personal `managed:<id>` still needs
+that layout in the effective catalog: the game's, the job's user-config
+snapshot, or the execution account's for a standalone script with no game
+catalog. A custom JSON file must remain
+readable at the same absolute path on the execution host. The script does
+not copy layout files or catalogs.
+
 **Readings per second**, beside the layout, is how many readings a second the
 next Play publishes for the generated graphic and the reading records. It
 goes from 1 to the frame rate Program plays the selected recording at, rounded
@@ -48,6 +74,9 @@ live playback in Program or in `_hockeymon/config.yaml`.
 rink:
   scoreboard:
     display: both
+    teams:
+      home: {name: "Falcons", color: "#FFC857"}
+      away: {name: "Ice Bears", color: "#8FDEFF"}
     readings:
       layout: city-national
       per_second: 10
@@ -356,10 +385,11 @@ the game to override it. The rink ID is `stitching.rink_config`. The shipped
 and a `managed:<id>` selects a personal layout.
 
 The desktop library lives in `~/.config/hstream-ui/scoreboard-layouts.json`.
-The web library belongs to the signed-in account. A submitted job captures its
-layout data so later edits can apply to the next game without changing an
-already submitted run. Moving a camera changes the four corners in that game’s
-calibration. The layout keeps its boxes in upright board coordinates.
+The web library belongs to the signed-in account. A submitted workflow captures
+the personal layout catalog in its settings snapshot; a standalone desktop job
+script carries only the selected reference, as described above. Moving a camera
+changes the four corners in that game’s calibration. The layout keeps its boxes
+in upright board coordinates.
 
 ### Installing and upgrading layouts
 
