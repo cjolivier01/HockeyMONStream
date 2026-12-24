@@ -26,7 +26,10 @@ alternating detected and skipped frames through rink filtering, tracking,
 the Program camera and the cropper. A separate archive branch preserves
 the uncropped 10-bit panorama. The opt-in `hstream-cli-streaming` target
 runs the shared graph for a saved stereo recording and writes its Program
-archives. Switching the remaining installed CLI and desktop runs to this graph remains open.
+archives. Switching the remaining installed CLI and desktop runs to this
+graph was the next step under two applications. Since December 24 it is not
+made: [one application](gpu-backend-one-application-plan.md) is to replace
+both AMD runners.
 A launch can ask the shipped CLI for the shared graph with
 `HSTREAM_AMD_PROGRAM_RUNNER=streaming`, and the desktop's cases and the
 lifecycle list have run against it that way on both AMD GPUs.
@@ -41,12 +44,15 @@ video sink or GPU device.
 [Calibration results and open work](#stitching-calibration-on-amd).
 [Shipped AMD capabilities](amd-gpu.md) · [Element contracts and suites](gpu-backend-element-contracts.md)
 
-NVIDIA keeps its current launcher. AMD keeps its own launcher and connects it
-to the same video-processing elements. The two launchers now share the
-settings-overlay reader, stitcher blend rules and saved sink numbers. The
-provenance audit admits ten MIT sample files for the AMD port. The additional
-NVIDIA application sources stay outside the AMD build.
-[Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
+On December 24, 2026 the owner chose one application: the NVIDIA application
+is to build for AMD as well, and the AMD launcher is retired when it does
+what that launcher does. None of that is built. Until then NVIDIA keeps its
+launcher and AMD keeps its own, connected to the same video-processing
+elements. The two launchers share the settings-overlay reader, stitcher blend
+rules and saved sink numbers. The provenance audit admits ten MIT sample
+files for the AMD port. The NVIDIA application's sources stay outside the AMD
+build until the plan's units bring them in.
+[The plan](gpu-backend-one-application-plan.md) · [The decision](#open-questions-for-the-owner) · [Settings overlays](shared-ui-backends.md) · [Source permissions](gpu-backend-provenance-audit.md)
 
 | Milestones | Merged and exercised | Still open |
 | --- | --- | --- |
@@ -54,8 +60,8 @@ NVIDIA application sources stay outside the AMD build.
 | 3, 4 — plugins and GPU video edges | HIP videoprep and VA decode handle NV12/P010 inputs. Native blue-first 10-bit stitch output reaches P010 and HEVC Main 10. All three VA import modes preserve Rec.709 or BT.2020-10 for matching camera inputs. Independent outputs release the upstream pool slot. | Cameras with different transfer functions or primaries need a common colour policy. |
 | 5 — saved stereo stitch | Mixed dimensions and rates, both decode depths, three VA import modes and retained forward/backward seeks pass in the same graph. The 8K reference reaches the saved 12,348×3,258 panorama. | The opt-in archive uses a fixed graph for saved games. Other application configurations still need routing through the shared elements. |
 | 6 — Program elements | The 8K reference runs the real detector, saved mask, tracker, camera and cropper through 4K HEVC/AAC publication. On the same tracks, all 3,596 camera rectangles matched the direct AMD camera using its production settings. The shipped FP32 hockey-roles detector passed full-frame and tiled comparisons on both AMD GPUs across two 32-frame corpora. All nine full-frame and eight tiled goalie boxes agreed with the RTX 5090. Separate tests cover skipped detections, scoreboard inputs and overlay pixels. | Both AMD GPUs missed the low-memory NVIDIA hockey-roles reference in both modes at stock FP32 and explicit FP16. The person-only CrowdHuman FP16 model misses the 99% gate in both modes. Ground-truth goalie accuracy remains unmeasured. Stitched-game cross-backend tracking still needs qualification. |
-| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Desktop Play and the default CLI record with the shared play tracker. Managed runs publish the database alone or with the selected archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both AMD runners answer the diagnostic preview frame capture, and a paced preview keeps a picture that comes late. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | The [cutover gate](#feature-ownership), which is every feature row with an M of 8 or less and not only the ones AMD has. Of those, five are still refused: single-panorama playback, other detector output contracts, other codecs and containers, independent audio, and running with a mandatory stage off. Then [what the desktop's cases found on the shared graph](#the-desktops-cases-on-the-shared-graph), package and installed-run checks, and the performance comparison from an installed package on the 8 GiB card; the build tree's is measured. |
-| 9–12 — calibration, analytics, services and retirement | AMD Play calibrates fresh stereo recordings and restarts Program or Stitched playback. Both AMD GPUs passed automatic and separately timed rink-mask generation, saved leveling and Cylindrical projection edits, and a fixed 150° field of view, and then every other saved-view edit the desktop saves. A game saved with a post-stitch rotation plays, a launch at another rotation makes the mask again, and the desktop's Rotation control turns a running Play on the shared graph. The shared graph selects the scoreboard's corners. Stitching Experiments' candidates, its player frame scan and the match editor's check run in a ROCm desktop, and so does the Rink map editor's mask assistance. The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Of the calibration family: detector BF16 and INT8 with INT8 preparation ([feature table](#feature-ownership)), AMD patterns for the calibration failure analysis ([risks](#risks-and-known-limits)), and, in [Stitching calibration on AMD](#stitching-calibration-on-amd), the distributed task's GPU stages on a ROCm profile and a rotation during Play and the scoreboard's selection on the default runner, which wait for the cutover. Then streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the legacy runner. |
+| 7, 8 — outputs and CLI cutover | The opt-in streaming CLI publishes a saved game's HEVC Program and 4K archives and its H.264 mobile archive, together or alone, with the recorded audio or without it. A run ends at a time limit, at a clip end or with the recording, and `FAKE` runs it without an archive. The shared cropper draws the saved scoreboard or the recorded scoreboard camera into them. Desktop Play and the default CLI record with the shared play tracker. Managed runs publish the database alone or with the selected archives. The stitched archive takes the stitcher's ten-bit panorama, fitted to the encoder, with its own brand mark, while the Program path converts a copy of its own. Each archive's bridge draws the game's reviewed rink map on its own picture. The shared play tracker frames by that map under a switch of its own. The shared cropper draws the tracked players' boxes on the Program picture under the players' drawing switch. A running graph takes the desktop's property commands, its tone sliders, its players' drawing command and its Pipeline tab. At a seek the play tracker's camera is seeded from a recording of the game that fits. The detector takes an interval and passes frames by. `--progress-ui` draws the terminal screen for either AMD runner. The run pauses and resumes at a pair boundary and reports its rates, and a run that writes no archive and records no telemetry seeks. `RENDER` shows Program in a window and plays the recorded track where the run reads one. Launched with the desktop's channel windows it answers the desktop's protocol, and also shows the whole panorama, with its brand mark, on the Stitched channel, and each camera's picture on its source channel. The Players, Play and Rink layers and the mini-map are drawn on Program and on Stitched, each when the desktop asks for it. Both AMD runners answer the diagnostic preview frame capture, and a paced preview keeps a picture that comes late. Both launchers read run-only settings overlays. The graph fixture covers the watermark, the fitted output and the uncropped panorama. | Since December 24 the default runner's cutover to the shared graph is not made: [the one application](gpu-backend-one-application-plan.md#the-order) replaces both AMD runners, and what follows is the gate it takes before it becomes the ROCm CLI. The [cutover gate](#feature-ownership), which is every feature row with an M of 8 or less and not only the ones AMD has. Of those, five are still refused: single-panorama playback, other detector output contracts, other codecs and containers, independent audio, and running with a mandatory stage off. Then [what the desktop's cases found on the shared graph](#the-desktops-cases-on-the-shared-graph), package and installed-run checks, and the performance comparison from an installed package on the 8 GiB card; the build tree's is measured. |
+| 9–12 — calibration, analytics, services and retirement | AMD Play calibrates fresh stereo recordings and restarts Program or Stitched playback. Both AMD GPUs passed automatic and separately timed rink-mask generation, saved leveling and Cylindrical projection edits, and a fixed 150° field of view, and then every other saved-view edit the desktop saves. A game saved with a post-stitch rotation plays, a launch at another rotation makes the mask again, and the desktop's Rotation control turns a running Play on the shared graph. The shared graph selects the scoreboard's corners. Stitching Experiments' candidates, its player frame scan and the match editor's check run in a ROCm desktop, and so does the Rink map editor's mask assistance. The redistributable DINOv2-S/14 candidate ran in TensorRT and MIGraphX with hockey retrieval labels. | Of the calibration family: detector BF16 and INT8 with INT8 preparation ([feature table](#feature-ownership)), AMD patterns for the calibration failure analysis ([risks](#risks-and-known-limits)), and, in [Stitching calibration on AMD](#stitching-calibration-on-amd), the distributed task's GPU stages on a ROCm profile and a rotation during Play and the scoreboard's selection on the default runner, which wait for the cutover. Then streaming appearance and team affiliation, browser and distributed GPU workflows, live I/O and retirement of the AMD launcher. |
 
 With **DriveGPT database** checked and video exports off, AMD desktop Play
 published a database on the Radeon 780M. The headless RX 9060 XT run also
@@ -745,7 +751,12 @@ detector it loaded, and the two structural files gave one key in each column. Th
 first-party file's single buffers leave the shared graph 250 MiB above the
 default runner with the baseline's detector and 251 with the other.
 
-What stands between the shared graph and the default:
+What stands between the shared graph and the default. The list was written
+for the default runner's cutover to the shared graph. Since December 24 that
+cutover is not made
+([what ships meanwhile](gpu-backend-one-application-plan.md#what-ships-on-amd-meanwhile)),
+and the list stands as what the two AMD runners differ in until the one
+application replaces both:
 
 - **The structural file.** The desktop passes
   `configs/ds_hockey_app_config.yaml` on every launch and reads it itself in
@@ -1704,7 +1715,11 @@ DeepStream 9.2 is published as source. The repository is
 `github.com/NVIDIA/DeepStream`; tag `v9.2.0` is commit
 `bbcd9ad3eca558a394318f8a6274e180a1f7bd60`, and its licence file puts source
 code under Apache-2.0. The `sources` directory of an installed 9.2 SDK is the
-same text: every file compared was byte-identical.
+same text: every file compared was byte-identical. Those were the files the
+pin holds. For the application's 74 files it is not so: eight differ between
+the installed 9.2.0 SDK and the tag, the installed ones being newer
+([found on December 24](gpu-backend-one-application-plan.md#where-the-outline-was-wrong)).
+The pin is the tag.
 
 What that contains, for this design:
 
@@ -1747,8 +1762,10 @@ Three limits on that count. It is a search of text; what proves the list is the
 AMD link, which fails on a missing function. It is for x86-64: on ARM a macro
 in `gst-nvcommon.h` also calls `NvBufSurfaceGetDeviceInfo`, and AMD on ARM is
 not a target. And it is the portable tier's list. The application files that
-route 1 of [Decision 4](#4-the-application-layer-one-application-or-two) would
-add call more of the SDK.
+route 1 of [Decision 4](#4-the-application-layer-one-application-or-two) adds
+call more of the SDK: 60 calls to 37 functions in their 196 files, none of
+them to a closed function in a file AMD would compile
+([the count](gpu-backend-one-application-plan.md#where-the-outline-was-wrong)).
 
 **This was tried before it was written down.** On `rocky`, which has an AMD GPU,
 ROCm 10.2, GCC 15 and no NVIDIA SDK:
@@ -1793,22 +1810,24 @@ was applied by hand and does not track where code came from. The report
 measures overlap by runs of ten code tokens, with comments removed, so that
 reformatting does not hide it.
 
-- 62 source files carry the tag, 18,980 lines, and four config files.
+- 62 source files carry the tag, 19,248 lines, and four config files and a
+  Makefile.
 - 13 of the 62 have at least 99.5% of their runs in one file DeepStream 9.2
   ships. 52 share more than half their runs with one. Over all 62, 52% of
   their distinct runs occur somewhere in the 9.2 sources.
 - The two largest are the exception by size. 23% of the runs of
-  `deepstream_source_bin.cpp` (5,572 lines) are in the sample's file, and that
+  `deepstream_source_bin.cpp` (5,694 lines) are in the sample's file, and that
   is 90% of the sample's. For `deepstream_sink_bin.cpp` (2,446) it is 27% and
   80%.
 - Untagged files overlap too. `deepstream_app.cpp` has no notice and shares
-  54% of its runs with the sample. In the videoprep base,
+  53% of its runs with the sample. In the videoprep base,
   `hmcustomlib_factory.hpp` shares 80% with the video template's header,
-  `hmcustomlib_base.hpp` 57% and `CustomAlgorithmBase.cpp` 46%.
+  `hmcustomlib_base.hpp` 58% and `CustomAlgorithmBase.cpp` 45%.
 
 What the measure is, and is not. It compares sets of runs with string contents
 emptied, so a full share is not "the same file": two of the 13 differ from
-upstream in the order of their includes. A high share is overlap consistent
+upstream in the order of their includes. A comparison of tokens with string
+contents kept shows the other eleven equal to their 9.2 files. A high share is overlap consistent
 with copying or common ancestry. It says nothing about the rest of a file:
 not who wrote it, and not which release it came from. The repository's history
 begins with the files already changed, so it cannot say either.
@@ -1847,8 +1866,9 @@ The current AMD build follows these source-permission rules.
 - The same rule applies whenever a later milestone admits a file to the AMD
   build, not only to the first set.
 
-Keeping separate launchers lets milestone 7 proceed under these permissions.
-Sharing the NVIDIA application would require a separate decision.
+Keeping separate launchers let milestone 7 proceed under these permissions.
+Sharing the NVIDIA application required a separate decision, which the owner
+made on December 24, 2026.
 [Application routes](#4-the-application-layer-one-application-or-two) · [Source permissions](#open-questions-for-the-owner)
 
 ## Where we are
@@ -2250,22 +2270,34 @@ half, calibration staging and jobs are then the same code on both backends. It
 is not a table of element names. AMD's decode stays inside `VaStereoVideo`
 behind `appsrc`, and its encode inside `VaProgramSink` behind a bridge; neither
 is an element the application could name. The application is written against
-its source bin: `PipelineApp.cpp` makes 29 calls to 13 playlist functions and
-names `multi_src_bin` 36 times. So route 1 cuts seams in it, each with an
+its source bin: `PipelineApp.cpp` makes 32 calls to 16 of its functions and
+names `multi_src_bin` 41 times. So route 1 cuts seams in it, each with an
 NVIDIA and an AMD side: sources with their playlist barrier, pause accounting
 and seek; audio branches; sinks and encoders; model preparation; preview and
 process initialisation; the detector's and tracker's configuration. A feature
 then reaches AMD when its elements and its seam do. It needs the tagged files,
-or rebuilt replacements, in the AMD build. That is the owner's decision.
+or rebuilt replacements, in the AMD build. That was the owner's decision.
 
 **Route 2: two applications.** The AMD application stays separate and grows.
 Feature logic moves out of `PipelineApp.cpp` into first-party libraries both
 applications call. It needs no decision. It costs more, and two graph builders
 can drift.
 
-**Milestone 7 is following route 2.** The owner has authorized the ten MIT
-files listed in the provenance audit. Extending that authorization to the
-tagged application layer is a separate decision. Milestones 2 to 6
+**Route 1 is followed from December 24, 2026.** On that day the owner was
+shown [question 1](#open-questions-for-the-owner) with the two routes side by
+side and what each needs from him. He answered "one application", and then
+"i want one application". His answer extends the authorization he had given
+for the ten MIT files of the provenance audit to the application layer: the
+tagged files may be replaced by, or rebuilt on, the Apache-2.0 files of
+DeepStream 9.2 and compiled for AMD. It covers, as a class, code that is in
+neither the 9.2 file nor identifiably written here. Each unit still shows him
+its own such code, with line counts, before it merges.
+
+**Every milestone merged up to that day followed route 2,** which needed no
+decision: the AMD launcher `src/apps/hstream-cli/AmdPipelineApp.cpp` with its
+default runner, and the shared graph of
+`src/libs/program/StreamingProgram.cpp`. Both ship until the one application
+does what they do. Milestones 2 to 6
 build the base library, the portable libraries and plugins, the AMD elements
 and the streaming graph, and test that graph in a harness that is not an
 application. Both routes keep the first-party source and sink owners, so both
@@ -2274,31 +2306,52 @@ pump, the seek driver and the configuration of each element, is written as
 libraries, not as harness code, so that the application of either route calls
 it and no third implementation is qualified.
 
-#### Route 1, if chosen
+#### Route 1, the plan
 
-- The 13 tagged files that share at least 99.5% of their runs with a 9.2 file
-  are replaced by that file's content under its Apache-2.0 notice. The measure does not prove they
-  are the same file, so each replacement is checked on its own: the file keeps
-  its name and its language, its content equals the pinned upstream file by
-  hash, and its NVIDIA object is equal by `cmp` when base and head are both
-  compiled with `__LINE__` fixed for that file, because four of the 13 carry
-  macros that print line numbers and upstream's line counts differ. A normal
-  build and the CUDA suite follow.
-- Each other tagged file is rebuilt on its 9.2 counterpart: the Apache-2.0
-  file as the base, this repository's changes on top. Code that is in neither
-  the 9.2 file nor identifiably written here is what the owner's answer has to
-  cover; an older release's sources are needed to find it.
-- The four tagged config files follow the same answer.
-- The application files call more of the SDK than the portable tier does:
-  version printing, smart record, the message broker. Each call is kept from
-  an audited addition to the pin, replaced, or compiled out with the feature
-  that is out of scope. Refusing the feature at run time does not remove a
-  link dependency.
-- Milestones 7 to 11 then deliver a feature by making its elements and its
-  seam available on AMD and removing its refusal, with the NVIDIA budget and
-  session comparison as the gate for every change to shared application code.
+[`docs/gpu-backend-one-application-plan.md`](gpu-backend-one-application-plan.md)
+is the plan, written from the code on December 24. It replaces the outline
+this section held, and says where that outline was wrong. In short:
 
-#### Route 2, the current application plan
+- **Files.** Of the 67 tagged files, 14 are replaced by upstream's text, 45
+  are rebuilt on their 9.2 counterparts and 8 need neither: the source bin
+  and the sink bin stay NVIDIA's side of a seam. Eight untagged files of the
+  application get the same treatment as a rebuilt one. A replacement is
+  checked on its own: the file keeps its name and its language, its content
+  equals the pinned file by hash, and for a source its NVIDIA object is equal
+  by `cmp` when base and head are compiled with `__LINE__` fixed for that
+  file. A rebuilt file keeps its content and gets its base's notice. Its
+  residue, the code that is in neither the 9.2 file nor identifiably written
+  here, is measured against four releases and this repository's history and
+  shown to the owner in its pull request.
+- **Seams.** Eleven, not six, with 223 call sites in the four files both
+  builds compile. Most have their interface already: a bin builder and the
+  functions over the bin it filled. The AMD side of a seam is another
+  definition of the same functions over the first-party owners.
+- **Order.** 29 units to the retirement of the AMD launcher: seven for the
+  files, the session comparison, a build split, seven cuts in the shared
+  NVIDIA files under the plugin and application gate, and thirteen on AMD. The
+  one application first runs on AMD at unit 17, plays a graph at unit 19 and
+  becomes the ROCm build's `hstream-cli` at unit 27.
+- **SDK calls.** The application's files make 60 calls to 37 SDK functions.
+  None is closed in a file AMD compiles. 21 calls are to functions the pin
+  does not hold. Version printing gets an AMD answer. Smart record, the
+  broker and eight custom messages are compiled out on AMD with the sample
+  features they serve. Refusing a feature at run time does not remove a link
+  dependency.
+
+Milestones 7 to 11 deliver a feature by making its elements and its seam
+available on AMD and removing its refusal, with the NVIDIA budget and the
+session comparison as the gate for every change to shared application code.
+
+#### Route 2, followed until December 24, 2026
+
+This section is the record of what was built and why. It is not the plan any
+more. Its unfinished parts stop: the default runner's cutover to the shared
+graph, the first-party structural files, the configurator's split with a
+first-party reader, and the moves of logic out of `PipelineApp.cpp` into
+libraries for a second application to call.
+[What ships meanwhile](gpu-backend-one-application-plan.md#what-ships-on-amd-meanwhile)
+says what continues.
 
 **The AMD streaming application is today's AMD application with its frame loop
 replaced by a graph.** It is not a new program and not a port of
@@ -2430,6 +2483,10 @@ Rules the AMD application follows from its first streaming build:
   are assigned under [Feature ownership](#feature-ownership), which says
   which of them the shipped AMD runner has since.
 
+Under one application the cutover is the point where the ROCm build's
+`hstream-cli` becomes the one application, unit 27 of the plan, and until then
+that application is a separate ROCm target too. The rest of this paragraph is
+about route 2's streaming application, which stays as it is.
 Until cutover the streaming application is a separate ROCm target. `make
 perf-rocm` and the desktop keep today's CLI; the desktop can already launch an
 alternate native CLI through `--backend-runner`, which is how the new one was
@@ -2627,9 +2684,11 @@ which `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it
 
   A target on the list that stops naming its file fails the build, and so
   does a listed file that loses its tag. The exception ends at milestone 7,
-  before the package gate at milestone 8: under route 2 with the first-party
-  structural files, and the launchers selecting them on AMD while NVIDIA keeps
-  its own; under route 1 with the owner's answer. Nothing is exempt after
+  before the package gate at milestone 8, with unit 7 of
+  [the plan](gpu-backend-one-application-plan.md#the-order): the file is
+  rebuilt on its 9.2 sample, loses the tag, and its entry is taken out in the
+  same change. Under two applications it was to end with first-party
+  structural files, which are no longer written. Nothing is exempt after
   that, and the exception never allows a tagged file into a package: the two
   tagged sample configs that packaging also copies today leave the AMD package
   at milestone 8.
@@ -2847,6 +2906,7 @@ ripper's sysroot directory is empty.
 | PR type | Gate |
 | --- | --- |
 | An edit claimed to leave NVIDIA's objects unchanged: a restored notice, a comment, a CUDA include that becomes `gpu/Runtime.h` | Every compile output equal by `cmp`, base against head, under `--config=opt` and `--config=opt --config=jetson`. Line counts do not change, because `__LINE__` reaches object code. No hardware run |
+| An application file replaced by upstream's text or rebuilt on it | The manifest check. A header: NVIDIA deliverables hash-equal to base. A source: its object equal by `cmp`, base against head, both compiled with `__LINE__` fixed for that file, since its lines move; then a normal build, in which only the deliverables that link that object differ, and the CUDA suite. Both configurations. A rebuilt file's residue is in the pull request before it merges. [The check](gpu-backend-one-application-plan.md#whether-the-replacement-check-is-practical) |
 | BUILD only: fence removal, `gst_cc_plugin` portable mode, the portable SDK name, the mux macro, target tags | NVIDIA deliverables hash-equal to base under both configurations above. If any differs, link order included, the PR takes the plugin gate instead. AMD targets build on `rocky` |
 | The pin and the base library | The manifest check. The library builds on `rocky` with no NVIDIA SDK. The behaviour suite passes on both backends. The four mux and demux tests pass on NVIDIA, and on AMD with a test-only upload element. NVIDIA deliverables hash-equal to base |
 | AMD-only code | NVIDIA deliverables hash-equal to base. AMD targets build on `rocky` without an NVIDIA SDK. The ROCm test set, and the element's conformance suite |
@@ -2949,8 +3009,13 @@ the legacy runner.
 "Refused" means startup rejects the feature by name.
 
 Milestones 5 and 6 exercise the streaming elements in the graph fixture.
-Milestone 7 exposes the first subset through the opt-in archive CLI. The
-default ROCm CLI switches to the shared graph at cutover. The cutover gate at 8 covers every row with M of 8 or less, not
+Milestone 7 exposes the first subset through the opt-in archive CLI. Under
+two applications the default ROCm CLI was to switch to the shared graph at
+cutover. Since December 24, 2026 the cutover is the ROCm CLI becoming
+[the one application](gpu-backend-one-application-plan.md#the-order), and
+"AMD today" describes the AMD launcher, which ships until then. The M column
+names the milestone as before. One feature row and one option row move, and
+say so. The cutover gate at 8 covers every row with M of 8 or less, not
 only the "Have" rows. A row marked with a dagger depends on how long a track
 survives, which differs between NativeTracker and NvDCF; see
 [Risks](#risks-and-known-limits).
@@ -3010,7 +3075,7 @@ survives, which differs between NativeTracker and NvDCF; see
 | Player analytics: pose, jersey, action, team, and their overlays † | Refused | 10. DINOv2-S/14 has standalone team results on both GPUs. Streaming team assignment is open. |
 | Appearance tracking | Refused | 10. DINOv2-S/14 has hockey retrieval measurements. Reassociation through occlusions is open. |
 | Browser preview and WebRTC | Missing | 11. Its target is an H.264 RTP encoder inside the graph, the first place AMD needs one |
-| Exported jobs, `hstream-job`, `hstream-web-job`, distributed GPU stages, Stitched-only jobs | Missing or fenced | 11 |
+| Exported jobs, `hstream-job`, `hstream-web-job`, distributed GPU stages, Stitched-only jobs | Missing or fenced | 8 for jobs that ask for an encode job and for `hstream-job`: `--encode-job` is the application's and comes at its cutover. 11 for `hstream-web-job` and the distributed stages |
 | Cluster setup and node qualification, which require the NVIDIA runtime | NVIDIA only | 11 |
 | Highlights, Camera Experiments † | Disabled | 11 |
 | Original-camera replay, in Camera Experiments, of a database the streaming runner recorded | Refused | 11. The refusal is on the archived launch envelope, so an NVIDIA desktop refuses it too. Panorama and metadata-only replay of the same database are not refused; `docs/amd-gpu.md` says what differs |
@@ -3036,11 +3101,13 @@ separate options.
 | `stitching-calibration-with-ice-mask` | 9b, available in the shipped AMD runner |
 | `stitching-materialize-selected-frames`, `stitching-player-scan-{output,reference,playback-start,interval-ms,frame-count}` | 9c, available in the shipped AMD runner. Nothing shipped starts a materialization there yet: the distributed task refuses GPU stages on a ROCm profile and exported GPU jobs are open. It ran on the RX 9060 XT alone, through a stand-in runner |
 | `int8-sample-{output,count,width,height}` | 9, with INT8 preparation |
-| `encode-job`, `web-preview-run-id` | 11 |
+| `encode-job`, `web-preview-run-id` | 8 for `encode-job`, with the one application; 11 for `web-preview-run-id` |
 | `tiledtext` | Refused by name: it belongs to the sample tiler, which is out of scope |
 
-Under route 1 the application's options exist on AMD from milestone 7, and
-each is refused by name until its row is delivered.
+The application has 58 options. On AMD they exist from unit 17 of
+[the plan](gpu-backend-one-application-plan.md#the-order), in milestone 7,
+and each is refused by name until its row is delivered. The AMD launcher
+names 41 of them and gains no more.
 
 Two ordering notes. The shipped default for the rink mask is one second before
 the end of the recording, so automatic calibration at 9a cannot play Program
@@ -3059,7 +3126,7 @@ Configuration that asks for one on AMD is refused by name.
 
 The following entries define the scope and acceptance criteria of each milestone.
 The [December status](#current-status) records delivered subsets.
-The legacy AMD CLI stays tested through cutover.
+The AMD launcher stays tested through cutover.
 
 1. **Runtime discovery.** The CLI and the desktop select the private VA
    runtime and MIGraphX core themselves. Done.
@@ -3129,15 +3196,24 @@ The legacy AMD CLI stays tested through cutover.
    sink, with the harness timing frames itself, since the progress records are
    the application's. That is an early reading of the frame-rate floor, not
    the gate, which stays at cutover.
-7. **The application, and outputs.** Under route 2:
-   the AMD application hosts the graph; the configurator split with its guard,
-   the first-party reader and both first-party structural files; then
-   archives, audio, publication including the telemetry database and
-   telemetry's application half, watermark, encoded rink map, single-panorama
-   playback, runs with a stage off, and the options this milestone owns. The
-   licence check loses its last exception.
-8. **Preview and control,** then the **cutover gate**:
-   - Every row with M of 8 or less passes in the streaming application, the
+7. **The one application, and outputs.** By
+   [the plan](gpu-backend-one-application-plan.md#the-order), units 1 to 21:
+   the application's files replaced or rebuilt, with which the licence check
+   loses its last exception; the session comparison and the split of the
+   application's library; the seven cuts in the shared NVIDIA files; then the
+   application linked for AMD with sides that refuse by name, and its
+   configuration, sources, detector, mask and tracker, sinks and audio on AMD.
+   The features are the ones this milestone had: archives, audio, publication
+   including the telemetry database and telemetry's application half,
+   watermark, encoded rink map, single-panorama playback, runs with a stage
+   off, and the options this milestone owns. What was built for it under two
+   applications, the opt-in streaming CLI with its archives and the
+   configurator's guard, ships in the AMD launcher until cutover. The
+   configurator's split, a first-party reader of its document and first-party
+   structural files are not written.
+8. **Preview and control,** then the **cutover gate**, units 22 to 28 of the
+   plan:
+   - Every row with M of 8 or less passes in the one application, the
      "Have" rows among them, including ice-mask review with the lifecycle
      test's `review_sigint` and `review_sigterm` cases, which its default list
      omits.
@@ -3154,8 +3230,8 @@ The legacy AMD CLI stays tested through cutover.
      included, ported or absent on AMD: the CLI, the desktop, the experiment
      task, the runtime plugins, the base library, `hstream-process-guard`,
      which the desktop needs, `hstream-finalize`, the runtime worker; the
-     TensorRT helpers are absent, and `hstream-job` waits for milestone 11,
-     because every script it exports asks for an encode job. It builds on a
+     TensorRT helpers are absent, and `hstream-job` is in, since the one
+     application takes the encode job every script it exports asks for. It builds on a
      host with no NVIDIA SDK, carries no tagged file, carries NVIDIA's
      Apache-2.0 licence text and the notice for the pin, and every library it
      needs resolves inside the package or on a stated list. The NVIDIA
@@ -3166,26 +3242,35 @@ The legacy AMD CLI stays tested through cutover.
      `hstream-finalize` that publishes and cleans up. Runtime discovery finds
      the private runtimes at their installed location, which milestone 1 does
      not search.
-   The streaming CLI then becomes the ROCm CLI.
+   The one application then becomes the ROCm CLI.
 9. **Calibration family,** as deliveries a to d above, a and b together. Live
    rotation comes with 9b, because a changed output generation regenerates the
    mask. On December 6 the owner moved a and b ahead of the cutover gate of
    milestone 8; [Stitching calibration on AMD](#stitching-calibration-on-amd)
    has what is there and what was run. Of the order planned then, the AMD
    patterns for `CalibrationFailure` remain
-   ([Risks](#risks-and-known-limits)).
-10. **Analytics and appearance tracking,** after its manifest.
+   ([Risks](#risks-and-known-limits)). What is delivered runs on the AMD
+   launcher's own staging. The one application gets the family from its own
+   stage flow at unit 25, and the launcher's staging goes at unit 29.
+10. **Analytics and appearance tracking,** after its manifest, through the
+    application's analytics bin once that has an AMD side.
 11. **Browser preview, jobs, cluster setup, Highlights, Camera Experiments,
     live I/O.** The browser overlay painter needs GL to GPU, which EGL DMA-BUF
     import does not give; a linear GBM render target imported like a VA
     surface is spiked before this milestone is committed.
-12. **Retire the old AMD path.** Its VA fixes stay: `EncodedColorimetry`,
-    render-node selection, the unused-stream valves, the `vapostproc` NULL
-    cycle and the seek-prefix discard in `VaVideoReader`.
+12. **Retire the AMD launcher,** unit 29: both of its runners,
+    `AmdPipelineApp.cpp`, the loop of `StreamingProgram.cpp`, its
+    configuration resolvers and its second calibration staging, 16,059 lines
+    with the six elements of the default runner. What became a seam's AMD
+    side stays, and so do the VA fixes: `EncodedColorimetry`, render-node
+    selection, the unused-stream valves, the `vapostproc` NULL cycle and the
+    seek-prefix discard in `VaVideoReader`.
 
-Under route 1, milestones 7 to 11 keep their feature lists and change their
-work: each feature's elements and its seam become available on AMD, its
-refusal is removed, and the shared application code is what runs it.
+Milestones 7 to 11 keep their feature lists. Their work is the plan's: each
+feature's elements and its seam become available on AMD, its refusal is
+removed, and the shared application code is what runs it. Jobs that ask for
+an encode job move from 11 to 8. Milestones 1 to 6, and 9 as far as it is
+delivered, were built under two applications and stand.
 
 ## Risks and known limits
 
@@ -3222,15 +3307,27 @@ refusal is removed, and the shared application code is what runs it.
   AMD follows the pin, so the two can differ by a version, as desktop and
   Jetson already do. The portable sources must compile against both, which
   the gates check.
-- **Application parity is per feature under route 2.** Two graph builders can
-  preserve today's divergence, because important behaviour lives in
-  orchestration and lifecycle. The capability table exposes a missing feature;
-  it does not prevent drift in one that exists. What holds drift in check is
-  moving the logic into shared libraries, the seek contract both must meet,
-  and the feature table. Route 1 confines this risk to its seams.
-- **Moving logic out of `PipelineApp.cpp` and splitting the configurator can
-  regress NVIDIA.** The session comparison, the configurator guard and the
-  budgets are what catch it.
+- **Until cutover there are two applications, and three AMD code paths.**
+  Two graph builders preserve today's divergence, because important behaviour
+  lives in orchestration and lifecycle. One application confines that to its
+  seams, but only once the AMD launcher is retired. Until then the default
+  runner, the shared graph and the one application pass the same lists, and
+  the launcher's hardest-won behaviours are earned a second time.
+- **The AMD owners are driven by their caller, and the application drives by
+  a pipeline.** The NVIDIA application is a main loop over an asynchronous
+  pipeline. The AMD launcher reads a pair, pushes it and waits for its
+  outputs on one thread. Under one application the stereo source needs a
+  thread of its own, and each output has to follow a state change, an end of
+  stream and an error on the application's bus.
+  [The plan's risks](gpu-backend-one-application-plan.md#risks-and-what-would-make-this-wrong)
+- **Cutting seams in `PipelineApp.cpp` and `deepstream_app.cpp` can regress
+  NVIDIA.** Seven units do. The configurator guard and the budgets exist. The
+  session comparison does not: no script records or compares a session, and
+  unit 8 of the plan writes it before the first cut.
+- **Residue.** 2,962 lines of the files to rebuild are in neither a 9.2 file
+  nor this repository's history after February 9, 2026, 1,513 of them in
+  `PipelineApp.cpp`. The owner's answer covers them as a class. A file whose
+  residue it does not cover is rewritten, or stays on NVIDIA's side.
 - **Videoprep shares code with the MIT dewarper.** 19% of
   `gstvideoprep.cpp`'s token runs occur in `gstnvdewarper.cpp` and comprise
   29% of the dewarper's runs. The owner accepted the 7.1 and 8.0 dewarper
@@ -3238,8 +3335,9 @@ refusal is removed, and the shared application code is what runs it.
 - **Appearance, precision and application ownership.** The redistributable
   DINOv2-S/14 candidate has standalone hockey retrieval results. Streaming
   appearance tracking and team affiliation still need qualification. BF16
-  and INT8 require MIGraphX validation. Milestone 7 uses the separate AMD
-  launcher under the existing source permissions.
+  and INT8 require MIGraphX validation. Milestone 7 follows the
+  one-application plan from December 24, 2026. Until its cutover the separate
+  AMD launcher ships under the existing source permissions.
 - **MIGraphX and Mesa.** On ROCm 6.4.1 the GPU module's LLVM collides with
   Mesa's; the private core fixes it and milestone 1 selects it. MIGraphX 2.19
   built without MLIR exports no LLVM symbols and passes the interop tests
@@ -3300,6 +3398,11 @@ refusal is removed, and the shared application code is what runs it.
   converter does.
 - **Keep adding features to the AMD application as it is.** Every feature is
   written twice.
+- **Two applications.** Route 2 of Decision 4, followed until December 24,
+  2026. It needed no decision, and it delivered the AMD launcher, the shared
+  elements and the shared graph. Every feature's application half is written
+  twice, and two graph builders drift. Dropped on the owner's answer to
+  question 1. What it built ships until the one application's cutover.
 - **A new accessor API over both backends.** Cleaner in isolation. It rewrites
   878 NVIDIA uses semantically, each a regression risk, for no gain in AMD
   capability.
@@ -3312,14 +3415,24 @@ refusal is removed, and the shared application code is what runs it.
 
 ## Open questions for the owner
 
-The owner accepted the source provenance in question 2 and requested a
-redistributable model for question 3. Milestone 7 uses route 2. Question
-1 is relevant if the owner wants to use route 1 instead.
+The owner answered question 1 on December 24, 2026, accepted the source
+provenance in question 2 and requested a redistributable model for question
+3.
 
 1. **One application or two?** That is: may the tagged files be replaced by,
    or rebuilt on, the Apache-2.0 files DeepStream 9.2 ships, and then compiled
    for AMD? `docs/gpu-backend-provenance.md` lists each file with its closest
    sample and the share. Yes means route 1. No, or no answer, means route 2.
+
+   **Answered on December 24, 2026: "one application", and then "i want one
+   application".** The owner was shown this question with the two routes of
+   Decision 4 side by side and what each needs from him. For one application
+   that was: "Your decision, including code that is in neither the 9.2 file
+   nor identifiably ours". Route 1 is followed from that day. Every milestone
+   merged before it followed route 2.
+   [The plan](gpu-backend-one-application-plan.md) says what the answer
+   starts, and lists
+   [what he still has to decide](gpu-backend-one-application-plan.md#what-the-owner-still-has-to-decide).
 2. **Which untagged sample-derived files may AMD compile?** The owner
    accepted the DeepStream 7.1 and 8.0 MIT sample provenance for ten files.
    [LICENSING.md](../LICENSING.md#deepstream-mit-sample-material) lists

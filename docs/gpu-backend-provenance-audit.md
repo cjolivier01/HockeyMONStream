@@ -165,8 +165,9 @@ It is listed only against 9.2.
 
 ## What stays on NVIDIA's side whatever this says
 
-The rest of the untagged files the report lists are not on the path to an AMD
-build under the design's route 2, which gives AMD an application of its own:
+The heading was written under the design's route 2, which gave AMD an
+application of its own. The rest of the untagged files the report lists were
+not on the path to an AMD build then, and no AMD build compiles them today:
 
 - the application: `deepstream_app.cpp` (54% of it in the sample, which was
   proprietary in 7.1 and 8.0), `deepstream_app_config_parser_yaml.cpp`, the
@@ -176,7 +177,15 @@ build under the design's route 2, which gives AMD an application of its own:
   `nvdstracker_bytetrack`;
 - the sample-like programs `simple-pipeline` and `dual-record`.
 
-Route 1 would bring some of them in. That is the design's first open question.
+Route 1 brings the application's files in, and on December 24, 2026 the
+owner chose it. The eight are `deepstream_app.cpp`,
+`deepstream_app_config_parser_yaml.cpp`, the three `deepstream-yaml`
+parsers, `deepstream_sources.h`, `deepstream_dsfieldmask.cpp` and
+`PipelineApp.cpp`.
+[The plan](gpu-backend-one-application-plan.md#untagged-files-that-need-the-same-treatment)
+gives each its closest 9.2 file and its residue, and rebuilds each on that
+file before an AMD build compiles it. What serves NVIDIA's closed elements,
+and the sample-like programs, stay on NVIDIA's side.
 
 ## Decision and remaining scope
 
@@ -186,6 +195,10 @@ each file and its sample. The Debian package and its Windows WSL installer
 include the same [notice](../third_party/DeepStream-samples-MIT.txt).
 
 The three files marked **Held out**, the tagged files, and the other
-NVIDIA-only sources above retain their separate status. Relying on the 9.1+
-relicensing for material that was proprietary in 7.1 and 8.0 would require a
-separate decision before the design's application-layer route 1.
+NVIDIA-only sources above retain their separate status until a unit of
+[the plan](gpu-backend-one-application-plan.md#the-order) changes one.
+Relying on the 9.1+ relicensing for material that was proprietary in 7.1 and
+8.0 required a separate decision. The owner made it for the application
+layer on December 24, 2026, when he chose the design's route 1
+([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner)).
+No unit of the plan needs the three held-out files.

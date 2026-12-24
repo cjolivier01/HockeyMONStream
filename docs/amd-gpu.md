@@ -1173,6 +1173,17 @@ that a loaded module and the host enforce the same admission rules.
 
 ## Application work still required
 
+On December 24, 2026 the owner chose one application for both backends
+([the decision](gpu-backend-parity-design.md#open-questions-for-the-owner),
+[the plan](gpu-backend-one-application-plan.md)). None of it is built. This
+document still describes what the ROCm build does: the AMD launcher with its
+two runners, which ships until the one application does what it does. The
+remaining work below divides accordingly. What belongs to an element or an
+owner under the launcher continues: codecs, devices, numerical qualification,
+appearance reassociation. What is the launcher's own stops, and comes from
+the one application instead: the default runner's cutover to the shared
+graph, and features added to the launcher alone.
+
 Both columns describe the default ROCm CLI, which plays a launch on one of two
 runners: the shared graph when the launch records telemetry, when its stitched
 output is rotated after stitching, when it draws or reads a scoreboard without
@@ -3865,9 +3876,10 @@ on its virtual display.
 
 Limits. A game with saved or switched-off corners that records nothing, on
 an unrotated output and with no request for the shared graph, plays on the
-default runner, where the footer's two commands are refused; it takes
-the cutover of [the default runner](gpu-backend-parity-design.md#feature-ownership)
-to end that. The selector is not offered in Stitched calibration playback,
+default runner, where the footer's two commands are refused. The default
+runner's cutover to the shared graph would have ended that and is not made:
+[the one application](gpu-backend-one-application-plan.md#the-order) ends it
+when it becomes the ROCm CLI. The selector is not offered in Stitched calibration playback,
 which has no cropper. A rotation during Play changes the output a run
 stitches, and retires the corners with the output it leaves
 ([Rotation during Play](#the-scoreboards-corners-and-a-rotation)). Of the ways
