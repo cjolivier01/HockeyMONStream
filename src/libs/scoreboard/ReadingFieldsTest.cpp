@@ -334,6 +334,85 @@ void CheckDeadSegmentsOfALayout() {
           anchored_row->cells[last].anchor == 1 && anchored_row->cells[unused].anchor == 1,
       "A row that follows its colon reads a digit and an unused digit on its box as one cell");
 }
+// The layout rules that count boxes hold as they did for a layout without the key, and refuse what
+// scripts/scoreboard_layout_catalog.py refuses: read_scoreboard_test.py holds the same cases.
+void CheckDeadSegmentsBesideOtherLayoutRules() {
+  const auto refusal = [](const std::string& text) {
+    const auto parsed = ReadingLayout::Parse(text);
+    return parsed.ok() ? std::string("accepted") : std::string(parsed.status().message());
+  };
+  // An implicit decimal needs its blank digit on a box of its own, whatever is dead in the digit that has the
+  // box: with dead segments the digit is another cell than the blank digit, and still the same box.
+  const std::string boxes[] = {"[30,1,7,11]", "[40,1,7,11]", "[52,1,7,11]", "[62,1,7,11]"};
+  const auto implicit = [&](const std::string& blank, const std::string& dead) {
+    return R"({"schema":"hstream-scoreboard-layout-v1","name":"Implicit","size":[100,40],"fields":{"game_clock":{)"
+           R"("ss.t":{"digits":[)" +
+        boxes[0] + "," + boxes[1] + "," + boxes[2] + R"(],"dark_dots":[[49,3,1,2],[49,8,1,2]],"blank_digits":[)" +
+        blank + R"(],"implicit_decimal":true)" + dead + "}}}}";
+  };
+  const std::string separate = "Game clock (ss.t): Implicit decimal requires a separate blank digit";
+  for (const char* dead :
+       {"",
+        R"(,"dead_segments":["","",""])",
+        R"(,"dead_segments":["a","",""])",
+        R"(,"dead_segments":["","g",""])",
+        R"(,"dead_segments":["","","f"])",
+        R"(,"dead_segments":["a","g","f"])"}) {
+    for (int digit = 0; digit < 3; ++digit)
+      Check(
+          refusal(implicit(boxes[digit], dead)) == separate,
+          (std::string("A blank digit on the box of digit ") + std::to_string(digit) + " with " + dead + ": " +
+           refusal(implicit(boxes[digit], dead)))
+              .c_str());
+    Check(refusal(implicit(boxes[3], dead)) == "accepted", "Refused a blank digit on a box of its own");
+    Check(refusal(implicit(boxes[3] + "," + boxes[1], dead)) == separate, "One of two blank digits on a digit's box");
+    // A box is its place and its size: one pixel narrower than the first digit's, it is another box.
+    Check(refusal(implicit("[30,1,6,11]", dead)) == "accepted", "Refused a blank digit narrower than a digit's box");
+  }
+  // How many digits a number has is refused before what is dead in them.
+  const auto number = [](const std::string& digits, const std::string& dead) {
+    return R"({"schema":"hstream-scoreboard-layout-v1","name":"Number","size":[100,40],"fields":{"home_score":{)"
+           R"("number":{"digits":[)" +
+        digits + R"(],"dead_segments":)" + dead + "}}}}";
+  };
+  Check(refusal(number("", R"(["f"])")) == "Home score (number): Display has no digits", "A number without digits");
+  Check(
+      refusal(number("[10,1,7,11],[20,1,7,11],[30,1,7,11],[40,1,7,11]", R"(["","",""])")) ==
+          "Home score (number): Too many cells in display",
+      "A number of four digits with three entries");
+  // A box read with other dead segments is another cell of the 512 a layout may have. Each penalty clock here has
+  // four formats over the same four digit boxes and three lamps: 7 cells whole, 15 when each format names another
+  // dead segment. 35 rows are 245 cells, or 525.
+  const auto rows = [](int count, bool dead) {
+    std::string text = R"({"schema":"hstream-scoreboard-layout-v1","name":"Limit","size":[400,1000],"fields":{)";
+    for (int n = 0; n < count; ++n) {
+      const std::string y = std::to_string(2 + 12 * n), top = std::to_string(3 + 12 * n);
+      const std::string low = std::to_string(8 + 12 * n), point = "[[80," + std::to_string(10 + 12 * n) + ",2,2]]";
+      std::vector<std::string> digits;
+      for (int i = 0; i < 4; ++i)
+        digits.push_back("[" + std::to_string(10 + 12 * i) + "," + y + ",8,10]");
+      const std::string colon = "[[70," + top + ",2,2],[70," + low + ",2,2]]";
+      const auto format = [&](const char* pattern, int first, int size, const std::string& dots, char letter) {
+        std::string spec = std::string("\"") + pattern + "\":{\"digits\":[", entries;
+        for (int i = first; i < first + size; ++i) {
+          spec += (i > first ? "," : "") + digits[i];
+          entries += std::string(i > first ? "," : "") + "\"" + letter + "\"";
+        }
+        return spec + "],\"dots\":" + dots + (dead ? ",\"dead_segments\":[" + entries + "]" : "") + "}";
+      };
+      text += std::string(n ? "," : "") + "\"" + (n % 2 ? "away" : "home") + "_penalty_" + std::to_string(n / 2 + 1) +
+          "_clock\":{" + format("m:ss", 0, 3, colon, 'a') + "," + format("mm:ss", 0, 4, colon, 'd') + "," +
+          format("s.t", 0, 2, point, 'e') + "," + format("ss.t", 0, 3, point, 'f') + "}";
+    }
+    return text + "}}";
+  };
+  const auto whole = ReadingLayout::Parse(rows(35, false)), under = ReadingLayout::Parse(rows(34, true));
+  Check(whole.ok() && whole->cells.size() == 245, "Expected 245 cells for 35 whole rows");
+  Check(under.ok() && under->cells.size() == 510, "Expected 510 cells for 34 rows with dead segments");
+  Check(
+      refusal(rows(35, true)) == "Home penalty 18 clock (m:ss): Scoreboard profile exceeds 512 distinct cells",
+      ("35 rows with dead segments: " + refusal(rows(35, true))).c_str());
+}
 // A digit with dead segments shows some numerals alike: its code stands for all of them, and the field reads every
 // text they allow.
 void CheckDeadSegmentsLeaveAlternatives() {
@@ -733,6 +812,7 @@ int main() {
     CheckFields();
     CheckDimDigits();
     CheckDeadSegmentsOfALayout();
+    CheckDeadSegmentsBesideOtherLayoutRules();
     CheckDeadSegmentsLeaveAlternatives();
     CheckFieldAnchors();
     CheckRegistrationScratch();

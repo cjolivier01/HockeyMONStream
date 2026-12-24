@@ -652,7 +652,9 @@ can produce missed or incorrect readings. The tool reports observations and
 does not infer goal or penalty events.
 
 The native profile parser accepts JSON up to 64 KiB, up to 64 fields and 512
-distinct boxes on a board up to 4096 pixels per side. A box that a row with a
+distinct boxes on a board up to 4096 pixels per side. A digit box counts once
+for each set of dead segments its formats read it with, in the layout tool
+too. A box that a row with a
 colon of its own shares with another field is read once for each. A cell spans at most
 512 pixels per axis, and a separator spans at most 4096 pixels in total.
 

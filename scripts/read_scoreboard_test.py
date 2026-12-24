@@ -792,6 +792,72 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(moved.dead_segments, ("f", "g", "a"))
         self.assertEqual(moved.digits[0], (143, 66, 24, 44))
 
+    def test_dead_segments_beside_other_layout_rules(self):
+        """The layout rules that count boxes hold as they did for a layout without the key, and refuse
+        what the native parser refuses: reading_fields_test holds the same cases."""
+        absent = self.ABSENT
+
+        def refusal(spec):
+            try:
+                Layout.parse(spec)
+            except ValueError as error:
+                return str(error)
+            return "accepted"
+
+        # An implicit decimal needs its blank digit on a box of its own, whatever is dead in the digit
+        # that has the box.
+        boxes = [[30, 1, 7, 11], [40, 1, 7, 11], [52, 1, 7, 11], [62, 1, 7, 11]]
+
+        def implicit(blank, dead):
+            tenths = {"digits": boxes[:3], "dark_dots": [[49, 3, 1, 2], [49, 8, 1, 2]], "blank_digits": blank}
+            tenths["implicit_decimal"] = True
+            if dead is not absent:
+                tenths["dead_segments"] = dead
+            return {**SPEC, "size": [100, 40], "fields": {"game_clock": {"ss.t": tenths}}}
+
+        separate = "Game clock (ss.t): Implicit decimal requires a separate blank digit"
+        for dead in (absent, ["", "", ""], ["a", "", ""], ["", "g", ""], ["", "", "f"], ["a", "g", "f"]):
+            for digit in boxes[:3]:
+                self.assertEqual(refusal(implicit([digit], dead)), separate, (digit, dead))
+            self.assertEqual(refusal(implicit(boxes[3:], dead)), "accepted", dead)
+            self.assertEqual(refusal(implicit([boxes[3], boxes[1]], dead)), separate, dead)
+            # A box is its place and its size: one pixel narrower than the first digit's, it is another box.
+            self.assertEqual(refusal(implicit([[30, 1, 6, 11]], dead)), "accepted", dead)
+
+        # How many digits a number has is refused before what is dead in them.
+        def number(digits, dead):
+            score = {"number": {"digits": digits, "dead_segments": dead}}
+            return {**SPEC, "size": [100, 40], "fields": {"home_score": score}}
+
+        self.assertEqual(refusal(number([], ["f"])), "Home score (number): Display has no digits")
+        four = [[x, 1, 7, 11] for x in (10, 20, 30, 40)]
+        self.assertEqual(refusal(number(four, ["", "", ""])), "Home score (number): Too many cells in display")
+
+        # A box read with other dead segments is another cell of the 512 a layout may have. Each penalty
+        # clock here has four formats over the same four digit boxes and three lamps: 7 cells whole, 15
+        # when each format names another dead segment. 35 rows are 245 cells, or 525.
+        def rows(count, dead):
+            fields = {}
+            for n in range(count):
+                y = 2 + 12 * n
+                digits = [[10 + 12 * i, y, 8, 10] for i in range(4)]
+                colon, point = [[70, y + 1, 2, 2], [70, y + 6, 2, 2]], [[80, y + 8, 2, 2]]
+
+                def fmt(boxes, dots, letter):
+                    spec = {"digits": boxes, "dots": dots}
+                    if dead:
+                        spec["dead_segments"] = [letter] * len(boxes)
+                    return spec
+
+                formats = {"m:ss": fmt(digits[:3], colon, "a"), "mm:ss": fmt(digits, colon, "d")}
+                formats.update({"s.t": fmt(digits[:2], point, "e"), "ss.t": fmt(digits[:3], point, "f")})
+                fields[f"{'away' if n % 2 else 'home'}_penalty_{n // 2 + 1}_clock"] = formats
+            return {**SPEC, "size": [400, 1000], "fields": fields}
+
+        self.assertEqual(refusal(rows(35, False)), "accepted")
+        self.assertEqual(refusal(rows(34, True)), "accepted")
+        self.assertEqual(refusal(rows(35, True)), "layout exceeds 512 distinct cells")
+
     def test_layout_tool_keeps_dead_segments(self):
         """The layout tool validates the key and saves a layout with it as it was given."""
         profile = self.dead_profile

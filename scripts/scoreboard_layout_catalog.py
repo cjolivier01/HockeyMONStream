@@ -167,8 +167,11 @@ class Layout:
                 raise ValueError(f"unexpected field or missing formats: {name}")
             fields[name] = [parse_display(name, pattern, spec, size) for pattern, spec in formats.items()]
             for fmt in fields[name]:
-                cells.update((False, box) for box in fmt.digits + fmt.blank_digits)
-                cells.update((True, box) for box in fmt.dots + fmt.dark_dots)
+                # A box read with other dead segments is another cell, as the native parser counts it.
+                dead = fmt.dead_segments or ("",) * len(fmt.digits)
+                cells.update((False, box, frozenset(segments)) for box, segments in zip(fmt.digits, dead))
+                cells.update((False, box, frozenset()) for box in fmt.blank_digits)
+                cells.update((True, box, frozenset()) for box in fmt.dots + fmt.dark_dots)
         if len(cells) > 512:
             raise ValueError("layout exceeds 512 distinct cells")
         return cls(data["name"], size, fields, data.get("illumination") == "red", radius)

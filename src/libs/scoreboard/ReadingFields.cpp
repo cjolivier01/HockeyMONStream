@@ -133,9 +133,11 @@ absl::StatusOr<ReadingFormat> Format(
       return absl::InvalidArgumentError(message);
     }
   }
+  // How many digits a number has before what is dead in them: the order the Python catalog refuses them in.
+  Require(!digits.empty(), "Display has no digits");
+  Require(digits.size() <= (clock ? 4u : 3u), "Too many cells in display");
   const auto dead = DeadSegments(value, digits.size());
   format.digits = Cells(digits, clock ? 4 : 3, false, layout, &dead);
-  Require(!format.digits.empty(), "Display has no digits");
   int previous = -1;
   for (const int index : format.digits) {
     const auto& c = layout->cells[index];
@@ -160,9 +162,14 @@ absl::StatusOr<ReadingFormat> Format(
   Require(distinct.size() == format.dots.size() + format.dark_dots.size(), "Duplicate clock separator cell");
   format.blank_digits = Cells(blank, 4, false, layout);
   if (implicit) {
+    // By box and not by cell: a digit with dead segments is another cell than an unused digit on its box.
+    const auto on_box_of = [&](int digit, int blank) {
+      const auto &a = layout->cells[digit], &b = layout->cells[blank];
+      return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+    };
     for (int blank : format.blank_digits)
       Require(
-          std::find(format.digits.begin(), format.digits.end(), blank) == format.digits.end(),
+          std::none_of(format.digits.begin(), format.digits.end(), [&](int digit) { return on_box_of(digit, blank); }),
           "Implicit decimal requires a separate blank digit");
   }
   return format;
