@@ -193,12 +193,20 @@ def write_video(path, boards):
 
 
 def read_recording(path, layout, per_second):
-    """The records the reader prints for a file that holds the whole board, and how many frames it read."""
+    """The records the reader prints for a file that holds the whole board, and how many frames it read.
+
+    The filter is given each read of a video, and nothing at a frame that is published without one.
+    A still is published as it reads, without the filter.
+    """
     args = SimpleNamespace(input=path, layout=layout, geometry=None, per_second=per_second, inspect=None)
     output = io.StringIO()
     counted = mock.patch.object(read_scoreboard, "read_fields", wraps=read_scoreboard.read_fields)
-    with counted as read, contextlib.redirect_stdout(output):
+    push = read_scoreboard.ReadingFilter.push
+    given = mock.patch.object(read_scoreboard.ReadingFilter, "push", autospec=True, side_effect=push)
+    with counted as read, given as pushed, contextlib.redirect_stdout(output):
         read_scoreboard.run(args)
+    if pushed.call_count != (read.call_count if per_second else 0):
+        raise AssertionError(f"the filter was given {pushed.call_count} reads of {read.call_count}")
     return [json.loads(line) for line in output.getvalue().splitlines()], read.call_count
 
 
@@ -1031,6 +1039,23 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(spec["illumination"], "red")
         # The last minute shows no lamp, and a digit's stroke 10 pixels from the colon passes for one.
         self.assertEqual(spec["clock_registration_radius"], 3)
+        # One size and one pitch still hold for a display that is moved or resized as a whole. These are
+        # the places measured on the board of tv-14-1-p1: each display's first digit box, the steps to
+        # its next digits and its lamps, then the two places the tenths format needs dark.
+        self.assertEqual((spec["name"], spec["size"]), ("Dublin Iceland", [576, 134]))
+        measured = {
+            "away_score": ([111, 47, 36, 52], [41], []),
+            "home_score": ([387, 45, 36, 52], [41], []),
+            "period": ([328, 79, 27, 44], [], []),
+            "game_clock": ([209, 15, 30, 52], [35, 48, 35], [[280, 26, 7, 7], [279, 48, 7, 7]]),
+            "away_penalty_1_clock": ([13, 17, 23, 39], [35, 25], [[40, 27, 5, 5], [40, 42, 5, 5]]),
+        }
+        for name, formats in fields.items():
+            first = next(iter(formats.values()))
+            digits = first["digits"]
+            steps = [right[0] - left[0] for left, right in zip(digits, digits[1:])]
+            self.assertEqual((digits[0], steps, first.get("dots", [])), measured.get(name), name)
+        self.assertEqual(fields["game_clock"]["ss.t"]["dark_dots"], [[283, 27, 3, 5], [283, 49, 3, 5]])
         minutes, tenths = fields["game_clock"]["mm:ss"], fields["game_clock"]["ss.t"]
         clock = minutes["digits"]
         self.assertEqual({tuple(box[1:]) for box in clock}, {tuple(clock[0][1:])})
@@ -1178,9 +1203,13 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(below, [0, 66733333, 1034366666, 1067733333])
         # The step is 1 s / rate in whole nanoseconds, rounded down, as a frame's time is: 60 a second is
         # due at every frame of a recording at 60, 16,666,666 ns after its first.
-        sixty = [SimpleNamespace(**{**vars(frame(0)), "pts": pts, "time_base": Fraction(1, 60)}) for pts in range(7)]
-        every = list(frames_to_read(sixty, 60, tuple(SIZE), lambda time_ns: False))
+        sixty = [SimpleNamespace(**{**vars(frame(0)), "pts": pts, "time_base": Fraction(1, 60)}) for pts in range(120)]
+        every = list(frames_to_read(sixty[:7], 60, tuple(SIZE), lambda time_ns: False))
         self.assertEqual([time_ns for time_ns, _, _, _ in every], [pts * 10**9 // 60 for pts in range(7)])
+        # 30 a second is due 33,333,333 ns apart, at every other frame of that recording. A step kept in
+        # whole milliseconds would be a frame early by frame 99.
+        other = [time_ns for time_ns, _, _, _ in frames_to_read(sixty, 30, tuple(SIZE), lambda time_ns: False)]
+        self.assertEqual(other, [pts * 10**9 // 60 for pts in range(0, 120, 2)])
         for change in ({"pts": 0}, {"pts": None}, {"is_corrupt": True}, {"height": 121}):
             invalid = frame(14)
             invalid.__dict__.update(change)
@@ -1310,6 +1339,18 @@ class ScoreboardTest(unittest.TestCase):
                 expected = "12:35" if frame < 42 or frame >= 102 else None if frame == 42 else "45.3"
                 self.assertEqual(clock, expected, frame)
             self.assertEqual(records[8]["fields"]["game_clock"], {"display": "45.3", "milliseconds": 45300})
+            # A reading holds what the filter gives at its frame's own time, and the filter is given the
+            # same reads whatever the rate. These rates are due between two frames of that recording: each
+            # publishes, at a frame it shares with a rate that publishes every frame, the same reading.
+            every, _ = read_recording(tenths, layout, 1000)
+            self.assertEqual(len(every), 120)
+            every = {record["time_ns"]: record["fields"] for record in every}
+            for per_second in (10, 59, 29, 7):
+                some, read = read_recording(tenths, layout, per_second)
+                self.assertEqual(read, 5 + 63 + 4, per_second)
+                self.assertLess(len(some), 120, per_second)
+                for record in some:
+                    self.assertEqual(record["fields"], every[record["time_ns"]], (per_second, record["time_ns"]))
             # The board goes dark after two reads. A number stays for one second after the read that
             # confirmed it and a clock for 260 ms. Then the field is unknown.
             dark = root / "dark.mkv"

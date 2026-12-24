@@ -4139,9 +4139,11 @@ std::optional<std::pair<int, int>> recording_frame_rate(
 
 // The frame rate Program plays a game's recordings at, as their headers state it: the slower camera's for a
 // pair (docs/mixed-camera-sources.md). Nothing where that is not known: a game without recordings, a live
-// source, a header that does not read, two cameras Program does not pair, a configuration that names its
-// recordings in no readable way. It reads the first chapter's header of each camera, within the timeout, and
-// decodes nothing; a game can be on network storage, so it is for a worker thread.
+// source, a header that does not read, two cameras Program does not pair, more than two cameras, a
+// configuration that names its recordings in no readable way, and a recording that is only found in the game's
+// folder already stitched: a single source is one the saved game names, here as for the scoreboard's own frame.
+// It reads the first chapter's header of each camera, within the timeout, and decodes nothing; a game can be on
+// network storage, so it is for a worker thread.
 std::optional<std::pair<int, int>> program_frame_rate(
     const QString& game,
     const YAML::Node& config,
@@ -18436,14 +18438,18 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   }
   if (!std::isfinite(scale) || scale <= 0)
     throw std::invalid_argument("Scoreboard scale must be finite and positive");
-  // Readings a second: a whole number of at least 1, in digits, as the reader takes it.
+  // Readings a second: a whole number from 1 to the reader's bound, in digits, as the reader takes it. A saved
+  // number the reader would refuse is refused here, with the game's other settings, before a launch is.
   const auto readings_rate = board["readings"]["per_second"];
   static const QRegularExpression whole_number("^[0-9]{1,9}$");
   const QString rate_text = readings_rate.IsDefined() && readings_rate.IsScalar()
       ? QString::fromStdString(readings_rate.Scalar())
       : QString();
-  if (!whole_number.match(rate_text).hasMatch() || rate_text.toInt() < 1)
-    throw std::invalid_argument("Scoreboard readings per second must be a whole number of at least 1");
+  if (!whole_number.match(rate_text).hasMatch() || rate_text.toInt() < 1 ||
+      rate_text.toInt() > hm::scoreboard::kMaximumReadingsPerSecond)
+    throw std::invalid_argument(
+        "Scoreboard readings per second must be a whole number from 1 to " +
+        std::to_string(hm::scoreboard::kMaximumReadingsPerSecond));
   const QSignalBlocker scale_blocker(scoreboard_scale_spin_);
   // Preserve existing configuration values outside the usual editing range.
   scoreboard_scale_spin_->setRange(std::min(0.1, scale), std::max(4.0, scale));
