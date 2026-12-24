@@ -1514,7 +1514,7 @@ def main():
             layout.write_text(json.dumps({"schema": "hstream-scoreboard-layout-v1", "name": "fixture",
                                           "size": [639, 320],
                                           "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}))
-            return "--options=rink.scoreboard.readings.layout=%s,rink.scoreboard.readings.per_second=1000" % layout
+            return "--options=rink.scoreboard.readings.layout=%s,rink.scoreboard.readings.per_second=1000,rink.scoreboard.readings.log=true" % layout
 
         # The largest exposure, a gain of 2 ** 0.65: the stitcher then tones every frame, and says on each one
         # inside which corners it did not. The cropper keeps a frame from its reader unless those are the

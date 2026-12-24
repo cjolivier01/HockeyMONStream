@@ -9,11 +9,11 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
-#include <thread>
 #include <iostream>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "nvbufsurface.h"
@@ -52,7 +52,8 @@ class TestPlayCropperPriv : public hm::playcropper::PlayCropperPriv {
     auto reader = hm::scoreboard::Reader::Create(
         R"({"schema":"hstream-scoreboard-layout-v1","name":"fixture","size":[24,48],
             "fields":{"period":{"number":{"digits":[[0,0,24,48]]}}}})",
-        10);
+        10,
+        false);
     scoreboard_reader_ = std::move(reader.value());
     show_scoreboard_ = false;
   }

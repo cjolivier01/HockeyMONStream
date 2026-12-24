@@ -202,8 +202,12 @@ times are exact: [When it reads](#when-it-reads) has the rule. The number
 does not change how often the board is read, and the reads around a frame
 decide what is published at it: see
 [What the reader publishes](#what-the-reader-publishes).
-On each due frame, Program immediately emits a line beginning
-with `HSTREAM_SCOREBOARD_READING ` followed by one JSON object. Its `time_ns`
+Readings are kept in memory for the generated graphic. Logging them is off by
+default. For debugging, set `rink.scoreboard.readings.log: true`, or pass
+`--options=rink.scoreboard.readings.log=true`. Program then emits one line on
+each due frame beginning with `HSTREAM_SCOREBOARD_READING ` followed by one
+JSON object. This switch changes only logging, not recognition or publication.
+Its `time_ns`
 is the game presentation time of that frame, including the recording start/seek
 position for files and running presentation time for live games. The generated
 graphic holds the published display until the next reading. A number that

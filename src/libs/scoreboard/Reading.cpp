@@ -115,6 +115,11 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
     if (!rate.ok())
       return rate.status();
     result.per_second = *rate;
+    try {
+      result.log_readings = readings["log"].as<bool>();
+    } catch (const YAML::Exception&) {
+      return absl::InvalidArgumentError("rink.scoreboard.readings.log must be a boolean");
+    }
     // The interval's former key is not an alias. A run that reads a board would have published by it.
     const auto reads_board = [&]() -> absl::StatusOr<ReadingSettings> {
       if (readings["sample_ms"].IsDefined())
@@ -217,6 +222,7 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
 struct Reader::Impl {
   ReadingLayout layout;
   uint64_t interval;
+  bool log_readings;
   ReadingFilter filter;
   // When the next observation is due, and the time of the last frame.
   std::optional<uint64_t> next, previous;
@@ -237,11 +243,12 @@ struct Reader::Impl {
   // first, and whether it found the clock's lamps there. Empty for a layout without a scratch.
   std::vector<int> host_registration;
   bool uploaded{false};
-  Impl(ReadingLayout parsed, uint64_t per_second)
+  Impl(ReadingLayout parsed, uint64_t per_second, bool log_readings)
       : layout(std::move(parsed)),
         // In whole nanoseconds, rounded down: never longer than a frame of a recording at this rate, so a rate at
         // or above the frame rate is due at every frame of a recording whose frame times are exact.
         interval(1000000000 / per_second),
+        log_readings(log_readings),
         filter(Clocks(layout)),
         host(layout.cells.size()),
         host_strengths(2 * layout.cells.size()),
@@ -288,14 +295,17 @@ struct Reader::Impl {
 };
 Reader::Reader(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Reader::~Reader() = default;
-absl::StatusOr<std::unique_ptr<Reader>> Reader::Create(std::string_view profile, uint64_t per_second) {
+absl::StatusOr<std::unique_ptr<Reader>> Reader::Create(
+    std::string_view profile,
+    uint64_t per_second,
+    bool log_readings) {
   auto status = CheckRate(per_second);
   if (!status.ok())
     return status;
   auto layout = ReadingLayout::Parse(std::string(profile));
   if (!layout.ok())
     return layout.status();
-  return std::unique_ptr<Reader>(new Reader(std::make_unique<Impl>(std::move(*layout), per_second)));
+  return std::unique_ptr<Reader>(new Reader(std::make_unique<Impl>(std::move(*layout), per_second, log_readings)));
 }
 void Reader::Reset() {
   impl_->plan.reset();
@@ -350,7 +360,8 @@ absl::Status Reader::Observe(
   const auto scheduled = p.next.value_or(time);
   p.next = scheduled + ((time - scheduled) / p.interval + 1) * p.interval;
   p.observation = Observation{p.layout.name, time, p.filter.Publish(static_cast<int64_t>(time))};
-  WriteRuntimeRecord(("HSTREAM_SCOREBOARD_READING " + p.observation->JsonLine()).c_str());
+  if (p.log_readings)
+    WriteRuntimeRecord(("HSTREAM_SCOREBOARD_READING " + p.observation->JsonLine()).c_str());
   return absl::OkStatus();
 }
 

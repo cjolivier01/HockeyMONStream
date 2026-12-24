@@ -736,10 +736,11 @@ void CheckSettings() {
   Check(baseline.ok(), "Cannot load the baseline");
   auto options = ResolveReadingSettings(baseline->values);
   Check(
-      options.ok() && options->per_second == 1 && options->profile.empty() &&
+      options.ok() && options->per_second == 1 && !options->log_readings && options->profile.empty() &&
           options->display == hm::scoreboard::DisplayMode::kReal,
       "The baseline does not resolve to one reading a second of the real board");
-  auto config = YAML::Load("{rink: {scoreboard: {display: real, readings: {per_second: 1, layout: null}}}}");
+  auto config =
+      YAML::Load("{rink: {scoreboard: {display: real, readings: {per_second: 1, log: false, layout: null}}}}");
   auto board = config["rink"]["scoreboard"];
   options = ResolveReadingSettings(config);
   Check(options.ok() && options->profile.empty(), "Default should leave reader off");
@@ -761,6 +762,22 @@ void CheckSettings() {
   const auto names = [](const absl::Status& status, const std::string& key) {
     return !status.ok() && status.message().find(key) != absl::string_view::npos;
   };
+  for (const bool enabled : {false, true}) {
+    board["readings"]["log"] = enabled;
+    const auto logging = ResolveReadingSettings(config);
+    Check(logging.ok() && logging->log_readings == enabled, "Lost the explicit reading logging choice");
+  }
+  for (const char* invalid : {"null", "invalid", "1", "[]", "{}"}) {
+    board["readings"]["log"] = YAML::Load(invalid);
+    Check(
+        names(ResolveReadingSettings(config).status(), "rink.scoreboard.readings.log"),
+        "Accepted an invalid reading logging choice");
+  }
+  board["readings"].remove("log");
+  Check(
+      names(ResolveReadingSettings(config).status(), "rink.scoreboard.readings.log"),
+      "Accepted a missing reading logging choice");
+  board["readings"]["log"] = false;
   Check(names(missing_teams, "rink.scoreboard.teams.home.name"), "Generated display accepted missing team labels");
   Check(
       options.ok() && options->teams && options->teams->home.name == "HOME" && options->teams->away.name == "AWAY" &&
@@ -860,10 +877,11 @@ void CheckSettings() {
   }
   // The reader itself takes the same range and refuses the rest by the same name.
   for (const uint64_t accepted : {1, 1000})
-    Check(hm::scoreboard::Reader::Create(kLayout, accepted).ok(), "The reader refused a rate from 1 to 1000");
+    Check(hm::scoreboard::Reader::Create(kLayout, accepted, false).ok(), "The reader refused a rate from 1 to 1000");
   for (const uint64_t refused : {0, 1001})
     Check(
-        names(hm::scoreboard::Reader::Create(kLayout, refused).status(), rate), "The reader took a rate out of range");
+        names(hm::scoreboard::Reader::Create(kLayout, refused, false).status(), rate),
+        "The reader took a rate out of range");
   // A configuration that still carries the interval's former key is refused where a board is read, and the
   // refusal names both keys. A null still carries the key. A run that reads no board never read it.
   for (const auto& value : {YAML::Node(1000), YAML::Node()}) {
