@@ -30,10 +30,24 @@ namespace fs = std::filesystem;
 using FieldMaskPayload = hm::fieldmask::FieldMaskPayload;
 #endif
 
-// The context's layout. It is in a header of its own for playback's reader, which fills a context from a
-// source no NVIDIA product links, and is included at this place, after every header it needs, so that
-// this file compiles to the object it would with the definition written here.
+// The context's layout, in a header of its own for playback's reader, which no NVIDIA product links, included
+// here after every header it needs. The empty lines keep each line below at the number it had, which an assert
+// compiles in: NVIDIA's object is then the one it was in every build. They can go when the plugin may change.
 #include "dsfieldmask_ctx.h"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 namespace {
 

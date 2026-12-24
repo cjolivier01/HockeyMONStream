@@ -41,8 +41,11 @@ absl::Status ProcessPlayedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* ctx) {
     // The fingerprint names the mask a restart from calibration selected. It
     // is asked of the first mask this context loads for ordinary playback. A
     // live rotation's mask is another file, and so is the first mask of a run
-    // that was turned before its first pair: that frame carries the
-    // authorization it was turned under.
+    // that was turned to another output before its first pair. A run turned
+    // away and back before its first pair has the launch's own mask as its
+    // first, with nothing published. Either first frame carries the
+    // authorization it was turned under, and its mask is loaded by generation
+    // and owner without the fingerprint.
     const std::string fingerprint = ctx->detection_u8_mask.empty() && id->authorization_id().empty()
         ? ctx->initParams.expected_mask_fingerprint
         : std::string();
@@ -87,7 +90,11 @@ absl::Status ProcessPlayedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* ctx) {
   // the shared reader loads only for names its context does not hold: it
   // checks the frame's size against the mask, prunes the frame's detections
   // and attaches the rink. Its own load is the one playback had before an
-  // output could be turned during a run, and nothing reaches it from here.
+  // output could be turned during a run. Nothing reaches it from here, and no
+  // product and no test runs it now. Called without this fill it loads again
+  // at each changed authorization and refuses a frame without one beside any
+  // pending authorization. It stays because NVIDIA's plugin compiles its
+  // file, and goes with the next change that may alter the plugin.
   return DsFieldMaskProcessSavedFrame(frame, ctx);
 }
 

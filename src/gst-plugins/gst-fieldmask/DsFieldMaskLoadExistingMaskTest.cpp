@@ -537,8 +537,9 @@ int main() {
     }
     // A context's first load is still held to the mask its launch selected
     // where the frame is ordinary playback's. A frame that carries an
-    // authorization is of an output the run was turned to, which can be before
-    // its first pair: that context's first mask is the one the epoch
+    // authorization is of a run that was turned, which can be before its first
+    // pair: that context's first mask is the one the epoch published, or the
+    // launch's own where the run was turned away and back with nothing
     // published, and the launch's fingerprint is not asked of it.
     const auto restarted =
         hm::fieldmask::ProcessPlayedFrame(frame_of(*turned, {}), context(launch_mask.fingerprint).get());
