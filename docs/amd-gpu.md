@@ -2516,8 +2516,9 @@ behind the first read nothing. A change whose mask is still being made is not
 waited for either: the new epoch's authorization has superseded it, and the
 epoch is answered while the worker works. The wait is on the thread that reads
 commands, which reads no other command and no Stop meanwhile, and is for one
-frame's way from the cameras through the detector: 0.2 to 1.3 s for a run's
-first frame in the runs here. Its bound is
+frame's way from the cameras through the detector: for a run's first frame it
+was up to 0.13 s on the RX 9060 XT and up to 0.58 s on the Radeon 780M in the
+runs here. Its bound is
 `runtime.amd.operation_timeout_ms`, after which the epoch is refused and
 nothing was given to the stitcher; the desktop's three seconds come first, and
 it then stops the run. Where the graph fails or ends during the wait the epoch
