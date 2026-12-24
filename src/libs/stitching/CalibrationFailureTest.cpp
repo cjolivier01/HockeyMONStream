@@ -428,8 +428,7 @@ int main() {
       line(turned, "Rink-mask inference/publication: elapsed-ms=6242 status=OK");
       if (announced && turn == 0) {
         line(turned, "HSTREAM_CALIBRATION stage=rink-mask status=complete message=Ice surface calibration is ready");
-        line(
-            turned, "HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration is complete");
+        line(turned, "HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration is complete");
       }
     }
     return turned.Analyze("INTERNAL: App run failed");
