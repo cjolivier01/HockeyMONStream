@@ -453,7 +453,9 @@ struct PipelineScoreboardCornersTestAccess {
     const auto epoch = [](const char* scoreboard) {
       return hm::stitching::serialize_live_output_epoch({2.0, "a1", scoreboard});
     };
-    const std::string turn = "set-property hmstitcher0 stitched-output-epoch=" + epoch("0,0,0,0,0,0,0,0");
+    // The desktop sends a rotation's epoch as a batch. The epochs after it here are single commands, so the
+    // record of an epoch's corners is held on both paths.
+    const std::string turn = "set-properties hmstitcher0 stitched-output-epoch=" + epoch("0,0,0,0,0,0,0,0");
     const std::string corners = std::string(kStitcherProperty) + "=" + kSelected;
     const std::string chosen = epoch(kSelected);
     {
