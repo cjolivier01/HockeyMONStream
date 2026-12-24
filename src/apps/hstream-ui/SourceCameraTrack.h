@@ -13,6 +13,8 @@ struct SourceCameraTrack {
   int64_t start_ns, duration_ns;
   const char* demux;
   media::DisplayTransform display{};
+  // The header's average frame rate, which Program plays the recording at. Zero when the header states none.
+  int fps_n{0}, fps_d{1};
 };
 absl::StatusOr<SourceCameraTrack> ReadSourceCameraTrack(
     const QString& file,

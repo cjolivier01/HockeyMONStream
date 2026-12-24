@@ -19,6 +19,17 @@ The usual scoreboard position, scale and Show Scoreboard settings still apply.
 At large scales the generated graphic fits within both the picture and the
 GPU drawing budget, including room for penalty rows.
 
+**Readings per second**, beside the layout, is how many readings a second the
+next Play publishes for the generated graphic and the reading records. It
+goes from 1 to the frame rate Program plays the selected recording at, rounded
+up: 59.94 frames a second give 60, and a pair filmed at two rates plays at the
+slower camera's. The desktop reads that rate from the header of each camera's
+first chapter. Until it has it, and for a live source, the control goes up to
+1000, the reader's own limit, and a run asked for more than its recording has
+publishes at every frame. A value saved above the frame rate stays as saved.
+The number does not change how often the board itself is read: see
+[When it reads](#when-it-reads).
+
 The bundled layouts are **Blaine Super Rink #1** (`blaine-super-rink-1`),
 **City National** (`city-national`), **Dublin Iceland** (`dublin-iceland`),
 **Eagles** (`eagles`) and **Vallco** (`vallco`). Select one for recorded or
