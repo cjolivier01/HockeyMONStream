@@ -11,6 +11,7 @@ namespace hm::scoreboard {
 struct TeamIcon {
   uint32_t width, height;
   std::vector<uint8_t> rgba;
+  std::string encoded;
 };
 struct TeamLabel {
   std::string name;

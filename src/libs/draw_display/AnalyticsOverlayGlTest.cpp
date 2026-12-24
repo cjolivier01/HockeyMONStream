@@ -272,6 +272,26 @@ void Pixels(bool packed) {
   std::cout << "gl_pixels format=" << (packed ? "rgb10a2" : "rgba8") << " native_cuda_channel_max_error=" << maximum
             << " changed=" << changed << " cached_atlas=1 pitched_read_guards=1 deterministic=1\n";
 }
+void SpriteCacheIdentity() {
+  Target target(8, 8);
+  auto pixels =
+      std::make_shared<std::vector<uint8_t>>(std::vector<uint8_t>{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255});
+  a::GlCompositor renderer;
+  const auto draw = [&](const uint8_t* rgba, uint32_t width) {
+    a::CommandList commands;
+    Check(commands.AddImage(0, 0, width, 1, {rgba, width, 1, pixels}), "GL cache sprite rejected");
+    Check(renderer.Render(8, 8, commands).drawn, "GL cache sprite render failed");
+    return target.Read();
+  };
+  const auto red = draw(pixels->data(), 1);
+  Check(red[0] == 255 && red[1] == 0 && red[2] == 0, "initial GL cache sprite changed");
+  const auto green = draw(pixels->data() + 4, 1);
+  Check(green[0] == 0 && green[1] == 255 && green[2] == 0, "same-owner GL sprite pointer was cached");
+  const auto wide = draw(pixels->data() + 4, 2);
+  Check(wide[0] == 0 && wide[1] == 255 && wide[2] == 0, "resized GL sprite changed its first pixel");
+  Check(wide[4] == 0 && wide[5] == 0 && wide[6] == 255, "same-owner GL sprite dimensions were cached");
+  Check(renderer.counters().atlas_uploads == 3, "GL sprite updates did not upload each distinct view");
+}
 void People(a::CommandList* commands, unsigned width, unsigned height) {
   constexpr float joints[17][2] = {
       {.5F, .07F},
@@ -729,6 +749,7 @@ int main(int argc, char** argv) {
     }
     Pixels(false);
     Pixels(true);
+    SpriteCacheIdentity();
     StateAndCapacity(context);
     ScaledViewport(64, 48);
     ScaledViewport(20457, 5256);

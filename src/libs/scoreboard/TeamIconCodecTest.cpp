@@ -55,7 +55,9 @@ int main() {
     image.at<cv::Vec4b>(0, 1) = {40, 50, 60, 128};
     const auto encoded = Encode(image);
     auto icon = hm::scoreboard::DecodeTeamIcon(encoded);
-    Check(icon.ok() && *icon && (*icon)->width == 2 && (*icon)->height == 1, "Valid team icon did not decode");
+    Check(
+        icon.ok() && *icon && (*icon)->width == 2 && (*icon)->height == 1 && (*icon)->encoded == encoded,
+        "Valid team icon did not decode with its original payload");
     Check(
         (*icon)->rgba == std::vector<uint8_t>({30, 20, 10, 255, 60, 50, 40, 128}),
         "PNG channels were not converted to RGBA");
@@ -68,6 +70,8 @@ int main() {
     Check(!hm::scoreboard::DecodeTeamIcon(encoded.substr(0, encoded.size() - 10)).ok(), "Truncated PNG was accepted");
     cv::Mat rgb(1, 1, CV_8UC3, cv::Scalar(1, 2, 3));
     Check(!hm::scoreboard::DecodeTeamIcon(Encode(rgb)).ok(), "RGB PNG without alpha was accepted");
+    cv::Mat sixteen_bit(1, 1, CV_16UC4, cv::Scalar(1, 2, 3, 65535));
+    Check(!hm::scoreboard::DecodeTeamIcon(Encode(sixteen_bit)).ok(), "16-bit RGBA PNG was accepted");
     cv::Mat large(129, 1, CV_8UC4, cv::Scalar(0, 0, 0, 0));
     Check(!hm::scoreboard::DecodeTeamIcon(Encode(large)).ok(), "Oversized PNG was accepted");
     auto invalid = Teams("AAAA");
