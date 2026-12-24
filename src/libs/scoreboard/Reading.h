@@ -19,6 +19,7 @@ struct ReadingSettings {
   std::string profile;
   // Readings published a second: rink.scoreboard.readings.per_second, 1 to kMaximumReadingsPerSecond.
   uint64_t per_second;
+  bool log_readings; // Opt-in HSTREAM_SCOREBOARD_READING records on stdout.
   std::optional<Teams> teams; // Generated and Both displays only.
 };
 absl::StatusOr<Teams> ReadScoreboardTeams(const YAML::Node& teams);
@@ -35,14 +36,17 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
 //   of 1 s / per_second from there, in whole nanoseconds rounded down: at every frame that comes at least that
 //   step after the frame before it. That is every frame of a recording with exact frame times where per_second
 //   is at least its frame rate; docs/scoreboard-readings.md, "When it reads", has the frames that the rounded
-//   times of a container pass by. It holds what the filter gives at that frame, with that frame's time, and goes
-//   to stdout as one HSTREAM_SCOREBOARD_READING record. A due frame is not read for being due, so every rate
-//   publishes the same value at a frame they share.
+//   times of a container pass by. It holds what the filter gives at that frame, with that frame's time. When
+//   log_readings is enabled, it also writes one HSTREAM_SCOREBOARD_READING record to stdout. A due frame is not
+//   read for being due, so every rate publishes the same value at a frame they share.
 // - After a reset the first frame publishes what it read. A change of corners, orientation or source size and a
 //   time that goes back reset the reader.
 class Reader {
  public:
-  static absl::StatusOr<std::unique_ptr<Reader>> Create(std::string_view profile, uint64_t per_second);
+  static absl::StatusOr<std::unique_ptr<Reader>> Create(
+      std::string_view profile,
+      uint64_t per_second,
+      bool log_readings);
   ~Reader();
   // Forgets the reads, the last observation and the schedule.
   void Reset();
