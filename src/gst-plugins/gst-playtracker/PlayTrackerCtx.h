@@ -61,6 +61,7 @@ struct DsPlayTrackerCtx {
     gst_hm_playtracker::overlay::MotionHistory overlay_history;
     bool has_received_tracks{false};
     bool ignore_referees{false}, ignore_goalies{false};
+    // Historical replay uses the ordering named by its checkpoint.
     bool largest_before_roles{true};
     std::unique_ptr<hm::playtracker_replay::RinkCameraGuide> rink_guide;
     std::string rink_generation;
