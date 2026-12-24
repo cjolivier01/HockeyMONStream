@@ -13,7 +13,8 @@ enum class ScoreboardCorners {
   // Corners are saved, with the stitched output they were chosen on, or the
   // scoreboard camera supplies the picture.
   kSaved,
-  // The overlay is on and no layer holds corners: someone has to choose them.
+  // No layer holds corners, and the overlay is on or a reading layout reads the
+  // board: someone has to choose them.
   kUnselected,
   // The saved corners are the four zeros that switch the overlay off.
   kSwitchedOff,
