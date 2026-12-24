@@ -778,13 +778,14 @@ made from the score's digits was right at 50, unread on two pastes in three at
 Those three places are the home window's, and the two further ones are known
 only within a few pixels. Beside the ones, a tens digit stands about 50 to the
 left. One that keeps the distance from the window's left edge that the ones
-digit keeps from its right edge stands 62 to 65 to the left, and one whose lit
-columns begin at the left edge 64 to 70, by the edges taken for the window and
-for the lit digit. The box at 58 read a 0 to a 7 of the score's digits up to
-67. At 68 one example in three of its 0, of its 1 and of the made 7 read as
-the ones digit alone, and at 69 seven pastes in ten were not right, so a tens
-digit that begins at the window's edge can stand beyond what the box reads.
-The away window's left edge is 60 to 64 from its ones digit.
+digit keeps from its right edge stands 58 to 65 to the left, by the window's
+edges and the lit digit's first and last column on the median board, and one
+whose lit columns begin at the left edge 64 to 70, by the edges taken for the
+window and for the lit digit. The box at 58 read a 0 to a 7 of the score's
+digits up to 67. At 68 one example in three of its 0, of its 1 and of the
+made 7 read as the ones digit alone, and at 69 seven pastes in ten were not
+right, so a tens digit that begins at the window's edge can stand beyond what
+the box reads. The away window's left edge is 60 to 64 from its ones digit.
 
 With the box at 54 a 0 to a 7 of the score's digits read from 46 to 63 and
 one of any kind from 49. Every sixth frame of the game, read again with the
@@ -794,8 +795,8 @@ tens cells were blank on every board. In Fremont the box at 54 read a pasted
 the window leaves a tens digit room no further than about 50 to the left.
 
 `sharks-12-1-r4` is a game on another sheet of Sharks Ice San Jose, filmed by
-other cameras, 8K at 30 frames a second in 8 bits, its board 510 camera pixels
-wide against 550 in `sharks-14-p1`. Its calibration fails with the
+other cameras, 8K at 30 frames a second in 8 bits, its board about 500 camera
+pixels wide against 550 in `sharks-14-p1`. Its calibration fails with the
 default settings, as its saved state records. A private copy calibrated with
 the input lens held fixed (`stitching.input_lens.optimization=fixed`), and
 Program read it from 480 to 720 s, a stretch in which both first penalty rows
