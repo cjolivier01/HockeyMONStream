@@ -324,7 +324,21 @@ int main(int argc, char** argv) {
     Check(rate->maximum() == 13, "12.1 frames a second do not give 13 readings a second");
     HStreamWindowTestAccess::recordingRate(window, true, 2000, 1);
     Check(rate->maximum() == 1000, "A frame rate took the readings a second past the reader's bound");
-    HStreamWindowTestAccess::recordingRate(window, true, 25, 1);
+    {
+      // The control is as wide for a recording's frame rate as for the reader's bound, which is two digits
+      // longer: nothing in the readings row moves when the frame rate becomes known.
+      auto* row = RowOf(rate->parentWidget()->layout(), rate);
+      const auto places = [&] {
+        QList<QRect> items;
+        row->activate();
+        for (int i = 0; i < row->count(); ++i)
+          items << row->itemAt(i)->geometry();
+        return items;
+      };
+      const auto widest = places();
+      HStreamWindowTestAccess::recordingRate(window, true, 25, 1);
+      Check(rate->maximum() == 25 && places() == widest, "The readings row moved when the frame rate became known");
+    }
     {
       // The scoreboard and saved still workers hold this snapshot while checking calibration.
       // Poll ownership before the read finishes, as happens with large maps on network storage.
