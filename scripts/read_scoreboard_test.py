@@ -718,20 +718,22 @@ class ScoreboardTest(unittest.TestCase):
                 validate_profile({**SPEC, "fields": {field: {"m:ss": spec}}})
             self.assertEqual(str(error.exception), "Away penalty 1 clock (m:ss): " + message)
 
+    ABSENT = object()
+
+    def dead_profile(self, clock=ABSENT, number=ABSENT):
+        """SPEC's home penalty clock and home score alone, each with these dead segments where given."""
+        row = SPEC["fields"]["home_penalty_1_clock"]["m:ss"]
+        score = SPEC["fields"]["home_score"]["number"]
+        fields = {
+            "home_penalty_1_clock": {"m:ss": row if clock is self.ABSENT else {**row, "dead_segments": clock}},
+            "home_score": {"number": score if number is self.ABSENT else {**score, "dead_segments": number}},
+        }
+        return {**SPEC, "fields": fields}
+
     def test_dead_segments_of_a_layout(self):
         """A layout names the segments of a digit that never light: one string of the letters a to g for
         each digit box."""
-        row = SPEC["fields"]["home_penalty_1_clock"]["m:ss"]
-        score = SPEC["fields"]["home_score"]["number"]
-
-        absent = object()
-
-        def profile(clock=absent, number=absent):
-            fields = {
-                "home_penalty_1_clock": {"m:ss": row if clock is absent else {**row, "dead_segments": clock}},
-                "home_score": {"number": score if number is absent else {**score, "dead_segments": number}},
-            }
-            return {**SPEC, "fields": fields}
+        absent, profile = self.ABSENT, self.dead_profile
 
         def parse(clock=absent, number=absent):
             return Layout.parse(profile(clock, number)).fields
@@ -782,7 +784,9 @@ class ScoreboardTest(unittest.TestCase):
         self.assertEqual(moved.dead_segments, ("f", "g", "a"))
         self.assertEqual(moved.digits[0], (143, 66, 24, 44))
 
-        # The layout tool validates the key and saves a layout with it as it was given.
+    def test_layout_tool_keeps_dead_segments(self):
+        """The layout tool validates the key and saves a layout with it as it was given."""
+        profile = self.dead_profile
         dead = profile(["f", "g", "a"], ["", "bdg"])
         initial = empty_catalog()
         saved = save_layout(initial, revision=catalog_revision(initial), id="dead", profile=dead)
