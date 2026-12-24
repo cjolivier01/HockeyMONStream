@@ -2692,6 +2692,9 @@ absl::Status StitcherPriv::GenerateOutput(
     const double applied_post_stitch_rotation = output_epoch->post_stitch_rotate_degrees;
     const std::string& output_authorization_id = output_epoch->authorization_id;
     const std::string& output_scoreboard_property_value = output_epoch->scoreboard_property_value;
+    // What this frame says of its scoreboard to a reader behind the stitcher. Only the high-bit
+    // conversion below changes a frame's tones.
+    stitching::StitchedScoreboardTone scoreboard_tone;
     // Keep borrowed compute output alive through one-pass rink-mask preparation below.
     std::unique_ptr<hm::CudaMat<half4>> high_bit_canvas;
     hm::CudaMat<half4>* current_high_bit_canvas = nullptr;
@@ -2746,7 +2749,15 @@ absl::Status StitcherPriv::GenerateOutput(
       stitched_output->planeParams.height[0] = stitched_output->height;
       const auto conversion = high_bit_depth_output_ ? convertHalf4ToBgr10A2 : convertHalf4ToRgba8;
       // The tone is applied here, and whatever reads the scoreboard downstream reads these pixels:
-      // inside its corners they keep the camera's tones.
+      // inside its corners they keep the camera's tones. The frame says so itself, from the values
+      // this conversion is given: it changes a pixel where the lift or the exposure is above zero,
+      // outside the corners.
+      const float shadow_lift = shadow_lift_percent_.load(std::memory_order_relaxed);
+      const float exposure = exposure_.load(std::memory_order_relaxed);
+      const scoreboard::Polygon* const ungraded = ungraded_scoreboard_polygon(output_epoch);
+      scoreboard_tone.toned = shadow_lift > 0.0f || exposure > 0.0f;
+      if (scoreboard_tone.toned && ungraded)
+        scoreboard_tone.untoned = *ungraded;
       HM_RETURN_IF_ERROR(to_status(conversion(
           high_bit_canvas->data(),
           high_bit_canvas->pitch(),
@@ -2754,11 +2765,11 @@ absl::Status StitcherPriv::GenerateOutput(
           high_bit_canvas->height(),
           stitched_output,
           applied_post_stitch_rotation,
-          shadow_lift_percent_.load(std::memory_order_relaxed),
+          shadow_lift,
           lift_shadow_black_point_.load(std::memory_order_relaxed),
-          exposure_.load(std::memory_order_relaxed),
+          exposure,
           cuda_stream_,
-          ungraded_scoreboard_polygon(output_epoch))));
+          ungraded)));
       // Cache owned output; borrowed scratch stays local.
       if (high_bit_canvas->owns_memory())
         high_bit_canvas_ = std::move(high_bit_canvas);
@@ -3170,7 +3181,8 @@ absl::Status StitcherPriv::GenerateOutput(
             output_generation,
             output_authorization_id,
             output_scoreboard_property_value,
-            hugin_generation)) {
+            hugin_generation,
+            scoreboard_tone)) {
       return absl::ResourceExhaustedError("Could not attach the stitched-output generation to the output frame");
     }
 

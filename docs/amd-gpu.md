@@ -2580,27 +2580,36 @@ chosen there. The cropper opens no selector for that by itself, and a run
 with the scoreboard dialog switched off does not stop for the missing
 corners, as it does at the first frame of a game that has none.
 
-Corners chosen on the turned output are read from the picture the cropper
-held, which was stitched before they were chosen. The runner gives them to
-the stitcher at its next turn, as it gives every selection
-(`give_selected_corners` in `program/StreamingProgram`), and the stitcher
-holds them for the turned rotation. The turned output's epoch still carries
-its own corners, none, and those come first, so the runner then gives the
-stitcher that epoch again with the chosen corners as its own
-(`EpochWithChosenCorners` in `program/LiveRotationEpoch`, on
+The stitcher has corners later than the cropper, so each stitched frame says
+whether the stitcher toned it and inside which corners it did not
+(`stitching::StitchedScoreboardTone` on the frame's stitched-output payload).
+The cropper gives its reader a frame that was not toned, or one whose untoned
+corners are the reader's. Any other frame is passed over and resets the
+reader: nothing is published until the first frame the reader is given
+([scoreboard readings](scoreboard-readings.md) has the rule and the two lines
+the cropper prints). A selection's reading therefore never comes from the
+picture the cropper held, which was stitched before the corners were chosen.
+
+The runner gives the corners chosen on the turned output to the stitcher at
+its next turn, as it gives every selection (`give_selected_corners` in
+`program/StreamingProgram`), and the stitcher holds them for the turned
+rotation. The turned output's epoch still carries its own corners, none, and
+those come first, so the runner then gives the stitcher that epoch again with
+the chosen corners as its own (`EpochWithChosenCorners` in
+`program/LiveRotationEpoch`, on
 `stitching::live_output_epoch_with_chosen_scoreboard`). The rotation and the
 authorization are the ones the stitcher has, so it makes no mask and the run
 counts the same output. The stitcher leaves the corners untoned from its next
-pair, and the cropper takes them once more at the first frame that names
-them, which resets its reader. The run says `hmstitcher: scoreboard corners
-to leave untoned:` and then `hmstitcher: scoreboard corners given as its
-output epoch's own:`, each with the corners. An epoch that carries no
-corners is left as it is, the launch's and the turned output's own angle sent
-again without an authorization: under it the stitcher uses the corners it is
-given. The NVIDIA application does the same in
-`remember_scoreboard_selection`, where its stitcher leaves the board untoned:
-it gives the running stitcher the epoch it records for a rebuilt one
-([scoreboard readings](scoreboard-readings.md) has its run on an RTX 5090).
+pair, and the cropper takes them once more at the first frame that names them,
+where its reader reads again. The run says `hmstitcher: scoreboard corners to
+leave untoned:` and then `hmstitcher: scoreboard corners given as its output
+epoch's own:`, each with the corners. An epoch that carries no corners is left
+as it is, the launch's and the turned output's own angle sent again without an
+authorization: under it the stitcher uses the corners it is given. The NVIDIA
+application does the same in `remember_scoreboard_selection`, where its
+stitcher leaves the board untoned: it gives the running stitcher the epoch it
+records for a rebuilt one ([scoreboard readings](scoreboard-readings.md) has
+its run on an RTX 5090).
 
 The stitcher takes corners it is given as belonging to the rotation of the
 output it was last given. This runner gives it both, on one thread, in an
@@ -2618,35 +2627,37 @@ turned away from are dropped there, as the turn drops them from the game and
 at the cropper. `scoreboard_selection_watch_test` holds the watch's half. Of
 the runner's half, the launch order is seen in the runs below and was also
 replayed by hand on the element, with an algorithm that prints what it is
-handed, and two cases of `amd_live_rotation_test` hold the two hand-overs
-(below).
+handed, and three cases of `amd_live_rotation_test` hold the launch order and
+the hand-overs by what the reader then reads (below).
 
 On the RX 9060 XT a Program run of `blackhawks-e1` that read the Vallco board
 ten times a second was turned by one degree, with `live_rotation_desk` as the
 desktop. The 40 readings before the turn were right in every field, and the
 board the reader sampled had 2.36% of its values at 250 or more. The epoch was
-admitted in 6 ms without a wait, the turned output's mask took 10.1 s, and the
+admitted in 6 ms without a wait, the turned output's mask took 10.4 s, and the
 cropper dropped its corners at that output's first frame: its first 20 pairs,
 0.3 s of the game, were completed without a reading. A selection asked for
 there was answered with the game's corners turned by the same angle. The
-selector's own picture gave a reading at once, the stitcher was given the
-corners and its epoch with them before the next pair was completed, and the
+cropper passed over the selector's own picture and the pair behind it, the
+stitcher was given the corners and its epoch with them meanwhile, and the
 cropper took the corners from that epoch at the second pair behind the
-selector's picture. That reading and the 40 of the next four seconds were
-right in every field, by what the board showed from 0.3 s before each to
-0.11 s after, and the board was untoned (2.27%; a toned board has 4.22%). The
-turned output's own angle was then sent again, which needed no authorization
-and was admitted in 6 ms: the board stayed untoned (2.32%), and all 50
-readings that followed were right in every field.
+selector's picture, where the reader read again. The 41 readings of the next
+four seconds were right in every field, by what the board showed from 0.3 s
+before each to 0.11 s after, and the board was untoned (2.26%; a toned board
+has 4.22%). The turned output's own angle was then sent again, which needed
+no authorization and was admitted in 6 ms: the board stayed untoned (2.33%),
+and all 50 readings that followed were right in every field.
 
 Around 53:32 of that game the clock stands at 4:28, which a toned board reads
-as 4:23 for seconds at a time. Turned and selected there, the run gave one
-reading from the selector's own picture, without the clock, then 70 readings
-right in every field from a board with 1.53% of its values at 250 or more,
-and 31 more after the same angle (1.65%). With a reading due at every pair,
-all 41 pairs of the output the run left were read, none of the turned
-output's 12 pairs before the selection, and the cropper took the corners from
-the epoch at the first pair behind the selector's picture.
+as 4:23 for seconds at a time. Turned and selected there, the run passed over
+two frames, then gave 71 readings right in every field from a board with
+1.55% of its values at 250 or more, and 31 more after the same angle (1.66%).
+A selection 225 pairs into the turned output, at 53:36.5, once read 4:23 from
+the picture the selector held. It now gives no reading from that picture: the
+reader passed over two frames and was right on the 33 readings after them. A
+copy of the game without corners, started at 53:36, read 4:28 on its first
+reading, one frame behind the selector's picture, and was right in every
+field on all 50.
 
 Launched at one degree on the game such a run leaves, Program read the 60
 readings of a six-second window right from an untoned board (2.36%), and
@@ -2656,44 +2667,60 @@ rotation they belong to, in both modes. The game was left with the turned
 output, its mask, the corners chosen on it and its own rotation unsaved.
 
 `amd_live_rotation_test` has three cases for this, on its own game with a
-one-cell layout, the overlay hidden and a reading due at every pair.
+one-cell layout, the overlay hidden, a reading due at every pair and the
+largest exposure on the stitcher, a gain of 2^0.65. With a tone on, the
+cropper gives its reader a frame only where the stitcher left the reader's
+corners untoned, so a reading at a pair says what the stitcher did to that
+pair's frame. The baseline's tone changes no pixel, and a run launched with
+it reads every frame whatever the stitcher was given.
 
-`read_through_turn`: the stitcher says when it has made the turned output's
-mask, and puts out no frame of that output before. Up to that line every pair
-has a reading. From there until corners are chosen on the turned output none
-is published. Readings come again from the picture the selection was made on.
-The stitcher is given the chosen corners once, and then its epoch with them,
-once.
+`read_through_turn`: the launch is at a rotation that is not zero, and every
+pair up to the turned output's mask has a reading, so the launch's corners
+reached the stitcher behind their rotation. From there until corners are
+chosen on the turned output none is published. After the selection the
+cropper says that its readings wait, passes over the picture the selector
+held and the pairs stitched before the hand-over, three frames on the RX 9060
+XT, and the reader then reads at every pair. The stitcher is given the chosen
+corners once, and then its epoch with them, once. The turned output's own
+angle is then sent again, an epoch without corners, under which the corners
+the stitcher was given are all that leaves the board untoned: the readings go
+on, 30 over the last 36 pairs, and the reader does not wait again.
 
-`untoned_after_turn`: the launch's tone is the largest exposure, a gain of
-2^0.65. Sixty pairs after the selection on the turned output a pause keeps
-the board the reader samples (`scoreboard/PausedLayoutFrame`), the exposure
-is then taken off the running stitcher, and sixty pairs later a pause keeps
-the board again. The two have the same mean level, 153.11 and 153.34 on the
-RX 9060 XT, where the gain would give 199.06. There the cropper took the
-corners from the epoch at the third pair behind the selector's picture.
+`untoned_after_turn`: sixty pairs after the selection on the turned output a
+pause keeps the board the reader samples (`scoreboard/PausedLayoutFrame`).
+The turned output's own angle is sent again, and sixty pairs later a second
+board is kept. The exposure is then taken off the running stitcher, and a
+third is kept. The three have the same mean level, 153.12, 153.28 and 153.26
+on the RX 9060 XT, where the gain would give 199.06. There the cropper took
+the corners from the epoch at the second pair behind the selector's picture,
+and at the third in another run.
 
-`selected_then_turned`: with the selector's page open the desk authorizes a
-rotation, the page is answered, and the epoch is sent again for every refusal
-until the run takes it, which is at its first turn after the selection has
-ended. The stitcher's line for the saved corners stands ahead of the
-admission's record, and the launch's epoch, which carries no corners, is not
-given again.
+`selected_then_turned`: a first selection is saved on the launch's output,
+whose epoch carries no corners. The reader waits for the frames stitched
+before the hand-over, two on the RX 9060 XT, and then reads at every pair, 28
+readings before the next step. A second selection is asked for. With the
+selector's page open the desk authorizes a rotation, the page is answered, and
+the epoch is sent again for every refusal until the run takes it, which is at
+its first turn after the selection has ended. The stitcher's line for the
+saved corners stands ahead of the admission's record, and the launch's epoch,
+which carries no corners, is not given again.
 
-All three pass on the RX 9060 XT, and each fails there with one edit of the
-runner or the cropper. `read_through_turn` fails with the hand-over at the
-run's turn removed and with the corners taken for the launch's output ("The
-stitcher was not given the corners chosen on the turned output, once"), with
-the epoch not given again ("The stitcher was not given its epoch with the
-corners chosen on the turned output, once"), and with a cropper that keeps
-its corners for the turned output's first frame ("A reading was published
-from the turned output before corners were chosen on it"). `untoned_after_turn`
-fails with the epoch not given again: the board then measures 199.2 ("The
-board the reader samples after a selection on a turned output is toned").
-`selected_then_turned` fails with the hand-over ahead of the epoch removed,
-in three runs of three ("The stitcher was not given the saved corners ahead
-of the epoch"): the corners then reach the stitcher at no time. None was run
-on the Radeon 780M.
+All three pass on the RX 9060 XT, and all three fail there on a runner that
+never sets the stitcher's `scoreboard-ungraded-polygon`, one edit built
+outside the checkout. `read_through_turn` then has one reading after the same
+angle and a second wait ("The corners chosen on the turned output were not
+read under that output's own angle"), `untoned_after_turn` measures 199.32
+under the same angle ("The board the reader samples under the turned output's
+own angle is toned"), and `selected_then_turned` has no reading at the
+corners chosen on the launch's output. With the launch's corners put ahead of
+the rotation in the stitcher's settings, `read_through_turn` has no reading
+on the 12 pairs before the turn ("The launch's corners were not read at every
+pair of the output the run left"). Earlier edits of the runner and the
+cropper were run against these cases as they were before they measured the
+reader: the hand-over removed at the run's turn or ahead of the epoch, the
+corners taken for the launch's output, the epoch not given again, and a
+cropper that keeps its corners for the turned output's first frame each
+failed a check that is still there. None was run on the Radeon 780M.
 
 A rotation and a selection do not overlap. Whichever comes second is refused by
 name and changes nothing:
@@ -2985,7 +3012,8 @@ plays an unrotated game that records no telemetry; the desktop's Play with
 DriveGPT capture, and any rotated launch, run the shared graph. After a
 rotation the scoreboard corners are gone on either backend, until the footer's
 Select chooses them again on the turned output. A board read through a layout
-is then read untoned from the first pairs behind the selector's picture
+is then read untoned, from the first frame the stitcher left untoned at the
+chosen corners, two or three pairs behind the selector's picture
 ([above](#the-scoreboards-corners-and-a-rotation)).
 
 The desktop's window leaves a rotation's mask pass to the rotation, with
@@ -5886,7 +5914,9 @@ saves a selection during the run, at the first picture of a game without
 corners or when the desktop asks for one: `ScoreboardSelectionWatch` keeps
 the corners the cropper saved, with the output they were chosen on, and the
 run's own thread gives them to the stitcher at its next turn, as the NVIDIA
-application does. The pairs stitched until then keep their tone. What a
+application does. The pairs stitched until then keep their tone, and the
+cropper keeps them from its reader: a frame is read only where it says that
+the stitcher left the reader's corners untoned. What a
 rotation during Play does to the board a run reads, and the order in which
 the stitcher is given its rotation and its corners, is in
 [The scoreboard's corners and a rotation](#the-scoreboards-corners-and-a-rotation).

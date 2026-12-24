@@ -236,6 +236,10 @@ class PipelineApplication {
   // the stitcher a rebuild creates. Does nothing in a run whose launch would have given its
   // stitcher no corners. True where a running stitcher took them.
   bool give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners);
+  // Records, for a rebuilt graph, the scoreboard corners an output epoch given to the stitcher carries as its
+  // own: for the cropper, and for a stitcher that leaves the board untoned. Nothing for an epoch that carries
+  // none, under which both keep the corners they have.
+  void record_epoch_scoreboard_corners(AppCtx* app_ctx, const std::string& epoch);
   static void handle_bus_message_static(AppCtx* app_ctx, GstMessage* message);
   void handle_bus_message(AppCtx* app_ctx, GstMessage* message);
   bool try_complete_runtime_seek();

@@ -6745,12 +6745,17 @@ bool PipelineApplication::set_element_property_runtime(
     // untoned. A replay gives each element what was recorded for it.
     const bool cropper_corners = !replaying_runtime_properties_ && property_name == "scoreboard-perspective-polygon" &&
         element == app->pipeline.common_elements.hmplaycropper_bin.playcropper;
+    // An output epoch the stitcher was given: the corners recorded for a rebuild follow the ones it carries.
+    const bool stitcher_epoch = !replaying_runtime_properties_ && property_name == "stitched-output-epoch" &&
+        element == app->pipeline.hmstitcher_bin.elem_hmstitcher;
     gst_object_unref(element);
     if (!replaying_runtime_properties_) {
       commit_runtime_property(element_name, property_name, prepared);
     }
     if (cropper_corners)
       give_stitcher_scoreboard_corners(app.get(), prepared.original_value);
+    if (stitcher_epoch)
+      record_epoch_scoreboard_corners(app.get(), prepared.original_value);
     g_print(
         "runtime property %s %s=%s\n", element_name.c_str(), property_name.c_str(), prepared.original_value.c_str());
     return true;
@@ -6910,6 +6915,10 @@ bool PipelineApplication::set_element_properties_runtime(
       if (assignment.property_name == "scoreboard-perspective-polygon" &&
           assignment.element == assignment.app->pipeline.common_elements.hmplaycropper_bin.playcropper)
         give_stitcher_scoreboard_corners(assignment.app, assignment.prepared.original_value);
+      // And the corners recorded for a rebuild follow the ones an output epoch carries.
+      if (assignment.property_name == "stitched-output-epoch" &&
+          assignment.element == assignment.app->pipeline.hmstitcher_bin.elem_hmstitcher)
+        record_epoch_scoreboard_corners(assignment.app, assignment.prepared.original_value);
     }
     if (emit_legacy_ack)
       g_print(
@@ -7031,7 +7040,20 @@ void PipelineApplication::commit_runtime_property(
 bool PipelineApplication::reapply_runtime_properties() {
   replaying_runtime_properties_ = true;
   auto replay_cleanup = absl::MakeCleanup([this]() { replaying_runtime_properties_ = false; });
-  for (const RuntimePropertyOverride& assignment : runtime_property_overrides_) {
+  // A stitcher takes scoreboard corners for the rotation it has when it is given them, and a rebuilt one starts
+  // at the launch's. It is given its output epoch first, whatever was recorded first: an epoch that was sent
+  // again, as the desktop sends a turned output's own angle, is recorded behind the corners chosen on that
+  // output, and given in that order the corners would be taken for the launch's output and the board toned.
+  std::vector<const RuntimePropertyOverride*> replay;
+  replay.reserve(runtime_property_overrides_.size());
+  for (const bool epoch : {true, false}) {
+    for (const RuntimePropertyOverride& assignment : runtime_property_overrides_) {
+      if ((assignment.property_name == "stitched-output-epoch") == epoch)
+        replay.push_back(&assignment);
+    }
+  }
+  for (const RuntimePropertyOverride* const recorded : replay) {
+    const RuntimePropertyOverride& assignment = *recorded;
     std::string replay_value = assignment.value;
     std::optional<std::string> replay_path;
     if (assignment.replay_file_contents.has_value()) {
@@ -8991,6 +9013,28 @@ void PipelineApplication::remember_scoreboard_selection(
     }
   }
   g_print("HSTREAM_SCOREBOARD_SELECTION status=committed generation=%s\n", generation);
+}
+
+void PipelineApplication::record_epoch_scoreboard_corners(AppCtx* app_ctx, const std::string& epoch_text) {
+  const auto epoch = hm::stitching::parse_live_output_epoch(epoch_text);
+  if (!epoch.ok() || epoch->scoreboard_property_value.empty())
+    return;
+  // The epoch's own corners are the cropper's and the stitcher's from its first frame, in place of the ones they
+  // had: none for an output the run has turned to, the completed output's for a turn back to it. The corners
+  // recorded before it are of the output the run leaves. They would outlive the epoch in the record, which keeps
+  // the newest epoch only, and a graph rebuilt after the turned output's own angle was sent again, an epoch
+  // without corners, would be given them for an output they were not chosen on.
+  const std::string& corners = epoch->scoreboard_property_value;
+  const auto record = [&](const std::string& element, const char* property) {
+    PreparedRuntimeProperty prepared;
+    if (prepare_runtime_property(element, property, corners, &prepared))
+      commit_runtime_property(element, property, prepared);
+  };
+  // A graph that only stitches has no cropper, and a replay fails on an element it does not find.
+  if (GstElement* const cropper = app_ctx->pipeline.common_elements.hmplaycropper_bin.playcropper)
+    record(GST_OBJECT_NAME(cropper), "scoreboard-perspective-polygon");
+  if (static_cast<HmApp*>(app_ctx)->configurator().stitcher_leaves_scoreboard_untoned())
+    record("hmstitcher0", "scoreboard-ungraded-polygon");
 }
 
 bool PipelineApplication::give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners) {
