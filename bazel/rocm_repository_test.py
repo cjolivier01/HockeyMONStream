@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Check the generated @hstream_rocm BUILD file against unified and split SDKs.
+"""Check the generated @hstream_rocm BUILD file against unified and split SDKs, and the generated compiler wrapper.
 
 The rule is Python-compatible Starlark and runs here directly against an isolated
-repository context; the hipcc stub executes for real. Bazel's own evaluation of
-the generated file is covered by an actual --config=rocm build.
+repository context; the hipcc stub and the generated wrapper execute for real.
+Bazel's own evaluation of the generated file is covered by an actual
+--config=rocm build.
 """
 
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -114,12 +117,19 @@ def migraphx_files(prefix, *, library=True, header=True, nested=False):
     return prefix
 
 
-def unified_sdk(root, *, hipcc=True, **migraphx):
-    """One prefix holding HIP and, unless asked otherwise, MIGraphX."""
-    for directory in ("bin", "lib", "include/hip"):
+def unified_sdk(root, *, hipcc=True, trees=("hip", "hiprand", "nlohmann"), **migraphx):
+    """One prefix holding HIP and, unless asked otherwise, MIGraphX.
+
+    Its include directory holds HIP's header trees and one of another library the SDK bundles.
+    """
+    for directory in ("bin", "lib", *("include/" + tree for tree in trees)):
         (root / directory).mkdir(parents=True, exist_ok=True)
     if hipcc:
-        (root / "bin/hipcc").write_text("#!/bin/sh\necho 'HIP version: 6.4.43483'\n")
+        # Asked for anything but its version, the stub prints what it was given, one argument a line.
+        (root / "bin/hipcc").write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = --version ]; then echo 'HIP version: 6.4.43483'; exit; fi\n"
+            "printf '%s\\n' \"HIP_PLATFORM=$HIP_PLATFORM\" \"$@\"\n")
         (root / "bin/hipcc").chmod(0o755)
     (root / "lib/libamdhip64.so").touch()
     migraphx_files(root, **migraphx)
@@ -139,11 +149,11 @@ def split_sdk(root, *, extras=True, **migraphx):
 
 
 class RocmRepositoryTest(unittest.TestCase):
-    def generate(self, layout=unified_sdk, *, migraphx_path=None, name="rocm", **contents):
+    def generate(self, layout=unified_sdk, *, migraphx_path=None, name="rocm", repository="repository", **contents):
         directory = tempfile.TemporaryDirectory(prefix="hstream-rocm-")
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        repository = root / "repository"
+        repository = root / repository
         repository.mkdir()
         sdk = layout(root / name, **contents)
         prefix = migraphx_path and migraphx_files(root / migraphx_path)
@@ -152,6 +162,11 @@ class RocmRepositoryTest(unittest.TestCase):
 
     def build(self, *args, **kwargs):
         return (self.generate(*args, **kwargs) / "BUILD.bazel").read_text()
+
+    def compiler_arguments(self, wrapper, *arguments):
+        """What a generated wrapper hands the SDK's hipcc, after the platform it exports."""
+        result = subprocess.run([str(wrapper), *arguments], capture_output=True, text=True, check=True)
+        return result.stdout.splitlines()
 
     def missing_message(self, repository):
         module = {"fail": fail, "rule": lambda implementation: implementation}
@@ -176,6 +191,68 @@ class RocmRepositoryTest(unittest.TestCase):
         build = (repository / "BUILD.bazel").read_text()
         self.assertIn("-Wl,-rpath-link," + str(repository.parent / "rocm/lib"), build)
         self.assertIn("-Wl,-rpath," + str(repository.parent / "rocm/lib"), build)
+
+    def test_wrapper_names_the_hip_headers_after_the_callers_arguments(self):
+        # Clang by itself searches the SDK's include directory after /usr/include, where a
+        # distribution's own HIP headers would be the ones a kernel includes.
+        repository = self.generate()
+        self.assertEqual(
+            self.compiler_arguments(
+                repository / "hipcc-wrapper", "-isystem", "dependency/include", "-DNAME=two words", "-c", "kernel.cu",
+            ),
+            [
+                "HIP_PLATFORM=amd",
+                "--offload-arch=gfx1200",
+                "-isystem", "dependency/include", "-DNAME=two words", "-c", "kernel.cu",
+                "-isystem", str(repository.resolve() / "hip_headers"),
+            ],
+        )
+
+    def test_wrapper_headers_are_the_trees_the_runtime_declares_and_no_others(self):
+        # The SDK's include directory holds other libraries' headers too. Ahead of the system's
+        # directories they would replace the system's copies of the same libraries.
+        repository = self.generate()
+        include = repository.parent / "rocm/include"
+        self.assertEqual(sorted(path.name for path in include.iterdir()), ["hip", "hiprand", "migraphx", "nlohmann"])
+        headers = repository / "hip_headers"
+        self.assertEqual(sorted(path.name for path in headers.iterdir()), ["hip", "hiprand"])
+        for tree in headers.iterdir():
+            self.assertEqual(tree.resolve(), (include / tree.name).resolve())
+        # What :runtime declares, however the list's strings are quoted.
+        declared = re.findall(r"""['"]include/(\w+)/\*\*['"]""", (repository / "BUILD.bazel").read_text())
+        self.assertEqual(declared, ["hip", "hiprand"])
+
+    def test_wrapper_finds_its_headers_through_links(self):
+        # A sandbox holds a link to the wrapper, and the execution root a link to its repository.
+        repository = self.generate()
+        sandbox = repository.parent / "sandbox"
+        sandbox.mkdir()
+        (sandbox / "hipcc-wrapper").symlink_to(repository / "hipcc-wrapper")
+        (sandbox / "repository").symlink_to(repository, target_is_directory=True)
+        for wrapper in (sandbox / "hipcc-wrapper", sandbox / "repository/hipcc-wrapper"):
+            self.assertEqual(
+                self.compiler_arguments(wrapper, "-c")[-2:], ["-isystem", str(repository.resolve() / "hip_headers")],
+            )
+
+    def test_wrapper_does_not_compile_without_its_headers(self):
+        # A copy has no headers beside it. Compiling all the same would leave a kernel to the
+        # compiler's own search order, with nothing to say so.
+        repository = self.generate()
+        copy = repository.parent / "copy"
+        copy.mkdir()
+        shutil.copy2(repository / "hipcc-wrapper", copy / "hipcc-wrapper")
+        result = subprocess.run([str(copy / "hipcc-wrapper"), "-c"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")  # The compiler was not run.
+        self.assertIn(str(copy.resolve() / "hip_headers"), result.stderr)
+
+    def test_wrapper_keeps_paths_that_need_quoting_whole(self):
+        # The stub answers only when the wrapper found it under the SDK's path.
+        repository = self.generate(name="it's a \"$rocm`", repository="it's a \"$repository`")
+        self.assertEqual(
+            self.compiler_arguments(repository / "hipcc-wrapper", "-c"),
+            ["HIP_PLATFORM=amd", "--offload-arch=gfx1200", "-c", "-isystem", str(repository.resolve() / "hip_headers")],
+        )
 
     def test_split_sdk_finds_migraphx_in_the_extras_prefix(self):
         repository = self.generate(split_sdk)
