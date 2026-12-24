@@ -156,7 +156,8 @@ cases:
 - The frames already stitched when a selection is saved keep their tone. In a
   game's first run, where the selector opens on the first frame, the board
   was still toned one frame after the first reading and untoned from three
-  frames after it. The first reading of such a run comes from a toned board.
+  frames after it. The first reading of such a run comes from a toned board,
+  and a toned board can read wrong: see the next case but one.
 - A rotation during Play, the desktop's Rotation control on NVIDIA and on the
   AMD streaming runner, retires the corners with the output the run leaves.
   The turned output's frames carry scoreboard corners of their own, none, and
@@ -166,8 +167,12 @@ cases:
   goes, until **Select scoreboard** chooses corners on the turned output. The
   frames of the output the run leaves are read to the last, untoned.
 - Corners chosen on a turned output are read from the picture the selector
-  held, which was stitched before they were chosen. The run gives them to its
-  stitcher twice: as corners, and with the turned output's epoch again, as
+  held, which was stitched before they were chosen and is toned whole. That
+  one reading can be wrong: in a run on the RX 9060 XT it gave 4:23 where the
+  board showed 4:28, and the 32 readings after it were right. Nothing yet
+  keeps the reader from a frame whose board the stitcher toned. The run gives
+  the corners to its stitcher twice: as corners, and with the turned output's
+  epoch again, as
   that epoch's own, because a frame's own corners come first. The epoch keeps
   its rotation and its authorization, so no mask is made. The stitcher leaves
   the corners untoned from its next frame, and the cropper takes them once
