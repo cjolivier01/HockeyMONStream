@@ -653,6 +653,44 @@ int main() {
                 << ", for a third output " << reread << '\n';
       return 45;
     }
+    // The mask is read again each time what is pending changed during a read, and taken as soon as
+    // the reads before and after one agree. Three authorizations for another output are written, each
+    // while the reader holds the mask's locks: the fourth read finds nothing changed and its mask is
+    // taken. Each is put in place whole, so that a read meets one file or the next. However the writes
+    // fall among the reads there are three changes at most, and this row cannot fail for its timing.
+    {
+      const auto fresh = context({});
+      NvDsFrameMeta* thrice_frame = frame_of(*turned, {});
+      setenv("HM_TEST_FIELD_MASK_PRE_DECODE_DELAY_MS", "600", 1);
+      std::promise<void> started;
+      auto read = std::async(std::launch::async, [&] {
+        started.set_value();
+        return hm::fieldmask::ProcessPlayedFrame(thrice_frame, fresh.get());
+      });
+      started.get_future().wait();
+      for (int change = 1; change <= 3; ++change) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(change == 1 ? 300 : 600));
+        auto config = YAML::LoadFile(config_path.string());
+        config["rink"]["stitched_output_pending_generation"] = *third;
+        config["rink"]["stitched_output_pending_authorization_id"] = "meanwhile-" + std::to_string(change);
+        const fs::path next = config_path.string() + ".next";
+        std::ofstream(next) << config << '\n';
+        fs::rename(next, config_path);
+      }
+      const auto thrice = read.get();
+      unsetenv("HM_TEST_FIELD_MASK_PRE_DECODE_DELAY_MS");
+      authorize(*back, "turn-back");
+      bool taken = thrice.ok();
+#ifdef HAS_NVDS_CUSTOMUSERMETA
+      const auto* thrice_payload =
+          hm::fieldmask::FieldMaskPayload::get_payload<hm::fieldmask::FieldMaskPayload>(thrice_frame);
+      taken = taken && thrice_payload && cv::norm(thrice_payload->mask(), turned_mask, cv::NORM_INF) == 0;
+#endif
+      if (!taken) {
+        std::cerr << "Three authorizations for another output written while the mask was read: " << thrice << '\n';
+        return 46;
+      }
+    }
     // A frame that carries an authorization is held to the calibration's owner like any other.
     setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "superseded-calibration", 1);
     const auto disowned_context = context({});

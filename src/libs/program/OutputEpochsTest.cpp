@@ -278,6 +278,31 @@ int main() {
       epochs.Ended();
       Check(!epochs.Unread("flat"), "An epoch waited for pairs the stitcher dropped");
     }
+    {
+      // A pair the cameras were not given after all is not among the pairs given. The run's first pair
+      // withdrawn, no frame can be on its way, and an epoch admitted then is ahead of every pair: the
+      // next pair cannot come out as the output before it.
+      OutputEpochs epochs(launch);
+      epochs.Submitted(100);
+      epochs.Withdraw();
+      Check(!epochs.Unread("flat"), "An epoch waited for a pair the cameras were not given");
+      epochs.Admit(turned);
+      epochs.Submitted(100);
+      Check(
+          !epochs.Stitched(100, launch).ok(),
+          "A pair given after an epoch came out as the output before it, behind a withdrawn pair");
+    }
+    {
+      // Two epochs pending at a run's start, the first given before any pair. However many pairs were
+      // given before the second, none of them can come out as the launch's output, and a third epoch
+      // waits for no frame of it.
+      OutputEpochs epochs(launch);
+      next_time = 100;
+      epochs.Admit(turned);
+      Submit(epochs, 2);
+      epochs.Admit(further);
+      Check(!epochs.Unread("flat"), "A third epoch waited for a frame of the launch's output that no pair can put out");
+    }
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

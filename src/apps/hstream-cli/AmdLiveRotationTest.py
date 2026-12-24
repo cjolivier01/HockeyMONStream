@@ -1200,6 +1200,187 @@ def main():
             assert "Scoreboard selection cancelled; keeping previous selection" in text, text[-3000:]
             return dict(frames=frames(log))
 
+        epoch_refusal = "runtime command failed: hmstitcher0 stitched-output-epoch: "
+        chosen = "the stitched output is not turned while the scoreboard's corners are being chosen"
+
+        def epoch_answered(line):
+            """A step's first part: the run's answer to an epoch, a refusal or its acknowledgement."""
+            return line if line.startswith((epoch_refusal, "runtime property " + EPOCH)) else None
+
+        def selection_and_epoch():
+            """A rotation asked for beside a request for the scoreboard selector whose page is not open yet.
+            In one command with the request the epoch is refused by name, and the command applies nothing: no
+            page opens for it. As the command behind the request, written with it, the epoch is read while
+            that request is pending: the request is acknowledged, the epoch is refused in the same words, and
+            the page opens behind both, on the output the run is on. Once that page is answered the output is
+            turned as at any other time."""
+            write_corners()
+            before = game.picture()
+            to = 26
+            desk, state = Desk(desk_tool, game.directory, env), {}
+            asked = "runtime property playcropper0 scoreboard-reselect=1"
+
+            def together(_):
+                state["one"], authorized = desk.authorize(to, "z1")
+                assert authorized, state
+                return "@set-properties playcropper0 scoreboard-reselect=1;" + EPOCH + state["one"]
+
+            def refused_together(line):
+                assert line.startswith(epoch_refusal) and chosen in line, (
+                    "An epoch in one command with a request for the selector was not refused by name", line)
+                assert desk.ask("rollback z1") == "rolled-back z1 restored=none"
+                state["two"], authorized = desk.authorize(to, "z2")
+                assert authorized, state
+                # Two commands in one write: the run reads the epoch straight behind the request.
+                return reselect + "\n@set-properties " + EPOCH + state["two"]
+
+            def behind_request(line):
+                if line.startswith(asked):
+                    state["acknowledged"] = True
+                if SCOREBOARD_SELECTOR.search(line):
+                    state["early"] = line
+                return epoch_answered(line)
+
+            def refused_behind(line):
+                assert "early" not in state, ("The page opened before the epoch behind its request was read", state)
+                assert state.get("acknowledged"), "The request ahead of the epoch was not acknowledged"
+                assert line.startswith(epoch_refusal) and chosen in line, (
+                    "An epoch behind a request whose page is not open yet was not refused by name", line)
+                assert desk.ask("rollback z2") == "rolled-back z2 restored=none"
+                return None
+
+            def opened(found):
+                code, body = selector(found, "/initial")
+                assert code == 200 and json.loads(body)["points"] == yaml.safe_load(CORNERS), (code, body[:200])
+                code, body = selector(found, "/cancel", post=True)
+                assert code == 200, (code, body[:200])
+                return None
+
+            def turn(_):
+                state["three"], authorized = desk.authorize(to, "z3")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["three"]
+
+            def committed(line):
+                assert line == "runtime property " + EPOCH + state["three"] + "\n", (
+                    "An epoch behind an answered page was refused", line)
+                desk.ask("commit z3")
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", together),
+                (lambda line: line if line.startswith(("runtime command failed: ", "runtime property ")) else None,
+                 refused_together),
+                (behind_request, refused_behind),
+                (SCOREBOARD_SELECTOR.search, opened),
+                (lambda line: "Scoreboard selection cancelled" in line, None),
+                (after_frames(3), turn),
+                (epoch_answered, committed),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
+                (after_frames(10), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(overlay), env, steps, limit=240, quiet=60), steps,
+                             "a rotation beside a request for the selector")
+            finally:
+                desk.close()
+            text = "".join(log)
+            assert len(said(log, epoch_refusal)) == 2 and text.count(chosen) == 2, said(log, "runtime command failed: ")
+            # The command that held both applied neither: one request was taken and one page opened.
+            assert len(said(log, asked)) == 1, said(log, "runtime property playcropper0 ")
+            assert sum(bool(SCOREBOARD_SELECTOR.search(line)) for line in log) == 1, "A second page opened"
+            assert game.rotation() == to and game.picture() != before and not game.pending(), game.saved()["rink"]
+            assert masks_made(log) == 1 and game.corners() is None, (said(log, MASK_MADE), game.corners())
+            checked, waited = admission(log, to, "z3")
+            assert checked + waited < 2000, ("The epoch behind an answered page took", checked, waited)
+            return dict(frames=frames(log), checked_ms=checked, waited_ms=waited)
+
+        def unselected_at_start():
+            """A rotation asked for as a run starts on a game whose scoreboard has no corners, with the overlay
+            on. The cropper asks for the corners at its first picture, and until that picture has left it the
+            output is not turned: the epoch at `ready` is refused by name while no page is open yet. The page
+            then opens with no pair completed before it, an epoch behind it is refused in the same words, and
+            once the page is answered the output is turned."""
+            game.config.write_text(
+                set_saved_scalar(game.config.read_text(), ["rink", "scoreboard", "perspective_polygon"], "~"))
+            assert game.corners() is None, game.corners()
+            before = game.picture()
+            to = 28
+            asking = {name: value for name, value in env.items()
+                      if name not in ("HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH")}
+            desk, state = Desk(desk_tool, game.directory, env), {}
+
+            def at_ready(_):
+                state["first"], authorized = desk.authorize(to, "v1")
+                assert authorized, state
+                state["sent"] = time.monotonic()
+                return "@set-properties " + EPOCH + state["first"]
+
+            def answer_then_page(line):
+                found = SCOREBOARD_SELECTOR.search(line)
+                if found:
+                    assert "answer" in state, "The first picture's page opened before the epoch at `ready` was read"
+                    return found
+                if "answer" not in state and epoch_answered(line):
+                    state["answer"], state["answered"] = line, time.monotonic() - state["sent"]
+                    assert line.startswith(epoch_refusal) and chosen in line, (
+                        "An epoch ahead of the first picture of a game without corners was not refused by name", line)
+                    assert desk.ask("rollback v1") == "rolled-back v1 restored=none"
+                return None
+
+            def page_open(found):
+                state["page"] = found
+                code, body = selector(found, "/initial")
+                assert code == 200, (code, body[:200])
+                state["second"], authorized = desk.authorize(to, "v2")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["second"]
+
+            def refused_open(line):
+                assert line.startswith(epoch_refusal) and chosen in line, (
+                    "An epoch behind the first picture's open page was not refused by name", line)
+                assert desk.ask("rollback v2") == "rolled-back v2 restored=none"
+                code, body = selector(state["page"], "/cancel", post=True)
+                assert code == 200, (code, body[:200])
+                return None
+
+            def turn(_):
+                state["third"], authorized = desk.authorize(to, "v3")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["third"]
+
+            def committed(line):
+                assert line == "runtime property " + EPOCH + state["third"] + "\n", (
+                    "An epoch behind an answered first picture's page was refused", line)
+                desk.ask("commit v3")
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_PREPARATION state=ready", at_ready),
+                (answer_then_page, page_open),
+                (epoch_answered, refused_open),
+                (lambda line: "Scoreboard selection cancelled" in line, None),
+                (after_frames(3), turn),
+                (epoch_answered, committed),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
+                (after_frames(10), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(overlay), asking, steps, limit=300, quiet=120), steps,
+                             "a rotation at the start of a game without corners")
+            finally:
+                desk.close()
+            text = "".join(log)
+            assert len(said(log, epoch_refusal)) == 2 and text.count(chosen) == 2, said(log, "runtime command failed: ")
+            pages = [index for index, line in enumerate(log) if SCOREBOARD_SELECTOR.search(line)]
+            assert len(pages) == 1 and not frames(log[:pages[0]]), ("The first picture's page", pages)
+            assert game.rotation() == to and game.picture() != before and not game.pending(), game.saved()["rink"]
+            assert masks_made(log) == 1 and game.corners() is None, (said(log, MASK_MADE), game.corners())
+            checked, waited = admission(log, to, "v3")
+            assert checked + waited < 2000, ("The epoch behind an answered page took", checked, waited)
+            return dict(frames=frames(log), refused_s=round(state["answered"], 3), checked_ms=checked,
+                        waited_ms=waited)
+
         def selected_after_turn():
             """The scoreboard's corners are chosen again on a turned output, in the run that turned it. The
             rotation retires the corners of the output the run leaves. While the output is being turned a
@@ -1517,8 +1698,8 @@ def main():
         # would then run on the default runner.
         cases = (turned, refused, superseded, stopped, stitched, unchanged, abandoned, rink_layer, recorded,
                  seek_camera, dropped, dropped_then_sought, same_again, same_again_later, at_start, end_deadline,
-                 archive_turned_twice, selector_open, selected_after_turn, captured_in_mask, captured_when_paused,
-                 automatic_mask, default_runner)
+                 archive_turned_twice, selector_open, selection_and_epoch, unselected_at_start, selected_after_turn,
+                 captured_in_mask, captured_when_paused, automatic_mask, default_runner)
         unknown = set(only) - {function.__name__ for function in cases}
         assert not unknown, ("No such case", sorted(unknown))
         for function in cases:
