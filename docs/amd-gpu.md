@@ -1528,7 +1528,11 @@ Program run reads. That output is turned by the launch's rotation, as the
 streaming runner's Program is, so corners saved for one belong to the other.
 Corners saved for another output, at another rotation or from another
 calibration, leave the board toned here. Scoreboard settings a Program run
-refuses also leave it toned, and do not stop playback.
+refuses also leave it toned, and do not stop playback. The corners follow the
+launch's rotation in the stitcher's settings and hold for that rotation. A
+[rotation during the playback](#rotation-during-play) gives the stitcher an
+epoch whose frames carry the turned output's own corners, none: the turned
+picture is toned whole.
 
 A Qt Save on a private, completed 14-chapter recording requested a −1.25°
 pitch adjustment. The shipped CLI applied the saved edit on the Radeon 780M
@@ -2481,6 +2485,74 @@ generation=G` when G is the output it was on when the selection was asked for
 cropper applies the scoreboard value an epoch carries once, at the first frame
 of its output, so corners chosen after that frame stay.
 
+A run that reads the board through a layout
+([scoreboard readings](scoreboard-readings.md)) follows the same frames, and
+so does the tone. The stitcher holds the corners it leaves untoned for the
+rotation they were given under, and puts the corners a frame's own epoch
+carries first. A turned output's epoch carries none (`0,0,0,0,0,0,0,0`), so
+the stitcher tones the turned output whole, and no frame of it is left
+untoned where the board was. The cropper resets its reader with the corners
+it drops: the frames of the output the run leaves are read to the last, at
+corners the stitcher left untoned, and from the turned output's first frame
+no reading is published and the generated graphic is gone, until corners are
+chosen there. The cropper opens no selector for that by itself, and a run
+with the scoreboard dialog switched off does not stop for the missing
+corners, as it does at the first frame of a game that has none.
+
+Corners chosen on the turned output are read from the picture the cropper
+held. The runner gives them to the stitcher at its next turn, as it gives
+every selection (`give_selected_corners` in `program/StreamingProgram`), and
+the stitcher holds them for the turned rotation. The turned output's frames
+still carry their own corners, none, and those come first: the board the
+reader samples stays toned for as long as the stitcher's frames carry that
+epoch. It is untoned again when the desktop sends the turned output's own
+angle once more, which is an epoch without an authorization and without
+corners, and at the next Play at that rotation, whose launch gives the
+stitcher the saved corners. A seek keeps the stitcher here and changes
+nothing. The NVIDIA application's running stitcher does the same, by the same
+rule; it also rewrites the epoch it would replay into a rebuilt graph, so a
+seek that rebuilds its pipeline leaves the chosen corners untoned.
+
+The stitcher takes corners it is given as belonging to the rotation of the
+output it was last given. This runner gives it both, on one thread, in an
+order that keeps them together. At launch the corners are the last of the
+stitcher's private settings, behind the rotation, for Program and for
+Stitched playback: the element hands its stitcher those settings in their
+order (the one-pass switches and the kept mask frame's limits, then the
+rotation, `emit-frame-pair-meta` for a launch that captures, then the
+corners), and after them only its own high-bit switches and the tone. During
+the run the admission of an epoch first hands over what a selection saved (no
+selection is pending by then, so the save has been reported), and
+`ScoreboardSelectionWatch::TakeSelected` returns only corners saved for the
+output the stitcher was last given: corners of an output the run has been
+turned away from are dropped there, as the turn drops them from the game and
+at the cropper. `scoreboard_selection_watch_test` holds the watch's half. The
+runner's half is read, and seen in the runs below; its launch order was also
+replayed by hand on the element, with an algorithm that prints what it is
+handed.
+
+On the RX 9060 XT a Program run of `blackhawks-e1` that read the Vallco board
+ten times a second was turned by one degree, with `live_rotation_desk` as the
+desktop. The 40 readings before the turn were those of the same window played
+unturned, and the board the reader sampled had 2.36% of its values at 250 or
+more. The epoch was admitted in 7 ms without a wait, the turned output's mask
+took 10.3 s, and the cropper dropped its corners at that output's first
+frame: its first 20 pairs, 0.3 s of the game, were completed without a
+reading. A selection asked for there was answered with the game's corners
+turned by the same angle, and the readings came back at the next pair. The
+board was toned then (4.22%). Of the 41 readings of the next four seconds
+none had a wrong value, against what the unturned run showed from 0.3 s
+before each to 0.11 s after; the game clock was not read on 21 of them, one
+penalty clock on 5 and one score on 2. The turned output's own angle was then
+sent again, which needed no authorization and was admitted in 6 ms: the
+board was untoned (2.32%), and all 50 readings that followed were right in
+every field. Launched afterwards at one degree, Program read the 60 readings
+of a six-second window right from an untoned board (2.36%), and Stitched
+playback at that rotation showed the board untoned (2.30%): at a rotation
+that is not zero the launch's corners reach the stitcher behind the rotation
+they belong to, in both modes. The game was left with the turned output, its
+mask, the corners chosen on it and its own rotation unsaved.
+
 A rotation and a selection do not overlap. Whichever comes second is refused by
 name and changes nothing:
 
@@ -2770,7 +2842,9 @@ takes the authorization back. That runner
 plays an unrotated game that records no telemetry; the desktop's Play with
 DriveGPT capture, and any rotated launch, run the shared graph. After a
 rotation the scoreboard corners are gone on either backend, until the footer's
-Select chooses them again on the turned output.
+Select chooses them again on the turned output. A board read through a layout
+is then read from a toned panorama until the next Play at that rotation
+([above](#the-scoreboards-corners-and-a-rotation)).
 
 The desktop's window leaves a rotation's mask pass to the rotation, with
 either backend's runner
@@ -3407,8 +3481,10 @@ refuses them unless the game's Hugin generation, its
 the ones the page was opened on. The cropper then reads them back and draws
 them from that picture on, and the run prints the NVIDIA application's record,
 `HSTREAM_SCOREBOARD_SELECTION status=committed generation=G`, when G is the
-output it stitched when the selection was asked for. Cancel leaves the game
-and the picture as they were.
+output it stitched when the selection was asked for. A game's first
+selection, which the cropper opens by itself, is reported the same way for
+the output the run was launched on. Cancel leaves the game and the picture as
+they were.
 **Position** sends `playcropper0 scoreboard-position`, which moves the board
 at once. **Scale** and the flips are settings of the next Play on both
 backends. `scoreboard-perspective-polygon` stays refused: corners are the
@@ -5624,9 +5700,13 @@ The stitcher also takes that setting while it runs, through its element's
 `scoreboard-ungraded-polygon` property. This runner sets it when the operator
 saves a selection during the run, at the first picture of a game without
 corners or when the desktop asks for one: `ScoreboardSelectionWatch` keeps
-the corners the cropper saved for the run's output, and the run's own thread
-gives them to the stitcher at its next turn, as the NVIDIA application does.
-The pairs stitched until then keep their tone. A launch that reads the board
+the corners the cropper saved, with the output they were chosen on, and the
+run's own thread gives them to the stitcher at its next turn, as the NVIDIA
+application does. The pairs stitched until then keep their tone. What a
+rotation during Play does to the board a run reads, and the order in which
+the stitcher is given its rotation and its corners, is in
+[The scoreboard's corners and a rotation](#the-scoreboards-corners-and-a-rotation).
+A launch that reads the board
 and has no corners yet needs the selector for that, with the overlay hidden
 too (`ProgramScoreboardUnselected`), so it plays on this graph. Stitched
 playback has no cropper and no selection. `@set-property` does not admit the
@@ -5634,7 +5714,9 @@ setting: it is not in `RuntimePropertyAllowlist.h`.
 On an RX 9060 XT the board the streaming runner sampled in a Program run of
 `blackhawks-e1`, and the board in that game's Stitched playback, had 2.45%
 and 2.36% of their values at 250 or more, as the untoned board has on NVIDIA
-(2.37%); a toned one has 4.21%.
+(2.37%); a toned one has 4.21%. That game has no rotation. Launched at one
+degree, with corners chosen on that output, the two boards had 2.36% and
+2.30%.
 
 The archive's size is the panorama's shape inside the selected VA HEVC
 encoder's bounds, even, and never larger than the panorama: the runner asks

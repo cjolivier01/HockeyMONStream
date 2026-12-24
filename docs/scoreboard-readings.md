@@ -143,10 +143,27 @@ cases:
   game's first run, where the selector opens on the first frame, the board
   was still toned one frame after the first reading and untoned from three
   frames after it. The first reading of such a run comes from a toned board.
-- A live rotation tones the board until the rotation returns to the one the
-  corners were saved for. The rotated output carries scoreboard corners of its
-  own, and they come first: corners selected after a live rotation reach the
-  stitcher when a seek rebuilds the pipeline or at the next Play.
+- A rotation during Play, the desktop's Rotation control on NVIDIA and on the
+  AMD streaming runner, retires the corners with the output the run leaves.
+  The turned output's frames carry scoreboard corners of their own, none, and
+  a frame's own corners come first: the stitcher tones the turned output
+  whole. The cropper drops its corners at the turned output's first frame and
+  the reader stops there. No reading is published and the generated graphic
+  goes, until **Select scoreboard** chooses corners on the turned output. The
+  frames of the output the run leaves are read to the last, untoned.
+- Corners chosen on a turned output are read from the picture the selector
+  held, and the run gives them to the stitcher. That output's frames still
+  carry their own, none, so the board the reader samples there stays toned.
+  It is untoned from the next epoch the stitcher is given that carries those
+  corners or none: on NVIDIA when a seek rebuilds the pipeline, on either
+  backend when the desktop sends the turned output's own angle again, and at
+  the next Play at that rotation. A seek on AMD keeps the stitcher. A Play at
+  another rotation drops the turned output's mask and corners and asks again.
+- A turn back to the rotation the corners were saved for brings them with it
+  only while the turned output's mask is not yet published: the frames that
+  follow carry those corners, and the board is read and untoned as before (by
+  the code; not run with a reader). After that publication the game has no
+  corners to bring, and the turn back is a rotation like any other.
 - Corners the cropper takes from the saved configuration by itself, after a
   first selection was cancelled, reach the stitcher at the next Play.
 - A run with no layout in use tones the board, the frame the layout editor
@@ -158,12 +175,16 @@ cases:
 
 On AMD, Stitched playback and the streaming runner's Program always stitch in
 high bit depth and follow the same rule. Stitched playback takes the corners
-at launch only. The streaming runner's Program also gives its stitcher the
-corners the operator chooses during the run, at the first picture of a game
-without corners or when the desktop asks for a selection; the pairs stitched
-before the run's next turn keep their tone. The default AMD runner's Program
-stitches an untoned panorama and tones only its outputs, so its reader never
-sees the tone.
+at launch only, and a rotation during it tones the turned picture whole. The
+streaming runner's Program also gives its stitcher the corners the operator
+chooses during the run, at the first picture of a game without corners or
+when the desktop asks for a selection; the pairs stitched before the run's
+next turn keep their tone. It gives the stitcher what a selection saved
+before it gives it another output, so corners chosen just ahead of a rotation
+hold for the frames still stitched of the output they were chosen on. The
+default AMD runner's Program stitches an untoned panorama and tones only its
+outputs, so its reader never sees the tone, and it has no rotation during
+Play.
 
 ## Manage layouts
 
@@ -690,6 +711,17 @@ readings of a 15 s Program run. On a copy of the game without corners the
 same run opened the selector, and with the corners chosen there every field
 was right except the clock on the first two readings, which come from pairs
 stitched before the selection.
+
+The same run was turned by one degree while it played. The 40 readings
+before the turn were right. The turned output had no corners: its first 20
+pairs were played without a reading. With the corners chosen again there,
+the readings came back at the next pair, from a toned board (4.22% of its
+values at 250 or more, where the untoned board has 2.36%): of 41 readings
+none was wrong, and the clock was not read on 21, a penalty clock on 5 and a
+score on 2. Once the turned output's own angle was sent again the board was
+untoned (2.32%) and every field was right on the 50 readings that followed. A
+launch at the turned rotation read its 60 readings right, from an untoned
+board.
 
 ### Dublin Iceland and GSE footage
 
