@@ -310,6 +310,14 @@ void TestLayoutExport(HStreamWindow& window, const QTemporaryDir& root) {
     else
       Check(!graphic.ok(), "A null or malformed game catalog fell back to the account's rink assignment");
   }
+  // A concurrent writer removed the game catalog after the window loaded it.
+  config["rink"]["scoreboard"]["readings"].remove("catalog");
+  const auto replaced = QByteArray::fromStdString(YAML::Dump(config));
+  Write(file, replaced);
+  Check(!HStreamWindowTestAccess::save(window) && Read(file) == replaced,
+        "A catalog-dependent save ignored changed game catalog ownership");
+  HStreamWindowTestAccess::reload(window);
+  Check(HStreamWindowTestAccess::save(window), "Reload did not adopt the account catalog");
   Find<QPushButton>(window, "resetCameraButton")->click();
   auto* editor = Find<QLineEdit>(window, "scoreboardLayoutPath");
   const auto displayed = editor->text();
@@ -1026,6 +1034,12 @@ int main(int argc, char** argv) {
                   name.toStdString(),
           "Saving another setting rewrote an imported layout");
     }
+    imported["rink"]["scoreboard"]["readings"]["layout"] = "file:eagles";
+    const auto invalid_uri = QByteArray::fromStdString(YAML::Dump(imported));
+    Write(config_path, invalid_uri);
+    HStreamWindowTestAccess::reload(window);
+    Check(!HStreamWindowTestAccess::save(window) && Read(config_path) == invalid_uri,
+          "A relative file URI was treated as a bundled layout");
     auto with_polygon = YAML::Clone(saved);
     const auto polygon = YAML::Load("[[10,10],[30,10],[30,20],[10,20]]");
     with_polygon["rink"]["scoreboard"]["perspective_polygon"] = polygon;

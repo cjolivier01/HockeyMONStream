@@ -18585,13 +18585,13 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
     // bundled layouts. Show their local path without rewriting untouched YAML.
     QUrl url(saved_scoreboard_layout_, QUrl::StrictMode);
     static const QRegularExpression installed_name("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$");
+    displayed_path = saved_scoreboard_layout_;
     if (url.isLocalFile() && !url.hasQuery() && !url.hasFragment() &&
         (url.host().isEmpty() || url.host().compare("localhost", Qt::CaseInsensitive) == 0)) {
       url.setHost({});
       saved_scoreboard_layout_ = url.toLocalFile();
-    }
-    displayed_path = saved_scoreboard_layout_;
-    if (installed_name.match(saved_scoreboard_layout_).hasMatch()) {
+      displayed_path = saved_scoreboard_layout_;
+    } else if (installed_name.match(saved_scoreboard_layout_).hasMatch()) {
       scoreboard_unlisted_layout_ = saved_scoreboard_layout_;
       displayed_path = QDir(baseline_config_root_).filePath("scoreboard-layouts/" + saved_scoreboard_layout_ + ".json");
     }
@@ -21518,6 +21518,16 @@ bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validat
         return false;
       }
     }
+    const bool has_game_catalog = lookup_yaml_path(config, "rink.scoreboard.readings.catalog", nullptr);
+    if (has_game_catalog != scoreboard_game_catalog_ && scoreboard_layout_combo_ && !backend_.isHockeyMon() &&
+        (scoreboardLayout() == "@rink" || scoreboardLayout().startsWith("managed:"))) {
+      const QString error = "The scoreboard layout catalog changed. Reload the game before saving this preset.";
+      if (validation_error)
+        *validation_error = error;
+      appendLog(error);
+      return false;
+    }
+    scoreboard_game_catalog_ = has_game_catalog;
     return true;
   };
   const auto saved_max_output_width = [&]() {
@@ -23715,8 +23725,6 @@ bool HStreamWindow::applySavedControlConfig(
   }
   config["hstream_ui"]["camera_controls"] = controls;
   if (!editing_defaults_) {
-    // Save uses the current game layer under its config lock, not the one the window last loaded.
-    scoreboard_game_catalog_ = lookup_yaml_path(config, "rink.scoreboard.readings.catalog", nullptr);
     YAML::Node job_arguments(YAML::NodeType::Sequence);
     const QStringList standalone_arguments = pipelineArguments(true, true);
     for (int index = 0; index < standalone_arguments.size(); ++index) {
