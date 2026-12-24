@@ -8,11 +8,10 @@ INCLUDE_PREFIX = "hstream/src/gst-plugins/gst-fieldmask"
 cc_library(
     name = "dsfieldmask_lib",
     srcs = [
-        "PlayedMaskLoad.cpp",
-        "PlayedMaskLoad.h",
         "dsfieldmask_lib.cpp",
     ],
     hdrs = [
+        "dsfieldmask_ctx.h",
         "dsfieldmask_lib.h",
     ],
     include_prefix = INCLUDE_PREFIX,
@@ -29,6 +28,43 @@ cc_library(
         ],
         "//conditions:default": cuda_dependencies("dsfieldmask_lib", [
             ":fieldmask_payload",
+            "//src/libs/detection:rink_detection_mask",
+            "//src/libs/common:utils",
+            "//src/libs/stitching",
+            "@com_google_absl//absl/status:statusor",
+            "@deepstream//:deepstream_lib",
+            "@opencv_linux//:opencv",
+        ]),
+    }),
+)
+
+# Playback's reader of the saved mask and the load it takes for a frame without an authorization. A
+# library of its own: NVIDIA's plugin links :dsfieldmask_lib whole, and the linker gives a plugin the first
+# copy it meets of each function a header defines, so a source added there changes functions NVIDIA runs.
+# The AMD mask element and the reader's test link this, and no NVIDIA product does.
+cc_library(
+    name = "played_mask",
+    srcs = [
+        "PlayedMaskLoad.cpp",
+        "PlayedMaskLoad.h",
+        "PlayedMaskReader.cpp",
+    ],
+    hdrs = [
+        "PlayedMaskReader.h",
+    ],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:private"],
+    deps = select({
+        "//:use_hip": [
+            ":dsfieldmask_lib",
+            "//src/libs/detection:rink_detection_mask",
+            "//src/libs/common:status",
+            "//src/libs/stitching",
+            "//src/libs/dsbase:deepstream",
+            "@opencv_linux//:opencv",
+        ],
+        "//conditions:default": cuda_dependencies("played_mask", [
+            ":dsfieldmask_lib",
             "//src/libs/detection:rink_detection_mask",
             "//src/libs/common:utils",
             "//src/libs/stitching",
@@ -126,8 +162,8 @@ cc_test(
     linkopts = [
     ],
     deps = select({
-        "//:use_hip": [":dsfieldmask_lib", "//src/libs/stitching"],
-        "//conditions:default": cuda_dependencies("dsfieldmask_load_existing_mask_test", [":dsfieldmask_lib", "//src/libs/stitching"], testonly = True),
+        "//:use_hip": [":dsfieldmask_lib", ":played_mask", "//src/libs/stitching"],
+        "//conditions:default": cuda_dependencies("dsfieldmask_load_existing_mask_test", [":dsfieldmask_lib", ":played_mask", "//src/libs/stitching"], testonly = True),
     }),
 )
 
@@ -142,6 +178,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":dsfieldmask_lib",
+        ":played_mask",
         "//src/libs/common:game_storage",
         "//src/libs/dsbase:deepstream",
         "@com_google_absl//absl/status:statusor",

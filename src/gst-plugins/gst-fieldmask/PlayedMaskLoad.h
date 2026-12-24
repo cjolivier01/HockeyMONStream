@@ -20,11 +20,13 @@ namespace hm::fieldmask {
 // Where they differ, an authorization was written while the mask was read, and
 // it is read again.
 //
-// Only the saved-mask reader calls this, and only the AMD mask element calls
-// that. It is in a source of its own so that the reader's file, which NVIDIA's
-// plugin compiles, gains a call and nothing else: the settings' parser this
-// needs would otherwise change how the compiler lays out the functions NVIDIA
-// runs.
+// Only playback's reader calls this (PlayedMaskReader.cpp), and only the AMD
+// mask element and the reader's test call that. The two sources are a library
+// of their own, which NVIDIA's plugin does not link. The settings' parser this
+// needs is header code: compiled into the plugin's library it changed how the
+// compiler laid out the functions NVIDIA runs, and linked into the plugin from
+// a source of its own it gave those functions this source's copies of that
+// header code in place of the ones they were built with.
 absl::StatusOr<cv::Mat> LoadPlayedMask(
     const std::filesystem::path& game,
     const std::string& generation,

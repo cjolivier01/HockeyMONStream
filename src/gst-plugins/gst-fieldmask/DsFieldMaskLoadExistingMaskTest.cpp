@@ -1,3 +1,4 @@
+#include "hstream/src/gst-plugins/gst-fieldmask/PlayedMaskReader.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/dsfieldmask_lib.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
@@ -239,7 +240,7 @@ int main() {
   }
   auto saved_ctx = std::unique_ptr<DsFieldMaskCtx, decltype(&DsFieldMaskCtxDeinit)>(
       DsFieldMaskCtxInit(&required_params), DsFieldMaskCtxDeinit);
-  const auto first_playback = DsFieldMaskProcessSavedFrame(frame_meta, saved_ctx.get());
+  const auto first_playback = hm::fieldmask::ProcessPlayedFrame(frame_meta, saved_ctx.get());
   if (!first_playback.ok()) {
     std::cerr << "Playback could not bind its saved mask: " << first_playback << '\n';
     return 27;
@@ -249,7 +250,7 @@ int main() {
     if (!held.ok())
       return 28;
     auto processing = std::async(std::launch::async, [&] {
-      return DsFieldMaskProcessSavedFrame(frame_meta, saved_ctx.get());
+      return hm::fieldmask::ProcessPlayedFrame(frame_meta, saved_ctx.get());
     });
     const bool independent = processing.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
     held->reset();
@@ -274,7 +275,7 @@ int main() {
     std::promise<void> started;
     auto read = std::async(std::launch::async, [&] {
       started.set_value();
-      return DsFieldMaskProcessSavedFrame(frame_meta, fresh_ctx.get());
+      return hm::fieldmask::ProcessPlayedFrame(frame_meta, fresh_ctx.get());
     });
     started.get_future().wait();
     const bool blocked = read.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout;
@@ -299,7 +300,7 @@ int main() {
     auto stale = std::unique_ptr<DsFieldMaskCtx, decltype(&DsFieldMaskCtxDeinit)>(
         DsFieldMaskCtxInit(&required_params), DsFieldMaskCtxDeinit);
     unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
-    if (!absl::IsAborted(DsFieldMaskProcessSavedFrame(frame_meta, stale.get()))) {
+    if (!absl::IsAborted(hm::fieldmask::ProcessPlayedFrame(frame_meta, stale.get()))) {
       std::cerr << "Playback accepted a mask from a superseded calibration\n";
       return 32;
     }
@@ -361,7 +362,7 @@ int main() {
   }
   frame_meta->source_frame_width = 32;
   const auto wrong_size = DsFieldMaskProcessFrame(nullptr, 0, frame_meta, required_ctx.get(), false);
-  const auto saved_wrong_size = DsFieldMaskProcessSavedFrame(frame_meta, saved_ctx.get());
+  const auto saved_wrong_size = hm::fieldmask::ProcessPlayedFrame(frame_meta, saved_ctx.get());
   frame_meta->source_frame_width = 64;
   if (!absl::IsFailedPrecondition(wrong_size) || !absl::IsFailedPrecondition(saved_wrong_size)) {
     std::cerr << "Required cached mask must reject a frame-size change\n";
@@ -431,7 +432,7 @@ int main() {
   const auto required_rotated = DsFieldMaskProcessFrame(nullptr, 0, rotated_frame_meta, required_ctx.get(), false);
   rotated_frame_meta->pipeline_width = rotated_frame_meta->source_frame_width;
   rotated_frame_meta->pipeline_height = rotated_frame_meta->source_frame_height;
-  const auto saved_rotated = DsFieldMaskProcessSavedFrame(rotated_frame_meta, saved_ctx.get());
+  const auto saved_rotated = hm::fieldmask::ProcessPlayedFrame(rotated_frame_meta, saved_ctx.get());
   if (!absl::IsFailedPrecondition(required_rotated) || saved_rotated.ok()) {
     std::cerr << "Required mask must reject stale output generations\n";
     return 20;
@@ -443,7 +444,7 @@ int main() {
   const auto required_missing = DsFieldMaskProcessFrame(nullptr, 0, frame_meta, required_ctx.get(), false);
   auto missing_ctx = std::unique_ptr<DsFieldMaskCtx, decltype(&DsFieldMaskCtxDeinit)>(
       DsFieldMaskCtxInit(&required_params), DsFieldMaskCtxDeinit);
-  const auto saved_missing = DsFieldMaskProcessSavedFrame(frame_meta, missing_ctx.get());
+  const auto saved_missing = hm::fieldmask::ProcessPlayedFrame(frame_meta, missing_ctx.get());
   fs::rename(tmpdir / "saved-mask.png", mask_path);
   if (!absl::IsFailedPrecondition(required_missing) || !absl::IsNotFound(saved_missing)) {
     std::cerr << "Required mask must reject removal after loading\n";
@@ -497,9 +498,9 @@ int main() {
 
     // The run starts on the mask its launch selected, and on no other.
     const auto playing = context(launch_mask.fingerprint);
-    const auto launch_frame = DsFieldMaskProcessSavedFrame(frame_of(initial_output_generation, {}), playing.get());
+    const auto launch_frame = hm::fieldmask::ProcessPlayedFrame(frame_of(initial_output_generation, {}), playing.get());
     const auto another_mask =
-        DsFieldMaskProcessSavedFrame(frame_of(initial_output_generation, {}), context("another-mask").get());
+        hm::fieldmask::ProcessPlayedFrame(frame_of(initial_output_generation, {}), context("another-mask").get());
     if (!launch_frame.ok() || !absl::IsAborted(another_mask)) {
       std::cerr << "Playback must start on the mask its launch selected: " << launch_frame << ", " << another_mask
                 << '\n';
@@ -522,7 +523,7 @@ int main() {
     // The running context takes the changed output's mask, which is not the
     // file its launch selected, and names the frame's epoch on what it attaches.
     NvDsFrameMeta* turned_frame = frame_of(*turned, "turn");
-    const auto changed = DsFieldMaskProcessSavedFrame(turned_frame, playing.get());
+    const auto changed = hm::fieldmask::ProcessPlayedFrame(turned_frame, playing.get());
     bool attached = changed.ok();
 #ifdef HAS_NVDS_CUSTOMUSERMETA
     const auto* turned_payload =
@@ -536,13 +537,13 @@ int main() {
     }
     // A context's first load is still held to the mask its launch selected.
     const auto restarted =
-        DsFieldMaskProcessSavedFrame(frame_of(*turned, "turn"), context(launch_mask.fingerprint).get());
+        hm::fieldmask::ProcessPlayedFrame(frame_of(*turned, "turn"), context(launch_mask.fingerprint).get());
     if (!absl::IsAborted(restarted)) {
       std::cerr << "A first load must compare the selected mask's fingerprint: " << restarted << '\n';
       return 37;
     }
     // The old output's frames precede the new one's. One that came after has no mask.
-    const auto late = DsFieldMaskProcessSavedFrame(frame_of(initial_output_generation, {}), playing.get());
+    const auto late = hm::fieldmask::ProcessPlayedFrame(frame_of(initial_output_generation, {}), playing.get());
     if (!absl::IsFailedPrecondition(late)) {
       std::cerr << "A frame of the output the run left was given the changed output's mask: " << late << '\n';
       return 38;
@@ -555,10 +556,10 @@ int main() {
     // run's first frame has reached this reader. The pending output has no
     // mask before its publication.
     authorize(*back, "turn-back");
-    const auto in_flight = DsFieldMaskProcessSavedFrame(frame_of(*turned, "turn"), context({}).get());
+    const auto in_flight = hm::fieldmask::ProcessPlayedFrame(frame_of(*turned, "turn"), context({}).get());
     NvDsFrameMeta* ordinary_frame = frame_of(*turned, {});
-    const auto ordinary = DsFieldMaskProcessSavedFrame(ordinary_frame, context({}).get());
-    const auto unpublished = DsFieldMaskProcessSavedFrame(frame_of(*back, "turn-back"), context({}).get());
+    const auto ordinary = hm::fieldmask::ProcessPlayedFrame(ordinary_frame, context({}).get());
+    const auto unpublished = hm::fieldmask::ProcessPlayedFrame(frame_of(*back, "turn-back"), context({}).get());
     bool beside = ordinary.ok();
 #ifdef HAS_NVDS_CUSTOMUSERMETA
     const auto* ordinary_payload =
@@ -576,8 +577,8 @@ int main() {
     // The frame of the epoch that published the mask still does.
     // An authorization whose owner has gone owns nothing.
     authorize(*turned, "owned");
-    const auto owned = DsFieldMaskProcessSavedFrame(frame_of(*turned, {}), context({}).get());
-    const auto published_before = DsFieldMaskProcessSavedFrame(frame_of(*turned, "turn"), context({}).get());
+    const auto owned = hm::fieldmask::ProcessPlayedFrame(frame_of(*turned, {}), context({}).get());
+    const auto published_before = hm::fieldmask::ProcessPlayedFrame(frame_of(*turned, "turn"), context({}).get());
     {
       auto locked = hm::stitching::GameConfigTransactionLock::Acquire(tmpdir);
       if (!locked.ok())
@@ -586,7 +587,7 @@ int main() {
       config["rink"]["stitched_output_pending_owner_process"] = "999999999:1";
       std::ofstream(config_path) << config << '\n';
     }
-    const auto abandoned = DsFieldMaskProcessSavedFrame(frame_of(*turned, {}), context({}).get());
+    const auto abandoned = hm::fieldmask::ProcessPlayedFrame(frame_of(*turned, {}), context({}).get());
     authorize(*back, "turn-back");
     if (!absl::IsAborted(owned) || !published_before.ok() || !abandoned.ok()) {
       std::cerr << "While an authorization for the frame's own output is pending: ordinary playback " << owned
@@ -609,7 +610,7 @@ int main() {
       std::promise<void> started;
       auto read = std::async(std::launch::async, [&] {
         started.set_value();
-        return DsFieldMaskProcessSavedFrame(frame, fresh.get());
+        return hm::fieldmask::ProcessPlayedFrame(frame, fresh.get());
       });
       started.get_future().wait();
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -640,7 +641,7 @@ int main() {
     setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "superseded-calibration", 1);
     const auto disowned_context = context({});
     unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
-    const auto disowned = DsFieldMaskProcessSavedFrame(frame_of(*turned, "turn"), disowned_context.get());
+    const auto disowned = hm::fieldmask::ProcessPlayedFrame(frame_of(*turned, "turn"), disowned_context.get());
     if (!absl::IsAborted(disowned)) {
       std::cerr << "A published epoch's frame was given the mask of a calibration it is not of: " << disowned << '\n';
       return 40;
@@ -661,8 +662,8 @@ int main() {
       if (!artifacts.ok())
         return 41;
       auto answered = std::async(std::launch::async, [&] {
-        unnamed = DsFieldMaskProcessSavedFrame(unnamed_frame, playing.get());
-        renamed = DsFieldMaskProcessSavedFrame(renamed_frame, playing.get());
+        unnamed = hm::fieldmask::ProcessPlayedFrame(unnamed_frame, playing.get());
+        renamed = hm::fieldmask::ProcessPlayedFrame(renamed_frame, playing.get());
       });
       unread = answered.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
       artifacts->reset();
