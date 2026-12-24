@@ -243,7 +243,8 @@ run is reported with none, by both interfaces. A rotation's mask that fails is
 a failed calibration to the analyzer under either stitcher. Without a start
 record the analyzer has no stage to name for it, and the context of a launch
 that plays names none, so its report says `Failed stage: calibration` where
-the window and the supervisor mark "Find the ice surface".
+the window and the supervisor mark "Find the ice surface". The window hands
+the analyzer its own stage only for a runner that sent no launch context.
 
 One record of the rink-mask stage can still come during a rotation's mask on
 an NVIDIA GPU. Where the GPU has no room for the rink model, the stitching
