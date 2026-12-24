@@ -62,6 +62,8 @@ filegroup(
         "ScoreboardBoxCanvas.h",
         "ScoreboardLayoutDialog.cpp",
         "ScoreboardLayoutDialog.h",
+        "ScoreboardTeamsDialog.cpp",
+        "ScoreboardTeamsDialog.h",
         "StitchingStillPreview.cpp",
         "StitchingStillPreview.h",
         "StitchingStillImage.cpp",
@@ -1166,6 +1168,7 @@ cc_library(
         "@yaml-cpp",
         ":scoreboard_camera_dialog",
         ":scoreboard_layout_dialog",
+        ":scoreboard_teams_dialog",
         "//src/libs/scoreboard:layout_frame_eligibility",
     ] + select({
         "//:use_hip": [],
@@ -2221,6 +2224,21 @@ sh_test(
         "//configs:baseline.yaml",
     ],
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+)
+
+cc_library(
+    name = "scoreboard_teams_dialog",
+    srcs = ["ScoreboardTeamsDialog.cpp"],
+    hdrs = ["ScoreboardTeamsDialog.h"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        ":action_icons",
+        "//src/libs/common:user_config",
+        "//src/libs/scoreboard:teams",
+        "@qt//:qt_widgets",
+        "@yaml-cpp",
+    ],
 )
 
 cc_library(

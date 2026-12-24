@@ -218,7 +218,7 @@ cc_library(
     hdrs = ["Scorebug.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = [":analytics_overlay", "//src/libs/scoreboard:placement", "//src/libs/scoreboard:reading_fields"],
+    deps = [":analytics_overlay", "//src/libs/scoreboard:placement", "//src/libs/scoreboard:reading_fields", "//src/libs/scoreboard:teams"],
 )
 
 cc_test(

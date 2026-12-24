@@ -19,6 +19,17 @@ The usual scoreboard position, scale and Show Scoreboard settings still apply.
 At large scales the generated graphic fits within both the picture and the
 GPU drawing budget, including room for penalty rows.
 
+With **Generated graphic** or **Real board and graphic** selected, choose
+**Teams…** to set the Home and Away labels. Use **Add team…** to save a name and
+text color to your team list. The desktop keeps that list in
+`scoreboard-teams.json` beside `defaults.yaml` in its user configuration
+directory. Adding a team saves it there immediately. You can reuse it on
+either side in another game. Confirm the matchup for the next Play, or choose **Save Preset** to keep
+it with this game. Each selection carries its name and color, so playback and
+job export can reproduce the labels without opening the team list. The
+shipped labels are `HOME` and `AWAY`. The reading records continue to identify
+fields by side (`home_score`, `away_score`).
+
 **Readings per second**, beside the layout, is how many readings a second the
 next Play publishes for the generated graphic and the reading records. It
 goes from 1 to the frame rate Program plays the selected recording at, rounded
@@ -48,6 +59,9 @@ live playback in Program or in `_hockeymon/config.yaml`.
 rink:
   scoreboard:
     display: both
+    teams:
+      home: {name: "Falcons", color: "#FFC857"}
+      away: {name: "Ice Bears", color: "#8FDEFF"}
     readings:
       layout: city-national
       per_second: 10

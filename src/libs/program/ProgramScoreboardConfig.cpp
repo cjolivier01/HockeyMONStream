@@ -132,8 +132,11 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
       return absl::FailedPreconditionError("AMD scoreboard requires a saved polygon; select it before playback");
     ProgramScoreboardConfig result;
     result.show_real = real;
-    result.show_generated =
-        visible && recognize && (readings->display == Mode::kGenerated || readings->display == Mode::kBoth);
+    if (visible && recognize && (readings->display == Mode::kGenerated || readings->display == Mode::kBoth)) {
+      if (!readings->teams)
+        return absl::InvalidArgumentError("A generated scoreboard requires rink.scoreboard.teams");
+      result.graphic_teams = readings->teams;
+    }
     result.polygon = {};
     if (polygon.IsNull()) {
       result.corners = ScoreboardCorners::kUnselected;
@@ -234,9 +237,13 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     return absl::InvalidArgumentError(std::string("Invalid Program scoreboard configuration: ") + error.what());
   }
 }
-absl::Status FitCombinedScoreboardPlan(scoreboard::Plan& plan, scoreboard::Position position, double scale) {
-  const auto pair =
-      draw_display::FitScoreboardPair(plan.output_width, plan.output_height, position, scale, plan.width, plan.height);
+absl::Status FitCombinedScoreboardPlan(
+    scoreboard::Plan& plan,
+    scoreboard::Position position,
+    double scale,
+    const scoreboard::Teams& teams) {
+  const auto pair = draw_display::FitScoreboardPair(
+      plan.output_width, plan.output_height, position, scale, plan.width, plan.height, teams);
   if (!pair)
     return absl::InvalidArgumentError("Program output is too small for both scoreboards");
   plan.left = pair->real_left;
@@ -293,9 +300,9 @@ absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
       config.requested_height,
       config.position,
       config.flip,
-      config.show_generated);
-  if (plan.ok() && config.show_generated) {
-    const auto fit = FitCombinedScoreboardPlan(*plan, config.position, config.scale);
+      config.graphic_teams.has_value());
+  if (plan.ok() && config.graphic_teams) {
+    const auto fit = FitCombinedScoreboardPlan(*plan, config.position, config.scale, *config.graphic_teams);
     if (!fit.ok())
       return fit;
   }

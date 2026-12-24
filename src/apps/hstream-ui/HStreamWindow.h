@@ -7,6 +7,7 @@
 #include "src/apps/hstream-ui/ApplicationIdentity.h"
 #include "src/apps/hstream-ui/BackendOptions.h"
 #include "src/apps/hstream-ui/DetectorOptions.h"
+#include "src/apps/hstream-ui/ScoreboardTeamsDialog.h"
 #include "src/apps/hstream-ui/SourceCameraPlayer.h"
 
 #include <QtWidgets/QCheckBox>
@@ -365,6 +366,8 @@ class HStreamWindow : public QMainWindow {
   void failStitchingCalibration(const QString& message);
   void closeStitchingCalibrationDialog();
   void handleScoreboardSelectorOutput(const QString& line);
+  bool scoreboardGraphicSelected() const;
+  void chooseScoreboardTeams();
   QString scoreboardLayout() const;
   void refreshScoreboardLayoutCatalog(const QString& selected);
   void updateScoreboardRinkLayout();
@@ -1122,6 +1125,8 @@ class HStreamWindow : public QMainWindow {
   QDoubleSpinBox* scoreboard_scale_spin_{nullptr};
   double saved_scoreboard_scale_{};
   QComboBox* scoreboard_display_combo_{nullptr};
+  QPushButton* scoreboard_teams_button_{nullptr};
+  hm::ui::ScoreboardTeams scoreboard_teams_, saved_scoreboard_teams_;
   QComboBox* scoreboard_layout_combo_{nullptr};
   QSpinBox* scoreboard_reading_rate_spin_{nullptr};
   int saved_scoreboard_reading_rate_{};

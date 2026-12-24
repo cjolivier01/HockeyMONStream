@@ -2,12 +2,14 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string_view>
 
 #include "hstream/src/libs/gpu/Image.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/scoreboard/ReadingFields.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
+#include "hstream/src/libs/scoreboard/ScoreboardTeams.h"
 #include "yaml-cpp/yaml.h"
 
 namespace hm::scoreboard {
@@ -17,7 +19,9 @@ struct ReadingSettings {
   std::string profile;
   // Readings published a second: rink.scoreboard.readings.per_second, 1 to kMaximumReadingsPerSecond.
   uint64_t per_second;
+  std::optional<Teams> teams; // Generated and Both displays only.
 };
+absl::StatusOr<Teams> ReadScoreboardTeams(const YAML::Node& teams);
 // Refuses, by name, a rate that is not a whole number in that range, and, where a layout is in use, a
 // configuration that still carries the key of the interval this rate replaced: it is not read as an alias.
 absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config);
