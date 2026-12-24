@@ -29,7 +29,11 @@ none, the control goes up to 1000, the reader's own limit: a run publishes no
 more than one reading a frame, whatever it is asked for. A value saved above
 the frame rate stays as saved. **Reset Controls** puts in the account's
 number, or the baseline's 1, as a change: it comes down to the control's
-range, Play uses the number shown and Save Preset keeps it. A saved number
+range, Play uses the number shown and Save Preset keeps it. The display, the
+layout, the position, the scale and the flips do the same: after Reset
+Controls each shows the account's value, or the baseline's, and Play, an
+exported job and Save Preset use what is shown. A position picked by hand is
+saved at once, as before. A saved number
 the reader would refuse, such as 0 or 1001, does not load: the desktop names
 the key and the range and holds Save Preset and Play until `config.yaml` is
 corrected and the game loaded again. The account's defaults

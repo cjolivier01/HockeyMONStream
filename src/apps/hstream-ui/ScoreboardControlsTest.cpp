@@ -261,10 +261,15 @@ int main(int argc, char** argv) {
         "hstream_ui: {video_roles: {center: [_hockeymon/hstream-ui/center/panorama.mp4]}}\n");
     record("games/beside/left.mp4", "50");
     record("games/beside/_hockeymon/hstream-ui/center/panorama.mp4", "25");
-    // A game that saved 30 readings a second of a recording at 60 frames a second.
+    // A game that saved 30 readings a second of a recording at 60 frames a second, and every other control of the
+    // scoreboard away from the baseline's value.
     QDir().mkpath(root.filePath("games/reset/_hockeymon"));
     const auto reset_path = root.filePath("games/reset/_hockeymon/config.yaml");
-    Write(reset_path, "game: {videos: {single: clip.mp4}}\nrink: {scoreboard: {readings: {per_second: 30}}}\n");
+    Write(
+        reset_path,
+        "game: {videos: {single: clip.mp4}}\n"
+        "rink: {scoreboard: {scoreboard_scale: 1.5, position: upper-right, display: both, flip_horizontal: true, "
+        "flip_vertical: true, readings: {layout: eagles, per_second: 30}}}\n");
     record("games/reset/clip.mp4", "60");
     // A game that saved 30 readings a second, for the backend that takes none.
     QDir().mkpath(root.filePath("games/locked/_hockeymon"));
@@ -476,12 +481,19 @@ int main(int argc, char** argv) {
     // Reset Controls puts in the account's readings a second, or the baseline's where the account has none, as a
     // change: the next playback and an exported job take the number shown, as after the browser's Reset Controls.
     auto* reset_controls = Find<QPushButton>(window, "resetCameraButton");
+    auto* position = Find<QComboBox>(window, "scoreboardPositionCombo");
     const auto launched_rate = [](const QStringList& arguments) { return arguments.filter("readings.per_second"); };
+    const auto launched_board = [](const QStringList& arguments) { return arguments.filter("=rink.scoreboard."); };
     select_and_check("reset");
     Check(
         rate->value() == 30 && rate->maximum() == 60 && !save->isEnabled() &&
             launched_rate(HStreamWindowTestAccess::args(window)).isEmpty(),
         "A game's saved readings a second did not load as saved");
+    Check(
+        display->currentData() == "both" && layout->currentData() == "eagles" && scale->value() == 1.5 &&
+            horizontal->isChecked() && vertical->isChecked() && position->currentData() == "upper-right" &&
+            launched_board(HStreamWindowTestAccess::args(window)).isEmpty(),
+        "A game's saved scoreboard settings did not load as saved");
     reset_controls->click();
     Check(
         rate->value() == 1 && rate->maximum() == 60, "Reset Controls did not put in the baseline's readings a second");
@@ -492,6 +504,57 @@ int main(int argc, char** argv) {
             launched_rate(HStreamWindowTestAccess::jobArgs(window)) ==
                 QStringList{"--options=rink.scoreboard.readings.per_second=1"},
         "The readings a second Reset Controls shows are not what the next playback and Save Preset take");
+    // The same for the scoreboard's other controls: each shows the account's value or the baseline's, and that
+    // is what the next playback and an exported job are given.
+    Check(
+        display->currentData() == "real" && layout->currentData() == "@rink" && scale->value() == 1 &&
+            !horizontal->isChecked() && !vertical->isChecked() && position->currentData() == "upper-left",
+        "Reset Controls did not put in the baseline's scoreboard settings");
+    const auto launches = [&](const char* option) {
+      return HStreamWindowTestAccess::args(window).contains(option) &&
+          HStreamWindowTestAccess::jobArgs(window).contains(option);
+    };
+    Check(
+        launches("--options=rink.scoreboard.display=real"),
+        "The display Reset Controls shows is not what the next playback takes");
+    Check(
+        launches("--options=rink.scoreboard.readings.layout=@rink"),
+        "The arena layout Reset Controls shows is not what the next playback takes");
+    Check(
+        launches("--options=rink.scoreboard.scoreboard_scale=1"),
+        "The scale Reset Controls shows is not what the next playback takes");
+    Check(
+        launches("--options=rink.scoreboard.flip_horizontal=false") &&
+            launches("--options=rink.scoreboard.flip_vertical=false"),
+        "The flips Reset Controls shows are not what the next playback takes");
+    Check(
+        launches("--options=rink.scoreboard.position=upper-left"),
+        "The position Reset Controls shows is not what the next playback takes");
+    // With every other control back at what the game saved, the position alone is a change to save and to launch
+    // with. A position the operator picks is saved at once, so only Reset Controls leaves one that is not.
+    display->setCurrentIndex(display->findData("both"));
+    layout->setCurrentIndex(layout->findData("eagles"));
+    scale->setValue(1.5);
+    horizontal->setChecked(true);
+    vertical->setChecked(true);
+    rate->setValue(30);
+    Check(
+        save->isEnabled() &&
+            launched_board(HStreamWindowTestAccess::args(window)) ==
+                QStringList{"--options=rink.scoreboard.position=upper-left"} &&
+            launched_board(HStreamWindowTestAccess::jobArgs(window)) ==
+                QStringList{"--options=rink.scoreboard.position=upper-left"},
+        "The position Reset Controls shows is not a change to save, or is not the only one left");
+    // A position picked now is saved at once, as any pick is, and nothing is left to save or to launch with.
+    Check(
+        QTest::qWaitFor([&] { return !HStreamWindowTestAccess::layoutProbeRunning(window); }),
+        "The scoreboard's frame was never checked");
+    position->setCurrentIndex(position->findData("upper-center"));
+    Check(
+        YAML::LoadFile(reset_path.toStdString())["rink"]["scoreboard"]["position"].as<std::string>("") ==
+                "upper-center" &&
+            !save->isEnabled() && launched_board(HStreamWindowTestAccess::args(window)).isEmpty(),
+        "A position picked after Reset Controls was not saved at once, or left a change behind");
     game->setCurrentIndex(game->findText("one"));
     Check(!manage->isEnabled(), "A new game inherited the previous game's ready state");
     Check(
@@ -901,6 +964,20 @@ int main(int argc, char** argv) {
           YAML::LoadFile(reset_path.toStdString())["rink"]["scoreboard"]["readings"]["per_second"].as<int>(0) == 60 &&
               !account_save->isEnabled() && launched_rate(HStreamWindowTestAccess::args(account)).isEmpty(),
           "Save Preset did not keep the readings a second Reset Controls put in");
+      // It keeps the scoreboard's other controls as Reset Controls put them in, over what the game had saved, and
+      // none of them is left to launch with.
+      const auto kept = YAML::LoadFile(reset_path.toStdString())["rink"]["scoreboard"];
+      Check(
+          kept["display"].as<std::string>("") == "real" && kept["readings"]["layout"].as<std::string>("") == "@rink",
+          "Save Preset did not keep the display and the arena layout Reset Controls put in");
+      Check(
+          kept["scoreboard_scale"].as<double>(0) == 1 && !kept["flip_horizontal"].as<bool>(true) &&
+              !kept["flip_vertical"].as<bool>(true),
+          "Save Preset did not keep the scale and the flips Reset Controls put in");
+      Check(
+          kept["position"].as<std::string>("") == "upper-left" &&
+              launched_board(HStreamWindowTestAccess::args(account)).isEmpty(),
+          "Save Preset did not keep the position Reset Controls put in");
     }
     {
       // The account's defaults are read when a window is built. A number there that the reader would refuse stops

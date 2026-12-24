@@ -12118,6 +12118,10 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     if (!isCalibrationRun() && flip.check && flip.check->isChecked() != flip.saved)
       args << QString("--options=rink.scoreboard.%1=%2").arg(flip.key, flip.check->isChecked() ? "true" : "false");
   }
+  // A position the operator picks is saved at once. One that Reset Controls put in is not, and goes as an option.
+  if (!isCalibrationRun() && scoreboard_position_combo_ &&
+      scoreboard_position_combo_->currentData().toString() != saved_scoreboard_position_)
+    args << "--options=rink.scoreboard.position=" + scoreboard_position_combo_->currentData().toString();
   if (!calibration_only && !backend_.isHockeyMon() && scoreboard_display_combo_) {
     const QString mode = scoreboard_display_combo_->currentData().toString();
     if (mode != saved_scoreboard_display_)
@@ -18689,6 +18693,8 @@ void HStreamWindow::requestScoreboardSelection() {
 void HStreamWindow::changeScoreboardPosition() {
   if (!scoreboard_position_combo_ || !scoreboard_position_combo_->isEnabled())
     return;
+  // Either way out, the position shown is the saved one again: one that Reset Controls put in is no longer a change.
+  const auto settled = qScopeGuard([this] { updatePresetDirtyState(); });
   const QString position = scoreboard_position_combo_->currentData().toString();
   const fs::path directory(gameDirectory(game_id_edit_->text().trimmed()).toStdString());
   absl::Status status;
@@ -21835,13 +21841,23 @@ void HStreamWindow::resetCameraControls() {
   }
   if (!pipeline_running) {
     loaded_projection_framing_ = default_projection_framing_;
-    // The reload shows the account's readings a second, or the baseline's, and takes that number for the saved
-    // one. The game's saved number stays the one a change is measured against, so that Play, an exported job and
-    // Save Preset use the number shown, as after the browser's Reset Controls. The range goes back to the one the
-    // saved number has, and a number above it comes down to it.
+    // The reload shows the account's scoreboard settings, or the baseline's, and takes each for the saved one.
+    // What the game saved stays what a change is measured against, so that Play, an exported job and Save Preset
+    // use what the row shows, as after the browser's Reset Controls. The range of the readings a second goes back
+    // to the one the saved number has, and a number above it comes down to it.
     const int saved_reading_rate = saved_scoreboard_reading_rate_;
+    const QString saved_display = saved_scoreboard_display_, saved_layout = saved_scoreboard_layout_;
+    const QString saved_position = saved_scoreboard_position_;
+    const double saved_scale = saved_scoreboard_scale_;
+    const bool saved_flips[] = {scoreboard_flips_[0].saved, scoreboard_flips_[1].saved};
     loadRinkLevelingControls(baseline_config_);
     saved_scoreboard_reading_rate_ = saved_reading_rate;
+    saved_scoreboard_display_ = saved_display;
+    saved_scoreboard_layout_ = saved_layout;
+    saved_scoreboard_position_ = saved_position;
+    saved_scoreboard_scale_ = saved_scale;
+    scoreboard_flips_[0].saved = saved_flips[0];
+    scoreboard_flips_[1].saved = saved_flips[1];
     updateScoreboardReadingRateRange();
     if (projection_auto_fov_check_)
       projection_auto_fov_check_->setChecked(default_projection_framing_.auto_fov);
@@ -22050,6 +22066,7 @@ void HStreamWindow::captureSavedControlState() {
   saved_scoreboard_scale_ = scoreboard_scale_spin_->value();
   for (auto& flip : scoreboard_flips_)
     flip.saved = flip.check->isChecked();
+  saved_scoreboard_position_ = scoreboard_position_combo_->currentData().toString();
   storeProjectionParameterControls();
   saved_camera_controls_.clear();
   for (const auto& [id, default_value] : camera_defaults_) {
@@ -22132,6 +22149,7 @@ void HStreamWindow::updatePresetDirtyState() {
        scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_);
   bool dirty = readings_dirty || saved_output_label_ != output_label_edit_->text() || scoreboard_flip_dirty ||
       (scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != saved_scoreboard_scale_) ||
+      (scoreboard_position_combo_ && scoreboard_position_combo_->currentData() != saved_scoreboard_position_) ||
       defaults_reset_pending_ || defaults_save_retry_ || retry_required ||
       saved_auto_input_lens_frozen_ != autoInputLensFrozen() || detectorSelectionChanged() ||
       (tiled_detection_check_ && tiled_detection_check_->isChecked() != saved_tiled_detection_) ||
@@ -23349,6 +23367,15 @@ bool HStreamWindow::applySavedControlConfig(
   for (const auto& flip : scoreboard_flips_) {
     if (flip.check && flip.check->isChecked() != flip.saved)
       config["rink"]["scoreboard"][flip.key] = flip.check->isChecked();
+  }
+  // Only Reset Controls leaves a position that is not saved yet. It is written as a change of it is.
+  if (scoreboard_position_combo_ && scoreboard_position_combo_->currentData() != saved_scoreboard_position_) {
+    config["rink"]["scoreboard"]["position"] = scoreboard_position_combo_->currentData().toString().toStdString();
+    for (const char* key : {"scoreboard-position", "scoreboard_position"}) {
+      remove_yaml_path(config, {"pipeline", "hmplaycropper", key});
+      for (const char* bag : {"properties", "private-properties"})
+        remove_yaml_path(config, {"pipeline", "hmplaycropper", bag, key});
+    }
   }
   if (!backend_.isHockeyMon() && scoreboard_layout_combo_) {
     if (scoreboard_display_combo_->currentData() != saved_scoreboard_display_)
