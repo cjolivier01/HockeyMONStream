@@ -20,13 +20,19 @@ At large scales the generated graphic fits within both the picture and the
 GPU drawing budget, including room for penalty rows.
 
 With **Generated graphic** or **Real board and graphic** selected, choose
-**Teams…** to set the Home and Away labels. Use **Add team…** to save a name and
-text color to your team list. The desktop keeps that list in
-`scoreboard-teams.json` beside `defaults.yaml` in its user configuration
-directory. Adding a team saves it there immediately. You can reuse it on
+**Teams…** to set the Home and Away labels. Use **Add team…** to save a name,
+text color and optional PNG or JPEG logo to your team list. The logo is
+normalized to at most 128 by 128 pixels and appears immediately left of the
+team name on the generated scoreboard. **Remove logo** clears it from the entry.
+The desktop keeps that list in `scoreboard-teams.json` beside `defaults.yaml`
+in its user configuration directory. Choose an entry under **Saved team** to
+rename it or change its color or logo with **Edit team…**, or remove the entry
+with **Delete team…** after confirmation. These catalog changes save
+immediately, even if you cancel the outer dialog, and do not change team
+snapshots already saved in games or Defaults. You can reuse a saved team on
 either side in another game. Confirm the matchup for the next Play, or choose
-**Save Preset** to keep it with this game. A changed side saves its name and
-color together, not a link to the team list. The sides inherit independently:
+**Save Preset** to keep it with this game. A changed side saves its name, color
+and logo together, not a link to the team list. The sides inherit independently:
 saving a new Home team leaves Away following the account's Defaults if the
 game hasn't overridden Away. In **Defaults**, selecting the generic choice
 removes that side's override. The shipped labels are `HOME` and `AWAY`. The

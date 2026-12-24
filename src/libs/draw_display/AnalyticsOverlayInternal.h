@@ -21,6 +21,7 @@ cudaError_t Raster(
     const uint32_t* references,
     uint32_t tile_count,
     const uint8_t* atlas,
+    const uint8_t* sprites,
     float coordinate_per_pixel_x,
     float coordinate_per_pixel_y,
     cudaStream_t stream);

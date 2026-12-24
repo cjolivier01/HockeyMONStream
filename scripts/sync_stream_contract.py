@@ -716,9 +716,11 @@ def scoreboard_team_editor(root, qt):
     maximum = re.search(r"kMaximumTeamNameLength = (\d+);", team_header)
     punctuation = re.search(r'std::string_view\("([^"\n]+)"\)\.find\(c\)', team_header)
     limit = re.search(r"kMaximumTeams = (\d+);", team_dialog)
+    icon_side = re.search(r"kMaximumTeamIconSide = (\d+);", team_header)
+    icon_base64 = re.search(r"kMaximumTeamIconBase64Length = (\d+);", team_header)
     refusals = dict(
         re.findall(
-            r'if \(!scoreboard::ValidTeam(Name|Color)\([^;]+?\n\s*return (?:QString\(\s*)?"([^"]+)"',
+            r'if \(!scoreboard::ValidTeam(Name|Color|Icon)\([^;]+?\n\s*return (?:QString\(\s*)?"([^"]+)"',
             team_dialog,
         )
     )
@@ -728,15 +730,17 @@ def scoreboard_team_editor(root, qt):
         r'scoreboard_teams_button_->setToolTip\(\s*"([^"]+)"\);',
         qt,
     )
-    if not all((button, maximum, punctuation, limit)) or set(refusals) != {
+    if not all((button, maximum, punctuation, limit, icon_side, icon_base64)) or set(refusals) != {
         "Name",
         "Color",
+        "Icon",
     }:
         raise ValueError("Review the native scoreboard Teams dialog")
     refusals["Name"] = refusals["Name"].replace("%1", maximum[1])
     patterns = {
         "name": rf"[A-Za-z0-9][A-Za-z0-9{re.escape(punctuation[1])}]{{0,{int(maximum[1]) - 1}}}(?<! )",
         "color": r"#[0-9A-Fa-f]{6}",
+        "icon": rf"[A-Za-z0-9_-]{{0,{int(icon_base64[1])}}}",
     }
     return (
         {
@@ -745,6 +749,8 @@ def scoreboard_team_editor(root, qt):
             "label": button[2],
             "description": button[4],
             "limit": int(limit[1]),
+            "icon_side": int(icon_side[1]),
+            "icon_base64_limit": int(icon_base64[1]),
         },
         patterns,
         refusals,

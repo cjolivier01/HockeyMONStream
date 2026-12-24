@@ -22,6 +22,8 @@ constexpr Color kHome{.26F, .86F, .94F, 1};
 constexpr Color kAway{1, .48F, .41F, 1};
 constexpr float kTeamsWidth = 212;
 constexpr float kNameSize = 21;
+constexpr float kIconWidth = 28;
+constexpr float kIconSize = 24;
 constexpr float kClockWidth = 142;
 constexpr float kRowHeight = 38;
 constexpr float kPenaltyHeight = 23;
@@ -35,7 +37,8 @@ constexpr float kFullHeight = kCoreHeight + (kVisiblePenaltyRows + 1) * kPenalty
 // shots, scores and the clock together when either name needs more cells.
 float ExtraNameWidth(const scoreboard::Teams& labels) {
   const int length = std::max(labels.home.name.size(), labels.away.name.size());
-  return std::max(0, length - 4) * (kNameSize * 2 / 3);
+  const float icons = labels.home.icon || labels.away.icon ? kIconWidth : 0;
+  return std::max(0, length - 4) * (kNameSize * 2 / 3) + icons;
 }
 
 Color NameColor(uint32_t rgb) {
@@ -250,6 +253,15 @@ bool AppendScorebug(
   const auto text = [&](float x, float y, float size, std::string_view value, Color color, TextWeight weight) {
     ok = commands->AddText(bounds.x + x * zoom, bounds.y + y * zoom, size * zoom, value, color, weight) && ok;
   };
+  const auto image = [&](float x, float y, float w, float h, const std::shared_ptr<const scoreboard::TeamIcon>& icon) {
+    ok = commands->AddImage(
+             bounds.x + x * zoom,
+             bounds.y + y * zoom,
+             bounds.x + (x + w) * zoom,
+             bounds.y + (y + h) * zoom,
+             {icon->rgba.data(), icon->width, icon->height, icon}) &&
+        ok;
+  };
   const auto bold = TextWeight::kBold;
   const auto regular = TextWeight::kRegular;
   fill(0, 0, board_w, board_h, kNavy);
@@ -265,7 +277,14 @@ bool AppendScorebug(
     const auto name_color = NameColor(label.rgb);
     const auto tint = side == 0 ? Color{.09F, .22F, .29F, 1} : Color{.24F, .15F, .20F, 1};
     fill(5, y, 66 + extra, row_h, ContrastPlate(name_color).value_or(tint));
-    text(12, mid - 11, kNameSize, label.name, name_color, bold);
+    if (label.icon) {
+      const float w =
+          label.icon->width >= label.icon->height ? kIconSize : kIconSize * label.icon->width / label.icon->height;
+      const float h =
+          label.icon->height >= label.icon->width ? kIconSize : kIconSize * label.icon->height / label.icon->width;
+      image(10 + (kIconSize - w) / 2, mid - h / 2, w, h, label.icon);
+    }
+    text(12 + (label.icon ? kIconWidth : 0), mid - 11, kNameSize, label.name, name_color, bold);
     if (!shots[side].empty()) {
       text(82 + extra, mid - 8, 15, "SOG", kMuted, regular);
       text(114 + extra, mid - 9, 17, shots[side], kIce, bold);

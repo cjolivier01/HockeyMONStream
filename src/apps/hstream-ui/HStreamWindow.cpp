@@ -4195,7 +4195,7 @@ std::optional<std::pair<int, int>> program_frame_rate(
   return std::nullopt;
 }
 
-// Compare each team as a name/color pair before the per-leaf Defaults diff, regardless of YAML string tags.
+// Compare each complete team snapshot before the per-leaf Defaults diff, regardless of YAML string tags.
 void compare_scoreboard_team_defaults(YAML::Node values, YAML::Node reference) {
   auto board = map_value(map_value(values, "rink"), "scoreboard");
   const auto sides = map_value(board, "teams");
@@ -4212,13 +4212,15 @@ void compare_scoreboard_team_defaults(YAML::Node values, YAML::Node reference) {
     if (effective[i] == generic[i]) {
       row.remove("name");
       row.remove("color");
+      row.remove("icon");
     } else {
       hm::ui::WriteScoreboardTeam(board, side, effective[i]);
-      // Keep both leaves even when one still matches the baseline. Other keys compare as before.
+      // Keep all three leaves even when one still matches the baseline. Other keys compare as before.
       auto base_row = map_value(map_value(base, "teams"), side);
       if (base_row.IsMap()) {
         base_row.remove("name");
         base_row.remove("color");
+        base_row.remove("icon");
       }
     }
   }
@@ -7537,7 +7539,7 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   scoreboard_display_combo_->addItem("Hide scoreboard", "none");
   scoreboard_teams_button_ = new QPushButton(action_icon(ActionIcon::Players), "Teams…");
   scoreboard_teams_button_->setObjectName("scoreboardTeamsButton");
-  scoreboard_teams_button_->setToolTip("Choose the Home and Away names and colors on the generated scoreboard.");
+  scoreboard_teams_button_->setToolTip("Choose the Home and Away names, colors and optional logos on the generated scoreboard.");
   readings_row->addWidget(scoreboard_teams_button_);
   connect(scoreboard_teams_button_, &QPushButton::clicked, this, &HStreamWindow::chooseScoreboardTeams);
   scoreboard_layout_combo_ = add_choice(
@@ -12177,7 +12179,8 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
         if (!job_export && scoreboard_teams_[i] == saved_scoreboard_teams_[i])
           continue;
         const QString prefix = QString("--options=rink.scoreboard.teams.%1.").arg(hm::ui::kScoreboardSides[i]);
-        args << prefix + "name=" + scoreboard_teams_[i].name << prefix + "color=" + scoreboard_teams_[i].color;
+        args << prefix + "name=" + scoreboard_teams_[i].name << prefix + "color=" + scoreboard_teams_[i].color
+             << prefix + "icon=" + scoreboard_teams_[i].icon;
       }
     }
   }

@@ -98,9 +98,28 @@ cc_test(
 
 cc_library(
     name = "teams",
-    hdrs = ["ScoreboardTeams.h"],
+    srcs = ["TeamIconCodec.cpp"],
+    hdrs = [
+        "ScoreboardTeams.h",
+        "TeamIconCodec.h",
+    ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status:statusor",
+        "@opencv_linux//:opencv",
+    ],
+)
+
+cc_test(
+    name = "team_icon_codec_test",
+    srcs = ["TeamIconCodecTest.cpp"],
+    deps = [
+        ":readings",
+        ":teams",
+        "@opencv_linux//:opencv",
+        "@yaml-cpp",
+    ],
 )
 
 cc_library(

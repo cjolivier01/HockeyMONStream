@@ -231,6 +231,9 @@ void Pixels(bool packed) {
   commands.AddDisc(136, 102, 7, {1, 0, 1, .9F});
   commands.AddTriangle(78, 45, 126, 45, 126, 93, {0, 1, 0, .5F});
   commands.AddTriangle(78, 45, 78, 93, 126, 93, {0, 1, 0, .5F});
+  auto sprite = std::make_shared<std::vector<uint8_t>>(
+      std::vector<uint8_t>{255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 255, 255, 255, 0});
+  Check(commands.AddImage(24, 4, 34, 14, {sprite->data(), 2, 2, sprite}), "GL sprite rejected");
   const auto expected = CudaReference(commands, width, height, packed, original, pitch);
   a::GlCompositor renderer;
   target.Upload(original, pitch);
@@ -265,7 +268,7 @@ void Pixels(bool packed) {
   Check(renderer.Render(width, height, retained).drawn, "GL second render failed");
   Check(target.Read() == actual, "GL repeat is nondeterministic");
   Check(
-      renderer.counters().atlas_uploads == 1 && renderer.counters().buffer_allocations == 4, "GL resources recreated");
+      renderer.counters().atlas_uploads == 2 && renderer.counters().buffer_allocations == 4, "GL resources recreated");
   std::cout << "gl_pixels format=" << (packed ? "rgb10a2" : "rgba8") << " native_cuda_channel_max_error=" << maximum
             << " changed=" << changed << " cached_atlas=1 pitched_read_guards=1 deterministic=1\n";
 }

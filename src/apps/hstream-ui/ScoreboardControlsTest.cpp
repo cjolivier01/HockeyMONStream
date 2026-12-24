@@ -24,6 +24,7 @@
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QDialogButtonBox>
+#include <QtWidgets/QFileDialog>
 #include <QtWidgets/QLayout>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QScrollBar>
@@ -169,8 +170,8 @@ struct HStreamWindowTestAccess {
     const bool disabled = !window.scoreboard_scale_spin_->isEnabled() &&
         !window.scoreboard_display_combo_->isEnabled() && !window.scoreboard_layout_combo_->isEnabled() &&
         !window.scoreboard_reading_rate_spin_->isEnabled() && !window.scoreboard_teams_button_->isEnabled() &&
-        !window.scoreboard_manage_layouts_->isEnabled() &&
-        !window.scoreboard_flips_[0].check->isEnabled() && !window.scoreboard_flips_[1].check->isEnabled();
+        !window.scoreboard_manage_layouts_->isEnabled() && !window.scoreboard_flips_[0].check->isEnabled() &&
+        !window.scoreboard_flips_[1].check->isEnabled();
     process.kill();
     const bool stopped = process.waitForFinished(5000);
     window.pipeline_process_ = original;
@@ -223,6 +224,31 @@ void OpenDialog(QPushButton* opener, const char* id, Visit visit) {
   if (error)
     std::rethrow_exception(error);
   Check(visited, "Button did not open its dialog");
+}
+
+void ChooseLogo(QPushButton* opener, const QString& path) {
+  QObject guard;
+  bool visited = false;
+  QTimer poll;
+  QObject::connect(&poll, &QTimer::timeout, &guard, [&] {
+    auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+    if (!dialog || visited)
+      return;
+    dialog->setDirectory(QFileInfo(path).absolutePath());
+    auto* filename = dialog->findChild<QLineEdit*>("fileNameEdit");
+    Check(filename != nullptr, "Logo file name field is missing");
+    filename->setText(QFileInfo(path).fileName());
+    visited = true;
+    QMetaObject::invokeMethod(dialog, "accept");
+  });
+  QTimer::singleShot(5000, &guard, [&] {
+    if (auto* modal = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+      modal->reject();
+  });
+  poll.start(10);
+  opener->click();
+  poll.stop();
+  Check(visited, "Logo file chooser did not open");
 }
 
 QPushButton* DialogButton(QDialog& dialog, QDialogButtonBox::StandardButton button) {
@@ -314,8 +340,9 @@ void TestLayoutExport(HStreamWindow& window, const QTemporaryDir& root) {
   config["rink"]["scoreboard"]["readings"].remove("catalog");
   const auto replaced = QByteArray::fromStdString(YAML::Dump(config));
   Write(file, replaced);
-  Check(!HStreamWindowTestAccess::save(window) && Read(file) == replaced,
-        "A catalog-dependent save ignored changed game catalog ownership");
+  Check(
+      !HStreamWindowTestAccess::save(window) && Read(file) == replaced,
+      "A catalog-dependent save ignored changed game catalog ownership");
   HStreamWindowTestAccess::reload(window);
   Check(HStreamWindowTestAccess::save(window), "Reload did not adopt the account catalog");
   Find<QPushButton>(window, "resetCameraButton")->click();
@@ -374,6 +401,10 @@ void TestTeams(HStreamWindow& window, const QTemporaryDir& root) {
   screenshot(window, "qt-scoreboard-teams-footer.png");
   const QString club = "Bears (U18) & O'Neil";
   const auto external = R"({"version":1,"teams":[{"name":"007","color":"#F0F7FF"}]})";
+  const auto logo = root.filePath("team-logo.png");
+  QImage logoImage(2, 1, QImage::Format_RGBA8888);
+  logoImage.fill(QColor("#12AB34"));
+  Check(logoImage.save(logo, "PNG"), "Cannot create team logo fixture");
   OpenDialog(teams, "scoreboardTeamsDialog", [&](QDialog& picker) {
     auto* home = Find<QComboBox>(picker, "scoreboardHomeTeam");
     auto* away = Find<QComboBox>(picker, "scoreboardAwayTeam");
@@ -423,6 +454,85 @@ void TestTeams(HStreamWindow& window, const QTemporaryDir& root) {
           "Catalog accepted a case-insensitive duplicate");
       DialogButton(popup, QDialogButtonBox::Cancel)->click();
     });
+    auto* managed = Find<QComboBox>(picker, "scoreboardCatalogTeam");
+    auto* edit = Find<QPushButton>(picker, "scoreboardEditTeamButton");
+    auto* remove = Find<QPushButton>(picker, "scoreboardDeleteTeamButton");
+    Check(
+        managed->count() == 2 && edit->isEnabled() && remove->isEnabled() && !edit->icon().isNull() &&
+            !remove->icon().isNull(),
+        "Saved teams did not offer Edit and Delete");
+    OpenDialog(add, "scoreboardAddTeamDialog", [&](QDialog& popup) {
+      Find<QLineEdit>(popup, "scoreboardTeamName")->setText("Temporary");
+      Find<QLineEdit>(popup, "scoreboardTeamColor")->setText("#010203");
+      ChooseLogo(Find<QPushButton>(popup, "scoreboardTeamIconChoose"), logo);
+      Check(!Find<QLabel>(popup, "scoreboardTeamIconPreview")->pixmap().isNull(), "Chosen logo did not preview");
+      screenshot(popup, "qt-scoreboard-team-logo-editor.png");
+      DialogButton(popup, QDialogButtonBox::Save)->click();
+    });
+    Check(managed->currentData() == "Temporary", "Adding a team did not select it for catalog editing");
+    home->setCurrentIndex(home->findData("Temporary"));
+    const auto hasTeam = [&](const QString& name, const QString& color) {
+      const auto teams = QJsonDocument::fromJson(Read(catalog)).object()["teams"].toArray();
+      return std::any_of(teams.begin(), teams.end(), [&](const auto& entry) {
+        const auto team = entry.toObject();
+        return team["name"].toString() == name && team["color"].toString() == color;
+      });
+    };
+    const auto savedIcon = [&](const QString& name) {
+      const auto teams = QJsonDocument::fromJson(Read(catalog)).object()["teams"].toArray();
+      for (const auto& entry : teams)
+        if (entry.toObject()["name"].toString() == name)
+          return entry.toObject()["icon"].toString();
+      return QString();
+    };
+    const auto importedIcon = savedIcon("Temporary");
+    Check(
+        !importedIcon.isEmpty() && !importedIcon.contains('=') && !importedIcon.contains('+') &&
+            !importedIcon.contains('/'),
+        "Team logo was not stored as unpadded base64url");
+    const auto beforeEdit = Read(catalog);
+    OpenDialog(edit, "scoreboardEditTeamDialog", [&](QDialog& popup) {
+      auto* name = Find<QLineEdit>(popup, "scoreboardTeamName");
+      auto* color = Find<QLineEdit>(popup, "scoreboardTeamColor");
+      Check(name->text() == "Temporary" && color->text() == "#010203", "Edit did not load the selected team");
+      name->setText(club.toUpper());
+      DialogButton(popup, QDialogButtonBox::Save)->click();
+      Check(
+          popup.isVisible() && Read(catalog) == beforeEdit &&
+              Find<QLabel>(popup, "scoreboardEditTeamStatus")->text().contains("already saved"),
+          "Renaming a team accepted another team's name");
+      name->setText("Replacement");
+      color->setText("#13579b");
+      DialogButton(popup, QDialogButtonBox::Save)->click();
+    });
+    Check(
+        managed->currentData() == "Replacement" && hasTeam("Replacement", "#13579B") &&
+            !hasTeam("Temporary", "#010203") && savedIcon("Replacement") == importedIcon &&
+            home->currentData() == "Temporary" && home->currentData(Qt::UserRole + 1) == "#010203" &&
+            home->currentData(Qt::UserRole + 2) == importedIcon && home->currentText().contains("(current)"),
+        "Editing the catalog did not preserve the matchup snapshot");
+    OpenDialog(edit, "scoreboardEditTeamDialog", [&](QDialog& popup) {
+      auto* removeLogo = Find<QPushButton>(popup, "scoreboardTeamIconRemove");
+      auto* preview = Find<QLabel>(popup, "scoreboardTeamIconPreview");
+      Check(removeLogo->isEnabled(), "Remove logo was disabled with a saved logo");
+      removeLogo->click();
+      Check(preview->text() == "None", ("Preview text was " + preview->text()).toLatin1().constData());
+      DialogButton(popup, QDialogButtonBox::Save)->click();
+    });
+    Check(
+        savedIcon("Replacement").isEmpty() && home->currentData(Qt::UserRole + 2) == importedIcon,
+        "Removing a catalog logo changed the matchup snapshot");
+    OpenDialog(remove, "scoreboardDeleteTeamConfirmation", [&](QDialog& prompt) {
+      Find<QPushButton>(prompt, "scoreboardDeleteTeamCancel")->click();
+    });
+    Check(hasTeam("Replacement", "#13579B"), "Cancelling Delete removed the team");
+    OpenDialog(remove, "scoreboardDeleteTeamConfirmation", [&](QDialog& prompt) {
+      Find<QPushButton>(prompt, "scoreboardDeleteTeamConfirm")->click();
+    });
+    Check(
+        managed->count() == 2 && !hasTeam("Replacement", "#13579B") && home->currentData() == "Temporary" &&
+            home->currentData(Qt::UserRole + 1) == "#010203" && home->currentText().contains("(current)"),
+        "Deleting the catalog entry changed the matchup or another team");
     home->setCurrentIndex(home->findData(club));
     away->setCurrentIndex(away->findData("007"));
     screenshot(picker, "qt-scoreboard-teams-dialog.png");
@@ -437,8 +547,10 @@ void TestTeams(HStreamWindow& window, const QTemporaryDir& root) {
   const QStringList draft{
       prefix + "home.name=" + club,
       prefix + "home.color=#D048AB",
+      prefix + "home.icon=",
       prefix + "away.name=007",
-      prefix + "away.color=#F0F7FF"};
+      prefix + "away.color=#F0F7FF",
+      prefix + "away.icon="};
   Check(
       save->isEnabled() && Read(path) == config && teamArgs(HStreamWindowTestAccess::args(window)) == draft &&
           teamArgs(HStreamWindowTestAccess::jobArgs(window)) == draft,
@@ -451,8 +563,9 @@ void TestTeams(HStreamWindow& window, const QTemporaryDir& root) {
   const auto rows = stored["rink"]["scoreboard"]["teams"];
   Check(
       rows["home"]["name"].Scalar() == club.toStdString() && rows["home"]["color"].Scalar() == "#D048AB" &&
-          rows["away"]["name"].Scalar() == "007" && rows["away"]["name"].Tag() == "tag:yaml.org,2002:str" &&
-          rows["away"]["color"].Scalar() == "#F0F7FF",
+          rows["home"]["icon"].Scalar().empty() && rows["away"]["name"].Scalar() == "007" &&
+          rows["away"]["name"].Tag() == "tag:yaml.org,2002:str" && rows["away"]["color"].Scalar() == "#F0F7FF" &&
+          rows["away"]["icon"].Tag() == "tag:yaml.org,2002:str" && rows["away"]["icon"].Scalar().empty(),
       "Game YAML did not snapshot both names and colors as strings");
   const auto job = stored["hstream_ui"]["job"]["arguments"].as<std::vector<std::string>>();
   for (const auto& option : draft)
@@ -476,12 +589,15 @@ void TestTeams(HStreamWindow& window, const QTemporaryDir& root) {
     Check(
         home->currentData() == club && home->currentData(Qt::UserRole + 1) == "#D048AB" &&
             Find<QComboBox>(picker, "scoreboardAwayTeam")->currentData() == "007" &&
-            !Find<QPushButton>(picker, "scoreboardAddTeamButton")->isEnabled(),
+            !Find<QPushButton>(picker, "scoreboardAddTeamButton")->isEnabled() &&
+            !Find<QPushButton>(picker, "scoreboardEditTeamButton")->isEnabled() &&
+            !Find<QPushButton>(picker, "scoreboardDeleteTeamButton")->isEnabled(),
         "An unreadable catalog changed the saved matchup or allowed an overwrite");
     DialogButton(picker, QDialogButtonBox::Ok)->click();
   });
-  Check(teamArgs(HStreamWindowTestAccess::jobArgs(window)) == draft,
-        "Re-exporting an unchanged matchup did not freeze both teams");
+  Check(
+      teamArgs(HStreamWindowTestAccess::jobArgs(window)) == draft,
+      "Re-exporting an unchanged matchup did not freeze both teams");
   Check(
       !save->isEnabled() && teamArgs(HStreamWindowTestAccess::args(window)).isEmpty() && Read(catalog) == "not JSON",
       "A saved matchup still depends on the team catalog");
@@ -1038,8 +1154,9 @@ int main(int argc, char** argv) {
     const auto invalid_uri = QByteArray::fromStdString(YAML::Dump(imported));
     Write(config_path, invalid_uri);
     HStreamWindowTestAccess::reload(window);
-    Check(!HStreamWindowTestAccess::save(window) && Read(config_path) == invalid_uri,
-          "A relative file URI was treated as a bundled layout");
+    Check(
+        !HStreamWindowTestAccess::save(window) && Read(config_path) == invalid_uri,
+        "A relative file URI was treated as a bundled layout");
     layout->setCurrentIndex(layout->findData("eagles"));
     Check(save->isEnabled() && HStreamWindowTestAccess::save(window), "Choosing Eagles did not repair file:eagles");
     HStreamWindowTestAccess::reload(window);
@@ -1149,8 +1266,9 @@ int main(int argc, char** argv) {
     const auto factoryVallco = layout->findData("vallco");
     Check(factoryVallco >= 0 && layout->itemText(factoryVallco) == "Vallco", "Vallco factory layout unavailable");
     const auto factoryBlaine = layout->findData("blaine-super-rink-1");
-    Check(factoryBlaine >= 0 && layout->itemText(factoryBlaine) == "Blaine Super Rink #1",
-          "Blaine Super Rink #1 factory layout unavailable");
+    Check(
+        factoryBlaine >= 0 && layout->itemText(factoryBlaine) == "Blaine Super Rink #1",
+        "Blaine Super Rink #1 factory layout unavailable");
     // A library that saved a layout as "sharks-ice" before a package shipped Sharks Ice under that identifier
     // keeps it beside the factory layout. The two names differ, so neither needs a mark; a personal layout
     // that has the factory layout's name gets one.
@@ -1216,13 +1334,14 @@ int main(int argc, char** argv) {
         "Managed game override did not survive reload");
     const auto effectiveRoot = root.filePath("installed/configs");
     Check(QDir().mkpath(effectiveRoot + "/scoreboard-layouts"), "Cannot create installed layouts");
-    Write(effectiveRoot + "/scoreboard-layouts/vallco.json",
-          R"({"schema":"hstream-scoreboard-layout-v1","name":"Vallco North","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}})");
+    Write(
+        effectiveRoot + "/scoreboard-layouts/vallco.json",
+        R"({"schema":"hstream-scoreboard-layout-v1","name":"Vallco North","size":[24,44],"fields":{"period":{"number":{"digits":[[0,0,24,44]]}}}})");
     const auto originalRoot = HStreamWindowTestAccess::replaceConfigRoot(window, effectiveRoot);
-    Check(layout->itemText(layout->findData("vallco")) == "Vallco North" &&
-              layout->findData("blaine-super-rink-1") < 0 && layout->currentData() == "managed:vallco" &&
-              layout->currentText() == "Vallco",
-          "The installed layout list lost a local name, a deletion or the selected personal layout");
+    Check(
+        layout->itemText(layout->findData("vallco")) == "Vallco North" && layout->findData("blaine-super-rink-1") < 0 &&
+            layout->currentData() == "managed:vallco" && layout->currentText() == "Vallco",
+        "The installed layout list lost a local name, a deletion or the selected personal layout");
     layout->setCurrentIndex(layout->findData("vallco"));
     bool reloaded = false;
     QTimer::singleShot(0, &window, [&] {
@@ -1235,9 +1354,10 @@ int main(int argc, char** argv) {
       editor->reject();
     });
     HStreamWindowTestAccess::openLayoutEditor(window);
-    Check(reloaded && layout->findData("north") >= 0 && layout->currentData() == "vallco" &&
-              layout->currentText().contains("unavailable"),
-          "Dismissing the reloaded editor lost the pending Program selection or the newly installed arena");
+    Check(
+        reloaded && layout->findData("north") >= 0 && layout->currentData() == "vallco" &&
+            layout->currentText().contains("unavailable"),
+        "Dismissing the reloaded editor lost the pending Program selection or the newly installed arena");
     HStreamWindowTestAccess::replaceConfigRoot(window, originalRoot);
     HStreamWindowTestAccess::defaults(window);
     Check(
@@ -1283,9 +1403,10 @@ int main(int argc, char** argv) {
       auto* python_save = Find<QPushButton>(python_window, "savePresetButton");
       python_game->setCurrentIndex(python_game->findText("teams"));
       auto* python_teams = Find<QPushButton>(python_window, "scoreboardTeamsButton");
-      Check(!python_teams->isHidden() && !python_teams->isEnabled() &&
-                HStreamWindowTestAccess::args(python_window).filter("rink.scoreboard.teams.").isEmpty(),
-            "A generated scoreboard on the Python backend enabled or launched team settings");
+      Check(
+          !python_teams->isHidden() && !python_teams->isEnabled() &&
+              HStreamWindowTestAccess::args(python_window).filter("rink.scoreboard.teams.").isEmpty(),
+          "A generated scoreboard on the Python backend enabled or launched team settings");
       python_game->setCurrentIndex(python_game->findText("locked"));
       Check(
           python_rate->value() == 30 && !python_save->isEnabled(), "The Python backend did not load the saved number");

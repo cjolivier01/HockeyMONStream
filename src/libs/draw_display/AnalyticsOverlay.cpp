@@ -31,7 +31,8 @@ bool ValidColor(Color c) {
 }
 bool ValidCommand(const Command& c) {
   return Finite(c.x0) && Finite(c.y0) && Finite(c.x1) && Finite(c.y1) && std::isfinite(c.radius) && c.radius >= 0 &&
-      c.radius <= kMaximumSide && ValidColor(c.color) && (c.kind != Kind::kTriangle || (Finite(c.x2) && Finite(c.y2)));
+      c.radius <= kMaximumSide && ValidColor(c.color) &&
+      ((c.kind != Kind::kTriangle && c.kind != Kind::kImage) || (Finite(c.x2) && Finite(c.y2)));
 }
 size_t Align(size_t bytes) {
   return (bytes + 15U) & ~size_t(15U);
@@ -122,6 +123,8 @@ CommandList::CommandList(uint32_t capacity, uint32_t glyph_capacity)
     : capacity_(std::min(capacity, kMaximumCommands)), glyph_capacity_(std::min(glyph_capacity, kMaximumGlyphs)) {}
 void CommandList::Clear() noexcept {
   commands_.clear();
+  images_.clear();
+  image_bytes_ = 0;
   glyphs_ = 0;
   rejected_ = 0;
 }
@@ -236,6 +239,41 @@ bool CommandList::AddText(float x, float y, float height, std::string_view text,
   return true;
 }
 
+bool CommandList::AddImage(float left, float top, float right, float bottom, Sprite sprite) {
+  const size_t bytes = size_t(sprite.width) * sprite.height * 4;
+  if (!(right > left && bottom > top) || !sprite.rgba || !sprite.owner || !sprite.width || !sprite.height ||
+      sprite.width > kMaximumImageSide || sprite.height > kMaximumImageSide || images_.size() >= kMaximumImages ||
+      bytes > kMaximumImageBytes - image_bytes_) {
+    ++rejected_;
+    return false;
+  }
+  try {
+    if (images_.capacity() < kMaximumImages)
+      images_.reserve(kMaximumImages);
+  } catch (const std::bad_alloc&) {
+    ++rejected_;
+    return false;
+  }
+  const auto index = static_cast<uint32_t>(images_.size());
+  const auto offset = static_cast<uint32_t>(image_bytes_);
+  if (!Add(
+          {left,
+           top,
+           right,
+           bottom,
+           Color{1, 1, 1, 1},
+           0,
+           Kind::kImage,
+           index,
+           offset,
+           static_cast<float>(sprite.width),
+           static_cast<float>(sprite.height)}))
+    return false;
+  images_.push_back(std::move(sprite));
+  image_bytes_ += bytes;
+  return true;
+}
+
 bool CommandList::MovePrefixToEnd(size_t count) {
   if (count > commands_.size())
     return false;
@@ -256,6 +294,9 @@ struct Compositor::State {
   struct Slot {
     uint8_t* host{nullptr};
     uint8_t* device{nullptr};
+    uint8_t* image_host{nullptr};
+    uint8_t* image_device{nullptr};
+    std::vector<Sprite> images;
     cudaEvent_t complete{nullptr};
     bool pending{false};
   };
@@ -281,8 +322,12 @@ struct Compositor::State {
         cudaEventDestroy(slot.complete);
       if (slot.device)
         hm::gpu::FreeDeviceReady(slot.device);
+      if (slot.image_device)
+        hm::gpu::FreeDeviceReady(slot.image_device);
       if (slot.host)
         cudaFreeHost(slot.host);
+      if (slot.image_host)
+        cudaFreeHost(slot.image_host);
     }
     if (atlas_device)
       hm::gpu::FreeDeviceReady(atlas_device);
@@ -495,6 +540,43 @@ RenderResult Compositor::RenderMapped(
         return cuda_failure(error);
       ++counters_.event_creations;
     }
+    size_t image_upload_bytes = 0;
+    const bool images_changed = slot->images.size() != commands.images().size() ||
+        !std::equal(slot->images.begin(),
+                    slot->images.end(),
+                    commands.images().begin(),
+                    [](const Sprite& a, const Sprite& b) { return a.owner == b.owner; });
+    if (images_changed && !commands.images().empty()) {
+      if (!slot->image_host) {
+        error = cudaHostAlloc(reinterpret_cast<void**>(&slot->image_host), kMaximumImageBytes, cudaHostAllocDefault);
+        if (error != cudaSuccess)
+          return cuda_failure(error);
+        ++counters_.host_allocations;
+        counters_.pinned_host_bytes += kMaximumImageBytes;
+      }
+      if (!slot->image_device) {
+        error = cudaMallocAsync(reinterpret_cast<void**>(&slot->image_device), kMaximumImageBytes, stream);
+        if (error != cudaSuccess)
+          return cuda_failure(error);
+        ++counters_.device_allocations;
+        counters_.device_bytes += kMaximumImageBytes;
+      }
+      size_t offset = 0;
+      for (const auto& sprite : commands.images()) {
+        const size_t bytes = size_t(sprite.width) * sprite.height * 4;
+        std::memcpy(slot->image_host + offset, sprite.rgba, bytes);
+        offset += bytes;
+      }
+      slot->images = commands.images();
+      image_upload_bytes = offset;
+      error = cudaMemcpyAsync(slot->image_device, slot->image_host, offset, cudaMemcpyHostToDevice, stream);
+      if (error != cudaSuccess)
+        return cuda_failure(error);
+      ++counters_.h2d_calls;
+      counters_.h2d_bytes += offset;
+    } else if (images_changed) {
+      slot->images.clear();
+    }
     if (glyphs && !state.atlas_ready) {
       if (state.font_failed) {
         result.status = RenderStatus::kFontUnavailable;
@@ -557,7 +639,7 @@ RenderResult Compositor::RenderMapped(
     result.commands = commands.size();
     result.active_tiles = state.bins.size();
     result.tile_references = state.references.size();
-    result.upload_bytes = total_bytes;
+    result.upload_bytes = total_bytes + image_upload_bytes;
     if (timing && timing->before_raster) {
       error = cudaEventRecord(timing->before_raster, stream);
       if (error != cudaSuccess) {
@@ -572,6 +654,7 @@ RenderResult Compositor::RenderMapped(
         reinterpret_cast<const uint32_t*>(slot->device + ref_offset),
         state.bins.size(),
         state.atlas_device,
+        slot->image_device,
         units_x,
         units_y,
         stream);
