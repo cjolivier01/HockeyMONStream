@@ -535,11 +535,27 @@ int main() {
       std::cerr << "A frame of a published live rotation must get that output's mask: " << changed << '\n';
       return 36;
     }
-    // A context's first load is still held to the mask its launch selected.
+    // A context's first load is still held to the mask its launch selected
+    // where the frame is ordinary playback's. A frame that carries an
+    // authorization is of an output the run was turned to, which can be before
+    // its first pair: that context's first mask is the one the epoch
+    // published, and the launch's fingerprint is not asked of it.
     const auto restarted =
-        hm::fieldmask::ProcessPlayedFrame(frame_of(*turned, "turn"), context(launch_mask.fingerprint).get());
-    if (!absl::IsAborted(restarted)) {
-      std::cerr << "A first load must compare the selected mask's fingerprint: " << restarted << '\n';
+        hm::fieldmask::ProcessPlayedFrame(frame_of(*turned, {}), context(launch_mask.fingerprint).get());
+    NvDsFrameMeta* turned_at_start_frame = frame_of(*turned, "turn");
+    const auto turned_at_start =
+        hm::fieldmask::ProcessPlayedFrame(turned_at_start_frame, context(launch_mask.fingerprint).get());
+    bool started_turned = turned_at_start.ok();
+#ifdef HAS_NVDS_CUSTOMUSERMETA
+    const auto* turned_at_start_payload =
+        hm::fieldmask::FieldMaskPayload::get_payload<hm::fieldmask::FieldMaskPayload>(turned_at_start_frame);
+    started_turned = started_turned && turned_at_start_payload &&
+        turned_at_start_payload->revision() == *turned + ":turn" &&
+        cv::norm(turned_at_start_payload->mask(), turned_mask, cv::NORM_INF) == 0;
+#endif
+    if (!absl::IsAborted(restarted) || !started_turned) {
+      std::cerr << "A first load compares the selected mask's fingerprint for ordinary playback: " << restarted
+                << ", and not for the frame of the epoch that published the mask: " << turned_at_start << '\n';
       return 37;
     }
     // The old output's frames precede the new one's. One that came after has no mask.

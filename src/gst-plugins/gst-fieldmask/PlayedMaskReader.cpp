@@ -38,10 +38,14 @@ absl::Status ProcessPlayedFrame(NvDsFrameMeta* frame, DsFieldMaskCtx* ctx) {
     if (path.filename() != "rink_mask_0.png" || path.parent_path().filename() != "_hockeymon")
       return absl::InvalidArgumentError("Saved rink pruning requires the game-private rink_mask_0.png");
     const fs::path game = path.parent_path().parent_path();
-    // The fingerprint names the mask a restart from calibration selected,
-    // which is the first this context loads. A live rotation's is another file.
-    const std::string fingerprint =
-        ctx->detection_u8_mask.empty() ? ctx->initParams.expected_mask_fingerprint : std::string();
+    // The fingerprint names the mask a restart from calibration selected. It
+    // is asked of the first mask this context loads for ordinary playback. A
+    // live rotation's mask is another file, and so is the first mask of a run
+    // that was turned before its first pair: that frame carries the
+    // authorization it was turned under.
+    const std::string fingerprint = ctx->detection_u8_mask.empty() && id->authorization_id().empty()
+        ? ctx->initParams.expected_mask_fingerprint
+        : std::string();
     // This is a load: the context's first, or the first of another output. A
     // frame that carries a live authorization left the stitcher under it.
     // Where that authorization turned the run to another output, it published
