@@ -1439,15 +1439,19 @@ absl::Status PlayCropperPriv::RenderScoreboard(
   // there. A frame toned where the reader would sample it is not read, and the reader forgets what it had:
   // the first frame it reads publishes what it read, from an untoned board. Until then nothing is published.
   const bool toned = reads && !ScoreboardUntoned(frame_meta);
+  // Each line is written whole: other threads print between this thread's writes.
   if (toned) {
     scoreboard_reader_->Reset();
     if (!scoreboard_frames_toned_++)
-      std::cout << "Scoreboard readings wait for a frame the stitcher left untoned at their corners" << std::endl;
+      std::cout << "Scoreboard readings wait for a frame the stitcher left untoned at their corners\n" << std::flush;
   } else {
     if (reads && scoreboard_frames_toned_)
-      std::cout << "Scoreboard readings resume after " << scoreboard_frames_toned_
-                << (scoreboard_frames_toned_ == 1 ? " frame" : " frames") << " the stitcher toned at their corners"
-                << std::endl;
+      std::cout << absl::StrCat(
+                       "Scoreboard readings resume after ",
+                       scoreboard_frames_toned_,
+                       scoreboard_frames_toned_ == 1 ? " frame" : " frames",
+                       " the stitcher toned at their corners\n")
+                << std::flush;
     scoreboard_frames_toned_ = 0;
   }
   if (reads && !toned) {
