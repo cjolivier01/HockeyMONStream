@@ -1,5 +1,6 @@
 // What a launch's scoreboard settings become for the shared play cropper.
 #include <cmath>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -7,7 +8,9 @@
 
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_split.h"
+#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/ScoreboardCropperProperties.h"
+#include "hstream/src/libs/program/ScoreboardReadingProperty.h"
 
 namespace {
 void Check(bool ok, const std::string& message) {
@@ -74,6 +77,10 @@ int main(int argc, char** argv) {
     Check(corners.size() == 8, "The polygon is not eight coordinates");
     for (size_t i = 0; i < 8; ++i)
       Check(std::stof(corners[i]) == expected[i], "A polygon coordinate lost precision: " + corners[i]);
+    // Nothing reads this board, so the stitcher tones it with the rest of the panorama.
+    Check(
+        !result->panoramic_readings && result->stitcher.empty(),
+        "Saved corners without a reader changed the stitcher's tone: " + result->stitcher);
 
     result = resolve(
         saved,
@@ -142,6 +149,69 @@ int main(int argc, char** argv) {
           "The switch did not turn the scoreboard off");
     }
 
+    const auto layout = std::filesystem::absolute(
+        std::filesystem::path(argv[1]).parent_path() / "scoreboard-layouts/city-national.json");
+    std::ifstream file(layout);
+    Check(file.good(), "Bundled scoreboard fixture is missing");
+    const std::string profile(std::istreambuf_iterator<char>(file), {});
+    auto reading = YAML::Clone(saved);
+    reading["rink"]["scoreboard"]["readings"]["layout"] = layout.string();
+    reading["rink"]["scoreboard"]["display"] = "both";
+    reading["rink"]["scoreboard"]["readings"]["per_second"] = 30;
+    result = resolve(reading, {"pipeline.hmplaycropper.show-scoreboard=0"});
+    Check(result.ok(), result.status().ToString());
+    entries = Entries(result->text);
+    Check(
+        result->panoramic_readings && result->saved_generation == "saved" && entries.at("show-scoreboard") == "0" &&
+            entries.count("scoreboard-perspective-polygon"),
+        "A hidden board must retain its reading clock and corners");
+    // The reader samples those corners in the panorama, which this runner's stitcher tones. The
+    // stitcher is given the same corners, as its one private entry, to leave them ungraded.
+    const auto ungraded = Entries(result->stitcher);
+    Check(
+        ungraded.size() == 1 &&
+            ungraded.at("scoreboard-ungraded-polygon") == entries.at("scoreboard-perspective-polygon"),
+        "A board read in the panorama must reach the stitcher as the cropper's corners: " + result->stitcher);
+    auto missing = YAML::Clone(reading);
+    missing["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node();
+    missing["rink"]["scoreboard"]["display"] = "generated";
+    // A board that is read and has no corners yet: the cropper asks for them at its first picture,
+    // with the overlay shown or hidden, and such a launch needs the runner with the selector. The
+    // stitcher gets no corners at launch; the run gives it the ones the operator chooses.
+    for (const char* visible : {"0", "1"}) {
+      const std::vector<std::string> options{std::string("pipeline.hmplaycropper.show-scoreboard=") + visible};
+      const auto unchosen = resolve(missing, options);
+      Check(unchosen.ok(), "A board read without corners was refused: " + unchosen.status().ToString());
+      const auto asked = Entries(unchosen->text);
+      Check(
+          unchosen->unselected && unchosen->panoramic_readings && unchosen->stitcher.empty() &&
+              unchosen->saved_generation.empty() && !asked.count("scoreboard-perspective-polygon") &&
+              asked.at("show-scoreboard") == visible && asked.count("scoreboard-readings"),
+          "A board read without corners must reach the cropper unselected, with its reader: " + unchosen->text);
+      const auto config =
+          hm::config::ResolveProgramConfiguration(baseline, YAML::Node(YAML::NodeType::Map), missing, native, options);
+      Check(config.ok(), config.status().ToString());
+      const auto needs = hm::program::ProgramScoreboardUnselected(*config);
+      Check(needs.ok() && *needs, "A board read without corners does not need the selector");
+    }
+    // The four zeros are no corners: the reader has nothing to read there, and the stitcher nothing to leave.
+    auto zeros = YAML::Clone(reading);
+    zeros["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[0,0],[0,0],[0,0],[0,0]]");
+    const auto switched_off = resolve(zeros);
+    Check(
+        switched_off.ok() && !switched_off->unselected && switched_off->stitcher.empty(),
+        "Switched-off corners were given to the stitcher to leave untoned");
+    // The run still reads the panorama once corners are chosen, by the footer or again after a rotation during
+    // Play has retired them: it has to know that, to give its stitcher the corners a selection saves.
+    Check(
+        switched_off->panoramic_readings,
+        "A launch that reads the board with its corners switched off does not say that its reader reads the panorama");
+    auto payload = hm::program::DecodeReadingProperty(entries.at("scoreboard-readings"));
+    Check(
+        payload.ok() && payload->display == hm::scoreboard::DisplayMode::kBoth && payload->profile == profile &&
+            payload->per_second == 30,
+        "The cropper must receive exactly the admitted layout and rate");
+
     // The independent camera replaces the saved corners. Its settings travel as
     // one unpadded base64 value, which the cropper pads and decodes.
     auto camera = YAML::Clone(saved);
@@ -156,6 +226,45 @@ int main(int argc, char** argv) {
             !entries.count("scoreboard-perspective-polygon") && entries.at("show-scoreboard") == "1" &&
             entries.at("scoreboard-projected-width") == "%10",
         "The scoreboard camera's properties changed: " + result->text);
+    // A board read from its own camera is not read in the panorama, with a layout or without.
+    auto camera_reading = YAML::Clone(camera);
+    camera_reading["rink"]["scoreboard"]["readings"]["layout"] = layout.string();
+    const auto read_by_camera = resolve(camera_reading);
+    Check(read_by_camera.ok(), read_by_camera.status().ToString());
+    Check(
+        result->stitcher.empty() && read_by_camera->camera && read_by_camera->stitcher.empty(),
+        "The scoreboard camera's board changed the stitcher's tone");
+
+    // Playback of the panorama alone has no cropper, and its stitcher tones the panorama too. It
+    // gets the entry a Program run gives its stitcher when the corners were saved for the output
+    // it stitches, and none for another output, without a reader or for the scoreboard camera.
+    const auto playback =
+        [&](const YAML::Node& game, const std::string& generation, const std::vector<std::string>& options = {}) {
+          const auto config =
+              hm::config::ResolveProgramConfiguration(baseline, YAML::Node(YAML::NodeType::Map), game, native, options);
+          Check(config.ok(), config.status().ToString());
+          return hm::program::StitchedPlaybackUngradedCorners(*config, directory, 3840, 2160, generation);
+        };
+    const auto program_run = resolve(reading);
+    Check(program_run.ok() && !program_run->stitcher.empty(), "The Program run of the reading game has no entry");
+    Check(
+        playback(reading, "saved") == program_run->stitcher,
+        "Stitched playback of the output the corners were saved for must leave them ungraded as Program does: " +
+            playback(reading, "saved"));
+    Check(
+        playback(reading, "another").empty() && playback(reading, "").empty(),
+        "Stitched playback left corners ungraded that were saved for another stitched output");
+    Check(
+        playback(saved, "saved").empty() && playback(camera_reading, "saved").empty() &&
+            playback(camera_reading, "").empty(),
+        "Stitched playback changed the stitcher's tone for a board that is not read in the panorama");
+    // A board nobody has chosen corners for gives it none: nothing is saved to leave. Settings that
+    // stop a Program run do not stop this one, and give it no entry either.
+    Check(
+        resolve(missing).ok() && playback(missing, "saved").empty() && playback(missing, "").empty() &&
+            !resolve(reading, {"rink.scoreboard.resize_filter=nearest"}).ok() &&
+            playback(reading, "saved", {"rink.scoreboard.resize_filter=nearest"}).empty(),
+        "A board without corners, or settings a Program run refuses, must give stitched playback no entry");
     auto encoded = entries.at("scoreboard-camera");
     while (encoded.size() % 4)
       encoded.push_back('=');

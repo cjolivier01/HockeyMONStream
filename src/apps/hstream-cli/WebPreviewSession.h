@@ -63,6 +63,9 @@ class WebPreviewSession {
     return routes_.session();
   }
   std::string selection() const;
+  // Fence outgoing packets on pause. A browser that supplies a sequence can
+  // retrieve its verified picture even if the receiver later displayed another.
+  std::optional<PacketFrame> PausedProgramFrame(std::optional<uint64_t> sequence = {}) const;
   uint64_t operation() const {
     return routes_.operation_generation();
   }

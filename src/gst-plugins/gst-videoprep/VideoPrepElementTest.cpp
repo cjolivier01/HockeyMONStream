@@ -173,6 +173,50 @@ void RunRefusal(const char* module) {
   g_assert_cmpint(gst_element_set_state(graph, GST_STATE_NULL), !=, GST_STATE_CHANGE_FAILURE);
   gst_object_unref(graph);
 }
+
+// The stitcher takes the scoreboard corners it leaves ungraded as belonging to the rotation in
+// force when it is given them. The NVIDIA launch gives the rotation as the last of the private
+// settings and the corners by the element's own property. So an element that starts gives its
+// algorithm every private setting before its own corners, whichever of the two it was given
+// first. The fixture refuses corners that do not name the rotation it was last given.
+void RunSettingsOrder(const char* module) {
+  using namespace hm;
+  // What the element's own properties name after the private settings: nothing, a rotation or an
+  // output epoch, which carries one.
+  enum class Own { kNothing, kRotation, kEpoch };
+  static constexpr char kEpoch[] = "13:authorization9.25";
+  const auto starts = [module](bool corners_first, const char* corners, Own own = Own::kNothing) {
+    GstElement* prep = GST_ELEMENT(g_object_new(videoprep::gst_videoprep_get_type(), nullptr));
+    gst_object_ref_sink(prep);
+    g_object_set(prep, "plugin-type", module, "output-width", 32u, "output-height", 16u, nullptr);
+    if (corners_first)
+      g_object_set(prep, "scoreboard-ungraded-polygon", corners, nullptr);
+    g_object_set(prep, "plugin-private-config", "scale-factor=1;post-stitch-rotate-degrees=2.5", nullptr);
+    if (own == Own::kRotation)
+      g_object_set(prep, "post-stitch-rotate-degrees", 7.25, nullptr);
+    if (own == Own::kEpoch)
+      g_object_set(prep, "stitched-output-epoch", kEpoch, nullptr);
+    if (!corners_first)
+      g_object_set(prep, "scoreboard-ungraded-polygon", corners, nullptr);
+    const bool started = gst_element_set_state(prep, GST_STATE_READY) != GST_STATE_CHANGE_FAILURE;
+    gst_element_set_state(prep, GST_STATE_NULL);
+    gst_object_unref(prep);
+    return started;
+  };
+  for (const bool corners_first : {false, true}) {
+    g_assert_true(starts(corners_first, "2.5"));
+    // The fixture does tell them apart: corners that name another rotation stop the element.
+    g_assert_false(starts(corners_first, "0"));
+    // The element's own rotation, set after the private settings, replaces theirs, and so does its
+    // own epoch. The algorithm is given either one before the element's corners, which have to
+    // name it: the rotation as the six decimals the element writes, the epoch by its text.
+    // Corners that name the private settings' rotation then stop the element.
+    g_assert_true(starts(corners_first, "7.250000", Own::kRotation));
+    g_assert_false(starts(corners_first, "2.5", Own::kRotation));
+    g_assert_true(starts(corners_first, kEpoch, Own::kEpoch));
+    g_assert_false(starts(corners_first, "2.5", Own::kEpoch));
+  }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -180,4 +224,5 @@ int main(int argc, char** argv) {
   g_assert_cmpint(argc, ==, 3);
   Run(std::filesystem::absolute(argv[1]).c_str(), std::filesystem::absolute(argv[2]).c_str());
   RunRefusal(std::filesystem::absolute(argv[1]).c_str());
+  RunSettingsOrder(std::filesystem::absolute(argv[1]).c_str());
 }

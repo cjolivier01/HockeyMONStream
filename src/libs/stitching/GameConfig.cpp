@@ -2385,7 +2385,7 @@ absl::Status ValidateStitchProjectionFraming(
 }
 
 struct GameConfigLock::Admission {
-  std::unique_ptr<hm::game_operation::Lock> lock;
+  std::unique_ptr<const hm::game_operation::Lock> lock;
 };
 
 GameConfigLock::GameConfigLock(int descriptor, std::unique_ptr<Admission> admission)
@@ -2453,7 +2453,10 @@ absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> GameConfigTransaction
 }
 
 absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> GameConfigTransactionLock::TryAcquireSnapshot(
-    const fs::path& game_dir) {
+    const fs::path& game_dir,
+    bool* recovery_required) {
+  if (recovery_required)
+    *recovery_required = false;
   auto config = GameConfigLock::TryAcquire(game_dir, /*advisory_read=*/true);
   if (!config.ok())
     return config.status();
@@ -2464,8 +2467,11 @@ absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> GameConfigTransaction
       transaction_snapshot_readable(hm::game_storage::StateDirectory(game_dir), TransactionJournalKind::kRink);
   if (!readable.ok())
     return readable.status();
-  if (!*readable)
+  if (!*readable) {
+    if (recovery_required)
+      *recovery_required = true;
     return absl::UnavailableError("Rink transaction requires recovery before an advisory read");
+  }
   auto state = std::make_unique<State>();
   state->config = std::move(*config);
   state->rink = std::move(*rink);
@@ -2500,7 +2506,7 @@ absl::StatusOr<std::unique_ptr<GameConfigLock>> GameConfigLock::TryAcquire(
   std::error_code error;
   if (!fs::is_directory(game_dir, error) || error)
     return absl::NotFoundError("Cannot lock config outside an existing game directory: " + game_dir.string());
-  auto authorization = advisory_read ? hm::game_operation::Lock::Acquire(game_dir, false)
+  auto authorization = advisory_read ? hm::game_operation::Lock::TryAcquireRead(game_dir)
                                      : hm::game_operation::Mutation(game_dir, false);
   if (!authorization.ok())
     return authorization.status();

@@ -467,7 +467,7 @@ def run_clip(cli, game, start, path, extra, refused=None):
     return output
 
 
-def scoreboard_camera_settings(directory, start):
+def scoreboard_camera_settings(directory, start, digit=False):
     """A settings overlay that turns on a recorded scoreboard camera: four seconds of one dark blue.
 
     The colour is far darker than the wall the picture shows under the board, so the place it lands in can be
@@ -475,9 +475,13 @@ def scoreboard_camera_settings(directory, start):
     corners span 638 by 319 of the recording, exactly twice as wide as high, as the board is.
     """
     recording = directory / "scoreboard-camera.mp4"
+    filters = []
+    if digit:
+        # Two upright right segments in the 32x48 digit cell at (32,32).
+        filters = ["-vf", "drawbox=x=57:y=36:w=5:h=16:c=white:t=fill,drawbox=x=57:y=59:w=5:h=16:c=white:t=fill"]
     subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x2010A0:s=640x320:r=30:d=4",
-         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(recording)], check=True, timeout=60)
+         *filters, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(recording)], check=True, timeout=60)
     offset = Decimal(start) - 1
     assert offset >= 0, "The scoreboard camera needs a start of at least one second"
     whole, fraction = divmod(offset, 1)
@@ -487,6 +491,41 @@ def scoreboard_camera_settings(directory, start):
         "enabled": True, "files": [str(recording)], "source_dimensions": [640, 320],
         "polygon": [[0, 0], [638, 0], [638, 319], [0, 319]], "start_offset": stamp}}}}))
     return settings
+
+
+def scoreboard_reading_case(cli, game, start, directory):
+    settings = scoreboard_camera_settings(directory, start, digit=True)
+    options = json.loads(settings.read_text())
+    board = options["rink"]["scoreboard"]
+    layout = directory / "reader.json"
+    layout.write_text(json.dumps({"schema": "hstream-scoreboard-layout-v1", "name": "fixture",
+                                  "size": [639, 320],
+                                  "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}))
+    board.update({"readings": {"layout": str(layout), "per_second": 1}, "position": "upper-left",
+                  "projected_width": "%10", "projected_height": "%20", "scoreboard_scale": 1,
+                  "flip_horizontal": False, "flip_vertical": False})
+    for mode in ("real", "generated", "both", "hidden"):
+        board["display"] = "both" if mode == "hidden" else mode
+        settings.write_text(json.dumps(options))
+        path = directory / (mode + ".mp4")
+        output = run_clip(cli, game, start, path, [
+            "--settings-overlay", str(settings), "--options=pipeline.hmplaycropper.show-scoreboard=" +
+            ("0" if mode == "hidden" else "1")])
+        readings = [json.loads(line.removeprefix("HSTREAM_SCOREBOARD_READING "))
+                    for line in output.splitlines() if line.startswith("HSTREAM_SCOREBOARD_READING ")]
+        assert len(readings) == 1 and readings[0]["fields"] == {"home_score": 1}, (mode, readings)
+        assert abs(readings[0]["time_ns"] - int(Decimal(start) * 10 ** 9)) < 100_000_000, readings
+        video = video_stream(path)
+        width, height = int(video["width"]), int(video["height"])
+        # The real inset begins at the output corner. The generated panel has its own top margin.
+        real, _ = colour_share(path, (8, 8, 0, 0), (32, 16, 160), 22)
+        assert (real > 0.95) == (mode in ("real", "both")), (mode, real)
+        # The pair starts at the top edge, with the panel beside the 10% real inset.
+        zoom = max(.74, min(width / 1920, height / 1080))
+        left = int(120 * zoom) + (width // 10 if mode == "both" else 0)
+        top = int(20 * zoom)
+        navy, _ = colour_share(path, (8, 4, left, top), (12, 23, 41), 25)
+        assert (navy > 0.75) == (mode in ("generated", "both")), (mode, navy)
 
 
 def scoreboard_case(cli, game, start, directory, case):
@@ -3959,8 +3998,8 @@ if __name__ == "__main__":
                          "paced_audio",
                          "archive_controls", "clip_drain_abort",
                          "archive_codecs", "archives_abort", "discard", "source_eos", "video_only",
-                         "scoreboard_saved", "scoreboard_camera", "scoreboard_select", "scoreboard_reselect",
-                         "scoreboard_faults", "telemetry", "telemetry_abort",
+                         "scoreboard_saved", "scoreboard_camera", "scoreboard_readings", "scoreboard_select",
+                         "scoreboard_reselect", "scoreboard_faults", "telemetry", "telemetry_abort",
                          "stitched", "stitched_only", "stitched_abort", "rink_map", "rink_framing",
                          "player_drawing", "runtime_controls", "seek_camera", "detector_interval",
                          "progress_screen", "runner_variable"]
@@ -3969,12 +4008,14 @@ if __name__ == "__main__":
             "paced_audio",
             "clip_boundary", "clip_settings_overlay", "clip_interrupted", "clip_source_eos", "clip_queued_quit",
             "seek_clip", "paused_sigint", "paused_long", "sigterm", "abort_then_stop", "paused_eof", "queued_quit",
-            "archive_codecs", "rink_map", "preview_protocol", "preview_realtime", "telemetry", "telemetry_abort",
+            "archive_codecs", "scoreboard_readings", "rink_map", "preview_protocol", "preview_realtime", "telemetry", "telemetry_abort",
             "runner_variable", "scoreboard_select", "scoreboard_faults",
         ]:
             if case == "runner_variable":
                 runner_variable_case(
                     os.path.abspath(sys.argv[1]), game, start, Path(directory), case, opt_in, by_game)
+            elif case == "scoreboard_readings":
+                scoreboard_reading_case(os.path.abspath(sys.argv[1]), game, start, Path(directory))
             elif case in ("scoreboard_select", "scoreboard_reselect", "scoreboard_faults"):
                 scoreboard_selection_case(
                     os.path.abspath(sys.argv[1]), game, start, Path(directory), case, streaming)

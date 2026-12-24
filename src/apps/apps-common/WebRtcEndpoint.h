@@ -21,6 +21,7 @@ void webrtc_endpoint_detach_peer(GstElement* endpoint);
 void webrtc_endpoint_set_active(GstElement* endpoint, bool active);
 // Opt in before peer creation. Managed connection notifications close valves;
 // only a revision-matched owner may reopen them after draining its RTP boundary.
+bool webrtc_endpoint_connected(GstElement* endpoint);
 bool webrtc_endpoint_manage_readiness(GstElement* endpoint);
 bool webrtc_endpoint_connection_snapshot(
     GstElement* endpoint,

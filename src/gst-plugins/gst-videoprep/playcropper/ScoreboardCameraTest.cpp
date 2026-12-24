@@ -6,6 +6,7 @@
 #include "hstream/src/libs/media/Mp4VideoTrack.h"
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/ProgramGpu.h"
+#include "hstream/src/libs/program/ScoreboardReadingProperty.h"
 
 #ifdef HSTREAM_USE_HIP
 #include "hstream/src/libs/gpu/vaapi/VaDecodeConversion.h"
@@ -109,6 +110,24 @@ class Surface {
 
 class Cropper : public hm::playcropper::PlayCropperPriv {
  public:
+  void SetRecordingOrigin(GstElement* element, uint64_t time) {
+    scoreboard_camera_element_ = element;
+    hm::scoreboard::PausedLayoutFrame::SetRecordingOrigin(element, time);
+  }
+
+  void ReadScore(hm::scoreboard::DisplayMode mode = hm::scoreboard::DisplayMode::kReal) {
+    const std::string profile = R"({"schema":"hstream-scoreboard-layout-v1","name":"test","size":[128,64],
+        "fields":{"home_score":{"number":{"digits":[[88,8,24,44]]}}}})";
+    const auto value = hm::program::EncodeReadingProperty({mode, profile, 10});
+    Check(SetProperty({"scoreboard-readings", value}), "Scoreboard reader rejected its layout");
+  }
+  const hm::scoreboard::Observation* Latest() const {
+    return scoreboard_reader_->latest();
+  }
+
+  std::pair<int, int> RealExtent() const {
+    return {scoreboard_->getWidth(), scoreboard_->getHeight()};
+  }
   explicit Cropper(cudaStream_t stream) : PlayCropperPriv(0, 1) {
     cuda_stream_ = stream;
     m_buffer_pool_config.max_buffers = 1;
@@ -119,6 +138,74 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
     Check(SetProperty({"scoreboard-scale", "1"}), "scale rejected");
   }
 };
+void CheckFullPanoramaInset(cudaStream_t stream) {
+  Surface source(320, 192), output(320, 192);
+  // Keep the original red board away from the top edge so the two overlays
+  // can be located independently in the rendered pixels.
+  std::vector<unsigned char> arena(320 * 192 * 4, 120);
+  for (int y = 0; y < 192; ++y) {
+    for (int x = 0; x < 320; ++x) {
+      const int i = (y * 320 + x) * 4;
+      arena[i + 3] = 255;
+      if (y >= 110 && x >= 10 && x <= 134) {
+        arena[i] = 255;
+        arena[i + 1] = arena[i + 2] = 0;
+      }
+    }
+  }
+  source.Pixels(&arena);
+  source.value->numFilled = 1;
+  Cropper cropper(stream);
+  cropper.ReadScore(hm::scoreboard::DisplayMode::kBoth);
+  Check(cropper.SetProperty({"scoreboard-perspective-polygon", "12,112,132,112,132,184,12,184"}), "Polygon rejected");
+  unsigned index = 0;
+  for (const bool full : {true, false}) {
+    Check(
+        cropper.SetProperty({"scoreboard-projected-width", full ? "320" : "48"}) &&
+            cropper.SetProperty({"scoreboard-projected-height", full ? "192" : "29"}),
+        "Inset dimensions rejected");
+    for (const std::string anchor : {"upper-left", "upper-center", "upper-right", "upper-right"}) {
+      Check(cropper.SetProperty({"scoreboard-position", anchor}), "Position rejected");
+      auto* batch = nvds_create_batch_meta(1);
+      auto* frame = nvds_acquire_frame_meta_from_pool(batch);
+      frame->batch_id = frame->source_id = frame->pad_index = 0;
+      frame->buf_pts = index * 100 * GST_MSECOND;
+      frame->frame_num = index++;
+      frame->num_surfaces_per_frame = 1;
+      frame->source_frame_width = 320;
+      frame->source_frame_height = 192;
+      nvds_add_frame_meta_to_batch(batch, frame);
+      const auto status = cropper.GenerateOutput(batch, source.value, output.value);
+      nvds_destroy_batch_meta(batch);
+      Check(status.ok(), status.ToString());
+      const auto [width, height] = cropper.RealExtent();
+      Check(width > 1 && width < 320 && height > 1 && height < 192, "Both mode failed to size the real inset");
+      const auto pixels = output.Pixels();
+      int real_left = 320, real_end = 0, graphic_left = 320, graphic_end = 0;
+      for (int x = 0; x < 320; ++x) {
+        const int i = x * 4;
+        if (pixels[i] > 200 && pixels[i + 2] < 30) {
+          real_left = std::min(real_left, x);
+          real_end = x + 1;
+        } else if (pixels[i + 2] > pixels[i] + 12) {
+          graphic_left = std::min(graphic_left, x);
+          graphic_end = x + 1;
+        }
+      }
+      Check(
+          real_end - real_left == width && graphic_end > graphic_left,
+          "Real and generated boards must share the top row");
+      const int gap = anchor == "upper-right" ? real_left - graphic_end : graphic_left - real_end;
+      Check(gap >= 1 && gap <= 7, "Wrong gap between rendered boards");
+      if (anchor == "upper-right")
+        Check(real_end == 320, "Pair lost right anchor");
+      else if (anchor == "upper-center")
+        Check(std::abs(real_left + graphic_end - 320) <= 1, "Rendered pair lost center anchor");
+      else
+        Check(real_left == 0, "Pair lost left anchor");
+    }
+  }
+}
 std::string Encoded(const YAML::Node& node) {
   const auto text = YAML::Dump(node);
   auto* encoded = g_base64_encode(reinterpret_cast<const guchar*>(text.data()), text.size());
@@ -251,6 +338,8 @@ void CheckLiveOverlay(const std::filesystem::path& baseline, cudaStream_t stream
        "lavfi",
        "-i",
        "color=red:s=384x216:r=30:d=3",
+       "-vf",
+       "drawbox=x=202:y=53:w=4:h=15:color=white:t=fill,drawbox=x=202:y=72:w=4:h=16:color=white:t=fill",
        "-c:v",
        "libx264",
        "-preset",
@@ -318,6 +407,9 @@ void CheckLiveOverlay(const std::filesystem::path& baseline, cudaStream_t stream
       gst_element_set_clock(element, clock);
       {
         Cropper cropper(stream);
+        const auto display =
+            initially_visible ? hm::scoreboard::DisplayMode::kGenerated : hm::scoreboard::DisplayMode::kBoth;
+        cropper.ReadScore(display);
         Check(cropper.SetProperty({"scoreboard-camera", Encoded(prepared)}), "Live camera config rejected");
         Check(cropper.SetProperty({"show-scoreboard", initially_visible ? "1" : "0"}), "Initial visibility rejected");
         hm::DSCustom_CreateParams params{};
@@ -348,6 +440,11 @@ void CheckLiveOverlay(const std::filesystem::path& baseline, cudaStream_t stream
               batch->num_frames_in_batch == 1 && frame->frame_num == int(index) &&
                   frame->buf_pts == gst_util_uint64_scale(index, GST_SECOND, 60),
               "Live scoreboard changed game clock");
+          const auto* reading = cropper.Latest();
+          Check(
+              reading && reading->time_ns <= frame->buf_pts && frame->buf_pts - reading->time_ns < 100 * GST_MSECOND &&
+                  reading->fields.at("home_score") == std::optional<std::string>("1"),
+              "Hidden and visible live boards must read the same one on the game clock");
           const auto pixels = output.Pixels();
           bool red_overlay = false;
           for (size_t y = 10; y < 30; ++y)
@@ -356,8 +453,13 @@ void CheckLiveOverlay(const std::filesystem::path& baseline, cudaStream_t stream
               red_overlay |= int(pixels[pixel]) > int(pixels[pixel + 2]) + 80;
             }
           Check(
-              red_overlay == (initially_visible || index >= 12),
+              red_overlay == (!initially_visible && index >= 12),
               "Live overlay visibility changed output incorrectly at frame " + std::to_string(index));
+          // Sample the HOME row next to the real camera and at its usual
+          // indented position for the standalone graphic.
+          const size_t panel_pixel = (12 * 320 + (initially_visible ? 85 : 175)) * 4;
+          const bool navy = pixels[panel_pixel] + 15 < pixels[panel_pixel + 2];
+          Check(navy == (initially_visible || index >= 12), "Generated scoreboard missing or drawn while hidden");
           nvds_destroy_batch_meta(batch);
         }
       }
@@ -426,7 +528,9 @@ void CheckMixedOverlay(
     input.Pixels(&background, 1);
     hm::stitcher::StitcherPriv stitcher(0, 2);
     Check(hm::stitcher::StitcherOutputFailureTestPeer::Prepare(stitcher, stream, 320, 192), "Stitcher setup failed");
+    std::unique_ptr<GstElement, decltype(&gst_object_unref)> clock_element(gst_pipeline_new(nullptr), gst_object_unref);
     Cropper cropper(stream);
+    cropper.ReadScore();
     Check(cropper.SetProperty({"scoreboard-camera", Encoded(prepared)}), "Camera property rejected");
     const auto plan = Take(
         hm::scoreboard::MakePlan(
@@ -448,6 +552,14 @@ void CheckMixedOverlay(
             cropper.SetProperty(
                 {"scoreboard-camera-timeline", std::to_string(origin) + "," + std::to_string(game_fps) + ",1"}),
             "Game seek timeline rejected");
+        // The shared AMD source rebases actual first-pair time, which can
+        // fall between nominal game frames. A faster scoreboard distinguishes
+        // the selected camera frame by its pixels.
+        const bool fractional = scoreboard_fps == 120 && game_fps == 60;
+        const auto phase = fractional ? 3 * GST_SECOND / (4 * game_fps) : 0;
+        if (fractional)
+          cropper.SetRecordingOrigin(clock_element.get(), gst_util_uint64_scale(origin, GST_SECOND, game_fps) + phase);
+        Check(!cropper.Latest(), "Seek must clear the previous scoreboard observation");
         for (unsigned i = 0; i < game_fps - origin - std::max(0, offset_frames); ++i) {
           auto* batch = nvds_create_batch_meta(2);
           for (unsigned camera_index = 0; camera_index < 2; ++camera_index) {
@@ -476,6 +588,14 @@ void CheckMixedOverlay(
           Check(cudaStreamQuery(stream) == cudaSuccess, "Cropper released scoreboard before GPU completion");
           expected.Pixels(&background);
           const int source_frame = int(origin + i) + offset_frames;
+          const auto* reading = cropper.Latest();
+          const auto game_time = gst_util_uint64_scale(origin + i, GST_SECOND, game_fps) + phase;
+          if (source_frame < 0)
+            Check(!reading, "Negative camera offset must leave the reading empty");
+          else
+            Check(
+                reading && reading->time_ns <= game_time && game_time - reading->time_ns <= 100 * GST_MSECOND,
+                "Recorded scoreboard reading lost the game timeline after a seek");
           {
 #if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
             hm::surface::EglSurfaceMapper mapper(expected.value, 0, false);
@@ -485,11 +605,12 @@ void CheckMixedOverlay(
             hm::surface::Surface view(&expected.value->surfaceList[0]);
 #endif
             if (source_frame >= 0)
-              Cuda(hm::playcropper::CompositeScoreboard(
-                  *reference[source_frame * scoreboard_fps / game_fps],
-                  {view.dataptr(), view.pitch(), 320, 192, hm::gpu::PixelFormat::kRgba8},
-                  plan,
-                  stream));
+              Cuda(
+                  hm::playcropper::CompositeScoreboard(
+                      *reference[source_frame * scoreboard_fps / game_fps + (fractional ? 1 : 0)],
+                      {view.dataptr(), view.pitch(), 320, 192, hm::gpu::PixelFormat::kRgba8},
+                      plan,
+                      stream));
             Cuda(cudaStreamSynchronize(stream));
           } // Release the Jetson EGL write mapping before Pixels() acquires its read mapping.
           const auto actual = output.Pixels(), wanted = expected.Pixels();
@@ -535,6 +656,7 @@ int main(int argc, char** argv) {
       Cuda(cudaStreamDestroy(stream));
       return 0;
     }
+    CheckFullPanoramaInset(stream);
     CheckLiveOverlay(argv[1], stream);
     CheckMixedOverlay(argv[1], 25, 50, false, stream);
     CheckMixedOverlay(argv[1], 30, 60, true, stream);

@@ -118,6 +118,13 @@ three-view search directly, including when the game already has saved corners:
 bazel-bin/src/libs/stitching/scoreboard_proposal_test MODEL.onnx GAME/_hockeymon/s.png cuda selector
 ```
 
+## Reading the selected display
+
+Program can read scores, clocks, period, shots and penalty slots from the
+accepted corners during playback, including from an independent camera. A
+calibrated layout tells the reader which cells belong to each field. See
+[scoreboard readings and display modes](scoreboard-readings.md).
+
 ## Output scale
 
 Program's **Scale (next play)** control, beside Select scoreboard and Position,

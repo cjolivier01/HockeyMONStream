@@ -47,6 +47,13 @@ absl::StatusOr<std::shared_ptr<const PlaybackRinkMap>> LoadPlaybackRinkMap(
     const std::filesystem::path& directory,
     const std::function<bool()>& cancelled = {});
 
+// Runs the same playback checks under an advisory snapshot. A deferred journal
+// requires an explicit recovering operation before readiness can be checked.
+absl::Status InspectPlaybackRinkMap(
+    const std::filesystem::path& directory,
+    const std::function<bool()>& cancelled,
+    bool& recovery_required);
+
 // Converts a projection-only grid using the same Hugin implementation as NONA.
 // Exposed for projection/crop regression checks; source image files are unused.
 absl::StatusOr<std::vector<cv::Vec3d>> RinkProjectionRays(

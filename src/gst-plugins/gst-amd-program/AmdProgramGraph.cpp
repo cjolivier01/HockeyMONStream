@@ -564,6 +564,47 @@ absl::StatusOr<GstBuffer*> AmdProgramGraph::Render(
     return absl::InternalError(error.what());
   }
 }
+absl::Status AmdProgramGraph::ReadScoreboard(
+    scoreboard::Reader& reader,
+    const gpu::Image* independent,
+    const std::array<std::array<float, 2>, 4>& polygon,
+    scoreboard::Orientation flip,
+    uint64_t game_time) {
+  if (impl_->failed || !impl_->completed || !impl_->completed->panorama)
+    return absl::FailedPreconditionError("Program has no completed panorama to read");
+  const auto& panorama = *impl_->completed->panorama;
+  int previous;
+  hipError_t status = hipGetDevice(&previous);
+  if (status != hipSuccess || (status = hipSetDevice(panorama.device())) != hipSuccess)
+    return absl::InternalError(hipGetErrorString(status));
+  const auto observed =
+      reader.Observe(independent ? *independent : panorama.image(), polygon, flip, game_time, nullptr);
+  status = hipSetDevice(previous);
+  return status == hipSuccess ? observed : absl::InternalError(hipGetErrorString(status));
+}
+void AmdProgramGraph::RetainLayoutFrame(
+    scoreboard::PausedLayoutFrame& owner,
+    const gpu::Image* camera,
+    const scoreboard::PausedLayoutFrame::Polygon& polygon,
+    scoreboard::Orientation flip,
+    int limit,
+    uint64_t time) {
+  if (impl_->failed || !impl_->completed || !impl_->completed->panorama)
+    return owner.Reset();
+  const auto& panorama = *impl_->completed->panorama;
+  int previous;
+  if (hipGetDevice(&previous) != hipSuccess || hipSetDevice(panorama.device()) != hipSuccess)
+    return owner.Reset(
+        "The current scoreboard GPU is unavailable.", scoreboard::PausedLayoutFrame::Unavailable::kCapture);
+  owner.Observe(camera ? *camera : panorama.image(), polygon, flip, limit, time, camera != nullptr, nullptr, time);
+  // This graph retires its borrowed camera and panorama as soon as it finishes
+  // the current pair. Fence its read before that ownership can end.
+  if (hipStreamSynchronize(nullptr) != hipSuccess)
+    owner.Reset(
+        "Could not finish capturing the current scoreboard frame.",
+        scoreboard::PausedLayoutFrame::Unavailable::kCapture);
+  (void)hipSetDevice(previous);
+}
 absl::Status AmdProgramGraph::Reset() {
   auto& impl = *impl_;
   if (impl.failed)

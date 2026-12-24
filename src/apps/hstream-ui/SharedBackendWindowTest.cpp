@@ -804,10 +804,13 @@ struct HStreamWindowTestAccess {
     require(window.pipelineArguments(false).contains("--output-label=initial_trial"), "Initial CLI label survives launch");
     window.output_label_edit_->clear();
     require(window.pipelineArguments(false).contains("--output-label="), "Initial CLI label can be explicitly cleared");
-    require(window.resolveInitialProgramSources(), "Resolved initial source ownership is admitted");
+    const auto decline_chapter_warning = [](const QString&) { return false; };
+    require(
+        window.resolveInitialProgramSources(decline_chapter_warning),
+        "Single-source ownership needs no chapter confirmation");
     bool initial_calibration_required = true;
     require(
-        window.prepareStitchingCalibrationRun(&initial_calibration_required) && !initial_calibration_required,
+        window.prepareStitchingCalibrationRun(&initial_calibration_required, {}) && !initial_calibration_required,
         "Initial single-source override bypasses saved pair cleanup");
     QFile protected_config(config_path);
     require(protected_config.open(QIODevice::ReadOnly), "Read protected pair config");
@@ -815,13 +818,17 @@ struct HStreamWindowTestAccess {
     protected_config.close();
     initial.insert("arguments", QJsonArray{"--input-video", "changed-after-resolution.mp4"});
     writeFile(initial_path, QJsonDocument(initial).toJson());
-    require(!window.resolveInitialProgramSources(), "Changed initial arguments invalidate resolved source ownership");
+    require(
+        !window.resolveInitialProgramSources(decline_chapter_warning),
+        "Changed initial arguments invalidate resolved source ownership");
     window.backend_.initial_launch.clear();
     window.initial_program_requires_stitching_.reset();
     writeFile(config_path, "game:\n  videos:\n    source: [single.mp4]\n");
     bool calibration_required = true;
+    auto stitching_lock = window.lockStitchingCanvasConstraint("game");
     require(
-        window.prepareStitchingCalibrationRun(&calibration_required) && !calibration_required,
+        stitching_lock && window.prepareStitchingCalibrationRun(&calibration_required, std::move(*stitching_lock)) &&
+            !calibration_required,
         "Single-source HockeyMON playback never starts native stitching calibration");
     QFile single_source_config(config_path);
     require(single_source_config.open(QIODevice::ReadOnly), "Read single-source game");

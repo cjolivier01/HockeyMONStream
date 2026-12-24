@@ -1,6 +1,7 @@
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 
@@ -39,6 +40,22 @@ int main(int argc, char** argv) {
     auto plan = hm::program::PrepareProgramScoreboard(**result, "saved", 1000, 1000, 3840, 2160);
     Check(
         plan.ok() && plan->width == 384 && plan->height == 192 && plan->left == 0, "Native aspect adjustment changed");
+    // A real board spanning every output pixel must still leave room in
+    // Both mode. Its fitted homography must sample the same four source points.
+    auto full = **result;
+    full.polygon = {{{0, 0}, {639, 0}, {639, 319}, {0, 319}}};
+    full.requested_width = 640;
+    full.requested_height = 320;
+    full.show_generated = true;
+    auto combined = hm::program::PrepareProgramScoreboard(full, "saved", 640, 320, 640, 320);
+    Check(combined.ok() && combined->width < 640 && combined->height < 320, "Both must shrink a full-frame real board");
+    const auto& h = combined->inverse;
+    const float x = combined->width - 1, y = combined->height - 1;
+    const float d = h[6] * x + h[7] * y + h[8];
+    Check(
+        std::abs((h[0] * x + h[1] * y + h[2]) / d - 639) < 0.01 &&
+            std::abs((h[3] * x + h[4] * y + h[5]) / d - 319) < 0.01,
+        "Fitting Both cropped the original instead of scaling it");
     for (const bool horizontal : {false, true}) {
       for (const bool vertical : {false, true}) {
         const auto selected = resolve(
@@ -183,6 +200,64 @@ int main(int argc, char** argv) {
           !unselected(fresh, {"pipeline.hmplaycropper.show-scoreboard=0"}) &&
               !unselected(fresh, {"pipeline.hmplaycropper.private-properties.show-scoreboard=0"}),
           "A launch whose overlay is off needs the selector");
+      // The launch has to draw the board itself or read it with a layout. A
+      // game without corners is tried with every display, with a layout and
+      // without, the overlay's switch on and off. Hide scoreboard without a
+      // layout does neither and needs no selector: the default renderer plays
+      // it without a scoreboard. The answer is yes exactly where the shared
+      // cropper is left to ask for the corners.
+      const auto layout = std::filesystem::absolute(
+          std::filesystem::path(argv[1]).parent_path() / "scoreboard-layouts/city-national.json");
+      Check(std::filesystem::is_regular_file(layout), "The bundled scoreboard layout is missing");
+      for (const std::string display : {"real", "generated", "both", "none"})
+        for (const bool read : {false, true})
+          for (const bool visible : {false, true}) {
+            YAML::Node selected(YAML::NodeType::Map);
+            selected["rink"]["scoreboard"]["display"] = display;
+            selected["rink"]["scoreboard"]["readings"]["layout"] =
+                read ? YAML::Node(layout.string()) : YAML::Node(YAML::NodeType::Null);
+            const auto config = hm::config::ResolveProgramConfiguration(
+                baseline,
+                YAML::Node(YAML::NodeType::Map),
+                selected,
+                native,
+                {std::string("pipeline.hmplaycropper.show-scoreboard=") + (visible ? "1" : "0")});
+            Check(config.ok(), config.status().ToString());
+            const auto what =
+                display + (read ? " with" : " without") + " a layout, the overlay " + (visible ? "on" : "off");
+            const auto answer = hm::program::ProgramScoreboardUnselected(*config);
+            Check(answer.ok(), answer.status().ToString());
+            // The generated graphic has nothing to show without a layout. Such
+            // settings do not resolve, no runner plays them and none is chosen
+            // for them.
+            const auto readings = hm::scoreboard::ResolveReadingSettings(config->values);
+            Check(
+                readings.ok() == (read || display == "real" || display == "none"),
+                "The reading settings resolved otherwise than they should: " + what);
+            if (!readings.ok()) {
+              Check(!*answer, "Reading settings that do not resolve need the selector: " + what);
+              continue;
+            }
+            const bool drawn = visible && (display == "real" || display == "both");
+            Check(*answer == (drawn || read), "Wrong answer about the selector: " + what);
+            const auto asked = hm::program::ResolveProgramScoreboardConfig(
+                *config, 3840, 2160, hm::program::ScoreboardSizes::kSharedCropper, &*readings);
+            Check(asked.ok(), asked.status().ToString());
+            Check(
+                *answer == (asked->has_value() && (*asked)->corners == ScoreboardCorners::kUnselected),
+                "The selector's runner and the cropper that asks disagree: " + what);
+            Check(
+                !asked->has_value() || (*asked)->show_real == drawn,
+                "The board itself is drawn otherwise than the display and the switch say: " + what);
+            // The default renderer has nobody to ask: it refuses those
+            // launches for their corners, and plays the others without a
+            // scoreboard.
+            const auto renderer = hm::program::ResolveProgramScoreboardConfig(
+                *config, 3840, 2160, hm::program::ScoreboardSizes::kAmdRenderer, &*readings);
+            Check(
+                *answer ? absl::IsFailedPrecondition(renderer.status()) : renderer.ok() && !renderer->has_value(),
+                "The default renderer does not play exactly the launches that need no selector: " + what);
+          }
       auto native_polygon = YAML::Clone(fresh);
       native_polygon["pipeline"]["hmplaycropper"]["private-properties"]["scoreboard_perspective_polygon"] =
           "100,100,300,100,300,200,100,200";

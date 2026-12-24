@@ -67,7 +67,7 @@ TransportFrames::Admission TransportFrames::Admit(const FrameIdentityMeta& frame
     frames_.clear();
     need_keyframe_ = true;
   }
-  frames_.push_back({frame.channel, frame.operation, frame.sequence, peer_, frame.source_pts, frame.presentation_pts});
+  frames_.push_back({frame.channel, frame.operation, frame.sequence, peer_, frame.source_pts, frame.presentation_pts, false, false, frame.pair_pts});
   sequence_ = frame.sequence;
   last_pts_ = frame.presentation_pts;
   return {true, need_keyframe_};
@@ -106,14 +106,15 @@ TransportFrames::Packet TransportFrames::Rtp(
   // Encoded AUs are ordered, but a caller may lose an earlier AU before this
   // packet boundary. That picture may be a reference even though its encoder
   // notification succeeded. Require an IDR across that missing packet gap too.
-  if (std::any_of(frames_.begin(), frame, [](const auto& earlier) { return earlier.encoded; }))
+  const bool gap = std::any_of(frames_.begin(), frame, [](const auto& earlier) { return earlier.encoded; });
+  if (gap)
     need_keyframe_ = true;
   if (need_keyframe_ && !frame->keyframe) {
     frames_.clear();
-    return {};
+    return {false, std::nullopt, gap};
   }
   if (!marker)
-    return {true, std::nullopt};
+    return {true, std::nullopt, gap};
   // Encoding is not delivery to the RTP boundary. Raw admission can run ahead
   // and retire this access unit; only its surviving final packet establishes
   // the reference picture on which later deltas may depend.
@@ -123,7 +124,7 @@ TransportFrames::Packet TransportFrames::Rtp(
   // One hardware encoder emits access units in order (B frames disabled).
   // Retire missing earlier frames as well, keeping metadata strictly bounded.
   frames_.erase(frames_.begin(), std::next(frame));
-  return {true, std::move(result)};
+  return {true, std::move(result), gap};
 }
 
 std::size_t TransportFrames::pending() const {

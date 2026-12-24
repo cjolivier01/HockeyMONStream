@@ -1292,6 +1292,9 @@ int main(int argc, char** argv) {
   document = updated->document;
   ok &= expect(SaveRinkMap(*snapshot, document).ok(), "Save a complete map");
   if (access("/usr/bin/pano_trafo", X_OK) == 0) {
+    bool recovery_required = true;
+    auto inspected = rink::InspectPlaybackRinkMap(game.path().toStdString(), {}, recovery_required);
+    ok &= expect(inspected.ok() && !recovery_required, "Idle inspection accepts the reviewed map");
     auto playback = rink::LoadPlaybackRinkMap(game.path().toStdString());
     ok &= expect(
         playback.ok(),

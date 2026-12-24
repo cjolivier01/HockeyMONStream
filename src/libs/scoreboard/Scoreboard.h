@@ -61,6 +61,12 @@ class Scoreboard {
       bool rewarp,
       cudaStream_t stream,
       Position position = Position::kUpperLeft);
+  absl::Status forward_prod_at(
+      const surface::Surface source_surface,
+      const surface::Surface dest_surface,
+      bool rewarp,
+      cudaStream_t stream,
+      int left);
 
   /**
    * @brief Gets the final output width.

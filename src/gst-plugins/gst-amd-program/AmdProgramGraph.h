@@ -2,6 +2,8 @@
 
 #include <functional>
 #include "hstream/src/libs/program/AmdProgramTypes.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
+#include "hstream/src/libs/scoreboard/Reading.h"
 
 namespace hm::program {
 // Componentized processing and rendering graphs. The application owns source
@@ -32,6 +34,20 @@ class AmdProgramGraph {
       const GstVideoInfo& info,
       const ProgramRenderSettings& settings,
       const ProgramPreviewBoxes* preview = nullptr);
+  // One observation for all branches before this completed pair is rendered.
+  absl::Status ReadScoreboard(
+      scoreboard::Reader& reader,
+      const gpu::Image* independent,
+      const std::array<std::array<float, 2>, 4>& polygon,
+      scoreboard::Orientation flip,
+      uint64_t game_time);
+  void RetainLayoutFrame(
+      scoreboard::PausedLayoutFrame& owner,
+      const gpu::Image* camera,
+      const scoreboard::PausedLayoutFrame::Polygon& polygon,
+      scoreboard::Orientation flip,
+      int dimension_limit,
+      uint64_t game_time);
   absl::Status Reset();
   int width() const;
   int height() const;

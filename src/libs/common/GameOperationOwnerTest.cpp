@@ -99,8 +99,15 @@ int main() {
       {
         auto lock = take(op::Lock::Acquire(game));
         check(lock->Claim(owner));
+        require(absl::IsUnavailable(op::Lock::TryAcquireRead(game).status()), "a writer must exclude observers");
         require(owner.revision == 1, "first claim must have a revision");
         require(!op::Lock::Acquire(game, false).ok(), "admission lock must exclude competing open descriptions");
+      }
+      {
+        const auto snapshot = take(op::Lock::TryAcquireRead(game));
+        require(take(op::Inspect(game)).value().token == owner.token, "an owner must remain visible during a snapshot");
+        require(take(op::InspectRecovery(game)).owner.value().token == owner.token, "recovery must see the same owner");
+        require(absl::IsUnavailable(op::Lock::Acquire(game, false).status()), "a snapshot must exclude writers");
       }
       competing_process(game, kind == "workflow" ? "pipeline" : "workflow");
       require(!op::Mutation(game).ok(), "unrelated game mutation must be refused");
@@ -182,7 +189,10 @@ int main() {
       owner = *take(lock->Read());
       lock.reset();
       op::RegisterAuthorization(recover_game, owner.token);
-      require(op::CancellationRequested(), "a remote stop intent must reach the owning timer");
+      {
+        const auto snapshot = take(op::Lock::TryAcquireRead(recover_game));
+        require(op::CancellationRequested(), "a remote stop intent must reach the owning timer during a snapshot");
+      }
       require(!op::Completion(recover_game).ok(), "cancelled owner cannot commit outputs");
       require(op::Mutation(recover_game).ok(), "cancelled owner can still perform supervised cleanup");
       const auto state = hm::game_storage::StateDirectory(recover_game);

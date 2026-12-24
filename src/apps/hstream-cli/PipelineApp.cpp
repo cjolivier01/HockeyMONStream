@@ -1,7 +1,7 @@
-#include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "OutputRinkMap.h"
 #include "PreviewQueueTask.h"
 #include "hstream/src/apps/apps-common/NativePreviewResolution.h"
+#include "hstream/src/apps/hstream-cli/benchmark/DecodeBenchmark.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/OutputLabel.h"
@@ -16,6 +16,7 @@
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 #include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
@@ -6659,7 +6660,10 @@ bool PipelineApplication::set_element_property_runtime(
     g_printerr("runtime command failed: missing element or property\n");
     return false;
   }
-  if (!hm::pipeline::is_allowlisted_runtime_property(element_name, property_name)) {
+  // The list is of what a command may name. A replay restores what this application recorded,
+  // which is a command the list admitted when it was given, or a setting of the application's
+  // own that no command may name: the scoreboard corners it hands to the stitcher.
+  if (!replaying_runtime_properties_ && !hm::pipeline::is_allowlisted_runtime_property(element_name, property_name)) {
     g_printerr(
         "runtime command failed: property is not live-mutable here: %s.%s\n",
         element_name.c_str(),
@@ -6737,10 +6741,16 @@ bool PipelineApplication::set_element_property_runtime(
         return false;
       }
     }
+    // A command that moved the cropper's scoreboard corners: the stitcher leaves the same corners
+    // untoned. A replay gives each element what was recorded for it.
+    const bool cropper_corners = !replaying_runtime_properties_ && property_name == "scoreboard-perspective-polygon" &&
+        element == app->pipeline.common_elements.hmplaycropper_bin.playcropper;
     gst_object_unref(element);
     if (!replaying_runtime_properties_) {
       commit_runtime_property(element_name, property_name, prepared);
     }
+    if (cropper_corners)
+      give_stitcher_scoreboard_corners(app.get(), prepared.original_value);
     g_print(
         "runtime property %s %s=%s\n", element_name.c_str(), property_name.c_str(), prepared.original_value.c_str());
     return true;
@@ -6762,6 +6772,8 @@ bool PipelineApplication::set_element_properties_runtime(
   };
   struct PendingAssignment {
     GstElement* element{nullptr};
+    // The graph the element is in.
+    AppCtx* app{nullptr};
     std::string element_name;
     std::string property_name;
     PreparedRuntimeProperty prepared;
@@ -6796,9 +6808,11 @@ bool PipelineApplication::set_element_properties_runtime(
       return fail("property-not-live: " + element_name + "." + property_name);
     }
     GstElement* element = nullptr;
+    AppCtx* owner = nullptr;
     for (const auto& app : app_ctx) {
       if (app && app->pipeline.pipeline &&
           (element = gst_bin_get_by_name(GST_BIN(app->pipeline.pipeline), element_name.c_str()))) {
+        owner = app.get();
         break;
       }
     }
@@ -6808,6 +6822,7 @@ bool PipelineApplication::set_element_properties_runtime(
     }
     PendingAssignment assignment;
     assignment.element = element;
+    assignment.app = owner;
     assignment.element_name = element_name;
     assignment.property_name = property_name;
     if (!prepare_runtime_property(element_name, property_name, value, &assignment.prepared)) {
@@ -6891,6 +6906,10 @@ bool PipelineApplication::set_element_properties_runtime(
   for (const PendingAssignment& assignment : pending) {
     if (!replaying_runtime_properties_) {
       commit_runtime_property(assignment.element_name, assignment.property_name, assignment.prepared);
+      // As for a single command: the stitcher follows corners a command gave the cropper.
+      if (assignment.property_name == "scoreboard-perspective-polygon" &&
+          assignment.element == assignment.app->pipeline.common_elements.hmplaycropper_bin.playcropper)
+        give_stitcher_scoreboard_corners(assignment.app, assignment.prepared.original_value);
     }
     if (emit_legacy_ack)
       g_print(
@@ -7375,6 +7394,24 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
   constexpr absl::string_view kSeekRelativeCommand = "seek-relative";
   constexpr absl::string_view kSeekCommand = "seek";
   hm::diagnostics::Breadcrumb("runtime-command", trimmed_line.substr(0, trimmed_line.find_first_of(" \t")));
+  if (trimmed_line.rfind("scoreboard-presented ", 0) == 0) {
+    std::istringstream input(trimmed_line);
+    std::string command, token;
+    input >> command;
+    std::array<guint64, 4> ids{};
+    for (auto& id : ids)
+      if (!(input >> token) || !parse_uint64_strict(token, &id) || !id)
+        return false;
+    if (input >> token)
+      return false;
+    const bool ready = publish_paused_layout_frame(ids[0], ReceiverRequest{ids[1], ids[2], ids[3]});
+    hm::WriteRuntimeRecord(TO_STRING(
+                               "HSTREAM_SCOREBOARD_PRESENTED status="
+                               << (ready ? "ready" : "failed") << " generation=" << ids[0] << " peer=" << ids[1]
+                               << " operation=" << ids[2] << " sequence=" << ids[3])
+                               .c_str());
+    return ready;
+  }
   const bool prepare_process_pause = trimmed_line.rfind("process-pause ", 0) == 0;
   const bool resume_process_pause = trimmed_line.rfind("process-resume ", 0) == 0;
   if (prepare_process_pause || resume_process_pause) {
@@ -7384,7 +7421,8 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       g_printerr("runtime command failed: process pause/resume requires a positive generation\n");
       return false;
     }
-    if (prepare_process_pause && runtime_seek_pending_) {
+    if (prepare_process_pause &&
+        (runtime_seek_pending_ || pipeline_recreation_active_.load(std::memory_order_acquire))) {
       g_printerr("runtime process pause failed: seek still pending\n");
       return false;
     }
@@ -7397,7 +7435,7 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       if (stage != stage_app_contexts_.end()) {
         for (const auto& context : stage->second) {
           const auto owner = hm::gst::PacedPlayback::Find(context->pipeline.pipeline);
-          if (!owner)
+          if (!owner && !hm::scoreboard::PausedLayoutFrame::Requested())
             continue;
           GstState state = GST_STATE_NULL;
           gst_element_get_state(context->pipeline.pipeline, &state, nullptr, 0);
@@ -7421,12 +7459,20 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       process_pause_active_ = true;
       hm::scoreboard::CameraClock::SetPaused(true);
       set_uri_playlist_process_paused(TRUE);
+      if (hm::scoreboard::PausedLayoutFrame::Requested())
+        publish_paused_layout_frame(generation);
       // The UI may stop all threads as soon as it reads this acknowledgment.
       g_print("HSTREAM_PROCESS_PAUSE status=prepared generation=%" G_GUINT64_FORMAT "\n", generation);
       std::fflush(stdout);
       return true;
     }
     if (resume_process_pause && generation == process_pause_generation_) {
+      if (hm::scoreboard::PausedLayoutFrame::Requested()) {
+        std::lock_guard lock(pipeline_access_mu_);
+        if (!pipeline_recreation_active_.load(std::memory_order_acquire))
+          for (const auto& route : ui_preview_channels_)
+            hm::gpu_preview::hold_presented_frame(route.second.sink, {});
+      }
       for (const auto& paused : process_clock_paused_) {
         const auto context = paused.lock();
         if (!context || !context->pipeline.pipeline)
@@ -8920,7 +8966,63 @@ void PipelineApplication::remember_scoreboard_selection(
       assignment.value = hm::stitching::serialize_live_output_epoch(*epoch);
     }
   }
+  // The cropper reads the board at these corners from now on, whether the application asked for
+  // the selection or the cropper opened it by itself in a run that started without corners. A
+  // stitcher that tones the panorama is given them, as a launch gives it corners that were saved
+  // before the run. The checks above are on the frame the corners were selected on: its stitched
+  // output is the saved one, and its authorization is still the stitcher's.
+  if (give_stitcher_scoreboard_corners(app_ctx, polygon)) {
+    // The stitcher leaves the corners its epoch carries untoned before the ones it is given. An
+    // epoch a live rotation gave carries its own, none for a turned output, so corners chosen on
+    // that output would be read from a toned board until a rebuild replayed the epoch rewritten
+    // above. The running stitcher is given that epoch now. It leaves the corners untoned from its
+    // next frame, its frames name them, and the cropper takes them once more at the first such
+    // frame. The rotation and the authorization are the ones the stitcher has, so it makes no mask.
+    if (const auto chosen = hm::stitching::live_output_epoch_with_chosen_scoreboard(*current_epoch, polygon)) {
+      GstElement* const stitcher = app_ctx->pipeline.hmstitcher_bin.elem_hmstitcher;
+      const std::string value = hm::stitching::serialize_live_output_epoch(*chosen);
+      g_object_set(G_OBJECT(stitcher), "stitched-output-epoch", value.c_str(), nullptr);
+      gboolean accepted = FALSE;
+      g_object_get(G_OBJECT(stitcher), "last-property-set-ok", &accepted, nullptr);
+      if (accepted)
+        g_print("hmstitcher: scoreboard corners given as its output epoch's own: %s\n", polygon);
+      else
+        g_printerr("The stitcher refused its output epoch with the selected scoreboard corners: %s\n", value.c_str());
+    }
+  }
   g_print("HSTREAM_SCOREBOARD_SELECTION status=committed generation=%s\n", generation);
+}
+
+bool PipelineApplication::give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners) {
+  static constexpr char kElement[] = "hmstitcher0";
+  static constexpr char kProperty[] = "scoreboard-ungraded-polygon";
+  // The configurator decides which stitchers leave the board untoned, for the launch and for this.
+  if (!static_cast<HmApp*>(app_ctx)->configurator().stitcher_leaves_scoreboard_untoned())
+    return false;
+  // A running stitcher takes the corners now, for the frames it stitches from here on. One that
+  // was torn down for a rebuild has no element left, and its successor takes them from the record.
+  GstElement* const stitcher = app_ctx->pipeline.hmstitcher_bin.elem_hmstitcher;
+  if (stitcher) {
+    const GParamSpec* spec = g_object_class_find_property(G_OBJECT_GET_CLASS(stitcher), kProperty);
+    if (!spec || G_PARAM_SPEC_VALUE_TYPE(spec) != G_TYPE_STRING) {
+      g_printerr("The stitcher takes no scoreboard corners while it runs\n");
+      return false;
+    }
+    g_object_set(G_OBJECT(stitcher), kProperty, corners.c_str(), nullptr);
+    gboolean accepted = FALSE;
+    g_object_get(G_OBJECT(stitcher), "last-property-set-ok", &accepted, nullptr);
+    if (!accepted) {
+      g_printerr("The stitcher refused the selected scoreboard corners: %s\n", corners.c_str());
+      return false;
+    }
+  }
+  // Recorded as the cropper's own polygon is, so that the stitcher a seek rebuilds is given them.
+  PreparedRuntimeProperty prepared;
+  if (!prepare_runtime_property(kElement, kProperty, corners, &prepared))
+    return false;
+  commit_runtime_property(kElement, kProperty, prepared);
+  g_print("hmstitcher: scoreboard corners to leave untoned: %s\n", corners.c_str());
+  return stitcher != nullptr;
 }
 
 gboolean PipelineApplication::handle_element_message(AppCtx* app_ctx, GstMessage* message) {
@@ -10001,15 +10103,73 @@ gboolean PipelineApplication::recreate_pipeline_thread_func(gpointer arg) {
   return recreated;
 }
 
+std::shared_ptr<hm::scoreboard::PausedLayoutFrame> PipelineApplication::current_layout_frame(long stage) const {
+  const auto contexts = stage_app_contexts_.find(stage);
+  if (contexts != stage_app_contexts_.end()) {
+    for (const auto& context : contexts->second) {
+      auto owner =
+          hm::scoreboard::PausedLayoutFrame::From(context->pipeline.common_elements.hmplaycropper_bin.playcropper);
+      if (!owner)
+        owner = hm::scoreboard::PausedLayoutFrame::From(context->pipeline.hmstitcher_bin.elem_hmstitcher);
+      if (owner)
+        return owner;
+    }
+  }
+  return {};
+}
+
+bool PipelineApplication::publish_paused_layout_frame(uint64_t generation, std::optional<ReceiverRequest> request) {
+  using Capture = hm::scoreboard::PausedLayoutFrame;
+  if (!Capture::Requested() || !process_pause_active_ || generation != process_pause_generation_)
+    return false;
+  std::shared_ptr<Capture> owner;
+  std::optional<GstClockTime> presented;
+  std::optional<Capture::ReceiverFrame> receiver;
+  {
+    std::lock_guard lock(pipeline_access_mu_);
+    if (!pipeline_recreation_active_.load(std::memory_order_acquire)) {
+      owner = current_layout_frame(current_stage_);
+      if (web_preview_) {
+        const auto frame =
+            web_preview_->PausedProgramFrame(request ? std::optional(request->sequence) : std::nullopt);
+        if (frame) {
+          presented = frame->pair_pts;
+          receiver = Capture::ReceiverFrame{frame->channel, frame->peer, frame->operation, frame->sequence};
+        }
+      } else if (!request && !ui_preview_window_ids_.empty()) {
+        const auto& channel = preview_routes_.selected_channel();
+        if (channel == "program" || channel == "stitched") {
+          const auto route = ui_preview_channels_.find(channel);
+          presented = route == ui_preview_channels_.end()
+              ? GST_CLOCK_TIME_NONE
+              : hm::gpu_preview::hold_presented_frame(route->second.sink, preview_routes_.operation_generation());
+        }
+      }
+    }
+  }
+  if (request &&
+      (!receiver || receiver->peer != request->peer || receiver->operation != request->operation ||
+       receiver->sequence != request->sequence))
+    return false;
+  return Capture::Publish(
+      owner,
+      generation,
+      presented,
+      receiver,
+      request ? Capture::Artifact::kReceiverRequest : Capture::Artifact::kInitial);
+}
+
+void PipelineApplication::announce_inspector_session_locked() {
+  emit_pipeline_inspector_session(current_stage_, ++inspector_topology_generation_);
+  if (hm::scoreboard::PausedLayoutFrame::Requested())
+    hm::scoreboard::PausedLayoutFrame::Announce(current_layout_frame(current_stage_));
+}
+
 void PipelineApplication::publish_inspector_topology() {
-  long published_stage = 0;
-  uint64_t published_generation = 0;
   {
     std::lock_guard<std::mutex> pipeline_lock(pipeline_access_mu_);
-    published_stage = current_stage_;
-    published_generation = ++inspector_topology_generation_;
+    announce_inspector_session_locked();
   }
-  emit_pipeline_inspector_session(published_stage, published_generation);
   publish_web_preview_capability();
 }
 
@@ -10024,18 +10184,14 @@ void PipelineApplication::begin_pipeline_recreation() {
 }
 
 void PipelineApplication::end_pipeline_recreation(bool topology_changed) {
-  std::optional<std::pair<long, uint64_t>> published_session;
   {
     std::lock_guard<std::mutex> pipeline_lock(pipeline_access_mu_);
-    if (topology_changed) {
-      published_session = std::make_pair(current_stage_, ++inspector_topology_generation_);
-    }
     pipeline_recreation_active_.store(false, std::memory_order_release);
+    if (topology_changed)
+      announce_inspector_session_locked();
   }
-  if (published_session.has_value()) {
-    emit_pipeline_inspector_session(published_session->first, published_session->second);
+  if (topology_changed)
     publish_web_preview_capability();
-  }
 }
 
 gboolean PipelineApplication::recreate_pipeline_impl(
@@ -10592,16 +10748,6 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
   const guint post_create_delay_ms = test_delay_ms("HM_TEST_RUNTIME_SEEK_POST_CREATE_DELAY_MS");
   if (post_create_delay_ms > 0)
     g_usleep(static_cast<gulong>(post_create_delay_ms) * 1000);
-  const auto positioned = app->configurator().prepare_initial_pipeline_position(
-      app->pipeline, app->config, initial_pipeline_position_ns(app));
-  if (!positioned.ok()) {
-    g_printerr("Source seek positioning failed: %s\n", positioned.ToString().c_str());
-    return FALSE;
-  }
-  if (!arm_uri_playlist_initial_seeks(&sources, /*hold_for_publication=*/true)) {
-    g_printerr("Could not arm the replacement playlist chapter seeks\n");
-    return FALSE;
-  }
   for (const auto& link : links) {
     if (link.audio_source >= 0) {
       auto& source = sources.sub_bins[link.audio_source];
@@ -10632,6 +10778,19 @@ gboolean PipelineApplication::seek_runtime_sources(AppCtx* app_ctx, uint64_t tar
       g_printerr("Source seek flush was rejected by link %s\n", link.name.c_str());
       return FALSE;
     }
+  }
+  // FLUSH_START rejects non-flush events on the retained cropper. Install
+  // the replacement scoreboard clock after all links have received FLUSH_STOP,
+  // while the replacement sources are still NULL and cannot emit a frame.
+  const auto positioned = app->configurator().prepare_initial_pipeline_position(
+      app->pipeline, app->config, initial_pipeline_position_ns(app));
+  if (!positioned.ok()) {
+    g_printerr("Source seek positioning failed: %s\n", positioned.ToString().c_str());
+    return FALSE;
+  }
+  if (!arm_uri_playlist_initial_seeks(&sources, /*hold_for_publication=*/true)) {
+    g_printerr("Could not arm the replacement playlist chapter seeks\n");
+    return FALSE;
   }
   if (app->config.primary_gie_config.enable && app->config.primary_gie_config.plugin_type == NV_DS_GIE_PLUGIN_INFER &&
       !hm::ArmAsyncInferenceSeekRecovery(app->pipeline.common_elements.primary_gie_bin.primary_gie))

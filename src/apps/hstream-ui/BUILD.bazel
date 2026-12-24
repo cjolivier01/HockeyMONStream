@@ -58,6 +58,10 @@ filegroup(
         "BackendPreview.h",
         "CalibrationImage.cpp",
         "CalibrationImage.h",
+        "ScoreboardBoxCanvas.cpp",
+        "ScoreboardBoxCanvas.h",
+        "ScoreboardLayoutDialog.cpp",
+        "ScoreboardLayoutDialog.h",
         "StitchingStillPreview.cpp",
         "StitchingStillPreview.h",
         "StitchingStillImage.cpp",
@@ -247,7 +251,7 @@ cc_library(
     copts = COMMON_COPTS,
     linkopts = ["-lpng", "-ltiff"],
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = ["@qt//:qt_gui"],
+    deps = ["//src/libs/stitching:calibration_image_limits", "@qt//:qt_gui"],
 )
 
 cc_library(
@@ -1111,6 +1115,8 @@ cc_library(
         ":detector_options",
         ":runtime_options",
         ":source_camera_player",
+        ":source_camera_track",
+        "//src/libs/media:stereo_frame_plan",
         "//src/libs/tracking:playtracker_runtime_controls",
         "//src/libs/publication",
         "//src/libs/program:tone_controls",
@@ -1159,6 +1165,8 @@ cc_library(
         "@qt//:qt_widgets",
         "@yaml-cpp",
         ":scoreboard_camera_dialog",
+        ":scoreboard_layout_dialog",
+        "//src/libs/scoreboard:layout_frame_eligibility",
     ] + select({
         "//:use_hip": [],
         "//conditions:default": [":camera_experiment_dialog", ":highlights_dialog"],
@@ -1896,6 +1904,7 @@ cc_binary(
         "@yaml-cpp",
         "//src/libs/media:video_still",
         "//src/libs/scoreboard:camera_config",
+        "//src/libs/scoreboard:layout_frame",
     ]),
 )
 
@@ -2124,7 +2133,11 @@ cc_test(
     target_compatible_with = QT_UI_COMPATIBILITY,
     deps = [
         ":hstream_window",
+        ":source_camera_track",
         ":value_control_wheel",
+        "//src/libs/media:test_mp4",
+        "//src/libs/stitching:canvas_constraint_check",
+        "@qt//:qt_test",
         "@qt//:qt_widgets",
         "@yaml-cpp",
     ],
@@ -2208,4 +2221,59 @@ sh_test(
         "//configs:baseline.yaml",
     ],
     target_compatible_with = QT_UI_COMPATIBILITY + NVIDIA_ONLY,
+)
+
+cc_library(
+    name = "scoreboard_layout_dialog",
+    srcs = ["ScoreboardBoxCanvas.cpp", "ScoreboardBoxCanvas.h", "ScoreboardLayoutDialog.cpp"],
+    hdrs = ["ScoreboardLayoutDialog.h"],
+    data = ["//scripts:scoreboard_layout_tool", "//configs:scoreboard_layouts"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        ":action_icons",
+        ":preview_dialog_window",
+        "//src/libs/scoreboard:camera_config",
+        "//src/libs/scoreboard:reading_fields",
+        "//src/libs/scoreboard:layout_frame",
+        "@qt//:qt_widgets",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "scoreboard_layout_dialog_test",
+    srcs = ["ScoreboardLayoutDialogTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    copts = COMMON_COPTS,
+    env = {"QT_QPA_PLATFORM": "offscreen"},
+    env_inherit = ["PATH"],
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [":scoreboard_layout_dialog", ":value_control_wheel", "//src/libs/media:test_mp4", "@qt//:qt_widgets", "@qt//:qt_test"],
+)
+
+cc_test(
+    name = "web_scoreboard_map_test",
+    srcs = ["WebScoreboardMapTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"] + select({
+        "//:use_hip": [],
+        "//conditions:default": ["$(location :hstream-web-job)"],
+    }),
+    data = ["//configs:baseline.yaml"] + select({
+        "//:use_hip": [],
+        "//conditions:default": [":hstream-web-job"],
+    }),
+    copts = COMMON_COPTS,
+    linkopts = ["-ltiff"],
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        "//src/libs/media:test_mp4",
+        "//src/libs/media:video_still",
+        "//src/libs/scoreboard:layout_frame",
+        "//src/libs/scoreboard:layout_frame_eligibility",
+        "//src/libs/stitching:stitching_core",
+        "@opencv_linux//:opencv",
+        "@qt//:qt_core",
+    ],
 )

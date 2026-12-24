@@ -199,6 +199,13 @@ class Configurator {
   const std::string& active_stitching_invalidation_id() const {
     return active_stitching_invalidation_id_;
   }
+  // Whether this launch's stitcher leaves the scoreboard's corners untoned: it stitches in high
+  // bit depth and so tones the panorama, a reading layout is in use, and the board is read in the
+  // panorama and not from a camera of its own. The launch gives such a stitcher the corners the
+  // play cropper starts with. Corners selected during the run are for the application to give it.
+  bool stitcher_leaves_scoreboard_untoned() const {
+    return stitcher_leaves_scoreboard_untoned_;
+  }
 
   absl::Status complete_configuration(
       bool force,
@@ -349,6 +356,8 @@ class Configurator {
   std::optional<std::string> retained_rink_mask_input_format_;
   bool retained_rink_mask_skip_pending_{false};
   bool stitching_matcher_model_required_{false};
+  bool scoreboard_readings_enabled_{false};
+  bool stitcher_leaves_scoreboard_untoned_{false};
   bool scoreboard_perspective_materialized_from_rink_{false};
   bool loaded_generated_stitching_backend_choices_{false};
   mutable std::map<std::string, int> archive_lock_fds_;

@@ -60,6 +60,8 @@ bool flag(const YAML::Node& node) {
 struct RinkFramingControls::MapJob {
   std::atomic<bool> cancelled{false};
   absl::Status result;
+  bool recovery_required{false};
+  bool recovering{false};
 };
 
 RinkFramingControls::RinkFramingControls(QWidget* parent, MapCheck check) : QWidget(parent), check_(std::move(check)) {
@@ -69,19 +71,6 @@ RinkFramingControls::RinkFramingControls(QWidget* parent, MapCheck check) : QWid
   const auto settings = options(baseline->values);
   for (size_t i = 0; i < defaults_.size(); ++i)
     loaded_[i] = defaults_[i] = flag(settings[keys[i]]);
-  if (!check_)
-    check_ = [](const QString& path, const std::function<bool()>& cancelled) {
-      if (cancelled && cancelled())
-        return absl::CancelledError("Rink map check cancelled");
-      // This optional readiness check must not contend with Play's calibration
-      // transaction when there is no map to inspect. Publication changes the
-      // watched directory and schedules a new check; native startup still owns
-      // authoritative loading and transaction recovery.
-      if (!QFileInfo::exists(QDir(path).filePath("_hockeymon/rink-map.yaml")))
-        return absl::FailedPreconditionError(
-            "Save a reviewed rink map before using rink-aware framing or the mini-map");
-      return hm::stitching::LoadPlaybackRinkMap(path.toStdString(), cancelled).status();
-    };
   check_timer_.setSingleShot(true);
   check_timer_.setInterval(150);
   connect(&check_timer_, &QTimer::timeout, this, &RinkFramingControls::startMapCheck);
@@ -184,7 +173,8 @@ void RinkFramingControls::refresh() {
   for (size_t i = 1; i < choices_.size(); ++i)
     choices_[i]->setEnabled(map_ready_ && choices_[0]->isChecked());
   status_->setText(
-      !map_ready_                     ? (choices_[0]->isChecked() ? "Cannot start: " : "Unavailable: ") + map_error_
+      check_pending_                  ? "Checking saved rink map…"
+          : !map_ready_               ? (choices_[0]->isChecked() ? "Cannot start: " : "Unavailable: ") + map_error_
           : !choices_[0]->isChecked() ? "Off — Program uses the native camera."
           : !choices_[1]->isChecked() && !choices_[2]->isChecked() && !choices_[3]->isChecked()
           ? "Cannot start: select an adjustment or turn off rink-aware framing."
@@ -234,6 +224,8 @@ void RinkFramingControls::checkMap(bool force) {
   if (!force && signature == signature_)
     return;
   signature_ = signature;
+  recovery_required_ = false;
+  recovery_pending_ = false;
   map_ready_ = false;
   map_error_ = directory_.isEmpty() ? "Select a game with a saved, reviewed rink map." : "Checking saved rink map…";
   if (job_)
@@ -263,11 +255,27 @@ void RinkFramingControls::startMapCheck() {
     return;
   check_pending_ = false;
   job_ = std::make_shared<MapJob>();
+  job_->recovering = recovery_pending_;
+  recovery_pending_ = false;
   const auto job = job_;
   const auto directory = directory_;
   const auto check = check_;
-  worker_ = QThread::create(
-      [job, directory, check] { job->result = check(directory, [job] { return job->cancelled.load(); }); });
+  worker_ = QThread::create([job, directory, check] {
+    const auto cancelled = [job] { return job->cancelled.load(); };
+    if (cancelled()) {
+      job->result = absl::CancelledError("Rink map check cancelled");
+    } else if (check) {
+      job->result = check(directory, cancelled);
+    } else if (!QFileInfo::exists(QDir(directory).filePath("_hockeymon/rink-map.yaml"))) {
+      // An absent optional map needs no artifact locks. Publication is watched.
+      job->result =
+          absl::FailedPreconditionError("Save a reviewed rink map before using rink-aware framing or the mini-map");
+    } else if (job->recovering) {
+      job->result = hm::stitching::LoadPlaybackRinkMap(directory.toStdString(), cancelled).status();
+    } else {
+      job->result = hm::stitching::InspectPlaybackRinkMap(directory.toStdString(), cancelled, job->recovery_required);
+    }
+  });
   connect(worker_, &QThread::finished, this, [this, job] {
     auto* completed = worker_;
     worker_ = nullptr;
@@ -275,6 +283,9 @@ void RinkFramingControls::startMapCheck() {
     // Watcher delivery may lag a fast Play click or a completed worker.
     checkMap();
     if (!job->cancelled) {
+      recovery_required_ = job->recovery_required;
+      check_pending_ = absl::IsUnavailable(job->result);
+      recovery_pending_ = job->recovering && check_pending_;
       map_ready_ = job->result.ok();
       map_error_ = map_ready_ ? QString() : QString::fromStdString(std::string(job->result.message()));
       refresh();
@@ -298,6 +309,31 @@ QString RinkFramingControls::validateForRun() {
   if (!choices_[1]->isChecked() && !choices_[2]->isChecked() && !choices_[3]->isChecked())
     return "Select a rink-framing adjustment or turn off rink-aware framing.";
   return {};
+}
+
+bool RinkFramingControls::needsRecoveryForRun() const {
+  return choices_[0]->isChecked() && recovery_required_;
+}
+
+void RinkFramingControls::recoverForRun() {
+  if (!needsRecoveryForRun())
+    return;
+  checkMap(true);
+  // The admission poll that queued Play is itself an observer. Try the
+  // recovering check after that poll, keeping the claim across busy retries.
+  recovery_pending_ = true;
+}
+
+bool RinkFramingControls::isRecoveringForRun() const {
+  return recovery_pending_ || (job_ && job_->recovering);
+}
+
+void RinkFramingControls::cancelRunRecovery() {
+  recovery_pending_ = false;
+  if (job_ && job_->recovering) {
+    job_->cancelled = true;
+    check_pending_ = true;
+  }
 }
 
 bool RinkFramingControls::isCheckingForRun() {

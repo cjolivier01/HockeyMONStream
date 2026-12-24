@@ -9,10 +9,18 @@ namespace hm::program {
 // still running when the watch goes, so it holds nothing of the watch.
 struct ScoreboardSelectionWatch::State {
   GstElement* cropper;
-  // The output a saved selection is reported for. The run's thread names it
-  // with each request, and the cropper's thread reads it.
+  // What the run's thread and the cropper's thread share, under this one
+  // lock. `generation` is the output a saved selection is reported for: the
+  // run's thread names it with each request, and the cropper's thread reads
+  // it. `selected` is the newest saved selection the run has not taken, with
+  // the output it was saved for: the cropper's thread writes it, and the run's
+  // thread takes it.
   std::mutex mutex;
   std::string generation;
+  struct Selected {
+    std::string generation, polygon;
+  };
+  std::optional<Selected> selected;
   std::function<void()> opened;
   std::atomic<bool> active{false}, expected{false}, first{false}, cancelled{false};
 };
@@ -68,6 +76,20 @@ void ScoreboardSelectionWatch::FirstPictureLeft() {
   state_->first.store(false, std::memory_order_release);
 }
 
+std::optional<std::string> ScoreboardSelectionWatch::TakeSelected(const std::string& output) {
+  std::optional<State::Selected> taken;
+  {
+    std::lock_guard lock(state_->mutex);
+    taken = std::exchange(state_->selected, std::nullopt);
+  }
+  // Corners are coordinates in the output they were chosen on. Where the run
+  // has been given another since, they name a wrong place there: they are
+  // dropped, as the turn drops them from the game and from the cropper.
+  if (!taken || taken->generation != output)
+    return std::nullopt;
+  return std::move(taken->polygon);
+}
+
 void ScoreboardSelectionWatch::Cancel() {
   if (!state_->cropper || state_->cancelled.exchange(true, std::memory_order_acq_rel))
     return;
@@ -97,15 +119,23 @@ GstBusSyncReply ScoreboardSelectionWatch::OnMessage(GstBus*, GstMessage* message
     if (active && state.opened)
       state.opened();
   } else if (gst_structure_has_name(structure, "hstream-scoreboard-selected")) {
-    // Corners the operator asked to choose again are saved. They are
-    // coordinates in the stitched output the cropper's picture belongs to:
-    // the record is the NVIDIA application's, and is given for this run's
-    // output and no other.
+    // Corners the operator chose are saved: at a game's first picture, or
+    // asked for again. They are coordinates in the stitched output the
+    // cropper's picture belongs to: the record is the NVIDIA application's,
+    // and is given for the output the run was on when the selection was asked
+    // for and no other.
     const char* generation = gst_structure_get_string(structure, "output-generation");
+    const char* polygon = gst_structure_get_string(structure, "polygon");
     bool ours = false;
     {
       std::lock_guard lock(state.mutex);
       ours = generation && !state.generation.empty() && state.generation == generation;
+      // The cropper reads the board at these corners from now on. They are
+      // kept for the run, which gives them to its stitcher, with the output
+      // they were chosen on; a newer selection replaces one the run has not
+      // taken.
+      if (ours && polygon)
+        state.selected = State::Selected{generation, polygon};
     }
     if (ours)
       g_print("HSTREAM_SCOREBOARD_SELECTION status=committed generation=%s\n", generation);

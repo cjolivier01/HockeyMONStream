@@ -6,6 +6,13 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 INCLUDE_PREFIX = "hstream/src/libs/stitching"
 
 cc_library(
+    name = "calibration_image_limits",
+    hdrs = ["CalibrationImageLimits.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
     name = "calibration_failure",
     srcs = ["CalibrationFailure.cpp"],
     hdrs = ["CalibrationFailure.h"],
@@ -1287,6 +1294,16 @@ cc_test(
   deps = [":game_config", ":player_frame_input_store"],
 )
 
+cc_library(
+  name = "remap_tiff",
+  srcs = ["RemapTiff.cpp"],
+  hdrs = ["RemapTiff.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//visibility:public"],
+  linkopts = ["-ltiff"],
+  deps = ["@opencv_linux//:opencv", "@com_google_absl//absl/status:statusor"],
+)
+
 # Reads the published maps and nothing of a GPU: the player frame scan of either backend uses it.
 cc_library(
   name = "player_frame_overlap",
@@ -1294,8 +1311,8 @@ cc_library(
   hdrs = ["PlayerFrameOverlap.h"],
   include_prefix = INCLUDE_PREFIX,
   visibility = ["//visibility:public"],
-  linkopts = ["-ltiff"],
   deps = [
+    ":remap_tiff",
     ":stitching_core",
     "@opencv_linux//:opencv",
     "@com_google_absl//absl/status:status",

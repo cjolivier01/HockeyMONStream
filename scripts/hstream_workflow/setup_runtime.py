@@ -174,7 +174,14 @@ def payload_paths(root):
                 if line.startswith(str(root) + "/")
             ]
             if root / "bin/hstream-runtime-worker" in paths:
-                return paths
+                # postinst merges each packaged arena into the active config
+                # tree. Include its effective bytes in the runtime inventory.
+                venues = [
+                    root / "configs/scoreboard-layouts" / path.name
+                    for path in paths
+                    if path.parent == root / "share/scoreboard-layouts" and path.suffix == ".json"
+                ]
+                return paths + [path for path in venues if path.is_file()]
     return list(root.rglob("*"))
 
 

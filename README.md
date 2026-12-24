@@ -264,6 +264,13 @@ Ubuntu.
 After upgrading an installed SDK, run `bazelisk sync --only=deepstream` before
 the next native build so Bazel refreshes its cached SDK directory listing.
 
+## Scoreboard readings
+
+Program can read scores, game and penalty clocks, period, shots, and penalized
+players as it processes a game. Select the remapped arena image, a generated
+scoreboard, both, or readings without an overlay. See [scoreboard layouts,
+display settings and calibration](docs/scoreboard-readings.md).
+
 ## Side-by-side video comparisons
 
 Create a comparison MP4 from two already synchronized videos using Python 3,

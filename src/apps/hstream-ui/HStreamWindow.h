@@ -28,6 +28,7 @@
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
+#include <QtCore/QJsonObject>
 #include <QtCore/QList>
 #include <QtCore/QProcess>
 #include <QtCore/QStringList>
@@ -60,6 +61,7 @@ class QGroupBox;
 class QIcon;
 class QProgressBar;
 class QSplitter;
+class QFileSystemWatcher;
 class QThread;
 class QTimer;
 class QTemporaryDir;
@@ -247,7 +249,7 @@ class HStreamWindow : public QMainWindow {
   void loadBaselineDefaults();
   void applyScoreboardPromptEnvironment(QProcessEnvironment& environment) const;
 
-  void startPipeline();
+  void startPipeline(QString accepted_chapter_warning = {});
   void playSourceCamera(int camera, bool play, std::optional<qint64> seek = {});
   void stopSourceCamera();
   void pollSourceCamera();
@@ -363,8 +365,18 @@ class HStreamWindow : public QMainWindow {
   void failStitchingCalibration(const QString& message);
   void closeStitchingCalibrationDialog();
   void handleScoreboardSelectorOutput(const QString& line);
+  QString scoreboardLayout() const;
+  void refreshScoreboardLayoutCatalog(const QString& selected);
+  void updateScoreboardRinkLayout();
+  void manageScoreboardLayouts();
+  void openScoreboardLayoutEditor(quint64 pauseGeneration = 0, bool resumeOnClose = false);
+  void checkScoreboardLayoutAvailability(bool selectionChanged = false);
+  void applyScoreboardLayoutAvailability(const absl::Status& status);
+  void applyScoreboardRecordingRate(quint64 revision, const std::optional<std::pair<int, int>>& rate);
+  QString scoreboardReadingError() const;
   void loadScoreboardControls(const YAML::Node& config);
   void updateScoreboardControls();
+  void updateScoreboardReadingRateRange();
   void changeScoreboardPosition();
   void requestScoreboardSelection();
   void configureScoreboardCamera();
@@ -412,6 +424,7 @@ class HStreamWindow : public QMainWindow {
   void togglePreviewFocus(int tab_index);
   void setPreviewFocusMode(bool focused, int tab_index);
   void restartStage();
+  void deferPlay(const QString& message, const QString& accepted_chapter_warning);
   void maybeStartDeferredRestart();
   bool savePreset(
       bool require_rink_framing_ready = false,
@@ -527,7 +540,7 @@ class HStreamWindow : public QMainWindow {
   void loadBlendMode(const YAML::Node& config);
   void updateDefaultGpuMemoryProfile(const YAML::Node& game_config);
   void loadPlayerAnalyticsConfig(const YAML::Node& config);
-  bool validatePlayerAnalyticsForRun();
+  bool validateProgramControlsForRun();
   void updateDetectorPrecisionStatus();
   void setHighBitDepthMode(const QString& mode);
   bool setupPretrainedAssets(const QStringList& pipeline_args);
@@ -575,10 +588,11 @@ class HStreamWindow : public QMainWindow {
   bool writeRinkLevelingSelection(YAML::Node& config);
   void storeProjectionParameterControls();
   void updateProjectionCompatibility();
-  bool resolveInitialProgramSources();
-  bool prepareStitchingCalibrationRun(bool* calibration_required);
+  bool resolveInitialProgramSources(const std::function<bool(const QString&)>& confirm_chapters);
+  bool prepareStitchingCalibrationRun(
+      bool* calibration_required, hm::ui_internal::LockedStitchingCanvasConstraintCheck width_constraint_check);
   std::optional<hm::ui_internal::LockedStitchingCanvasConstraintCheck> lockStitchingCanvasConstraint(
-      const QString& game_id);
+      const QString& game_id, bool* busy = nullptr);
   bool evaluateStitchingCanvasConstraint(
       const QString& game_id,
       int max_output_width,
@@ -879,7 +893,7 @@ class HStreamWindow : public QMainWindow {
   std::vector<bool> normal_associated_controls_visible_;
   std::vector<QWidget*> focus_hidden_widgets_;
   QVBoxLayout* output_list_{nullptr};
-  bool beginGameOperation(const std::string& kind);
+  bool beginGameOperation(const std::string& kind, bool* busy = nullptr);
   void requestPlay();
   std::string observed_cancel_token_;
   void releaseGameOperationIfStopped();
@@ -890,6 +904,7 @@ class HStreamWindow : public QMainWindow {
   bool archive_completion_proof_pending_{false};
   qint64 operation_retirement_started_ms_{0};
   bool operation_retirement_proof_unavailable_{false};
+  bool unlaunched_play_retirement_pending_{false};
   QProcess* pipeline_process_{nullptr};
   QPushButton* start_button_{nullptr};
   QPushButton* submit_program_button_{nullptr};
@@ -1106,6 +1121,31 @@ class HStreamWindow : public QMainWindow {
   QComboBox* scoreboard_position_combo_{nullptr};
   QDoubleSpinBox* scoreboard_scale_spin_{nullptr};
   double saved_scoreboard_scale_{};
+  QComboBox* scoreboard_display_combo_{nullptr};
+  QComboBox* scoreboard_layout_combo_{nullptr};
+  QSpinBox* scoreboard_reading_rate_spin_{nullptr};
+  int saved_scoreboard_reading_rate_{};
+  // The frame rate Program plays the selected game's recordings at, as a header read on the layout check's
+  // worker gave it. Empty until that read ends, and for a game whose recordings give none.
+  std::optional<std::pair<int, int>> scoreboard_recording_rate_;
+  QLineEdit* scoreboard_layout_path_{nullptr};
+  QPushButton* scoreboard_manage_layouts_{nullptr};
+  QFileSystemWatcher* scoreboard_layout_watcher_{nullptr};
+  bool scoreboard_layout_probe_due_{true};
+  bool scoreboard_layout_game_busy_{false};
+  QThread* scoreboard_layout_probe_{nullptr};
+  quint64 scoreboard_layout_revision_{0};
+  QString scoreboard_layout_reason_;
+  QString scoreboard_layout_game_;
+  std::unique_ptr<QTemporaryDir> scoreboard_frame_directory_;
+  QString scoreboard_playback_frame_reason_;
+  quint64 scoreboard_manage_pause_{0};
+  QJsonObject scoreboard_catalog_;
+  QString scoreboard_catalog_error_;
+  // The text of each layout's own row in the Arena layout list, by what selects it: a bundled layout's identifier
+  // or managed:<id>.
+  std::map<QString, QString> scoreboard_layout_labels_;
+  QString saved_scoreboard_display_, saved_scoreboard_layout_;
   struct ScoreboardFlipControl {
     const char* key;
     QCheckBox* check{};
@@ -1269,6 +1309,7 @@ class HStreamWindow : public QMainWindow {
   bool deferred_play_requested_{false};
   quint64 deferred_restart_pipeline_generation_{0};
   QString deferred_restart_game_id_;
+  QString deferred_play_chapter_warning_;
   std::optional<LiveRotationAuthorization> active_live_rotation_authorization_;
   std::unique_ptr<hm::stitching::LiveRotationConfigOwner> live_rotation_config_owner_;
   QString pending_finished_game_inventory_directory_;

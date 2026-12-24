@@ -47,6 +47,7 @@
 #include "hstream/src/libs/program/VaStereoGraphSource.h"
 #include "hstream/src/libs/program/VaStitchedArchiveBranch.h"
 #include "hstream/src/libs/scoreboard/CameraClock.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
@@ -276,9 +277,11 @@ struct ProgramElements {
   // after the play tracker, where the Stitched preview is asked for. cameras
   // is the tee before the stitcher, where a source channel's preview is.
   GstElement *stitch, *tracker, *camera, *crop, *panorama, *colour, *tracked, *cameras;
-  // The scoreboard is a camera's picture, or its corners are nobody's choice
-  // yet and the cropper asks for them at its first picture.
-  bool scoreboard_camera, scoreboard_unselected;
+  // The cropper needs the scoreboard's timeline. The scoreboard is a camera's
+  // picture, or its corners are nobody's choice yet and the cropper asks for
+  // them at its first picture. A reader reads the board in the panorama, so
+  // the stitcher leaves it untoned.
+  bool scoreboard_timeline, scoreboard_camera, scoreboard_unselected, scoreboard_read_in_panorama;
   std::vector<GstElement*> handoffs; // One for each Program output, in the request's order.
 };
 
@@ -402,6 +405,18 @@ ProgramElements AddStitchedPlaybackElements(
   ProgramElements result{};
   result.stitch = Add(graph, gst_element_factory_make("hmstitcher", "hmstitcher0"), "hmstitcher");
   ConfigurePlaybackStitcher(result.stitch, r, rotation);
+  // This stitcher tones the panorama as well. Where the game reads its board
+  // through a layout and the corners were saved for the output stitched here,
+  // they are left as the cameras gave them, as a Program run leaves them: the
+  // Stitched preview and the layout editor's frame then show the board the
+  // reader samples. The entry follows the rotation in the stitcher's settings,
+  // which is the rotation of that output. A rotation during the playback
+  // gives the stitcher an epoch, and the corners hold for this launch's
+  // rotation alone: the turned picture is toned whole.
+  const auto ungraded = StitchedPlaybackUngradedCorners(
+      r.launch.configuration, r.launch.game, r.program.width, r.program.height, observed.generation);
+  if (!ungraded.empty())
+    AppendPrivateConfig(result.stitch, ungraded);
   observed.Watch(result.stitch);
   g_object_set(result.stitch, "high-bit-depth-output", TRUE, nullptr);
   result.cameras = AttachCameraPreviews(graph, result.stitch, r);
@@ -533,19 +548,33 @@ ProgramElements AddProgramElements(
     g_object_get(camera, "preview-overlay-flags", &flags, nullptr);
     g_object_set(camera, "preview-overlay-flags", flags | 1u, nullptr);
   }
-  const auto scoreboard =
-      Take(ResolveScoreboardCropperProperties(launch.configuration, launch.game, out.width, out.height));
+  const auto scoreboard = Take(ResolveScoreboardCropperProperties(
+      launch.configuration,
+      launch.game,
+      out.width,
+      out.height,
+      scoreboard::PausedLayoutFrame::Requested() ? observed.generation : ""));
   // Saved corners are coordinates in one stitched output, turned as it was
   // when they were chosen: the one this run produces, which every frame is
   // checked against.
   Require(
       scoreboard.saved_generation.empty() || scoreboard.saved_generation == observed.generation,
       "The saved scoreboard polygon belongs to another stitched output; select it again");
+  // The reader samples those corners in the panorama, which the stitcher has
+  // toned. Where a reader does, the stitcher is given the corners and leaves
+  // them as the cameras gave them. They belong to the output this runner
+  // stitches, turned by the rotation in the stitcher's settings. The entry
+  // follows that rotation, which is then in force when the stitcher reads it.
+  if (!scoreboard.stitcher.empty())
+    AppendPrivateConfig(stitch, scoreboard.stitcher);
   std::ostringstream crop_properties;
   crop_properties << "transform-object-meta=1;no-crop=" << out.render.no_crop
                   << ";shadow-lift=0;shadow-lift-black-point=0;exposure=0"
                   << CameraAngles(out.render.fixed_edge_rotation_angle_left, out.render.fixed_edge_rotation_angle_right)
                   << scoreboard.text << DrawingProperties(r.drawing).cropper;
+  if (scoreboard::PausedLayoutFrame::Requested())
+    crop_properties << ";scoreboard-layout-preview-size="
+                    << cfg["rink"]["scoreboard"]["camera"]["preview_max_dimension"].as<int>();
   g_object_set(
       crop,
       "plugin-type",
@@ -677,8 +706,10 @@ ProgramElements AddProgramElements(
       colour,
       tracked,
       cameras,
+      scoreboard.camera || scoreboard.panoramic_readings || scoreboard::PausedLayoutFrame::Requested(),
       scoreboard.camera,
       scoreboard.unselected,
+      scoreboard.panoramic_readings,
       std::move(handoffs)};
 }
 
@@ -823,7 +854,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
 
     elements = AddProgramElements(graph.get(), r, camera_config, canvas, observed, rotation);
   }
-  const auto& [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_camera, unset, handoffs] =
+  const auto& [stitch, tracker, camera, crop, panorama, colour, tracked, cameras, scoreboard_timeline, scoreboard_camera, unset, read_in_panorama, handoffs] =
       elements;
   // The cropper asks the operator for the scoreboard's corners on its own
   // worker: at its first picture where the game has none saved, and when the
@@ -852,6 +883,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // The time of the first pair since the last seek. An output counts its
   // pictures' time from that pair.
   auto origin = first->time;
+  if (crop)
+    scoreboard::PausedLayoutFrame::SetRecordingOrigin(crop, origin);
+  else
+    scoreboard::PausedLayoutFrame::ConfigureStitched(stitch, launch.configuration.values, {origin});
   // The run's first pair, from which the cropper counts the scoreboard
   // camera's frames.
   const auto first_time = first->time;
@@ -881,7 +916,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // The cropper finds the game's time from a picture's place on the pair
   // clock, which starts at zero with the first pair. Give it that pair's
   // frame number on the game's clock.
-  if (scoreboard_camera)
+  if (scoreboard_timeline)
     AppendPrivateConfig(crop, ScoreboardCameraTimeline(r.start, slower.fps_n, slower.fps_d));
   if (r.telemetry) {
     // The play tracker starts its database with the first picture. It is
@@ -1429,10 +1464,15 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   PipelineInspector inspector(graph.get(), 0, [&](std::string_view element, std::string_view property) {
     return r.runtime_property && r.runtime_property(element, property) && !held_by_selector(element, property);
   });
+  const auto publish_session = [&, capture = crop ? crop : stitch] {
+    g_print("%s", inspector.Session().c_str());
+    if (scoreboard::PausedLayoutFrame::Requested())
+      scoreboard::PausedLayoutFrame::Announce(scoreboard::PausedLayoutFrame::From(capture));
+  };
   // What a seek resets. A lambda of C++17 cannot capture a structured binding.
   GstElement* const seek_tracker = tracker;
   GstElement* const seek_camera = camera;
-  GstElement* const seek_cropper = scoreboard_camera ? crop : nullptr;
+  GstElement* const seek_cropper = scoreboard_timeline ? crop : nullptr;
   // Returns whether the run was moved: a refusal is answered, moves nothing,
   // and leaves the command parser its turn.
   const auto seek = [&](int64_t amount, bool relative, uint64_t generation) -> absl::StatusOr<bool> {
@@ -1549,6 +1589,11 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
       // which is the recording's end, the run stands at its horizon.
       reached = *next ? (*next)->time - r.start : horizon;
     }
+    if (crop)
+      scoreboard::PausedLayoutFrame::SetRecordingOrigin(crop, *next ? origin : GST_CLOCK_TIME_NONE);
+    else
+      scoreboard::PausedLayoutFrame::ConfigureStitched(
+          stitch, launch.configuration.values, {*next ? origin : GST_CLOCK_TIME_NONE});
     stands = reached;
     // The recorded track is read from the new first pair's time, by every
     // output that takes it: the Stitched preview and a camera's take none.
@@ -1586,7 +1631,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         "HSTREAM_SEEK status=ok generation=%" G_GUINT64_FORMAT " position_ns=%" G_GUINT64_FORMAT "\n",
         generation,
         reached);
-    g_print("%s", inspector.Session().c_str());
+    publish_session();
     if (r.topology)
       r.topology(pipeline::inspectPipelineGraph(graph.get()));
     return true;
@@ -1708,9 +1753,64 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     apply_player_drawing(layers);
     g_print("Player drawing layers=%u applied; they were held for the scoreboard selector\n", layers);
   };
+  // The stitcher tones the panorama and leaves the scoreboard as the cameras
+  // gave it where a reader reads it there. It was given the saved corners at
+  // launch. Corners the operator chooses during the run are given to it at
+  // this thread's next turn, as the NVIDIA application gives them to its
+  // stitcher: the frames stitched until then keep their tone. A lambda of
+  // C++17 cannot capture a structured binding.
+  GstElement* const reading_stitcher = read_in_panorama ? stitch : nullptr;
+  // The stitcher takes corners as belonging to the rotation of the output it
+  // was last given, so the run takes the corners saved for that output and no
+  // others (`TakeSelected`). This thread gives the stitcher its outputs too,
+  // and hands over what a selection saved before it gives it another
+  // (`admit_rotation`), so corners are the stitcher's under the rotation they
+  // were chosen at.
+  //
+  // The stitcher uses given corners for a frame whose epoch carries none of
+  // its own. A rotation's epoch carries its own, none for a turned output, and
+  // those come first, at the stitcher and at the cropper. Corners chosen on
+  // such an output are made that epoch's: the stitcher is given its epoch once
+  // more, with them (`EpochWithChosenCorners`). It leaves them untoned from
+  // its next pair, its frames name them, and the cropper, which reads them
+  // since the selection, takes them once more at the first such frame. The
+  // output and the authorization are the ones the stitcher has, so no mask is
+  // made and the run counts the same output. The NVIDIA application gives its
+  // running stitcher the same epoch. The pairs stitched before this turn keep
+  // their tone, as after any selection.
+  const auto give_selected_corners = [&] {
+    std::string stitching;
+    {
+      std::lock_guard lock(mutex);
+      stitching = observed.epochs->newest().generation;
+    }
+    if (const auto corners = selection.TakeSelected(stitching); corners && reading_stitcher) {
+      g_object_set(reading_stitcher, "scoreboard-ungraded-polygon", corners->c_str(), nullptr);
+      gboolean accepted = FALSE;
+      g_object_get(reading_stitcher, "last-property-set-ok", &accepted, nullptr);
+      if (!accepted) {
+        g_printerr("The stitcher refused the selected scoreboard corners: %s\n", corners->c_str());
+        return;
+      }
+      g_print("hmstitcher: scoreboard corners to leave untoned: %s\n", corners->c_str());
+      gchar* epoch = nullptr;
+      g_object_get(reading_stitcher, "stitched-output-epoch", &epoch, nullptr);
+      const auto chosen = EpochWithChosenCorners(epoch ? epoch : "", *corners);
+      g_free(epoch);
+      if (chosen.empty())
+        return;
+      g_object_set(reading_stitcher, "stitched-output-epoch", chosen.c_str(), nullptr);
+      g_object_get(reading_stitcher, "last-property-set-ok", &accepted, nullptr);
+      if (accepted)
+        g_print("hmstitcher: scoreboard corners given as its output epoch's own: %s\n", corners->c_str());
+      else
+        g_printerr("The stitcher refused its output epoch with the selected scoreboard corners: %s\n", chosen.c_str());
+    }
+  };
   // What this thread does about the selection at each of its turns: in the
   // run's loop, while the run is paused, and while it waits for its last pairs.
   const auto follow_selection = [&] {
+    give_selected_corners();
     // The first picture has left the cropper, whatever the cropper did about
     // the corners, so nothing is owed for it any more.
     if (first_picture_owed) {
@@ -1919,6 +2019,13 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
         return refuse(
             absl::StatusCode::kUnavailable,
             "the stitched output is not turned while the scoreboard's corners are being chosen");
+      // No selection is pending, so whatever the last one saved has been
+      // reported. The stitcher is given those corners here, ahead of the
+      // epoch: it takes them as belonging to the rotation it has now, which is
+      // the one they were chosen at, and the frames it still stitches of this
+      // output leave them untoned. Given after the epoch they would be taken
+      // for the turned output's.
+      give_selected_corners();
       const auto began = std::chrono::steady_clock::now();
       const auto rotation = AdmitLiveRotation(rotated, assignment.value);
       if (!rotation.ok())
@@ -2152,6 +2259,18 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
   // While the run is paused no picture comes, and nothing else looks at an
   // output's own pipeline: an encoder can reject a packet it was handed
   // before the pause. Its failure ends the wait for a command, and the run.
+  if (scoreboard::PausedLayoutFrame::Requested())
+    control->SetPauseCapture([&, capture = crop ? crop : stitch](uint64_t generation) {
+      std::optional<GstClockTime> presented;
+      const auto& channel = routes.selected_channel();
+      if (desktop && (channel == "program" || channel == "stitched")) {
+        const auto found = channels.find(channel);
+        presented = found == channels.end() ? GST_CLOCK_TIME_NONE : found->second.bridge->PausedFramePts();
+      } else if (!desktop && shown) {
+        presented = shown->PausedFramePts();
+      }
+      scoreboard::PausedLayoutFrame::Publish(scoreboard::PausedLayoutFrame::From(capture), generation, presented);
+    });
   control->SetIdle([&]() -> absl::Status {
     for (auto* bridge : bridges) {
       const auto status = bridge->Poll();
@@ -2165,7 +2284,7 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
     return publish_preview_ready();
   });
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
-  g_print("%s", inspector.Session().c_str());
+  publish_session();
   if (r.topology)
     r.topology(pipeline::inspectPipelineGraph(graph.get()));
   if (shown && r.overlays->selection().any())

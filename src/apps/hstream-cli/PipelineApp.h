@@ -51,6 +51,10 @@
 #define DEFAULT_X_WINDOW_WIDTH 1920
 #define DEFAULT_X_WINDOW_HEIGHT 1080
 
+namespace hm::scoreboard {
+class PausedLayoutFrame;
+}
+
 // Forward declarations for DeepStream types.
 typedef struct _AppCtx AppCtx;
 typedef struct _NvDsBatchMeta NvDsBatchMeta;
@@ -121,6 +125,7 @@ class PipelineApplication {
   unsigned failure_generation_{};
   friend struct PipelineToneControlsTestAccess;
   friend struct PipelineSeekAdmissionTestAccess;
+  friend struct PipelineScoreboardCornersTestAccess;
   // Callback and helper functions.
   static void all_bbox_generated(AppCtx* app_ctx, GstBuffer* buf, NvDsBatchMeta* batch_meta, guint index);
   static void _intr_handler(void* application, int signum);
@@ -226,6 +231,11 @@ class PipelineApplication {
   static gboolean handle_element_message_static(AppCtx* app_ctx, GstMessage* message);
   gboolean handle_element_message(AppCtx* app_ctx, GstMessage* message);
   void remember_scoreboard_selection(AppCtx* app_ctx, GstObject* source, const std::string& epoch);
+  // Gives the stitcher the scoreboard corners the cropper takes during the run, by a selection or
+  // by a command. A stitcher that tones the panorama leaves them untoned. They are recorded for
+  // the stitcher a rebuild creates. Does nothing in a run whose launch would have given its
+  // stitcher no corners. True where a running stitcher took them.
+  bool give_stitcher_scoreboard_corners(AppCtx* app_ctx, const std::string& corners);
   static void handle_bus_message_static(AppCtx* app_ctx, GstMessage* message);
   void handle_bus_message(AppCtx* app_ctx, GstMessage* message);
   bool try_complete_runtime_seek();
@@ -279,6 +289,12 @@ class PipelineApplication {
   void position_initial_sources_if_ready(AppCtx* app_ctx);
   bool dispatch_runtime_seek_recreation_completion();
   gboolean complete_runtime_seek_recreation(RuntimeSeekRecreationResult result);
+  std::shared_ptr<hm::scoreboard::PausedLayoutFrame> current_layout_frame(long stage) const;
+  struct ReceiverRequest {
+    uint64_t peer, operation, sequence;
+  };
+  bool publish_paused_layout_frame(uint64_t generation, std::optional<ReceiverRequest> request = {});
+  void announce_inspector_session_locked();
   void publish_inspector_topology();
   void begin_pipeline_recreation();
   void end_pipeline_recreation(bool topology_changed = false);

@@ -1,17 +1,19 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/stitching/InputLens.h"
 
-namespace YAML {
-class Node;
-}
+#include <yaml-cpp/yaml.h>
 
 namespace hm::stitching {
 
@@ -35,13 +37,46 @@ class ScoreboardSelector {
     int height{0};
     std::string png_bytes;
     CanvasGeneration generation;
+    std::optional<Polygon> configured_selection;
   };
+
+  struct CanvasInspection {
+    YAML::Node config;
+    CanvasGeneration generation;
+    std::optional<Polygon> configured_selection;
+    int width{0}, height{0};
+    double rotation{0};
+    float origin_x{0}, origin_y{0};
+    std::optional<StitchSourceSizes> source_sizes;
+    bool display_oriented{false};
+    std::optional<int64_t> mask_time_ns;
+    std::string retained_input, hugin_fingerprint;
+    std::string single_source; // First recording or live URI in the only populated game playlist.
+    // Bound to the inspected generation. Available for a calibrated pair
+    // whose scoreboard PNG is missing and whose panorama TIFF is retained.
+    std::shared_ptr<FILE> panorama_tiff;
+  };
+
+  // Reads only the PNG header. A missing PNG leaves snapshot_identity empty.
+  // Width and height come from the current output generation for a pair, or
+  // are zero for a single source without a snapshot.
+  static absl::StatusOr<CanvasInspection> InspectCanvas(
+      const std::filesystem::path& game_dir,
+      const std::function<bool()>& is_cancelled = {},
+      bool rink_mask_or_game_start = false);
 
   // The immutable bytes and identity are captured together under native locks.
   static absl::StatusOr<CanvasSnapshot> OpenCanvas(
       const std::filesystem::path& game_dir,
       bool allow_single_source = false,
       const std::function<bool()>& is_cancelled = {});
+
+  // Captures the same generation, selection and PNG bytes as OpenCanvas. The
+  // dimensions come from IHDR. Callers must decode and validate the pixels.
+  static absl::StatusOr<CanvasSnapshot> CaptureEncodedCanvas(
+      const std::filesystem::path& game_dir,
+      bool allow_single_source,
+      const std::function<bool()>& is_cancelled);
 
   // Compare source ownership independently from stitched artifacts.
   static absl::StatusOr<bool> SameSingleSource(

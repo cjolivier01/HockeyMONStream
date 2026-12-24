@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/draw_display/Scorebug.h"
 
 namespace hm::program {
 namespace {
@@ -85,14 +86,37 @@ int Dimension(const YAML::Node& node, int extent, double scale, bool scale_first
     throw std::invalid_argument("Scoreboard dimension must fit within the output");
   return static_cast<int>(scaled);
 }
+// What a launch does with its board. `real` draws the board itself: the
+// overlay's switch is on and the display shows the board. `recognize` reads
+// it with a layout, with the overlay shown or hidden.
+struct BoardUse {
+  bool visible, real, recognize;
+  // A launch that neither draws the board nor reads it has no scoreboard, and
+  // no use for corners.
+  bool DrawnOrRead() const {
+    return real || recognize;
+  }
+};
+BoardUse ResolveBoardUse(const config::ProgramConfiguration& config, const scoreboard::ReadingSettings* readings) {
+  using Mode = scoreboard::DisplayMode;
+  const bool visible = Flag(CropSetting(config, {}, "show-scoreboard"));
+  const bool real = visible && (!readings || readings->display == Mode::kReal || readings->display == Mode::kBoth);
+  const bool recognize = readings && !readings->profile.empty();
+  return {visible, real, recognize};
+}
 } // namespace
 absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardConfig(
     const config::ProgramConfiguration& config,
     int output_width,
     int output_height,
-    ScoreboardSizes sizes) {
+    ScoreboardSizes sizes,
+    const scoreboard::ReadingSettings* readings,
+    bool layout_capture) {
   try {
-    if (!Flag(CropSetting(config, {}, "show-scoreboard")))
+    using Mode = scoreboard::DisplayMode;
+    const auto use = ResolveBoardUse(config, readings);
+    const bool visible = use.visible, real = use.real, recognize = use.recognize;
+    if (!use.DrawnOrRead() && !layout_capture)
       return std::nullopt;
     if (output_width < 2 || output_height < 2)
       return absl::InvalidArgumentError("Scoreboard requires positive output dimensions");
@@ -107,6 +131,9 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     if (polygon.IsNull() && !selects)
       return absl::FailedPreconditionError("AMD scoreboard requires a saved polygon; select it before playback");
     ProgramScoreboardConfig result;
+    result.show_real = real;
+    result.show_generated =
+        visible && recognize && (readings->display == Mode::kGenerated || readings->display == Mode::kBoth);
     result.polygon = {};
     if (polygon.IsNull()) {
       result.corners = ScoreboardCorners::kUnselected;
@@ -178,8 +205,10 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
         CropSetting(config, "rink.scoreboard.projected_height", "scoreboard-projected-height"),
         "rink.scoreboard.projected_height");
     const bool scale_first = independent && sizes == ScoreboardSizes::kSharedCropper;
-    result.requested_width = Dimension(width, output_width, scale, scale_first);
-    result.requested_height = Dimension(height, output_height, scale, scale_first);
+    if (real) {
+      result.requested_width = Dimension(width, output_width, scale, scale_first);
+      result.requested_height = Dimension(height, output_height, scale, scale_first);
+    }
     result.projected_width = width.as<std::string>();
     result.projected_height = height.as<std::string>();
     const auto position = BaselineOnNull(
@@ -205,9 +234,33 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     return absl::InvalidArgumentError(std::string("Invalid Program scoreboard configuration: ") + error.what());
   }
 }
+absl::Status FitCombinedScoreboardPlan(scoreboard::Plan& plan, scoreboard::Position position, double scale) {
+  const auto pair =
+      draw_display::FitScoreboardPair(plan.output_width, plan.output_height, position, scale, plan.width, plan.height);
+  if (!pair)
+    return absl::InvalidArgumentError("Program output is too small for both scoreboards");
+  plan.left = pair->real_left;
+  const int width = pair->real_width, height = pair->real_height;
+  if (width == plan.width && height == plan.height)
+    return absl::OkStatus();
+  const double sx = double(plan.width - 1) / (width - 1), sy = double(plan.height - 1) / (height - 1);
+  for (int row = 0; row < 3; ++row) {
+    plan.inverse[3 * row] *= sx;
+    plan.inverse[3 * row + 1] *= sy;
+  }
+  plan.width = width;
+  plan.height = height;
+  return scoreboard::ValidatePlan(plan) ? absl::OkStatus()
+                                        : absl::InvalidArgumentError("Invalid fitted scoreboard transform");
+}
 absl::StatusOr<bool> ProgramScoreboardUnselected(const config::ProgramConfiguration& config) {
   try {
-    if (!Flag(CropSetting(config, {}, "show-scoreboard")))
+    // Corners matter to a launch that draws the board or reads it: a reader
+    // needs them as the overlay does, with the overlay hidden too. Reading
+    // settings that do not resolve draw and read nothing, and the runner the
+    // launch has refuses them by their own message.
+    const auto readings = scoreboard::ResolveReadingSettings(config.values);
+    if (!readings.ok() || !ResolveBoardUse(config, &*readings).DrawnOrRead())
       return false;
     const auto camera = get_node(config.values, "rink.scoreboard.camera");
     if (camera && (*camera)["enabled"].as<bool>())
@@ -230,7 +283,7 @@ absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
     source_width = config.camera_region->width;
     source_height = config.camera_region->height;
   }
-  return scoreboard::MakePlan(
+  auto plan = scoreboard::MakePlan(
       config.polygon,
       source_width,
       source_height,
@@ -239,6 +292,13 @@ absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
       config.requested_width,
       config.requested_height,
       config.position,
-      config.flip);
+      config.flip,
+      config.show_generated);
+  if (plan.ok() && config.show_generated) {
+    const auto fit = FitCombinedScoreboardPlan(*plan, config.position, config.scale);
+    if (!fit.ok())
+      return fit;
+  }
+  return plan;
 }
 } // namespace hm::program

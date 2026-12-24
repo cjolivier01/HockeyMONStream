@@ -865,6 +865,18 @@ absl::StatusOr<bool> VaProgramBridge::PreviewReady() {
     return status;
   return ready;
 }
+GstClockTime VaProgramBridge::PausedFramePts() {
+  GstClockTime pts = GST_CLOCK_TIME_NONE;
+  const auto status = impl_->Control([&]() -> absl::Status {
+    if (!impl_->Failed()) {
+      const auto drawn = impl_->sink->PausedPreviewPts();
+      if (GST_CLOCK_TIME_IS_VALID(drawn) && drawn < GST_CLOCK_TIME_NONE - impl_->first)
+        pts = impl_->first + drawn;
+    }
+    return absl::OkStatus();
+  });
+  return status.ok() ? pts : GST_CLOCK_TIME_NONE;
+}
 absl::StatusOr<VaProgramSink::PreviewDraws> VaProgramBridge::PreviewDrawn() {
   {
     std::lock_guard<std::mutex> lock(impl_->mutex);

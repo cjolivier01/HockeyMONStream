@@ -169,9 +169,9 @@ void Require(bool ok, const std::string& message) {
   if (!ok)
     throw Failure(absl::InvalidArgumentError(message));
 }
-// A Program launch whose scoreboard is drawn from corners nobody has saved
-// needs the selector. The shared cropper has it, and the default runner draws
-// saved corners only, so that launch plays on the shared graph.
+// A Program launch that draws or reads its scoreboard at corners nobody has
+// saved needs the selector. The shared cropper has it, and the default runner
+// draws saved corners only, so that launch plays on the shared graph.
 bool NeedsScoreboardSelector(
     const hm::program::AmdPipelineOptions& args,
     const hm::program::ProgramLaunchConfig& launch) {
@@ -304,16 +304,19 @@ bool RetireOutputOfAnotherRotation(
     char text[32];
     return std::string(text, std::to_chars(text, text + sizeof(text), angle).ptr);
   };
-  // With the overlay on and no scoreboard camera, the Program that follows
-  // the mask asks for the corners again: said here, where the launch drops
-  // them. A scoreboard camera has no corners to choose.
+  // Where it draws or reads the board and has no scoreboard camera, the
+  // Program that follows the mask asks for the corners again: said here,
+  // where the launch drops them. A scoreboard camera has no corners to
+  // choose, and a launch that neither draws the board nor reads it has no use
+  // for any (`ProgramScoreboardUnselected`).
   g_print(
       "The stitched output is rotated by %s degrees and the game's rink mask was made for %s: making the mask "
       "again.%s\n",
       degrees(rotation).c_str(),
       degrees(*saved).c_str(),
-      had_polygon ? " The scoreboard polygon saved for that output is dropped: with the overlay on and no scoreboard "
-                    "camera, the Program that follows asks for the corners again at its first picture"
+      had_polygon ? " The scoreboard polygon saved for that output is dropped: where it draws or reads the board "
+                    "and has no scoreboard camera, the Program that follows asks for the corners again at its first "
+                    "picture"
                   : "");
   return true;
 }
@@ -1032,10 +1035,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const double rotation = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
   // The shared graph's own launches: the streaming binary's, one that
   // HSTREAM_AMD_PROGRAM_RUNNER asks for, a run that records telemetry and a
-  // rotated output's. A launch whose scoreboard has no saved corners plays
-  // there too, for the selector alone, and is admitted as the default runner
-  // admits it: what a launch may ask for does not depend on the state of the
-  // scoreboard's corners.
+  // rotated output's. A launch that draws or reads a scoreboard without saved
+  // corners plays there too, for the selector alone, and is admitted as the
+  // default runner admits it: what a launch may ask for does not depend on
+  // the state of the scoreboard's corners.
   const bool shared = streaming_requested || !telemetry.directory.empty() || rotation != 0;
   bool streaming = shared || NeedsScoreboardSelector(args, launch);
   hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
@@ -1062,10 +1065,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     // its own, and makes the mask again with the alignment kept. Nothing of the
     // game is written here, and a launch that must replay a recording is
     // refused below, where every launch on that way is. One refusal of the
-    // launch's own can follow the drop: an unrotated launch that draws the
-    // scoreboard, with corners saved for the other output and a Laplacian
-    // blend of other than eleven levels, is refused for the blend after the
-    // mask is made.
+    // launch's own can follow the drop: an unrotated launch that draws or
+    // reads the scoreboard, with corners saved for the other output and a
+    // Laplacian blend of other than eleven levels, is refused for the blend
+    // after the mask is made.
     if (launch.stages == LaunchStages::kProgram &&
         hm::program::SavedOutputIsOfAnotherRotation(launch.saved_game, rotation)) {
       Status(hm::program::ValidateMaskOfAnotherRotation(launch.saved_game, rotation));
@@ -1112,7 +1115,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             args.calibration_only ? LaunchStages::kStitching : LaunchStages::kProgram));
     output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
     // Calibration retires scoreboard corners saved for the output it replaced.
-    // A launch that had them and has none now needs the selector after all.
+    // A launch that had them and draws or reads the board needs the selector
+    // after all.
     if (!streaming && NeedsScoreboardSelector(args, launch)) {
       streaming = true;
       Require(
@@ -1952,6 +1956,32 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         mute && std::string(mute) == "1",
         audio_config->paced_playback};
   }
+  const auto reading_settings =
+      Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values));
+  std::unique_ptr<hm::scoreboard::Reader> scoreboard_reader;
+  if (!reading_settings.profile.empty())
+    scoreboard_reader = Take(hm::scoreboard::Reader::Create(reading_settings.profile, reading_settings.per_second));
+  std::optional<hm::program::ProgramScoreboardConfig> reading_geometry, layout_geometry;
+  auto layout_frame = hm::scoreboard::PausedLayoutFrame::Create();
+  bool layout_camera_failed = false;
+  const int layout_limit =
+      layout_frame ? launch.configuration.values["rink"]["scoreboard"]["camera"]["preview_max_dimension"].as<int>() : 0;
+  if (layout_frame) {
+    const auto geometry = hm::program::ResolveProgramScoreboardConfig(
+        launch.configuration,
+        GST_VIDEO_INFO_WIDTH(&output_info),
+        GST_VIDEO_INFO_HEIGHT(&output_info),
+        hm::program::ScoreboardSizes::kAmdRenderer,
+        &reading_settings,
+        true);
+    if (geometry.ok() && *geometry &&
+        ((**geometry).camera_region || (**geometry).generation == processor->generation()))
+      layout_geometry = **geometry;
+    else
+      layout_frame->Reset(
+          "Select the scoreboard corners for this recording.",
+          hm::scoreboard::PausedLayoutFrame::Unavailable::kCorners);
+  }
   for (const auto& name : args.sinks) {
     const auto kind = files.count(name)
         ? (archives.at(name).hevc ? hm::program::VaProgramSinkKind::kHevcMp4 : hm::program::VaProgramSinkKind::kH264Mp4)
@@ -1977,9 +2007,24 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     info.fps_d = left.fps_d;
     info.colorimetry = left.colorimetry;
     info.chroma_site = GST_VIDEO_CHROMA_SITE_JPEG;
-    const auto scoreboard =
-        Take(hm::program::ResolveProgramScoreboardConfig(launch.configuration, settings.width, settings.height));
-    if (scoreboard)
+    const auto scoreboard = Take(
+        hm::program::ResolveProgramScoreboardConfig(
+            launch.configuration,
+            settings.width,
+            settings.height,
+            hm::program::ScoreboardSizes::kAmdRenderer,
+            &reading_settings));
+    if (scoreboard && scoreboard_reader) {
+      Require(
+          scoreboard->camera_region || scoreboard->generation == processor->generation(),
+          "Scoreboard layout corners belong to a different output generation");
+      reading_geometry = scoreboard;
+      if (scoreboard->show_generated) {
+        settings.render.scoreboard_position = scoreboard->position;
+        settings.render.scoreboard_scale = scoreboard->scale;
+      }
+    }
+    if (scoreboard && scoreboard->show_real)
       settings.render.scoreboard = Take(hm::program::PrepareProgramScoreboard(
           *scoreboard,
           processor->generation(),
@@ -2241,6 +2286,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                                                 : "position-out-of-range");
               return false;
             }
+            if (scoreboard_reader)
+              scoreboard_reader->Reset();
             if (scoreboard_camera) {
               scoreboard_camera->Cancel();
               scoreboard_camera.reset();
@@ -2248,6 +2295,9 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             pair.reset();
             Status(source->Seek(start + position));
             pair = Take(source->Read());
+            layout_camera_failed = false;
+            if (layout_frame && layout_geometry)
+              layout_frame->Reset();
             Status(processor->Reset());
             if (pair) {
               first = pair->time;
@@ -2271,6 +2321,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
                 "HSTREAM_SEEK status=ok generation=%" G_GUINT64_FORMAT " position_ns=%" G_GUINT64_FORMAT "\n",
                 generation,
                 playback_position);
+            if (layout_frame)
+              hm::scoreboard::PausedLayoutFrame::Announce(layout_frame);
             return true;
           },
           select_preview,
@@ -2325,7 +2377,19 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           {},
           capture_preview,
       }));
+  if (layout_frame)
+    control->SetPauseCapture([&](uint64_t generation) {
+      std::optional<GstClockTime> presented;
+      if (preview_output && (args.preview_windows.empty() || preview_channel == "program")) {
+        const auto drawn = preview_output->PausedPreviewPts();
+        presented =
+            GST_CLOCK_TIME_IS_VALID(drawn) && drawn < GST_CLOCK_TIME_NONE - first ? first + drawn : GST_CLOCK_TIME_NONE;
+      }
+      hm::scoreboard::PausedLayoutFrame::Publish(layout_frame, generation, presented);
+    });
   g_print("HSTREAM_AMD_PREPARATION state=ready\n");
+  if (layout_frame)
+    hm::scoreboard::PausedLayoutFrame::Announce(layout_frame);
   if (!args.preview_windows.empty()) {
     // Announce protocol availability before activation/first-frame responses.
     g_print("HSTREAM_PREVIEW_RUNTIME status=ready channel=%s generation=1\n", args.preview_active.c_str());
@@ -2356,6 +2420,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     throw Failure(absl::CancelledError("Program stopped before its first completed frame"));
   // A queued startup seek may land exactly at EOS and leave no input pair.
   const auto replay_end = launch.telemetry_replay ? launch.telemetry_replay->end_time_ns() : std::nullopt;
+  const bool render_camera = reading_geometry ||
+        std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
+          return output.second.scoreboard.has_value();
+        });
   while (pair) {
     if (replay_end && pair->time >= *replay_end) {
       clip_reason = "end-boundary";
@@ -2379,15 +2447,42 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
     const bool scoreboard_delayed = scoreboard_camera_config && scoreboard_camera_config->offset_ns > 0 &&
         pair->time < uint64_t(scoreboard_camera_config->offset_ns);
     if (scoreboard_camera_config && !scoreboard_delayed &&
-        std::any_of(render_settings.begin(), render_settings.end(), [](const auto& output) {
-          return output.second.scoreboard.has_value();
-        })) {
-      if (!scoreboard_camera) {
-        scoreboard_camera_config->epoch = ++scoreboard_epoch;
-        scoreboard_camera_config->game_start_ns = pair->time;
-        scoreboard_camera = Take(hm::scoreboard::CameraSession::Start(*scoreboard_camera_config));
+        (render_camera || (layout_geometry && !layout_camera_failed))) {
+      try {
+        if (!scoreboard_camera) {
+          scoreboard_camera_config->epoch = ++scoreboard_epoch;
+          scoreboard_camera_config->game_start_ns = pair->time;
+          scoreboard_camera = Take(hm::scoreboard::CameraSession::Start(*scoreboard_camera_config));
+        }
+        scoreboard_image = Take(scoreboard_camera->Select(pair->time, [] { return DrainRequested(); }));
+      } catch (const Failure& error) {
+        if (render_camera)
+          throw;
+        layout_camera_failed = true;
+        layout_frame->Reset(
+            std::string(error.status.message()), hm::scoreboard::PausedLayoutFrame::Unavailable::kCameraUnavailable);
       }
-      scoreboard_image = Take(scoreboard_camera->Select(pair->time, [] { return DrainRequested(); }));
+    }
+    if (layout_frame && layout_geometry && !layout_camera_failed) {
+      if (layout_geometry->camera_region && !scoreboard_image)
+        layout_frame->Reset(
+            "Waiting for a synchronized scoreboard camera frame.",
+            hm::scoreboard::PausedLayoutFrame::Unavailable::kCameraWait);
+      else
+        processor->RetainLayoutFrame(
+            *layout_frame,
+            scoreboard_image.get(),
+            layout_geometry->polygon,
+            layout_geometry->flip,
+            layout_limit,
+            pair->time);
+    }
+    if (reading_geometry) {
+      if (scoreboard_delayed)
+        scoreboard_reader->Reset();
+      else
+        Status(processor->ReadScoreboard(
+            *scoreboard_reader, scoreboard_image.get(), reading_geometry->polygon, reading_geometry->flip, pair->time));
     }
     for (size_t index = 0; index < outputs.size(); ++index) {
       const auto& output = outputs[index];
@@ -2397,6 +2492,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         settings.scoreboard.reset();
       if (settings.scoreboard)
         settings.scoreboard_source = scoreboard_image;
+      if (reading_geometry && reading_geometry->show_generated)
+        settings.generated_scoreboard = scoreboard_reader->latest();
       if (output_rink_map && encoded_outputs[index])
         settings.rink_map = std::make_shared<const hm::draw_display::RinkMapFrame>(preview_boxes.RinkFrame(
             processor->generation(), processor->width(), processor->height(), pair->time, pair->sequence));

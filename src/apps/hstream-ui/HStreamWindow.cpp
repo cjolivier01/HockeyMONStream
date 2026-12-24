@@ -12,9 +12,11 @@
 #include "hstream/src/libs/common/RuntimeControlConfig.h"
 #include "hstream/src/libs/common/StepTiming.h"
 #include "hstream/src/libs/common/utils.h"
+#include "hstream/src/libs/media/StereoFramePlan.h"
 #include "hstream/src/libs/program/RotationControls.h"
 #include "hstream/src/libs/program/ToneControls.h"
 #include "hstream/src/libs/publication/Publication.h"
+#include "hstream/src/libs/scoreboard/LayoutFrameEligibility.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
@@ -53,7 +55,9 @@
 #include "src/apps/hstream-ui/RinkMaskPaintDialog.h"
 #include "src/apps/hstream-ui/RuntimeOptions.h"
 #include "src/apps/hstream-ui/ScoreboardCameraDialog.h"
+#include "src/apps/hstream-ui/ScoreboardLayoutDialog.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
+#include "src/apps/hstream-ui/SourceCameraTrack.h"
 #include "src/apps/hstream-ui/StitchingExperimentDialog.h"
 #include "src/apps/hstream-ui/StitchingStillPreview.h"
 #include "src/apps/hstream-ui/TelemetryCsvPublisher.h"
@@ -64,12 +68,14 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
+#include <QtCore/QDeadlineTimer>
 #include <QtCore/QDir>
 #include <QtCore/QDirIterator>
 #include <QtCore/QEvent>
 #include <QtCore/QEventLoop>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QFileSystemWatcher>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
@@ -181,6 +187,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -4095,6 +4102,99 @@ YAML::Node merge_yaml_maps(const YAML::Node& input_base, const YAML::Node& input
   return result;
 }
 
+YAML::Node scoreboard_layout_config(const QString& game, const YAML::Node& baseline) {
+  const auto path = QDir(game).filePath("_hockeymon/config.yaml");
+  if (!QFileInfo::exists(path))
+    return YAML::Clone(baseline["rink"]["scoreboard"]);
+  return merge_yaml_maps(baseline, YAML::LoadFile(path.toStdString()))["rink"]["scoreboard"];
+}
+
+// One recording's frame rate, as its header states it. A header that was read is remembered by the file's
+// path, size and modification time: the check that asks is repeated when the window is raised and when the
+// playback start is edited, and then costs no more than the file's status. A file that changed is read again.
+std::optional<std::pair<int, int>> recording_frame_rate(
+    const QString& file,
+    qint64 timeout_ms,
+    const std::function<bool()>& cancelled) {
+  const QFileInfo info(file);
+  if (!info.isFile())
+    return std::nullopt;
+  const std::string identity = info.absoluteFilePath().toStdString() + '\n' + std::to_string(info.size()) + '\n' +
+      std::to_string(info.lastModified().toMSecsSinceEpoch());
+  static std::mutex mutex;
+  static std::map<std::string, std::pair<int, int>> remembered;
+  {
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (const auto found = remembered.find(identity); found != remembered.end())
+      return found->second;
+  }
+  const auto track = hm::ui::ReadSourceCameraTrack(file, timeout_ms, cancelled);
+  if (!track.ok() || track->fps_n <= 0 || track->fps_d <= 0)
+    return std::nullopt;
+  const std::lock_guard<std::mutex> lock(mutex);
+  if (remembered.size() >= 64)
+    remembered.clear();
+  return remembered.insert_or_assign(identity, std::pair{track->fps_n, track->fps_d}).first->second;
+}
+
+// The frame rate Program plays a game's recordings at, as their headers state it: the slower camera's for a
+// pair (docs/mixed-camera-sources.md). Nothing where that is not known: a game without recordings, a live
+// source, a header that does not read, two cameras Program does not pair, more than two cameras, a
+// configuration that names its recordings in no readable way, and a recording that is only found in the game's
+// folder already stitched: a single source is one the saved game names, here as for the scoreboard's own frame.
+// It reads the first chapter's header of each camera, within the timeout, and decodes nothing; a game can be on
+// network storage, so it is for a worker thread.
+std::optional<std::pair<int, int>> program_frame_rate(
+    const QString& game,
+    const YAML::Node& config,
+    qint64 timeout_ms,
+    const std::function<bool()>& cancelled) try {
+  std::vector<std::string> cameras;
+  // A single source is the only populated playlist of the saved game, whatever its name, as the scoreboard's
+  // own frame is found. Otherwise the cameras are the ones stitching selects: saved or chosen roles, or the
+  // recordings it discovers.
+  if (const auto videos = hm::get_node(config, "game.videos"); videos && videos->IsMap())
+    for (const auto& entry : *videos) {
+      const auto& playlist = entry.second;
+      if (playlist.IsScalar() && !playlist.Scalar().empty())
+        cameras.push_back(playlist.Scalar());
+      else if (playlist.IsSequence() && playlist.size() && playlist[0].IsScalar())
+        cameras.push_back(playlist[0].Scalar());
+    }
+  if (cameras.size() != 1) {
+    cameras.clear();
+    const auto playlists = hm::stitching::SelectDecodePlaylists(game.toStdString(), config);
+    if (!playlists.ok())
+      return std::nullopt;
+    // Left and Right are the pair, whatever else is selected. A Center beside other cameras is not stitched.
+    const bool pair = playlists->count("left") && playlists->count("right");
+    for (const auto& [camera, chapters] : *playlists)
+      if (!chapters.empty() &&
+          (pair ? camera == "left" || camera == "right" : camera != "center" || playlists->size() == 1))
+        cameras.push_back(chapters.begin()->second);
+  }
+  if (cameras.empty() || cameras.size() > 2)
+    return std::nullopt;
+  // A camera's chapters have one rate, so its first chapter gives it.
+  std::vector<std::pair<int, int>> rates;
+  for (const auto& camera : cameras) {
+    const auto file = (fs::path(game.toStdString()) / camera).string();
+    const auto rate = recording_frame_rate(QString::fromStdString(file), timeout_ms, cancelled);
+    if (!rate)
+      return std::nullopt;
+    rates.push_back(*rate);
+  }
+  if (rates.size() == 1)
+    return rates.front();
+  const auto paired =
+      hm::media::ResolveStereoFrameRates(rates[0].first, rates[0].second, rates[1].first, rates[1].second);
+  if (!paired.ok())
+    return std::nullopt;
+  return std::pair{paired->fps_n, paired->fps_d};
+} catch (const std::exception&) {
+  return std::nullopt;
+}
+
 // Remove equal leaves and empty maps, preserving explicit nulls and sequences.
 YAML::Node preset_difference(const YAML::Node& values, const YAML::Node& baseline) {
   YAML::Node result(YAML::NodeType::Map);
@@ -5063,7 +5163,13 @@ HStreamWindow::HStreamWindow(QWidget* parent, const hm::ui::BackendOptions& back
   auto* admission_poll = new QTimer(this);
   admission_poll->setObjectName("gameOperationPoll");
   admission_poll->setInterval(baseline_config_["workflow"]["poll_interval_ms"].as<int>());
-  connect(admission_poll, &QTimer::timeout, this, [this] { updateRunControls(); });
+  connect(admission_poll, &QTimer::timeout, this, [this] {
+    updateRunControls();
+    if (deferred_play_requested_ || (deferred_restart_requested_ && operation_token_.empty()))
+      maybeStartDeferredRestart();
+    if (scoreboard_layout_probe_due_)
+      checkScoreboardLayoutAvailability();
+  });
   admission_poll->start();
 
   connect(preview_tabs_, &QTabWidget::currentChanged, this, [this](int) {
@@ -5492,12 +5598,22 @@ void HStreamWindow::loadBaselineDefaults() {
 }
 
 HStreamWindow::~HStreamWindow() {
+  if (rink_framing_controls_ && rink_framing_controls_->isRecoveringForRun()) {
+    // Destruction cancels and joins the check before retiring its game claim.
+    delete rink_framing_controls_;
+    rink_framing_controls_ = nullptr;
+  }
+  if (scoreboard_layout_probe_) {
+    scoreboard_layout_probe_->requestInterruption();
+    scoreboard_layout_probe_->wait();
+  }
   detachProgramMonitor();
   stopSourceCamera();
   // The durable record remains authoritative if closing cannot prove shutdown.
   struct ForgetAdmission {
     HStreamWindow* window;
     ~ForgetAdmission() {
+      window->unlaunched_play_retirement_pending_ = false;
       window->releaseGameOperationIfStopped();
       if (!window->operation_token_.empty())
         hm::game_operation::ForgetAuthorization(window->operation_game_, window->operation_token_);
@@ -5548,6 +5664,9 @@ HStreamWindow::~HStreamWindow() {
 }
 
 bool HStreamWindow::eventFilter(QObject* watched, QEvent* event) {
+  // Returning to the window catches changes the network filesystem watcher missed.
+  if (watched == this && event->type() == QEvent::WindowActivate && scoreboard_manage_layouts_)
+    checkScoreboardLayoutAvailability();
   if (watched == start_button_) {
     const auto type = event->type();
     if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick || type == QEvent::MouseButtonRelease) {
@@ -5608,6 +5727,8 @@ void HStreamWindow::closeEvent(QCloseEvent* event) {
     experiments->close();
     return;
   }
+  if (rink_framing_controls_)
+    rink_framing_controls_->cancelRunRecovery();
   deferred_play_requested_ = false;
   deferred_restart_requested_ = false;
   deferred_restart_game_id_.clear();
@@ -6477,6 +6598,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
                                                                     : kStitchFrameTimeFractionalFormat);
     updateInheritedStitchFrameTime();
     updatePresetDirtyState();
+    checkScoreboardLayoutAvailability(true);
   });
   setStitchingIterationSettings(default_iteration_settings_);
 
@@ -7365,6 +7487,66 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   };
   add_flip(scoreboard_flips_[0], "Flip horizontally", "scoreboardFlipHorizontal");
   add_flip(scoreboard_flips_[1], "Flip vertically", "scoreboardFlipVertical");
+  auto* readings_row = new QHBoxLayout();
+  auto add_choice = [&](const char* label, const char* name, const char* help) {
+    auto* combo = new QComboBox();
+    combo->setObjectName(name);
+    combo->setToolTip(help);
+    auto* caption = new QLabel(label);
+    caption->setBuddy(combo);
+    readings_row->addWidget(caption);
+    readings_row->addWidget(combo);
+    return combo;
+  };
+  scoreboard_display_combo_ = add_choice(
+      "Scoreboard (next play):",
+      "scoreboardDisplayCombo",
+      "Choose which scoreboard appears in Program and its recordings.");
+  scoreboard_display_combo_->addItem("Real board", "real");
+  scoreboard_display_combo_->addItem("Generated graphic", "generated");
+  scoreboard_display_combo_->addItem("Real board and graphic", "both");
+  scoreboard_display_combo_->addItem("Hide scoreboard", "none");
+  scoreboard_layout_combo_ = add_choice(
+      "Arena layout:",
+      "scoreboardLayoutCombo",
+      "Read the scoreboard using its calibrated digit layout. Selecting a layout also enables readings with the real board or hidden display.");
+  scoreboard_layout_path_ = new QLineEdit();
+  scoreboard_layout_path_->setObjectName("scoreboardLayoutPath");
+  scoreboard_layout_path_->setAccessibleName("Custom scoreboard layout path");
+  scoreboard_layout_path_->setPlaceholderText("Absolute path to layout JSON");
+  scoreboard_layout_path_->setMaximumWidth(330);
+  scoreboard_manage_layouts_ = new QPushButton(action_icon(ActionIcon::Prepare), "Manage scoreboard layouts…");
+  scoreboard_manage_layouts_->setObjectName("scoreboardManageLayouts");
+  scoreboard_layout_watcher_ = new QFileSystemWatcher(this);
+  connect(scoreboard_layout_watcher_, &QFileSystemWatcher::directoryChanged, this,
+          [this] { checkScoreboardLayoutAvailability(true); });
+  connect(scoreboard_manage_layouts_, &QPushButton::clicked, this, &HStreamWindow::manageScoreboardLayouts);
+  readings_row->addWidget(scoreboard_manage_layouts_);
+  readings_row->addWidget(scoreboard_layout_path_);
+  scoreboard_reading_rate_spin_ = new QSpinBox();
+  scoreboard_reading_rate_spin_->setObjectName("scoreboardReadingRateSpin");
+  scoreboard_reading_rate_spin_->setRange(1, hm::scoreboard::kMaximumReadingsPerSecond);
+  // As wide as its widest range: the row does not move when the recording's frame rate becomes known.
+  scoreboard_reading_rate_spin_->setMinimumWidth(scoreboard_reading_rate_spin_->sizeHint().width());
+  scoreboard_reading_rate_spin_->setToolTip(
+      "How many scoreboard readings a second Program publishes on the next playback, for the generated graphic "
+      "and the reading records: from 1 to the recording's frame rate. The board itself is read ten times a "
+      "second, and at every frame while the game clock shows a minute or less, whatever this number.");
+  auto* reading_rate_label = new QLabel("Readings per second:");
+  reading_rate_label->setBuddy(scoreboard_reading_rate_spin_);
+  readings_row->addWidget(reading_rate_label);
+  readings_row->addWidget(scoreboard_reading_rate_spin_);
+  connect(scoreboard_reading_rate_spin_, qOverload<int>(&QSpinBox::valueChanged), this, [this] {
+    updatePresetDirtyState();
+  });
+  readings_row->addStretch();
+  const auto readings_changed = [this] {
+    updateScoreboardControls();
+    updatePresetDirtyState();
+  };
+  for (auto* combo : {scoreboard_display_combo_, scoreboard_layout_combo_})
+    connect(combo, &QComboBox::currentIndexChanged, this, readings_changed);
+  connect(scoreboard_layout_path_, &QLineEdit::textChanged, this, readings_changed);
   scoreboard_controls_status_ = new QLabel();
   scoreboard_controls_status_->setObjectName("scoreboardControlsStatus");
   scoreboard_controls_status_->setWordWrap(true);
@@ -7373,6 +7555,7 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
   loadScoreboardControls(baseline_config_);
   program_preview_layout->addWidget(preview_host, 1);
   program_preview_layout->addLayout(program_footer);
+  program_preview_layout->addLayout(readings_row);
   program_preview_layout->addWidget(scoreboard_controls_status_);
   auto* program_controls_column = new QWidget(program_splitter);
   program_controls_column->setObjectName("programControlsPane");
@@ -9588,6 +9771,7 @@ void HStreamWindow::loadRinkLevelingControls(const YAML::Node& config) {
 void HStreamWindow::updateRinkLevelingControls() {
   if (!rink_configuration_combo_ || !rink_rotation_source_)
     return;
+  updateScoreboardRinkLayout();
   if (loaded_projection_framing_.rotation_inherited) {
     loaded_projection_framing_.rotation_degrees = {};
     const std::string selected = rink_configuration_combo_->currentData().toString().toStdString();
@@ -10233,16 +10417,24 @@ void HStreamWindow::updateProjectionCompatibility() {
 }
 
 std::optional<hm::ui_internal::LockedStitchingCanvasConstraintCheck> HStreamWindow::lockStitchingCanvasConstraint(
-    const QString& game_id) {
+    const QString& game_id, bool* busy) {
+  if (busy)
+    *busy = false;
   if (!qgetenv("HSTREAM_UI_TEST_CANVAS_CHECK").isEmpty())
     return hm::ui_internal::LockedStitchingCanvasConstraintCheck{};
   auto lock = hm::stitching::try_lock_canvas_constraint_artifacts(fs::path(gameDirectory(game_id).toStdString()));
   if (!lock.ok()) {
-    appendLog(QString("stitched-width artifact lock failed: %1").arg(lock.status().ToString().c_str()));
+    if (busy && absl::IsUnavailable(lock.status()))
+      *busy = true;
+    else
+      appendLog(QString("stitched-width artifact lock failed: %1").arg(lock.status().ToString().c_str()));
     return std::nullopt;
   }
   if (!*lock) {
-    appendLog("stitched-width compatibility check could not lock active stitching artifacts; retry after calibration");
+    if (busy)
+      *busy = true;
+    else
+      appendLog("Saved stitching artifacts are in use. Retry after the current operation finishes.");
     return std::nullopt;
   }
   return hm::ui_internal::LockedStitchingCanvasConstraintCheck{
@@ -10568,7 +10760,7 @@ bool HStreamWindow::saveStitchingCalibrationState(
   return true;
 }
 
-bool HStreamWindow::resolveInitialProgramSources() {
+bool HStreamWindow::resolveInitialProgramSources(const std::function<bool(const QString&)>& confirm_chapters) {
   initial_program_requires_stitching_.reset();
   if (!hockeyMonProgram() || backend_.initial_launch.isEmpty())
     return true;
@@ -10611,7 +10803,7 @@ bool HStreamWindow::resolveInitialProgramSources() {
         for (const auto& path : sources.value(role).toArray())
           chapters[role.toStdString()].push_back(path.toString().toStdString());
       const auto checked = hm::stitching::ValidateCameraChapters(chapters);
-      if (!checked.ok() && !ConfirmCameraChapterWarning(this, QString::fromStdString(std::string(checked.message()))))
+      if (!checked.ok() && !confirm_chapters(QString::fromStdString(std::string(checked.message()))))
         return false;
     }
     return true;
@@ -10626,7 +10818,8 @@ bool HStreamWindow::resolveInitialProgramSources() {
   }
 }
 
-bool HStreamWindow::prepareStitchingCalibrationRun(bool* calibration_required) {
+bool HStreamWindow::prepareStitchingCalibrationRun(
+    bool* calibration_required, hm::ui_internal::LockedStitchingCanvasConstraintCheck width_constraint_check) {
   if (!calibration_required) {
     appendLog("stitching calibration setup did not provide a result destination");
     return false;
@@ -10674,9 +10867,6 @@ bool HStreamWindow::prepareStitchingCalibrationRun(bool* calibration_required) {
   bool replay_selected_frames = false;
   hm::stitching::StitchingCalibrationPlan calibration_plan;
   YAML::Node prepared_calibration_config;
-  auto width_constraint_check = lockStitchingCanvasConstraint(active_run_game_id_);
-  if (!width_constraint_check.has_value())
-    return false;
   {
     auto config_lock = hm::stitching::GameConfigTransactionLock::Acquire(config_path.parent_path().parent_path());
     if (!config_lock.ok()) {
@@ -10812,16 +11002,10 @@ bool HStreamWindow::prepareStitchingCalibrationRun(bool* calibration_required) {
     const bool frame_count_changed = !saved_frame_count_found || saved_frame_count != frame_count;
     const bool max_output_width_changed = saved_max_output_width != active_stitch_max_output_width_;
     if (!evaluateStitchingCanvasConstraint(
-            active_run_game_id_, active_stitch_max_output_width_, max_output_width_changed, &*width_constraint_check)) {
+            active_run_game_id_, active_stitch_max_output_width_, max_output_width_changed, &width_constraint_check)) {
       return false;
     }
-    const auto canvas_constraint = max_output_width_changed
-        ? (width_constraint_check.has_value() ? width_constraint_check->decision
-                                              : hm::ui_internal::decide_stitching_canvas_constraint_change(
-                                                    /*width_changed=*/true,
-                                                    /*artifacts_compatible=*/std::nullopt,
-                                                    /*requires_regeneration=*/std::nullopt))
-        : hm::ui_internal::StitchingCanvasConstraintDecision{};
+    const auto& canvas_constraint = width_constraint_check.decision;
     const bool control_point_matcher_changed = saved_control_point_matcher != active_control_point_matcher_ ||
         (saved_selection != active_control_point_selection_ || saved_resolution != active_control_point_resolution_ ||
          saved_filtering != active_control_point_filtering_);
@@ -11055,7 +11239,7 @@ bool HStreamWindow::prepareStitchingCalibrationRun(bool* calibration_required) {
       return false;
     }
   }
-  width_constraint_check.reset();
+  width_constraint_check.artifact_lock.reset();
   if (active_force_reconfigure_)
     appendLog("stitching calibration restart requested; rebuilding the complete dependency graph");
   if (saved_stitch_frame_time != active_stitch_frame_time_ || !saved_stitch_frame_time_valid) {
@@ -11934,6 +12118,22 @@ QStringList HStreamWindow::pipelineArguments(bool standalone, bool job_export) c
     if (!isCalibrationRun() && flip.check && flip.check->isChecked() != flip.saved)
       args << QString("--options=rink.scoreboard.%1=%2").arg(flip.key, flip.check->isChecked() ? "true" : "false");
   }
+  if (!calibration_only && !backend_.isHockeyMon() && scoreboard_display_combo_) {
+    const QString mode = scoreboard_display_combo_->currentData().toString();
+    if (mode != saved_scoreboard_display_)
+      args << "--options=rink.scoreboard.display=" + mode;
+    const QString layout = scoreboardLayout();
+    if (layout != saved_scoreboard_layout_) {
+      const auto encoded = QDir::isAbsolutePath(layout)
+          ? QString::fromLatin1(QUrl::fromLocalFile(layout).toEncoded(QUrl::FullyEncoded))
+                .replace(',', "%2C")
+                .replace('=', "%3D")
+          : layout;
+      args << "--options=rink.scoreboard.readings.layout=" + encoded;
+    }
+    if (scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_)
+      args << QString("--options=rink.scoreboard.readings.per_second=%1").arg(scoreboard_reading_rate_spin_->value());
+  }
   args << "--options=pipeline.hmaudio.enable=1";
   return args;
 }
@@ -12102,7 +12302,12 @@ void HStreamWindow::loadPlayerAnalyticsConfig(const YAML::Node& config) {
   }
 }
 
-bool HStreamWindow::validatePlayerAnalyticsForRun() {
+bool HStreamWindow::validateProgramControlsForRun() {
+  const QString scoreboard_error = scoreboardReadingError();
+  if (!isCalibrationRun() && !scoreboard_error.isEmpty()) {
+    appendLog(scoreboard_error);
+    return false;
+  }
   if (isCalibrationRun() || !player_analytics_controls_)
     return true;
   const QString error = player_analytics_controls_->validateForRun(
@@ -12234,13 +12439,32 @@ void HStreamWindow::setHighBitDepthMode(const QString& mode) {
   checkbox->second->setCheckState(mode == "1" ? Qt::Checked : mode == "0" ? Qt::Unchecked : Qt::PartiallyChecked);
 }
 
-bool HStreamWindow::beginGameOperation(const std::string& kind) {
+bool HStreamWindow::beginGameOperation(const std::string& kind, bool* busy) {
+  if (busy)
+    *busy = false;
   stopSourceCamera();
   const std::filesystem::path game =
       std::filesystem::canonical(gameDirectory(game_id_edit_->text().trimmed()).toStdString());
   auto lock = hm::game_operation::Lock::Acquire(game, false);
+  if (!lock.ok() && !busy && absl::IsUnavailable(lock.status())) {
+    // A caller with no queue behind it is one click: Clean Stitching, or Play on a camera tab.
+    // Readers hold the admission's lock for moments at a time, and this window's own checks are
+    // among them: its scoreboard check runs after every save and every time the window is
+    // raised. A click that finds one must not be dropped. The check is asked to stop, and the
+    // claim is tried again for as long as the window would wait for its next look at the game.
+    if (scoreboard_layout_probe_)
+      scoreboard_layout_probe_->requestInterruption();
+    QDeadlineTimer deadline(baseline_config_["workflow"]["poll_interval_ms"].as<int>());
+    while (!lock.ok() && absl::IsUnavailable(lock.status()) && !deadline.hasExpired()) {
+      QThread::msleep(10);
+      lock = hm::game_operation::Lock::Acquire(game, false);
+    }
+  }
   if (!lock.ok()) {
-    appendLog(QString::fromStdString(lock.status().ToString()));
+    if (busy && absl::IsUnavailable(lock.status()))
+      *busy = true;
+    else
+      appendLog(QString::fromStdString(lock.status().ToString()));
     return false;
   }
   const auto existing = (*lock)->Read();
@@ -12278,6 +12502,7 @@ bool HStreamWindow::beginGameOperation(const std::string& kind) {
 void HStreamWindow::releaseGameOperationIfStopped() {
   operation_retirement_proof_unavailable_ = false;
   if (operation_token_.empty() || operation_starting_ || source_camera_index_ >= 0 ||
+      (rink_framing_controls_ && rink_framing_controls_->isRecoveringForRun()) ||
       (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning) || isArchiveFinalizing() ||
       live_rotation_authorization_pending_)
     return;
@@ -12295,8 +12520,17 @@ void HStreamWindow::releaseGameOperationIfStopped() {
         operation_token_, now - operation_retirement_started_ms_ >= timeout ? SIGKILL : SIGTERM);
     return;
   }
-  const auto released = hm::game_operation::ReleaseLocal(operation_game_, operation_token_, true);
+  bool stopped_by_owner = false;
+  const auto released = hm::game_operation::ReleaseLocal(
+      operation_game_, operation_token_, true, /*wait=*/!unlaunched_play_retirement_pending_, &stopped_by_owner);
   if (released.ok()) {
+    if (unlaunched_play_retirement_pending_ && stopped_by_owner) {
+      deferred_play_requested_ = false;
+      deferred_restart_requested_ = false;
+      calibration_restart_requested_ = false;
+      preview_status_->setText("Pending playback start cancelled by game ownership");
+    }
+    unlaunched_play_retirement_pending_ = false;
     operation_game_.clear();
     operation_token_.clear();
     operation_retirement_started_ms_ = 0;
@@ -12313,6 +12547,11 @@ void HStreamWindow::requestPlay() {
       (**owner).token == operation_token_) {
     // Main Play has always retired this window's idle camera decoder before
     // starting processing. It is not a competing run requiring recovery.
+    startPipeline();
+    return;
+  }
+  if (!reviewing_ownership_ && absl::IsUnavailable(owner.status()) && !running && !pipeline_completion_proof_pending_ &&
+      !archive_completion_proof_pending_) {
     startPipeline();
     return;
   }
@@ -12336,7 +12575,7 @@ void HStreamWindow::requestPlay() {
   startPipeline();
 }
 
-void HStreamWindow::startPipeline() {
+void HStreamWindow::startPipeline(QString accepted_chapter_warning) {
   const auto accept_launch_controls = qScopeGuard([this] {
     if (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning)
       captureAppliedCameraControls();
@@ -12359,7 +12598,12 @@ void HStreamWindow::startPipeline() {
     updateRunControls();
     return;
   }
-  if (!beginGameOperation("pipeline")) {
+  if (scoreboard_layout_probe_)
+    scoreboard_layout_probe_->requestInterruption();
+  bool admission_busy = false;
+  if (!beginGameOperation("pipeline", &admission_busy)) {
+    if (admission_busy)
+      deferPlay("Waiting for game settings to become available", accepted_chapter_warning);
     updateRunControls();
     return;
   }
@@ -12370,20 +12614,31 @@ void HStreamWindow::startPipeline() {
       finish();
     }
   } finish_admission_start{[this] {
+    // A snapshot can enter after Claim returns. Retire an unlaunched claim
+    // without blocking Stop or the next admission poll behind that reader.
+    unlaunched_play_retirement_pending_ = !pipeline_process_ || pipeline_process_->state() == QProcess::NotRunning;
     operation_starting_ = false;
     releaseGameOperationIfStopped();
     // Startup errors update controls while admission is still held. Refresh
     // after retirement so a rejected Play immediately permits Load and Clean.
     updateRunControls();
   }};
-  if (!resolveInitialProgramSources())
+  const auto confirm_chapters = [this, &accepted_chapter_warning](const QString& warning) {
+    if (warning == accepted_chapter_warning || warning.isEmpty())
+      return true;
+    if (!ConfirmCameraChapterWarning(this, warning))
+      return false;
+    accepted_chapter_warning = warning;
+    return true;
+  };
+  if (!resolveInitialProgramSources(confirm_chapters))
     return;
   const bool initial_single_source = initial_program_requires_stitching_ == false;
   QScopedValueRollback<bool> starting_still(stitching_still_starting_, true);
   updateStitchingStillPreview();
   QTimer::singleShot(0, this, [this] { updateStitchingStillPreview(); });
   hm::diagnostics::Breadcrumb("pipeline", "start requested");
-  if (!ensureSavedControlConfigLoaded() || !validatePlayerAnalyticsForRun())
+  if (!ensureSavedControlConfigLoaded() || !validateProgramControlsForRun())
     return;
   if (findChild<QDialog*>("stitchingExperimentDialog")) {
     appendLog("close Stitching Experiments before starting the main pipeline");
@@ -12448,16 +12703,15 @@ void HStreamWindow::startPipeline() {
     }
   }
   if (rink_framing_controls_) {
-    rink_framing_controls_->setGameDirectory(gameDirectory(game_id_edit_->text().trimmed()));
+    const auto game = game_id_edit_->text().trimmed();
+    rink_framing_controls_->setGameDirectory(gameDirectory(game));
+    if (!isCalibrationRun())
+      rink_framing_controls_->recoverForRun();
     const auto error = isCalibrationRun() ? QString() : rink_framing_controls_->validateForRun();
     // validateForRun can schedule a fresh check. Inspect ownership afterwards,
     // before STARTING suspends new checks and calibration takes the same lock.
     if (rink_framing_controls_->isCheckingForRun()) {
-      deferred_play_requested_ = true;
-      deferred_restart_pipeline_generation_ = pipeline_run_generation_;
-      deferred_restart_game_id_ = game_id_edit_->text();
-      appendLog("pipeline start waiting for saved rink map validation to retire");
-      preview_status_->setText("Waiting for saved rink map validation");
+      deferPlay("Waiting for saved rink map validation", accepted_chapter_warning);
       updateRunControls();
       return;
     }
@@ -12471,7 +12725,7 @@ void HStreamWindow::startPipeline() {
     }
   }
   if (!initial_single_source && (!hockeyMonProgram() || backend_.initial_launch.isEmpty()) &&
-      !ConfirmCameraChapterWarning(this, CameraChapterWarning(gameDirectoryText().toStdString())))
+      !confirm_chapters(CameraChapterWarning(gameDirectoryText().toStdString())))
     return;
   pipeline_state_->setText("STARTING");
   if (rink_framing_controls_)
@@ -12585,6 +12839,25 @@ void HStreamWindow::startPipeline() {
     appendLog(error_message);
     show_startup_error(error_message);
     updateRunControls();
+    return;
+  }
+  // An idle window can be inspecting the scoreboard or saved calibration. Take
+  // the transaction lock before creating a managed run, and pass this same
+  // lock to the planner so no reader can slip in between the two steps.
+  bool stitching_busy = false;
+  auto stitching_lock = initial_single_source
+      ? std::optional<hm::ui_internal::LockedStitchingCanvasConstraintCheck>(std::in_place)
+      : lockStitchingCanvasConstraint(active_run_game_id_, &stitching_busy);
+  if (!stitching_lock) {
+    active_run_game_id_.clear();
+    active_run_is_calibration_ = false;
+    pipeline_state_->setText("STOPPED");
+    if (stitching_busy) {
+      calibration_restart_requested_ = active_force_reconfigure_;
+      deferPlay("Waiting for saved stitching artifacts to become available", accepted_chapter_warning);
+    } else {
+      show_startup_error("Could not access the saved stitching artifacts. See the runtime log for details.");
+    }
     return;
   }
   QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -12805,7 +13078,7 @@ void HStreamWindow::startPipeline() {
   active_stitch_max_output_width_ = stitchingMaxOutputWidth();
   active_run_autooptimizer_ = runAutooptimizer();
   bool calibration_required = false;
-  if (!prepareStitchingCalibrationRun(&calibration_required)) {
+  if (!prepareStitchingCalibrationRun(&calibration_required, std::move(*stitching_lock))) {
     abandon_archive_start("stitching setup failed");
     showStitchingCalibrationDialog();
     failStitchingCalibration(
@@ -13031,6 +13304,15 @@ void HStreamWindow::startPipeline() {
   env.insert("HSTREAM_GAME_OPERATION_GAME", QString::fromStdString(operation_game_.string()));
   env.insert("HSTREAM_GAME_OPERATION_TOKEN", QString::fromStdString(operation_token_));
   env.insert(hm::stitching::failure::kBindingEnvironment, QString::fromStdString(calibration_failure_binding_));
+  scoreboard_manage_pause_ = 0;
+  scoreboard_playback_frame_reason_ = tr("Wait for a calibrated scoreboard frame from playback.");
+  scoreboard_frame_directory_.reset();
+  env.remove("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+  if (!backend_.isHockeyMon()) {
+    scoreboard_frame_directory_ = std::make_unique<QTemporaryDir>(QDir::tempPath() + "/hstream-scoreboard-XXXXXX");
+    if (scoreboard_frame_directory_->isValid())
+      env.insert("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", scoreboard_frame_directory_->path());
+  }
   pipeline_process_->setProcessEnvironment(env);
   pipeline_process_->setWorkingDirectory(working_dir);
   const bool test_without_setsid =
@@ -13133,6 +13415,10 @@ void HStreamWindow::pauseOrResumePipeline() {
           stopPipeline();
           return;
         }
+        if (scoreboard_manage_pause_ == generation) {
+          scoreboard_manage_pause_ = 0;
+          scoreboard_controls_status_->setText("Playback could not pause for the scoreboard editor.");
+        }
         appendLog("pipeline pause was not acknowledged; playback continues");
         updateRunControls();
       }
@@ -13203,6 +13489,8 @@ void HStreamWindow::confirmStopPipeline() {
 }
 
 void HStreamWindow::stopPipeline(bool publish_partial) {
+  if (rink_framing_controls_)
+    rink_framing_controls_->cancelRunRecovery();
   hm::diagnostics::Breadcrumb("pipeline", "stop requested");
   deferred_play_requested_ = false;
   deferred_restart_requested_ = false;
@@ -13952,6 +14240,24 @@ void HStreamWindow::handlePipelineOutputLine(const QString& line, bool stderr_ou
       rink_framing_controls_->showRunStatus(trimmed.mid(message + 8));
   }
   recordStitchingCalibrationDiagnostic(trimmed);
+  if (trimmed.startsWith("HSTREAM_SCOREBOARD_LAYOUT_READY source=")) {
+    if (trimmed == "HSTREAM_SCOREBOARD_LAYOUT_READY source=stitched" ||
+        trimmed == "HSTREAM_SCOREBOARD_LAYOUT_READY source=camera") {
+      scoreboard_playback_frame_reason_.clear();
+    } else {
+      static const QMap<QString, QString> reasons{
+          {"camera-unavailable",
+           tr("Check the scoreboard camera source and its time offset, then seek or restart playback.")},
+          {"corners", tr("Select the four scoreboard corners for this game.")},
+          {"clock", tr("This source has no usable recording clock for scoreboard capture.")},
+          {"capture", tr("Check the scoreboard capture settings and restart playback.")},
+          {"camera-wait", tr("Wait until the synchronized scoreboard camera reaches its start time.")}};
+      scoreboard_playback_frame_reason_ =
+          reasons.value(trimmed.section(" reason=", 1), tr("Wait for a calibrated scoreboard frame from playback."));
+    }
+    updateScoreboardControls();
+    return;
+  }
   if (handleProcessPauseOutput(trimmed) || handleStartupProgressOutput(trimmed) || handleHighBitDepthOutput(trimmed) ||
       handlePlaybackProgressOutput(trimmed) || handlePlaybackSeekOutput(trimmed) || handleGpuPreviewStatus(trimmed) ||
       handlePreviewOverlayDiagnostic(trimmed) || handlePreviewOverlayResponse(trimmed) ||
@@ -14065,6 +14371,16 @@ void HStreamWindow::completeProcessPause(quint64 generation) {
   pipeline_state_->setText("PAUSED");
   preview_status_->setText("Pipeline paused");
   appendLog("pipeline paused");
+  if (scoreboard_manage_pause_ == generation) {
+    scoreboard_manage_pause_ = 0;
+    const auto run = pipeline_run_generation_;
+    // Open the modal editor after this acknowledgement handler unwinds.
+    QTimer::singleShot(0, this, [this, run, generation] {
+      if (run == pipeline_run_generation_ && pipeline_paused_ && !pipeline_stop_requested_ &&
+          generation == process_pause_generation_ && pending_process_resume_generation_ == 0)
+        openScoreboardLayoutEditor(generation, true);
+    });
+  }
   updateRunControls();
   // Cooperative backends keep reading commands while paused. Native pauses
   // retain mutations until the matching runtime Resume acknowledgement.
@@ -17829,8 +18145,269 @@ void HStreamWindow::failArchiveFinalization(const QString& message) {
   showFailure(failure_detail);
 }
 
+QString HStreamWindow::scoreboardLayout() const {
+  const QString layout = scoreboard_layout_combo_->currentData().toString();
+  return layout == "custom" ? scoreboard_layout_path_->text() : layout;
+}
+
+void HStreamWindow::updateScoreboardRinkLayout() {
+  if (!scoreboard_layout_combo_)
+    return;
+  const auto rink = rink_configuration_combo_ ? rink_configuration_combo_->currentData().toString() : QString();
+  const auto reference = scoreboard_catalog_["rinks"].toObject()[rink].toString();
+  // The rink's layout by the text its own row has in the list, as the browser names it. A reference no layout in
+  // the list has stays as it is.
+  const auto row = scoreboard_layout_labels_.find(reference);
+  const auto label = row != scoreboard_layout_labels_.end() ? row->second : reference;
+  const auto index = scoreboard_layout_combo_->findData("@rink");
+  if (index >= 0)
+    scoreboard_layout_combo_->setItemText(
+        index, label.isEmpty() ? "Rink default (readings off)" : "Rink default · " + label);
+  if (scoreboard_controls_status_)
+    updateScoreboardControls();
+}
+
+void HStreamWindow::refreshScoreboardLayoutCatalog(const QString& selected) {
+  const QSignalBlocker blocker(scoreboard_layout_combo_);
+  scoreboard_catalog_error_.clear();
+  scoreboard_catalog_ = {};
+  const QString file = QDir::home().filePath(".config/hstream-ui/scoreboard-layouts.json");
+  if (QFileInfo::exists(file))
+    scoreboard_catalog_ =
+        scoreboardLayoutCatalog(scoreboardLayoutTool(development_runtime_root_), &scoreboard_catalog_error_)["catalog"]
+            .toObject();
+  scoreboard_layout_combo_->clear();
+  scoreboard_layout_combo_->addItem("Rink default", "@rink");
+  scoreboard_layout_combo_->addItem("Readings off", "");
+  scoreboard_layout_labels_.clear();
+  const auto add_layout = [this](const QString& label, const QString& selector) {
+    scoreboard_layout_combo_->addItem(label, selector);
+    scoreboard_layout_labels_[selector] = label;
+  };
+  const auto installed = installedScoreboardLayouts(QDir(baseline_config_root_).filePath("scoreboard-layouts"));
+  for (auto it = installed.cbegin(); it != installed.cend(); ++it)
+    add_layout(installedScoreboardLayoutLabel(it.key(), it.value()), it.key());
+  const auto installedCount = scoreboard_layout_combo_->count();
+  const auto owned = scoreboard_catalog_["layouts"].toObject();
+  for (auto it = owned.begin(); it != owned.end(); ++it) {
+    auto label = it.value().toObject()["name"].toString();
+    const int match = scoreboard_layout_combo_->findText(label, Qt::MatchFixedString);
+    if (match >= 0 && match < installedCount)
+      label += " (personal)";
+    add_layout(label, "managed:" + it.key());
+  }
+  if (selected.startsWith("managed:") && scoreboard_layout_combo_->findData(selected) < 0)
+    scoreboard_layout_combo_->addItem(selected.mid(8) + " (unavailable)", selected);
+  scoreboard_layout_combo_->addItem("Custom JSON…", "custom");
+  updateScoreboardRinkLayout();
+}
+
+void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
+  if (!scoreboard_manage_layouts_)
+    return;
+  const QString game = !editing_defaults_ && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty()
+      ? gameDirectory(game_id_edit_->text().trimmed())
+      : QString();
+  // Local recording and calibration publications replace files atomically. Watch
+  // both directories so a newly created _hockeymon directory is picked up too.
+  if (game != scoreboard_layout_game_ || selectionChanged) {
+    // Another game's recordings have another frame rate, which is not known until they are read.
+    if (game != scoreboard_layout_game_) {
+      scoreboard_recording_rate_.reset();
+      updateScoreboardReadingRateRange();
+    }
+    QStringList paths;
+    if (!game.isEmpty()) {
+      paths << game;
+      const auto state = QDir(game).filePath("_hockeymon");
+      if (QFileInfo(state).isDir())
+        paths << state;
+    }
+    const auto previous = scoreboard_layout_watcher_->directories();
+    for (const auto& path : previous)
+      if (!paths.contains(path))
+        scoreboard_layout_watcher_->removePath(path);
+    for (const auto& path : paths)
+      if (!previous.contains(path))
+        scoreboard_layout_watcher_->addPath(path);
+    scoreboard_layout_probe_due_ = !game.isEmpty();
+    ++scoreboard_layout_revision_;
+    scoreboard_layout_game_ = game;
+    scoreboard_layout_reason_ = "Checking the game’s scoreboard frame…";
+    if (scoreboard_layout_probe_)
+      scoreboard_layout_probe_->requestInterruption();
+    updateScoreboardControls();
+  }
+  if (game.isEmpty() || scoreboard_layout_probe_ || scoreboard_layout_game_busy_ || !operation_token_.empty() ||
+      deferred_play_requested_ || deferred_restart_requested_ || !scoreboard_layout_combo_->isEnabled())
+    return;
+  // The game can live on network storage. Check its calibration off the UI thread
+  // and discard the result if the operator switches games or changes the camera.
+  YAML::Node baseline;
+  baseline["rink"]["scoreboard"] = YAML::Clone(baseline_config_["rink"]["scoreboard"]);
+  const auto revision = scoreboard_layout_revision_;
+  auto checked = std::make_shared<absl::Status>();
+  scoreboard_layout_probe_due_ = false;
+  const int64_t startNs = qint64(playback_start_time_edit_->time().msecsSinceStartOfDay()) * 1000000;
+  auto* worker = QThread::create([this, revision, game, baseline, checked, startNs] {
+    try {
+      const auto cancelled = [] { return QThread::currentThread()->isInterruptionRequested(); };
+      const auto path = QDir(game).filePath("_hockeymon/config.yaml");
+      const auto config =
+          QFileInfo::exists(path) ? merge_yaml_maps(baseline, YAML::LoadFile(path.toStdString())) : baseline;
+      const auto board = config["rink"]["scoreboard"];
+      // The recordings' frame rate bounds the readings a second. It is told to the window before the frame
+      // is checked, which can take far longer than reading two headers. The check below reports a timeout
+      // that is no number.
+      const auto rate =
+          program_frame_rate(game, config, board["camera"]["operation_timeout_ms"].as<qint64>(0), cancelled);
+      if (!cancelled())
+        QMetaObject::invokeMethod(
+            this, [this, revision, rate] { applyScoreboardRecordingRate(revision, rate); }, Qt::QueuedConnection);
+      *checked = hm::scoreboard::CheckLayoutFrameEligibility(game.toStdString(), board, cancelled, startNs);
+    } catch (const std::exception& error) {
+      *checked = absl::InvalidArgumentError(std::string("Check the game configuration: ") + error.what());
+    }
+  });
+  scoreboard_layout_probe_ = worker;
+  connect(worker, &QThread::finished, this, [this, revision, checked] {
+    scoreboard_layout_probe_ = nullptr;
+    if (revision != scoreboard_layout_revision_) {
+      checkScoreboardLayoutAvailability();
+      return;
+    }
+    applyScoreboardLayoutAvailability(*checked);
+  });
+  connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+  // HSTREAM_UI_TEST_SCOREBOARD_CHECK_HOLD_MS: before it checks, the check's thread keeps a snapshot of the game
+  // until it is asked to stop, for this long at most, as a check that has a generation to hash keeps one on a real
+  // game. The thread runs this before its own work.
+  if (const int hold_ms = qEnvironmentVariableIntValue("HSTREAM_UI_TEST_SCOREBOARD_CHECK_HOLD_MS"); hold_ms > 0)
+    connect(worker, &QThread::started, [game, hold_ms] {
+      const auto stopped = [] { return QThread::currentThread()->isInterruptionRequested(); };
+      const auto snapshot = hm::stitching::try_lock_canvas_constraint_snapshot(game.toStdString());
+      for (QDeadlineTimer held(hold_ms); snapshot.ok() && *snapshot && !stopped() && !held.hasExpired();)
+        QThread::msleep(1);
+    });
+  worker->start();
+}
+
+// What a worker read of the selected game's recordings. A read that the selection has overtaken says nothing
+// about the recordings selected now.
+void HStreamWindow::applyScoreboardRecordingRate(quint64 revision, const std::optional<std::pair<int, int>>& rate) {
+  if (revision != scoreboard_layout_revision_)
+    return;
+  scoreboard_recording_rate_ = rate;
+  updateScoreboardReadingRateRange();
+}
+
+void HStreamWindow::applyScoreboardLayoutAvailability(const absl::Status& status) {
+  scoreboard_layout_reason_ = QString::fromStdString(std::string(status.message()));
+  // A held calibration lock needs another poll when its owner releases it.
+  // A generation mismatch can wait for an input change or window activation.
+  scoreboard_layout_probe_due_ = absl::IsUnavailable(status) || absl::IsCancelled(status);
+  updateScoreboardControls();
+}
+
+void HStreamWindow::manageScoreboardLayouts() {
+  if (!scoreboard_manage_layouts_->isEnabled())
+    return;
+  if (pipeline_process_ && pipeline_process_->state() == QProcess::Running) {
+    if (pipeline_paused_) {
+      openScoreboardLayoutEditor(process_pause_generation_, false);
+      return;
+    }
+    pauseOrResumePipeline();
+    scoreboard_manage_pause_ = pending_process_pause_generation_;
+    if (!scoreboard_manage_pause_)
+      scoreboard_controls_status_->setText("Playback could not pause for the scoreboard editor.");
+    return;
+  }
+  openScoreboardLayoutEditor();
+}
+
+void HStreamWindow::openScoreboardLayoutEditor(quint64 pauseGeneration, bool resumeOnClose) {
+  const auto run = pipeline_run_generation_;
+  const auto resume = qScopeGuard([this, run, pauseGeneration, resumeOnClose] {
+    if (resumeOnClose && pipeline_run_generation_ == run && pipeline_paused_ && !pipeline_stop_requested_ &&
+        process_pause_generation_ == pauseGeneration && pending_process_resume_generation_ == 0 && pipeline_process_ &&
+        pipeline_process_->state() == QProcess::Running)
+      pauseOrResumePipeline();
+  });
+  std::optional<PausedScoreboardFrame> paused;
+  if (pauseGeneration) {
+    QString error;
+    paused = readPausedScoreboardFrame(
+        scoreboard_frame_directory_ ? scoreboard_frame_directory_->path() : QString(), pauseGeneration, &error);
+    if (!paused) {
+      scoreboard_controls_status_->setText(error);
+      return;
+    }
+  }
+  const auto game = !editing_defaults_ && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty()
+      ? gameDirectory(game_id_edit_->text().trimmed())
+      : QString();
+  try {
+    auto board = scoreboard_layout_config(game, baseline_config_);
+    for (const auto& flip : scoreboard_flips_)
+      board[flip.key] = flip.check->isChecked();
+    const auto rink = rink_configuration_combo_ ? rink_configuration_combo_->currentData().toString() : QString();
+    const auto previous = scoreboardLayout();
+    const auto previousItem = scoreboard_layout_combo_->currentData();
+    ScoreboardLayoutDialog dialog(
+        scoreboardLayoutTool(development_runtime_root_),
+        QDir(baseline_config_root_).filePath("scoreboard-layouts"),
+        previous,
+        rink,
+        game,
+        board,
+        this,
+        qint64(playback_start_time_edit_->time().msecsSinceStartOfDay()) * 1000000,
+        std::move(paused));
+    const auto accepted = dialog.exec() == QDialog::Accepted;
+    if (accepted || dialog.libraryChanged()) {
+      const auto selected = accepted ? dialog.selection() : previous;
+      refreshScoreboardLayoutCatalog(selected);
+      const bool absolute = QDir::isAbsolutePath(selected);
+      const auto item = accepted ? (absolute ? QString("custom") : selected) : previousItem.toString();
+      int index = scoreboard_layout_combo_->findData(item);
+      if (index < 0) {
+        // Keep the selection if a package removed it while the editor was open.
+        index = scoreboard_layout_combo_->findData("custom");
+        scoreboard_layout_combo_->insertItem(index, selected + " (unavailable)", item);
+      }
+      scoreboard_layout_combo_->setCurrentIndex(index);
+      if (accepted && absolute)
+        scoreboard_layout_path_->setText(selected);
+      updateScoreboardControls();
+      updatePresetDirtyState();
+    }
+  } catch (const std::exception& error) {
+    scoreboard_controls_status_->setText(QString::fromUtf8(error.what()));
+  }
+}
+
+QString HStreamWindow::scoreboardReadingError() const {
+  if (!scoreboard_layout_combo_ || backend_.isHockeyMon())
+    return {};
+  const QString layout = scoreboardLayout();
+  if (scoreboard_layout_combo_->currentData() == "custom" && !layout.startsWith('/'))
+    return "Enter the absolute path to the custom scoreboard layout.";
+  const auto rink = rink_configuration_combo_ ? rink_configuration_combo_->currentData().toString() : QString();
+  if (!scoreboard_catalog_error_.isEmpty() && (layout == "@rink" || layout.startsWith("managed:")))
+    return scoreboard_catalog_error_;
+  const QString effective = layout == "@rink" ? scoreboard_catalog_["rinks"].toObject()[rink].toString() : layout;
+  if (effective.startsWith("managed:") && !scoreboard_catalog_["layouts"].toObject().contains(effective.mid(8)))
+    return "The selected scoreboard layout is unavailable. Choose another layout.";
+  const QString mode = scoreboard_display_combo_->currentData().toString();
+  if (effective.isEmpty() && (mode == "generated" || mode == "both"))
+    return "Choose an arena layout to generate the scoreboard graphic.";
+  return {};
+}
+
 void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
-  scoreboard_camera_config_ = YAML::Clone(merge_yaml_maps(baseline_config_, config)["rink"]["scoreboard"]["camera"]);
+  const auto board = merge_yaml_maps(baseline_config_, config)["rink"]["scoreboard"];
+  scoreboard_camera_config_ = YAML::Clone(board["camera"]);
   if (!scoreboard_position_combo_)
     return;
   QString position = "upper-left";
@@ -17861,11 +18438,29 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
   }
   if (!std::isfinite(scale) || scale <= 0)
     throw std::invalid_argument("Scoreboard scale must be finite and positive");
+  // Readings a second: a whole number from 1 to the reader's bound, in digits, as the reader takes it. A saved
+  // number the reader would refuse is refused here, with the game's other settings, before a launch is. The
+  // refusal names the key, as the reader's does: for the account's defaults, read when the window is built, it
+  // is all the desktop shows before it exits.
+  const auto readings_rate = board["readings"]["per_second"];
+  static const QRegularExpression whole_number("^[0-9]{1,9}$");
+  const QString rate_text = readings_rate.IsDefined() && readings_rate.IsScalar()
+      ? QString::fromStdString(readings_rate.Scalar())
+      : QString();
+  if (!whole_number.match(rate_text).hasMatch() || rate_text.toInt() < 1 ||
+      rate_text.toInt() > hm::scoreboard::kMaximumReadingsPerSecond)
+    throw std::invalid_argument(
+        "rink.scoreboard.readings.per_second must be a whole number from 1 to " +
+        std::to_string(hm::scoreboard::kMaximumReadingsPerSecond));
   const QSignalBlocker scale_blocker(scoreboard_scale_spin_);
   // Preserve existing configuration values outside the usual editing range.
   scoreboard_scale_spin_->setRange(std::min(0.1, scale), std::max(4.0, scale));
   scoreboard_scale_spin_->setValue(scale);
   saved_scoreboard_scale_ = scoreboard_scale_spin_->value();
+  saved_scoreboard_reading_rate_ = rate_text.toInt();
+  const QSignalBlocker rate_blocker(scoreboard_reading_rate_spin_);
+  updateScoreboardReadingRateRange();
+  scoreboard_reading_rate_spin_->setValue(saved_scoreboard_reading_rate_);
   for (auto& flip : scoreboard_flips_) {
     const bool baseline = baseline_layer_["rink"]["scoreboard"][flip.key].as<bool>();
     bool checked = baseline;
@@ -17878,8 +18473,51 @@ void HStreamWindow::loadScoreboardControls(const YAML::Node& config) {
     flip.check->setChecked(checked);
     flip.saved = checked;
   }
+  const auto layout = board["readings"]["layout"];
+  saved_scoreboard_layout_ = layout.IsNull() ? QString{} : QString::fromStdString(layout.as<std::string>());
+  saved_scoreboard_display_ = QString::fromStdString(board["display"].as<std::string>());
+  const QSignalBlocker block_display(scoreboard_display_combo_), block_layout(scoreboard_layout_combo_),
+      block_path(scoreboard_layout_path_);
+  const int mode = scoreboard_display_combo_->findData(saved_scoreboard_display_);
+  if (mode < 0)
+    throw std::invalid_argument("Unknown scoreboard display mode");
+  scoreboard_display_combo_->setCurrentIndex(mode);
+  refreshScoreboardLayoutCatalog(saved_scoreboard_layout_);
+  const int layout_index = scoreboard_layout_combo_->findData(saved_scoreboard_layout_);
+  const bool custom = layout_index < 0 || saved_scoreboard_layout_ == "custom";
+  scoreboard_layout_combo_->setCurrentIndex(custom ? scoreboard_layout_combo_->findData("custom") : layout_index);
+  if (custom) {
+    // The CLI also accepts local file URIs and names installed alongside the
+    // bundled layouts. Show their local path without rewriting untouched YAML.
+    QUrl url(saved_scoreboard_layout_, QUrl::StrictMode);
+    static const QRegularExpression installed_name("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}$");
+    if (url.isLocalFile() && !url.hasQuery() && !url.hasFragment() &&
+        (url.host().isEmpty() || url.host().compare("localhost", Qt::CaseInsensitive) == 0)) {
+      url.setHost({});
+      saved_scoreboard_layout_ = url.toLocalFile();
+    } else if (installed_name.match(saved_scoreboard_layout_).hasMatch()) {
+      saved_scoreboard_layout_ =
+          QDir(baseline_config_root_).filePath("scoreboard-layouts/" + saved_scoreboard_layout_ + ".json");
+    }
+  }
+  scoreboard_layout_path_->setText(custom ? saved_scoreboard_layout_ : QString{});
   scoreboard_controls_status_->clear();
+  checkScoreboardLayoutAvailability(true);
   updateScoreboardControls();
+}
+
+// From 1 to the frame rate Program plays the selected recordings at, rounded up: 59.94 gives 60. While that rate
+// is not known the reader's own bound stands: a run publishes no more than one reading a frame, whatever it is
+// asked for. A saved value above the range stays in it, so that loading a game never changes the value.
+void HStreamWindow::updateScoreboardReadingRateRange() {
+  if (!scoreboard_reading_rate_spin_)
+    return;
+  int limit = hm::scoreboard::kMaximumReadingsPerSecond;
+  if (scoreboard_recording_rate_) {
+    const auto [fps_n, fps_d] = *scoreboard_recording_rate_;
+    limit = static_cast<int>(std::clamp<qint64>((qint64{fps_n} + fps_d - 1) / fps_d, 1, limit));
+  }
+  scoreboard_reading_rate_spin_->setRange(1, std::max(limit, saved_scoreboard_reading_rate_));
 }
 
 void HStreamWindow::updateScoreboardControls() {
@@ -17896,6 +18534,39 @@ void HStreamWindow::updateScoreboardControls() {
   const bool selecting = scoreboard_reselect_waiting_ || scoreboard_selection_dialog_;
   const bool editable = !running && !isArchiveFinalizing() && !selecting && !calibration_pending_;
   scoreboard_scale_spin_->setEnabled(editable);
+  scoreboard_display_combo_->setEnabled(editable && !backend_.isHockeyMon());
+  scoreboard_layout_combo_->setEnabled(editable && !backend_.isHockeyMon());
+  scoreboard_reading_rate_spin_->setEnabled(scoreboard_layout_combo_->isEnabled());
+  QString reason = scoreboard_layout_reason_;
+  if (editing_defaults_ || !game_id_edit_ || game_id_edit_->text().trimmed().isEmpty())
+    reason = "Select a game to manage its scoreboard layouts.";
+  else if (backend_.isHockeyMon())
+    reason = "Choose the HStream backend to manage scoreboard layouts.";
+  else if (
+      running && pipeline_process_->state() == QProcess::Running &&
+      active_run_game_id_ == game_id_edit_->text().trimmed() && !isCalibrationRun() && !isArchiveFinalizing() &&
+      !selecting && !calibration_pending_ && !pipeline_stop_requested_) {
+    if (pending_process_pause_generation_ || pending_process_resume_generation_ || pending_playback_seek_generation_ ||
+        playback_seek_recovery_generation_ || !pending_scoreboard_property_.isEmpty() ||
+        live_rotation_authorization_pending_ || (live_rotation_config_owner_ && live_rotation_config_owner_->pending()))
+      reason = "Wait for the playback change to finish.";
+    else if (!scoreboard_frame_directory_ || !scoreboard_frame_directory_->isValid())
+      reason = "Restart playback to prepare a private scoreboard frame.";
+    else
+      reason = scoreboard_playback_frame_reason_;
+  } else if (!editable || scoreboard_layout_game_busy_)
+    reason = "Finish or stop the current operation before managing scoreboard layouts.";
+  else if (scoreboard_layout_game_ != gameDirectory(game_id_edit_->text().trimmed()))
+    reason = "Checking the game’s scoreboard frame…";
+  scoreboard_manage_layouts_->setEnabled(reason.isEmpty());
+  scoreboard_manage_layouts_->setToolTip(
+      !reason.isEmpty() ? reason
+          : running && !pipeline_paused_
+          ? "Pause playback, edit the scoreboard layout, then resume when the editor closes."
+          : "Open the layout editor with this game’s scoreboard frame.");
+  scoreboard_manage_layouts_->setAccessibleDescription(scoreboard_manage_layouts_->toolTip());
+  scoreboard_layout_path_->setVisible(scoreboard_layout_combo_->currentData() == "custom");
+  scoreboard_layout_path_->setEnabled(scoreboard_layout_combo_->isEnabled());
   if (scoreboard_camera_button_)
     scoreboard_camera_button_->setEnabled(
         editable && !editing_defaults_ && game_id_edit_ && !game_id_edit_->text().trimmed().isEmpty());
@@ -17915,8 +18586,12 @@ void HStreamWindow::updateScoreboardControls() {
   const QString ready_text = "Scoreboard placement also applies to recordings and streams.";
   const QString idle_text = "Start Program playback to select or reselect the scoreboard.";
   const QString status_text = scoreboard_controls_status_->text();
-  if (status_text.isEmpty() || status_text == ready_text || status_text == idle_text)
-    scoreboard_controls_status_->setText(live ? ready_text : idle_text);
+  const QString previous_error = scoreboard_controls_status_->property("readingError").toString();
+  const QString error = scoreboardReadingError();
+  scoreboard_controls_status_->setProperty("readingError", error);
+  if (!error.isEmpty() || status_text == previous_error || status_text.isEmpty() || status_text == ready_text ||
+      status_text == idle_text)
+    scoreboard_controls_status_->setText(error.isEmpty() ? (live ? ready_text : idle_text) : error);
 }
 
 bool HStreamWindow::sendScoreboardCommand(const QString& property, const QString& value) {
@@ -17952,7 +18627,8 @@ void HStreamWindow::configureScoreboardCamera() {
   try {
     const auto path = directory / "_hockeymon/config.yaml";
     const auto config = fs::exists(path) ? YAML::LoadFile(path.string()) : YAML::Node(YAML::NodeType::Map);
-    scoreboard_camera_config_ = YAML::Clone(merge_yaml_maps(baseline_config_, config)["rink"]["scoreboard"]["camera"]);
+    const auto board = merge_yaml_maps(baseline_config_, config)["rink"]["scoreboard"];
+    scoreboard_camera_config_ = YAML::Clone(board["camera"]);
   } catch (const std::exception& error) {
     scoreboard_controls_status_->setText("Could not load scoreboard camera: " + QString::fromUtf8(error.what()));
     return;
@@ -17976,8 +18652,10 @@ void HStreamWindow::configureScoreboardCamera() {
         else {
           config["rink"]["scoreboard"]["camera"] = dialog.selection();
           status = publish_yaml_config(path, config);
-          if (status.ok())
+          if (status.ok()) {
             scoreboard_camera_config_ = YAML::Clone(dialog.selection());
+            checkScoreboardLayoutAvailability(true);
+          }
         }
       } catch (const std::exception& error) {
         status = absl::InternalError(error.what());
@@ -19834,7 +20512,8 @@ void HStreamWindow::updateStitchingStillPreview() {
     return;
   const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
   const auto rotation = saved_camera_controls_.find("Stitch_Rotate_Degrees");
-  const bool current = !stitching_still_starting_ && !running && saved_control_config_load_error_.isEmpty() &&
+  const bool current = !stitching_still_starting_ && !deferred_play_requested_ && !deferred_restart_requested_ &&
+      !running && saved_control_config_load_error_.isEmpty() &&
       !calibration_restart_requested_ && pending_crop_geometry_.empty() &&
       saved_stitch_frame_time_ == stitchFrameTime() &&
       saved_iteration_settings_.sync_method == stitchingIterationSettings().sync_method &&
@@ -19876,7 +20555,8 @@ void HStreamWindow::updateStitchingStillPreview() {
 
 void HStreamWindow::updateRunControls() {
   if (!operation_token_.empty() && observed_cancel_token_ != operation_token_ &&
-      (source_camera_player_ || (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning)) &&
+      (source_camera_player_ || (rink_framing_controls_ && rink_framing_controls_->isRecoveringForRun()) ||
+       (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning)) &&
       hm::game_operation::CancellationRequested(operation_game_, operation_token_)) {
     observed_cancel_token_ = operation_token_;
     appendLog("Ownership stop/revocation requested; stopping the supervised operation.");
@@ -19949,6 +20629,7 @@ void HStreamWindow::updateRunControls() {
 
   if (backend_mode_)
     backend_mode_->setText(hockeyMonProgram() ? "Backend: hm-cli (Python)" : "Backend: hstream-cli");
+  scoreboard_layout_game_busy_ = external_operation || remote || !operation_token_.empty();
   updateScoreboardControls();
   updateStitchingStillPreview();
   const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
@@ -20046,7 +20727,8 @@ void HStreamWindow::updateRunControls() {
     }
     start_button_->setEnabled(
         review || reviewing_ownership_ ||
-        (!editing_defaults_ && !remote && !waiting_for_start && !isArchiveFinalizing() && !archive_recovery_blocked &&
+        (!editing_defaults_ && !remote && !waiting_for_start && !unlaunched_play_retirement_pending_ &&
+         !isArchiveFinalizing() && !archive_recovery_blocked &&
          !live_rotation_authorization_pending_ && !findChild<QDialog*>("highlightsDialog")));
   }
   if (submit_program_button_) {
@@ -20227,9 +20909,17 @@ void HStreamWindow::restartStage() {
   maybeStartDeferredRestart();
 }
 
+void HStreamWindow::deferPlay(const QString& message, const QString& accepted_chapter_warning) {
+  deferred_play_chapter_warning_ = accepted_chapter_warning;
+  deferred_play_requested_ = true;
+  deferred_restart_pipeline_generation_ = pipeline_run_generation_;
+  deferred_restart_game_id_ = game_id_edit_->text();
+  preview_status_->setText(message);
+}
+
 void HStreamWindow::maybeStartDeferredRestart() {
-  if ((!deferred_restart_requested_ && !deferred_play_requested_) || stitching_still_starting_ ||
-      live_rotation_authorization_pending_ ||
+  if ((!deferred_restart_requested_ && !deferred_play_requested_) || operation_starting_ ||
+      unlaunched_play_retirement_pending_ || stitching_still_starting_ || live_rotation_authorization_pending_ ||
       (pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning) || isArchiveFinalizing()) {
     return;
   }
@@ -20249,10 +20939,9 @@ void HStreamWindow::maybeStartDeferredRestart() {
     updateRunControls();
     return;
   }
-  appendLog(
-      ordinary_play ? "pipeline start continuing after saved rink map validation"
-                    : "stage restart continuing after pipeline cleanup");
-  startPipeline();
+  if (!ordinary_play)
+    appendLog("stage restart continuing after pipeline cleanup");
+  startPipeline(ordinary_play ? std::exchange(deferred_play_chapter_warning_, {}) : QString());
   // Revalidation can reject a queued start before its normal control refresh.
   updateRunControls();
 }
@@ -20378,7 +21067,7 @@ ProgramJobDialog* HStreamWindow::createProgramDialog(ProgramJobDialog::Action ac
       return "Select a Program archive to process Program.";
     if (!ConfirmCameraChapterWarning(this, CameraChapterWarning(game.toStdString())))
       return "Submission cancelled.";
-    if (!ensureSavedControlConfigLoaded() || !validatePlayerAnalyticsForRun())
+    if (!ensureSavedControlConfigLoaded() || !validateProgramControlsForRun())
       return "Check the Program settings.";
     if (rink_framing_controls_) {
       rink_framing_controls_->setGameDirectory(game);
@@ -20457,7 +21146,7 @@ void HStreamWindow::saveJobScript() {
         "With no archives checked, the job defaults to 4K Program, which requires Program mode.");
     return;
   }
-  if (!stitched_only && !validatePlayerAnalyticsForRun())
+  if (!stitched_only && !validateProgramControlsForRun())
     return;
   if (!stitched_only && rink_framing_controls_) {
     rink_framing_controls_->setGameDirectory(gameDirectory(game_id_edit_->text().trimmed()));
@@ -20667,6 +21356,13 @@ bool HStreamWindow::saveDefaultsPreset() {
 }
 
 bool HStreamWindow::savePreset(bool require_rink_framing_ready, QString* validation_error, bool initialize_only) {
+  const QString scoreboard_error = scoreboardReadingError();
+  if (!scoreboard_error.isEmpty()) {
+    if (validation_error)
+      *validation_error = scoreboard_error;
+    appendLog(scoreboard_error);
+    return false;
+  }
   if (!parse_calibration_reference(stitchFrameTime())) {
     const QString error = "Reference frame must be [-]HH:MM:SS[.mmm], within 24 hours. Negative zero has no frame.";
     if (validation_error)
@@ -21139,7 +21835,14 @@ void HStreamWindow::resetCameraControls() {
   }
   if (!pipeline_running) {
     loaded_projection_framing_ = default_projection_framing_;
+    // The reload shows the account's readings a second, or the baseline's, and takes that number for the saved
+    // one. The game's saved number stays the one a change is measured against, so that Play, an exported job and
+    // Save Preset use the number shown, as after the browser's Reset Controls. The range goes back to the one the
+    // saved number has, and a number above it comes down to it.
+    const int saved_reading_rate = saved_scoreboard_reading_rate_;
     loadRinkLevelingControls(baseline_config_);
+    saved_scoreboard_reading_rate_ = saved_reading_rate;
+    updateScoreboardReadingRateRange();
     if (projection_auto_fov_check_)
       projection_auto_fov_check_->setChecked(default_projection_framing_.auto_fov);
     updateProjectionFramingControls();
@@ -21340,6 +22043,10 @@ void HStreamWindow::updateStitchFrameTimeAvailability() {
 void HStreamWindow::captureSavedControlState() {
   saved_output_label_ = output_label_edit_->text();
   saved_output_rink_map_ = outputRinkMapState();
+  saved_scoreboard_display_ = scoreboard_display_combo_->currentData().toString();
+  saved_scoreboard_layout_ = scoreboardLayout();
+  saved_scoreboard_reading_rate_ = scoreboard_reading_rate_spin_->value();
+  updateScoreboardReadingRateRange();
   saved_scoreboard_scale_ = scoreboard_scale_spin_->value();
   for (auto& flip : scoreboard_flips_)
     flip.saved = flip.check->isChecked();
@@ -21419,7 +22126,11 @@ void HStreamWindow::updatePresetDirtyState() {
       std::any_of(std::begin(scoreboard_flips_), std::end(scoreboard_flips_), [](const auto& flip) {
         return flip.check && flip.check->isChecked() != flip.saved;
       });
-  bool dirty = saved_output_label_ != output_label_edit_->text() || scoreboard_flip_dirty ||
+  const bool readings_dirty = scoreboard_layout_combo_ && !backend_.isHockeyMon() &&
+      (scoreboardLayout() != saved_scoreboard_layout_ ||
+       scoreboard_display_combo_->currentData() != saved_scoreboard_display_ ||
+       scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_);
+  bool dirty = readings_dirty || saved_output_label_ != output_label_edit_->text() || scoreboard_flip_dirty ||
       (scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != saved_scoreboard_scale_) ||
       defaults_reset_pending_ || defaults_save_retry_ || retry_required ||
       saved_auto_input_lens_frozen_ != autoInputLensFrozen() || detectorSelectionChanged() ||
@@ -21442,9 +22153,9 @@ void HStreamWindow::updatePresetDirtyState() {
       (saved_control_point_selection_ != control_point_selection_ ||
        saved_control_point_resolution_ != control_point_resolution_ ||
        saved_control_point_filtering_ != control_point_filtering_) ||
-      saved_blend_mode_ != blendMode() ||
-      saved_blend_feather_fraction_ != blendFeatherFraction() || saved_canvas_renderer_ != canvasRenderer() ||
-      saved_control_point_matcher_ != controlPointMatcher() || saved_mapping_backend_ != mappingBackend() ||
+      saved_blend_mode_ != blendMode() || saved_blend_feather_fraction_ != blendFeatherFraction() ||
+      saved_canvas_renderer_ != canvasRenderer() || saved_control_point_matcher_ != controlPointMatcher() ||
+      saved_mapping_backend_ != mappingBackend() ||
       !saved_camera_selection_.same_automation(stitchCameraSelection(), true) ||
       saved_camera_selection_ != stitchCameraSelection() || saved_projection_ != stitchProjection() ||
       saved_projection_parameters_ != projection_parameter_values_ || projection_framing_dirty;
@@ -22638,6 +23349,16 @@ bool HStreamWindow::applySavedControlConfig(
   for (const auto& flip : scoreboard_flips_) {
     if (flip.check && flip.check->isChecked() != flip.saved)
       config["rink"]["scoreboard"][flip.key] = flip.check->isChecked();
+  }
+  if (!backend_.isHockeyMon() && scoreboard_layout_combo_) {
+    if (scoreboard_display_combo_->currentData() != saved_scoreboard_display_)
+      config["rink"]["scoreboard"]["display"] = scoreboard_display_combo_->currentData().toString().toStdString();
+    const QString layout = scoreboardLayout();
+    if (layout != saved_scoreboard_layout_)
+      config["rink"]["scoreboard"]["readings"]["layout"] =
+          layout.isEmpty() ? YAML::Node() : YAML::Node(layout.toStdString());
+    if (scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_)
+      config["rink"]["scoreboard"]["readings"]["per_second"] = scoreboard_reading_rate_spin_->value();
   }
   if (scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != saved_scoreboard_scale_) {
     config["rink"]["scoreboard"]["scoreboard_scale"] = scoreboard_scale_spin_->value();

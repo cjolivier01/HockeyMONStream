@@ -30,7 +30,8 @@ import yaml
 
 from AmdOnePassCalibrationTest import check_restart, run, set_saved_scalar
 from AmdProgramLifecycleTest import (
-    SCOREBOARD_SELECTOR, board_pictures, clean_environment, dialogue, selector, verify_clip, video_stream)
+    SCOREBOARD_SELECTOR, board_pictures, clean_environment, dialogue, selector, verify_clip, video_stream,
+    write_scoreboard_corners)
 
 ROTATION = 2
 SHARED_GRAPH = "HSTREAM_HIGH_BIT_DEPTH mode=forced-on"
@@ -1495,6 +1496,290 @@ def main():
             del result["around"]
             return result
 
+        def save_corners():
+            """The launch's corners in the game, whatever wrote the key before. The selector saves its corners
+            as a block of lines, which `write_corners` cannot replace."""
+            if re.search(r"^\s*perspective_polygon:", game.config.read_text(), re.M):
+                write_scoreboard_corners(game.config, yaml.safe_load(CORNERS))
+            else:
+                write_corners()
+
+        # The run's word when it gives the stitcher its epoch once more, with corners chosen on its output.
+        own = "hmstitcher: scoreboard corners given as its output epoch's own: "
+
+        def reading_option():
+            """The launch option of a run that reads the scoreboard: the lifecycle list's layout of one digit
+            cell, and a thousand readings a second, which publish at every pair."""
+            layout = root / "reading-layout.json"
+            layout.write_text(json.dumps({"schema": "hstream-scoreboard-layout-v1", "name": "fixture",
+                                          "size": [639, 320],
+                                          "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}))
+            return "--options=rink.scoreboard.readings.layout=%s,rink.scoreboard.readings.per_second=1000" % layout
+
+        def read_through_turn():
+            """A run that reads the scoreboard through a layout is turned, with the overlay hidden. The reader
+            reads the launch's corners at every pair until the turn. The turned output's epoch retires them: the
+            cropper drops them at that output's first frame, and no reading is published from the turned output
+            until corners are chosen on it. The selection saved there is read from the picture the cropper held,
+            and the stitcher, which leaves the corners a reader reads untoned, is given those corners once, for
+            the turned output. The layout is the lifecycle list's one digit cell: what it reads here is nobody's
+            board, and only whether a reading is published is held."""
+            save_corners()
+            to = 13 if game.rotation() != 13 else 15
+            reading = reading_option()
+            chosen = [[120, 110], [320, 110], [320, 190], [120, 190]]
+            desk, state = Desk(desk_tool, game.directory, env), {}
+            dropped = "Scoreboard overlay disabled by configured sentinel"
+            loaded = "Loaded scoreboard perspective polygon from config reload"
+            given = "hmstitcher: scoreboard corners to leave untoned: "
+            published = "HSTREAM_SCOREBOARD_READING "
+
+            def turn(_):
+                state["epoch"], authorized = desk.authorize("%g" % to, "q1")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["epoch"]
+
+            def committed(_):
+                desk.ask("commit q1")
+                return None
+
+            def opened(found):
+                assert game.corners() is None, ("The rotation kept the old output's corners", game.corners())
+                code, body = selector(found, "/save", points=chosen)
+                assert code == 200, (code, body[:200])
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", turn),
+                (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
+                (after_frames(10), reselect),
+                (SCOREBOARD_SELECTOR.search, opened),
+                (lambda line: loaded in line, None),
+                (after_frames(10), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(reading, seconds=20), env, steps, limit=400), steps,
+                             "a rotation of a run that reads the scoreboard")
+            finally:
+                desk.close()
+            assert game.rotation() == to and not game.pending() and game.corners() == chosen, game.saved()["rink"]
+
+            def first(text, begin=0):
+                return next((index for index in range(begin, len(log)) if log[index].startswith(text)), None)
+
+            admitted = first("HSTREAM_AMD_ROTATION status=admitted ")
+            # The stitcher puts out no frame of the turned output before it has made that output's mask, and
+            # says so when it has: every pair of the output the run leaves is completed ahead of that line, and
+            # every pair of the turned output behind it. The cropper's own line for the corners it drops comes
+            # with the first of those, before anything can be read from it.
+            masked = first(MASK_MADE, admitted or 0)
+            dropped_at = first(dropped, masked or 0)
+            loaded_at = first(loaded, dropped_at or 0)
+            assert None not in (admitted, masked, dropped_at, loaded_at), (admitted, masked, dropped_at, loaded_at)
+
+            def between(text, begin, end):
+                return sum(line.startswith(text) for line in log[begin:end])
+
+            pairs_before, before = between("HSTREAM_AMD_FRAME ", 0, masked), between(published, 0, masked)
+            turned_pairs = between("HSTREAM_AMD_FRAME ", masked, loaded_at)
+            quiet, after = between(published, masked, loaded_at), between(published, loaded_at, len(log))
+            result = dict(frames=frames(log), pairs_before=pairs_before, read_before=before,
+                          turned_pairs=turned_pairs, read_turned=quiet, read_after=after)
+            print(json.dumps(dict(read_through_turn=result)), flush=True)
+            assert before == pairs_before >= 10, (
+                "The launch's corners were not read at every pair of the output the run left", result)
+            assert turned_pairs >= 10 and quiet == 0, (
+                "A reading was published from the turned output before corners were chosen on it", result)
+            assert after >= 10, ("The corners chosen on the turned output were not read", result)
+            # The stitcher is given the launch's corners in its settings, without a line. The one line is the
+            # selection's, with the corners as the cropper wrote them, after the selection's record. The turned
+            # output's epoch carries corners of its own, none, so the stitcher is given that epoch again with
+            # the chosen ones, once, behind that line.
+            handed = [index for index, line in enumerate(log) if line.startswith(given)]
+            corners = ",".join("%f" % value for point in chosen for value in point) + "\n"
+            assert len(handed) == 1 and log[handed[0]] == given + corners and handed[0] > loaded_at, (
+                "The stitcher was not given the corners chosen on the turned output, once", [log[i] for i in handed])
+            owned = [index for index, line in enumerate(log) if line.startswith(own)]
+            assert len(owned) == 1 and log[owned[0]] == own + corners and owned[0] > handed[0], (
+                "The stitcher was not given its epoch with the corners chosen on the turned output, once",
+                [log[i] for i in owned])
+            return result
+
+        def board(directory):
+            """The grey levels of the board a paused run's reader samples: the picture the run keeps at a pause
+            of the stitched picture inside the cropper's corners (`scoreboard/PausedLayoutFrame`)."""
+            described = json.loads((directory / "frame.json").read_text())
+            assert "error" not in described and described.get("source") == "stitched", described
+            levels = subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-i", str(directory / "frame.png"), "-vf", "format=gray",
+                 "-frames:v", "1", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, check=True, timeout=60).stdout
+            assert len(levels) == int(described["width"]) * int(described["height"]), (len(levels), described)
+            return levels
+
+        def untoned_after_turn():
+            """The board a reader samples on a turned output is as the cameras gave it. The stitcher tones the
+            panorama and leaves the scoreboard's corners untoned where a reader reads them. A rotation's epoch
+            carries corners of its own, none, and the stitcher puts those before corners it is given: corners
+            chosen on the turned output are given to it as that epoch's own. The launch's tone here is the
+            largest exposure, a gain of 2 ** 0.65. A pause keeps the board the reader samples, the stitched
+            picture inside the cropper's corners. One is kept once the pairs stitched before the selection
+            have passed, and one more after the exposure has been taken off the running stitcher: the two
+            boards have the same levels, where a toned board would have the first one's raised by the gain."""
+            save_corners()
+            to = 23 if game.rotation() != 23 else 25
+            output = game.saved()["rink"]["stitched_output_generation"]
+            width, height = (int(value) for value in re.search(r"\noutput-size:(\d+)x(\d+)\n", output).groups())
+            # The middle of the stitched picture: the rink, at whatever angle the output is turned to.
+            left, top = (width - 300) // 2, (height - 150) // 2
+            chosen = [[left, top], [left + 300, top], [left + 300, top + 150], [left, top + 150]]
+            kept = root / "untoned-after-turn"
+            # The run publishes its paused board only into a directory that is its user's alone.
+            kept.mkdir(mode=0o700, exist_ok=True)
+            reading = dict(env, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=str(kept))
+            gain = 2 ** 0.65
+            desk, state = Desk(desk_tool, game.directory, env), {}
+            loaded = "Loaded scoreboard perspective polygon from config reload"
+            applied = "Loaded scoreboard perspective polygon\n"
+            given = "hmstitcher: scoreboard corners to leave untoned: "
+            plain = "runtime property hmstitcher0 exposure=0\n"
+
+            def turn(_):
+                state["epoch"], authorized = desk.authorize("%g" % to, "u1")
+                assert authorized, state
+                return "@set-properties " + EPOCH + state["epoch"]
+
+            def committed(_):
+                desk.ask("commit u1")
+                return None
+
+            def opened(found):
+                assert game.corners() is None, ("The rotation kept the old output's corners", game.corners())
+                code, body = selector(found, "/save", points=chosen)
+                assert code == 200, (code, body[:200])
+                return None
+
+            def keep(name, generation):
+                def resume(_):
+                    state[name] = board(kept)
+                    return "@process-resume %d" % generation
+                return resume
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", turn),
+                (lambda line: line == "runtime property " + EPOCH + state["epoch"] + "\n", committed),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
+                (after_frames(10), reselect),
+                (SCOREBOARD_SELECTOR.search, opened),
+                (lambda line: loaded in line, None),
+                # The pairs stitched before the stitcher was given the chosen corners keep their tone. Sixty
+                # pairs later the newest board is of a pair stitched after that.
+                (after_frames(60), "@process-pause 1"),
+                ("HSTREAM_PROCESS_PAUSE status=prepared generation=1", keep("exposed", 1)),
+                ("HSTREAM_PROCESS_PAUSE status=resumed generation=1", "@set-properties hmstitcher0 exposure=0"),
+                (plain, None),
+                (after_frames(60), "@process-pause 2"),
+                ("HSTREAM_PROCESS_PAUSE status=prepared generation=2", keep("plain", 2)),
+                ("HSTREAM_PROCESS_PAUSE status=resumed generation=2", None),
+                (after_frames(5), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(reading_option(), "--options=video_out.tone.exposure=1.3", seconds=30),
+                                      reading, steps, limit=400), steps,
+                             "a rotation of a run that reads a toned panorama")
+            finally:
+                desk.close()
+            assert game.rotation() == to and not game.pending() and game.corners() == chosen, game.saved()["rink"]
+
+            def level(levels):
+                return sum(levels) / len(levels)
+
+            exposed, untouched = level(state["exposed"]), level(state["plain"])
+            # What the same board would measure with the gain: each level raised by it, up to white.
+            toned = level([min(255.0, value * gain) for value in state["plain"]])
+            loaded_at = next(index for index, line in enumerate(log) if loaded in line)
+            handed = [index for index, line in enumerate(log) if line.startswith(given)]
+            owned = [index for index, line in enumerate(log) if line.startswith(own)]
+            taken = [index for index in range(loaded_at, len(log)) if log[index] == applied]
+            result = dict(frames=frames(log), exposed=round(exposed, 2), plain=round(untouched, 2),
+                          with_gain=round(toned, 2),
+                          toned_pairs=frames(log[loaded_at:taken[0]]) if taken else None)
+            print(json.dumps(dict(untoned_after_turn=result)), flush=True)
+            assert toned - untouched > 12, ("The exposure does not show in the levels of this board", result)
+            assert abs(exposed - untouched) < (toned - untouched) / 4, (
+                "The board the reader samples after a selection on a turned output is toned", result)
+            # The stitcher was given the corners and then its epoch with them, and the cropper took the
+            # corners once more from the first frame that names them.
+            corners = ",".join("%f" % value for point in chosen for value in point) + "\n"
+            assert len(handed) == 1 and len(owned) == 1 and loaded_at < handed[0] < owned[0], (
+                "The stitcher was not given the chosen corners and then its epoch with them", handed, owned)
+            assert log[handed[0]] == given + corners and log[owned[0]] == own + corners, (log[handed[0]], log[owned[0]])
+            assert len(taken) == 1 and taken[0] > owned[0], (
+                "The cropper did not take the chosen corners once more from the epoch's first frame", taken)
+            return result
+
+        def selected_then_turned():
+            """Corners saved just ahead of a rotation are the stitcher's before the epoch is. The stitcher takes
+            corners as belonging to the rotation it has when it is given them. A run that reads the scoreboard
+            is asked for a selection. With the page open the desk authorizes a rotation, the page is answered,
+            and the epoch is sent again for every refusal until the run takes it, which is at its first turn
+            after the selection has ended. The run hands the stitcher the saved corners ahead of that epoch:
+            the stitcher's line stands before the admission's record. Handed over at the run's turn after the
+            epoch, they would be taken for the turned output's, and the run drops them there."""
+            save_corners()
+            to = 17 if game.rotation() != 17 else 19
+            chosen = [[140, 120], [340, 120], [340, 200], [140, 200]]
+            desk, state, run = Desk(desk_tool, game.directory, env), {"refused": 0}, []
+            given = "hmstitcher: scoreboard corners to leave untoned: "
+            refused = ("runtime command failed: hmstitcher0 stitched-output-epoch: the stitched output is not turned "
+                       "while the scoreboard's corners are being chosen")
+
+            def opened(found):
+                state["epoch"], authorized = desk.authorize("%g" % to, "n1")
+                assert authorized, state
+                code, body = selector(found, "/save", points=chosen)
+                assert code == 200, (code, body[:200])
+                return "@set-properties " + EPOCH + state["epoch"]
+
+            def taken(line):
+                if line.startswith(refused):
+                    state["refused"] += 1
+                    run[0].stdin.write("@set-properties " + EPOCH + state["epoch"] + "\n")
+                    run[0].stdin.flush()
+                    return False
+                return line == "runtime property " + EPOCH + state["epoch"] + "\n"
+
+            def committed(_):
+                desk.ask("commit n1")
+                return None
+
+            steps = [
+                ("HSTREAM_AMD_FRAME sequence=10 ", reselect),
+                (SCOREBOARD_SELECTOR.search, opened),
+                (taken, committed),
+                (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
+                (after_frames(5), "@quit"),
+            ]
+            try:
+                log = played(dialogue(launch(reading_option(), seconds=20), env, steps, limit=400,
+                                      started=run.append), steps, "a selection saved just ahead of a rotation")
+            finally:
+                desk.close()
+            assert game.rotation() == to and not game.pending() and game.corners() is None, game.saved()["rink"]
+            admitted = [index for index, line in enumerate(log)
+                        if line.startswith("HSTREAM_AMD_ROTATION status=admitted ")]
+            handed = [index for index, line in enumerate(log) if line.startswith(given)]
+            wanted = given + ",".join("%f" % value for point in chosen for value in point) + "\n"
+            result = dict(frames=frames(log), refused=state["refused"],
+                          lines_between=admitted[0] - handed[0] if admitted and handed else None)
+            print(json.dumps(dict(selected_then_turned=result)), flush=True)
+            assert len(admitted) == 1, said(log, "HSTREAM_AMD_ROTATION ")
+            assert len(handed) == 1 and log[handed[0]] == wanted and handed[0] < admitted[0], (
+                "The stitcher was not given the saved corners ahead of the epoch", [log[i] for i in handed], result)
+            # The launch's output has an epoch without corners of its own: the stitcher keeps it.
+            assert not said(log, own), ("The launch's epoch was given again with the saved corners", said(log, own))
+            return result
+
         def captured_in_mask():
             """A capture of the preview asked for while a rotation's mask is being made is answered with the
             picture the window shows, while the mask is still being made: the run is as quiet as it gets
@@ -1699,7 +1984,8 @@ def main():
         cases = (turned, refused, superseded, stopped, stitched, unchanged, abandoned, rink_layer, recorded,
                  seek_camera, dropped, dropped_then_sought, same_again, same_again_later, at_start, end_deadline,
                  archive_turned_twice, selector_open, selection_and_epoch, unselected_at_start, selected_after_turn,
-                 captured_in_mask, captured_when_paused, automatic_mask, default_runner)
+                 read_through_turn, untoned_after_turn, selected_then_turned, captured_in_mask, captured_when_paused,
+                 automatic_mask, default_runner)
         unknown = set(only) - {function.__name__ for function in cases}
         assert not unknown, ("No such case", sorted(unknown))
         for function in cases:

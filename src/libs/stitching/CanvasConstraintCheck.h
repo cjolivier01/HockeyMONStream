@@ -37,7 +37,8 @@ class CanvasConstraintArtifactLock {
   friend absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> lock_canvas_constraint_artifacts(
       const std::filesystem::path& game_dir);
   friend absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> try_lock_canvas_constraint_snapshot(
-      const std::filesystem::path& game_dir);
+      const std::filesystem::path& game_dir,
+      bool* recovery_required);
   explicit CanvasConstraintArtifactLock(int descriptor);
   int descriptor_{-1};
   std::unique_ptr<GameConfigTransactionLock> snapshot_config_;
@@ -176,8 +177,10 @@ absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> try_lock_canvas_co
 // Returns no lock when a writer or possible journal prevents an advisory read;
 // never decodes images or reads rollback payloads. Writers/startup retain the
 // recovering APIs above. The returned lock owns all three publication locks.
+// recovery_required distinguishes a journal check that needs a recovering reader from contention.
 absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> try_lock_canvas_constraint_snapshot(
-    const std::filesystem::path& game_dir);
+    const std::filesystem::path& game_dir,
+    bool* recovery_required = nullptr);
 
 // Acquires the same artifact lock while waiting for an active Hugin producer.
 // Live config transactions use this before taking GameConfigTransactionLock.
@@ -187,6 +190,14 @@ absl::StatusOr<std::unique_ptr<CanvasConstraintArtifactLock>> lock_canvas_constr
 // Returns the exact identity embedded in stitched-output generations. The
 // caller must hold the stitching artifact lock for the complete call.
 absl::StatusOr<std::string> stitch_artifact_generation_id_locked(const std::filesystem::path& game_dir);
+
+// Resolve the same generation under a read-only snapshot lock, including for
+// legacy bindings. Never upgrades a sidecar or publishes a new identity.
+// Optionally returns the verified fingerprint from that same generation resolution.
+absl::StatusOr<std::string> inspect_stitch_artifact_generation_id_locked(
+    const std::filesystem::path& game_dir,
+    const std::function<bool()>& cancelled = {},
+    std::string* content_fingerprint = nullptr);
 
 struct StitchArtifactContentIdentity {
   std::string generation_id;

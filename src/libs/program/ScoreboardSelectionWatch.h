@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace hm::program {
@@ -15,7 +16,7 @@ namespace hm::program {
 // `scoreboard-reselect`. No picture leaves the cropper meanwhile, so the graph
 // behind it fills and stands still. The cropper says when that begins and ends
 // with `hstream-operator-selection-phase`, and says `hstream-scoreboard-selected`
-// when a selection it was asked for has been saved.
+// when a selection has been saved, a game's first included.
 //
 // This reads both messages where they are posted, on the cropper's thread, so
 // it depends on no reader of the bus. It is the graph's one synchronous bus
@@ -52,8 +53,9 @@ class ScoreboardSelectionWatch {
   bool pending() const;
   // The cropper accepted `scoreboard-reselect`, and its next picture is of the
   // stitched output `generation`: the launch's, or the one a rotation during
-  // the run has turned it to. Corners saved from here on are reported for
-  // that output. The run turns no output while a selection is pending.
+  // the run has turned it to. Corners saved from here on are reported, and
+  // kept for the run, for that output. The run turns no output while a
+  // selection is pending.
   void Expect(std::string generation);
   // The launch has no chosen corners, so the cropper asks at its first
   // picture. Before the graph plays.
@@ -61,6 +63,14 @@ class ScoreboardSelectionWatch {
   // The first picture has left the cropper, with or without a selection: a
   // detached run asks nobody, and corners saved since the launch are taken.
   void FirstPictureLeft();
+  // The corners of the newest saved selection that nobody has taken yet, as
+  // the cropper wrote them: eight numbers. The run's own thread takes them at
+  // its next turn and gives them to a stitcher that leaves the board untoned.
+  // `output` is the stitched output that stitcher was last given, which is the
+  // one it takes corners for: corners saved for another output, one a rotation
+  // has since turned the run away from, are dropped and not returned. Empty
+  // where none is waiting.
+  std::optional<std::string> TakeSelected(const std::string& output);
   // Ends an open selection and refuses later ones: the cropper's
   // `cancel-pending-work`. For a run that drains, and for one that an abort
   // or a failure of the graph ends, whose own thread may be waiting on the

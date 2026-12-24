@@ -4,12 +4,20 @@ load("@rules_python//python:defs.bzl", "py_test")
 INCLUDE_PREFIX = "hstream/src/libs/runtime_worker"
 
 cc_library(
-    name = "runtime_worker",
-    srcs = ["Worker.cpp"],
-    hdrs = ["Json.h", "Worker.h"],
+    name = "json",
+    hdrs = ["Json.h"],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
-    deps = ["//src/libs/common:process_guard", "@json_glib", "@glib"],
+    deps = ["@json_glib", "@glib"],
+)
+
+cc_library(
+    name = "runtime_worker",
+    srcs = ["Worker.cpp"],
+    hdrs = ["Worker.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":json", "//src/libs/common:process_guard", "@json_glib", "@glib"],
     linkopts = ["-lcurl"],
 )
 

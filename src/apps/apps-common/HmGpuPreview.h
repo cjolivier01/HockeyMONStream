@@ -100,6 +100,10 @@ bool quiesce(GstElement* sink, std::uint64_t generation);
 // It lets paused replay/stepping distinguish a newly rendered frame from the
 // previous texture, without reading pixels back to the CPU.
 bool presented_frame(GstElement* sink, std::uint64_t* generation, GstClockTime* pts);
+// Hold the last completed draw under the renderer lock. A later preroll
+// cannot replace that picture before resume. Returns the exact native frame
+// PTS for this route generation, or NONE. An empty generation releases it.
+GstClockTime hold_presented_frame(GstElement* sink, std::optional<uint64_t> generation);
 
 // Preserves aspect ratio while enforcing the diagnostic readback budget.
 // This calculation is exposed so callers and regression tests can reason

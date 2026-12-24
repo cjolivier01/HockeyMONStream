@@ -1,0 +1,49 @@
+
+# Older packages put ordinary dpkg-owned files at the editable paths. dpkg
+# deletes those during unpack, before the new postinst can inspect them.
+case "$1" in install|upgrade) ;; *) exit 0 ;; esac
+info=${DPKG_ADMINDIR:-$root/var/lib/dpkg}/info/hstream
+[ -f "$info.list" ] || exit 0
+check_directories opt hstream configs scoreboard-layouts
+check_directories var lib hstream scoreboard-layouts legacy
+check_directories var lib hstream scoreboard-layouts base
+state=$root/var/lib/hstream/scoreboard-layouts
+umask 077
+while IFS= read -r path; do
+  case "$path" in /opt/hstream/configs/scoreboard-layouts/*.json) ;; *) continue ;; esac
+  name=${path#/opt/hstream/configs/scoreboard-layouts/}
+  case "$name" in */*) continue ;; esac
+  check_directories var lib hstream scoreboard-layouts legacy "$name"
+  legacy=$state/legacy/$name
+  live=$root$path
+  if [ -f "$live" ] && [ ! -L "$live" ] && [ -f "$info.md5sums" ]; then
+    digest=$(awk -v p="${path#/}" '$2 == p { print $1 }' "$info.md5sums")
+    if [ -n "$digest" ] && [ "${digest}  $live" = "$(md5sum -- "$live")" ]; then
+      rm -rf -- "$legacy"
+      continue
+    fi
+  fi
+  mkdir -p "$state/legacy"
+  # Keep a completed snapshot if unpack was interrupted after deleting live.
+  if [ -d "$legacy" ] && [ ! -e "$live" ] && [ ! -L "$live" ]; then
+    continue
+  fi
+  tmp=$(mktemp -d "$state/.snapshot.XXXXXX")
+  trap 'rm -rf -- "$tmp"' EXIT
+  if [ -L "$live" ] || [ -f "$live" ]; then
+    cp -a -- "$live" "$tmp/local"
+  elif [ -e "$live" ]; then
+    echo "Cannot migrate non-file scoreboard layout $live" >&2
+    exit 1
+  fi
+  # An empty snapshot records an intentional deletion.
+  mkdir -p "$legacy"
+  if [ -e "$tmp/local" ] || [ -L "$tmp/local" ]; then
+    mv -Tf -- "$tmp/local" "$legacy/local"
+  fi
+  rmdir "$tmp"
+  trap - EXIT
+done < "$info.list"
+if [ -d "$state/legacy" ]; then
+  sync -f "$state/legacy"
+fi

@@ -56,6 +56,59 @@ int main(int argc, char** argv) {
     passed &= expect(false, "Zero transport capacity was admitted");
   } catch (const std::invalid_argument&) {
   }
+  {
+    hm::preview::TransportMonitor gate(4, 8, 4);
+    passed &= expect(gate.Select("stitched", 1) && gate.SetPeer(1), "Cannot start queued preview");
+    auto send = [&](uint64_t sequence, bool acknowledge) {
+      auto frame = identity("stitched", 1, sequence);
+      frame.pair_pts = sequence * 33 * GST_MSECOND;
+      passed &= expect(
+          gate.Admit(&frame).accepted && encode(gate, sequence, sequence == 1 || sequence == 9),
+          "Cannot queue picture");
+      auto* packet = rtp_buffer(sequence, true);
+      uint64_t marker = 0;
+      passed &= expect(gate.Rtp(packet, &marker) && marker == sequence, "Missing final packet");
+      gst_buffer_unref(packet);
+      auto event = gate.TakeEvents().back();
+      hm::preview::PacketFrame receipt{event.frame, event.rtp_timestamp, event.ssrc};
+      if (acknowledge) {
+        passed &= expect(gate.Presented(receipt).has_value(), "Valid receiver receipt rejected");
+        passed &= expect(!gate.ReceiverFrame("stitched", 1, sequence), "Accepted a receipt before the marker left");
+      }
+      gate.ConfirmHandoff(marker);
+      return receipt;
+    };
+    send(1, false);
+    passed &= expect(!gate.ReceiverFrame("stitched", 1), "Sender handoff masqueraded as browser presentation");
+    send(2, true);
+    const auto third = send(3, false);
+    const auto shown = gate.ReceiverFrame("stitched", 1);
+    passed &= expect(
+        shown && shown->sequence == 2 && shown->pair_pts == 66 * GST_MSECOND && gate.TakePresented() &&
+            !gate.TakePresented() && gate.ReceiverFrame("stitched", 1, 2) && !gate.ReceiverFrame("program", 1) &&
+            !gate.ReceiverFrame("stitched", 1, 3),
+        "Queued but unpresented last picture advanced the scoreboard or TakePresented drained it");
+    passed &= expect(
+        gate.Presented(third) && gate.ReceiverFrame("stitched", 1, 2) && gate.ReceiverFrame("stitched", 1, 3),
+        "A late receiver callback lost the paused lookup");
+    send(4, true);
+    send(5, true);
+    send(6, true);
+    passed &= expect(
+        !gate.ReceiverFrame("stitched", 1, 2) && gate.ReceiverFrame("stitched", 1, 3),
+        "Accepted receiver history exceeded its bound or evicted a newer picture");
+    auto seventh = identity("stitched", 1, 7);
+    auto eighth = identity("stitched", 1, 8);
+    passed &= expect(
+        gate.Admit(&seventh).accepted && encode(gate, 7, false) && gate.Admit(&eighth).accepted &&
+            encode(gate, 8, false) && !packet(gate, 8) && !gate.ReceiverFrame("stitched", 1) &&
+            !gate.ReceiverFrame("stitched", 1, 6),
+        "A lost reference retained the previous receiver receipt");
+    send(9, true);
+    gate.SetPeer(2);
+    gate.ConfirmHandoff(9);
+    passed &= expect(!gate.ReceiverFrame("stitched", 1, 9), "Validated picture survived a peer change");
+  }
   hm::preview::TransportMonitor monitor(1, 2, 4);
   passed &= expect(monitor.Select("program", 1) && monitor.SetPeer(1), "Initial binding failed");
   auto frame = identity("program", 1, 1);

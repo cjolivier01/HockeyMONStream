@@ -4,6 +4,7 @@
 #include <atomic>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -68,14 +69,14 @@ void Post(GstElement* element, GstStructure* structure) {
 void Phase(GstElement* element, bool active) {
   Post(element, gst_structure_new("hstream-operator-selection-phase", "active", G_TYPE_BOOLEAN, active, nullptr));
 }
-void Selected(GstElement* element, const char* generation) {
+void Selected(GstElement* element, const char* generation, const char* polygon = "1,2,3,4,5,6,7,8") {
   Post(
       element,
       gst_structure_new(
           "hstream-scoreboard-selected",
           "polygon",
           G_TYPE_STRING,
-          "1,2,3,4,5,6,7,8",
+          polygon,
           "output-generation",
           G_TYPE_STRING,
           generation,
@@ -181,14 +182,54 @@ void Test() {
 
     // Saved corners are reported for this run's output, from the cropper.
     Check(Printed().empty(), "A phase printed a record");
+    Check(!watch.TakeSelected("this output"), "Corners wait for the run before any were saved");
     Selected(cropper, "this output");
     Check(
         Printed() == std::vector<std::string>{"HSTREAM_SCOREBOARD_SELECTION status=committed generation=this output\n"},
         "The selection saved for this output was not reported as the NVIDIA application reports it");
+    // The run gives those corners to its stitcher: they wait for it, and it takes them once.
+    Check(
+        watch.TakeSelected("this output") == std::optional<std::string>("1,2,3,4,5,6,7,8") &&
+            !watch.TakeSelected("this output"),
+        "The corners saved for this output were not kept for the run, once");
     Selected(cropper, "another output");
     Selected(other, "this output");
     Check(Printed().empty(), "A selection of another output, or of another element, was reported");
+    Check(
+        !watch.TakeSelected("another output") && !watch.TakeSelected("this output"),
+        "A selection of another output, or of another element, left corners for the run");
     Check(!watch.active() && !watch.pending(), "A saved selection changed whether the selector is open");
+    // A selection saved before the run took the one before it replaces it.
+    Selected(cropper, "this output", "8,7,6,5,4,3,2,1");
+    Selected(cropper, "this output", "9,9,9,9,9,9,9,9");
+    Check(Printed().size() == 2, "Two selections saved for this output were not both reported");
+    Check(
+        watch.TakeSelected("this output") == std::optional<std::string>("9,9,9,9,9,9,9,9") &&
+            !watch.TakeSelected("this output"),
+        "The newest saved corners did not replace the ones the run had not taken");
+    // A request for another selection can be taken between a save and the run's
+    // next turn. The saved corners still wait for the run.
+    Selected(cropper, "this output", "4,4,4,4,4,4,4,4");
+    Check(Printed().size() == 1, "The selection saved just ahead of a request was not reported");
+    watch.Expect("this output");
+    Check(
+        watch.TakeSelected("this output") == std::optional<std::string>("4,4,4,4,4,4,4,4"),
+        "A request for another selection forgot the corners that waited for the run");
+    Phase(cropper, true);
+    Phase(cropper, false);
+    Check(!watch.pending(), "The request taken behind saved corners did not end at its page");
+    // The run takes corners for the output its stitcher was last given. A
+    // rotation can reach the stitcher between a save and the run's next turn:
+    // corners saved for the output the run was on name a wrong place in the
+    // turned one. They are not handed over, and they do not wait for a later
+    // take either.
+    Selected(cropper, "this output", "2,2,2,2,2,2,2,2");
+    Check(Printed().size() == 1, "The selection saved just ahead of a turn was not reported");
+    Check(
+        !watch.TakeSelected("turned output"),
+        "Corners saved for the output the run has left were handed over for the turned one");
+    Check(!watch.TakeSelected("this output"), "Corners a turn dropped still waited for the run");
+
     // A rotation during the run turns its output, and a selection asked for
     // after it is of the turned output: its corners are reported for that
     // one, and corners of the output the run was launched on no longer are.
@@ -196,17 +237,24 @@ void Test() {
     Phase(cropper, true);
     Selected(cropper, "this output");
     Check(Printed().empty(), "Corners of the output the run has left were reported after a turn");
-    Selected(cropper, "turned output");
+    Check(!watch.TakeSelected("this output"), "Corners of the output the run has left were kept for it after a turn");
+    Selected(cropper, "turned output", "3,3,3,3,3,3,3,3");
     Check(
         Printed() ==
             std::vector<std::string>{"HSTREAM_SCOREBOARD_SELECTION status=committed generation=turned output\n"},
         "Corners chosen on a turned output were not reported for that output");
     Phase(cropper, false);
     Check(!watch.pending(), "The selection on the turned output is still pending");
+    // They wait for the run as the launch's output's did, under the turned
+    // output's name.
+    Check(
+        watch.TakeSelected("turned output") == std::optional<std::string>("3,3,3,3,3,3,3,3") &&
+            !watch.TakeSelected("turned output"),
+        "Corners chosen on a turned output were not kept for the run, once");
 
     // Every message is still on the bus for its reader, and each opening was told.
-    Check(Queued(graph) == 23, "The watch took messages off the bus");
-    Check(openings == 8, "An opening of the selector was not told");
+    Check(Queued(graph) == 29, "The watch took messages off the bus");
+    Check(openings == 9, "An opening of the selector was not told");
 
     // A stopping run ends the selection once, and expects none after it.
     Phase(cropper, true);
@@ -249,9 +297,10 @@ void Test() {
     hm::program::ScoreboardSelectionWatch watch(graph, cropper, "");
     Phase(cropper, true);
     Check(watch.active(), "A second watch could not be installed beside one without a cropper");
-    // A run that knows no generation reports none.
+    // A run that knows no generation reports none, and keeps no corners.
     Selected(cropper, "");
     Check(Printed().empty(), "A selection was reported for an unnamed output");
+    Check(!watch.TakeSelected(""), "Corners were kept for an unnamed output");
   }
   gst_object_unref(graph);
 }

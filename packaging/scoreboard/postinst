@@ -1,0 +1,13 @@
+if [ "$1" = configure ]; then
+  check_directories opt hstream configs scoreboard-layouts
+  check_directories opt hstream scripts
+  check_directories opt hstream share scoreboard-layouts
+  check_directories var lib hstream scoreboard-layouts base
+  check_directories var lib hstream scoreboard-layouts legacy
+  check_directories var lib hstream scoreboard-layouts legacy-recovery
+  /usr/bin/python3 -EsB "$root/opt/hstream/scripts/install_scoreboard_layouts.py"
+  # A short-lived older package left its native calibration predecessor here.
+  if [ -d "$root/opt/hstream/python" ]; then
+    rm -rf -- "$root/opt/hstream/python"
+  fi
+fi

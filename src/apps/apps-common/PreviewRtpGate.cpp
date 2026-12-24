@@ -1,5 +1,6 @@
 #include "PreviewRtpGate.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <new>
@@ -7,7 +8,9 @@
 
 namespace {
 struct State {
-  std::mutex flow, state;
+  std::timed_mutex flow;
+  std::mutex state;
+  bool pause_handoff{false}, skipped_while_paused{false};
   std::shared_ptr<hm::preview::TransportMonitor> monitor;
   std::uint64_t peer{0};
   bool transitioning{false}, ready{false};
@@ -34,22 +37,34 @@ GstFlowReturn forward(GstObject* parent, GstBuffer* buffer, GstBufferList* list)
   auto* self = reinterpret_cast<GstHmPreviewRtpGate*>(parent);
   auto& state = *self->state;
   try {
-    std::lock_guard<std::mutex> flow(state.flow);
+    std::lock_guard<std::timed_mutex> flow(state.flow);
     bool ready;
     {
       std::lock_guard<std::mutex> lock(state.state);
       ready = state.ready && !state.transitioning;
+      if (ready && state.pause_handoff) {
+        state.skipped_while_paused = true;
+        ready = false;
+      }
     }
     if (ready) {
+      uint64_t marker = 0;
+      auto handed_off = [&](GstFlowReturn status) {
+        if (status == GST_FLOW_OK)
+          state.monitor->ConfirmHandoff(marker);
+        else
+          state.monitor->ProbeFailure();
+        return status;
+      };
       if (list) {
         list = gst_buffer_list_make_writable(list);
-        if (state.monitor->FilterRtp(list)) {
+        if (state.monitor->FilterRtp(list, &marker)) {
           auto* output = std::exchange(list, nullptr);
-          return gst_pad_push_list(self->src, output);
+          return handed_off(gst_pad_push_list(self->src, output));
         }
-      } else if (state.monitor->Rtp(buffer)) {
+      } else if (state.monitor->Rtp(buffer, &marker)) {
         auto* output = std::exchange(buffer, nullptr);
-        return gst_pad_push(self->src, output);
+        return handed_off(gst_pad_push(self->src, output));
       }
     }
   } catch (...) {
@@ -73,15 +88,27 @@ gboolean event(GstPad*, GstObject* parent, GstEvent* event) {
   // Flush must be able to release a downstream wait that owns the flow lock.
   if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_START)
     return gst_pad_push_event(self->src, event);
-  std::lock_guard<std::mutex> flow(self->state->flow);
+  std::lock_guard<std::timed_mutex> flow(self->state->flow);
   return gst_pad_push_event(self->src, event);
 }
 void finalize(GObject* object) {
   delete reinterpret_cast<GstHmPreviewRtpGate*>(object)->state;
   G_OBJECT_CLASS(gst_hm_preview_rtp_gate_parent_class)->finalize(object);
 }
+GstStateChangeReturn change_state(GstElement* element, GstStateChange transition) {
+  if (transition == GST_STATE_CHANGE_PAUSED_TO_PLAYING || transition == GST_STATE_CHANGE_PAUSED_TO_READY) {
+    auto& state = *reinterpret_cast<GstHmPreviewRtpGate*>(element)->state;
+    std::lock_guard<std::mutex> lock(state.state);
+    if (state.skipped_while_paused)
+      state.monitor->Recover();
+    state.pause_handoff = state.skipped_while_paused = false;
+  }
+  return GST_ELEMENT_CLASS(gst_hm_preview_rtp_gate_parent_class)->change_state(element, transition);
+}
+
 void gst_hm_preview_rtp_gate_class_init(GstHmPreviewRtpGateClass* type) {
   G_OBJECT_CLASS(type)->finalize = finalize;
+  GST_ELEMENT_CLASS(type)->change_state = change_state;
   auto* element = GST_ELEMENT_CLASS(type);
   gst_element_class_set_static_metadata(element, "Preview RTP barrier", "Generic", "Fences peer output", "HStream");
   gst_element_class_add_static_pad_template(element, &input_template);
@@ -107,7 +134,7 @@ void reconcile_ready(GstElement* element, gpointer) noexcept {
   try {
     // Do not hold the state lock while waiting: connection notifications must
     // be able to close/invalidate readiness during downstream teardown.
-    std::lock_guard<std::mutex> flow(state.flow);
+    std::lock_guard<std::timed_mutex> flow(state.flow);
     std::lock_guard<std::mutex> lock(state.state);
     state.ready = false;
     if (!state.stopping && !state.transitioning && state.downstream) {
@@ -163,7 +190,7 @@ bool rtp_gate_finish_transition(GstElement* element, std::uint64_t peer, const s
   if (!self || !mutation)
     return false;
   auto& state = *self->state;
-  std::lock_guard<std::mutex> flow(state.flow);
+  std::lock_guard<std::timed_mutex> flow(state.flow);
   {
     std::lock_guard<std::mutex> lock(state.state);
     if (state.peer != peer || !state.transitioning)
@@ -202,6 +229,33 @@ bool rtp_gate_set_ready(GstElement* element, std::uint64_t peer, bool ready, std
     gst_element_call_async(element, reconcile_ready, nullptr, nullptr);
   return true;
 }
+std::optional<PacketFrame> rtp_gate_pause_presented(
+    GstElement* gate,
+    const std::string& channel,
+    uint64_t operation,
+    std::optional<uint64_t> sequence) {
+  auto* self = get(gate);
+  if (!self)
+    return {};
+  auto& state = *self->state;
+  uint64_t peer;
+  {
+    std::lock_guard<std::mutex> lock(state.state);
+    state.pause_handoff = true;
+    peer = state.peer;
+  }
+  // A push which already passed admission can still complete while the graph
+  // settles in PAUSED. Hold later packets and give that push a bounded chance
+  // to finish. A stalled or replaced peer cannot supply an exact frame.
+  std::unique_lock<std::timed_mutex> flow(state.flow, std::defer_lock);
+  if (!flow.try_lock_for(std::chrono::milliseconds(250)))
+    return {};
+  std::lock_guard<std::mutex> lock(state.state);
+  if (state.peer != peer || !state.ready || state.transitioning || state.stopping)
+    return {};
+  return state.monitor->ReceiverFrame(channel, operation, sequence);
+}
+
 bool rtp_gate_is_ready(GstElement* element, std::uint64_t peer) {
   auto* self = get(element);
   if (!self)

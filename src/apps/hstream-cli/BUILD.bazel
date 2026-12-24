@@ -50,7 +50,9 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/stitching:stitching_core",
     "//src/libs/stitching:calibration_playlists",
     "//src/libs/common:config_path",
+    "//src/libs/scoreboard:paused_layout_frame",
     "//src/libs/scoreboard:camera_clock",
+    "//src/libs/scoreboard:source_segment_clock",
     "//src/libs/stitching:video_discovery",
     "//src/libs/media:stereo_frame_plan",
     "//src/libs/media:clip_frames",
@@ -96,6 +98,8 @@ HSTREAM_CLI_DEPS = [
     "//src/libs/common:step_timing",
     "//src/libs/common:shutdown_watchdog",
     "//src/libs/scoreboard:placement",
+    "//src/libs/scoreboard:polygon",
+    "//src/libs/program:scoreboard_reading_property",
     "//src/libs/stitching:rink_mask_frame_time",
     "//src/libs/stitching:transaction_state",
     "//src/libs/assets:asset_manager",
@@ -314,7 +318,7 @@ HSTREAM_AMD_CLI_DEPS = [
     "//src/gst-plugins/gst-amd-program:graph", "//src/libs/program:launch_config",
     ":player_frame_scan", "//src/libs/program:amd_player_scan_graph",
     "//src/libs/program:detector_settings", "//src/libs/program:output_config",
-    "//src/libs/program:scoreboard_config", "//src/libs/program:runtime_control", "//src/libs/program:runtime_properties",
+    "//src/libs/scoreboard:paused_layout_frame", "//src/libs/scoreboard:readings", "//src/libs/program:scoreboard_config", "//src/libs/program:runtime_control", "//src/libs/program:runtime_properties",
     "//src/libs/program:audio_config", "//src/libs/media:audio_playlist",
     "//src/libs/program:va_program_sink", "//src/libs/program:va_offscreen_display",
     "//src/libs/gpu:amd_runtime", "//src/libs/gpu/vaapi:va_stereo_video",
@@ -583,6 +587,17 @@ cc_test(
     name = "pipeline_tone_controls_test",
     tags = ["nvidia-only"],
     srcs = ["PipelineToneControlsTest.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    target_compatible_with = NVIDIA_ONLY,
+    deps = [":pipeline_application_test_library"],
+)
+
+# The scoreboard corners the application gives a running stitcher, on stand-in elements.
+cc_test(
+    name = "pipeline_scoreboard_corners_test",
+    tags = ["nvidia-only"],
+    srcs = ["PipelineScoreboardCornersTest.cpp"],
+    data = ["//configs:baseline.yaml"],
     copts = HSTREAM_CLI_COPTS,
     target_compatible_with = NVIDIA_ONLY,
     deps = [":pipeline_application_test_library"],
@@ -1154,8 +1169,8 @@ py_test(
 
 # The desktop's Rotation control during an AMD Play: the commit, what is refused, a superseding rotation, a stop
 # and a seek while the mask is made, a rotation as the run starts, Stitched playback, the Rink layer, a
-# recording, and what a scoreboard selection and a capture of the preview meet. Twenty-five cases, each a launch
-# or several and most of them a mask: about fourteen minutes.
+# recording, and what a scoreboard selection, a scoreboard reader and a capture of the preview meet. Twenty-eight
+# cases, each a launch or several and most of them a mask: about fifteen minutes.
 py_test(
     name = "amd_live_rotation_test",
     srcs = ["AmdLiveRotationTest.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
@@ -1328,4 +1343,19 @@ cc_test(
         "//src/libs/media:test_mp4",
     ], testonly = True),
     tags = ["local", "nvidia-only"],
+)
+
+cc_test(
+    name = "configurator_scoreboard_uri_test",
+    target_compatible_with = NVIDIA_ONLY,
+    srcs = ["ConfiguratorScoreboardUriTest.cpp", "configurator.cpp"] + glob(["*.h"]),
+    copts = HSTREAM_CLI_COPTS,
+    data = ["//src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so"],
+    linkopts = HSTREAM_CLI_LINKOPTS + ["-lnvdsbufferpool"],
+    deps = cuda_dependencies("configurator_scoreboard_uri_test", HSTREAM_CLI_DEPS + [
+        "//src/gst-plugins/gst-videoprep/playcropper",
+        "//src/gst-plugins/testutils:gst_plugin_test_harness",
+        "//src/libs/media:test_mp4",
+    ], testonly = True),
+    tags = ["manual", "local", "nvidia-only", "requires-gpu"],
 )

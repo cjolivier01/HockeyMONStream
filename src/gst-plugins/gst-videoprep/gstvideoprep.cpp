@@ -143,6 +143,7 @@ enum {
   PROP_SCOREBOARD_POSITION,
   PROP_SCOREBOARD_RESELECT,
   PROP_SCOREBOARD_PERSPECTIVE_POLYGON,
+  PROP_SCOREBOARD_UNGRADED_POLYGON,
   PROP_MAX_OUTPUT_WIDTH,
   PROP_FIXED_EDGE_ROTATION_ANGLE,
   PROP_FIXED_EDGE_ROTATION_ANGLE_LEFT,
@@ -1243,6 +1244,16 @@ void gst_videoprep_class_init_base(GstVideoPrepClass* klass) {
 
   g_object_class_install_property(
       gobject_class,
+      PROP_SCOREBOARD_UNGRADED_POLYGON,
+      g_param_spec_string(
+          "scoreboard-ungraded-polygon",
+          "Scoreboard ungraded polygon",
+          "Scoreboard corners a running hmstitcher leaves untoned; eight zeros give none",
+          NULL,
+          GParamFlags(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS | GST_PARAM_MUTABLE_PLAYING)));
+
+  g_object_class_install_property(
+      gobject_class,
       PROP_MAX_OUTPUT_WIDTH,
       g_param_spec_uint(
           "max-output-width",
@@ -1480,6 +1491,7 @@ void gst_videoprep_init_base(GstVideoPrep* videoprep) {
   videoprep->plugin_type = NULL; // strdup("videoprep");
   videoprep->scoreboard_position = NULL;
   videoprep->scoreboard_perspective_polygon = NULL;
+  videoprep->scoreboard_ungraded_polygon = NULL;
   videoprep->stitched_output_authorization_id = NULL;
   videoprep->stitched_output_scoreboard_polygon = NULL;
   videoprep->post_stitch_rotate_degrees = 0.0;
@@ -1511,6 +1523,7 @@ void gst_videoprep_init_base(GstVideoPrep* videoprep) {
   videoprep->exposure_set = FALSE;
   videoprep->scoreboard_position_set = FALSE;
   videoprep->scoreboard_perspective_polygon_set = FALSE;
+  videoprep->scoreboard_ungraded_polygon_set = FALSE;
   videoprep->property_set_sequence = 0;
   videoprep->plugin_private_config_sequence = 0;
   videoprep->post_stitch_rotate_degrees_sequence = 0;
@@ -1527,6 +1540,7 @@ void gst_videoprep_init_base(GstVideoPrep* videoprep) {
   videoprep->exposure_sequence = 0;
   videoprep->scoreboard_position_sequence = 0;
   videoprep->scoreboard_perspective_polygon_sequence = 0;
+  videoprep->scoreboard_ungraded_polygon_sequence = 0;
   videoprep->priv_factory = nullptr;
   videoprep->restart_algorithm = false;
 
@@ -1568,6 +1582,8 @@ static void gst_videoprep_finalize(GObject* object) {
     g_free(videoprep->scoreboard_position);
   if (videoprep->scoreboard_perspective_polygon)
     g_free(videoprep->scoreboard_perspective_polygon);
+  if (videoprep->scoreboard_ungraded_polygon)
+    g_free(videoprep->scoreboard_ungraded_polygon);
   if (videoprep->stitched_output_authorization_id)
     g_free(videoprep->stitched_output_authorization_id);
   if (videoprep->stitched_output_scoreboard_polygon)
@@ -1740,6 +1756,27 @@ static void gst_videoprep_set_property(GObject* object, guint prop_id, const GVa
         previous = nullptr;
         videoprep->scoreboard_perspective_polygon_set = previous_set;
         videoprep->scoreboard_perspective_polygon_sequence = previous_sequence;
+      }
+      g_free(previous);
+      break;
+    }
+    case PROP_SCOREBOARD_UNGRADED_POLYGON: {
+      // The stitcher takes these while it runs. One that refuses them keeps the corners it has,
+      // and so does this element, which gives its corners to the stitcher it creates next.
+      gchar* previous =
+          videoprep->scoreboard_ungraded_polygon ? g_strdup(videoprep->scoreboard_ungraded_polygon) : nullptr;
+      const gboolean previous_set = videoprep->scoreboard_ungraded_polygon_set;
+      const guint previous_sequence = videoprep->scoreboard_ungraded_polygon_sequence;
+      hm::gst::set_value(videoprep->scoreboard_ungraded_polygon, value);
+      videoprep->scoreboard_ungraded_polygon_set = TRUE;
+      videoprep->scoreboard_ungraded_polygon_sequence = ++videoprep->property_set_sequence;
+      if (!videoprep->scoreboard_ungraded_polygon ||
+          !set_priv_property("scoreboard-ungraded-polygon", videoprep->scoreboard_ungraded_polygon)) {
+        g_free(videoprep->scoreboard_ungraded_polygon);
+        videoprep->scoreboard_ungraded_polygon = previous;
+        previous = nullptr;
+        videoprep->scoreboard_ungraded_polygon_set = previous_set;
+        videoprep->scoreboard_ungraded_polygon_sequence = previous_sequence;
       }
       g_free(previous);
       break;
@@ -1997,6 +2034,16 @@ static bool gst_videoprep_apply_typed_properties(GstVideoPrep* videoprep) {
                       : ""}))) &&
         ok;
   }
+  // After the rotation and the epoch above: the stitcher takes these corners as belonging to the
+  // rotation in force when it is given them. Corners given while the element ran are newer than
+  // the launch's private settings and replace the corners those name.
+  if (videoprep->scoreboard_ungraded_polygon_set && videoprep->scoreboard_ungraded_polygon &&
+      typed_property_wins_over_private_config(
+          videoprep, videoprep->scoreboard_ungraded_polygon_sequence, "scoreboard-ungraded-polygon")) {
+    ok =
+        videoprep->priv->SetProperty(Property("scoreboard-ungraded-polygon", videoprep->scoreboard_ungraded_polygon)) &&
+        ok;
+  }
   if (videoprep->scoreboard_position_set && videoprep->scoreboard_position &&
       typed_property_wins_over_private_config(
           videoprep, videoprep->scoreboard_position_sequence, "scoreboard-position")) {
@@ -2135,6 +2182,9 @@ static void gst_videoprep_get_property(GObject* object, guint prop_id, GValue* v
     }
     case PROP_SCOREBOARD_PERSPECTIVE_POLYGON:
       g_value_set_string(value, videoprep->scoreboard_perspective_polygon);
+      break;
+    case PROP_SCOREBOARD_UNGRADED_POLYGON:
+      g_value_set_string(value, videoprep->scoreboard_ungraded_polygon);
       break;
     case PROP_MAX_OUTPUT_WIDTH:
       g_value_set_uint(value, videoprep->max_output_width);

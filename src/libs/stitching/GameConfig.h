@@ -361,7 +361,8 @@ class GameConfigTransactionLock final {
   // Optional readers acquire the same locks without recovering journals. Returns
   // Unavailable when a writer or possible interrupted transaction owns the state.
   static absl::StatusOr<std::unique_ptr<GameConfigTransactionLock>> TryAcquireSnapshot(
-      const std::filesystem::path& game_dir);
+      const std::filesystem::path& game_dir,
+      bool* recovery_required = nullptr);
 
  private:
   struct State;

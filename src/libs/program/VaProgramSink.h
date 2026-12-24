@@ -104,6 +104,8 @@ class VaProgramSink {
   // True only after an admitted GL draw and a GL-thread completion barrier.
   // Buffer submission/base-sink statistics do not imply window presentation.
   absl::StatusOr<bool> PreviewReady();
+  // The paused GL draw on this output's clock, or NONE if it has no settled picture.
+  GstClockTime PausedPreviewPts();
   // What the preview's GL draws have done since the sink was made: how many
   // let a picture be drawn, and how many cleared the window instead, because
   // the preview was hidden or fenced against the picture. A draw can repeat

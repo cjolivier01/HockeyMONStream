@@ -4,6 +4,7 @@
 
 #include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/scoreboard/CameraRegion.h"
+#include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlan.h"
 
 namespace hm::program {
@@ -12,7 +13,8 @@ enum class ScoreboardCorners {
   // Corners are saved, with the stitched output they were chosen on, or the
   // scoreboard camera supplies the picture.
   kSaved,
-  // The overlay is on and no layer holds corners: someone has to choose them.
+  // No layer holds corners, and the board is drawn or a reading layout reads
+  // it: someone has to choose them.
   kUnselected,
   // The saved corners are the four zeros that switch the overlay off.
   kSwitchedOff,
@@ -23,7 +25,8 @@ struct ProgramScoreboardConfig {
   ScoreboardCorners corners = ScoreboardCorners::kSaved;
   std::array<std::array<float, 2>, 4> polygon;
   std::string generation;
-  int requested_width, requested_height;
+  int requested_width{}, requested_height{};
+  bool show_real{}, show_generated{};
   // The settings those two sizes were resolved from: each size as configured,
   // pixels or "%N" of the output, and the scale as the number it parsed to.
   // The shared cropper resolves the sizes itself.
@@ -60,10 +63,19 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     const config::ProgramConfiguration& config,
     int output_width,
     int output_height,
-    ScoreboardSizes sizes = ScoreboardSizes::kAmdRenderer);
-// Whether a launch draws its scoreboard from corners nobody has chosen: the
-// overlay is on, the scoreboard camera is off and the polygon the layers
-// resolve to is null. Only a runner with the selector can play that launch.
+    ScoreboardSizes sizes = ScoreboardSizes::kAmdRenderer,
+    const scoreboard::ReadingSettings* readings = nullptr,
+    bool layout_capture = false);
+// Reparameterize the existing homography over the fitted rectangle, preserving
+// all four source corners when the generated board needs part of the output.
+absl::Status FitCombinedScoreboardPlan(scoreboard::Plan& plan, scoreboard::Position position, double scale);
+// Whether a launch draws or reads its scoreboard at corners nobody has chosen:
+// the board itself is drawn (the overlay on and `rink.scoreboard.display` real
+// or both) or a reading layout is in use, the scoreboard camera is off and the
+// polygon the layers resolve to is null. Only a runner with the selector can
+// play that launch. A launch that draws no board and reads none answers no
+// whatever its corners: Hide scoreboard without a layout, and reading settings
+// that do not resolve, which no runner plays.
 absl::StatusOr<bool> ProgramScoreboardUnselected(const config::ProgramConfiguration& config);
 absl::StatusOr<scoreboard::Plan> PrepareProgramScoreboard(
     const ProgramScoreboardConfig& config,

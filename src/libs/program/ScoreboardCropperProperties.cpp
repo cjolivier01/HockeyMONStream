@@ -1,5 +1,7 @@
 #include "hstream/src/libs/program/ScoreboardCropperProperties.h"
 
+#include "hstream/src/libs/program/ScoreboardReadingProperty.h"
+
 #include <iomanip>
 #include <limits>
 #include <locale>
@@ -13,13 +15,28 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
     const config::ProgramConfiguration& config,
     const std::filesystem::path& game,
     int output_width,
-    int output_height) {
-  const auto scoreboard =
-      ResolveProgramScoreboardConfig(config, output_width, output_height, ScoreboardSizes::kSharedCropper);
+    int output_height,
+    const std::string& layout_generation) {
+  const auto readings = scoreboard::ResolveReadingSettings(config.values);
+  if (!readings.ok())
+    return readings.status();
+  std::string property;
+  if (!readings->profile.empty() || readings->display != scoreboard::DisplayMode::kReal)
+    property = ";scoreboard-readings=" + EncodeReadingProperty(*readings);
+  auto scoreboard =
+      ResolveProgramScoreboardConfig(config, output_width, output_height, ScoreboardSizes::kSharedCropper, &*readings);
   if (!scoreboard.ok())
     return scoreboard.status();
+  // A hidden overlay still has a layout. Failure to resolve that optional
+  // capture must not prevent a run which does not draw or recognize a board.
+  if (!*scoreboard && !layout_generation.empty()) {
+    const auto capture = ResolveProgramScoreboardConfig(
+        config, output_width, output_height, ScoreboardSizes::kSharedCropper, &*readings, true);
+    if (capture.ok() && *capture && ((**capture).camera_region || (**capture).generation == layout_generation))
+      scoreboard = capture;
+  }
   if (!*scoreboard)
-    return ScoreboardCropperProperties{";show-scoreboard=0", false, {}};
+    return ScoreboardCropperProperties{";show-scoreboard=0" + property, false, {}};
   const auto& settings = **scoreboard;
   const char* position = settings.position == scoreboard::Position::kUpperRight ? "upper-right"
       : settings.position == scoreboard::Position::kUpperCenter                 ? "upper-center"
@@ -29,7 +46,8 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
   // take every form the resolver's parse does.
   std::ostringstream text;
   text.imbue(std::locale::classic());
-  text << ";show-scoreboard=1;scoreboard-projected-width=" << settings.projected_width
+  text << property << ";show-scoreboard=" << (settings.show_real || settings.show_generated)
+       << ";scoreboard-projected-width=" << settings.projected_width
        << ";scoreboard-projected-height=" << settings.projected_height
        << ";scoreboard-scale=" << std::setprecision(std::numeric_limits<double>::max_digits10) << settings.scale
        << ";scoreboard-position=" << position << ";scoreboard-flip-horizontal=" << settings.flip.horizontal
@@ -57,19 +75,42 @@ absl::StatusOr<ScoreboardCropperProperties> ResolveScoreboardCropperProperties(
   }
   // Corners nobody has chosen: the cropper is given none. It reads the game's
   // saved configuration, and asks the operator where that has none either.
-  if (settings.corners == ScoreboardCorners::kUnselected)
-    return ScoreboardCropperProperties{text.str(), false, {}, true};
+  if (settings.corners == ScoreboardCorners::kUnselected) {
+    ScoreboardCropperProperties result{text.str(), false, {}, true};
+    result.panoramic_readings = !readings->profile.empty();
+    return result;
+  }
   // The four zeros keep the overlay on with nothing to draw, as they do for
   // the NVIDIA application: corners the operator chooses later in the run are
   // drawn with the placement above.
-  text << ";scoreboard-perspective-polygon=" << std::setprecision(9);
+  std::ostringstream corners;
+  corners.imbue(std::locale::classic());
+  corners << std::setprecision(9);
   const char* separator = "";
   for (const auto& point : settings.polygon)
     for (const float coordinate : point) {
-      text << separator << coordinate;
+      corners << separator << coordinate;
       separator = ",";
     }
-  return ScoreboardCropperProperties{text.str(), false, settings.generation};
+  text << ";scoreboard-perspective-polygon=" << corners.str();
+  ScoreboardCropperProperties result{text.str(), false, settings.generation};
+  result.panoramic_readings = !readings->profile.empty();
+  // The reader samples saved corners in the panorama, which this runner's
+  // stitcher has toned. It is given the same corners to leave ungraded. The
+  // four zeros are no corners: there is nothing to read, or to leave.
+  if (result.panoramic_readings && settings.corners == ScoreboardCorners::kSaved)
+    result.stitcher = ";scoreboard-ungraded-polygon=" + corners.str();
+  return result;
+}
+
+std::string StitchedPlaybackUngradedCorners(
+    const config::ProgramConfiguration& config,
+    const std::filesystem::path& game,
+    int output_width,
+    int output_height,
+    const std::string& generation) {
+  const auto program = ResolveScoreboardCropperProperties(config, game, output_width, output_height);
+  return program.ok() && program->saved_generation == generation ? program->stitcher : std::string();
 }
 
 std::string ScoreboardCameraTimelineValue(uint64_t start_ns, int fps_n, int fps_d, uint64_t pairs_on) {

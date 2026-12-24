@@ -18,8 +18,8 @@ those two hosts.
 The shipped ROCm CLI and desktop select the shared graph when recording
 telemetry, including runs with every video archive disabled. Other saved-calibration runs use the existing AMD Program pipeline.
 A launch whose stitched output is rotated after stitching selects the shared
-graph too, and so does a Program launch that draws a scoreboard nobody has
-chosen corners for.
+graph too, and so does a Program launch that draws or reads a scoreboard
+nobody has chosen corners for.
 On the shared graph, two VA camera streams reach the same
 `hmstitcher` implementation used on NVIDIA, compiled for HIP. The saved-game fixture follows
 alternating detected and skipped frames through rink filtering, tracking,
@@ -744,7 +744,7 @@ What stands between the shared graph and the default:
   a dozen places. The opt-in binary refuses any `-c` and reads
   `configs/amd_streaming_archive.yaml`. Under the variable, and for a run
   that records telemetry, whose stitched output is rotated after stitching or
-  whose scoreboard has no saved corners, the standard CLI runs the shared
+  that draws or reads a scoreboard without saved corners, the standard CLI runs the shared
   graph from the desktop's file. That file gives sink 5 no scaling filter, so the stitched
   archive is refused there. It gives the stitcher two output buffers and the
   cropper three where the first-party file gives one each, and carries a
@@ -2910,8 +2910,8 @@ variable. [What both found on the two GPUs](#the-desktops-cases-on-the-shared-gr
 CLI already does it, and cutover must keep it. Where a row distinguishes the
 default and streaming runners, a telemetry capture through the desktop or
 default CLI uses the streaming runner, and so do a default CLI run whose
-stitched output is rotated after stitching, one that draws a scoreboard
-nobody has chosen corners for, and one that
+stitched output is rotated after stitching, one that draws or reads a
+scoreboard nobody has chosen corners for, and one that
 `HSTREAM_AMD_PROGRAM_RUNNER=streaming` asks for it. Other default CLI runs use
 the legacy runner.
 "Refused" means startup rejects the feature by name.
@@ -2996,7 +2996,7 @@ separate options.
 | `settings-overlay`, which applies a bounded YAML overlay | 7, available in the shipped AMD runner |
 | `clip-end-time`, a source time whose distance from the start is the run's length | 7, available in the shipped AMD runner |
 | `input-uri` | 7 for a single panorama; 11 for a live source |
-| `stitch-rotate-degrees` | 7, available in the shipped AMD runner. A value that differs from the saved mask's rotation drops the rink mask and the scoreboard polygon and makes the mask again at the launch; with the overlay on and no scoreboard camera, the Program that follows asks for the polygon again |
+| `stitch-rotate-degrees` | 7, available in the shipped AMD runner. A value that differs from the saved mask's rotation drops the rink mask and the scoreboard polygon and makes the mask again at the launch; where it draws or reads the board and has no scoreboard camera, the Program that follows asks for the polygon again |
 | `show-stitching`, `show-playtracker`, `show-scaled`, `ui-preview-realtime`, `source-render-window-ids` | 8 |
 | `headless-render-video`, which keeps render audio routing without a window | 8 |
 | `progress-ui`, `progress-bar-lines`, `progress-ui-{lines,refresh-ms,start-threshold,graph,no-graph,no-capture}` | 8 |

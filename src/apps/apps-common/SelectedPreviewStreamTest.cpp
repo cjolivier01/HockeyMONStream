@@ -174,6 +174,9 @@ struct Fixture {
 
 bool switching_and_memory() {
   Fixture fixture;
+  hm::preview::selected_stream_set_frame_admission(fixture.stream, {}, [](const char*, GstBuffer*) {
+    return GstClockTime{42 * GST_MSECOND};
+  });
   fixture.headers(0, 2, 1000 * GST_SECOND);
   fixture.headers(1, 4);
   fixture.headers(2, 8);
@@ -187,7 +190,7 @@ bool switching_and_memory() {
   const auto flow = fixture.push(0, 1001 * GST_SECOND, &original);
   const auto* identity = fixture.frames.empty() ? nullptr : hm::preview::frame_identity(fixture.frames.back());
   const bool retained = flow == GST_FLOW_OK && identity && std::string(identity->channel) == "program" &&
-      identity->operation == 1 && identity->sequence == 1 && identity->source_pts == 1001 * GST_SECOND &&
+      identity->operation == 1 && identity->sequence == 1 && identity->source_pts == 1001 * GST_SECOND && identity->pair_pts == 42 * GST_MSECOND &&
       identity->presentation_pts < 10 * GST_SECOND && GST_BUFFER_PTS(original) == 1001 * GST_SECOND &&
       hm::preview::source_frame(fixture.frames.back()) == original &&
       gst_buffer_get_video_meta(fixture.frames.back()) &&

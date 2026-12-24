@@ -156,9 +156,16 @@ int main() {
       Fixture fixture;
       fixture.Send("@process-pa");
       Check(fixture.control->Service().ok() && fixture.pause_calls == 0, "partial command executed");
+      std::atomic<unsigned> captures{0};
+      fixture.control->SetPauseCapture([&](uint64_t generation) {
+        std::lock_guard lock(fixture.mutex);
+        Check(fixture.paused && generation == 7, "capture missed the media pause barrier");
+        ++captures;
+      });
       fixture.Send("use 7\n");
       fixture.Start();
       fixture.WaitMessage("status=prepared generation=7");
+      Check(captures == 1, "prepared arrived before capture");
       fixture.Send("@seek 100 1\n");
       fixture.WaitMessage("reason=playback-paused");
       fixture.Send("@process-resume 6\n");
@@ -170,6 +177,7 @@ int main() {
       fixture.Send("@process-resume 7\n");
       Check(fixture.Complete().ok() && !fixture.paused && fixture.pause_calls == 2, "resume failed");
       fixture.WaitMessage("status=resumed generation=7");
+      Check(captures == 1, "resume captured a new frame");
       fixture.Send("@set-render-audio-muted 1\n");
       Check(fixture.control->Service().ok() && fixture.muted, "mute failed");
       fixture.WaitMessage("HSTREAM_RENDER_AUDIO muted=1 branches=1");

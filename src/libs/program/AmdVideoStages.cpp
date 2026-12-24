@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "hstream/src/libs/detection/VaDetectorImage.h"
+#include "hstream/src/libs/draw_display/Scorebug.h"
 #include "hstream/src/libs/gpu/ConvertImage.h"
 #include "hstream/src/libs/media/CameraDisplayCaps.h"
 #include "hstream/src/libs/program/VaProgramOutput.h"
@@ -398,6 +399,7 @@ struct AmdProgramRenderer::Impl {
   int device;
   hipStream_t stream{};
   std::unique_ptr<draw_display::analytics::Compositor> preview_compositor;
+  draw_display::analytics::CommandList scoreboard_commands;
   bool retired{false};
   explicit Impl(int device) : device(device) {}
   ~Impl() {
@@ -480,18 +482,23 @@ absl::Status AmdProgramRenderer::Render(
         impl.stream,
         settings.scoreboard ? &*settings.scoreboard : nullptr,
         settings.scoreboard_source.get()));
+    namespace a = draw_display::analytics;
+    a::ImageView image{
+        yuv.y,
+        yuv.y_pitch,
+        unsigned(yuv.width),
+        unsigned(yuv.height),
+        yuv.format == gpu::PixelFormat::kP010 ? a::PixelFormat::kP010 : a::PixelFormat::kNv12};
+    image.chroma = yuv.uv;
+    image.chroma_pitch = yuv.uv_pitch;
+    image.explicit_yuv_encoding = true;
+    image.yuv_encoding = yuv.color;
     if (preview) {
-      namespace a = draw_display::analytics;
       const auto& commands = preview->Build(transform, yuv.width, yuv.height);
       if (!commands.empty()) {
         Require(yuv.format == gpu::PixelFormat::kP010, absl::InvalidArgumentError("Preview boxes require P010 output"));
         if (!impl.preview_compositor)
           impl.preview_compositor = std::make_unique<a::Compositor>();
-        a::ImageView image{yuv.y, yuv.y_pitch, unsigned(yuv.width), unsigned(yuv.height), a::PixelFormat::kP010};
-        image.chroma = yuv.uv;
-        image.chroma_pitch = yuv.uv_pitch;
-        image.explicit_yuv_encoding = true;
-        image.yuv_encoding = yuv.color;
         const auto drawn = impl.preview_compositor->Render(image, commands, impl.stream);
         if (drawn.status == a::RenderStatus::kCudaError)
           Hip(drawn.cuda_error);
@@ -503,6 +510,36 @@ absl::Status AmdProgramRenderer::Render(
               "HSTREAM_PREVIEW_OVERLAY_DIAGNOSTIC layer=players status=suppressed reason=%s\n",
               a::ToString(drawn.status));
       }
+    }
+    if (settings.generated_scoreboard) {
+      auto& commands = impl.scoreboard_commands;
+      commands.Clear();
+      const auto& real = settings.scoreboard;
+      Require(
+          draw_display::AppendScorebug(
+              &commands,
+              *settings.generated_scoreboard,
+              yuv.width,
+              yuv.height,
+              settings.scoreboard_position,
+              settings.scoreboard_scale,
+              real ? real->width : 0,
+              real ? real->height : 0),
+          absl::FailedPreconditionError(
+              "Cannot fit the generated scoreboard. Reduce scoreboard scale or select generated only"));
+      if (!impl.preview_compositor)
+        impl.preview_compositor = std::make_unique<a::Compositor>();
+      auto drawn = impl.preview_compositor->Render(image, commands, impl.stream);
+      if (drawn.status == a::RenderStatus::kBusy) {
+        Hip(hipStreamSynchronize(impl.stream));
+        drawn = impl.preview_compositor->Render(image, commands, impl.stream);
+      }
+      if (drawn.status == a::RenderStatus::kCudaError)
+        Hip(drawn.cuda_error);
+      Require(
+          drawn.status == a::RenderStatus::kOk,
+          absl::FailedPreconditionError(
+              std::string("Cannot draw the generated scoreboard: ") + a::ToString(drawn.status)));
     }
     Status(destination->Complete());
     impl.retired = false;

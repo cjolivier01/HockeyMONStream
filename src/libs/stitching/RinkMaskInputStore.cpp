@@ -370,7 +370,8 @@ absl::StatusOr<RinkMaskInput> inspect(
     const std::string& id,
     const RinkMaskInputLimits& limits,
     const std::function<bool()>& stop,
-    const struct stat* hashed);
+    const struct stat* hashed,
+    bool verify_bytes = true);
 } // namespace
 
 absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
@@ -497,6 +498,39 @@ absl::StatusOr<RinkMaskInput> PublishRinkMaskInput(
   return inspect(game, id, limits, stop, &size);
 }
 
+absl::StatusOr<bool> RinkMaskInputFilesAvailable(const fs::path& game, const std::string& id) {
+  if (!valid_id(id))
+    return absl::InvalidArgumentError("Invalid rink-mask input reference");
+  PinnedDirectory state;
+  HM_ASSIGN_OR_RETURN(state, PinnedDirectory::Open(hm::game_storage::StateDirectory(game), "rink-mask input game"));
+  std::optional<PinnedDirectory> store, bundle;
+  HM_ASSIGN_OR_RETURN(store, state.OpenChild("rink-mask-input", "rink-mask input store"));
+  if (!store)
+    return false;
+  HM_ASSIGN_OR_RETURN(bundle, store->OpenChild(id, "rink-mask input bundle"));
+  if (!bundle)
+    return false;
+  bool available = true;
+  for (const char* name : {"manifest.yaml", "input.tiff"}) {
+    struct stat info{};
+    if (fstatat(bundle->descriptor(), name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno != ENOENT)
+        return io_error("Cannot inspect retained rink-mask input");
+      available = false;
+    } else if (!S_ISREG(info.st_mode) || info.st_size <= 0) {
+      return absl::DataLossError("A retained rink-mask component is not a nonempty regular file");
+    }
+  }
+  if (available) {
+    std::string marker;
+    HM_ASSIGN_OR_RETURN(
+        marker, read_bounded_regular_file_no_follow(bundle->path() / kOwnedMarker, 128, "rink-mask input owner"));
+    if (marker != kOwnedContents)
+      return absl::FailedPreconditionError("Invalid retained rink-mask input owner");
+  }
+  return available;
+}
+
 absl::StatusOr<RinkMaskInput> InspectRinkMaskInput(
     const fs::path& game,
     const std::string& id,
@@ -511,7 +545,8 @@ absl::StatusOr<RinkMaskInput> inspect(
     const std::string& id,
     const RinkMaskInputLimits& limits,
     const std::function<bool()>& stop,
-    const struct stat* hashed) {
+    const struct stat* hashed,
+    bool verify_bytes) {
   if (!valid_id(id))
     return absl::InvalidArgumentError("Invalid rink-mask input reference");
   auto root = PinnedDirectory::Open(hm::game_storage::StateDirectory(game), "rink-mask input game");
@@ -576,7 +611,7 @@ absl::StatusOr<RinkMaskInput> inspect(
     if (!S_ISREG(storage.identity.st_mode) || storage.identity.st_size <= 0 ||
         static_cast<uint64_t>(storage.identity.st_size) != input.file_bytes)
       return absl::DataLossError("Retained rink-mask input size differs from its manifest");
-    if (!hashed || !same_file(*hashed, storage.identity)) {
+    if (verify_bytes && (!hashed || !same_file(*hashed, storage.identity))) {
       std::string actual;
       HM_ASSIGN_OR_RETURN(actual, hash_file(storage.descriptor, storage.identity, stop));
       if (actual != hash)
@@ -593,14 +628,16 @@ absl::StatusOr<RinkMaskInput> inspect(
 }
 } // namespace
 
-absl::StatusOr<RinkMaskInput> LoadRinkMaskInputForConfig(
+namespace {
+absl::StatusOr<RinkMaskInput> load_for_config(
     const fs::path& game,
     const YAML::Node& config,
     const std::string& hugin_generation,
     const std::string& hugin_fingerprint,
     uint32_t width,
     uint32_t height,
-    const std::function<bool()>& stop) {
+    const std::function<bool()>& stop,
+    bool verify_bytes) {
   HM_RETURN_IF_ERROR(cancelled(stop));
   try {
     if (!config.IsMap() || !config["rink"] || !config["rink"].IsMap() || !config["rink"]["mask_frame"])
@@ -611,7 +648,7 @@ absl::StatusOr<RinkMaskInput> LoadRinkMaskInputForConfig(
     RinkMaskInputLimits limits;
     HM_ASSIGN_OR_RETURN(limits, ReadRinkMaskInputLimits(config));
     RinkMaskInput input;
-    HM_ASSIGN_OR_RETURN(input, InspectRinkMaskInput(game, frame["input_id"].as<std::string>(), limits, stop));
+    HM_ASSIGN_OR_RETURN(input, inspect(game, frame["input_id"].as<std::string>(), limits, stop, nullptr, verify_bytes));
     std::string selection;
     HM_ASSIGN_OR_RETURN(selection, read_rink_mask_frame_time(config));
     const auto& d = input.description;
@@ -633,10 +670,36 @@ absl::StatusOr<RinkMaskInput> LoadRinkMaskInputForConfig(
   }
 }
 
+} // namespace
+
+absl::StatusOr<RinkMaskInput> LoadRinkMaskInputForConfig(
+    const fs::path& game,
+    const YAML::Node& config,
+    const std::string& hugin_generation,
+    const std::string& hugin_fingerprint,
+    uint32_t width,
+    uint32_t height,
+    const std::function<bool()>& stop) {
+  return load_for_config(game, config, hugin_generation, hugin_fingerprint, width, height, stop, true);
+}
+
+absl::Status CheckRinkMaskInputForConfig(
+    const fs::path& game,
+    const YAML::Node& config,
+    const std::string& hugin_generation,
+    const std::string& hugin_fingerprint,
+    uint32_t width,
+    uint32_t height,
+    const std::function<bool()>& stop) {
+  return load_for_config(game, config, hugin_generation, hugin_fingerprint, width, height, stop, false).status();
+}
+
 absl::Status ReadRinkMaskInputRows(
     const RinkMaskInput& input,
     const RinkMaskInputWriteRow& write_row,
-    const std::function<bool()>& stop) {
+    const std::function<bool()>& stop,
+    uint32_t first_row,
+    std::optional<uint32_t> row_count) {
   if (!input.storage || !write_row)
     return absl::InvalidArgumentError("Validated rink-mask input and row consumer are required");
   struct stat current{};
@@ -652,7 +715,10 @@ absl::Status ReadRinkMaskInputRows(
   HM_RETURN_IF_ERROR(check_tiff(tiff.get(), input.description));
   const size_t bytes = uint64_t(input.description.width) * pixel_bytes(input.description);
   std::vector<uint16_t> row((bytes + 1) / 2);
-  for (uint32_t y = 0; y < input.description.height; ++y) {
+  if (first_row > input.description.height || row_count.value_or(0) > input.description.height - first_row)
+    return absl::OutOfRangeError("Retained rink-mask row range exceeds its canvas");
+  const uint32_t end_row = first_row + row_count.value_or(input.description.height - first_row);
+  for (uint32_t y = first_row; y < end_row; ++y) {
     HM_RETURN_IF_ERROR(cancelled(stop));
     if (TIFFReadScanline(tiff.get(), row.data(), y, 0) < 0)
       return absl::DataLossError("Cannot decode retained rink-mask row");

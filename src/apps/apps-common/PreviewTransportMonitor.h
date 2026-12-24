@@ -45,10 +45,19 @@ class TransportMonitor {
   void ProbeFailure() noexcept;
   // Only compressed bytes/RTP headers are mapped. Raw GPU pixels never are.
   bool Encoded(GstBuffer* buffer);
-  bool Rtp(GstBuffer* buffer);
+  bool Rtp(GstBuffer* buffer, uint64_t* marker_sequence = nullptr);
   // Filters a caller-owned writable list packet by packet. Dropping a whole
   // mixed list after accepting its IDR marker would falsely end recovery.
-  bool FilterRtp(GstBufferList* list);
+  bool FilterRtp(GstBufferList* list, uint64_t* marker_sequence = nullptr);
+  // Confirm the native source identity only after the marker's downstream
+  // push succeeds. A peer change, recovery or a new route retires old markers.
+  void ConfirmHandoff(uint64_t marker_sequence);
+  // These receiver-acknowledged identities survive TakePresented(). An exact
+  // request may name an earlier validated picture still held by this epoch.
+  std::optional<PacketFrame> ReceiverFrame(
+      const std::string& channel,
+      uint64_t operation,
+      std::optional<uint64_t> sequence = {}) const;
   std::vector<TransportEvent> TakeEvents();
   std::optional<PacketFrame> Presented(const PacketFrame& receipt);
   std::optional<PacketFrame> TakePresented();
@@ -63,6 +72,11 @@ class TransportMonitor {
   TransportFrames frames_;
   PresentationHistory history_;
   std::optional<PacketFrame> presented_;
+  uint64_t pending_handoff_sequence_{0};
+  uint64_t confirmed_sequence_{0};
+  std::deque<PacketFrame> receiver_frames_;
+  const size_t receiver_capacity_;
+  void ClearHistory();
   const std::size_t event_capacity_;
   std::uint64_t operation_{0};
   std::string channel_;

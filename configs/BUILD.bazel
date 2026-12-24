@@ -37,3 +37,9 @@ filegroup(
     srcs = glob(["camera-lenses/**"]),
     visibility = ["//visibility:public"],
 )
+
+filegroup(
+    name = "scoreboard_layouts",
+    srcs = glob(["scoreboard-layouts/*.json"]),
+    visibility = ["//visibility:public"],
+)

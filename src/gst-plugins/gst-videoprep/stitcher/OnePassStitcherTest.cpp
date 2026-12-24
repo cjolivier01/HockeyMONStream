@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -19,6 +20,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gst/gst.h>
@@ -74,6 +76,21 @@ struct StitcherOutputFailureTestPeer {
     if (stitcher.stitcher_fp32_)
       return built("fp32", *stitcher.stitcher_fp32_);
     return {};
+  }
+
+  // Readies a stitcher that Build() gave its stitcher to stitch frames on a stream, in place of
+  // the calibration PreCapsInit loads.
+  static void Start(StitcherPriv& stitcher, cudaStream_t stream) {
+    stitcher.cuda_stream_ = stream;
+    stitcher.process_pass_ = 1;
+    absl::MutexLock lock(&stitcher.stitcher_mu_);
+    stitcher.hugin_generation_id_ = "one-pass-output-test-generation";
+  }
+
+  // Leaves the stitcher as PreCapsInit does once its caps are initialized: from then on it runs,
+  // and takes only what a running stitcher takes.
+  static void MarkRunning(StitcherPriv& stitcher) {
+    stitcher.caps_initialized_ = true;
   }
 
 #ifndef __aarch64__
@@ -290,6 +307,417 @@ bool expect_built_stitcher_follows_class_property() {
     }
   }
   return ok;
+}
+
+// Which scoreboard corners a frame's tone leaves alone: the launch's while the frame has the
+// rotation they were given under, the frame's output epoch's when it carries any, and none for
+// a stitcher that was launched without corners.
+bool expect_ungraded_scoreboard_choice() {
+  using hm::scoreboard::Polygon;
+  using hm::stitcher::LaunchScoreboardPolygon;
+  using hm::stitching::LiveOutputEpoch;
+  const Polygon launch_corners{{{40.0f, 6.0f}, {90.0f, 6.0f}, {90.0f, 22.0f}, {40.0f, 22.0f}}};
+  const Polygon epoch_corners{{{8.0f, 10.0f}, {30.0f, 10.0f}, {30.0f, 26.0f}, {8.0f, 26.0f}}};
+  const std::string epoch_text = "8,10,30,10,30,26,8,26";
+  const std::optional<LaunchScoreboardPolygon> launch = LaunchScoreboardPolygon{launch_corners, 1.5};
+  const std::optional<LaunchScoreboardPolygon> unrotated = LaunchScoreboardPolygon{launch_corners, 0.0};
+  const std::optional<LaunchScoreboardPolygon> crossed =
+      LaunchScoreboardPolygon{{{launch_corners[0], launch_corners[2], launch_corners[1], launch_corners[3]}}, 1.5};
+  const auto choose =
+      [](const std::optional<LaunchScoreboardPolygon>& from, double rotation, const std::string& scoreboard) {
+        return hm::stitcher::select_ungraded_scoreboard_polygon(
+            from, LiveOutputEpoch{rotation, "authorization", scoreboard});
+      };
+  struct Case {
+    const char* what;
+    std::optional<Polygon> chosen;
+    std::optional<Polygon> expected;
+  };
+  const Case cases[] = {
+      {"the launch corners at the launch rotation", choose(launch, 1.5, ""), launch_corners},
+      {"no corners once the rotation has changed", choose(launch, 0.0, ""), std::nullopt},
+      {"no corners at a rotation that is nearly the launch's", choose(launch, 1.5000001, ""), std::nullopt},
+      {"a zero rotation of either sign", choose(unrotated, -0.0, ""), launch_corners},
+      {"the epoch's corners at another rotation", choose(launch, 7.0, epoch_text), epoch_corners},
+      {"the epoch's corners ahead of the launch's", choose(launch, 1.5, epoch_text), epoch_corners},
+      {"no corners while the epoch switches the scoreboard off", choose(launch, 1.5, "0,0,0,0,0,0,0,0"), std::nullopt},
+      {"no corners for an epoch value that is not four corners", choose(launch, 1.5, "8,10,30"), std::nullopt},
+      {"no corners for epoch corners that cross", choose(launch, 1.5, "8,10,30,26,30,10,8,26"), std::nullopt},
+      {"no corners for launch corners that cross", choose(crossed, 1.5, ""), std::nullopt},
+      {"no corners without a launch polygon", choose(std::nullopt, 1.5, ""), std::nullopt},
+      {"no corners from an epoch alone", choose(std::nullopt, 1.5, epoch_text), std::nullopt},
+  };
+  bool ok = true;
+  for (const Case& item : cases) {
+    if (item.chosen != item.expected) {
+      std::cerr << "Scoreboard tone: expected " << item.what << '\n';
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+// A high-bit stitcher tones the panorama it gives. Launched with the scoreboard's corners, it
+// leaves the pixels inside them, and two pixels around, as an untoned stitch has them. The
+// corners follow the frame: the launch's at the launch rotation, an output epoch's when the
+// epoch carries any, none after the rotation changes or while an epoch switches the scoreboard
+// off. A stitcher launched without corners tones every pixel, whatever an epoch says.
+// Corners given while it runs take the launch's place from the next frame: they belong to the
+// rotation in force then, eight zeros give none, a value that is not four corners is refused and
+// changes nothing, and a thread may give them while another converts frames.
+bool expect_stitcher_leaves_scoreboard_ungraded() {
+#if defined(__aarch64__) && !defined(HSTREAM_USE_HIP)
+  // This CUDA-pointer fixture cannot exercise Jetson's EGL mapping path.
+  std::cout << "Skipping the scoreboard tone check: requires a CUDA-device surface platform\n";
+  return true;
+#else
+  using Peer = hm::stitcher::StitcherOutputFailureTestPeer;
+  using hm::stitching::LiveOutputEpoch;
+  using hm::stitching::serialize_live_output_epoch;
+  constexpr int width = 96, height = 32, canvas_width = 128;
+  cudaStream_t stream = nullptr;
+  if (cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking) != cudaSuccess)
+    return false;
+  bool ok = true;
+  const auto expect = [&](bool condition, const std::string& what) {
+    if (!condition) {
+      std::cerr << "Scoreboard tone: " << what << '\n';
+      ok = false;
+    }
+  };
+  {
+    // Two camera pictures every part of the tone changes: no channel black or white, and dark
+    // enough for the black-point toe.
+    hm::CudaMat<Rgb10A2> left(1, width, height), right(1, width, height);
+    hm::CudaMat<uchar4> output(1, canvas_width, height);
+    std::vector<uint32_t> picture(width * height);
+    for (int camera = 0; camera < 2; ++camera) {
+      for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+          const uint32_t red = 150 + (x * 5 + camera * 40) % 500, green = 200 + (y * 9) % 450;
+          const uint32_t blue = 120 + ((x + y) * 3) % 600;
+          picture[y * width + x] = red | (green << 10) | (blue << 20) | (3u << 30);
+        }
+      }
+      auto& target = camera == 0 ? left : right;
+      expect(
+          target.is_valid() &&
+              cudaMemcpy2D(
+                  target.data(),
+                  target.pitch(),
+                  picture.data(),
+                  width * sizeof(uint32_t),
+                  width * sizeof(uint32_t),
+                  height,
+                  cudaMemcpyHostToDevice) == cudaSuccess,
+          "could not upload a camera picture");
+    }
+    expect(output.is_valid(), "could not allocate the stitched output");
+
+    // A stitcher of the two cameras, side by side with a hard seam, as a launch with these
+    // properties builds it.
+    const auto launch = [&](bool ten_bit, const std::vector<std::pair<std::string, std::string>>& properties) {
+      auto stitcher = std::make_unique<hm::stitcher::StitcherPriv>(/*gpu_id=*/0, /*batch_size=*/2);
+      bool set = stitcher->SetProperty({"high-bit-depth", "1"}) &&
+          stitcher->SetProperty({"blend-mode", "gpu-hard-seam"}) &&
+          (!ten_bit || stitcher->SetProperty({"high-bit-depth-output", "1"}));
+      for (const auto& [key, value] : properties)
+        set = stitcher->SetProperty({key, value}) && set;
+      const Peer::Built built = Peer::Build(*stitcher, side_by_side_masks());
+      Peer::Start(*stitcher, stream);
+      expect(set && built.usable, "could not build a high-bit stitcher");
+      return stitcher;
+    };
+    // The next frame the stitcher gives, as 32-bit words in either output format.
+    const auto stitch = [&](hm::stitcher::StitcherPriv& stitcher, int frame, bool ten_bit) {
+      NvBufSurfaceParams inputs[2]{};
+      for (int camera = 0; camera < 2; ++camera) {
+        auto& source = camera == 0 ? left : right;
+        inputs[camera].width = width;
+        inputs[camera].height = height;
+        inputs[camera].pitch = source.pitch();
+        inputs[camera].colorFormat = NVBUF_COLOR_FORMAT_RGBA_10_10_10_2_709;
+        inputs[camera].dataPtr = source.data();
+      }
+      NvBufSurfaceParams output_params{};
+      output_params.width = canvas_width;
+      output_params.height = height;
+      output_params.pitch = output.pitch();
+      output_params.dataPtr = output.data();
+      output_params.colorFormat = ten_bit ? NVBUF_COLOR_FORMAT_BGRA_10_10_10_2_709 : NVBUF_COLOR_FORMAT_RGBA;
+      NvBufSurface input_surface{}, output_surface{};
+      input_surface.batchSize = input_surface.numFilled = 2;
+      input_surface.surfaceList = inputs;
+      output_surface.batchSize = 1;
+      output_surface.surfaceList = &output_params;
+      NvDsBatchMeta* batch_meta = nvds_create_batch_meta(2);
+      for (guint camera = 0; camera < 2; ++camera) {
+        NvDsFrameMeta* meta = nvds_acquire_frame_meta_from_pool(batch_meta);
+        meta->batch_id = meta->source_id = meta->pad_index = camera;
+        meta->frame_num = frame;
+        meta->num_surfaces_per_frame = 1;
+        nvds_add_frame_meta_to_batch(batch_meta, meta);
+      }
+      const absl::Status status = stitcher.GenerateOutput(batch_meta, &input_surface, &output_surface);
+      nvds_destroy_batch_meta(batch_meta);
+      std::vector<uint32_t> pixels(canvas_width * height);
+      const bool read = status.ok() && cudaStreamSynchronize(stream) == cudaSuccess &&
+          cudaMemcpy2D(
+              pixels.data(),
+              canvas_width * sizeof(uint32_t),
+              output.data(),
+              output.pitch(),
+              canvas_width * sizeof(uint32_t),
+              height,
+              cudaMemcpyDeviceToHost) == cudaSuccess;
+      if (!read) {
+        std::cerr << "Scoreboard tone: could not stitch frame " << frame << ": " << status << '\n';
+        ok = false;
+        pixels.clear();
+      }
+      return pixels;
+    };
+    const auto set = [&](hm::stitcher::StitcherPriv& stitcher, const char* key, const std::string& value) {
+      expect(stitcher.SetProperty({key, value}), std::string("the stitcher refused ") + key + "=" + value);
+    };
+    const auto epoch = [](double rotation, const std::string& scoreboard) {
+      return serialize_live_output_epoch(
+          LiveOutputEpoch{rotation, scoreboard.empty() ? "" : "authorization", scoreboard});
+    };
+
+    const std::vector<std::pair<std::string, std::string>> tone = {
+        {"shadow-lift", "100"}, {"shadow-lift-black-point", "1"}, {"exposure", "0.6"}};
+    // Corners on whole pixels, across the seam between the cameras, and others for an epoch.
+    // Each is ungraded two pixels beyond its edges and no further.
+    struct Corners {
+      const char* text;
+      int left, top, right, bottom;
+      bool holds(int x, int y) const {
+        return x >= left - 2 && x <= right + 2 && y >= top - 2 && y <= bottom + 2;
+      }
+    };
+    const Corners launched{"40,6,90,6,90,22,40,22", 40, 6, 90, 22};
+    const Corners later{"8,10,30,10,30,26,8,26", 8, 10, 30, 26};
+    constexpr double rotated = 3.0;
+
+    for (const bool ten_bit : {false, true}) {
+      const std::string format = ten_bit ? "BGR10A2: " : "RGBA: ";
+      // What the two rotations look like toned all over and not toned at all.
+      auto toned = launch(ten_bit, tone);
+      auto plain = launch(ten_bit, {});
+      if (!ok)
+        break;
+      const std::vector<uint32_t> graded = stitch(*toned, 0, ten_bit), ungraded = stitch(*plain, 0, ten_bit);
+      set(*toned, "post-stitch-rotate-degrees", "3");
+      set(*plain, "post-stitch-rotate-degrees", "3");
+      const std::vector<uint32_t> graded_rotated = stitch(*toned, 1, ten_bit),
+                                  ungraded_rotated = stitch(*plain, 1, ten_bit);
+      if (!ok)
+        break;
+      // Whether a frame has exactly these corners ungraded, or none of its pixels when there are
+      // no corners. The tone has to change pixels on both sides for that to say anything.
+      const auto leaves = [&](const std::vector<uint32_t>& frame, const Corners* corners, bool rotation) {
+        const auto& with_tone = rotation ? graded_rotated : graded;
+        const auto& without_tone = rotation ? ungraded_rotated : ungraded;
+        if (frame.size() != with_tone.size())
+          return false;
+        size_t kept = 0, changed = 0;
+        for (int y = 0; y < height; ++y) {
+          for (int x = 0; x < canvas_width; ++x) {
+            const size_t index = y * canvas_width + x;
+            const bool inside = corners && corners->holds(x, y);
+            if (frame[index] != (inside ? without_tone : with_tone)[index])
+              return false;
+            (inside ? kept : changed) += with_tone[index] != without_tone[index];
+          }
+        }
+        return changed > 500 && (!corners || kept > 200);
+      };
+
+      std::vector<std::pair<std::string, std::string>> with_corners = tone;
+      with_corners.emplace_back("scoreboard-ungraded-polygon", launched.text);
+      auto board = launch(ten_bit, with_corners);
+      expect(leaves(stitch(*board, 0, ten_bit), &launched, false), format + "the launch corners are not left ungraded");
+      set(*board, "post-stitch-rotate-degrees", "3");
+      expect(
+          leaves(stitch(*board, 1, ten_bit), nullptr, true),
+          format + "the launch corners outlived the rotation they were given under");
+      set(*board, "stitched-output-epoch", epoch(rotated, later.text));
+      expect(
+          leaves(stitch(*board, 2, ten_bit), &later, true), format + "an output epoch's corners are not left ungraded");
+      set(*board, "stitched-output-epoch", epoch(0.0, "0,0,0,0,0,0,0,0"));
+      expect(
+          leaves(stitch(*board, 3, ten_bit), nullptr, false),
+          format + "an epoch that switches the scoreboard off left pixels ungraded");
+      set(*board, "stitched-output-epoch", epoch(0.0, "8,10,30,26,30,10,8,26"));
+      expect(
+          leaves(stitch(*board, 4, ten_bit), nullptr, false), format + "epoch corners that cross were not passed over");
+      set(*board, "stitched-output-epoch", epoch(0.0, ""));
+      expect(
+          leaves(stitch(*board, 5, ten_bit), &launched, false),
+          format + "the launch corners did not return with the launch rotation");
+
+      // The launch polygon is what turns this on: an epoch's corners alone leave nothing ungraded.
+      set(*toned, "stitched-output-epoch", epoch(rotated, later.text));
+      expect(
+          leaves(stitch(*toned, 2, ten_bit), nullptr, true),
+          format + "a stitcher launched without corners left an epoch's ungraded");
+      // The rotation the corners belong to is the one in force when they are given.
+      std::vector<std::pair<std::string, std::string>> rotated_launch = tone;
+      rotated_launch.emplace_back("post-stitch-rotate-degrees", "3");
+      rotated_launch.emplace_back("scoreboard-ungraded-polygon", launched.text);
+      auto turned = launch(ten_bit, rotated_launch);
+      expect(
+          leaves(stitch(*turned, 0, ten_bit), &launched, true),
+          format + "corners given under a rotation are not left ungraded at it");
+      set(*turned, "post-stitch-rotate-degrees", "0");
+      expect(
+          leaves(stitch(*turned, 1, ten_bit), nullptr, false), format + "corners given under a rotation outlived it");
+
+      // A stitcher that runs without corners is given some: the frames from then on leave them
+      // ungraded, and the frames after others are given leave those.
+      const char* const polygon = "scoreboard-ungraded-polygon";
+      const char* const none = "0,0,0,0,0,0,0,0";
+      auto running = launch(ten_bit, tone);
+      Peer::MarkRunning(*running);
+      int frame = 0;
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), nullptr, false),
+          format + "a stitcher that was given no corners left pixels ungraded");
+      set(*running, polygon, launched.text);
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), &launched, false),
+          format + "corners given while the stitcher runs are not left ungraded");
+      set(*running, polygon, later.text);
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), &later, false),
+          format + "corners moved while the stitcher runs are not the ones left ungraded");
+      // A value that is not four corners is refused, and the corners in force stay.
+      for (const char* invalid : {"8,10,30,10,30,26", "8,10,30,10,30,26,8,nan", "8,10,30,10,30,26,8,26,1", ""})
+        expect(
+            !running->SetProperty({polygon, invalid}),
+            format + "a running stitcher took corners that are not four: '" + invalid + "'");
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), &later, false),
+          format + "a refused value changed the corners in force");
+      // Eight zeros give none: the board is toned again, and an epoch's corners alone leave
+      // nothing ungraded, as in a stitcher that was never given any.
+      set(*running, polygon, none);
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), nullptr, false),
+          format + "eight zeros did not tone the board again");
+      set(*running, "stitched-output-epoch", epoch(0.0, later.text));
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), nullptr, false),
+          format + "after eight zeros an epoch's corners were left ungraded");
+      set(*running, "stitched-output-epoch", epoch(0.0, ""));
+      // Corners given while the stitcher runs belong to the rotation in force then.
+      set(*running, "post-stitch-rotate-degrees", "3");
+      set(*running, polygon, launched.text);
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), &launched, true),
+          format + "corners given under a rotation while the stitcher runs are not left ungraded at it");
+      set(*running, "post-stitch-rotate-degrees", "0");
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), nullptr, false),
+          format + "corners given under a rotation while the stitcher runs outlived it");
+      set(*running, "post-stitch-rotate-degrees", "3");
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), &launched, true),
+          format + "corners given while the stitcher runs did not return with their rotation");
+      // An output epoch's corners still come first, before and after others are given.
+      set(*running, "stitched-output-epoch", epoch(rotated, later.text));
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), &later, true),
+          format + "an output epoch's corners did not come before the ones given while the stitcher runs");
+      set(*running, polygon, launched.text);
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), &later, true),
+          format + "corners given while the stitcher runs came before an output epoch's");
+      set(*running, "stitched-output-epoch", epoch(rotated, none));
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), nullptr, true),
+          format + "corners given while the stitcher runs outlived an epoch that switches the scoreboard off");
+      // Corners selected on such an output are given twice: as corners, which stay behind the
+      // epoch's own, and with the epoch again, as its own.
+      set(*running, polygon, later.text);
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), nullptr, true),
+          format + "corners given under an epoch that switches the scoreboard off came before the epoch's");
+      set(*running, "stitched-output-epoch", epoch(rotated, later.text));
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), &later, true),
+          format + "an epoch given again with the corners selected under it did not leave them ungraded");
+      set(*running, polygon, launched.text);
+      set(*running, "stitched-output-epoch", epoch(rotated, ""));
+      expect(
+          leaves(stitch(*running, frame++, ten_bit), &launched, true),
+          format + "corners given while the stitcher runs did not return when the epoch carried none");
+
+      // The launch's corners are replaced the same way, and eight zeros take them away.
+      auto replaced = launch(ten_bit, with_corners);
+      Peer::MarkRunning(*replaced);
+      expect(
+          leaves(stitch(*replaced, 0, ten_bit), &launched, false), format + "the launch corners are not left ungraded");
+      set(*replaced, polygon, later.text);
+      expect(
+          leaves(stitch(*replaced, 1, ten_bit), &later, false),
+          format + "corners given while the stitcher runs did not replace the launch's");
+      set(*replaced, polygon, none);
+      expect(
+          leaves(stitch(*replaced, 2, ten_bit), nullptr, false),
+          format + "eight zeros did not take the launch corners away");
+
+      // Another thread gives corners while this one converts frames. Every frame has one of the
+      // values whole: those corners, the others, or none.
+      auto raced = launch(ten_bit, tone);
+      Peer::MarkRunning(*raced);
+      std::atomic<bool> stop{false};
+      std::atomic<size_t> given{0};
+      std::thread giver([&] {
+        const char* const values[] = {launched.text, later.text, none};
+        for (size_t turn = 0; !stop.load(std::memory_order_relaxed); ++turn) {
+          if (!raced->SetProperty({polygon, values[turn % 3]}))
+            break;
+          given.fetch_add(1, std::memory_order_relaxed);
+        }
+      });
+      size_t seen[3] = {};
+      bool whole = true;
+      for (int index = 0; whole && index < 4000; ++index) {
+        const std::vector<uint32_t> pixels = stitch(*raced, index, ten_bit);
+        const int value = leaves(pixels, &launched, false) ? 0
+            : leaves(pixels, &later, false)                ? 1
+            : leaves(pixels, nullptr, false)               ? 2
+                                                           : -1;
+        whole = value >= 0;
+        if (whole)
+          ++seen[value];
+        // Enough once the frames have met more than one of the values the other thread gives.
+        if (index >= 300 && (seen[0] > 0) + (seen[1] > 0) + (seen[2] > 0) >= 2)
+          break;
+      }
+      stop.store(true, std::memory_order_relaxed);
+      giver.join();
+      std::cout << "Scoreboard tone: " << format << (seen[0] + seen[1] + seen[2]) << " frames converted while corners"
+                << " were given " << given.load() << " times: " << seen[0] << " with the first corners, " << seen[1]
+                << " with the others, " << seen[2] << " with none\n";
+      expect(whole, format + "a frame converted while corners were given has none of the given values whole");
+      expect(
+          given.load() > 1000 && (seen[0] > 0) + (seen[1] > 0) + (seen[2] > 0) >= 2,
+          format + "no corners changed while frames were converted: " + std::to_string(given.load()) + " given, " +
+              std::to_string(seen[0]) + "/" + std::to_string(seen[1]) + "/" + std::to_string(seen[2]) + " frames");
+      // What is given last, once the other thread has ended, is what the next frame has.
+      const int next = static_cast<int>(seen[0] + seen[1] + seen[2]);
+      set(*raced, polygon, later.text);
+      expect(
+          leaves(stitch(*raced, next, ten_bit), &later, false),
+          format + "the corners given last are not the ones the next frame leaves ungraded");
+    }
+  }
+  cudaStreamDestroy(stream);
+  return ok;
+#endif
 }
 
 bool expect_failed_blend_waits_for_borrowed_inputs() {
@@ -573,6 +1001,15 @@ bool expect_high_bit_property_contract(const std::string& config_dir) {
     std::cerr << "The stitcher must take canvas-renderer native or hugin and refuse any other value\n";
     return false;
   }
+  // The scoreboard corners a launch leaves ungraded: eight finite numbers, and no other value.
+  if (!stitcher.SetProperty({"scoreboard-ungraded-polygon", "1,2,30,2,30,20,1,20"}) ||
+      !stitcher.SetProperty({"scoreboard-ungraded-polygon", "1.5,2,30,2,30,20.25,1,20"}) ||
+      stitcher.SetProperty({"scoreboard-ungraded-polygon", "1,2,30,2,30,20"}) ||
+      stitcher.SetProperty({"scoreboard-ungraded-polygon", "1,2,30,2,30,20,1,nan"}) ||
+      stitcher.SetProperty({"scoreboard-ungraded-polygon", ""})) {
+    std::cerr << "The stitcher must take four scoreboard corners and refuse any other value\n";
+    return false;
+  }
 
   hm::DSCustom_CreateParams params{};
   params.config_file = const_cast<char*>(config_dir.c_str());
@@ -582,6 +1019,15 @@ bool expect_high_bit_property_contract(const std::string& config_dir) {
   if (!status.ok() || stitcher.SetProperty({"high-bit-depth", "false"}) ||
       !stitcher.SetProperty({"high-bit-depth", "true"})) {
     std::cerr << "High-bit mode must be immutable after caps initialization: " << status << '\n';
+    return false;
+  }
+  // The corners can be given while the stitcher runs: after its caps are initialized it takes four
+  // corners, eight zeros among them, and still refuses any other value.
+  if (!stitcher.SetProperty({"scoreboard-ungraded-polygon", "1,2,30,2,30,20,1,20"}) ||
+      !stitcher.SetProperty({"scoreboard-ungraded-polygon", "0,0,0,0,0,0,0,0"}) ||
+      stitcher.SetProperty({"scoreboard-ungraded-polygon", "1,2,30,2,30,20"}) ||
+      stitcher.SetProperty({"scoreboard-ungraded-polygon", "1,2,30,2,30,20,1,nan"})) {
+    std::cerr << "A running stitcher must take four scoreboard corners and refuse any other value\n";
     return false;
   }
   return true;
@@ -1247,6 +1693,8 @@ int main() {
   gst_init(nullptr, nullptr);
   if (!expect_built_stitcher_follows_class_property())
     return 39;
+  if (!expect_ungraded_scoreboard_choice() || !expect_stitcher_leaves_scoreboard_ungraded())
+    return 40;
   if (!expect_failed_blend_waits_for_borrowed_inputs())
     return 1;
 

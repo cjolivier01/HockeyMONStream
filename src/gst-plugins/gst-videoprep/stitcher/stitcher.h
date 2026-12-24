@@ -2,6 +2,8 @@
 
 #include "absl/status/statusor.h"
 #include "hstream/src/libs/common/Status.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
+#include "hstream/src/libs/scoreboard/ScoreboardPolygon.h"
 
 #include "cupano/cuda/cudaTypes.h"
 #include "cupano/pano/blendMode.h"
@@ -100,6 +102,25 @@ bool should_attempt_one_pass_field_mask(
     const std::string& current_generation);
 
 bool should_defer_validated_artifact_load_failure(bool one_pass_mode, bool retry_already_failed);
+
+// The scoreboard corners the stitcher was given, at its launch or while it runs, and the
+// post-stitch rotation in force when it was. Saved corners are coordinates in one stitched output,
+// so they hold for that rotation alone.
+struct LaunchScoreboardPolygon {
+  scoreboard::Polygon polygon;
+  double post_stitch_rotate_degrees;
+};
+
+/**
+ * The scoreboard corners whose pixels a high-bit frame leaves ungraded, or none. A stitcher that
+ * has been given no corners grades every frame whole. Otherwise a frame whose output epoch carries
+ * scoreboard corners uses those, and eight zeros there mean the scoreboard is off. A frame whose
+ * epoch carries none uses the given corners while its rotation is the one they were given under.
+ * Corners that do not make a convex quad leave nothing ungraded.
+ */
+std::optional<scoreboard::Polygon> select_ungraded_scoreboard_polygon(
+    const std::optional<LaunchScoreboardPolygon>& given,
+    const stitching::LiveOutputEpoch& epoch);
 
 using STITCH_PRIV_BASE = CustomAlgorithmBase;
 
@@ -234,6 +255,9 @@ class StitcherPriv : public STITCH_PRIV_BASE {
       std::optional<double> post_stitch_rotate_degrees,
       std::optional<std::string> authorization_id,
       std::optional<std::string> scoreboard_property_value);
+  // The scoreboard corners the tone leaves alone in a frame stamped with this output epoch.
+  const scoreboard::Polygon* ungraded_scoreboard_polygon(
+      const std::shared_ptr<const stitching::LiveOutputEpoch>& epoch);
 
   absl::Mutex stitcher_mu_;
   std::unique_ptr<STITCHER_FP32> stitcher_fp32_ ABSL_GUARDED_BY(stitcher_mu_);
@@ -249,6 +273,7 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   hm::stitching::RinkMaskFrameProvenance mask_frame_;
   std::optional<hm::stitching::RinkMaskInputLimits> mask_input_limits_;
   GstElement* owner_element_{nullptr};
+  std::shared_ptr<scoreboard::PausedLayoutFrame> layout_frame_;
   std::mutex process_mu_;
   size_t process_pass_{0};
   bool configure_only_{false};
@@ -313,6 +338,17 @@ class StitcherPriv : public STITCH_PRIV_BASE {
   std::atomic<float> shadow_lift_percent_{0.0f};
   std::atomic_bool lift_shadow_black_point_{false};
   std::atomic<float> exposure_{0.0f};
+  // The `scoreboard-ungraded-polygon` in force: the launch's, or the one given last while the
+  // stitcher runs. Null when none was given, or eight zeros were. It is published as
+  // live_output_epoch_ is: replaced whole and never changed, so a frame keeps the one it loaded
+  // while the application gives another.
+  std::shared_ptr<const LaunchScoreboardPolygon> given_scoreboard_;
+  // What ungraded_scoreboard_polygon() chose for the output epoch and the given corners it last
+  // saw. Both are held so that no later one can have either's address. Only the thread that
+  // converts frames reads or writes these three.
+  std::shared_ptr<const stitching::LiveOutputEpoch> ungraded_epoch_;
+  std::shared_ptr<const LaunchScoreboardPolygon> ungraded_given_;
+  std::optional<scoreboard::Polygon> ungraded_polygon_;
   std::mutex eos_mu_;
   bool pipeline_eos_seen_{false};
   std::set<guint> eos_source_ids_;

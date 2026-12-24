@@ -157,7 +157,7 @@ cc_library(
         "-lavutil",
         "-lswscale",
     ],
-    deps = ["@com_google_absl//absl/status:statusor"],
+    deps = [":display_transform", "@com_google_absl//absl/status:statusor"],
 )
 
 cc_test(

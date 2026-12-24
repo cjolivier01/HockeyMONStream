@@ -16,6 +16,7 @@ struct FrameIdentityMeta {
   std::uint64_t operation;
   std::uint64_t sequence;
   GstClockTime source_pts;
+  GstClockTime pair_pts; // PTS of the original stitched pair, independent of RTP pacing.
   GstClockTime presentation_pts;
 };
 const FrameIdentityMeta* frame_identity(GstBuffer* buffer);
@@ -61,6 +62,7 @@ bool selected_stream_cancel_presentation(GstElement* stream, GstPad* pad, std::u
 // drops a stale native frame without failing the preview. The callback must
 // only inspect metadata and must not reenter this selector or mutate its graph.
 using FrameAdmission = std::function<bool(const char* channel, GstBuffer* original)>;
-bool selected_stream_set_frame_admission(GstElement* stream, FrameAdmission admission);
+using PairTimestamp = std::function<GstClockTime(const char* channel, GstBuffer* original)>;
+bool selected_stream_set_frame_admission(GstElement* stream, FrameAdmission admission, PairTimestamp pair_timestamp = {});
 
 } // namespace hm::preview

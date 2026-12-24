@@ -709,6 +709,32 @@ def canvas_renderer_control(root):
     }
 
 
+def scoreboard_reading_rate_control(root):
+    """The Program scoreboard row's readings per second as Qt builds it.
+
+    Its label and hover text are read from the Qt source and its largest value
+    from the reader's header, so the browser restates none of them.
+    """
+    qt = (root / "src/apps/hstream-ui/HStreamWindow.cpp").read_text()
+    label = re.search(r'reading_rate_label = new QLabel\("([^"\n]+):"\);', qt)
+    description = re.search(
+        r"scoreboard_reading_rate_spin_->setToolTip\(\s*"
+        r'((?:"(?:[^"\\]|\\.)*"\s*)+)\);',
+        qt,
+    )
+    maximum = re.search(
+        r"kMaximumReadingsPerSecond = (\d+);",
+        (root / "src/libs/scoreboard/ScoreboardPlacement.h").read_text(),
+    )
+    if label is None or description is None or maximum is None:
+        raise ValueError("Qt readings per second control changed; review the shared control")
+    return {
+        "label": label.group(1),
+        "description": cpp_string(description.group(1)),
+        "maximum": int(maximum.group(1)),
+    }
+
+
 def qt_location(key):
     if key.startswith("stitching."):
         if (
@@ -967,6 +993,57 @@ def generate(root, *, native_revision=None, include_revision=True):
     )
     fields[-1].update(
         qt_control_id="scoreboardScaleSpin", qt_stage="program", qt_tab="Runtime"
+    )
+
+    for key, member, identifier, label in (
+        (
+            "rink.scoreboard.display",
+            "scoreboard_display_combo_",
+            "scoreboardDisplayCombo",
+            "Scoreboard (next play)",
+        ),
+        (
+            "rink.scoreboard.readings.layout",
+            "scoreboard_layout_combo_",
+            "scoreboardLayoutCombo",
+            "Arena layout",
+        ),
+    ):
+        choices = {
+            value: text
+            for text, value in re.findall(
+                rf'{member}->addItem\("([^"]+)", "([^"]*)"\)', mini_map_source
+            )
+        }
+        if not choices:
+            raise ValueError(f"Missing native choices for {identifier}")
+        add(key, "Program scoreboard", choices=list(choices), label=label)
+        fields[-1].update(
+            qt_control_id=identifier,
+            qt_stage="program",
+            qt_tab="Runtime",
+            choice_labels=choices,
+        )
+        if key.endswith(".layout"):
+            fields[-1]["type"] = "scoreboard_layout"
+
+    reading_rate = scoreboard_reading_rate_control(root)
+    add(
+        "rink.scoreboard.readings.per_second",
+        "Program scoreboard",
+        minimum=1,
+        maximum=reading_rate["maximum"],
+        label=reading_rate["label"],
+    )
+    fields[-1].update(
+        qt_control_id="scoreboardReadingRateSpin",
+        qt_stage="program",
+        qt_tab="Runtime",
+        description=reading_rate["description"],
+        # The maximum above is the reader's own bound. Qt lowers it to the frame
+        # rate Program plays the selected recording at, rounded up, once it has
+        # read that rate; a saved value above it stays. The browser does the same.
+        maximum_follows="recording_frame_rate",
     )
 
     for key, label, identifier in (
@@ -1423,6 +1500,7 @@ def generate(root, *, native_revision=None, include_revision=True):
         "src/libs/common/RuntimeControlConfig.h",
         "src/apps/hstream-ui/ScoreboardCameraDialog.cpp",
         "src/libs/scoreboard/CameraConfig.cpp",
+        "src/libs/scoreboard/ScoreboardPlacement.h",
         "src/libs/stitching/VideoDiscovery.cpp",
         "src/libs/common/GameStorage.h",
         "src/libs/common/GameStorage.cpp",
@@ -1538,6 +1616,11 @@ def generate(root, *, native_revision=None, include_revision=True):
         "calibration_stages": calibration_stages(root),
         "highlight_defaults": {"base_name": highlight_base_name},
         "scoreboard_camera_defaults": baseline["rink"]["scoreboard"]["camera"],
+        "scoreboard_rink_mask_defaults": {
+            "selection": baseline["stitching"]["rink_mask_frame_time_default"],
+            "limits": baseline["stitching"]["rink_mask_input"],
+            "rink_selections": {key: rink["rink_mask_frame_time"] for key, rink in baseline["stitching"]["rink_configs"].items() if rink.get("rink_mask_frame_time") is not None},
+        },
         "stitching_experiments": baseline["hstream_ui"]["stitching_experiments"],
         "workflow_defaults": {
             key: baseline["workflow"][key]
@@ -1665,16 +1748,35 @@ def generate(root, *, native_revision=None, include_revision=True):
     }
 
 
+def sync_scoreboard_kernel(root, destination, *, check):
+    sources = [root / "scripts" / name for name in (
+        "scoreboard_digits.py", "scoreboard_layout_catalog.py", "scoreboard_layout_preview.py", "scoreboard_registration.py",
+    )]
+    layouts = root / "configs/scoreboard-layouts"
+    if not layouts.is_dir():
+        raise ValueError(f"Missing scoreboard layout directory: {layouts}")
+    sources.extend(sorted(layouts.glob("*.json")))
+    sync_kernel_files(sources, destination, check=check)
+    names = {source.name for source in sources}
+    for obsolete in sorted(destination.glob("*.json")):
+        if obsolete.name not in names:
+            if check:
+                raise SystemExit(f"Retired native scoreboard layout: {obsolete}")
+            obsolete.unlink()
+
+
 def sync_workflow_kernel(root, destination, *, check):
-    for name in ("schema.py", "graph.py"):
-        expected = (root / "scripts/hstream_workflow" / name).read_bytes()
-        target = destination / name
+    sources = [root / "scripts/hstream_workflow" / name for name in ("schema.py", "graph.py")]
+    sync_kernel_files(sources, destination, check=check)
+
+
+def sync_kernel_files(sources, destination, *, check):
+    for source in sources:
+        expected = source.read_bytes()
+        target = destination / source.name
         if check:
             if not target.is_file() or target.read_bytes() != expected:
-                raise SystemExit(
-                    "Native workflow kernel changed. Regenerate and review "
-                    + str(target)
-                )
+                raise SystemExit("Native source changed. Regenerate and review " + str(target))
         else:
             destination.mkdir(parents=True, exist_ok=True)
             target.write_bytes(expected)
@@ -1702,6 +1804,9 @@ def main():
         Path(__file__).resolve().parents[1] / "django_app/stream/native_contract.json"
     )
     if args.output is None:
+        sync_scoreboard_kernel(
+            args.hstream_root, destination.parent / "scoreboard_kernel", check=args.check
+        )
         sync_workflow_kernel(
             args.hstream_root, destination.parent / "workflow_kernel", check=args.check
         )
@@ -1718,13 +1823,17 @@ def main():
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(json.dumps(document, indent=2) + "\n")
         if args.config_checksums:
+            # Verify factory layouts in the package staging tree. Administrators
+            # can change the active files independently on each processing host.
+            checksums = {
+                name: digest for name, digest in document["sources"].items()
+                if name.startswith("configs/")
+            }
+            for layout in (args.hstream_root / "configs/scoreboard-layouts").glob("*.json"):
+                checksums[str(layout.relative_to(args.hstream_root))] = hashlib.sha256(layout.read_bytes()).hexdigest()
             args.config_checksums.parent.mkdir(parents=True, exist_ok=True)
             args.config_checksums.write_text(
-                "".join(
-                    f"{digest}  {name}\n"
-                    for name, digest in sorted(document["sources"].items())
-                    if name.startswith("configs/")
-                )
+                "".join(f"{digest}  {name}\n" for name, digest in sorted(checksums.items()))
             )
 
 

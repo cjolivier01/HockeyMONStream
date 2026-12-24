@@ -728,6 +728,11 @@ gboolean create_hmstitcher_bin(
   std::stringstream ppc;
   std::string private_config;
   hm::gst::PluginProperties typed_properties;
+  // The stitcher's private properties but for the scoreboard corners, which the element's own property carries.
+  static constexpr char kScoreboardUngradedPolygon[] = "scoreboard-ungraded-polygon";
+  hm::gst::PluginProperties private_properties;
+  std::string ungraded_corners;
+  bool has_ungraded_corners = false;
 
   bin->bin = gst_bin_new("hmstitcher_bin");
   if (!bin->bin) {
@@ -814,7 +819,21 @@ gboolean create_hmstitcher_bin(
       "post-stitch-rotate-degrees",
       static_cast<gdouble>(config->post_stitch_rotate_degrees),
       NULL);
-  private_config = hm::gst::serialize_plugin_properties(config->private_properties, ppc.str());
+  // The private properties follow the entries above, all but the scoreboard corners the stitcher leaves
+  // untoned. The stitcher takes those as belonging to the rotation in force when it is given them, and the
+  // launch's rotation is the last private setting. So the corners are no private setting here: the element
+  // is given them by its own property below, and when it starts it gives them to the stitcher after every
+  // private setting (gst_videoprep_apply_typed_properties).
+  for (const auto& property : config->private_properties) {
+    if (property.name == kScoreboardUngradedPolygon) {
+      // The last one named, as the stitcher would keep the last of its private settings.
+      ungraded_corners = property.value;
+      has_ungraded_corners = true;
+    } else {
+      private_properties.push_back(property);
+    }
+  }
+  private_config = hm::gst::serialize_plugin_properties(private_properties, ppc.str());
   if (hmstitcher_settings_name_epoch(private_config)) {
     NVGSTDS_ERR_MSG_V("hmstitcher: a stitched-output epoch is the application's to give, not a private setting");
     goto done;
@@ -834,6 +853,8 @@ gboolean create_hmstitcher_bin(
       goto done;
     }
   }
+  if (has_ungraded_corners)
+    g_object_set(G_OBJECT(bin->elem_hmstitcher), kScoreboardUngradedPolygon, ungraded_corners.c_str(), NULL);
 
   g_object_set(G_OBJECT(bin->elem_hmstitcher), "gpu-id", config->gpu_id, NULL);
   g_object_set(G_OBJECT(bin->elem_hmstitcher), "plugin-type", "hmstitcher", NULL);

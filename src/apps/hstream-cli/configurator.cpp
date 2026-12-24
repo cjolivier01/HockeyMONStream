@@ -10,9 +10,13 @@
 #include "hstream/src/libs/media/StereoFramePlan.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
+#include "hstream/src/libs/program/ScoreboardReadingProperty.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
+#include "hstream/src/libs/scoreboard/ScoreboardPolygon.h"
+#include "hstream/src/libs/scoreboard/SourceSegmentClock.h"
 #include "hstream/src/libs/stitching/AutoInputLens.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
@@ -6276,13 +6280,25 @@ void Configurator::clear_materialized_scoreboard_perspective() {
 
 absl::Status Configurator::apply_scoreboard_perspective(YAML::Node& pipeline) {
   scoreboard_perspective_materialized_from_rink_ = false;
+  scoreboard_readings_enabled_ = false;
   if (!pipeline["hmplaycropper"].IsDefined()) {
     return absl::OkStatus();
   }
   const auto camera = get_node(config_, "rink.scoreboard.camera");
   if (!camera || !camera->IsMap() || !(*camera)["enabled"].IsScalar())
     return absl::InvalidArgumentError("Effective baseline is missing rink.scoreboard.camera.enabled");
+  const auto readings = scoreboard::ResolveReadingSettings(config_);
+  if (!readings.ok())
+    return readings.status();
+  scoreboard_readings_enabled_ = !readings->profile.empty();
   auto private_properties = pipeline["hmplaycropper"]["private-properties"];
+  if (scoreboard::PausedLayoutFrame::Requested())
+    pipeline["hmplaycropper"]["private-properties"]["scoreboard-layout-preview-size"] =
+        (*camera)["preview_max_dimension"].as<int>();
+  if (scoreboard_readings_enabled_ || readings->display != scoreboard::DisplayMode::kReal)
+    pipeline["hmplaycropper"]["private-properties"]["scoreboard-readings"] = program::EncodeReadingProperty(*readings);
+  else if (private_properties.IsMap())
+    private_properties.remove("scoreboard-readings");
   if ((*camera)["enabled"].as<bool>()) {
     YAML::Node prepared;
     prepared["camera"] = YAML::Clone(*camera);
@@ -6892,11 +6908,53 @@ absl::Status Configurator::configure_stitching_calibration_archive_name(YAML::No
   return absl::OkStatus();
 }
 
+namespace {
+
+// The scoreboard corners the play cropper is launched with, as the text it reads them from, or
+// nothing when it has none or its settings name two that differ. Its bin gives it the section's
+// own key and then a private property, which replaces that. A typed property is set after both,
+// but the element goes by whichever of the typed property and the private settings was set last,
+// and a recorded run that reads the board sets the private ones once more after the bin
+// (prepare_scoreboard_timeline). Typed corners that are not the private ones therefore do not
+// say which the cropper reads. Eight zeros switch the scoreboard off.
+std::string launch_scoreboard_corners(const YAML::Node& cropper) {
+  using Text = std::optional<std::string>;
+  const auto take = [](const YAML::Node& values, Text& text) {
+    if (!values.IsMap())
+      return;
+    for (const auto& entry : values) {
+      if (!entry.first.IsScalar() || !entry.second.IsScalar())
+        continue;
+      std::string key = entry.first.Scalar();
+      std::replace(key.begin(), key.end(), '_', '-');
+      if (key == "scoreboard-perspective-polygon")
+        text = entry.second.Scalar();
+    }
+  };
+  Text in_private, typed;
+  take(cropper, in_private);
+  take(cropper["private-properties"], in_private);
+  take(cropper["properties"], typed);
+  const Text& text = typed ? typed : in_private;
+  if (!text)
+    return {};
+  const std::optional<scoreboard::Polygon> corners = scoreboard::ParsePolygon(*text);
+  if (!corners || scoreboard::IsDisabledPolygon(*corners))
+    return {};
+  if (typed && in_private && scoreboard::ParsePolygon(*in_private) != corners)
+    return {};
+  return *text;
+}
+
+} // namespace
+
 absl::Status Configurator::configure_source_bit_depth(
     YAML::Node& pipeline,
     const std::vector<std::optional<std::string>>& source_video_paths,
     bool stitching_calibration_only,
     hm::ScopedStepTimer* timing) {
+  // Decided below, once the stitch precision is known. A launch without a stitcher has none.
+  stitcher_leaves_scoreboard_untoned_ = false;
   YAML::Node stitcher = pipeline["hmstitcher"];
   if (!stitcher.IsMap()) {
     if (timing)
@@ -7107,6 +7165,30 @@ absl::Status Configurator::configure_source_bit_depth(
       active_properties[spec.native_name] = normalized_value;
       inactive_properties[spec.native_name] = 0;
     }
+  }
+
+  // The scoreboard reader samples the board's corners in the panorama the cropper is given. A
+  // high-bit stitcher has toned that panorama, and the tone clips the board's lamps, so there the
+  // stitcher is told the corners the cropper starts with and leaves them ungraded. An 8-bit run
+  // tones in the cropper, after the reader, and an independent scoreboard camera's picture is not
+  // taken from the panorama. The setting follows from those and has no key of its own. The same
+  // three decide whether the application gives the stitcher corners that are selected later in
+  // the run, so they are kept for it.
+  const char* const ungraded_key = "scoreboard-ungraded-polygon";
+  std::string ungraded_corners;
+  if (high_bit_depth && scoreboard_readings_enabled_) {
+    const std::optional<YAML::Node> camera = get_node(config_, "rink.scoreboard.camera");
+    stitcher_leaves_scoreboard_untoned_ = !(camera && camera->IsMap() && (*camera)["enabled"].as<bool>(false));
+  }
+  if (stitcher_leaves_scoreboard_untoned_)
+    ungraded_corners = launch_scoreboard_corners(cropper);
+  YAML::Node stitcher_private = stitcher["private-properties"];
+  if (!ungraded_corners.empty()) {
+    if (stitcher_private.IsDefined() && !stitcher_private.IsNull() && !stitcher_private.IsMap())
+      return absl::InvalidArgumentError("pipeline.hmstitcher.private-properties must be a map");
+    stitcher["private-properties"][ungraded_key] = ungraded_corners;
+  } else if (stitcher_private.IsMap()) {
+    stitcher_private.remove(ungraded_key);
   }
 
   g_print(
@@ -9487,22 +9569,57 @@ absl::Status Configurator::apply_config_options(const std::map<std::string, std:
   }
 }
 
-absl::Status Configurator::prepare_initial_pipeline_position(
+namespace {
+std::vector<NvDsSrcBin*> recorded_camera_bins(NvDsPipeline& pipeline) {
+  std::vector<NvDsSrcBin*> files;
+  for (auto& bin : pipeline.multi_src_bin.sub_bins) {
+    if (bin.bin && bin.config &&
+        (bin.config->type == NV_DS_SOURCE_URI || bin.config->type == NV_DS_SOURCE_URI_MULTIPLE))
+      files.push_back(&bin);
+  }
+  return files;
+}
+
+uint64_t camera_trim(const NvDsConfig& config, size_t count, size_t index) {
+  if (count != 2)
+    return 0;
+  return index == 0 ? config.hmsticher_config.left_frame_offset_ns : config.hmsticher_config.right_frame_offset_ns;
+}
+absl::Status prepare_scoreboard_timeline(
     NvDsPipeline& pipeline,
     const NvDsConfig& config,
-    uint64_t start_time_ns) {
-  const auto camera = get_node(config_, "rink.scoreboard.camera");
-  auto* cropper = pipeline.common_elements.hmplaycropper_bin.playcropper;
-  // Calibration and source-only stages have no final scoreboard compositor.
-  if (cropper && camera && camera->IsMap() && (*camera)["enabled"].as<bool>()) {
-    const bool camera_live = !(*camera)["uri"].IsNull();
-    if (camera_live != static_cast<bool>(pipeline.multi_src_bin.live_source))
-      return absl::InvalidArgumentError(
-          "Scoreboard source must be recorded for recorded games and live for live games");
-    if (camera_live) {
-      auto* clock = gst_system_clock_obtain();
-      gst_pipeline_use_clock(GST_PIPELINE(pipeline.pipeline), clock);
-      gst_object_unref(clock);
+    uint64_t start_time_ns,
+    bool independent_camera,
+    const std::optional<YAML::Node>& camera,
+    GstElement* cropper,
+    scoreboard::PausedLayoutFrame::Timeline& frame_clock) {
+  const bool live = pipeline.multi_src_bin.live_source;
+  if (independent_camera && (!(*camera)["uri"].IsNull()) != live)
+    return absl::InvalidArgumentError(
+        "Scoreboard source must be recorded for recorded games and live for live games");
+  if (live && independent_camera) {
+    auto* clock = gst_system_clock_obtain();
+    gst_pipeline_use_clock(GST_PIPELINE(pipeline.pipeline), clock);
+    gst_object_unref(clock);
+  } else if (!live) {
+    const auto files = recorded_camera_bins(pipeline);
+    size_t raw_count = 0;
+    for (size_t index = 0; index < files.size(); ++index) {
+      auto* bin = files[index];
+      // A plain URI with an explicit uri-list also uses the playlist rebasing path.
+      if (bin->uri_list && bin->num_uri_list)
+        continue;
+      const uint64_t trim = camera_trim(config, files.size(), index);
+      if (start_time_ns >= GST_CLOCK_TIME_NONE - trim)
+        return absl::OutOfRangeError("Recorded scoreboard seek time overflows");
+      if (!scoreboard::InstallSourceSegmentClock(bin->bin, trim, start_time_ns + trim))
+        return absl::FailedPreconditionError("Cannot install the scoreboard clock on the game camera source");
+      ++raw_count;
+    }
+    frame_clock.source_segment = raw_count > 0;
+    std::string timeline;
+    if (raw_count && raw_count == files.size()) {
+      timeline = "source-segment";
     } else {
       const auto& source = config.multi_source_config[0];
       int fps_n = source.camera_fps_n, fps_d = source.camera_fps_d;
@@ -9527,23 +9644,63 @@ absl::Status Configurator::prepare_initial_pipeline_position(
         fps_d = static_cast<int>(divisor);
       }
       const auto frame = gst_util_uint64_scale_ceil(start_time_ns, fps_n, uint64_t(fps_d) * GST_SECOND);
-      const auto timeline = std::to_string(frame) + "," + std::to_string(fps_n) + "," + std::to_string(fps_d);
-      GstState state = GST_STATE_NULL;
-      gst_element_get_state(cropper, &state, nullptr, 0);
-      if (state == GST_STATE_NULL) {
-        gchar* properties = nullptr;
-        g_object_get(cropper, "plugin-private-config", &properties, nullptr);
-        const auto value = std::string(properties ? properties : "") + ";scoreboard-camera-timeline=" + timeline;
-        g_free(properties);
-        g_object_set(cropper, "plugin-private-config", value.c_str(), nullptr);
-      } else {
-        auto* event = gst_event_new_custom(
-            GST_EVENT_CUSTOM_DOWNSTREAM_OOB,
-            gst_structure_new("hstream-scoreboard-timeline", "value", G_TYPE_STRING, timeline.c_str(), nullptr));
-        if (!gst_element_send_event(cropper, event))
-          return absl::FailedPreconditionError("Cannot restore scoreboard camera after game seek");
-      }
+      frame_clock.origin_frame = frame;
+      frame_clock.fps_n = fps_n;
+      frame_clock.fps_d = fps_d;
+      timeline = std::to_string(frame) + "," + std::to_string(fps_n) + "," + std::to_string(fps_d);
+      if (raw_count)
+        timeline += ",source-segment";
     }
+    if (!cropper)
+      return absl::OkStatus();
+    GstState state = GST_STATE_NULL;
+    gst_element_get_state(cropper, &state, nullptr, 0);
+    if (state == GST_STATE_NULL) {
+      gchar* properties = nullptr;
+      g_object_get(cropper, "plugin-private-config", &properties, nullptr);
+      const auto value = std::string(properties ? properties : "") + ";scoreboard-camera-timeline=" + timeline;
+      g_free(properties);
+      g_object_set(cropper, "plugin-private-config", value.c_str(), nullptr);
+    } else {
+      auto* event = gst_event_new_custom(
+          GST_EVENT_CUSTOM_DOWNSTREAM_OOB,
+          gst_structure_new("hstream-scoreboard-timeline", "value", G_TYPE_STRING, timeline.c_str(), nullptr));
+      if (!gst_element_send_event(cropper, event))
+        return absl::FailedPreconditionError("Cannot restore scoreboard camera after game seek");
+    }
+  }
+  return absl::OkStatus();
+}
+} // namespace
+
+absl::Status Configurator::prepare_initial_pipeline_position(
+    NvDsPipeline& pipeline,
+    const NvDsConfig& config,
+    uint64_t start_time_ns) {
+  const auto camera = get_node(config_, "rink.scoreboard.camera");
+  auto* cropper = pipeline.common_elements.hmplaycropper_bin.playcropper;
+  // Calibration and source-only stages have no final scoreboard compositor.
+  const bool independent_camera = camera && camera->IsMap() && (*camera)["enabled"].as<bool>();
+  auto* stitcher = pipeline.hmstitcher_bin.elem_hmstitcher;
+  const bool layout_capture = scoreboard::PausedLayoutFrame::Requested();
+  const bool clock_required = independent_camera || scoreboard_readings_enabled_;
+  if ((cropper && clock_required) || (layout_capture && (cropper || stitcher))) {
+    scoreboard::PausedLayoutFrame::Timeline timeline;
+    const auto clock = prepare_scoreboard_timeline(
+        pipeline, config, start_time_ns, cropper && independent_camera, camera, cropper, timeline);
+    if (!clock.ok()) {
+      if (cropper && clock_required)
+        return clock;
+      timeline = {GST_CLOCK_TIME_NONE};
+      g_printerr("Scoreboard layout capture has no recording clock: %s\n", clock.ToString().c_str());
+    }
+    // A launch that only wants an editor frame still plays when its source
+    // cannot supply a recording clock. Never label those frames with guessed PTS.
+    if (!cropper)
+      scoreboard::PausedLayoutFrame::ConfigureStitched(stitcher, config_, timeline);
+    else if (layout_capture)
+      scoreboard::PausedLayoutFrame::SetRecordingOrigin(
+          cropper, clock.ok() ? std::nullopt : std::optional<uint64_t>(GST_CLOCK_TIME_NONE));
   }
   const bool needs_position =
       start_time_ns || config.hmsticher_config.left_frame_offset_ns || config.hmsticher_config.right_frame_offset_ns;
@@ -9653,6 +9810,11 @@ absl::Status Configurator::post_config_pipeline(
     return absl::InternalError("Failed while waiting for pipeline to PAUSED before seeking");
   }
   if (state != GST_STATE_PAUSED) {
+    const auto camera = get_node(config_, "rink.scoreboard.camera");
+    const bool needs_scoreboard_clock = pipeline.common_elements.hmplaycropper_bin.playcropper &&
+        (scoreboard_readings_enabled_ || (camera && camera->IsMap() && (*camera)["enabled"].as<bool>()));
+    if (needs_scoreboard_clock && !pipeline.multi_src_bin.live_source)
+      return absl::DeadlineExceededError("Game cameras did not preroll for the requested scoreboard clock position");
     std::cerr << "Warning: pipeline did not reach PAUSED within " << (kPauseWaitTimeout / GST_SECOND) << "s"
               << " (state=" << gstStateToString(state) << ", pending=" << gstStateToString(pending)
               << "). Skipping initial seeks." << std::endl;
@@ -9660,30 +9822,14 @@ absl::Status Configurator::post_config_pipeline(
   }
   save_dot_file(pipeline.pipeline, GST_DEBUG_GRAPH_SHOW_ALL, "pipeline_paused");
 
-  std::vector<GstElement*> src_bins;
-  src_bins.reserve(MAX_SOURCE_BINS);
-  for (size_t i = 0; i < pipeline.multi_src_bin.num_bins; ++i) {
-    NvDsSrcBin& source = pipeline.multi_src_bin.sub_bins[i];
-    if (source.bin && source.config &&
-        (source.config->type == NV_DS_SOURCE_URI || source.config->type == NV_DS_SOURCE_URI_MULTIPLE)) {
-      src_bins.push_back(source.bin);
-    }
-  }
-  if (src_bins.size() == 2) {
-    const guint64 offsets[2] = {
-        config.hmsticher_config.left_frame_offset_ns, config.hmsticher_config.right_frame_offset_ns};
-    for (size_t source_index = 0; source_index < 2; ++source_index) {
-      if ((start_time_ns || offsets[source_index]) &&
-          !seek_element(src_bins[source_index], start_time_ns + offsets[source_index])) {
-        return absl::InternalError("Failed to seek a camera source to its requested initial position");
-      }
-    }
-  } else if (start_time_ns) {
-    for (GstElement* source : src_bins) {
-      if (!seek_element(source, start_time_ns)) {
-        return absl::InternalError("Failed to seek video source to the requested start time");
-      }
-    }
+  const auto cameras = recorded_camera_bins(pipeline);
+  for (size_t index = 0; index < cameras.size(); ++index) {
+    auto* camera = cameras[index];
+    const auto trim = camera_trim(config, cameras.size(), index);
+    if (!start_time_ns && !trim)
+      continue;
+    if (!seek_element(camera->bin, start_time_ns + trim))
+      return absl::InternalError("Failed to seek a camera source to its requested initial position");
   }
 
   bool has_standalone_file_audio = false;

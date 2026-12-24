@@ -28,6 +28,9 @@ absl::StatusOr<Plan> MakePlan(
     int requested_width,
     int requested_height,
     Position position,
-    Orientation flip = {});
+    Orientation flip = {},
+    // Both displays must fit on screen. If the nearest aspect candidate
+    // exceeds the output, take the candidate that fits the other dimension.
+    bool fit_output = false);
 bool ValidatePlan(const Plan& plan);
 } // namespace hm::scoreboard

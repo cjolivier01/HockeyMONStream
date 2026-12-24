@@ -103,6 +103,20 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# The text the scoreboard's four corners travel as, for the cropper and the stitcher.
+cc_library(
+    name = "polygon",
+    hdrs = ["ScoreboardPolygon.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "polygon_test",
+    srcs = ["ScoreboardPolygonTest.cpp"],
+    deps = [":polygon"],
+)
+
 cc_library(
     name = "rectangle",
     hdrs = ["ScoreboardRectangle.h"],
@@ -273,4 +287,205 @@ cc_library(
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = ["@gstreamer"],
+)
+
+cc_library(
+    name = "reading_cell",
+    hdrs = ["ReadingCell.h"],
+    include_prefix = INCLUDE_PREFIX,
+)
+
+cc_library(
+    name = "reading_fields",
+    srcs = ["ReadingFields.cpp"],
+    hdrs = ["ReadingFields.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":reading_cell", "//src/libs/runtime_worker:json", "@com_google_absl//absl/status:statusor"],
+)
+
+cc_library(
+    name = "reading_kernel_headers",
+    hdrs = ["ReadingKernel.h"],
+    include_prefix = INCLUDE_PREFIX,
+    deps = [":reading_cell", "//src/libs/gpu:vector_types"],
+)
+
+gpu_library(
+    name = "reading_kernel",
+    srcs = ["ReadingKernel.cu"],
+    deps = [":reading_kernel_headers"],
+)
+
+cc_library(
+    name = "readings",
+    srcs = ["Reading.cpp"],
+    data = ["//configs:scoreboard_layouts"],
+    hdrs = ["Reading.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":plan",
+        ":reading_fields",
+        ":reading_filter",
+        "//src/libs/runtime_worker:json",
+        ":reading_kernel",
+        ":reading_kernel_headers",
+        ":rectangle",
+        "//src/libs/common:baseline_config",
+        "//src/libs/common:runtime_console",
+        "//src/libs/gpu:image",
+        "//src/libs/gpu:runtime",
+        "//src/libs/program:gpu",
+        "@glib",
+        "@opencv_linux//:opencv",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "reading_gpu_test",
+    srcs = ["ReadingGpuTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":readings", "//src/libs/gpu:runtime", "@opencv_linux//:opencv", "@yaml-cpp"],
+)
+
+cc_test(
+    name = "reading_fields_test",
+    srcs = ["ReadingFieldsTest.cpp"],
+    deps = [":readings", "//src/libs/common:baseline_config", "//src/libs/runtime_worker:json", "@yaml-cpp"],
+)
+
+# What the reader publishes of its reads, on the CPU alone. The offline reader has the same filter in
+# //scripts, and both tests replay the recorded reads below.
+cc_library(
+    name = "reading_filter",
+    srcs = ["ReadingFilter.cpp"],
+    hdrs = ["ReadingFilter.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "reading_filter_vectors",
+    srcs = glob(["testdata/reading_filter/*.json"]),
+    visibility = ["//scripts:__pkg__"],
+)
+
+cc_test(
+    name = "reading_filter_test",
+    size = "small",
+    srcs = ["ReadingFilterTest.cpp"],
+    args = ["$(locations :reading_filter_vectors)"],
+    data = [":reading_filter_vectors"],
+    deps = [":reading_filter", "//src/libs/runtime_worker:json"],
+)
+
+cc_library(
+    name = "source_segment_clock",
+    srcs = ["SourceSegmentClock.cpp"],
+    hdrs = ["SourceSegmentClock.h"],
+    include_prefix = INCLUDE_PREFIX,
+    tags = ["nvidia-only"],
+    target_compatible_with = NVIDIA_ONLY,
+    visibility = ["//visibility:public"],
+    deps = ["//src/libs/dsbase:deepstream", "@gstreamer"],
+)
+
+cc_library(
+    name = "paused_layout_frame",
+    srcs = ["PausedLayoutFrame.cpp"],
+    hdrs = ["PausedLayoutFrame.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":camera_region", ":plan", ":rectangle", "//src/libs/common:runtime_console",
+        "//src/libs/gpu:runtime", "//src/libs/program:gpu", "//src/libs/runtime_worker:json",
+        "@com_google_absl//absl/cleanup", "@gstreamer", "@opencv_linux//:opencv", "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "paused_layout_frame_test",
+    srcs = ["PausedLayoutFrameTest.cpp"],
+    tags = ["manual", "requires-gpu"],
+    deps = [":paused_layout_frame", "//src/libs/runtime_worker:json", "@opencv_linux//:opencv"],
+)
+
+cc_library(
+    name = "layout_frame",
+    srcs = ["LayoutFrame.cpp", "LayoutFrameSource.cpp"],
+    hdrs = ["LayoutFrame.h", "LayoutFrameSource.h"],
+    linkopts = ["-lpng", "-ltiff"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":camera_region",
+        ":map_frame",
+        ":rectangle",
+        "//src/libs/common:status_macros",
+        "//src/libs/common:baseline_config",
+        "//src/libs/media:mp4_video_track",
+        "//src/libs/media:video_still",
+        "//src/libs/stitching:calibration_image_limits",
+        "//src/libs/stitching:stitching_core",
+        "//src/libs/stitching:rink_mask_input_store",
+        "@opencv_linux//:opencv",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "layout_frame_test",
+    srcs = ["LayoutFrameTest.cpp"],
+    deps = [":layout_frame", "//src/libs/media:test_mp4", "//src/libs/stitching:rink_mask_input_store", "@gstreamer", "@opencv_linux//:opencv"],
+)
+
+cc_library(
+    name = "layout_frame_eligibility",
+    srcs = ["LayoutFrameEligibility.cpp"],
+    hdrs = ["LayoutFrameEligibility.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":camera_config",
+        ":camera_region",
+        ":layout_frame",
+        ":map_frame",
+        "//src/libs/common:game_storage",
+        "//src/libs/common:status_macros",
+        "//src/libs/media:video_still",
+        "//src/libs/stitching:calibration_image_limits",
+        "//src/libs/stitching:stitching_core",
+        "//src/libs/stitching:rink_mask_input_store",
+        "@glib",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "layout_frame_eligibility_test",
+    srcs = ["LayoutFrameEligibilityTest.cpp"],
+    deps = [":layout_frame_eligibility", "//src/libs/media:test_mp4", "@opencv_linux//:opencv"],
+)
+
+cc_library(
+    name = "map_frame",
+    srcs = ["ScoreboardMapFrame.cpp"],
+    hdrs = ["LayoutRecording.h", "ScoreboardMapFrame.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/libs/common:config_path",
+        "//src/libs/common:game_storage",
+        "//src/libs/common:status_macros",
+        "//src/libs/media:mp4_video_track",
+        "//src/libs/media:stereo_frame_plan",
+        "//src/libs/media:video_still",
+        "//src/libs/stitching:game_config",
+        "//src/libs/stitching:remap_tiff",
+        "//src/libs/stitching:stitching_core",
+        "@opencv_linux//:opencv",
+        "@yaml-cpp",
+    ],
 )

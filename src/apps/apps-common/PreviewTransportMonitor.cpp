@@ -7,9 +7,17 @@
 
 namespace hm::preview {
 TransportMonitor::TransportMonitor(std::size_t frames, std::size_t events, std::size_t history)
-    : frames_(frames), history_(history), event_capacity_(events) {
+    : frames_(frames), history_(history), receiver_capacity_(history), event_capacity_(events) {
   if (!frames || !events || events > 65536)
     throw std::invalid_argument("Preview transport requires explicit nonzero frame/event capacities");
+}
+
+void TransportMonitor::ClearHistory() {
+  history_.Clear();
+  presented_.reset();
+  pending_handoff_sequence_ = 0;
+  confirmed_sequence_ = 0;
+  receiver_frames_.clear();
 }
 
 bool TransportMonitor::SetPeer(std::uint64_t peer) {
@@ -17,8 +25,7 @@ bool TransportMonitor::SetPeer(std::uint64_t peer) {
   if (!frames_.SetPeer(peer))
     return false;
   events_.clear();
-  history_.Clear();
-  presented_.reset();
+  ClearHistory();
   return true;
 }
 
@@ -26,8 +33,7 @@ void TransportMonitor::Recover() {
   std::lock_guard<std::mutex> lock(mutex_);
   frames_.DiscardPending();
   events_.clear();
-  history_.Clear();
-  presented_.reset();
+  ClearHistory();
 }
 
 bool TransportMonitor::ResetMediaEpoch() {
@@ -36,8 +42,7 @@ bool TransportMonitor::ResetMediaEpoch() {
     return false;
   frames_.ResetMediaEpoch();
   events_.clear();
-  history_.Clear();
-  presented_.reset();
+  ClearHistory();
   return true;
 }
 
@@ -47,8 +52,7 @@ bool TransportMonitor::Select(const std::string& channel, std::uint64_t operatio
     return false;
   frames_.DiscardPending();
   events_.clear();
-  history_.Clear();
-  presented_.reset();
+  ClearHistory();
   channel_ = channel;
   operation_ = operation;
   return true;
@@ -60,9 +64,11 @@ TransportFrames::Admission TransportMonitor::Admit(const FrameIdentityMeta* iden
   if (identity && identity->channel && !channel_.empty() && identity->channel == channel_ &&
       identity->operation == operation_)
     result = frames_.Admit(*identity);
-  if (result.accepted)
+  if (result.accepted) {
+    if (result.force_keyframe)
+      ClearHistory();
     ++counters_.admitted;
-  else
+  } else
     ++counters_.rejected_raw;
   return result;
 }
@@ -77,8 +83,7 @@ void TransportMonitor::KeyframeRequest(bool accepted) {
 void TransportMonitor::ProbeFailure() noexcept {
   std::lock_guard<std::mutex> lock(mutex_);
   frames_.DiscardPending();
-  history_.Clear();
-  presented_.reset();
+  ClearHistory();
   events_.clear();
   ++counters_.probe_failures;
 }
@@ -103,6 +108,7 @@ bool TransportMonitor::Encoded(GstBuffer* buffer) {
     // Unknown compressed output may be a decoder reference; no later delta
     // can be trusted until a newly requested IDR has crossed the RTP boundary.
     frames_.DiscardPending();
+    ClearHistory();
   }
   if (!frame) {
     ++counters_.rejected_encoded;
@@ -113,7 +119,7 @@ bool TransportMonitor::Encoded(GstBuffer* buffer) {
   return true;
 }
 
-bool TransportMonitor::Rtp(GstBuffer* buffer) {
+bool TransportMonitor::Rtp(GstBuffer* buffer, uint64_t* marker_sequence) {
   std::lock_guard<std::mutex> lock(mutex_);
   GstRTPBuffer rtp = GST_RTP_BUFFER_INIT;
   TransportFrames::Packet packet;
@@ -126,7 +132,10 @@ bool TransportMonitor::Rtp(GstBuffer* buffer) {
     gst_rtp_buffer_unmap(&rtp);
   } else {
     frames_.DiscardPending();
+    ClearHistory();
   }
+  if (packet.lost_reference)
+    ClearHistory();
   if (!packet.accepted) {
     ++counters_.rejected_rtp;
     return false;
@@ -135,6 +144,9 @@ bool TransportMonitor::Rtp(GstBuffer* buffer) {
   if (packet.completed) {
     ++counters_.packetized;
     history_.Record(*packet.completed);
+    if (marker_sequence) {
+      *marker_sequence = pending_handoff_sequence_ = packet.completed->sequence;
+    }
     Push({
         TransportEvent::Kind::kPacketized,
         *packet.completed,
@@ -145,18 +157,45 @@ bool TransportMonitor::Rtp(GstBuffer* buffer) {
   return true;
 }
 
-bool TransportMonitor::FilterRtp(GstBufferList* list) {
+bool TransportMonitor::FilterRtp(GstBufferList* list, uint64_t* marker_sequence) {
   if (!list || !gst_buffer_list_is_writable(list)) {
     ProbeFailure();
     return false;
   }
   for (guint index = 0; index < gst_buffer_list_length(list);) {
-    if (Rtp(gst_buffer_list_get(list, index)))
+    if (Rtp(gst_buffer_list_get(list, index), marker_sequence))
       ++index;
     else
       gst_buffer_list_remove(list, index, 1);
   }
   return gst_buffer_list_length(list) != 0;
+}
+
+void TransportMonitor::ConfirmHandoff(uint64_t marker_sequence) {
+  if (!marker_sequence)
+    return;
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (marker_sequence == pending_handoff_sequence_) {
+    confirmed_sequence_ = marker_sequence;
+    pending_handoff_sequence_ = 0;
+  }
+}
+
+std::optional<PacketFrame> TransportMonitor::ReceiverFrame(
+    const std::string& channel,
+    uint64_t operation,
+    std::optional<uint64_t> sequence) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (channel != channel_ || operation != operation_)
+    return {};
+  for (auto it = receiver_frames_.rbegin(); it != receiver_frames_.rend(); ++it) {
+    if (!sequence || it->sequence == *sequence) {
+      if (it->sequence <= confirmed_sequence_ && GST_CLOCK_TIME_IS_VALID(it->pair_pts))
+        return *it;
+      return {};
+    }
+  }
+  return {};
 }
 
 std::vector<TransportEvent> TransportMonitor::TakeEvents() {
@@ -183,6 +222,9 @@ std::optional<PacketFrame> TransportMonitor::Presented(const PacketFrame& receip
   if (result) {
     ++counters_.presented;
     presented_ = result;
+    if (receiver_frames_.size() == receiver_capacity_)
+      receiver_frames_.pop_front();
+    receiver_frames_.push_back(*result);
   } else
     ++counters_.rejected_presented;
   return result;
