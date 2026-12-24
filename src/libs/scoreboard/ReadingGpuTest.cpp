@@ -78,8 +78,11 @@ class Fixture {
   int width{}, height{};
   cudaStream_t stream{};
 };
-// The seven strokes of a numeral in a 24 x 44 cell.
-void Numeral(cv::Mat& board, int x, int y, int value) {
+// The strokes each numeral lights, one bit each: top, upper right, lower right, bottom, lower left, upper left,
+// middle.
+const int kStrokes[] = {63, 6, 91, 79, 102, 109, 125, 7, 127, 111};
+// The seven strokes of a numeral in a 24 x 44 cell, less those of `dead`, which never light.
+void Numeral(cv::Mat& board, int x, int y, int value, int dead = 0) {
   const std::array<cv::Vec4i, 7> strokes = {
       cv::Vec4i{4, 3, 19, 3},
       {20, 6, 20, 18},
@@ -88,9 +91,8 @@ void Numeral(cv::Mat& board, int x, int y, int value) {
       {3, 25, 3, 38},
       {3, 6, 3, 18},
       {4, 22, 19, 22}};
-  const int masks[] = {63, 6, 91, 79, 102, 109, 125, 7, 127, 111};
   for (int i = 0; i < 7; ++i)
-    if (masks[value] & (1 << i)) {
+    if (kStrokes[value] & ~dead & (1 << i)) {
       auto p = strokes[i];
       cv::line(board, {x + p[0], y + p[1]}, {x + p[2], y + p[3]}, cv::Scalar(25, 150, 245), 3);
     }
@@ -836,6 +838,230 @@ uint64_t FrameTime(int frame) {
 std::string Published(const Fixture& test, const char* field) {
   return test.reader->latest()->fields.at(field).value_or("unknown");
 }
+// A layout names the segments of a digit that never light. The kernel leaves them out of everything it measures
+// of the cell, so numerals that the working segments show alike read as one class: the code is the lowest of
+// them, and the decode gives a text for each.
+void DeadSegments() {
+  using hm::scoreboard::kBlank;
+  using hm::scoreboard::kUnreadable;
+  const auto mask = [](const std::string& letters) {
+    int dead = 0;
+    for (const char letter : letters)
+      dead |= 1 << (letter - 'a');
+    return dead;
+  };
+  // The numerals a digit with these dead segments shows like this one, lowest first, from the strokes drawn.
+  const auto shown_alike = [](int value, int dead) {
+    std::string numerals;
+    for (int other = 0; other < 10; ++other)
+      if (((kStrokes[other] ^ kStrokes[value]) & ~dead) == 0)
+        numerals += char('0' + other);
+    return numerals;
+  };
+  // A penalty clock in minutes and seconds whose three digits have these dead segments.
+  const auto row = [](const std::string& minutes, const std::string& tens, const std::string& ones) {
+    return R"({"schema":"hstream-scoreboard-layout-v1","name":"dead","size":[112,54],"fields":{)"
+           R"("home_penalty_1_clock":{"m:ss":{"digits":[[8,5,24,44],[48,5,24,44],[78,5,24,44]],)"
+           R"("dots":[[36,16,4,4],[36,36,4,4]],"dead_segments":[")" +
+        minutes + R"(",")" + tens + R"(",")" + ones + R"("]}}}})";
+  };
+  // The row showing these three numerals on digits with these dead segments.
+  const auto board = [](const std::array<int, 3>& values, const std::array<int, 3>& dead) {
+    cv::Mat image(54, 112, CV_8UC3, cv::Scalar::all(10));
+    const int cells[] = {8, 48, 78};
+    for (int i = 0; i < 3; ++i)
+      Numeral(image, cells[i], 5, values[i], dead[i]);
+    for (const int y : {16, 36})
+      image(cv::Rect(36, y, 4, 4)).setTo(cv::Scalar::all(230));
+    return image;
+  };
+  // Every text the row can be showing: one numeral of each digit's class, less seconds of 60 and more.
+  const auto texts = [&](const std::array<int, 3>& values, const std::array<int, 3>& dead) {
+    std::vector<std::string> result;
+    for (const char m : shown_alike(values[0], dead[0]))
+      for (const char t : shown_alike(values[1], dead[1]))
+        for (const char o : shown_alike(values[2], dead[2]))
+          if (t < '6')
+            result.push_back(std::string{m, ':', t, o});
+    return result;
+  };
+  // What the decode makes of the read: the field's value, or its alternatives.
+  const auto read_texts = [](const KernelRead& read) {
+    const auto observation = read.layout.Decode(0, read.codes, read.strengths);
+    const auto& value = observation.fields.at("home_penalty_1_clock");
+    if (value)
+      return std::vector<std::string>{*value};
+    const auto found = observation.alternatives.find("home_penalty_1_clock");
+    return found == observation.alternatives.end() ? std::vector<std::string>{} : found->second;
+  };
+  const auto joined = [](const std::vector<std::string>& values) {
+    std::string result;
+    for (const auto& value : values)
+      result += (result.empty() ? "" : " ") + value;
+    return result.empty() ? std::string("nothing") : result;
+  };
+  // The Dublin Iceland home penalty clock: the minutes have no upper left stroke, the tens of the seconds no
+  // middle bar, the ones no top bar. Every numeral in each position, beside 2, 4 and 5, which no other numeral
+  // shows like there. Then other sets: one segment, two, and all but b, c and f.
+  struct Set {
+    std::array<std::string, 3> dead;
+  };
+  for (const Set& set :
+       {Set{{"f", "g", "a"}}, Set{{"b", "e", "c"}}, Set{{"d", "ag", "ef"}}, Set{{"adeg", "g", "adeg"}}}) {
+    const std::array<int, 3> dead{mask(set.dead[0]), mask(set.dead[1]), mask(set.dead[2])};
+    const auto layout = row(set.dead[0], set.dead[1], set.dead[2]);
+    for (int position = 0; position < 3; ++position)
+      for (int value = 0; value < 10; ++value) {
+        std::array<int, 3> values{2, 4, 5};
+        values[position] = value;
+        const auto read = Classify(layout, board(values, dead));
+        const auto& digits = read.layout.fields.at("home_penalty_1_clock").front().digits;
+        const auto what = " for " + std::to_string(value) + " in position " + std::to_string(position) +
+            " with dead segments " + set.dead[0] + ", " + set.dead[1] + ", " + set.dead[2];
+        // The code of each cell is the lowest numeral of its class.
+        for (int i = 0; i < 3; ++i) {
+          const int lowest = shown_alike(values[i], dead[i]).front() - '0';
+          Check(
+              read.codes[digits[i]] == lowest,
+              "Code " + std::to_string(read.codes[digits[i]]) + " in position " + std::to_string(i) + what);
+        }
+        const auto expected = texts(values, dead);
+        // More than eight texts, or none that the format allows, are no read.
+        const auto allowed =
+            expected.size() > hm::scoreboard::kMaximumAlternatives ? std::vector<std::string>{} : expected;
+        Check(read_texts(read) == allowed, "Read " + joined(read_texts(read)) + ", expected " + joined(allowed) + what);
+      }
+  }
+  const auto dublin = row("f", "g", "a");
+  const std::array<int, 3> missing{mask("f"), mask("g"), mask("a")};
+  // The same boards read without the dead segments named: a 0 without its upper left stroke is no numeral.
+  const auto plain = row("", "", "");
+  Check(
+      read_texts(Classify(plain, board({0, 1, 6}, missing))).empty(),
+      "Read 0:16 with a stroke missing from each digit");
+  Check(read_texts(Classify(dublin, board({0, 1, 6}, missing))) == std::vector<std::string>{"0:16"}, "Lost 0:16");
+  // And a 7 without its top bar is a 1 for a reader that does not know: 1:17 reads 1:11.
+  Check(read_texts(Classify(plain, board({1, 1, 7}, missing))) == std::vector<std::string>{"1:11"}, "Expected 1:11");
+  Check(
+      read_texts(Classify(dublin, board({1, 1, 7}, missing))) == (std::vector<std::string>{"1:11", "1:17"}),
+      "Lost the alternatives of 1:17");
+  // A dead segment takes no part, lit or not: with its dead strokes drawn too, each digit reads as before.
+  for (const auto& values : {std::array<int, 3>{0, 2, 6}, std::array<int, 3>{4, 5, 8}, std::array<int, 3>{9, 3, 7}})
+    Check(
+        read_texts(Classify(dublin, board(values, {0, 0, 0}))) == texts(values, missing),
+        "A dead segment that is lit changed the read of " + joined(texts(values, missing)));
+  // Nor does a dead segment that is the brightest thing in its cell: each digit at half its light, with its dead
+  // stroke at full light. The working strokes are weighed against the strongest of them.
+  for (const auto& values : {std::array<int, 3>{0, 2, 6}, std::array<int, 3>{4, 5, 8}, std::array<int, 3>{9, 3, 7}}) {
+    cv::Mat image = board(values, missing) / 2;
+    const int cells[] = {8, 48, 78};
+    for (int i = 0; i < 3; ++i)
+      Numeral(image, cells[i], 5, 8, 127 & ~missing[i]);
+    for (const int y : {16, 36})
+      image(cv::Rect(36, y, 4, 4)).setTo(cv::Scalar::all(230));
+    Check(
+        read_texts(Classify(dublin, image)) == texts(values, missing),
+        "A dead segment brighter than the working ones changed the read of " + joined(texts(values, missing)));
+  }
+  // Where one colour fills the gaps of a digit, its strokes are read a second time by the colours that still
+  // tell them from the gaps. That read leaves the dead segments out as well: white digits on saturated red.
+  for (const auto& values : {std::array<int, 3>{0, 2, 6}, std::array<int, 3>{4, 5, 8}, std::array<int, 3>{9, 3, 7}}) {
+    cv::Mat image = board(values, missing), strokes, lamps;
+    cv::inRange(image, cv::Scalar(25, 150, 245), cv::Scalar(25, 150, 245), strokes);
+    cv::inRange(image, cv::Scalar::all(230), cv::Scalar::all(230), lamps);
+    image.setTo(cv::Scalar(60, 60, 240));
+    image.setTo(cv::Scalar::all(255), strokes | lamps);
+    Check(
+        read_texts(Classify(dublin, image)) == texts(values, missing),
+        "White digits on saturated red read " + joined(read_texts(Classify(dublin, image))) + ", expected " +
+            joined(texts(values, missing)));
+  }
+  // A whole digit beside them is read by all seven: an 8 without its top bar is no numeral there.
+  Check(
+      read_texts(Classify(row("", "", "a"), board({8, 4, 5}, {mask("a"), 0, 0}))).empty(),
+      "A digit with no dead segment read with a stroke missing");
+  // Not in the peak either. The middle bar alone, on a digit where it is dead, is no stroke of the digit: the
+  // cell is not a numeral, and its strength is that of its working segments, which are dark.
+  {
+    cv::Mat image(54, 112, CV_8UC3, cv::Scalar::all(10));
+    cv::line(image, {52, 27}, {67, 27}, cv::Scalar(25, 150, 245), 3);
+    const auto read = Classify(dublin, image);
+    const int tens = read.layout.fields.at("home_penalty_1_clock").front().digits[1];
+    Check(read.codes[tens] < 0, "A lit dead segment alone read as a numeral");
+    Check(read.Strength(tens) < 14 && read.Seen(tens) < 14, "A dead segment counts in its cell's strength");
+    const auto whole = Classify(plain, image);
+    Check(whole.Strength(tens) > 100, "Expected the middle bar to be the strength of a whole digit");
+  }
+  // On a board of red LEDs the strength in the camera's light leaves the dead segments out too.
+  {
+    auto red = dublin;
+    red.insert(1, R"("illumination":"red",)");
+    cv::Mat image(54, 112, CV_8UC3, cv::Scalar::all(0));
+    cv::line(image, {52, 27}, {67, 27}, cv::Scalar(30, 40, 240), 3);
+    const auto read = Classify(red, image);
+    const int tens = read.layout.fields.at("home_penalty_1_clock").front().digits[1];
+    Check(read.Strength(tens) < 14 && read.Seen(tens) < 14, "A dead segment counts in a red cell's strength");
+  }
+  // A neighbour's glow lights the two right strokes, which read as a 1. The class that holds 1 shows those
+  // strokes and no other, so the glow is blank for it too: the tens of a score with no top bar, which shows 1 and
+  // 7 alike, beside an 8 that stands directly right of it. With only b, c and g working, 0 shows like 1 as well,
+  // and the class is named by its 0.
+  const auto score = [](const std::string& dead, int ones) {
+    return R"({"schema":"hstream-scoreboard-layout-v1","name":"glow","size":[64,54],"fields":{"home_score":)"
+           R"({"number":{"digits":[[4,5,24,44],[)" +
+        std::to_string(ones) + R"(,5,24,44]],"dead_segments":[")" + dead + R"(",""]}}}})";
+  };
+  const auto home = [](const KernelRead& read) {
+    const auto observation = read.layout.Decode(0, read.codes, read.strengths);
+    const auto& value = observation.fields.at("home_score");
+    if (value)
+      return std::vector<std::string>{*value};
+    const auto found = observation.alternatives.find("home_score");
+    return found == observation.alternatives.end() ? std::vector<std::string>{} : found->second;
+  };
+  cv::Mat glow(54, 64, CV_8UC3, cv::Scalar::all(0));
+  Numeral(glow, 29, 5, 8);
+  glow(cv::Rect(21, 10, 6, 36)).setTo(cv::Scalar(12, 75, 122));
+  for (const char* dead : {"", "a", "adef"}) {
+    const auto read = Classify(score(dead, 29), glow);
+    const int tens = read.layout.fields.at("home_score").front().digits[0];
+    Check(read.codes[tens] == kBlank, std::string("Glow was not blank on a digit with dead segments \"") + dead + "\"");
+    Check(home(read) == std::vector<std::string>{"8"}, "Glow beside an 8 read " + joined(home(read)));
+  }
+  // The strokes themselves, with the 8 a little farther right, are a lit digit: 18, or 78 where 7 shows like 1.
+  cv::Mat lit(54, 64, CV_8UC3, cv::Scalar::all(0));
+  Numeral(lit, 4, 5, 1);
+  Numeral(lit, 34, 5, 8);
+  Check(home(Classify(score("", 34), lit)) == std::vector<std::string>{"18"}, "Lost a lit 1 beside an 8");
+  Check(
+      home(Classify(score("a", 34), lit)) == (std::vector<std::string>{"18", "78"}),
+      "Lost the alternatives of a lit 1 with no top bar");
+  Check(
+      home(Classify(score("adef", 34), lit)) == (std::vector<std::string>{"8", "18", "78"}),
+      "Lost the alternatives of a lit 1 where 0 and 7 show like it");
+  // The reader publishes nothing for alternatives it has no confirmed value for: one picture by itself.
+  {
+    Fixture test(dublin);
+    test.Set(board({1, 1, 7}, missing));
+    test.Still(Corners(board({1, 1, 7}, missing)), 0);
+    Check(!test.reader->latest()->fields.at("home_penalty_1_clock"), "Published one of two alternatives of a still");
+    // After 1:18 was read twice, the same picture is 1:17, the second after it.
+    test.reader->Reset();
+    test.Set(board({1, 1, 8}, missing));
+    const auto quad = Corners(board({1, 1, 8}, missing));
+    test.Observe(quad, 0);
+    test.Observe(quad, 100000000);
+    Check(Published(test, "home_penalty_1_clock") == "1:18", "Lost the 1:18 of two reads");
+    test.Set(board({1, 1, 7}, missing));
+    test.Observe(quad, 200000000);
+    Check(Published(test, "home_penalty_1_clock") == "1:17", "The reader did not take the second after 1:18");
+    const auto record = test.reader->latest()->JsonLine();
+    Check(
+        record.find(R"("home_penalty_1_clock":{"display":"1:17","milliseconds":77000})") != std::string::npos &&
+            record.find("1:11") == std::string::npos,
+        "A reading record is not a plain value: " + record);
+  }
+}
 // The reader reads more often than it publishes, and publishes what its reads agree on.
 void Recording() {
   const auto quad = Corners(TickBoard("12:35", 3));
@@ -1058,6 +1284,7 @@ int main(int argc, char** argv) {
       Containment();
       RedLight();
       Segments();
+      DeadSegments();
       Recording();
       return 0;
     }

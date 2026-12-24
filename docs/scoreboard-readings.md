@@ -209,6 +209,14 @@ across red digits. A board that omits the decimal point can use an implicit
 decimal when both colon dots are dark and a spare digit is blank.
 
 If a clock mapping is incomplete, the editor identifies the field and format
+A layout can name the segments of a digit that never light (step 7 of
+[Set up another board](#set-up-another-board)). The editor has no control for
+them: they are written in the layout's JSON. The desktop editor keeps them
+when such a layout is cloned, edited and saved. Each entry stays with its
+digit box: a box that is moved keeps it, a box that is removed takes it
+along, and a new box has none. The preview shows a dash for a field whose
+digits leave it between two values: one picture cannot tell them apart.
+
 even when a different field is selected. For example, an away penalty clock
 using `m:ss` needs three **Digit** boxes, then two **Lit separator** boxes,
 one for each dot of the colon. The message shows how many of each you mapped.
@@ -391,6 +399,21 @@ leading digit out still reads it as unlit: on the Dublin boards that begins
 at about 240 of 255.
 
 With a `clock_registration_radius`, the game clock's separator places the
+A digit can have segments that never light. A layout names them
+(`dead_segments`, step 7 below), and the reader leaves them out of everything
+it measures of that digit: which segment is the strongest, which are lit, and
+which numeral they make. The digit is read by the segments that work. Two
+numerals whose working segments are the same look alike on it: without its
+top bar a 7 is a 1, without its middle bar an 8 is a 0, without its upper
+left stroke a 9 is a 3. Such a digit reads as all the numerals it shows that
+way, and its field has a text for every choice of one of them, less the texts
+its format rules out, such as a clock with 80 seconds. One text left is a
+plain read. Two to eight are the read's alternatives, and
+[what is published](#what-is-published) says which of them counts. More than
+eight are no read. A neighbour's glow lights the two strokes of a 1, and a 1
+that such glow explains is taken for unlit: on a digit with dead segments
+that holds for every numeral that shows like a 1.
+
 whole board (step 5 below). Corners picked a few pixels off still move the
 small penalty digits at the edge of the board out of their boxes. Every other
 field that has a colon therefore looks for its own colon within 8 pixels of
@@ -445,6 +468,13 @@ At a due frame each field gets the value its reads confirm.
   The board is taken to be where the lamps last put it, however long ago,
   until they are found again or the reader starts over.
 
+- A read with alternatives counts for the one of them it repeats, in that
+  same sense: the value the field's reads confirmed in the last 460 ms, or,
+  on a clock in minutes and seconds, the second after that value. When none
+  repeats, or more than one, the read counts for nothing. Such a read keeps a
+  value and moves a clock on by a second, and starts nothing: not as the
+  first read either, so a still gives no value for such a field. No
+  alternative is published.
 ### What stays unknown
 
 A field is `null` at a due frame when its reads confirm no value there:
@@ -462,7 +492,11 @@ A field is `null` at a due frame when its reads confirm no value there:
   260 ms after its last confirmed second until its reads show it standing;
 - a field whose reads of a moving board do not repeat its value, and every
   field while the lamps are not found on a board that sits away from its
-  saved boxes.
+  saved boxes;
+- a field whose reads have alternatives and no confirmed value to choose by:
+  a clock first seen at a value that two numerals share, until the second
+  read of its next value that only one numeral gives, and a number for as
+  long as it shows such a value.
 
 Frames more than 260 ms apart confirm no number, and frames more than 460 ms
 apart no clock. A recording at three frames a second gives only its clocks in
@@ -488,6 +522,18 @@ to four tenths below the board. And for the first half second after the clock
 starts again, the reading can follow a tenth of a second late.
 
 The reader reports what the board showed and does not infer goal or penalty
+A digit with dead segments has limits of its own. A value that two numerals
+share is read only as the continuation of a value read before. When its reads
+stop for more than 460 ms, a clock stays unknown until it shows a value that
+only one numeral gives. Two alternatives one second apart both continue the
+clock, so neither counts: on a seconds digit without its lower left stroke,
+which shows 5 as 6 and 8 as 9, x:x6 is published for a quarter of a second
+as the second after x:x7, and the clock is then unknown until x:x4. A clock
+in tenths takes nothing from a read with alternatives. And a clock that is
+set by hand to a value that shows like the second after the one it left is
+published as that second until it changes again: where 7 shows as 1, a clock
+set from 1:18 to 1:11 reads 1:17.
+
 events. A wrong value that two reads agree on is published.
 
 ## Set up another board
@@ -534,6 +580,18 @@ recognizer.
    annotated copy with the sampled cells, and a field legend. Verify a running
    and stopped clock, both teams, and populated and dark penalty rows.
 
+7. A digit with a segment that never lights reads nothing for the numerals
+   that need it, and can read as another numeral: a 7 without its top bar is
+   a 1. Name such segments in the digit's format, one string for each digit
+   box in the order of `digits`: `"dead_segments": ["f", "g", "a"]`. The
+   letters are `a` for the top bar, `b` upper right, `c` lower right, `d` the
+   bottom bar, `e` lower left, `f` upper left and `g` the middle bar, each at
+   most once, and an empty string for a digit that is whole. A set that holds
+   every segment of some numeral is refused, because that numeral would look
+   like a dark digit: `b` and `c` together are the whole of a 1. Take the dead
+   segments from footage that shows several numerals in the position, and
+   check that the segment stays dark on every numeral that should light it.
+   [What one read gives](#what-one-read-gives) says how such a digit reads.
 For each read, the reader rectifies the board, measures the bright strokes and
 dark gaps, and accepts an exact seven-segment pattern with sufficient contrast.
 An invalid time, a lone colon, or competing interpretations give a null.
@@ -586,10 +644,12 @@ there. Its individually extracted frames remain usable for reading the board.
 Run `python3 scripts/read_scoreboard_test.py` for generated digit, clock,
 perspective, file-decode and timestamp regressions, and for what a recording
 with changing digits publishes. `python3 scripts/scoreboard_reading_filter_test.py`
-and `//src/libs/scoreboard:reading_filter_test` replay the same 15 recorded
+and `//src/libs/scoreboard:reading_filter_test` replay the same 18 recorded
 sequences of reads in `src/libs/scoreboard/testdata/reading_filter` and hold
 the same case for each rule above. `reading_gpu_test` also runs the kernel by
-itself for the registration flag, boxes at the board's edges and red boards.
+itself for the registration flag, boxes at the board's edges, red boards and
+digits with dead segments, on the boards and with the reads that
+`read_scoreboard_test.py` holds the offline reader to.
 
 The offline reference and the GPU reader resample a digit differently, so a
 position's brightness can differ by one between them, and now and then a

@@ -35,12 +35,44 @@ std::vector<int> Integers(const Json& array, size_t count, int low, int high) {
   }
   return result;
 }
-std::vector<int> Cells(const std::vector<Json>& items, size_t limit, bool dot, ReadingLayout* layout) {
+// The dead segments of each digit of a format, as glyph bits: one string of the letters a to g for each digit
+// box, in the order of the boxes, and an empty string for a digit that is whole. A numeral that lights no working
+// segment could not be told from a dark digit, so no set may hold every segment of one.
+std::vector<uint8_t> DeadSegments(const Json& value, size_t digits) {
+  if (!value.Has("dead_segments"))
+    return std::vector<uint8_t>(digits);
+  const auto entries = value.Get("dead_segments").Items();
+  Require(entries.size() == digits, "Dead segments need one entry for each digit");
+  std::vector<uint8_t> dead;
+  for (const auto& entry : entries) {
+    int segments = 0;
+    for (const char letter : entry.Text()) {
+      Require(
+          letter >= 'a' && letter <= 'g' && !((segments >> (letter - 'a')) & 1),
+          "Dead segments are the letters a to g, each at most once");
+      segments |= 1 << (letter - 'a');
+    }
+    for (int numeral = 0; numeral < 10; ++numeral)
+      Require(Glyph(numeral) & ~segments, "Dead segments leave a numeral with no working segment");
+    dead.push_back(static_cast<uint8_t>(segments));
+  }
+  return dead;
+}
+// `dead` has the dead segments of each item, for digits that have any. A box read with other dead segments is
+// another cell.
+std::vector<int> Cells(
+    const std::vector<Json>& items,
+    size_t limit,
+    bool dot,
+    ReadingLayout* layout,
+    const std::vector<uint8_t>* dead = nullptr) {
   Require(items.size() <= limit, "Too many cells in display");
   std::vector<int> indices;
   for (const auto& item : items) {
     auto a = Integers(item, 4, 0, 4096);
-    const ReadingCell cell{a[0], a[1], a[2], a[3], dot};
+    ReadingCell cell{a[0], a[1], a[2], a[3], dot};
+    if (dead)
+      cell.dead = (*dead)[indices.size()];
     Require(
         cell.w >= (dot ? 1 : 3) && cell.h >= (dot ? 1 : 5) && cell.x + cell.w <= layout->width &&
             cell.y + cell.h <= layout->height,
@@ -49,7 +81,8 @@ std::vector<int> Cells(const std::vector<Json>& items, size_t limit, bool dot, R
         cell.w <= 512 && cell.h <= 512 && (!dot || cell.w * cell.h <= 4096),
         "Scoreboard cell exceeds native sampling limit");
     auto found = std::find_if(layout->cells.begin(), layout->cells.end(), [&](const ReadingCell& c) {
-      return c.x == cell.x && c.y == cell.y && c.w == cell.w && c.h == cell.h && c.dot == cell.dot;
+      return c.x == cell.x && c.y == cell.y && c.w == cell.w && c.h == cell.h && c.dot == cell.dot &&
+          c.dead == cell.dead;
     });
     indices.push_back(found - layout->cells.begin());
     if (found == layout->cells.end()) {
@@ -67,8 +100,9 @@ absl::StatusOr<ReadingFormat> Format(
     ReadingLayout* layout) {
   ReadingFormat format;
   format.pattern = pattern;
-  const auto allowed = clock ? std::set<std::string>{"digits", "dots", "dark_dots", "blank_digits", "implicit_decimal"}
-                             : std::set<std::string>{"digits"};
+  const auto allowed = clock
+      ? std::set<std::string>{"digits", "dots", "dark_dots", "blank_digits", "implicit_decimal", "dead_segments"}
+      : std::set<std::string>{"digits", "dead_segments"};
   const auto keys = Keys(value);
   Require(std::includes(allowed.begin(), allowed.end(), keys.begin(), keys.end()), "Unknown display property");
   auto boxes = [&](const char* role) { return value.Has(role) ? value.Get(role).Items() : std::vector<Json>{}; };
@@ -99,7 +133,8 @@ absl::StatusOr<ReadingFormat> Format(
       return absl::InvalidArgumentError(message);
     }
   }
-  format.digits = Cells(digits, clock ? 4 : 3, false, layout);
+  const auto dead = DeadSegments(value, digits.size());
+  format.digits = Cells(digits, clock ? 4 : 3, false, layout, &dead);
   Require(!format.digits.empty(), "Display has no digits");
   int previous = -1;
   for (const int index : format.digits) {
@@ -156,7 +191,7 @@ void AnchorFields(const std::vector<std::string>& names, ReadingLayout* layout) 
           cell.anchor = anchor;
           const auto found = std::find_if(cells.begin(), cells.end(), [&](const ReadingCell& c) {
             return c.x == cell.x && c.y == cell.y && c.w == cell.w && c.h == cell.h && c.dot == cell.dot &&
-                c.anchor == cell.anchor;
+                c.dead == cell.dead && c.anchor == cell.anchor;
           });
           index = found - cells.begin();
           if (found == cells.end())
@@ -229,9 +264,27 @@ void BlankDimDigits(const ReadingFormat& format, const std::vector<uint8_t>& str
     if (dimmest < 256 && 2 * strengths[cell] < dimmest && 2 * seen[cell] < dimmest_seen)
       read[cell] = kBlank;
 }
-// Reads its own copy of the cells: what one format takes for blank, another need not.
-std::optional<std::string> Read(
+// What a format shows when its digits are these numerals, or nothing when the format rules that out: a clock whose
+// seconds are 60 or more.
+std::optional<std::string> Text(const ReadingFormat& format, const std::string& digits) {
+  const auto delimiter = format.pattern.find_first_of(":.");
+  if (delimiter == std::string::npos)
+    return std::to_string(std::stoi(digits));
+  // The digits that are lit end at the last position: the separator stands as far from their end as in the pattern.
+  const auto position = digits.size() - (format.digits.size() - delimiter);
+  const auto first = digits.substr(0, position), last = digits.substr(position);
+  const int seconds = std::stoi(format.pattern[delimiter] == ':' ? last : first);
+  if (seconds >= 60)
+    return std::nullopt;
+  return first + format.pattern[delimiter] + last;
+}
+// What one format reads: no text, one, or the several that digits with dead segments leave it between. A code
+// stands for its class, and every choice of one numeral of each class is a text unless the format rules it out.
+// More than kMaximumAlternatives texts are no read. Reads its own copy of the cells: what one format takes for
+// blank, another need not.
+std::vector<std::string> Read(
     const ReadingFormat& format,
+    const std::vector<ReadingCell>& boxes,
     std::vector<int8_t> cells,
     const std::vector<uint8_t>& strengths) {
   for (int i : format.dots)
@@ -245,28 +298,42 @@ std::optional<std::string> Read(
     if (cells[i] != kBlank)
       return {};
   const auto delimiter = format.pattern.find_first_of(":.");
-  std::string text;
+  // The numerals each lit position can hold, lowest first, from the first lit position on.
+  std::vector<std::string> choices;
   for (size_t i = 0; i < format.digits.size(); ++i) {
-    if (i == delimiter) {
-      if (text.empty())
-        return {};
-      text += format.pattern[i];
-    }
-    const int value = cells[format.digits[i]];
-    if (value == kBlank && text.empty())
+    if (i == delimiter && choices.empty())
+      return {};
+    const int cell = format.digits[i], value = cells[cell];
+    if (value == kBlank && choices.empty())
       continue;
     if (value < 0 || value > 9)
       return {};
-    text += char('0' + value);
+    const int numerals = NumeralClass(value, boxes[cell].dead);
+    choices.emplace_back();
+    for (int numeral = 0; numeral < 10; ++numeral)
+      if ((numerals >> numeral) & 1)
+        choices.back() += char('0' + numeral);
   }
-  if (text.empty())
+  if (choices.empty())
     return {};
-  if (delimiter == std::string::npos)
-    return std::to_string(std::stoi(text));
-  const auto position = text.find_first_of(":.");
-  const int seconds =
-      text[position] == ':' ? std::stoi(text.substr(position + 1)) : std::stoi(text.substr(0, position));
-  return seconds < 60 ? std::optional<std::string>(text) : std::nullopt;
+  std::vector<std::string> texts;
+  // Every choice of one numeral for each position, the last position turning fastest.
+  std::vector<size_t> chosen(choices.size(), 0);
+  while (true) {
+    std::string digits;
+    for (size_t i = 0; i < choices.size(); ++i)
+      digits += choices[i][chosen[i]];
+    if (auto text = Text(format, digits)) {
+      if (texts.size() == kMaximumAlternatives)
+        return {};
+      texts.push_back(std::move(*text));
+    }
+    size_t position = choices.size();
+    while (position > 0 && ++chosen[position - 1] == choices[position - 1].size())
+      chosen[--position] = 0;
+    if (position == 0)
+      return texts;
+  }
 }
 } // namespace
 
@@ -352,15 +419,22 @@ Observation ReadingLayout::Decode(
     auto& value = result.fields[key];
     if (cells_read.size() != cells.size() || strengths.size() != 2 * cells.size())
       continue;
+    // The texts of the one format that reads. Two formats that read are competing interpretations.
+    std::vector<std::string> texts;
     for (const auto& format : formats) {
-      if (auto candidate = Read(format, cells_read, strengths)) {
-        if (value) {
-          value.reset();
-          break;
-        }
-        value = std::move(candidate);
+      auto read = Read(format, cells, cells_read, strengths);
+      if (read.empty())
+        continue;
+      if (!texts.empty()) {
+        texts.clear();
+        break;
       }
+      texts = std::move(read);
     }
+    if (texts.size() == 1)
+      value = std::move(texts.front());
+    else if (!texts.empty())
+      result.alternatives[key] = std::move(texts);
   }
   return result;
 }

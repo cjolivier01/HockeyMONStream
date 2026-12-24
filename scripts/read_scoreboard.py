@@ -10,7 +10,7 @@ from scoreboard_reading_filter import ReadingFilter
 try:
     import cv2
     import numpy as np
-    from scoreboard_digits import Layout, clock_offset, field_offsets, read_fields, size_pair
+    from scoreboard_digits import Layout, clock_offset, field_offsets, read_candidates, size_pair
     from scoreboard_registration import clock_registration
 except ImportError as exc:
     raise SystemExit(f"read_scoreboard requires NumPy and OpenCV (python3-numpy and python3-opencv): {exc}") from exc
@@ -191,13 +191,14 @@ def inspect_image(path, board, layout):
         output.write(encoded.tobytes())
 
 
-def display_texts(fields):
-    """What each field shows, as the filter compares it: a number's digits or a clock's display."""
+def display_texts(candidates):
+    """What each field shows, as the filter compares it: a number's digits or a clock's display. A
+    field that does not read has None, and one that a read leaves between several values has the
+    texts of all of them."""
     texts = {}
-    for name, value in fields.items():
-        if isinstance(value, dict):
-            value = value["display"]
-        texts[name] = None if value is None else str(value)
+    for name, values in candidates.items():
+        shown = tuple(str(value["display"] if isinstance(value, dict) else value) for value in values)
+        texts[name] = None if not shown else shown[0] if len(shown) == 1 else shown
     return texts
 
 
@@ -241,11 +242,12 @@ def run(args):
                     return
                 # Where the game clock's cells are read, and whether its lamps were found there.
                 offset, registered = clock_registration(rectified, layout)
-                fields = read_fields(rectified, layout, offset=offset)
-            # A still is published as it reads.
+                candidates = read_candidates(rectified, layout, offset=offset)
+                # A still is published as it reads: a field left between several values has none.
+                fields = {name: values[0] if len(values) == 1 else None for name, values in candidates.items()}
             if time_ns is not None:
                 if frame is not None:
-                    reader.push(time_ns, display_texts(fields), offset, registered)
+                    reader.push(time_ns, display_texts(candidates), offset, registered)
                 if not due:
                     continue
                 fields = field_values(reader.publish(time_ns))

@@ -346,7 +346,13 @@ bool ReadingFilter::Wants(int64_t time_ns) const {
   return last_minute_ && time - *last_minute_ <= kModeMemory;
 }
 
-void ReadingFilter::Push(int64_t time_ns, const Values& values, int dx, int dy, bool registered) {
+void ReadingFilter::Push(
+    int64_t time_ns,
+    const Values& values,
+    int dx,
+    int dy,
+    bool registered,
+    const Alternatives& alternatives) {
   const Time time = time_ns;
   const auto apart = [](int64_t ax, int64_t ay, int64_t bx, int64_t by) {
     return std::max(std::abs(ax - bx), std::abs(ay - by)) > kMotion;
@@ -374,15 +380,30 @@ void ReadingFilter::Push(int64_t time_ns, const Values& values, int dx, int dy, 
     // Read at the layout's own position: useless when the board is known to be elsewhere.
     moved = position_ && apart(position_->first, position_->second, 0, 0);
   }
-  const auto read = [&](const std::string& name) -> const std::string* {
-    const auto value = values.find(name);
-    return value != values.end() && value->second ? &*value->second : nullptr;
+  // What a field read: its value, or of its alternatives the one text the field repeats, when there is one such
+  // text and no other.
+  const auto read = [&](const Field& field) -> const std::string* {
+    const auto value = values.find(field.name);
+    if (value != values.end() && value->second)
+      return &*value->second;
+    const auto choices = alternatives.find(field.name);
+    if (choices == alternatives.end())
+      return nullptr;
+    const std::string* repeated = nullptr;
+    for (const auto& text : choices->second) {
+      if (!field.Repeats(time, &text) || (repeated && *repeated == text))
+        continue;
+      if (repeated)
+        return nullptr;
+      repeated = &text;
+    }
+    return repeated;
   };
   // A read of a moving board is smeared: it counts only for a field whose value it repeats. A read that did not
   // find the lamps while the board is elsewhere counts for nothing. A field that is discarded has no value.
   const std::string* game_clock = nullptr;
   for (auto& field : fields_) {
-    const std::string* text = read(field.name);
+    const std::string* text = read(field);
     if (moved && !(registered && field.Repeats(time, text)))
       text = nullptr;
     if (field.name == "game_clock")

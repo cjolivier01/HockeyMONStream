@@ -379,7 +379,8 @@ absl::Status Reader::Read(const gpu::Image& image, uint64_t time, cudaStream_t s
     const int found = RegistrationFound(p.layout.registration) - RegistrationScores(p.layout.registration);
     registered = p.host_registration[found] != 0;
   }
-  p.filter.Push(static_cast<int64_t>(time), p.layout.Decode(time, p.host, p.host_strengths).fields, dx, dy, registered);
+  const auto read = p.layout.Decode(time, p.host, p.host_strengths);
+  p.filter.Push(static_cast<int64_t>(time), read.fields, dx, dy, registered, read.alternatives);
   return absl::OkStatus();
 }
 } // namespace hm::scoreboard

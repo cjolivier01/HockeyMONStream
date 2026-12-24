@@ -77,6 +77,10 @@ struct One {
   void Miss(int64_t ms, int64_t ns = 0) {
     filter.Push(At(ms, ns), {}, 0, 0, false);
   }
+  // A read that leaves the field between these texts.
+  void Between(int64_t ms, const std::vector<std::string>& texts, int64_t ns = 0) {
+    filter.Push(At(ms, ns), {}, 0, 0, false, {{name, texts}});
+  }
   // A read that found the game clock's lamps at this offset and gave no value.
   void RegisteredMiss(int64_t ms, int dx, int dy, int64_t ns = 0) {
     filter.Push(At(ms, ns), {}, dx, dy, true);
@@ -127,6 +131,9 @@ const Sequence kFromAMinute{{0, "1:00"}, {100, "1:00"}, {150, "59.9"}};
 // The recorded sequences, by name: a file that is missing fails the test.
 const std::vector<std::string> kVectorNames{
     "camera-shake.json",
+    "dead-segments-carried.json",
+    "dead-segments-first-sight.json",
+    "dead-segments-running.json",
     "period-end.json",
     "tenths-begin.json",
     "tenths-eights.json",
@@ -162,12 +169,20 @@ void ReplayRecordedReads(const std::string& path) {
   for (size_t i = 0; i < names.size(); ++i)
     fields[names[i]] = clocks[i].Dump() == "true";
   ReadingFilter filter(fields);
-  const auto values = [&](const Json& column) {
+  // A field's value is a text or null. What a read gave can also be a list of texts: its alternatives.
+  const auto values = [&](const Json& column, ReadingFilter::Alternatives* alternatives) {
     const auto items = column.Items();
     Check(items.size() == names.size(), path + ": expected a value for each field");
     Values result;
-    for (size_t i = 0; i < names.size(); ++i)
-      result[names[i]] = items[i].Dump() == "null" ? kNone : Text(items[i].Text());
+    for (size_t i = 0; i < names.size(); ++i) {
+      const auto text = items[i].Dump();
+      if (alternatives && text.front() == '[') {
+        for (const auto& choice : items[i].Items())
+          (*alternatives)[names[i]].push_back(choice.Text());
+        continue;
+      }
+      result[names[i]] = text == "null" ? kNone : Text(items[i].Text());
+    }
     return result;
   };
   const auto frames = document.Get("frames").Items();
@@ -184,14 +199,17 @@ void ReplayRecordedReads(const std::string& path) {
     if (read) {
       const auto offset = columns[2].Items();
       Check(offset.size() == 2, at + ": expected an offset of two");
+      ReadingFilter::Alternatives alternatives;
+      const auto raw = values(columns[1], &alternatives);
       filter.Push(
           time,
-          values(columns[1]),
+          raw,
           static_cast<int>(offset[0].Integer()),
           static_cast<int>(offset[1].Integer()),
-          columns[3].Integer() != 0);
+          columns[3].Integer() != 0,
+          alternatives);
     }
-    Equal(filter.Publish(time), values(columns[5]), at);
+    Equal(filter.Publish(time), values(columns[5], nullptr), at);
   }
 }
 
@@ -481,6 +499,190 @@ void CheckReadOfAMovingBoardCountsOnlyForWhatItRepeats() {
   for (const auto& [ms, expected] : stopped) {
     score.Registered(ms, "6", 5, 0);
     Equal(score.Shown(ms), expected, "The board moved and stopped, at " + std::to_string(ms) + " ms");
+  }
+}
+
+void CheckReadWithAlternativesCountsOnlyForWhatItRepeats() {
+  using Texts = std::vector<std::string>;
+  // A penalty clock whose last digit shows 1 and 7 alike: 1:58 is confirmed, and the read after it is 1:51 or 1:57.
+  // It counts for 1:57, the second after 1:58, and the reads after that for the 1:57 they repeat.
+  {
+    One field(true);
+    field.Reads({{0, "1:58"}, {100, "1:58"}});
+    field.Between(200, {"1:51", "1:57"});
+    Equal(field.Shown(200), "1:57", "The alternative one second below the confirmed clock");
+    // The clock stands at 1:57 for a minute: every read repeats it, and it stays published.
+    for (int64_t ms = 300; ms <= 60200; ms += 100) {
+      field.Between(ms, {"1:51", "1:57"});
+      Equal(field.Shown(ms), "1:57", "A standing clock read with alternatives, at " + std::to_string(ms) + " ms");
+    }
+    Equal(field.Shown(60460), "1:57", "A clock 260 ms after a read with alternatives confirmed it");
+    Equal(field.Shown(60460, 1), kNone, "A clock more than 260 ms after a read with alternatives confirmed it");
+    // The plain 1:56 follows the 1:57 those reads counted for.
+    field.Read(60300, "1:56");
+    Equal(field.Shown(60300), "1:56", "The second after a value carried by alternatives");
+  }
+  // The same texts in another order, and one of them twice, are the same alternatives.
+  for (const Texts& texts : {Texts{"1:57", "1:51"}, Texts{"1:51", "1:57", "1:57"}}) {
+    One field(true);
+    field.Reads({{0, "1:58"}, {100, "1:58"}});
+    field.Between(200, texts);
+    Equal(field.Shown(200), "1:57", "Alternatives in another order or with one repeated");
+  }
+  // Which alternative a read counts for, after 1:58 was confirmed at 100 ms.
+  struct Case {
+    Texts texts;
+    Text at_200, at_361;
+    const char* what;
+  };
+  const Case cases[] = {
+      // The confirmed value itself.
+      {{"1:52", "1:58"}, "1:58", "1:58", "The alternative that is the confirmed clock"},
+      // None repeats: the read counts for nothing, and 1:58 runs out 260 ms after its confirmation.
+      {{"1:51", "1:56"}, "1:58", kNone, "Alternatives of which none repeats"},
+      {{"1:59", "2:58"}, "1:58", kNone, "Alternatives above the confirmed clock"},
+      // More than one repeats, the value and the second after it: nothing says which.
+      {{"1:57", "1:58"}, "1:58", kNone, "Alternatives of which two repeat"},
+      {{"1:51", "1:57", "1:58"}, "1:58", kNone, "Three alternatives of which two repeat"},
+      // No texts at all.
+      {{}, "1:58", kNone, "A read with no alternative"},
+      // One text that repeats is a read of it, and one that does not counts for nothing.
+      {{"1:57"}, "1:57", "1:57", "A lone alternative that repeats"},
+      {{"1:51"}, "1:58", kNone, "A lone alternative that does not repeat"},
+  };
+  for (const auto& c : cases) {
+    One field(true);
+    field.Reads({{0, "1:58"}, {100, "1:58"}});
+    field.Between(200, c.texts);
+    Equal(field.Shown(200), c.at_200, c.what);
+    Equal(field.Shown(361), c.at_361, std::string(c.what) + ", 261 ms after the confirmation");
+  }
+  // A read that counts for nothing is a read without a value: the 1:51 a later plain read gives is not confirmed
+  // by the reads before it that were left between 1:51 and 1:57.
+  {
+    One field(true);
+    for (const int64_t ms : {0, 100, 200})
+      field.Between(ms, {"1:51", "1:57"});
+    field.Read(300, "1:51");
+    Equal(field.Shown(300), kNone, "A value confirmed by reads with alternatives that counted for nothing");
+    field.Read(400, "1:51");
+    Equal(field.Shown(400), "1:51", "The second plain read of a value");
+  }
+  // It starts nothing: not as the first read after a reset, which a plain read would be published as, and not
+  // however often it repeats itself.
+  {
+    One field(true);
+    for (int64_t ms = 0; ms <= 2000; ms += 100) {
+      field.Between(ms, {"1:51", "1:57"});
+      Equal(field.Shown(ms), kNone, "Alternatives with no confirmed value, at " + std::to_string(ms) + " ms");
+    }
+    // The value a first read published was not confirmed, and alternatives do not repeat it.
+    One first(true);
+    first.Read(0, "1:57");
+    first.Between(100, {"1:51", "1:57"});
+    Equal(first.Shown(260), "1:57", "A first read, 260 ms later");
+    Equal(first.Shown(260, 1), kNone, "A first read repeated by alternatives");
+  }
+  // The value was confirmed at most 460 ms before.
+  for (const int64_t ns : {0, 1}) {
+    One field(true);
+    field.Reads({{0, "1:58"}, {100, "1:58"}});
+    field.Between(560, {"1:51", "1:57"}, ns);
+    Equal(
+        field.Shown(560, ns), ns ? kNone : Text("1:57"), "Alternatives 460 ms and " + Ns(ns) + " after a confirmation");
+  }
+  // A value beside the alternatives is the read: the alternatives are not looked at.
+  {
+    ReadingFilter filter({{"game_clock", true}});
+    filter.Push(0, {{"game_clock", "1:58"}}, 0, 0, false);
+    filter.Push(100 * kMs, {{"game_clock", "1:58"}}, 0, 0, false);
+    filter.Push(200 * kMs, {{"game_clock", "1:56"}}, 0, 0, false, {{"game_clock", {"1:51", "1:57"}}});
+    filter.Push(300 * kMs, {{"game_clock", "1:56"}}, 0, 0, false, {{"game_clock", {"1:51", "1:57"}}});
+    Equal(filter.Publish(300 * kMs).at("game_clock"), "1:56", "A value beside alternatives");
+    // An empty value is none, and then the alternatives count.
+    ReadingFilter empty({{"game_clock", true}});
+    empty.Push(0, {{"game_clock", "1:58"}}, 0, 0, false);
+    empty.Push(100 * kMs, {{"game_clock", "1:58"}}, 0, 0, false);
+    empty.Push(200 * kMs, {{"game_clock", kNone}}, 0, 0, false, {{"game_clock", {"1:51", "1:57"}}});
+    Equal(empty.Publish(200 * kMs).at("game_clock"), "1:57", "Alternatives beside an empty value");
+  }
+  // A number has no value after it: its alternatives count for the confirmed number alone, which is then
+  // published for a second more.
+  {
+    One score(false);
+    score.Reads({{0, "7"}, {100, "7"}});
+    score.Between(200, {"1", "7"});
+    Equal(score.Shown(1200), "7", "A number repeated by alternatives, 1000 ms later");
+    Equal(score.Shown(1200, 1), kNone, "A number repeated by alternatives, after 1000 ms");
+    One other(false);
+    other.Reads({{0, "7"}, {100, "7"}});
+    other.Between(200, {"6", "8"});
+    Equal(other.Shown(1100), "7", "A number, 1000 ms after its confirmation");
+    Equal(other.Shown(1100, 1), kNone, "A number that alternatives one below and one above it repeated");
+  }
+  // Never in tenths: a clock that stands at 35.1 is not kept by reads left between 35.1 and 35.7, and they end
+  // its run of equal reads like reads without a value.
+  {
+    One field(true);
+    field.Reads(Standing("35.1", 300));
+    Equal(field.Shown(300), "35.1", "A standing clock in tenths");
+    for (const int64_t ms : {316, 332, 348})
+      field.Between(ms, {"35.1", "35.7"});
+    Equal(field.Shown(800), "35.1", "A standing clock, 500 ms after its last plain read");
+    Equal(field.Shown(801), kNone, "A standing clock in tenths kept by alternatives");
+    One broken(true);
+    Sequence reads;
+    for (int i = 0; i < 7; ++i)
+      reads.push_back({15 * i, "36.0"});
+    broken.Reads(reads);
+    broken.Between(100, {"36.0", "36.6"});
+    for (int i = 0; i < 7; ++i)
+      broken.Read(110 + 15 * i, "36.0");
+    Equal(broken.Shown(300), kNone, "14 equal reads around a read with alternatives");
+  }
+  // Nor against a clock held in tenths: 0:31 or 0:37 after a standing 37.0 counts for nothing.
+  {
+    One field(true);
+    field.Reads(Standing("37.0", 300));
+    field.Between(400, {"0:31", "0:37"});
+    field.Between(500, {"0:31", "0:37"});
+    Equal(field.Shown(500), "37.0", "Whole seconds with alternatives after tenths");
+  }
+  // A read of a moving board with alternatives counts for the one it repeats when it found the lamps, like a
+  // plain read of that value, and for nothing when it did not find them while the board is elsewhere.
+  {
+    ReadingFilter moving({{"home_penalty_1_clock", true}});
+    const char* name = "home_penalty_1_clock";
+    moving.Push(0, {{name, "1:58"}}, 0, 0, true);
+    moving.Push(100 * kMs, {{name, "1:58"}}, 0, 0, true);
+    moving.Push(200 * kMs, {}, 5, 0, true, {{name, {"1:51", "1:57"}}});
+    Equal(moving.Publish(200 * kMs).at(name), "1:57", "Alternatives read while the board moves");
+    ReadingFilter elsewhere({{"home_penalty_1_clock", true}});
+    elsewhere.Push(0, {{name, "1:58"}}, 9, 0, true);
+    elsewhere.Push(100 * kMs, {{name, "1:58"}}, 9, 0, true);
+    elsewhere.Push(200 * kMs, {}, 0, 0, false, {{name, {"1:51", "1:57"}}});
+    Equal(elsewhere.Publish(200 * kMs).at(name), "1:58", "Alternatives read where the board is not");
+    Equal(elsewhere.Publish(361 * kMs).at(name), kNone, "Alternatives read where the board is not, later");
+  }
+  // Each field by its own alternatives, and a name the filter does not have is ignored.
+  {
+    ReadingFilter filter({{"home_penalty_1_clock", true}, {"away_penalty_1_clock", true}});
+    const Values first{{"home_penalty_1_clock", "1:58"}, {"away_penalty_1_clock", "0:42"}};
+    filter.Push(0, first, 0, 0, false);
+    filter.Push(100 * kMs, first, 0, 0, false);
+    filter.Push(
+        200 * kMs,
+        {},
+        0,
+        0,
+        false,
+        {{"home_penalty_1_clock", {"1:51", "1:57"}},
+         {"away_penalty_1_clock", {"0:41", "0:47"}},
+         {"period", {"1", "7"}}});
+    Equal(
+        filter.Publish(200 * kMs),
+        {{"home_penalty_1_clock", "1:57"}, {"away_penalty_1_clock", "0:41"}},
+        "Two fields with alternatives");
   }
 }
 
@@ -1306,6 +1508,7 @@ const Case kCases[] = {
     {"WholeSecondsAreConfirmedByTheSameValueOrOneSecondMore",
      CheckWholeSecondsAreConfirmedByTheSameValueOrOneSecondMore},
     {"ReadOfAMovingBoardCountsOnlyForWhatItRepeats", CheckReadOfAMovingBoardCountsOnlyForWhatItRepeats},
+    {"ReadWithAlternativesCountsOnlyForWhatItRepeats", CheckReadWithAlternativesCountsOnlyForWhatItRepeats},
     {"UnregisteredReadIsDiscardedWhenTheBoardIsElsewhere", CheckUnregisteredReadIsDiscardedWhenTheBoardIsElsewhere},
     {"TenthsRunOnceThreeValuesAgree", CheckTenthsRunOnceThreeValuesAgree},
     {"SpellEndsAtItsLastRead", CheckSpellEndsAtItsLastRead},
@@ -1350,7 +1553,7 @@ int main(int argc, char** argv) {
   }
   std::sort(names.begin(), names.end());
   if (names != kVectorNames)
-    failure("RecordedReads", std::runtime_error("Expected the 15 recorded sequences as arguments"));
+    failure("RecordedReads", std::runtime_error("Expected the 18 recorded sequences as arguments"));
   for (int i = 1; i < argc; ++i) {
     try {
       ReplayRecordedReads(argv[i]);

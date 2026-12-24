@@ -13,6 +13,9 @@ VECTORS = Path(__file__).absolute().parent.parent / "src/libs/scoreboard/testdat
 # The recorded sequences, by name: a file that is missing fails the test.
 VECTOR_NAMES = [
     "camera-shake.json",
+    "dead-segments-carried.json",
+    "dead-segments-first-sight.json",
+    "dead-segments-running.json",
     "period-end.json",
     "tenths-begin.json",
     "tenths-eights.json",
@@ -56,6 +59,10 @@ class One:
     def miss(self, ms, ns=0):
         """A read that gave no value."""
         self.filter.push(self.at(ms, ns), {}, (0, 0), False)
+
+    def between(self, ms, texts, ns=0):
+        """A read that leaves the field between these texts."""
+        self.filter.push(self.at(ms, ns), {self.name: tuple(texts)}, (0, 0), False)
 
     def reads(self, *reads):
         """Reads as (ms, text) or (ms, text, ns). A text of None is a miss."""
@@ -328,6 +335,132 @@ class ReadingFilterTest(unittest.TestCase):
         for ms, expected in ((100, "5"), (200, "5"), (300, "6")):
             score.registered(ms, "6", (5, 0))
             self.assertEqual(score.shown(ms), expected, ms)
+
+    def test_read_with_alternatives_counts_only_for_what_it_repeats(self):
+        # A penalty clock whose last digit shows 1 and 7 alike: 1:58 is confirmed, and the read after it is
+        # 1:51 or 1:57. It counts for 1:57, the second after 1:58, and the reads after that for the 1:57
+        # they repeat.
+        field = clock((0, "1:58"), (100, "1:58"))
+        field.between(200, ("1:51", "1:57"))
+        self.assertEqual(field.shown(200), "1:57")
+        # The clock stands at 1:57 for a minute: every read repeats it, and it stays published.
+        for ms in range(300, 60300, 100):
+            field.between(ms, ("1:51", "1:57"))
+            self.assertEqual(field.shown(ms), "1:57", ms)
+        self.assertEqual(field.shown(60460), "1:57")
+        self.assertIsNone(field.shown(60460, 1))
+        # The plain 1:56 follows the 1:57 those reads counted for.
+        field.read(60300, "1:56")
+        self.assertEqual(field.shown(60300), "1:56")
+        # The same texts in another order, one of them twice, and as a list are the same alternatives.
+        for texts in (("1:57", "1:51"), ("1:51", "1:57", "1:57"), ["1:51", "1:57"]):
+            field = clock((0, "1:58"), (100, "1:58"))
+            field.filter.push(field.at(200), {field.name: texts}, (0, 0), False)
+            self.assertEqual(field.shown(200), "1:57", texts)
+
+        # Which alternative a read counts for, after 1:58 was confirmed at 100 ms, and what is published
+        # 261 ms after that confirmation.
+        for texts, at_200, at_361 in (
+            # The confirmed value itself.
+            (("1:52", "1:58"), "1:58", "1:58"),
+            # None repeats: the read counts for nothing, and 1:58 runs out 260 ms after its confirmation.
+            (("1:51", "1:56"), "1:58", None),
+            (("1:59", "2:58"), "1:58", None),
+            # More than one repeats, the value and the second after it: nothing says which.
+            (("1:57", "1:58"), "1:58", None),
+            (("1:51", "1:57", "1:58"), "1:58", None),
+            # No texts at all.
+            ((), "1:58", None),
+            # One text that repeats is a read of it, and one that does not counts for nothing.
+            (("1:57",), "1:57", "1:57"),
+            (("1:51",), "1:58", None),
+        ):
+            field = clock((0, "1:58"), (100, "1:58"))
+            field.between(200, texts)
+            self.assertEqual(field.shown(200), at_200, texts)
+            self.assertEqual(field.shown(361), at_361, texts)
+
+        # A read that counts for nothing is a read without a value: the 1:51 a later plain read gives is not
+        # confirmed by the reads before it that were left between 1:51 and 1:57.
+        field = One(True)
+        for ms in (0, 100, 200):
+            field.between(ms, ("1:51", "1:57"))
+        field.read(300, "1:51")
+        self.assertIsNone(field.shown(300))
+        field.read(400, "1:51")
+        self.assertEqual(field.shown(400), "1:51")
+
+        # It starts nothing: not as the first read after a reset, which a plain read would be published as,
+        # and not however often it repeats itself.
+        field = One(True)
+        for ms in range(0, 2100, 100):
+            field.between(ms, ("1:51", "1:57"))
+            self.assertIsNone(field.shown(ms), ms)
+        # The value a first read published was not confirmed, and alternatives do not repeat it.
+        first = clock((0, "1:57"))
+        first.between(100, ("1:51", "1:57"))
+        self.assertEqual(first.shown(260), "1:57")
+        self.assertIsNone(first.shown(260, 1))
+
+        # The value was confirmed at most 460 ms before.
+        for ns, expected in ((0, "1:57"), (1, None)):
+            field = clock((0, "1:58"), (100, "1:58"))
+            field.between(560, ("1:51", "1:57"), ns)
+            self.assertEqual(field.shown(560, ns), expected, ns)
+
+        # A number has no value after it: its alternatives count for the confirmed number alone, which is
+        # then published for a second more.
+        score = number((0, "7"), (100, "7"))
+        score.between(200, ("1", "7"))
+        self.assertEqual(score.shown(1200), "7")
+        self.assertIsNone(score.shown(1200, 1))
+        other = number((0, "7"), (100, "7"))
+        other.between(200, ("6", "8"))
+        self.assertEqual(other.shown(1100), "7")
+        self.assertIsNone(other.shown(1100, 1))
+
+        # Never in tenths: a clock that stands at 35.1 is not kept by reads left between 35.1 and 35.7, and
+        # they end its run of equal reads like reads without a value.
+        field = clock(*standing("35.1", 300))
+        self.assertEqual(field.shown(300), "35.1")
+        for ms in (316, 332, 348):
+            field.between(ms, ("35.1", "35.7"))
+        self.assertEqual(field.shown(800), "35.1")
+        self.assertIsNone(field.shown(801))
+        broken = clock(*((15 * i, "36.0") for i in range(7)))
+        broken.between(100, ("36.0", "36.6"))
+        broken.reads(*((110 + 15 * i, "36.0") for i in range(7)))
+        self.assertIsNone(broken.shown(300))
+        # Nor against a clock held in tenths: 0:31 or 0:37 after a standing 37.0 counts for nothing.
+        field = clock(*standing("37.0", 300))
+        field.between(400, ("0:31", "0:37"))
+        field.between(500, ("0:31", "0:37"))
+        self.assertEqual(field.shown(500), "37.0")
+
+        # A read of a moving board with alternatives counts for the one it repeats when it found the lamps,
+        # like a plain read of that value, and for nothing when it did not find them while the board is
+        # elsewhere.
+        name = "home_penalty_1_clock"
+        moving = ReadingFilter({name: True})
+        moving.push(0, {name: "1:58"}, (0, 0), True)
+        moving.push(100 * MS, {name: "1:58"}, (0, 0), True)
+        moving.push(200 * MS, {name: ("1:51", "1:57")}, (5, 0), True)
+        self.assertEqual(moving.publish(200 * MS)[name], "1:57")
+        elsewhere = ReadingFilter({name: True})
+        elsewhere.push(0, {name: "1:58"}, (9, 0), True)
+        elsewhere.push(100 * MS, {name: "1:58"}, (9, 0), True)
+        elsewhere.push(200 * MS, {name: ("1:51", "1:57")}, (0, 0), False)
+        self.assertEqual(elsewhere.publish(200 * MS)[name], "1:58")
+        self.assertIsNone(elsewhere.publish(361 * MS)[name])
+
+        # Each field by its own alternatives, and a name the filter does not have is ignored.
+        f = ReadingFilter({"home_penalty_1_clock": True, "away_penalty_1_clock": True})
+        first = {"home_penalty_1_clock": "1:58", "away_penalty_1_clock": "0:42"}
+        f.push(0, first, (0, 0), False)
+        f.push(100 * MS, first, (0, 0), False)
+        between = {"home_penalty_1_clock": ("1:51", "1:57"), "away_penalty_1_clock": ("0:41", "0:47")}
+        f.push(200 * MS, {**between, "period": ("1", "7")}, (0, 0), False)
+        self.assertEqual(f.publish(200 * MS), {"home_penalty_1_clock": "1:57", "away_penalty_1_clock": "0:41"})
 
     def test_unregistered_read_is_discarded_when_the_board_is_elsewhere(self):
         # Never registered: every read counts, whatever offset comes with it.

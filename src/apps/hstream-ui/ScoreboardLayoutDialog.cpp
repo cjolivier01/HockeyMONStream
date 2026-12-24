@@ -307,7 +307,7 @@ struct ScoreboardLayoutDialog::Editor {
   void cellList(int selected = 0);
   void selectCell();
   void storeRect(QRect box, bool append = false);
-  void updateGroup(QJsonArray values);
+  void updateGroup(QJsonArray values, int removed = -1);
   void schedulePreview();
   void recognize();
   void loadFiles();
@@ -555,7 +555,7 @@ void ScoreboardLayoutDialog::Editor::build() {
     auto boxes = cells();
     const auto index = cell->currentData().toInt();
     boxes.removeAt(index);
-    updateGroup(boxes);
+    updateGroup(boxes, index);
     cellList(std::min(index, int(boxes.size()) - 1));
   });
   QObject::connect(removeField, &QPushButton::clicked, dialog, [this] {
@@ -792,9 +792,26 @@ void ScoreboardLayoutDialog::Editor::selectCell() {
   canvas->setBoxes(fields, {fieldName(), format->currentText(), role->currentData().toString(), i}, title);
   loading = false;
 }
-void ScoreboardLayoutDialog::Editor::updateGroup(QJsonArray values) {
+// The selected group's boxes are now `values`, the box at `removed` gone when that is one of them.
+void ScoreboardLayoutDialog::Editor::updateGroup(QJsonArray values, int removed) {
   auto pattern = group();
   auto patterns = variants();
+  // A layout names a digit's dead segments in its JSON, one entry for each digit box: the editor has no control
+  // for them. An entry stays with its box. A box that is removed takes its entry with it, a new box has none, and
+  // the list goes when no digit is left with a dead segment.
+  if (role->currentData().toString() == "digits" && pattern.contains("dead_segments")) {
+    auto dead = pattern["dead_segments"].toArray();
+    if (removed >= 0 && removed < dead.size())
+      dead.removeAt(removed);
+    while (dead.size() < values.size())
+      dead.append(QString());
+    const bool any =
+        std::any_of(dead.begin(), dead.end(), [](const QJsonValue& entry) { return !entry.toString().isEmpty(); });
+    if (any)
+      pattern["dead_segments"] = dead;
+    else
+      pattern.remove("dead_segments");
+  }
   if (values.isEmpty())
     pattern.remove(role->currentData().toString());
   else

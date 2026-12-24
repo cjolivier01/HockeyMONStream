@@ -26,6 +26,11 @@ namespace hm::scoreboard {
 //   own position; it is discarded when the newest registered read since the reset put the board more than 3 pixels
 //   from there.
 // - A discarded field counts as read without a value.
+// - A digit with dead segments shows some numerals alike, and a read then leaves a field between several texts:
+//   its alternatives. Such a read counts for the one alternative it repeats, in the same sense: the value the
+//   field's reads confirmed, or for a clock in whole seconds the value one second below it, at most 460 ms ago.
+//   When none repeats, or more than one, the field counts as read without a value. So a read with alternatives
+//   keeps a value and moves a clock on by a second, and starts nothing: not as a first read either.
 //
 // Numbers (score, period, shots, player number)
 // - A value is confirmed when an earlier read, 95 to 260 ms before, had it too. It is published for 1,000 ms after
@@ -72,6 +77,8 @@ class ReadingFilter {
  public:
   // A value per field name, as the display's text. A field with no key or an empty optional has none.
   using Values = std::map<std::string, std::optional<std::string>>;
+  // The texts a read leaves a field between, per field name, for the fields it gives no value.
+  using Alternatives = std::map<std::string, std::vector<std::string>>;
 
   // True marks a clock, whose text is minutes:seconds or seconds.tenths with at most four digits on each side; any
   // other text is a read without a value. A field marked false is a number.
@@ -83,8 +90,14 @@ class ReadingFilter {
   // read tenths or at most 1:01.
   bool Wants(int64_t time_ns) const;
   // One read: what each field gave, the offset the kernel applied to the game clock's cells, and whether it found
-  // the clock's lamps there.
-  void Push(int64_t time_ns, const Values& values, int dx, int dy, bool registered);
+  // the clock's lamps there. A field without a value may have alternatives.
+  void Push(
+      int64_t time_ns,
+      const Values& values,
+      int dx,
+      int dy,
+      bool registered,
+      const Alternatives& alternatives = {});
   // Every field's value at this time, empty where the reads give none. What is published at a time depends only
   // on the reads pushed before it.
   Values Publish(int64_t time_ns) const;

@@ -19,6 +19,12 @@ Every field
   at the layout's own position; it is discarded when the newest registered read since the reset
   put the board more than MOTION pixels from there.
 - A discarded field counts as read without a value.
+- A digit with dead segments shows some numerals alike, and a read then leaves a field between
+  several texts: its alternatives. Such a read counts for the one alternative it repeats, in the
+  same sense: the value the field's reads confirmed, or for a clock in whole seconds the value one
+  second below it, at most CLOCK_CONFIRM_MAX ago. When none repeats, or more than one, the field
+  counts as read without a value. So a read with alternatives keeps a value and moves a clock on
+  by a second, and starts nothing: not as a first read either.
 
 Numbers (score, period, shots, player number)
 - A value is confirmed when an earlier read, CONFIRM_MIN to CONFIRM_MAX before, had it too. It is
@@ -337,8 +343,9 @@ class ReadingFilter:
         return self.last_minute is not None and t - self.last_minute <= MODE_MEMORY
 
     def push(self, t, raw, offset, registered):
-        """One read: raw maps field names to text or None, offset is the offset the kernel applied to
-        the game clock's cells, and registered says whether it found the clock's lamps there."""
+        """One read: raw maps field names to text, None, or a list or tuple of the texts the read
+        leaves the field between; offset is the offset the kernel applied to the game clock's cells,
+        and registered says whether it found the clock's lamps there."""
         while self.offsets and t - self.offsets[0][0] > CONFIRM_MAX:
             self.offsets.popleft()
         if registered:
@@ -356,6 +363,10 @@ class ReadingFilter:
         clock = None
         for name, field in self.fields.items():
             text = raw.get(name)
+            if text is not None and not isinstance(text, str):
+                # Of its alternatives, the one text the field repeats, when there is one and no other.
+                repeated = [choice for choice in dict.fromkeys(text) if field.repeats(t, choice)]
+                text = repeated[0] if len(repeated) == 1 else None
             if moved and not (registered and field.repeats(t, text)):
                 text = None
             if name == "game_clock":

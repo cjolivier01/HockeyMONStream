@@ -89,6 +89,41 @@ class LayoutInstallTest(unittest.TestCase):
         self.assertEqual(updated, custom)
         self.assertEqual(conflicts, ["clock_registration_radius"])
 
+    def test_upgrade_keeps_each_field_with_its_dead_segments(self):
+        # A field is taken whole from one side, so its digits and their dead segments stay together.
+        def clock(x, dead=None):
+            digits = [[x, 4, 10, 15], [x + 14, 4, 10, 15], [x + 26, 4, 10, 15]]
+            fmt = {"digits": digits, "dots": [[x + 11, 6, 2, 2], [x + 11, 12, 2, 2]]}
+            if dead is not None:
+                fmt["dead_segments"] = dead
+            return {"m:ss": fmt}
+
+        def arena(home, away):
+            return {**sample("Arena"), "fields": {"home_penalty_1_clock": home, "away_penalty_1_clock": away}}
+
+        base = arena(clock(20), clock(90))
+        # The package names dead segments on a row the administrator left alone: the row follows it.
+        local = arena(clock(20), clock(92))
+        incoming = arena(clock(20, ["f", "g", "a"]), clock(90))
+        updated, conflicts = merge_profile(base, local, incoming)
+        self.assertEqual(updated, arena(clock(20, ["f", "g", "a"]), clock(92)))
+        self.assertEqual(conflicts, [])
+        # The administrator's row keeps its boxes and its own dead segments, and takes the other row.
+        local = arena(clock(22, ["", "b", ""]), clock(90))
+        incoming = arena(clock(20), clock(94, ["e", "", ""]))
+        updated, conflicts = merge_profile(base, local, incoming)
+        self.assertEqual(updated, arena(clock(22, ["", "b", ""]), clock(94, ["e", "", ""])))
+        self.assertEqual(conflicts, [])
+        # Both changed one row: the local row stays as it is, without the package's dead segments.
+        local = arena(clock(22), clock(90))
+        incoming = arena(clock(20, ["f", "g", "a"]), clock(90))
+        updated, conflicts = merge_profile(base, local, incoming)
+        self.assertEqual(updated, local)
+        self.assertEqual(conflicts, ["home_penalty_1_clock"])
+        # What is merged is validated: dead segments that leave a numeral dark are refused.
+        with self.assertRaisesRegex(ValueError, "Dead segments leave a numeral with no working segment"):
+            merge_profile(base, base, arena(clock(20, ["bc", "", ""]), clock(90)))
+
     def test_fresh_package_publishes_all_shipped_profiles(self):
         source = SCRIPTS.parent / "configs/scoreboard-layouts"
         layouts = {p.stem: p.read_bytes() for p in source.glob("*.json")}
