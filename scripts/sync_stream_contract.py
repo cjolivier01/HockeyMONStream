@@ -1500,6 +1500,7 @@ def generate(root, *, native_revision=None, include_revision=True):
         "src/libs/common/RuntimeControlConfig.h",
         "src/apps/hstream-ui/ScoreboardCameraDialog.cpp",
         "src/libs/scoreboard/CameraConfig.cpp",
+        "src/libs/scoreboard/ScoreboardPlacement.h",
         "src/libs/stitching/VideoDiscovery.cpp",
         "src/libs/common/GameStorage.h",
         "src/libs/common/GameStorage.cpp",
