@@ -1,4 +1,4 @@
-{"note": "tv-14-1-p1 from 2131.6 s, one read every sixth frame for 9.4 s: the home penalty clock, whose last digit has no top bar and shows 1 and 7 alike, counts from 0:19 to 0:10. The reads of 0:17 and of 0:11 are 0:11 or 0:17, and each counts for the one that is the second after the value before it.",
+{"note": "tv-14-1-p1 from 2131.6 s, one read every sixth frame for 9.4 s: the home penalty clock, whose last digit has no top bar and shows 1 and 7 alike, counts from 0:20 down to 0:10. The reads of 0:17 and of 0:11 are 0:11 or 0:17, and each counts for the one that is the second after the value before it, then for the value it repeats.",
  "fields": ["game_clock", "home_penalty_1_clock"],
  "clock": [true, true],
  "columns": ["time_ns", "raw", "offset", "registered", "read", "published"],

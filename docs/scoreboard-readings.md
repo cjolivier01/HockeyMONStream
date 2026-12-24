@@ -857,22 +857,34 @@ each, each compared with the reference from 0.3 s before it to 0.11 s after.
 | Home score | 49,130 / 0 / 0 | 49,130 / 0 / 0 |
 | Away score | 49,130 / 0 / 0 | 49,130 / 0 / 0 |
 | Period | 42,399 / 0 / 8 | 42,399 / 0 / 8 |
-| Home penalty clock | 62 / 31 / 7,097 | not in the layout |
+| Home penalty clock | 62 / 31 / 7,097 | 7,184 / 0 / 6 |
 | Away penalty clock | not in the layout | never lit, never read |
 
 The eight period readings are the two around the first lit frame of each of
-the four times it lit. The reference has no value for the clock on 170
-readings, 15 moments at which a clock in tenths stops or starts; Program
-published a value on 169 of them. The clock showed tenths on 6,307 readings.
-From one reading to the next it stayed or fell by one or two tenths, except
-three times when it rose by one tenth, each right after the clock stopped
-(see [What stays unknown](#what-stays-unknown)).
+the four times it lit. The six of the home penalty clock are of that kind:
+the one or two around its first lit frame, three of the four times it lit,
+and one 0.2 s after it went dark, which the comparison still counts as lit.
+The reference has no value where it lit the other time, 1,842 s into the
+recording. It was published on 7,186 readings in four stretches and on none
+of the 41,936 at which it was dark. The five other fields were published as
+by the reader and the layout before this row was mapped, on every one of the
+49,130 readings.
+
+The reference has no value for the clock on 170 readings, 15 moments at
+which a clock in tenths stops or starts; Program published a value on 169 of
+them. The clock showed tenths on 6,307 readings. From one reading to the next
+it stayed or fell by one or two tenths, except three times when it rose by
+one tenth, each right after the clock stopped (see
+[What stays unknown](#what-stays-unknown)).
 
 At the default of one reading a second Program publishes every tenth of
 these readings. Of those 4,913 none was wrong, the clock was right on all
-4,894 the reference has a value for, and the period was not read on one. A
-run at that interval over 260 s at the end of period 1 published 260
-readings, none wrong and the clock read on every one.
+4,894 the reference has a value for, the period was not read on one, and the
+home penalty clock was right on 719 and not read on one. A run at that
+interval over 260 s at the end of period 1 published 260 readings, none wrong
+and the clock read on every one. Another over the 325 s around the second
+penalty published 325, none wrong, with the home penalty clock on all 308 at
+which its row was lit.
 
 The left end of the board lies where this game's stitch mixes the two
 cameras, whose pictures of it stand 6 pixels apart. The away score is the
