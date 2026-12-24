@@ -394,8 +394,9 @@ int main(int argc, char** argv) {
     // over itself, over the other one and over a setting that is neither, and a third layout over each of them.
     // The first pass never loads the game again and the second does after every save, so each of the eight is
     // made once over what Save Preset itself kept and once over what a load found: the first save of the first
-    // pass follows the load above, and the first of the second pass the last save of the first. Save Preset is
-    // enabled before a save exactly when the picked entry is not the stored one, and disabled after it.
+    // pass follows the load above, and the first of the second pass the last save of the first. Before a save
+    // Save Preset is enabled, and Play is given the picked entry, exactly when that is not the stored one; after
+    // it Save Preset is disabled.
     const std::pair<QString, QString> ownEntry{"managed:sharks-ice", "sharks-ice"},
         factoryEntry{"sharks-ice", "Sharks Ice"}, otherEntry{"vallco", "Vallco"};
     const auto twoConfig = root.filePath("games/two/_hockeymon/config.yaml").toStdString();
@@ -405,8 +406,10 @@ int main(int argc, char** argv) {
            {ownEntry, ownEntry, factoryEntry, factoryEntry, otherEntry, factoryEntry, ownEntry, otherEntry}) {
         layout->setCurrentIndex(layout->findData(choice));
         Check(
-            save->isEnabled() == (choice != stored),
-            "Save Preset did not tell the picked scoreboard layout entry from the stored one");
+            save->isEnabled() == (choice != stored) &&
+                HStreamWindowTestAccess::args(window).contains("--options=rink.scoreboard.readings.layout=" + choice) ==
+                    (choice != stored),
+            "Save Preset or Play did not tell the picked scoreboard layout entry from the stored one");
         Check(
             HStreamWindowTestAccess::save(window) &&
                 YAML::LoadFile(twoConfig)["rink"]["scoreboard"]["readings"]["layout"].as<std::string>() ==
