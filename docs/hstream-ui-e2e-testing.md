@@ -80,6 +80,12 @@ Focused checks: `QT_QPA_PLATFORM=offscreen HSTREAM_UI_TEST_PATHS_ONLY=1
 bazel-bin/src/apps/hstream-ui/hstream_ui_test` covers root switching and
 persistence, environment precedence, and multi-file selection/import/reopening.
 
+`HSTREAM_UI_TEST_RUNTIME_LOG_ONLY=1` ends the same test after
+`test_runtime_log_sideways_position`. A window whose last line before `show()`
+is wider than the runtime log has to open at the log's left edge with the
+newest line in view, stay there when more output arrives, keep a sideways
+position the reader chose, and be back at the left edge after Clear Log.
+
 For a genuinely fresh Calibration workflow, run the built `hstream_ui_test`
 directly with `HSTREAM_UI_E2E_CALIBRATION_COMPLETION_ONLY=1`,
 `HSTREAM_UI_E2E_FRESH_CALIBRATION=1` and
