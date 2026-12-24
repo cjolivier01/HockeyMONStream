@@ -2806,12 +2806,13 @@ Only the shared graph has that cropper, so only it selects. The standard ROCm
 CLI plays a Program launch on it when the run records telemetry, when its
 stitched output is rotated after stitching and when
 `HSTREAM_AMD_PROGRAM_RUNNER` asks for it, as before, and now also when the
-launch draws or reads a scoreboard nobody has chosen corners for: the overlay
-on or, with the overlay hidden, a reading layout in use; the scoreboard camera
-off; and `rink.scoreboard.perspective_polygon` null in the highest-ranked
-layer that sets it, native names included (`program/ProgramScoreboardConfig`,
-`ProgramScoreboardUnselected`). A null in a later layer over corners saved in
-an earlier one is routed too.
+launch draws or reads a scoreboard nobody has chosen corners for: the board
+itself drawn (the overlay on and `rink.scoreboard.display` at `real` or
+`both`) or a reading layout in use, with the overlay shown or hidden; the
+scoreboard camera off; and `rink.scoreboard.perspective_polygon` null in the
+highest-ranked layer that sets it, native names included
+(`program/ProgramScoreboardConfig`, `ProgramScoreboardUnselected`). A null in
+a later layer over corners saved in an earlier one is routed too.
 That launch stopped at startup before, on either runner. It is admitted as the
 default runner admits it: a stitched archive, rink framing, diagnostic
 drawing, a detector interval and the preview's Play and Rink layers are
@@ -2833,6 +2834,16 @@ scoreboard-position` with `runtime command failed:` and the command's own
 name, which the desktop's footer shows at once. Desktop Play records by
 default, so its footer normally reaches the shared graph.
 
+A launch that draws no board and reads none is not routed for the selector,
+whatever its corners. With **Hide scoreboard**
+(`rink.scoreboard.display: none`) and no layout it plays without a scoreboard
+on the runner it has otherwise, as it does with the overlay off: the shared
+cropper would be told to draw nothing and would ask nobody. Reading settings
+that do not resolve, the generated graphic without a layout among them, are
+not routed either: no runner plays them, and the one the launch has refuses
+them by their own message. `scoreboard_config_test` holds the answer for
+every display, with a layout and without, with the overlay on and off.
+
 What a launch gives the cropper depends on the state of the corners
 (`program/ScoreboardCropperProperties`):
 
@@ -2844,8 +2855,10 @@ What a launch gives the cropper depends on the state of the corners
   is switched off, it saves the four zeros instead and asks nobody; with
   `HSTREAM_PROGRAM_BATCH=1` it neither asks nor saves. A run that reads the
   board through a layout stops under either variable instead, with
-  `Scoreboard readings require saved scoreboard corners` (by the cropper's
-  code; not run).
+  `Scoreboard readings require saved scoreboard corners`. The four cases
+  were run on the cropper by itself in a CUDA build, a `PlayCropperPriv`
+  given the first frame of a game without corners; no AMD Program run was
+  made of the two that stop.
 - The four zeros go as they are and the overlay stays on, so that corners
   chosen later in the run are drawn. Only `show-scoreboard` off turns the
   overlay off.

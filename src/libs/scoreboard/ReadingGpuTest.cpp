@@ -258,6 +258,35 @@ void Registration() {
   read = Classify(head + R"("fields":{"game_clock":{)" + colon + rest, moved);
   Check(read.offsets.empty() && read.found == -1, "A layout without a radius has a registration scratch");
   Check(read.Field("game_clock") == "unknown", "A layout without a radius followed the board");
+  // A lone lamp places the game clock only where its format's spare digit shows no stroke. This clock has a
+  // colon, and in tenths the colon's lower lamp alone with the last digit dark. The board is 9 pixels right and
+  // 4 down. Showing 13.6 it is found by that lamp, a pixel farther right: a lamp 4 pixels wide fits two offsets
+  // alike, and the digit beside it takes a little from the nearer one. Showing 9:43 with one lamp of the colon
+  // lit, the spare digit shows the 3 where that lamp would place the board: the clock is not found, and does
+  // not read where the layout has it.
+  const std::string digits = "[8,5,24,44],[38,5,24,44],[78,5,24,44]";
+  const std::string partial =
+      R"({"schema":"hstream-scoreboard-layout-v1","name":"partial","size":[300,120],"clock_registration_radius":12,)"
+      R"("fields":{"game_clock":{"mm:ss":{"digits":[)" +
+      digits + R"(,[108,5,24,44]],"dots":[[65,16,4,4],[65,36,4,4]]},"ss.t":{"digits":[)" + digits +
+      R"(],"dots":[[65,36,4,4]],"dark_dots":[[65,16,4,4]],"blank_digits":[[108,5,24,44]]}}}})";
+  const auto shown = [&](const char* clock) {
+    cv::Mat image(120, 300, CV_8UC3, cv::Scalar::all(10));
+    for (int i = 0; i < 4; ++i)
+      if (clock[i] != ' ')
+        Numeral(image, 8 + 30 * i + 10 * (i / 2), 5, clock[i] - '0');
+    lamp(image, 65, 36, 235);
+    cv::Mat shifted;
+    const cv::Mat by = (cv::Mat_<double>(2, 3) << 1, 0, 9, 0, 1, 4);
+    cv::warpAffine(image, shifted, by, image.size());
+    return shifted;
+  };
+  read = Classify(partial, shown("136 "));
+  Placed(read, {10, 4}, true, "A tenths clock and its one lamp");
+  Check(read.Field("game_clock") == "13.6", "Lost the tenths clock that moved");
+  read = Classify(partial, shown(" 943"));
+  Placed(read, {0, 0}, false, "One lamp of a colon and a lit spare digit");
+  Check(read.Field("game_clock") == "unknown", "A clock with one lamp of its colon read");
 }
 // The registration keeps what it looks at on the board. A translation that takes a lamp's cell or a spare
 // digit's cell over an edge places nothing.

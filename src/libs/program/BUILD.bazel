@@ -847,7 +847,7 @@ cc_test(
     name = "scoreboard_config_test",
     srcs = ["ProgramScoreboardConfigTest.cpp"],
     args = ["$(location //configs:baseline.yaml)", "$(location //configs:ds_hockey_app_config.yaml)"],
-    data = ["//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml"],
+    data = ["//configs:scoreboard_layouts", "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml"],
     deps = [":scoreboard_config"],
 )
 

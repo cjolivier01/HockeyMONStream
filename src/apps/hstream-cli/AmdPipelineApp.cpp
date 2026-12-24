@@ -168,9 +168,9 @@ void Require(bool ok, const std::string& message) {
   if (!ok)
     throw Failure(absl::InvalidArgumentError(message));
 }
-// A Program launch whose scoreboard is drawn from corners nobody has saved
-// needs the selector. The shared cropper has it, and the default runner draws
-// saved corners only, so that launch plays on the shared graph.
+// A Program launch that draws or reads its scoreboard at corners nobody has
+// saved needs the selector. The shared cropper has it, and the default runner
+// draws saved corners only, so that launch plays on the shared graph.
 bool NeedsScoreboardSelector(
     const hm::program::AmdPipelineOptions& args,
     const hm::program::ProgramLaunchConfig& launch) {
@@ -1020,10 +1020,10 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
   const double rotation = Take(hm::program::ResolveCalibrationRotation(launch.configuration));
   // The shared graph's own launches: the streaming binary's, one that
   // HSTREAM_AMD_PROGRAM_RUNNER asks for, a run that records telemetry and a
-  // rotated output's. A launch whose scoreboard has no saved corners plays
-  // there too, for the selector alone, and is admitted as the default runner
-  // admits it: what a launch may ask for does not depend on the state of the
-  // scoreboard's corners.
+  // rotated output's. A launch that draws or reads a scoreboard without saved
+  // corners plays there too, for the selector alone, and is admitted as the
+  // default runner admits it: what a launch may ask for does not depend on
+  // the state of the scoreboard's corners.
   const bool shared = streaming_requested || !telemetry.directory.empty() || rotation != 0;
   bool streaming = shared || NeedsScoreboardSelector(args, launch);
   hm::publication::AdmitPipelineOutputs(encoding, !telemetry.directory.empty());
@@ -1100,7 +1100,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
             args.calibration_only ? LaunchStages::kStitching : LaunchStages::kProgram));
     output_config = Take(hm::program::ResolveProgramOutputConfig(launch.configuration));
     // Calibration retires scoreboard corners saved for the output it replaced.
-    // A launch that had them and has none now needs the selector after all.
+    // A launch that had them and draws or reads the board needs the selector
+    // after all.
     if (!streaming && NeedsScoreboardSelector(args, launch)) {
       streaming = true;
       Require(
