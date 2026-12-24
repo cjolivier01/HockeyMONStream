@@ -202,8 +202,10 @@ from there, so its boxes can sit a few pixels beside digits that read
 correctly. With radius 0, with no game clock mapped, or when the lamps were
 not found, the board is drawn at its saved place.
 
-Save the layout to reuse it across games. **Use as this rink’s default** assigns
-it to the selected rink. **Clear rink default** removes that assignment and keeps
+Save the layout to reuse it across games. The checkbox **Use as default for**,
+which ends with the selected rink's ID, assigns it to that rink. With no rink
+selected it reads **Use as rink default** and is disabled.
+**Clear rink default** removes that assignment and keeps
 your saved layouts, current draft and other rinks’ assignments. Use the
 rink default in a game to follow that assignment, or select another layout in
 the game to override it. The rink ID is `stitching.rink_config`. The shipped
