@@ -107,15 +107,25 @@ __device__ float segment(const float* light, int index) {
   }
   return best;
 }
-__device__ Strokes classify(const float* levels, bool dark) {
+// Whether a cell's dead segments leave this one out.
+__device__ bool dead_segment(int dead, int index) {
+  return (dead >> index) & 1;
+}
+// A cell's dead segments take no part: not in the peak, not in the two tests that separate lit strokes from
+// unlit ones, not in the comparison with the numerals. Numerals that the working segments show alike are one
+// class, and the digit returned is the lowest of them: with no dead segment, the numeral itself.
+__device__ Strokes classify(const float* levels, bool dark, int dead) {
   float peak = -1000;
   for (int i = 0; i < 7; ++i)
-    peak = fmaxf(peak, levels[i]);
+    if (!dead_segment(dead, i))
+      peak = fmaxf(peak, levels[i]);
   if (peak < 14)
     return {dark ? kBlank : kUnreadable, 0};
   int mask = 0;
   float weakest = 1, strongest = 0;
   for (int i = 0; i < 7; ++i) {
+    if (dead_segment(dead, i))
+      continue;
     const float strength = levels[i] / peak;
     if (strength >= .50f) {
       mask |= (1 << i);
@@ -123,10 +133,9 @@ __device__ Strokes classify(const float* levels, bool dark) {
     } else
       strongest = fmaxf(strongest, strength);
   }
-  constexpr int glyphs[] = {63, 6, 91, 79, 102, 109, 125, 7, 127, 111};
   if (strongest <= .44f && weakest - strongest >= .22f)
     for (int i = 0; i < 10; ++i)
-      if (mask == glyphs[i])
+      if (mask == (Glyph(i) & ~dead))
         return {i, weakest - strongest};
   return {kUnreadable, 0};
 }
@@ -348,12 +357,13 @@ __device__ bool placed(ReadingCell& cell, const int* offsets, int w, int h) {
   return true;
 }
 // A digit cell's strength, for the decode to compare with its neighbours: how
-// bright the strongest segment of its centre sample is, before the holes'
-// median is taken off.
-__device__ uint8_t cell_strength(const float* levels) {
+// bright the strongest working segment of its centre sample is, before the
+// holes' median is taken off.
+__device__ uint8_t cell_strength(const float* levels, int dead) {
   float peak = 0;
   for (int i = 0; i < 7; ++i)
-    peak = fmaxf(peak, levels[i]);
+    if (!dead_segment(dead, i))
+      peak = fmaxf(peak, levels[i]);
   return min(255, rounded(peak));
 }
 // The strengths of a board of red LEDs in the camera's light, from the pixels
@@ -384,7 +394,7 @@ __global__ void strength_kernel(
     levels[threadIdx.x] = segment(light, threadIdx.x);
   __syncthreads();
   if (threadIdx.x == 0)
-    seen[blockIdx.x] = cell_strength(levels);
+    seen[blockIdx.x] = cell_strength(levels, cell.dead);
 }
 // A cell's strength in the light it is read by, and in the camera's where that
 // is the same light.
@@ -454,7 +464,7 @@ __global__ void classify_kernel(
       s.dark_pixels = 0;
     clear_hist(s);
     if (sample == 0 && threadIdx.x == 0)
-      put_strength(strength, seen, blockIdx.x, cell_strength(s.levels));
+      put_strength(strength, seen, blockIdx.x, cell_strength(s.levels, cell.dead));
     for (int i = threadIdx.x; i < kPixels; i += blockDim.x) {
       add_rgb(s, s.rgb[i]);
       s.light[i] -= (s.middle[0] + s.middle[1]) * .5f;
@@ -466,7 +476,7 @@ __global__ void classify_kernel(
       s.levels[threadIdx.x] = segment(s.light, threadIdx.x);
     __syncthreads();
     if (threadIdx.x == 0)
-      s.primary = classify(s.levels, s.dark_pixels >= int(ceilf(.94f * (kPixels - 1))) + 1);
+      s.primary = classify(s.levels, s.dark_pixels >= int(ceilf(.94f * (kPixels - 1))) + 1, cell.dead);
     __syncthreads();
     if (s.primary.digit >= 0 && fmaxf(s.floor[0], fmaxf(s.floor[1], s.floor[2])) > 215) {
       if (threadIdx.x < 3)
@@ -484,7 +494,7 @@ __global__ void classify_kernel(
         s.levels[threadIdx.x] = segment(s.light, threadIdx.x);
       __syncthreads();
       if (threadIdx.x == 0) {
-        auto color = classify(s.levels, false);
+        auto color = classify(s.levels, false, cell.dead);
         if (color.digit != s.primary.digit)
           s.primary = {kUnreadable, 0};
         else
@@ -516,7 +526,9 @@ __global__ void classify_kernel(
     }
     if (first - second < .16f)
       digit = kUnreadable;
-    if (digit == 1 && edge_glow(board, w, cell))
+    // A neighbour's glow lights the two strokes of a 1. The class that holds 1 shows those strokes and no
+    // other, whatever else it holds, so the glow is taken for any of it.
+    if (digit >= 0 && ((NumeralClass(digit, cell.dead) >> 1) & 1) && edge_glow(board, w, cell))
       digit = kBlank;
     output[blockIdx.x] = digit;
   }

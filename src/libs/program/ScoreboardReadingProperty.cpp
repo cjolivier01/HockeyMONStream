@@ -2,6 +2,7 @@
 
 #include <yaml-cpp/yaml.h>
 #include "absl/strings/escaping.h"
+#include "absl/strings/str_cat.h"
 
 namespace hm::program {
 std::string EncodeReadingProperty(const scoreboard::ReadingSettings& settings) {
@@ -9,6 +10,14 @@ std::string EncodeReadingProperty(const scoreboard::ReadingSettings& settings) {
   payload["display"] = static_cast<int>(settings.display);
   payload["per_second"] = settings.per_second;
   payload["profile"] = settings.profile;
+  if (settings.teams) {
+    const auto put = [&](const char* side, const scoreboard::TeamLabel& label) {
+      payload["teams"][side]["name"] = label.name;
+      payload["teams"][side]["color"] = absl::StrCat("#", absl::Hex(label.rgb, absl::kZeroPad6));
+    };
+    put("home", settings.teams->home);
+    put("away", settings.teams->away);
+  }
   auto encoded = absl::Base64Escape(YAML::Dump(payload));
   while (!encoded.empty() && encoded.back() == '=')
     encoded.pop_back();
@@ -27,10 +36,15 @@ absl::StatusOr<scoreboard::ReadingSettings> DecodeReadingProperty(const std::str
     using Mode = scoreboard::DisplayMode;
     switch (result.display) {
       case Mode::kGenerated:
-      case Mode::kBoth:
+      case Mode::kBoth: {
         if (result.profile.empty())
           return absl::InvalidArgumentError("Generated scoreboard requires a layout");
+        auto teams = scoreboard::ReadScoreboardTeams(payload["teams"]);
+        if (!teams.ok())
+          return teams.status();
+        result.teams = std::move(*teams);
         break;
+      }
       case Mode::kReal:
       case Mode::kNone:
         break;

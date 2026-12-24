@@ -540,8 +540,8 @@ int main(int argc, char** argv) {
   const bool native_front_capture = capture_method == "native-gl-front";
 #ifdef HSTREAM_USE_HIP
   if (native_front_capture) {
-    std::cerr << "native-gl-front reads the renderer's front buffer through @capture-preview-frame, which the AMD "
-                 "runners do not answer yet: a ROCm build has the default screen capture alone\n";
+    std::cerr << "native-gl-front needs a @capture-preview-frame image of the Qt preview window's own size, which "
+                 "the AMD runners' capture does not write: a ROCm build has the default screen capture alone\n";
     return 2;
   }
 #endif

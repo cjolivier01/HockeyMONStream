@@ -7,6 +7,7 @@
 #include "src/apps/hstream-ui/ApplicationIdentity.h"
 #include "src/apps/hstream-ui/BackendOptions.h"
 #include "src/apps/hstream-ui/DetectorOptions.h"
+#include "src/apps/hstream-ui/ScoreboardTeamsDialog.h"
 #include "src/apps/hstream-ui/SourceCameraPlayer.h"
 
 #include <QtWidgets/QCheckBox>
@@ -365,7 +366,10 @@ class HStreamWindow : public QMainWindow {
   void failStitchingCalibration(const QString& message);
   void closeStitchingCalibrationDialog();
   void handleScoreboardSelectorOutput(const QString& line);
+  bool scoreboardGraphicSelected() const;
+  void chooseScoreboardTeams();
   QString scoreboardLayout() const;
+  QString resolvedScoreboardLayout(const QString& selection) const;
   void refreshScoreboardLayoutCatalog(const QString& selected);
   void updateScoreboardRinkLayout();
   void manageScoreboardLayouts();
@@ -1122,6 +1126,8 @@ class HStreamWindow : public QMainWindow {
   QDoubleSpinBox* scoreboard_scale_spin_{nullptr};
   double saved_scoreboard_scale_{};
   QComboBox* scoreboard_display_combo_{nullptr};
+  QPushButton* scoreboard_teams_button_{nullptr};
+  hm::ui::ScoreboardTeams scoreboard_teams_, saved_scoreboard_teams_;
   QComboBox* scoreboard_layout_combo_{nullptr};
   QSpinBox* scoreboard_reading_rate_spin_{nullptr};
   int saved_scoreboard_reading_rate_{};
@@ -1141,11 +1147,12 @@ class HStreamWindow : public QMainWindow {
   QString scoreboard_playback_frame_reason_;
   quint64 scoreboard_manage_pause_{0};
   QJsonObject scoreboard_catalog_;
+  bool scoreboard_game_catalog_{false};
   QString scoreboard_catalog_error_;
   // The text of each layout's own row in the Arena layout list, by what selects it: a bundled layout's identifier
   // or managed:<id>.
   std::map<QString, QString> scoreboard_layout_labels_;
-  QString saved_scoreboard_display_, saved_scoreboard_layout_;
+  QString saved_scoreboard_display_, saved_scoreboard_layout_, scoreboard_unlisted_layout_;
   struct ScoreboardFlipControl {
     const char* key;
     QCheckBox* check{};

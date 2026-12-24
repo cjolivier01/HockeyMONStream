@@ -26,7 +26,8 @@ struct ProgramScoreboardConfig {
   std::array<std::array<float, 2>, 4> polygon;
   std::string generation;
   int requested_width{}, requested_height{};
-  bool show_real{}, show_generated{};
+  bool show_real{};
+  std::optional<scoreboard::Teams> graphic_teams;
   // The settings those two sizes were resolved from: each size as configured,
   // pixels or "%N" of the output, and the scale as the number it parsed to.
   // The shared cropper resolves the sizes itself.
@@ -68,7 +69,11 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     bool layout_capture = false);
 // Reparameterize the existing homography over the fitted rectangle, preserving
 // all four source corners when the generated board needs part of the output.
-absl::Status FitCombinedScoreboardPlan(scoreboard::Plan& plan, scoreboard::Position position, double scale);
+absl::Status FitCombinedScoreboardPlan(
+    scoreboard::Plan& plan,
+    scoreboard::Position position,
+    double scale,
+    const scoreboard::Teams& teams);
 // Whether a launch draws or reads its scoreboard at corners nobody has chosen:
 // the board itself is drawn (the overlay on and `rink.scoreboard.display` real
 // or both) or a reading layout is in use, the scoreboard camera is off and the

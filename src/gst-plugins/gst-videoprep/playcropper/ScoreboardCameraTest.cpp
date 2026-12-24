@@ -115,10 +115,13 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
     hm::scoreboard::PausedLayoutFrame::SetRecordingOrigin(element, time);
   }
 
-  void ReadScore(hm::scoreboard::DisplayMode mode = hm::scoreboard::DisplayMode::kReal) {
+  void ReadScore(hm::scoreboard::DisplayMode mode = hm::scoreboard::DisplayMode::kReal, std::string home = "JETS") {
     const std::string profile = R"({"schema":"hstream-scoreboard-layout-v1","name":"test","size":[128,64],
         "fields":{"home_score":{"number":{"digits":[[88,8,24,44]]}}}})";
-    const auto value = hm::program::EncodeReadingProperty({mode, profile, 10});
+    hm::scoreboard::ReadingSettings settings{mode, profile, 10, std::nullopt};
+    if (mode == hm::scoreboard::DisplayMode::kGenerated || mode == hm::scoreboard::DisplayMode::kBoth)
+      settings.teams = hm::scoreboard::Teams{{std::move(home), 0x30ff20}, {"Oaks", 0xfbdb20}};
+    const auto value = hm::program::EncodeReadingProperty(settings);
     Check(SetProperty({"scoreboard-readings", value}), "Scoreboard reader rejected its layout");
   }
   const hm::scoreboard::Observation* Latest() const {
@@ -156,7 +159,7 @@ void CheckFullPanoramaInset(cudaStream_t stream) {
   source.Pixels(&arena);
   source.value->numFilled = 1;
   Cropper cropper(stream);
-  cropper.ReadScore(hm::scoreboard::DisplayMode::kBoth);
+  cropper.ReadScore(hm::scoreboard::DisplayMode::kBoth, "International Ice Hockey");
   Check(cropper.SetProperty({"scoreboard-perspective-polygon", "12,112,132,112,132,184,12,184"}), "Polygon rejected");
   unsigned index = 0;
   for (const bool full : {true, false}) {
@@ -195,6 +198,13 @@ void CheckFullPanoramaInset(cudaStream_t stream) {
       Check(
           real_end - real_left == width && graphic_end > graphic_left,
           "Real and generated boards must share the top row");
+      bool label_green = false;
+      for (int y = 0; y < 40; ++y)
+        for (int x = graphic_left; x < graphic_end; ++x) {
+          const auto* pixel = pixels.data() + (y * 320 + x) * 4;
+          label_green |= pixel[1] > pixel[0] + 60 && pixel[1] > pixel[2] + 60;
+        }
+      Check(label_green, "The cropper did not draw the configured team ink");
       const int gap = anchor == "upper-right" ? real_left - graphic_end : graphic_left - real_end;
       Check(gap >= 1 && gap <= 7, "Wrong gap between rendered boards");
       if (anchor == "upper-right")

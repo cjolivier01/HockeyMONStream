@@ -2019,7 +2019,8 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
           scoreboard->camera_region || scoreboard->generation == processor->generation(),
           "Scoreboard layout corners belong to a different output generation");
       reading_geometry = scoreboard;
-      if (scoreboard->show_generated) {
+      if (scoreboard->graphic_teams) {
+        settings.render.scoreboard_teams = &*reading_settings.teams;
         settings.render.scoreboard_position = scoreboard->position;
         settings.render.scoreboard_scale = scoreboard->scale;
       }
@@ -2492,7 +2493,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
         settings.scoreboard.reset();
       if (settings.scoreboard)
         settings.scoreboard_source = scoreboard_image;
-      if (reading_geometry && reading_geometry->show_generated)
+      if (settings.scoreboard_teams)
         settings.generated_scoreboard = scoreboard_reader->latest();
       if (output_rink_map && encoded_outputs[index])
         settings.rink_map = std::make_shared<const hm::draw_display::RinkMapFrame>(preview_boxes.RinkFrame(

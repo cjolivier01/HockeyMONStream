@@ -283,7 +283,7 @@ absl::Status PlayCropperPriv::RenderScoreboardCamera(
             scoreboard_flip_,
             scoreboard_display_ == scoreboard::DisplayMode::kBoth));
     if (scoreboard_display_ == scoreboard::DisplayMode::kBoth)
-      HM_RETURN_IF_ERROR(program::FitCombinedScoreboardPlan(plan, position, scoreboard_scale_));
+      HM_RETURN_IF_ERROR(program::FitCombinedScoreboardPlan(plan, position, scoreboard_scale_, *scoreboard_teams_));
     scoreboard_camera_plan_ = plan;
     scoreboard_camera_plan_position_ = position;
   }

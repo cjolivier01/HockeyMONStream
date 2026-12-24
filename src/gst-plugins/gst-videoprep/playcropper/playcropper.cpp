@@ -374,6 +374,7 @@ bool PlayCropperPriv::SetProperty(const Property& prop) {
     scoreboard_.reset();
     scoreboard_camera_plan_.reset();
     scoreboard_display_ = settings->display;
+    scoreboard_teams_ = settings->teams;
     scoreboard_reader_ = std::move(reader);
     return true;
   } else if (key == "scoreboard-camera") {
@@ -1349,9 +1350,7 @@ bool PlayCropperPriv::ShowRealScoreboard() const {
 }
 
 absl::Status PlayCropperPriv::AppendScorebug(int width, int height) {
-  if (!show_scoreboard_ || !scoreboard_reader_ || !scoreboard_reader_->latest() ||
-      (scoreboard_display_ != scoreboard::DisplayMode::kGenerated &&
-       scoreboard_display_ != scoreboard::DisplayMode::kBoth))
+  if (!show_scoreboard_ || !scoreboard_reader_ || !scoreboard_reader_->latest() || !scoreboard_teams_)
     return absl::OkStatus();
   int real_width = 0, real_height = 0;
   if (ShowRealScoreboard()) {
@@ -1366,6 +1365,7 @@ absl::Status PlayCropperPriv::AppendScorebug(int width, int height) {
   if (!draw_display::AppendScorebug(
           &player_overlay_commands_,
           *scoreboard_reader_->latest(),
+          *scoreboard_teams_,
           width,
           height,
           scoreboard_frame_position_,
@@ -1548,7 +1548,9 @@ absl::Status PlayCropperPriv::RenderScoreboard(
             true);
         if (!plan.ok())
           return plan.status();
-        HM_RETURN_IF_ERROR(program::FitCombinedScoreboardPlan(*plan, scoreboard_frame_position_, scoreboard_scale_));
+        HM_RETURN_IF_ERROR(
+            program::FitCombinedScoreboardPlan(
+                *plan, scoreboard_frame_position_, scoreboard_scale_, *scoreboard_teams_));
         width = plan->width;
         height = plan->height;
         scoreboard_pair_plan_ = *plan;

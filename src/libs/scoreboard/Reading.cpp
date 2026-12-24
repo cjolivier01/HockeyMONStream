@@ -1,6 +1,7 @@
 #include "hstream/src/libs/scoreboard/Reading.h"
 
 #include <glib.h>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <regex>
@@ -72,6 +73,28 @@ std::map<std::string, bool> Clocks(const ReadingLayout& layout) {
 }
 } // namespace
 
+absl::StatusOr<Teams> ReadScoreboardTeams(const YAML::Node& teams) {
+  Teams result{};
+  for (const char* side : {"home", "away"}) {
+    const auto path = std::string("rink.scoreboard.teams.") + side;
+    const auto team = teams && teams.IsMap() ? teams[side] : YAML::Node();
+    const auto name = team && team.IsMap() ? team["name"] : YAML::Node();
+    if (!name || !name.IsScalar() || !ValidTeamName(name.Scalar()))
+      return absl::InvalidArgumentError(
+          path +
+          ".name must be 1 to 24 ASCII characters, starting with a letter or "
+          "digit, using letters, digits or [ .&'()-], with no trailing space");
+    const auto color = team["color"];
+    if (!color || !color.IsScalar() || !ValidTeamColor(color.Scalar()))
+      return absl::InvalidArgumentError(path + ".color must be #RRGGBB");
+    auto& label = std::string_view(side) == "home" ? result.home : result.away;
+    label.name = name.Scalar();
+    const auto& hex = color.Scalar();
+    std::from_chars(hex.data() + 1, hex.data() + hex.size(), label.rgb, 16);
+  }
+  return result;
+}
+
 absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config) {
   try {
     const auto scoreboard = config["rink"]["scoreboard"];
@@ -98,6 +121,12 @@ absl::StatusOr<ReadingSettings> ResolveReadingSettings(const YAML::Node& config)
         return absl::InvalidArgumentError(
             "rink.scoreboard.readings.sample_ms is no longer read: remove it and set "
             "rink.scoreboard.readings.per_second, a whole number of readings a second");
+      if (result.display == DisplayMode::kGenerated || result.display == DisplayMode::kBoth) {
+        const auto teams = ReadScoreboardTeams(scoreboard["teams"]);
+        if (!teams.ok())
+          return teams.status();
+        result.teams = *teams;
+      }
       return result;
     };
     const auto selection = readings["layout"];
@@ -380,7 +409,8 @@ absl::Status Reader::Read(const gpu::Image& image, uint64_t time, cudaStream_t s
     const int found = RegistrationFound(p.layout.registration) - RegistrationScores(p.layout.registration);
     registered = p.host_registration[found] != 0;
   }
-  p.filter.Push(static_cast<int64_t>(time), p.layout.Decode(time, p.host, p.host_strengths).fields, dx, dy, registered);
+  const auto read = p.layout.Decode(time, p.host, p.host_strengths);
+  p.filter.Push(static_cast<int64_t>(time), read.fields, dx, dy, registered, read.alternatives);
   return absl::OkStatus();
 }
 } // namespace hm::scoreboard

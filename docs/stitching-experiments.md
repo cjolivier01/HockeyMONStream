@@ -633,7 +633,9 @@ cannot use their answer as the code stands. Its reader requires the image to
 have the Qt preview window's own size, which is what the NVIDIA capture
 writes. The AMD capture writes the preview's texture, or a level of its
 pyramid, at the picture's size. The option's size check or the AMD image's
-size has to change first, and the option has not been run on AMD.
+size has to change first, and the option has not been run on AMD. An AMD
+image of the window's size would still be the texture a draw presents and
+not the window's front buffer, which the option's report says it read.
 Success and failure
 both use ordinary dialog cancellation/close, wait for native process ownership
 to retire, and retain cleanup failures in the report. The test preserves
@@ -675,9 +677,10 @@ test with the dialog's reason.
 `native-gl-front` is the NVIDIA runner's: the option cannot use the AMD
 runners' answer to `@capture-preview-frame` as the code stands (above), so an
 AMD run uses the default capture, and a ROCm build of the test refuses
-`native-gl-front` at its start. Its message still gives the reason from before
-the AMD runners answered the command. The default capture asks the X server for the root window's pixels at
-the dialog's window, so an unattended AMD run needs two things of its display.
+`native-gl-front` at its start: its message says that the AMD capture does
+not write an image of the window's size. The default capture asks the X
+server for the root window's pixels at the dialog's window, so an unattended
+AMD run needs two things of its display.
 It must hold in its root window what clients draw, and its GL must
 take the preview's pictures: Xvfb does both where the software GL imports
 DMA-BUF pictures, and a rootless Xwayland keeps nothing in its root, where an

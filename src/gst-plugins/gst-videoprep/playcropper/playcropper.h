@@ -118,6 +118,7 @@ class PlayCropperPriv : public CustomAlgorithmBase {
   // How many frames in a row the reader has passed over because they are toned at its corners. The cropper says
   // when such a wait begins and, with this count, when the reader reads again.
   uint64_t scoreboard_frames_toned_{0};
+  std::optional<scoreboard::Teams> scoreboard_teams_;
   scoreboard::DisplayMode scoreboard_display_{scoreboard::DisplayMode::kReal}; // Legacy plugin clients.
 
   std::optional<scoreboard::CameraSessionConfig> scoreboard_camera_config_;

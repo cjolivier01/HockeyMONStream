@@ -203,6 +203,374 @@ void CheckDimDigits() {
       clock(four, five, three, {kUnreadable, 44, 40}, true) == "unknown",
       "An unused digit at half by the other was blank");
 }
+// A penalty clock in minutes and seconds and a score of two digits, with these further properties of each format.
+std::string DeadLayout(const std::string& clock, const std::string& score) {
+  return R"({"schema":"hstream-scoreboard-layout-v1","name":"Dead","size":[100,40],"fields":{)"
+         R"("home_penalty_1_clock":{"m:ss":{"digits":[[10,1,7,11],[20,1,7,11],[30,1,7,11]],)"
+         R"("dots":[[18,2,1,2],[18,7,1,2]])" +
+      clock + R"(}},"home_score":{"number":{"digits":[[50,1,7,11],[60,1,7,11]])" + score + "}}}}";
+}
+// A layout names the segments of a digit that never light: one string of the letters a to g for each digit box.
+void CheckDeadSegmentsOfALayout() {
+  const auto dead = [](const std::string& entries) { return R"(,"dead_segments":)" + entries; };
+  // The minutes' upper left, the middle of the seconds' tens and the top of the seconds' ones, as glyph bits.
+  const auto layout = ReadingLayout::Parse(DeadLayout(dead(R"(["f","g","a"])"), dead(R"(["","bdg"])")));
+  Check(layout.ok(), "Refused a layout with dead segments");
+  const auto masks = [&](const char* field) {
+    std::vector<int> result;
+    for (int cell : layout->fields.at(field).front().digits)
+      result.push_back(layout->cells[cell].dead);
+    return result;
+  };
+  Check(masks("home_penalty_1_clock") == std::vector<int>{32, 64, 1}, "Wrong dead segments for a clock's digits");
+  Check(masks("home_score") == std::vector<int>{0, 2 + 8 + 64}, "Wrong dead segments for a number's digits");
+  for (const auto& cell : layout->cells)
+    Check(!cell.dot || !cell.dead, "A separator has dead segments");
+  // Without the key, and with an empty string for every digit, a layout is the one it was before the key.
+  const auto plain = ReadingLayout::Parse(DeadLayout("", ""));
+  const auto whole = ReadingLayout::Parse(DeadLayout(dead(R"(["","",""])"), dead(R"(["",""])")));
+  Check(plain.ok() && whole.ok() && plain->cells.size() == whole->cells.size(), "Empty entries changed the cells");
+  for (size_t i = 0; i < plain->cells.size(); ++i) {
+    const auto &a = plain->cells[i], &b = whole->cells[i];
+    Check(
+        a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.dot == b.dot && a.anchor == b.anchor && !a.dead &&
+            !b.dead,
+        "Empty entries changed a cell");
+  }
+  // One entry for each digit box, each the letters a to g at most once.
+  struct Refused {
+    const char *entries, *message;
+  };
+  const char* count = "Dead segments need one entry for each digit";
+  const char* letters = "Dead segments are the letters a to g, each at most once";
+  const char* dark = "Dead segments leave a numeral with no working segment";
+  for (const Refused& refused :
+       {Refused{R"(["f","g"])", count},
+        Refused{R"(["f","g","a",""])", count},
+        Refused{R"([])", count},
+        Refused{R"(["h","",""])", letters},
+        Refused{R"(["A","",""])", letters},
+        Refused{R"(["a b","",""])", letters},
+        Refused{R"(["aa","",""])", letters},
+        Refused{R"(["aga","",""])", letters},
+        // Every segment of a numeral: of 1, of 2 and of 5. Its digit would look dark.
+        Refused{R"(["","bc",""])", dark},
+        Refused{R"(["","","abdeg"])", dark},
+        Refused{R"(["acdfg","",""])", dark},
+        Refused{R"(["abcdefg","",""])", dark},
+        // Not a list of strings.
+        Refused{R"("fga")", "Expected array"},
+        Refused{R"(null)", "Expected array"},
+        Refused{R"([1,2,3])", "Expected string"},
+        Refused{R"([["f"],"",""])", "Expected string"}}) {
+    const auto parsed = ReadingLayout::Parse(DeadLayout(dead(refused.entries), ""));
+    const std::string message(parsed.status().message());
+    Check(!parsed.ok(), (std::string("Accepted the dead segments ") + refused.entries).c_str());
+    Check(
+        message == std::string("Home penalty 1 clock (m:ss): ") + refused.message,
+        (std::string("The dead segments ") + refused.entries + " were refused with: " + message).c_str());
+  }
+  Check(
+      !ReadingLayout::Parse(DeadLayout("", dead(R"(["a"])"))).ok(), "Accepted a number with one entry for two digits");
+  // All but two segments can be dead while every numeral still lights one of the two.
+  Check(ReadingLayout::Parse(DeadLayout(dead(R"(["adefg","acdef",""])"), "")).ok(), "Refused b and c, or b and g");
+  // A box read with other dead segments is another cell: here the unused digit of a tenths format, which has
+  // none, on the box of a digit that has one. Two formats that agree on a box's dead segments share its cell.
+  const auto shared = ReadingLayout::Parse(
+      R"({"schema":"hstream-scoreboard-layout-v1","name":"Shared","size":[100,40],"fields":{"game_clock":{)"
+      R"("mm:ss":{"digits":[[30,1,7,11],[40,1,7,11],[52,1,7,11],[62,1,7,11]],"dots":[[49,3,1,2],[49,8,1,2]],)"
+      R"("dead_segments":["","g","","a"]},)"
+      R"("ss.t":{"digits":[[30,1,7,11],[40,1,7,11],[52,1,7,11]],"dots":[[49,10,1,2]],"blank_digits":[[62,1,7,11]],)"
+      R"("dead_segments":["","g",""]}}}})");
+  Check(shared.ok(), "Refused two formats with dead segments");
+  const auto& colon = shared->fields.at("game_clock").at(0);
+  const auto& tenths = shared->fields.at("game_clock").at(1);
+  Check(
+      colon.digits[1] == tenths.digits[1] && shared->cells[colon.digits[1]].dead == 64,
+      "Two formats that agree on a digit's dead segments do not share its cell");
+  Check(
+      colon.digits[3] != tenths.blank_digits[0] && shared->cells[colon.digits[3]].dead == 1 &&
+          shared->cells[tenths.blank_digits[0]].dead == 0 && shared->cells.size() == 4 + 3 + 1,
+      "A digit with a dead segment and an unused digit on its box are one cell");
+  // A field that follows a colon of its own keeps its digits' dead segments on the cells it reads.
+  auto anchored = Json::Parse(DeadLayout(dead(R"(["f","g","a"])"), ""));
+  auto fields = anchored.Get("fields");
+  fields.Set(
+      "game_clock",
+      Json::Parse(R"({"m:ss":{"digits":[[10,21,7,11],[20,21,7,11],[30,21,7,11]],"dots":[[18,23,1,2],[18,28,1,2]]}})"));
+  anchored.Set("fields", fields);
+  anchored.Set("clock_registration_radius", int64_t{4});
+  const auto followed = ReadingLayout::Parse(anchored.Dump());
+  Check(followed.ok() && followed->registration.local_count == 1, "Expected one row to follow its colon");
+  std::vector<int> kept;
+  for (int cell : followed->fields.at("home_penalty_1_clock").front().digits) {
+    Check(followed->cells[cell].anchor == 1, "A digit with dead segments left its row's anchor");
+    kept.push_back(followed->cells[cell].dead);
+  }
+  Check(kept == std::vector<int>{32, 64, 1}, "A row that follows its colon lost its dead segments");
+  // Such a row reads a box with other dead segments as another cell too: the last digit of its minutes and
+  // seconds, which has no top bar, and the unused digit of its tenths on the same box.
+  auto row = Json::Parse(
+      R"({"schema":"hstream-scoreboard-layout-v1","name":"Row","size":[100,60],)"
+      R"("clock_registration_radius":4,"fields":{}})");
+  Json board;
+  board.Set(
+      "game_clock",
+      Json::Parse(R"({"m:ss":{"digits":[[10,41,7,11],[20,41,7,11],[30,41,7,11]],"dots":[[18,43,1,2],[18,48,1,2]]}})"));
+  board.Set(
+      "home_penalty_1_clock",
+      Json::Parse(
+          R"({"mm:ss":{"digits":[[30,1,7,11],[40,1,7,11],[52,1,7,11],[62,1,7,11]],"dots":[[49,3,1,2],[49,8,1,2]],)"
+          R"("dead_segments":["","","","a"]},)"
+          R"("ss.t":{"digits":[[30,1,7,11],[40,1,7,11],[52,1,7,11]],"dots":[[49,10,1,2]],)"
+          R"("blank_digits":[[62,1,7,11]]}})"));
+  row.Set("fields", board);
+  const auto anchored_row = ReadingLayout::Parse(row.Dump());
+  Check(anchored_row.ok() && anchored_row->registration.local_count == 1, "Expected the row to follow its colon");
+  const auto& row_formats = anchored_row->fields.at("home_penalty_1_clock");
+  const int last = row_formats[0].digits[3], unused = row_formats[1].blank_digits[0];
+  Check(
+      last != unused && anchored_row->cells[last].dead == 1 && anchored_row->cells[unused].dead == 0 &&
+          anchored_row->cells[last].anchor == 1 && anchored_row->cells[unused].anchor == 1,
+      "A row that follows its colon reads a digit and an unused digit on its box as one cell");
+}
+// The layout rules that count boxes hold as they did for a layout without the key, and refuse what
+// scripts/scoreboard_layout_catalog.py refuses: read_scoreboard_test.py holds the same cases.
+void CheckDeadSegmentsBesideOtherLayoutRules() {
+  const auto refusal = [](const std::string& text) {
+    const auto parsed = ReadingLayout::Parse(text);
+    return parsed.ok() ? std::string("accepted") : std::string(parsed.status().message());
+  };
+  // An implicit decimal needs its blank digit on a box of its own, whatever is dead in the digit that has the
+  // box: with dead segments the digit is another cell than the blank digit, and still the same box.
+  const std::string boxes[] = {"[30,1,7,11]", "[40,1,7,11]", "[52,1,7,11]", "[62,1,7,11]"};
+  const auto implicit = [&](const std::string& blank, const std::string& dead) {
+    return R"({"schema":"hstream-scoreboard-layout-v1","name":"Implicit","size":[100,40],"fields":{"game_clock":{)"
+           R"("ss.t":{"digits":[)" +
+        boxes[0] + "," + boxes[1] + "," + boxes[2] + R"(],"dark_dots":[[49,3,1,2],[49,8,1,2]],"blank_digits":[)" +
+        blank + R"(],"implicit_decimal":true)" + dead + "}}}}";
+  };
+  const std::string separate = "Game clock (ss.t): Implicit decimal requires a separate blank digit";
+  for (const char* dead :
+       {"",
+        R"(,"dead_segments":["","",""])",
+        R"(,"dead_segments":["a","",""])",
+        R"(,"dead_segments":["","g",""])",
+        R"(,"dead_segments":["","","f"])",
+        R"(,"dead_segments":["a","g","f"])"}) {
+    for (int digit = 0; digit < 3; ++digit)
+      Check(
+          refusal(implicit(boxes[digit], dead)) == separate,
+          (std::string("A blank digit on the box of digit ") + std::to_string(digit) + " with " + dead + ": " +
+           refusal(implicit(boxes[digit], dead)))
+              .c_str());
+    Check(refusal(implicit(boxes[3], dead)) == "accepted", "Refused a blank digit on a box of its own");
+    Check(refusal(implicit(boxes[3] + "," + boxes[1], dead)) == separate, "One of two blank digits on a digit's box");
+    // A box is its place and its size: one pixel narrower than the first digit's, it is another box.
+    Check(refusal(implicit("[30,1,6,11]", dead)) == "accepted", "Refused a blank digit narrower than a digit's box");
+  }
+  // How many digits a number has is refused before what is dead in them.
+  const auto number = [](const std::string& digits, const std::string& dead) {
+    return R"({"schema":"hstream-scoreboard-layout-v1","name":"Number","size":[100,40],"fields":{"home_score":{)"
+           R"("number":{"digits":[)" +
+        digits + R"(],"dead_segments":)" + dead + "}}}}";
+  };
+  Check(refusal(number("", R"(["f"])")) == "Home score (number): Display has no digits", "A number without digits");
+  Check(
+      refusal(number("[10,1,7,11],[20,1,7,11],[30,1,7,11],[40,1,7,11]", R"(["","",""])")) ==
+          "Home score (number): Too many cells in display",
+      "A number of four digits with three entries");
+  // A box read with other dead segments is another cell of the 512 a layout may have. Each penalty clock here has
+  // four formats over the same four digit boxes and three lamps: 7 cells whole, 15 when each format names another
+  // dead segment. 35 rows are 245 cells, or 525.
+  const auto rows = [](int count, bool dead) {
+    std::string text = R"({"schema":"hstream-scoreboard-layout-v1","name":"Limit","size":[400,1000],"fields":{)";
+    for (int n = 0; n < count; ++n) {
+      const std::string y = std::to_string(2 + 12 * n), top = std::to_string(3 + 12 * n);
+      const std::string low = std::to_string(8 + 12 * n), point = "[[80," + std::to_string(10 + 12 * n) + ",2,2]]";
+      std::vector<std::string> digits;
+      for (int i = 0; i < 4; ++i)
+        digits.push_back("[" + std::to_string(10 + 12 * i) + "," + y + ",8,10]");
+      const std::string colon = "[[70," + top + ",2,2],[70," + low + ",2,2]]";
+      const auto format = [&](const char* pattern, int first, int size, const std::string& dots, char letter) {
+        std::string spec = std::string("\"") + pattern + "\":{\"digits\":[", entries;
+        for (int i = first; i < first + size; ++i) {
+          spec += (i > first ? "," : "") + digits[i];
+          entries += std::string(i > first ? "," : "") + "\"" + letter + "\"";
+        }
+        return spec + "],\"dots\":" + dots + (dead ? ",\"dead_segments\":[" + entries + "]" : "") + "}";
+      };
+      text += std::string(n ? "," : "") + "\"" + (n % 2 ? "away" : "home") + "_penalty_" + std::to_string(n / 2 + 1) +
+          "_clock\":{" + format("m:ss", 0, 3, colon, 'a') + "," + format("mm:ss", 0, 4, colon, 'd') + "," +
+          format("s.t", 0, 2, point, 'e') + "," + format("ss.t", 0, 3, point, 'f') + "}";
+    }
+    return text + "}}";
+  };
+  const auto whole = ReadingLayout::Parse(rows(35, false)), under = ReadingLayout::Parse(rows(34, true));
+  Check(whole.ok() && whole->cells.size() == 245, "Expected 245 cells for 35 whole rows");
+  Check(under.ok() && under->cells.size() == 510, "Expected 510 cells for 34 rows with dead segments");
+  Check(
+      refusal(rows(35, true)) == "Home penalty 18 clock (m:ss): Scoreboard profile exceeds 512 distinct cells",
+      ("35 rows with dead segments: " + refusal(rows(35, true))).c_str());
+}
+// A digit with dead segments shows some numerals alike: its code stands for all of them, and the field reads every
+// text they allow.
+void CheckDeadSegmentsLeaveAlternatives() {
+  using hm::scoreboard::kBlank;
+  using hm::scoreboard::kUnreadable;
+  using hm::scoreboard::NumeralClass;
+  using Texts = std::vector<std::string>;
+  // The class of a numeral, as the numerals it holds.
+  const auto numerals = [](int numeral, int dead) {
+    std::string result;
+    for (int other = 0; other < 10; ++other)
+      if ((NumeralClass(numeral, dead) >> other) & 1)
+        result += char('0' + other);
+    return result;
+  };
+  for (int numeral = 0; numeral < 10; ++numeral)
+    Check(numerals(numeral, 0) == std::string(1, char('0' + numeral)), "A whole digit shows two numerals alike");
+  // Without its top bar a 7 is a 1, without its middle bar an 8 is a 0, without its upper left stroke a 9 is a 3.
+  Check(numerals(1, 1) == "17" && numerals(7, 1) == "17" && numerals(8, 1) == "8", "Wrong classes without the top");
+  Check(
+      numerals(0, 64) == "08" && numerals(8, 64) == "08" && numerals(1, 64) == "1", "Wrong classes without the middle");
+  Check(numerals(3, 32) == "39" && numerals(9, 32) == "39" && numerals(4, 32) == "4", "Wrong classes without f");
+  // With only the two right strokes and the upper left one working, four numerals light all three.
+  Check(numerals(0, 1 + 8 + 16 + 64) == "0489" && numerals(3, 1 + 8 + 16 + 64) == "137", "Wrong classes with b, c, f");
+  for (int dead = 0; dead < 128; ++dead)
+    for (int numeral = 0; numeral < 10; ++numeral)
+      for (int other = 0; other < 10; ++other)
+        Check(
+            (((NumeralClass(numeral, dead) >> other) & 1) != 0) ==
+                (((hm::scoreboard::Glyph(numeral) ^ hm::scoreboard::Glyph(other)) & ~dead & 127) == 0),
+            "A class is not the numerals with the same working segments");
+
+  const auto dead = [](const std::string& entries) { return R"(,"dead_segments":)" + entries; };
+  const auto layout = ReadingLayout::Parse(DeadLayout(dead(R"(["f","g","a"])"), dead(R"(["adeg","adeg"])")));
+  Check(layout.ok(), "Cannot parse the layout with dead segments");
+  const auto& clock = layout->fields.at("home_penalty_1_clock").front();
+  const auto& score = layout->fields.at("home_score").front();
+  const size_t count = layout->cells.size();
+  const std::vector<uint8_t> even(2 * count, 100);
+  // What the two fields read when the clock's lamps are lit and the digits hold these codes.
+  const auto decode = [&](const std::vector<int8_t>& clock_codes, const std::vector<int8_t>& score_codes) {
+    std::vector<int8_t> codes(count, kBlank);
+    for (int dot : clock.dots)
+      codes[dot] = 1;
+    for (size_t i = 0; i < clock_codes.size(); ++i)
+      codes[clock.digits[i]] = clock_codes[i];
+    for (size_t i = 0; i < score_codes.size(); ++i)
+      codes[score.digits[i]] = score_codes[i];
+    return layout->Decode(7, codes, even);
+  };
+  // A field's value and its alternatives: one of the two is empty.
+  const auto reads = [&](const hm::scoreboard::Observation& read, const char* field, const Texts& expected) {
+    const auto& value = read.fields.at(field);
+    const auto alternatives = read.alternatives.count(field) ? read.alternatives.at(field) : Texts{};
+    if (expected.size() == 1)
+      return value == expected.front() && alternatives.empty();
+    return !value && alternatives == expected;
+  };
+  const char* penalty = "home_penalty_1_clock";
+  // Every digit in a class of one: a plain read, with no alternatives.
+  Check(reads(decode({2, 5, 9}, {}), penalty, {"2:59"}), "A clock whose digits have one numeral each has alternatives");
+  // The last digit is 1 or 7.
+  Check(reads(decode({1, 5, 1}, {}), penalty, {"1:51", "1:57"}), "Lost the alternatives of a 1 without a top bar");
+  // The tens are 0 or 8, and a clock has no 80 seconds: one text is left, and that is a plain read.
+  Check(reads(decode({1, 0, 5}, {}), penalty, {"1:05"}), "Kept seconds of 85, or lost 1:05");
+  // The minutes are 3 or 9.
+  Check(reads(decode({3, 0, 0}, {}), penalty, {"3:00", "9:00"}), "Lost the alternatives of a 3 without f");
+  // Every choice of one numeral for each digit, less what the format rules out, lowest first.
+  Check(
+      reads(decode({3, 0, 1}, {}), penalty, {"3:01", "3:07", "9:01", "9:07"}),
+      "Wrong alternatives for three digits with two numerals each");
+  // A code stands for its class whichever of its numerals it names, and the kernel names the lowest.
+  Check(
+      reads(decode({9, 8, 7}, {}), penalty, {"3:01", "3:07", "9:01", "9:07"}), "A class depends on the numeral named");
+  // Nothing else changes: an unreadable digit, a dark lamp, a blank digit after a lit one.
+  Check(reads(decode({1, kUnreadable, 1}, {}), penalty, {}), "Read a clock past an unreadable digit");
+  Check(reads(decode({1, 5, kBlank}, {}), penalty, {}), "Read a clock with a blank last digit");
+  Check(reads(decode({kBlank, 5, 1}, {}), penalty, {}), "Read a clock without its minutes");
+  // A number: with a, d, e and g dead a 5 is a 6, a 1 is a 3 or a 7, and a 0 is a 4, an 8 or a 9. A leading zero
+  // is no part of a number, and a blank leading digit is none either.
+  const char* home = "home_score";
+  Check(reads(decode({}, {kBlank, 5}), home, {"5", "6"}), "Wrong alternatives for a number of one lit digit");
+  Check(reads(decode({}, {kBlank, 1}), home, {"1", "3", "7"}), "Wrong alternatives for a class of three");
+  Check(
+      reads(decode({}, {0, 5}), home, {"5", "6", "45", "46", "85", "86", "95", "96"}),
+      "Lost a read of eight alternatives, or kept a leading zero");
+  // More than eight are no read: nine, and twelve.
+  Check(reads(decode({}, {1, 1}), home, {}), "Kept nine alternatives");
+  Check(reads(decode({}, {0, 1}), home, {}), "Kept twelve alternatives");
+  Check(reads(decode({}, {5, kBlank}), home, {}), "Read a number with a blank last digit");
+  // A field with alternatives has no value: nothing of them is in the record.
+  const auto read = decode({1, 5, 1}, {kBlank, 5});
+  Check(!read.fields.at(penalty) && !read.fields.at(home) && read.alternatives.size() == 2, "Expected two fields");
+  const auto record = Json::Parse(read.JsonLine());
+  Check(
+      record.Get("fields").Get(penalty).Dump() == "null" && record.Get("fields").Get(home).Dump() == "null" &&
+          record.Dump().find("1:57") == std::string::npos && record.Dump().find("alternatives") == std::string::npos,
+      "A record carries a read's alternatives");
+  // A dim leading digit is blank whatever class its code stands for: the tens of the score, a ninth as bright.
+  {
+    std::vector<int8_t> codes(count, kBlank);
+    std::vector<uint8_t> strengths(2 * count, 0);
+    codes[score.digits[0]] = 0;
+    codes[score.digits[1]] = 5;
+    for (const size_t light : {size_t{0}, count}) {
+      strengths[light + score.digits[0]] = 20;
+      strengths[light + score.digits[1]] = 180;
+    }
+    Check(
+        reads(layout->Decode(0, codes, strengths), home, {"5", "6"}), "A dim leading digit with a class was not blank");
+  }
+  // Two formats that both read are competing interpretations, also when one of them has alternatives.
+  const auto two = ReadingLayout::Parse(
+      R"({"schema":"hstream-scoreboard-layout-v1","name":"Two","size":[100,40],"fields":{"game_clock":{)"
+      R"("m:ss":{"digits":[[10,1,7,11],[20,1,7,11],[30,1,7,11]],"dots":[[18,2,1,2],[18,7,1,2]],)"
+      R"("dead_segments":["","","a"]},)"
+      R"("s.t":{"digits":[[20,1,7,11],[30,1,7,11]],"dots":[[28,10,1,2]]}}}})");
+  // Three digits and two lamps, then the tenths format's own lamp and its view of the last digit.
+  Check(two.ok() && two->cells.size() == 7, "Expected the last digit as two cells");
+  {
+    const auto& formats = two->fields.at("game_clock");
+    std::vector<int8_t> codes(two->cells.size(), kBlank);
+    const std::vector<uint8_t> level(2 * two->cells.size(), 100);
+    for (int dot : formats[0].dots)
+      codes[dot] = 1;
+    codes[formats[1].dots[0]] = 0;
+    codes[formats[0].digits[0]] = 2;
+    codes[formats[0].digits[1]] = 3;
+    codes[formats[0].digits[2]] = 1;
+    codes[formats[1].digits[1]] = 1;
+    auto minutes = two->Decode(0, codes, level);
+    Check(reads(minutes, "game_clock", {"2:31", "2:37"}), "One format with alternatives did not read");
+    codes[formats[1].dots[0]] = 1;
+    auto both = two->Decode(0, codes, level);
+    Check(reads(both, "game_clock", {}), "Two formats read, one of them with alternatives");
+  }
+  // A clock in tenths has no 60 seconds either. A whole tens digit that reads 6 gives no value. One without its
+  // lower left stroke shows 5 and 6 alike, and the 5 alone is left: a plain read.
+  for (const bool whole : {true, false}) {
+    const auto seconds = ReadingLayout::Parse(
+        std::string(R"({"schema":"hstream-scoreboard-layout-v1","name":"Tenths","size":[100,40],"fields":{)") +
+        R"("game_clock":{"ss.t":{"digits":[[10,1,7,11],[20,1,7,11],[30,1,7,11]],"dots":[[28,10,1,2]])" +
+        (whole ? "" : dead(R"(["e","",""])")) + "}}}}");
+    Check(seconds.ok() && seconds->cells.size() == 4, "Cannot parse a clock in tenths");
+    const auto& format = seconds->fields.at("game_clock").front();
+    const std::vector<uint8_t> level(2 * seconds->cells.size(), 100);
+    const auto tens = [&](int8_t code) {
+      std::vector<int8_t> codes(seconds->cells.size(), kBlank);
+      codes[format.dots[0]] = 1;
+      codes[format.digits[0]] = code;
+      codes[format.digits[1]] = 3;
+      codes[format.digits[2]] = 2;
+      return seconds->Decode(0, codes, level);
+    };
+    Check(reads(tens(5), "game_clock", {"53.2"}), "Lost 53.2, or left it between 53.2 and 63.2");
+    Check(reads(tens(6), "game_clock", whole ? Texts{} : Texts{"53.2"}), "Kept 63 seconds in tenths, or lost 53.2");
+  }
+}
 // A game clock, then nine penalty clocks, each with a colon, in the order given.
 std::string PenaltyLayout(const std::vector<int>& order, const char* radius) {
   std::string text = R"({"schema":"hstream-scoreboard-layout-v1","name":"Rows","size":[100,200],)";
@@ -385,12 +753,53 @@ void CheckSettings() {
   const auto path = dir / "arena,=layout.json";
   std::ofstream(path) << kLayout;
   board["readings"]["layout"] = "file://" + dir.string() + "/arena%2C%3Dlayout.json";
+  const auto missing_teams = ResolveReadingSettings(config).status();
+  board["teams"] = YAML::Clone(baseline->values["rink"]["scoreboard"]["teams"]);
   options = ResolveReadingSettings(config);
   // The interval's former key, beside a layout read from a file.
   const std::string former = "rink.scoreboard.readings.sample_ms", rate = "rink.scoreboard.readings.per_second";
   const auto names = [](const absl::Status& status, const std::string& key) {
     return !status.ok() && status.message().find(key) != absl::string_view::npos;
   };
+  Check(names(missing_teams, "rink.scoreboard.teams.home.name"), "Generated display accepted missing team labels");
+  Check(
+      options.ok() && options->teams && options->teams->home.name == "HOME" && options->teams->away.name == "AWAY" &&
+          options->teams->home.rgb == 0xf0f7ff && options->teams->away.rgb == 0xf0f7ff,
+      "The shipped graphic changed its team labels or colors");
+  for (const char* side : {"home", "away"}) {
+    const auto path = std::string("rink.scoreboard.teams.") + side;
+    auto team = board["teams"][side];
+    const auto original = YAML::Clone(team);
+    for (const char* name :
+         {"",
+          "-Bears",
+          " Jets",
+          "Jets ",
+          "Ice,Bears",
+          "A/B",
+          "A=B",
+          "A;B",
+          "A\nB",
+          "Städt",
+          "0123456789012345678901234"}) {
+      team["name"] = name;
+      Check(names(ResolveReadingSettings(config).status(), path + ".name"), "Accepted an invalid team name");
+    }
+    team["name"] = "O'Brien & Sons (U18)-AAA";
+    for (const char* color : {"#abc", "FFFFFF", "#zz0000", "#ffffff00", "#123456 "}) {
+      team["color"] = color;
+      Check(names(ResolveReadingSettings(config).status(), path + ".color"), "Accepted an invalid team color");
+    }
+    team.remove("color");
+    Check(names(ResolveReadingSettings(config).status(), path + ".color"), "Accepted a missing team color");
+    team["color"] = "#00eAfF";
+    const auto custom = ResolveReadingSettings(config);
+    Check(
+        custom.ok() && custom->teams &&
+            (std::string_view(side) == "home" ? custom->teams->home : custom->teams->away).rgb == 0x00eaff,
+        "A 24-character name or mixed-case color did not resolve");
+    team = original;
+  }
   board["readings"]["sample_ms"] = 1000;
   const auto file_layout = ResolveReadingSettings(config).status();
   board["readings"].remove("sample_ms");
@@ -402,6 +811,7 @@ void CheckSettings() {
   board["readings"]["layout"] = "file://another-host/path";
   Check(!ResolveReadingSettings(config).ok(), "Accepted remote file URI");
   board["display"] = "real";
+  board.remove("teams"); // Real and hidden displays can still read without team settings.
   board["readings"]["layout"] = YAML::Node();
   Json catalog, profiles, rinks;
   catalog.Set("version", int64_t{1});
@@ -419,6 +829,11 @@ void CheckSettings() {
   config["stitching"]["rink_config"] = "another-rink";
   board["readings"]["layout"] = "managed:north";
   Check(!ResolveReadingSettings(config)->profile.empty(), "Lost the explicit game layout");
+  board["display"] = "none";
+  board["teams"] = "unused";
+  const auto hidden = ResolveReadingSettings(config);
+  Check(hidden.ok() && !hidden->profile.empty() && !hidden->teams, "Team labels interfered with hidden readings");
+  board["display"] = "real";
   board["readings"]["layout"] = "managed:missing";
   Check(!ResolveReadingSettings(config).ok(), "Accepted a missing named layout");
   // The rate is a whole number from 1 to 1000, with a layout in use and without one.
@@ -466,6 +881,9 @@ int main() {
   try {
     CheckFields();
     CheckDimDigits();
+    CheckDeadSegmentsOfALayout();
+    CheckDeadSegmentsBesideOtherLayoutRules();
+    CheckDeadSegmentsLeaveAlternatives();
     CheckFieldAnchors();
     CheckRegistrationScratch();
     CheckClockErrors();
