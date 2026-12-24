@@ -390,30 +390,33 @@ int main(int argc, char** argv) {
         ownSharks > factoryFremont && layout->itemText(ownSharks) == "sharks-ice" && namedSharks > factoryFremont &&
             layout->itemText(namedSharks) == "Sharks Ice (personal)",
         "A factory layout hid or renamed the personal layout saved under its identifier");
-    // Whatever this game has stored, it has the entry it saves next. The eight saves put each of the two entries
-    // over itself, over the other one and over a setting that is neither, and a third layout over each of them.
-    // The first pass never loads the game again and the second does after every save, so each of the eight is
-    // made once over what Save Preset itself kept and once over what a load found: the first save of the first
-    // pass follows the load above, and the first of the second pass the last save of the first. Before a save
-    // Save Preset is enabled, and Play is given the picked entry, exactly when that is not the stored one; after
-    // it Save Preset is disabled.
-    const std::pair<QString, QString> ownEntry{"managed:sharks-ice", "sharks-ice"},
-        factoryEntry{"sharks-ice", "Sharks Ice"}, otherEntry{"vallco", "Vallco"};
+    // A game that saves either Sharks Ice entry has that entry, whichever of these four it had stored: that entry,
+    // the other one, Off or a third layout. The twelve saves put each of the two entries over each of the four, and
+    // Off and the third layout over each entry; they begin and end at Off. The first pass never loads the game
+    // again and the second does after every save, so each of the twelve is made once over what Save Preset itself
+    // kept and once over what a load found: the first save of the first pass follows the load above, and the first
+    // of the second pass the last save of the first. Before a save Save Preset is enabled exactly when the picked
+    // entry is not the stored one, and the layout options Play is given are then the picked entry alone and
+    // otherwise none; after it Save Preset is disabled.
+    const std::pair<QString, QString> own{"managed:sharks-ice", "sharks-ice"}, factory{"sharks-ice", "Sharks Ice"},
+        other{"vallco", "Vallco"}, off{"", "Readings off"};
     const auto twoConfig = root.filePath("games/two/_hockeymon/config.yaml").toStdString();
+    const QString layoutOption = "--options=rink.scoreboard.readings.layout=";
     QString stored; // Off, saved and loaded again above.
     for (const bool reload : {false, true}) {
       for (const auto& [choice, label] :
-           {ownEntry, ownEntry, factoryEntry, factoryEntry, otherEntry, factoryEntry, ownEntry, otherEntry}) {
+           {own, own, factory, factory, other, factory, own, other, own, off, factory, off}) {
         layout->setCurrentIndex(layout->findData(choice));
         Check(
             save->isEnabled() == (choice != stored) &&
-                HStreamWindowTestAccess::args(window).contains("--options=rink.scoreboard.readings.layout=" + choice) ==
-                    (choice != stored),
+                HStreamWindowTestAccess::args(window).filter(layoutOption) ==
+                    (choice != stored ? QStringList{layoutOption + choice} : QStringList{}),
             "Save Preset or Play did not tell the picked scoreboard layout entry from the stored one");
+        const bool saved = HStreamWindowTestAccess::save(window);
+        const auto written = YAML::LoadFile(twoConfig)["rink"]["scoreboard"]["readings"]["layout"];
         Check(
-            HStreamWindowTestAccess::save(window) &&
-                YAML::LoadFile(twoConfig)["rink"]["scoreboard"]["readings"]["layout"].as<std::string>() ==
-                    choice.toStdString(),
+            saved &&
+                (choice.isEmpty() ? written.IsNull() : written.IsScalar() && written.Scalar() == choice.toStdString()),
             "Save Preset stored another scoreboard layout entry than the picked one");
         Check(
             !save->isEnabled() && layout->currentData() == choice && layout->currentText() == label,
