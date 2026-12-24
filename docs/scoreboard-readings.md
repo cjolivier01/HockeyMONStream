@@ -24,11 +24,23 @@ With **Generated graphic** or **Real board and graphic** selected, choose
 text color to your team list. The desktop keeps that list in
 `scoreboard-teams.json` beside `defaults.yaml` in its user configuration
 directory. Adding a team saves it there immediately. You can reuse it on
-either side in another game. Confirm the matchup for the next Play, or choose **Save Preset** to keep
-it with this game. Each selection carries its name and color, so playback and
-job export can reproduce the labels without opening the team list. The
-shipped labels are `HOME` and `AWAY`. The reading records continue to identify
-fields by side (`home_score`, `away_score`).
+either side in another game. Confirm the matchup for the next Play, or choose
+**Save Preset** to keep it with this game. A changed side saves its name and
+color together, not a link to the team list. The sides inherit independently:
+saving a new Home team leaves Away following the account's Defaults if the
+game hasn't overridden Away. In **Defaults**, selecting the generic choice
+removes that side's override. The shipped labels are `HOME` and `AWAY`. The
+reading records continue to identify fields by side (`home_score`, `away_score`).
+
+A desktop **Save job script** for either graphic display freezes the display,
+both team labels and colors, and the selected layout reference. A rink default
+is resolved at export: if the rink uses Eagles, the script asks for `eagles`
+from the execution host's installation, not the exporter's file or the
+execution account's rink assignment. A personal `managed:<id>` still needs
+that layout in the job's user-config snapshot or, for a standalone script,
+in the execution account's layout catalog. A custom JSON file must remain
+readable at the same absolute path on the execution host. The script does
+not copy layout files or catalogs.
 
 **Readings per second**, beside the layout, is how many readings a second the
 next Play publishes for the generated graphic and the reading records. It
@@ -361,10 +373,11 @@ the game to override it. The rink ID is `stitching.rink_config`. The shipped
 and a `managed:<id>` selects a personal layout.
 
 The desktop library lives in `~/.config/hstream-ui/scoreboard-layouts.json`.
-The web library belongs to the signed-in account. A submitted job captures its
-layout data so later edits can apply to the next game without changing an
-already submitted run. Moving a camera changes the four corners in that game’s
-calibration. The layout keeps its boxes in upright board coordinates.
+The web library belongs to the signed-in account. A submitted workflow captures
+the personal layout catalog in its settings snapshot; a standalone desktop job
+script carries only the selected reference, as described above. Moving a camera
+changes the four corners in that game’s calibration. The layout keeps its boxes
+in upright board coordinates.
 
 ### Installing and upgrading layouts
 

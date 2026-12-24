@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <tuple>
 
 namespace {
 using hm::draw_display::AppendScorebug;
@@ -18,17 +19,16 @@ void Require(bool condition, const char* message) {
     throw std::runtime_error(message);
 }
 
+uint32_t Rgb(hm::draw_display::analytics::Color c) {
+  return (std::lround(c.red * 255) << 16) | (std::lround(c.green * 255) << 8) | std::lround(c.blue * 255);
+}
+
 std::string Glyphs(const CommandList& commands, std::optional<uint32_t> rgb = std::nullopt) {
   std::string result;
   for (size_t i = 0; i < commands.size(); ++i) {
     const auto& command = commands.data()[i];
-    if (command.kind == Kind::kGlyph) {
-      const auto& c = command.color;
-      const auto packed =
-          (std::lround(c.red * 255) << 16) | (std::lround(c.green * 255) << 8) | std::lround(c.blue * 255);
-      if (!rgb || packed == *rgb)
-        result += char(32 + command.glyph % 96);
-    }
+    if (command.kind == Kind::kGlyph && (!rgb || Rgb(command.color) == *rgb))
+      result += char(32 + command.glyph % 96);
   }
   return result;
 }
@@ -55,6 +55,55 @@ void CheckFrame(const CommandList& commands, int width, int height) {
       }
     }
   }
+}
+
+void CheckPenaltyOnly(const hm::scoreboard::Teams& labels) {
+  constexpr uint32_t home_accent = 0x42dbf0, away_accent = 0xff7a69;
+  Observation obs{};
+  CommandList commands;
+  for (const bool home : {true, false}) {
+    const auto& team = home ? labels.home : labels.away;
+    const std::string key = home ? "home_penalty_99_" : "away_penalty_99_";
+    obs.fields = {{key + "player", "999"}, {key + "clock", "12:34"}};
+    auto letters = team.name;
+    letters.erase(std::remove(letters.begin(), letters.end(), ' '), letters.end());
+    for (const auto [width, height, inset] : {std::tuple{1920, 1080, 0}, {1, 1, 0}, {5, 2, 2}}) {
+      commands.Clear();
+      Require(
+          AppendScorebug(&commands, obs, labels, width, height, Position::kUpperLeft, 1, inset, inset),
+          "Penalty-only graphic did not fit");
+      CheckFrame(commands, width, height);
+      Require(!inset || commands.data()[0].x0 >= inset + 1, "Penalty panel crossed the real inset");
+      Require(
+          Glyphs(commands) == "PEN" + letters + "99#99912:34" && Glyphs(commands, team.rgb) == letters &&
+              Glyphs(commands, home ? home_accent : away_accent) == "99#99912:34",
+          "Single-sided penalty did not separate the team ink from the penalty details");
+      const auto* first = commands.data();
+      const auto* end = first + commands.size();
+      const auto* plate =
+          std::find_if(first, end, [](const auto& c) { return c.kind == Kind::kFill && Rgb(c.color) == 0xffffff; });
+      Require(home == (plate != end), "Only the dark team name needs a light plate");
+      if (plate != end) {
+        for (auto* c = first; c != end; ++c) {
+          if (c->kind != Kind::kGlyph)
+            continue;
+          if (Rgb(c->color) == team.rgb)
+            Require(
+                c > plate && c->x0 >= plate->x0 && c->x1 <= plate->x1 && c->y0 >= plate->y0 && c->y1 <= plate->y1,
+                "Penalty name extends beyond its contrast plate");
+          else
+            Require(c->x1 <= plate->x0 || c->x0 >= plate->x1, "Penalty name plate covers other text");
+        }
+      }
+    }
+  }
+  obs.fields["home_penalty_2_clock"] = "0:40";
+  commands.Clear();
+  Require(AppendScorebug(&commands, obs, labels, 1920, 1080, Position::kUpperLeft, 1, 0, 0), "Paired penalties");
+  Require(
+      Glyphs(commands) == "PENH20:40A99#99912:34" && Glyphs(commands, home_accent) == "H20:40" &&
+          Glyphs(commands, away_accent) == "A99#99912:34",
+      "Paired penalties must keep their side markers and accents");
 }
 } // namespace
 
@@ -169,11 +218,7 @@ int main() {
     obs.fields = {{"away_penalty_2_player", std::nullopt}, {"away_penalty_2_clock", std::nullopt}};
     render();
     Require(Glyphs(commands) == "PEN-", "Uncertain penalties must not show zeros");
-    obs.fields["away_penalty_2_player"] = "999";
-    obs.fields["away_penalty_2_clock"] = "12:34";
-    render();
-    CheckFrame(commands, 1920, 1080);
-    Require(Glyphs(commands) == "PENSouth.EasternIceBears2#99912:34", "Unpaired penalty lost its team name");
+    CheckPenaltyOnly(labels);
     commands.Clear();
     Require(
         !AppendScorebug(&commands, obs, labels, 640, 480, Position::kUpperLeft, 1, 640, 480) && commands.empty(),

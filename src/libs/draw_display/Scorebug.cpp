@@ -42,14 +42,14 @@ Color NameColor(uint32_t rgb) {
   return {((rgb >> 16) & 255) / 255.F, ((rgb >> 8) & 255) / 255.F, (rgb & 255) / 255.F, 1};
 }
 
-Color NamePlate(Color ink, int side) {
-  // Lighten the plate for dark lettering; mid-tones need a darker plate than the usual side tint.
+std::optional<Color> ContrastPlate(Color ink) {
+  // Bright lettering needs no change to the board's navy or the score row's usual tint.
   const float light = .2126F * ink.red * ink.red + .7152F * ink.green * ink.green + .0722F * ink.blue * ink.blue;
   if (light < .20F)
-    return {1, 1, 1, 1};
+    return Color{1, 1, 1, 1};
   if (light < .40F)
-    return {0, 0, 0, 1};
-  return side == 0 ? Color{.09F, .22F, .29F, 1} : Color{.24F, .15F, .20F, 1};
+    return Color{0, 0, 0, 1};
+  return std::nullopt;
 }
 
 std::string_view Field(const scoreboard::Observation& observation, const char* key) {
@@ -62,10 +62,8 @@ std::string_view Field(const scoreboard::Observation& observation, const char* k
 struct Penalty {
   int slot = 0;
   std::string_view player, clock;
-  std::string Label(std::string_view side, bool paired) const {
-    std::string result(side);
-    if (!paired)
-      result += ' ';
+  std::string Label(std::string_view prefix) const {
+    std::string result(prefix);
     result += std::to_string(slot);
     if (!player.empty())
       result.append("  #").append(player);
@@ -265,7 +263,8 @@ bool AppendScorebug(
     fill(0, y, 5, row_h, ink);
     const auto& label = side == 0 ? labels.home : labels.away;
     const auto name_color = NameColor(label.rgb);
-    fill(5, y, 66 + extra, row_h, NamePlate(name_color, side));
+    const auto tint = side == 0 ? Color{.09F, .22F, .29F, 1} : Color{.24F, .15F, .20F, 1};
+    fill(5, y, 66 + extra, row_h, ContrastPlate(name_color).value_or(tint));
     text(12, mid - 11, kNameSize, label.name, name_color, bold);
     if (!shots[side].empty()) {
       text(82 + extra, mid - 8, 15, "SOG", kMuted, regular);
@@ -307,12 +306,22 @@ bool AppendScorebug(
       const float x = paired && side == 1 ? 203 : 49;
       // A single column names its team. With two columns, H/A identify the slots even
       // when both chosen names have the same initial.
-      const auto& name = side == 0 ? labels.home.name : labels.away.name;
-      const std::string_view team = paired ? (side == 0 ? "H" : "A") : std::string_view(name);
+      const auto& team = side == 0 ? labels.home : labels.away;
       const auto ink = side == 0 ? kHome : kAway;
       for (size_t r = 0; r < std::min(penalties.count[side], kVisiblePenaltyRows); ++r) {
-        const std::string label = penalties.rows[side][r].Label(team, paired);
-        text(x, core_h + 3 + r * kPenaltyHeight, paired ? 14 : 17, label, ink, bold);
+        const auto& penalty = penalties.rows[side][r];
+        const float top = core_h + 3 + r * kPenaltyHeight;
+        if (paired) {
+          text(x, top, 14, penalty.Label(side == 0 ? "H" : "A"), ink, bold);
+        } else {
+          constexpr float size = 17, advance = size * 2 / 3;
+          const float name_width = team.name.size() * advance;
+          const auto color = NameColor(team.rgb);
+          if (const auto plate = ContrastPlate(color))
+            fill(x - 2, top - 1, name_width + 4, size + 2, *plate);
+          text(x, top, size, team.name, color, bold);
+          text(x + name_width + advance, top, size, penalty.Label(""), ink, bold);
+        }
       }
       if (penalties.count[side] > kVisiblePenaltyRows) {
         const std::string more = "+" + std::to_string(penalties.count[side] - kVisiblePenaltyRows) + " MORE";

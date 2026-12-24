@@ -369,6 +369,7 @@ class HStreamWindow : public QMainWindow {
   bool scoreboardGraphicSelected() const;
   void chooseScoreboardTeams();
   QString scoreboardLayout() const;
+  QString resolvedScoreboardLayout(const QString& selection) const;
   void refreshScoreboardLayoutCatalog(const QString& selected);
   void updateScoreboardRinkLayout();
   void manageScoreboardLayouts();
@@ -1150,7 +1151,7 @@ class HStreamWindow : public QMainWindow {
   // The text of each layout's own row in the Arena layout list, by what selects it: a bundled layout's identifier
   // or managed:<id>.
   std::map<QString, QString> scoreboard_layout_labels_;
-  QString saved_scoreboard_display_, saved_scoreboard_layout_;
+  QString saved_scoreboard_display_, saved_scoreboard_layout_, scoreboard_unlisted_layout_;
   struct ScoreboardFlipControl {
     const char* key;
     QCheckBox* check{};
