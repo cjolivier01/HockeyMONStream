@@ -246,9 +246,9 @@ int main(int argc, char** argv) {
       QDir().mkpath(QFileInfo(root.filePath(recording)).path());
       record(recording, "30");
     }
-    // A single recording that is replaced during the test.
+    // A single recording that is replaced during the test, saved as the list of its one chapter.
     QDir().mkpath(root.filePath("games/changing/_hockeymon"));
-    Write(root.filePath("games/changing/_hockeymon/config.yaml"), "game: {videos: {single: clip.mp4}}\n");
+    Write(root.filePath("games/changing/_hockeymon/config.yaml"), "game: {videos: {single: [clip.mp4]}}\n");
     record("games/changing/clip.mp4", "25");
     // A single Matroska recording, whose header loses its frame rate during the test.
     QDir().mkpath(root.filePath("games/matroska/_hockeymon"));
@@ -400,7 +400,7 @@ int main(int argc, char** argv) {
     // A header that was read is not opened again while its file stays as it was: the check is repeated
     // whenever the window is raised. A file that changed is read again.
     game->setCurrentIndex(game->findText("changing"));
-    Check(QTest::qWaitFor([&] { return rate->maximum() == 25; }), "A single recording gave no frame rate");
+    Check(QTest::qWaitFor([&] { return rate->maximum() == 25; }), "A single source saved as a list gave no frame rate");
     const auto raise = [&] {
       const auto checked = [&] { return !HStreamWindowTestAccess::layoutProbeRunning(window); };
       Check(QTest::qWaitFor(checked), "The scoreboard's frame was never checked");
