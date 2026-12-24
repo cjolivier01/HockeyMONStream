@@ -54,6 +54,8 @@ struct TelemetryBox {
 struct TelemetryReplaySample {
   std::array<float, 4> arena{};
   std::vector<std::pair<uint64_t, std::array<float, 4>>> tracks;
+  // All tracked people, before role exclusions, in original input order.
+  std::optional<std::vector<std::pair<uint64_t, std::array<float, 4>>>> ranking_tracks;
   bool stepped{false};
   bool has_received_tracks{false};
   uint64_t reset_epoch{0};

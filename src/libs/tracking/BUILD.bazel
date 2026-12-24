@@ -4,6 +4,13 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 package(default_visibility = ["//visibility:public"])
 
 cc_library(
+    name = "camera_role_filter",
+    hdrs = ["CameraRoleFilter.h"],
+    include_prefix = "hstream/src/libs/tracking",
+    deps = ["@hm//hockeymon/csrc/play_tracker"],
+)
+
+cc_library(
     name = "camera_seek_state",
     srcs = ["CameraSeekState.cpp"],
     hdrs = ["CameraSeekState.h"],
@@ -130,7 +137,7 @@ cc_library(
     srcs = ["ProgramTracking.cpp"],
     hdrs = ["ProgramTracking.h"],
     include_prefix = "hstream/src/libs/tracking",
-    deps = [":native_tracker", ":program_camera_config", "//src/libs/detection:rink_detection_mask"],
+    deps = [":camera_role_filter", ":native_tracker", ":program_camera_config", "//src/libs/detection:rink_detection_mask"],
 )
 
 cc_test(

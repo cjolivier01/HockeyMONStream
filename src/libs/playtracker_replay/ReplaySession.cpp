@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "hockeymon/csrc/play_tracker/PlayTrackerSnapshot.h"
+#include "hockeymon/csrc/play_tracker/PlayerSizeFilter.h"
 #include "hstream/src/gst-plugins/gst-playtracker/PlayTrackerCtx.h"
 #include "hstream/src/libs/program/ProgramTrackerEdgeAngles.h"
 #include "hstream/src/libs/recording/Database.h"
@@ -204,6 +205,7 @@ struct RoleTrack {
   size_t id;
   hm::BBox box;
   bool referee;
+  bool exact_box;
 };
 struct PersonRoles {
   int referee{-1}, goalie{-1};
@@ -246,6 +248,24 @@ PersonRoles archived_person_roles(const YAML::Node& archive) {
     require(
         result.referee > 0 && result.goalie > 0 && result.referee != result.goalie,
         "Invalid archived detector person roles");
+  } else if (const auto detector = archive["detector"]; detector && detector.IsMap() && detector["role_labels"]) {
+    // HockeyMON archives the model's labels directly in its game config.
+    // Profiles without a referee or goalie class store null for that role.
+    const auto labels = detector["role_labels"];
+    require(labels.IsMap(), "Invalid archived Python detector role labels");
+    const auto label = [&](const char* name) {
+      const auto value = labels[name];
+      if (!value || value.IsNull())
+        return -1;
+      const int id = value.as<int>();
+      require(id > 0, "Invalid archived Python detector role label");
+      return id;
+    };
+    result.referee = label("referee");
+    result.goalie = label("goalie");
+    require(
+        result.referee < 0 || result.goalie < 0 || result.referee != result.goalie,
+        "Duplicate archived Python detector role labels");
   }
   return result;
 }
@@ -258,6 +278,8 @@ struct Sample {
   bool has_received_tracks{false};
   std::vector<size_t> ids;
   std::vector<hm::BBox> boxes;
+  // Camera-only Python recordings have exact ranking inputs but no raw classes.
+  std::optional<std::vector<std::pair<size_t, hm::BBox>>> ranking_tracks;
   std::string checkpoint, base_checkpoint;
   // Pre-policy observations retain people excluded from the historical input.
   // Only role tracks need a second box; ordinary skaters keep exact replay data.
@@ -265,14 +287,20 @@ struct Sample {
   bool role_identity_complete{false};
   std::vector<size_t> observed_ids;
 };
-void observe_role(Sample* sample, const PersonRoles& roles, size_t id, const hm::BBox& box, int class_id) {
+void observe_role(
+    Sample* sample,
+    const PersonRoles& roles,
+    size_t id,
+    const hm::BBox& box,
+    int class_id,
+    bool exact_box = false) {
   sample->observed_ids.push_back(id);
   if (class_id == roles.referee || class_id == roles.goalie) {
     validate_box(box);
     require(
         std::none_of(sample->roles.begin(), sample->roles.end(), [id](const auto& track) { return track.id == id; }),
         "Duplicate recorded person-role track");
-    sample->roles.push_back({id, box, class_id == roles.referee});
+    sample->roles.push_back({id, box, class_id == roles.referee, exact_box});
   } else if (class_id != 0) {
     sample->role_identity_complete = false;
   }
@@ -319,6 +347,61 @@ Sample role_filtered(const Sample& sample, const DsPlayTrackerRuntimeTuning& tun
   }
   return result;
 }
+// Exact inputs retain the eligible boxes; original telemetry retains excluded
+// roles and input order. Recombine only for ranking, never for camera subjects.
+int largest_count_for_sample(
+    const Sample& sample,
+    const hm::play_tracker::PlayTrackerConfig& config,
+    bool require_exact_roles = false) {
+  const int count = config.ignore_largest_bbox ? config.ignore_largest_bbox_count : 0;
+  if (!count)
+    return count;
+  if (sample.ranking_tracks) {
+    std::map<size_t, hm::BBox> included;
+    for (size_t i = 0; i < sample.ids.size(); ++i)
+      require(included.emplace(sample.ids[i], sample.boxes[i]).second, "Duplicate replay person identity");
+    std::vector<hm::BBox> boxes;
+    std::vector<bool> keep;
+    for (const auto& [id, box] : *sample.ranking_tracks) {
+      boxes.push_back(box);
+      const auto found = included.find(id);
+      keep.push_back(found != included.end());
+      if (found != included.end()) {
+        require(same_box(box, found->second), "Ranking geometry differs from exact policy inputs");
+        included.erase(found);
+      }
+    }
+    require(included.empty(), "Ranking inputs do not cover camera subjects");
+    return hm::play_tracker::largest_count_after_role_filter(boxes, keep, count);
+  }
+  require(
+      sample.role_identity_complete,
+      "Largest-person ranking requires original role observations or exact pre-role camera inputs");
+  if (sample.roles.empty())
+    return count;
+  std::map<size_t, hm::BBox> boxes;
+  for (size_t i = 0; i < sample.ids.size(); ++i)
+    require(boxes.emplace(sample.ids[i], sample.boxes[i]).second, "Duplicate replay person identity");
+  std::set<size_t> included(sample.ids.begin(), sample.ids.end());
+  for (const auto& role : sample.roles) {
+    require(
+        !require_exact_roles || included.count(role.id) || role.exact_box,
+        "Recording lacks exact pre-role camera boxes required by its checkpoint");
+    boxes.emplace(role.id, role.box);
+  }
+  std::vector<hm::BBox> ordered;
+  std::vector<bool> keep;
+  for (const auto id : sample.observed_ids) {
+    const auto found = boxes.find(id);
+    if (found != boxes.end()) {
+      ordered.push_back(found->second);
+      keep.push_back(included.count(id));
+      boxes.erase(found);
+    }
+  }
+  require(boxes.empty(), "Original observations do not cover camera subjects");
+  return hm::play_tracker::largest_count_after_role_filter(ordered, keep, count);
+}
 struct StartingState {
   Snapshot snapshot;
   hm::play_tracker::PlayTrackerConfig base;
@@ -340,6 +423,7 @@ Tracker restore(const StartingState& state) {
     tracker.play_tracker_config.play_detector.overshoot_scale_speed_ratio =
         *state.snapshot.detector.overshoot_scale_override;
   tracker.has_received_tracks = state.has_received_tracks;
+  tracker.largest_before_roles = state.snapshot.implementation == hm::play_tracker::kPlayTrackerSnapshotImplementation;
   return tracker;
 }
 // A recorded checkpoint holds the camera the replay already has; the parity
@@ -451,7 +535,10 @@ Frame step(
   result.rink_camera = previous.rink_camera;
   hm::play_tracker::PlayTrackerResults output;
   if (sample.stepped) {
-    output = DsPlayTrackerStepCpu(tracker, sample.ids, sample.boxes);
+    const auto count = recorded && !tracker->largest_before_roles
+        ? std::nullopt
+        : std::optional<int>(largest_count_for_sample(sample, tracker->play_tracker_config, recorded));
+    output = DsPlayTrackerStepCpu(tracker, sample.ids, sample.boxes, count);
     result.fast.reset();
     result.follower.reset();
     if (!output.tracking_boxes.empty()) {
@@ -966,6 +1053,10 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
         "SELECT f.sample_id,f.pts_ns,f.source_id,f.seek_epoch,f.reset_epoch,f.geometry_id,g.width,g.height,r.arena_left,r.arena_top,r.arena_right,r.arena_bottom,r.stepped,r.has_received_tracks,r.edge_rotation_left,r.edge_rotation_right,c.state,c.base_state,c.schema_version FROM frames f JOIN geometries g USING(run_id,geometry_id) LEFT JOIN replay_frames r USING(run_id,sample_id) LEFT JOIN checkpoints c USING(run_id,sample_id) WHERE f.run_id=? AND f.sample_id>=? ORDER BY f.sample_id");
     rows.Bind(1, run);
     rows.Bind(2, warmup);
+    Statement ranking_events(
+        db.get(),
+        "SELECT key,value,octet_length(value) FROM config_events "
+        "WHERE run_id=? AND sample_boundary=? AND kind='native-ranking'");
     Statement angle_events(
         db.get(),
         "SELECT sample_boundary,kind,key,value FROM config_events WHERE run_id=? AND "
@@ -1089,7 +1180,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
       }
       Statement observations(
           db.get(),
-          "SELECT tracking_id,left,top,width,height,class_id FROM tracks "
+          "SELECT tracking_id,left,top,width,height,class_id,attributes_json FROM tracks "
           "WHERE run_id=? AND sample_id=? ORDER BY ordinal");
       observations.Bind(1, run);
       observations.Bind(2, sample.original.sample_id);
@@ -1097,19 +1188,44 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
       size_t observed = 0;
       while (observations.Next()) {
         require(++observed <= 4096, "Excessive original tracks in recording frame");
+        const auto attributes = YAML::Load(observations.Text(6));
+        require(attributes.IsMap(), "Invalid recorded track attributes");
+        const auto exact_box = attributes["camera_box_tlbr"];
         observe_role(
             &sample,
             person_roles,
             u64(observations.Text(0)),
-            hm::BBox(
-                observations.Real(1),
-                observations.Real(2),
-                observations.Real(1) + observations.Real(3),
-                observations.Real(2) + observations.Real(4)),
-            observations.Int(5));
+            exact_box ? box_node(exact_box)
+                      : hm::BBox(
+                            observations.Real(1),
+                            observations.Real(2),
+                            observations.Real(1) + observations.Real(3),
+                            observations.Real(2) + observations.Real(4)),
+            observations.Int(5),
+            bool(exact_box));
       }
       if (!sample.ids.empty() && !observed)
         sample.role_identity_complete = false;
+      ranking_events.Reset();
+      ranking_events.Bind(1, run);
+      ranking_events.Bind(2, sample.original.sample_id);
+      if (ranking_events.Next()) {
+        require(
+            ranking_events.Text(0) == "tlbr-v1" && !ranking_events.IsNull(2) &&
+                ranking_events.Int(2) <= int64_t(kMaxArtifact),
+            "Invalid or excessive native ranking metadata");
+        const auto inputs = YAML::Load(ranking_events.Text(1));
+        require(inputs.IsSequence() && inputs.size() <= 4096, "Invalid native ranking inputs");
+        sample.ranking_tracks.emplace();
+        std::set<size_t> unique;
+        for (const auto input : inputs) {
+          require(input.IsSequence() && input.size() == 5, "Invalid native ranking input");
+          const auto id = input[0].as<uint64_t>();
+          require(unique.insert(id).second, "Duplicate native ranking identity");
+          sample.ranking_tracks->emplace_back(id, box_node(input, 1));
+        }
+        require(!ranking_events.Next(), "Duplicate native ranking event for a frame");
+      }
       if (options.recompute && !rows.IsNull(16)) {
         require(rows.Int(18) == 1, "Unsupported native checkpoint schema");
         StartingState state;
@@ -1156,7 +1272,8 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::PrepareDatabase(
       if (!options.recompute || baseline) {
         impl->width = sample.width;
         impl->height = sample.height;
-        retained_tracks += std::max(sample.ids.size(), sample.observed_ids.size());
+        retained_tracks += std::max(sample.ids.size(), sample.observed_ids.size()) +
+            (sample.ranking_tracks ? sample.ranking_tracks->size() : 0);
         require(
             impl->samples.size() < kMaxRangeSamples && retained_tracks <= kMaxRangeTracks,
             "Selected range exceeds replay storage limit");
@@ -1321,6 +1438,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::Prepare(
         sample.original.fast = tlwh(fast_rows.front(), 1);
         sample.original.follower = tlwh(follower_rows.front(), 1);
       }
+      std::optional<std::map<size_t, hm::BBox>> ranking_boxes;
       if (exact) {
         require(replay->next(&line), "Replay sidecar ends before frame index");
         const auto record = YAML::Load(line);
@@ -1343,6 +1461,16 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::Prepare(
           require(input.IsSequence() && input.size() == 5, "Invalid replay policy input");
           sample.ids.push_back(input[0].as<uint64_t>());
           sample.boxes.push_back(box_node(input, 1));
+        }
+        if (const auto ranking = record["ranking_tracks"]) {
+          require(ranking.IsSequence() && ranking.size() <= track_count, "Invalid replay ranking inputs");
+          ranking_boxes.emplace();
+          for (const auto input : ranking) {
+            require(input.IsSequence() && input.size() == 5, "Invalid replay ranking input");
+            require(
+                ranking_boxes->emplace(input[0].as<uint64_t>(), box_node(input, 1)).second,
+                "Duplicate replay ranking identity");
+          }
         }
         if (record["checkpoint"]) {
           sample.checkpoint = record["checkpoint"].as<std::string>();
@@ -1372,8 +1500,20 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::Prepare(
       for (const auto& row : observations) {
         const auto class_id = u64(row[7]);
         require(class_id <= std::numeric_limits<int>::max(), "Invalid recorded person class");
-        observe_role(&sample, person_roles, u64(row[1]), tlwh(row, 2), static_cast<int>(class_id));
+        const auto id = u64(row[1]);
+        auto box = tlwh(row, 2);
+        bool exact_box = false;
+        if (ranking_boxes) {
+          const auto found = ranking_boxes->find(id);
+          if (found != ranking_boxes->end()) {
+            box = found->second;
+            exact_box = true;
+            ranking_boxes->erase(found);
+          }
+        }
+        observe_role(&sample, person_roles, id, box, static_cast<int>(class_id), exact_box);
       }
+      require(!ranking_boxes || ranking_boxes->empty(), "Ranking input missing from original observations");
       if (!sample.ids.empty() && observations.empty())
         sample.role_identity_complete = false;
       require(
@@ -1483,6 +1623,7 @@ absl::StatusOr<std::shared_ptr<ReplaySession>> ReplaySession::Prepare(
         auto created = DsPlayTrackerCreateCpuTracker(sample.arena, legacy_yaml);
         require(created.ok(), created.status().ToString());
         reference = std::move(*created);
+        reference->largest_before_roles = false;
         for (const auto& tuning : accumulated) {
           const auto status = DsPlayTrackerApplyCpuRuntimeTuning(&*reference, tuning);
           require(status.ok(), status.ToString());
@@ -1761,6 +1902,9 @@ absl::Status ReplaySession::SaveTrial(
         stitching["cameras"].push_back(camera);
       }
     }
+    auto trial_tracker = restore(impl_->start);
+    const auto tuning_status = DsPlayTrackerApplyCpuRuntimeTuning(&trial_tracker, trial.tuning);
+    require(tuning_status.ok(), tuning_status.ToString());
     bool observed = impl_->start.has_received_tracks;
     for (size_t i = 0; i < trial.frames.size(); ++i) {
       check_cancel(cancelled);
@@ -1777,6 +1921,7 @@ absl::Status ReplaySession::SaveTrial(
       row["sample_id"] = frame.sample_id;
       row["pts_ns"] = frame.pts_ns;
       row["stepped"] = sample.stepped;
+      row["largest_bbox_count"] = largest_count_for_sample(sample, trial_tracker.play_tracker_config);
       for (size_t j = 0; j < sample.ids.size(); ++j) {
         YAML::Node track;
         track.push_back(uint64_t(sample.ids[j]));

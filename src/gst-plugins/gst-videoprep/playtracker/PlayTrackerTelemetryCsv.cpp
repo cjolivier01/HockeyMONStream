@@ -790,6 +790,17 @@ void PlayTrackerTelemetryCsv::WriteSample(const QueuedSample& queued) {
       replay_ << '[' << id << ',' << box[0] << ',' << box[1] << ',' << box[2] << ',' << box[3] << ']';
     }
     replay_ << ']';
+    if (state.ranking_tracks) {
+      replay_ << ",\"ranking_tracks\":[";
+      bool first = true;
+      for (const auto& [id, box] : *state.ranking_tracks) {
+        if (!first)
+          replay_ << ',';
+        first = false;
+        replay_ << '[' << id << ',' << box[0] << ',' << box[1] << ',' << box[2] << ',' << box[3] << ']';
+      }
+      replay_ << ']';
+    }
     if (!state.checkpoint.empty()) {
       replay_ << ",\"checkpoint\":" << json_string(state.checkpoint)
               << ",\"base_checkpoint\":" << json_string(state.base_checkpoint);

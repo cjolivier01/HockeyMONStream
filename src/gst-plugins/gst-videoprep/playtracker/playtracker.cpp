@@ -895,6 +895,11 @@ absl::Status PlayTrackerPriv::GenerateOutput(
         const auto& box = input.tracking_boxes.at(i);
         replay.tracks.push_back({input.tracking_ids[i], {box.left, box.top, box.right, box.bottom}});
       }
+      replay.ranking_tracks.emplace();
+      for (size_t i = 0; i < input.ranking_ids.size(); ++i) {
+        const auto& box = input.ranking_boxes.at(i);
+        replay.ranking_tracks->push_back({input.ranking_ids[i], {box.left, box.top, box.right, box.bottom}});
+      }
       telemetry_sample.replay = std::move(replay);
       if (frame.checkpoint_replay)
         replay_checkpoint_pending_ = false;

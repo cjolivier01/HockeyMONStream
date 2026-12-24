@@ -26,6 +26,86 @@ bool expect(bool condition, const char* message) {
   return condition;
 }
 
+bool verify_role_size_overlap(const YAML::Node& yaml) {
+  const hm::BBox arena(0, 0, 2000, 1000);
+  struct Case {
+    std::vector<float> widths;
+    std::vector<int> roles;
+    int count;
+    bool exclude, oversized;
+    std::vector<size_t> ignored;
+  };
+  bool ok = true;
+  for (const auto& test :
+       {Case{{100, 90, 80, 70, 60}, {2, 0, 0, 0, 0}, 1, true, false, {}},
+        Case{{100, 90, 80, 70, 60}, {0, 2, 0, 0, 0}, 1, true, false, {1}},
+        Case{{100, 90, 80, 70, 60, 50}, {2, 2, 0, 0, 0, 0}, 2, true, false, {}},
+        Case{{100, 90, 80, 70, 60, 50}, {2, 0, 2, 0, 0, 0}, 2, true, false, {2}},
+        Case{{100, 90, 80, 70, 60}, {1, 0, 0, 0, 0}, 1, true, false, {}},
+        Case{{100, 100, 80, 70, 60}, {2, 0, 0, 0, 0}, 1, true, false, {}},
+        Case{{100, 100, 80, 70, 60}, {0, 2, 0, 0, 0}, 1, true, false, {1}},
+        Case{{100, 90, 80, 70}, {2, 0, 0, 0}, 3, true, false, {}},
+        Case{{100, 90, 80, 70, 60}, {2, 0, 0, 0, 0}, 0, true, false, {}},
+        Case{{100, 90, 80, 70, 60}, {2, 0, 0, 0, 0}, 1, false, false, {1}},
+        Case{{1000, 300, 100, 100, 100}, {2, 0, 0, 0, 0}, 1, true, true, {2}}}) {
+    DsPlayTrackerCtx context;
+    context.arena_box = arena;
+    auto& tracker = context.play_trackers[0];
+    auto config = gst_hm_playtracker::create_play_tracker_config(arena, yaml);
+    config.ignore_largest_bbox = test.count != 0;
+    config.ignore_largest_bbox_count = test.count;
+    config.ignore_oversized_bboxes = test.oversized;
+    config.oversized_bbox_percent = 100;
+    tracker.play_tracker_config = tracker.base_play_tracker_config = config;
+    tracker.play_tracker = std::make_unique<hm::play_tracker::PlayTracker>(arena, config);
+    tracker.ignore_referees = tracker.ignore_goalies = test.exclude;
+    auto* batch = nvds_create_batch_meta(1);
+    auto* frame = nvds_acquire_frame_meta_from_pool(batch);
+    nvds_add_frame_meta_to_batch(batch, frame);
+    frame->source_frame_width = 2000;
+    frame->source_frame_height = 1000;
+    for (size_t i = 0; i < test.widths.size(); ++i) {
+      auto* object = nvds_acquire_obj_meta_from_pool(batch);
+      object->class_id = test.roles[i];
+      g_strlcpy(
+          object->obj_label,
+          test.roles[i] == 2       ? "referee"
+              : test.roles[i] == 1 ? "goalie"
+                                   : "person",
+          sizeof(object->obj_label));
+      object->object_id = i + 1;
+      object->tracker_bbox_info.org_bbox_coords = {100.0F + i * 120, 200.0F, test.widths[i], 100.0F};
+      nvds_add_obj_meta_to_frame(frame, object, nullptr);
+    }
+    // The SDK prepends metadata. Make the fixture's declared order the frame's
+    // actual input order so equal-area cases exercise the stable tie rule.
+    frame->obj_meta_list = g_list_reverse(frame->obj_meta_list);
+    NvBufSurfaceParams surface{};
+    surface.width = 2000;
+    surface.height = 1000;
+    GstDsPlayTrackerFrame input;
+    input.frame_meta = frame;
+    input.input_surf_params = &surface;
+    ok &= expect(DsPlayTrackerProcessFrame(&context, input, nullptr), "Process role/size frame");
+    std::vector<size_t> ignored;
+    for (const auto& track : input.play_tracker_results.size_ignored_tracking_boxes)
+      ignored.push_back(track.tracking_id);
+    if (ignored != test.ignored) {
+      std::cerr << "Role/size case widths=" << test.widths[0] << "," << test.widths[1]
+                << " first role=" << test.roles[0] << " count=" << test.count << " ignored:";
+      for (const auto id : ignored)
+        std::cerr << " " << id;
+      std::cerr << '\n';
+    }
+    ok &= expect(ignored == test.ignored, "Largest selection must overlap roles before pruning");
+    ok &= expect(
+        tracker.play_tracker->snapshot().config.ignore_largest_bbox_count == test.count,
+        "Role overlap must not change saved largest-count tuning");
+    nvds_destroy_batch_meta(batch);
+  }
+  return ok;
+}
+
 bool verify_player_exclusions(const YAML::Node& yaml) {
   namespace overlay = hm::preview_overlay;
   const hm::BBox arena(0, 0, 2000, 1000);
@@ -150,8 +230,7 @@ bool verify_motion_units(const YAML::Node& original) {
   // follows the picture the crop is taken from, so a larger canvas does permit
   // a larger frame. Pinned here because the assertion above does not cover it.
   ok &= expect(
-      near(a.max_width, 15000) && near(a.max_height, 5500) && near(b.max_width, 20000) &&
-          near(b.max_height, 9000),
+      near(a.max_width, 15000) && near(a.max_height, 5500) && near(b.max_width, 20000) && near(b.max_height, 9000),
       "Camera size limits must follow each canvas");
   ok &= expect(
       a.stop_translation_on_dir_change_delay == 20 && a.resizing_stop_on_dir_change_delay == 8 &&
@@ -648,6 +727,7 @@ live-boxes:
   const auto& follower = config.living_boxes[1];
   bool ok = true;
   ok &= verify_player_exclusions(yaml);
+  ok &= verify_role_size_overlap(yaml);
   ok &= verify_motion_units(yaml);
   ok &= verify_breakaway_detection_tuning(yaml);
   ok &= verify_breakaway_detection_units(yaml);

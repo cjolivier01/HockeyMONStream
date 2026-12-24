@@ -6774,3 +6774,11 @@ remap tests pass, as does the compact gather storage/restoration case. The full
 `dd2c89c` pin: `ARefusedLevelIsLeftToTheFirstFrame`,
 `TheTappedKernelWritesTheTwoCameraKernelsBytes` and
 `TheTappedKernelWritesWhatItsTableSays`. They remain outside this storage change.
+
+Program camera role filtering ranks all person tracks before removing referees
+or goalies. An excluded role inside the largest N consumes a size-removal slot;
+a smaller ref does not. `ProgramCamera` and the NVIDIA frame adapter use the same
+`CameraRoleFilter.h`, with regressions in `program_tracking_test` and
+`playtracker_baseline_defaults_test`. Camera Experiments uses the original
+archived observation order for the same ranking. This changes only metadata
+selection, with no GPU video readback or processing-stage changes.

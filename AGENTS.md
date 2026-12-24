@@ -442,6 +442,13 @@ camera files / live sources -> decode and batch -> hmstitcher
 All tests should pass before oppening a PR
 All tests should pass before and after each review round.
 
+- `tracking/CameraRoleFilter.h` ranks all person tracks before camera-only role
+  removal, using HockeyMON's `largest_count_after_role_filter`. Excluded refs or
+  goalies inside the original largest N consume slots. The remaining count is a
+  per-frame `PlayTracker::forward` input, never persistent tuning. Replay verifies
+  old checkpoints with their original order and uses current ordering for new
+  trials; see `docs/player-size-filtering.md` and `docs/camera-experiments.md`.
+
 - The optional iter-487500 hockey-role detector uses `configs/config_infer_yolov8m_hockey_roles*.yaml` and pinned release assets. `common/PersonRoles.h` identifies semantic NVIDIA roles; AMD receives model-owned indices through `ProgramLaunchConfig`. Camera-only exclusions are mapped by `ProgramCameraMapping` and applied before camera observations; role tracks remain available to overlays/telemetry. See `docs/hockey-roles-detector.md`.
 - Optional `pipeline.primary-gie.tiled-inference` uses two full-height overlapping crops in one detector batch. `apps-common/TiledInference` supplies temporary untracked NVIDIA ROIs and merges/removes them before tracking; `detection/HipDetector` submits a batch-two tensor on AMD. `detection/TileInference` shares aligned crop geometry and class-aware cross-tile suppression. The configurator selects batch two before engine-cache resolution; baseline defaults keep the ordinary path unchanged. See `docs/tiled-inference.md` for geometry, limits and qualification tools.
 
