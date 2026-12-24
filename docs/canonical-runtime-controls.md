@@ -23,8 +23,9 @@ depth when every source is 10-bit or deeper, and the **10-bit / FP16 mode**
 control forces it on or off. The AMD runners are described in `amd-gpu.md`.
 Where a scoreboard reading layout is in use, a high-bit stitch leaves the
 pixels inside the scoreboard's corners untoned: the corners the run starts
-with and the ones a selection saves during it. `scoreboard-readings.md` has
-the rule and the cases it does not cover.
+with and the ones a selection saves during it. A rotation during Play retires
+the corners with the output the run leaves, and the turned output is toned
+whole. `scoreboard-readings.md` has the rule and the cases it does not cover.
 
 The four `rink.camera.max_speed_ratio_*` / `max_accel_ratio_*` keys remain
 multipliers. They affect translation and resizing before absolute per-box native

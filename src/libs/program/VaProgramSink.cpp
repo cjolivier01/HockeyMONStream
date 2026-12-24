@@ -15,7 +15,9 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <mutex>
+#include <optional>
 
 #include "hstream/src/libs/common/GlPreviewSampling.h"
 #include "hstream/src/libs/common/PacedPlayback.h"
@@ -313,6 +315,54 @@ struct VaProgramSink::Impl {
   std::atomic<bool> timeline_interrupted{false};
   std::mutex wait_mutex;
   std::condition_variable wait_changed;
+  // The time and length each picture of an archive was pushed with, until its
+  // packet has left the parser, and where the encoder put the first of them.
+  std::mutex pushed_mutex;
+  std::deque<std::pair<GstClockTime, GstClockTime>> pushed;
+  std::optional<gint64> encoder_origin;
+  // The packets that left the parser and took no picture's time: one without
+  // a time of its own, or one more than the pictures pushed.
+  uint64_t unmatched{};
+  // An archive's pictures keep their own times. A VA encoder of GStreamer
+  // 1.24 stamps each packet by its count, one frame length after the
+  // one before, from a start of its own choosing, whatever time its picture
+  // came with. That closes a gap between two pictures, as the pairs a
+  // superseded live rotation drops leave one, and everything after it would be
+  // shown early against the sound. No archive has B-frames, so the parser's
+  // access units leave in the pictures' order, one for each. Each is moved to
+  // where its picture stands from the first one, on the encoder's own scale:
+  // the first packet stays where the encoder put it, and so does the segment
+  // that goes with it. An encoder that keeps the pictures' times, as 1.28's
+  // do, is left as it is by the same arithmetic. A packet takes its picture's
+  // time by its place alone. One that has no picture to take a time from is
+  // counted, and `Finish` fails where the two did not stay in step.
+  static GstPadProbeReturn OwnTime(GstPad*, GstPadProbeInfo* info, gpointer data) {
+    auto& self = *static_cast<Impl*>(data);
+    std::pair<GstClockTime, GstClockTime> picture;
+    {
+      std::lock_guard<std::mutex> lock(self.pushed_mutex);
+      if (!GST_BUFFER_PTS_IS_VALID(GST_PAD_PROBE_INFO_BUFFER(info)) || self.pushed.empty()) {
+        ++self.unmatched;
+        return GST_PAD_PROBE_OK;
+      }
+      picture = self.pushed.front();
+      self.pushed.pop_front();
+    }
+    auto* packet = gst_buffer_make_writable(GST_PAD_PROBE_INFO_BUFFER(info));
+    GST_PAD_PROBE_INFO_DATA(info) = packet;
+    const auto stamped = static_cast<gint64>(GST_BUFFER_PTS(packet));
+    if (!self.encoder_origin)
+      self.encoder_origin = stamped - static_cast<gint64>(picture.first);
+    const gint64 own = *self.encoder_origin + static_cast<gint64>(picture.first);
+    if (own < 0)
+      return GST_PAD_PROBE_OK;
+    // The decode time keeps its distance from the picture's.
+    if (GST_BUFFER_DTS_IS_VALID(packet) && static_cast<gint64>(GST_BUFFER_DTS(packet)) + own - stamped >= 0)
+      GST_BUFFER_DTS(packet) = static_cast<GstClockTime>(static_cast<gint64>(GST_BUFFER_DTS(packet)) + own - stamped);
+    GST_BUFFER_PTS(packet) = static_cast<GstClockTime>(own);
+    GST_BUFFER_DURATION(packet) = picture.second;
+    return GST_PAD_PROBE_OK;
+  }
   ~Impl() {
     if (paced_playback)
       paced_playback->Cancel();
@@ -482,7 +532,7 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
     const std::string factory = gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(gst_element_get_factory(selected)));
     gst_object_unref(selected);
     graph = "appsrc name=frames format=time ! " + factory + " name=encoder b-frames=0 ! " +
-        (hevc ? "h265parse" : "h264parse") + " ! ";
+        (hevc ? "h265parse" : "h264parse") + " name=parser ! ";
     if (config.audio) {
       // Cover AAC-LC's input accumulation and priming plus the mux's retained
       // current/next audio packets (four 1024-sample units). Keep this encoded
@@ -689,6 +739,16 @@ absl::StatusOr<std::unique_ptr<VaProgramSink>> VaProgramSink::Create(const VaPro
     gst_object_unref(encoder);
     if (!color.ok())
       return color;
+    auto* parser = gst_bin_get_by_name(GST_BIN(impl->pipeline), "parser");
+    auto* parsed = parser ? gst_element_get_static_pad(parser, "src") : nullptr;
+    if (parsed) {
+      gst_pad_add_probe(parsed, GST_PAD_PROBE_TYPE_BUFFER, Impl::OwnTime, impl.get(), nullptr);
+      gst_object_unref(parsed);
+    }
+    if (parser)
+      gst_object_unref(parser);
+    if (!parsed)
+      return absl::InternalError("The encoded output graph has no parser to time its packets at");
   } else if (config.kind == VaProgramSinkKind::kPreview) {
     impl->preview = std::make_shared<PreviewState>();
     impl->preview_draw_handler = g_signal_connect_data(
@@ -801,6 +861,10 @@ absl::Status VaProgramSink::Push(GstBuffer* buffer, GstClockTime time, GstClockT
   GST_BUFFER_PTS(buffer) = time;
   GST_BUFFER_DTS(buffer) = GST_CLOCK_TIME_NONE;
   GST_BUFFER_DURATION(buffer) = duration;
+  if (Encoded(impl.config.kind)) {
+    std::lock_guard<std::mutex> lock(impl.pushed_mutex);
+    impl.pushed.emplace_back(time, duration);
+  }
   if (gst_app_src_push_buffer(GST_APP_SRC(impl.input), owner.release()) != GST_FLOW_OK)
     return impl.Retire(absl::UnavailableError("Program output refused a frame"));
   impl.previous = time;
@@ -828,6 +892,17 @@ absl::Status VaProgramSink::Finish() {
     if (!polled.ok())
       return polled;
     if (impl.finished) {
+      if (Encoded(impl.config.kind)) {
+        // The stream has ended: every picture has had its packet. Where one
+        // has not, or a packet went without a picture, some packet has taken
+        // another picture's time.
+        std::lock_guard<std::mutex> lock(impl.pushed_mutex);
+        if (!impl.pushed.empty() || impl.unmatched)
+          return impl.Retire(
+              absl::DataLossError(
+                  "Program archive pictures and their packets fell out of step: " + std::to_string(impl.pushed.size()) +
+                  " pictures without a packet, " + std::to_string(impl.unmatched) + " packets without a picture"));
+      }
       if (Encoded(impl.config.kind) && impl.config.audio && !impl.audio_finalized) {
         const auto edited = media::FinalizeMp4Audio(impl.fd, impl.config.audio->format.rate, impl.audio_samples);
         if (!edited.ok())

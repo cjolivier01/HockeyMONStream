@@ -30,24 +30,24 @@ namespace fs = std::filesystem;
 using FieldMaskPayload = hm::fieldmask::FieldMaskPayload;
 #endif
 
-struct DsFieldMaskCtx {
-  DsFieldMaskInitParams initParams;
-  size_t total_frame_count{0};
-  cv::Mat detection_bit_mask;
-  cv::Mat detection_u8_mask;
-  cv::Point2f detection_mask_centroid;
-  cv::Rect2i field_box;
-  bool logged_mask_size_mismatch{false};
-  std::string loaded_output_generation;
-  std::string saved_hugin_generation;
-  std::string loaded_output_authorization_id;
-  std::optional<std::string> superseded_output_generation;
-  std::string superseded_output_authorization_id;
-  std::unique_ptr<hm::stitching::FieldMaskPublicationAuthorityMonitor> superseded_authority_monitor;
-  std::string calibration_invalidation_id;
-  std::optional<fs::file_time_type> required_mask_mtime;
-  uintmax_t required_mask_size{0};
-};
+// The context's layout, in a header of its own for playback's reader, which no NVIDIA product links, included
+// here after every header it needs. The empty lines keep each line below at the number it had, which an assert
+// compiles in: NVIDIA's object is then the one it was in every build. They can go when the plugin may change.
+#include "dsfieldmask_ctx.h"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 namespace {
 

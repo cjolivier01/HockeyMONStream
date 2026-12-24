@@ -260,6 +260,35 @@ void Registration() {
   read = Classify(head + R"("fields":{"game_clock":{)" + colon + rest, moved);
   Check(read.offsets.empty() && read.found == -1, "A layout without a radius has a registration scratch");
   Check(read.Field("game_clock") == "unknown", "A layout without a radius followed the board");
+  // A lone lamp places the game clock only where its format's spare digit shows no stroke. This clock has a
+  // colon, and in tenths the colon's lower lamp alone with the last digit dark. The board is 9 pixels right and
+  // 4 down. Showing 13.6 it is found by that lamp, a pixel farther right: a lamp 4 pixels wide fits two offsets
+  // alike, and the digit beside it takes a little from the nearer one. Showing 9:43 with one lamp of the colon
+  // lit, the spare digit shows the 3 where that lamp would place the board: the clock is not found, and does
+  // not read where the layout has it.
+  const std::string digits = "[8,5,24,44],[38,5,24,44],[78,5,24,44]";
+  const std::string partial =
+      R"({"schema":"hstream-scoreboard-layout-v1","name":"partial","size":[300,120],"clock_registration_radius":12,)"
+      R"("fields":{"game_clock":{"mm:ss":{"digits":[)" +
+      digits + R"(,[108,5,24,44]],"dots":[[65,16,4,4],[65,36,4,4]]},"ss.t":{"digits":[)" + digits +
+      R"(],"dots":[[65,36,4,4]],"dark_dots":[[65,16,4,4]],"blank_digits":[[108,5,24,44]]}}}})";
+  const auto shown = [&](const char* clock) {
+    cv::Mat image(120, 300, CV_8UC3, cv::Scalar::all(10));
+    for (int i = 0; i < 4; ++i)
+      if (clock[i] != ' ')
+        Numeral(image, 8 + 30 * i + 10 * (i / 2), 5, clock[i] - '0');
+    lamp(image, 65, 36, 235);
+    cv::Mat shifted;
+    const cv::Mat by = (cv::Mat_<double>(2, 3) << 1, 0, 9, 0, 1, 4);
+    cv::warpAffine(image, shifted, by, image.size());
+    return shifted;
+  };
+  read = Classify(partial, shown("136 "));
+  Placed(read, {10, 4}, true, "A tenths clock and its one lamp");
+  Check(read.Field("game_clock") == "13.6", "Lost the tenths clock that moved");
+  read = Classify(partial, shown(" 943"));
+  Placed(read, {0, 0}, false, "One lamp of a colon and a lit spare digit");
+  Check(read.Field("game_clock") == "unknown", "A clock with one lamp of its colon read");
 }
 // The registration keeps what it looks at on the board. A translation that takes a lamp's cell or a spare
 // digit's cell over an edge places nothing.
@@ -1083,9 +1112,11 @@ void Recording() {
   };
   Check(still(60, "game_clock") == "12:39" && still(120, "game_clock") == "12:39", "A changing clock does not read 9");
   Check(still(90, "home_score") == "9", "A changing score does not read 9");
-  // The record each rate publishes, by frame. Sixty a second is the recording's rate: every frame is due.
+  // The record each rate publishes, by frame. Sixty a second is the recording's rate: every frame is due. Thirty
+  // are due 33,333,333 ns apart, at every other frame: a step kept in whole milliseconds would be a frame early
+  // by frame 99.
   std::map<int, std::map<int, std::string>> records;
-  for (const int per_second : {10, 4, 1, 60}) {
+  for (const int per_second : {10, 4, 1, 30, 60}) {
     Fixture test(kTicks, per_second);
     Captured output;
     std::vector<std::string> published;
@@ -1116,7 +1147,7 @@ void Recording() {
   }
   // At a frame it shares with the rate that publishes every frame, each rate publishes the same record.
   Check(records.at(60).size() == 150, "The recording's own rate did not publish at every frame");
-  for (const int per_second : {10, 4, 1})
+  for (const int per_second : {10, 4, 1, 30})
     for (const auto& [frame, record] : records.at(per_second))
       Check(
           record == records.at(60).at(frame),
@@ -1140,6 +1171,40 @@ void Recording() {
       const std::string expected = due < 42 || due >= 102 ? "12:35" : due == 42 ? "unknown" : "45.3";
       const auto clock = Published(test, "game_clock");
       Check(clock == expected, "Published clock " + clock + at);
+    }
+  }
+  // A reading holds what the filter gives at its frame's own time, not at the earlier time it was due. These
+  // rates are due between two frames of that sequence: each publishes at the first frame at or after a multiple
+  // of 1 s / rate, and there the record that the rate which publishes every frame has. 12:35 runs out 660 ms
+  // in: 29 a second are due at 655 ms and publish at frame 40, at 667 ms, where the clock is unknown.
+  {
+    const auto tenths = [&](int per_second) {
+      Fixture test(kTicks, per_second);
+      std::map<int, std::string> published;
+      for (int frame = 0; frame < 120; ++frame) {
+        test.Set(frame >= 30 && frame < 92 ? TickBoard("45.3", 3) : TickBoard("12:35", 3));
+        test.Observe(quad, FrameTime(frame));
+        if (test.reader->latest()->time_ns == FrameTime(frame))
+          published[frame] = test.reader->latest()->JsonLine();
+      }
+      return published;
+    };
+    const auto every = tenths(60);
+    Check(every.size() == 120, "The recording's own rate did not publish at every frame of the tenths");
+    for (const int per_second : {59, 29, 7}) {
+      const auto at = ", " + std::to_string(per_second) + " a second";
+      const auto published = tenths(per_second);
+      std::vector<int> frames, due;
+      for (const auto& [frame, record] : published) {
+        frames.push_back(frame);
+        Check(
+            record == every.at(frame),
+            "At frame " + std::to_string(frame) + " of the tenths published " + record + " and 60 a second " +
+                every.at(frame) + at);
+      }
+      for (int multiple = 0; (60 * multiple + per_second - 1) / per_second < 120; ++multiple)
+        due.push_back((60 * multiple + per_second - 1) / per_second);
+      Check(frames == due, "Not published at the first frame at or after each multiple of the step" + at);
     }
   }
   // The board goes dark after two reads. A number stays for one second after the read that confirmed it and
@@ -1184,12 +1249,19 @@ void Recording() {
         "A reset kept the reads before it");
   }
   // An observation has the time of the frame it was due at. The next is due a whole number of intervals
-  // after the first frame, however late this one came.
+  // after the first frame, however late this one came: the reading due at 3500 ms waits for the frame at
+  // 4600 ms, more than an interval late, and the next is due at 5500 ms.
   {
     Fixture test(kTicks, 1);
     test.Set(TickBoard("12:35", 3));
     for (const auto& [ms, published] :
-         {std::pair{500, 500}, std::pair{1550, 1550}, std::pair{2450, 1550}, std::pair{2500, 2500}}) {
+         {std::pair{500, 500},
+          std::pair{1550, 1550},
+          std::pair{2450, 1550},
+          std::pair{2500, 2500},
+          std::pair{4600, 4600},
+          std::pair{4700, 4600},
+          std::pair{5500, 5500}}) {
       test.Observe(quad, ms * 1000000ULL);
       Check(
           test.reader->latest()->time_ns == published * 1000000ULL,

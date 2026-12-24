@@ -86,6 +86,24 @@ int Dimension(const YAML::Node& node, int extent, double scale, bool scale_first
     throw std::invalid_argument("Scoreboard dimension must fit within the output");
   return static_cast<int>(scaled);
 }
+// What a launch does with its board. `real` draws the board itself: the
+// overlay's switch is on and the display shows the board. `recognize` reads
+// it with a layout, with the overlay shown or hidden.
+struct BoardUse {
+  bool visible, real, recognize;
+  // A launch that neither draws the board nor reads it has no scoreboard, and
+  // no use for corners.
+  bool DrawnOrRead() const {
+    return real || recognize;
+  }
+};
+BoardUse ResolveBoardUse(const config::ProgramConfiguration& config, const scoreboard::ReadingSettings* readings) {
+  using Mode = scoreboard::DisplayMode;
+  const bool visible = Flag(CropSetting(config, {}, "show-scoreboard"));
+  const bool real = visible && (!readings || readings->display == Mode::kReal || readings->display == Mode::kBoth);
+  const bool recognize = readings && !readings->profile.empty();
+  return {visible, real, recognize};
+}
 } // namespace
 absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardConfig(
     const config::ProgramConfiguration& config,
@@ -96,10 +114,9 @@ absl::StatusOr<std::optional<ProgramScoreboardConfig>> ResolveProgramScoreboardC
     bool layout_capture) {
   try {
     using Mode = scoreboard::DisplayMode;
-    const bool visible = Flag(CropSetting(config, {}, "show-scoreboard"));
-    const bool real = visible && (!readings || readings->display == Mode::kReal || readings->display == Mode::kBoth);
-    const bool recognize = readings && !readings->profile.empty();
-    if (!real && !recognize && !layout_capture)
+    const auto use = ResolveBoardUse(config, readings);
+    const bool visible = use.visible, real = use.real, recognize = use.recognize;
+    if (!use.DrawnOrRead() && !layout_capture)
       return std::nullopt;
     if (output_width < 2 || output_height < 2)
       return absl::InvalidArgumentError("Scoreboard requires positive output dimensions");
@@ -238,13 +255,13 @@ absl::Status FitCombinedScoreboardPlan(scoreboard::Plan& plan, scoreboard::Posit
 }
 absl::StatusOr<bool> ProgramScoreboardUnselected(const config::ProgramConfiguration& config) {
   try {
-    if (!Flag(CropSetting(config, {}, "show-scoreboard"))) {
-      // A hidden overlay still has a reader where a layout is in use, and the
-      // reader needs the corners as the overlay does.
-      const auto readings = scoreboard::ResolveReadingSettings(config.values);
-      if (!readings.ok() || readings->profile.empty())
-        return false;
-    }
+    // Corners matter to a launch that draws the board or reads it: a reader
+    // needs them as the overlay does, with the overlay hidden too. Reading
+    // settings that do not resolve draw and read nothing, and the runner the
+    // launch has refuses them by their own message.
+    const auto readings = scoreboard::ResolveReadingSettings(config.values);
+    if (!readings.ok() || !ResolveBoardUse(config, &*readings).DrawnOrRead())
+      return false;
     const auto camera = get_node(config.values, "rink.scoreboard.camera");
     if (camera && (*camera)["enabled"].as<bool>())
       return false;

@@ -270,6 +270,27 @@ int main() {
           "A game whose output's name is null did not get the record of its next mask");
     }
     {
+      // A name that is no scalar does not read either.
+      auto listed = Saved(3);
+      listed["rink"]["stitched_output_generation"] = YAML::Load("[1]");
+      publish(listed);
+      before = text();
+      Check(
+          RecordMaskRotation(game.path, "solve", 4).ok() && text() == before,
+          "A record was written beside a saved output whose name is no scalar");
+    }
+    {
+      // A fresh game and a cleanup reach their first pass with the calibration pending and no output named.
+      // The record goes ahead of that pass as it does for a completed calibration.
+      auto fresh = Saved(3);
+      fresh.remove("rink");
+      fresh["hstream_ui"]["stitching_calibration"]["status"] = "pending";
+      publish(fresh);
+      Check(
+          RecordMaskRotation(game.path, "solve", 4).ok() && recorded_as(4),
+          "A pending calibration that names no output did not get the record of its mask");
+    }
+    {
       // The record is written under the settings' lock: while another holder has it nothing is written, and
       // what that holder saves meanwhile is what the write then reads.
       publish(maskless);
@@ -690,10 +711,15 @@ int main() {
           snapshot().find("-rink_mask_0.png-rink_mask_1.png-s.png+seam_file.png+mapping_0000.tif") != std::string::npos,
           "The pending calibration's mask files were not removed, or its alignment's were");
     }
-    // A completed calibration the launch has reserved is dropped as before, and a calibration that is neither
-    // is not.
+    // A completed calibration is not another launch's to drop either. The one the launch has reserved is
+    // dropped as before, and a calibration that is neither complete nor pending is not.
     write(calibrated());
     read = YAML::LoadFile(settings.string());
+    untouched = snapshot();
+    dropped = DropOutputOfAnotherRotation(played.path, read, 4, "another");
+    Check(
+        absl::IsAborted(dropped.status()) && snapshot() == untouched,
+        "A completed calibration this launch did not reserve was dropped: " + dropped.status().ToString());
     dropped = DropOutputOfAnotherRotation(played.path, read, 4, "solve");
     Check(dropped.ok() && *dropped, "A reserved completed calibration was not dropped: " + dropped.status().ToString());
     {

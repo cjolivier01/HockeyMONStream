@@ -118,4 +118,15 @@ absl::Status ValidateMaskRotation(double rotation);
 // read, launched with an automatic mask.
 absl::Status RecordMaskRotation(const std::filesystem::path& game, const std::string& owner, double rotation);
 
+// A rotation asked of a running game is authorized in the game's settings by
+// the desktop, which retires the scoreboard corners of the output it leaves. A
+// desktop that ended before that rotation's mask was published left the
+// authorization and the retired corners behind. A launch puts the corners back
+// and removes the authorization, as the NVIDIA launcher does when it loads the
+// game: `stitching::reconcile_inactive_live_stitched_output_authorization`,
+// which leaves an authorization alone while the process that wrote it runs.
+// The caller holds the game's claim. Returns whether the game was changed, and
+// then the launch reads it again.
+absl::StatusOr<bool> ReconcileAbandonedLiveRotation(const std::filesystem::path& game, const YAML::Node& saved_game);
+
 } // namespace hm::program

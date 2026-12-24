@@ -297,6 +297,7 @@ cc_library(
 HSTREAM_AMD_CLI_DEPS = [
     ":amd_calibration_assets",
     "//src/libs/stitching:live_stitching_generation",
+    "//src/libs/stitching:rink_mask_input_store",
     "//src/libs/stitching:stitch_frame_time_override",
     "//src/libs/program:amd_stitched_playback", "//src/libs/program:calibration_graph_settings",
     "//src/libs/program:amd_calibration_graph", "//src/libs/program:calibration_sources",
@@ -1163,6 +1164,28 @@ py_test(
                    "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
     tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The desktop's Rotation control during an AMD Play: the commit, what is refused, a superseding rotation, a stop
+# and a seek while the mask is made, a rotation as the run starts, Stitched playback, the Rink layer, a
+# recording, and what a scoreboard selection, a scoreboard reader and a capture of the preview meet. Twenty-seven
+# cases, each a launch or several and most of them a mask: about fifteen minutes.
+py_test(
+    name = "amd_live_rotation_test",
+    srcs = ["AmdLiveRotationTest.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdLiveRotationTest.py",
+    imports = ["."],
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //scripts:reference_run_user_config.yaml)",
+        "$(location //src/libs/program:live_rotation_desk)",
+    ],
+    data = [":hstream-cli", "//src/libs/program:live_rotation_desk", "//scripts:reference_run_user_config.yaml"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "eternal",
     target_compatible_with = AMD_ONLY,
 )
 

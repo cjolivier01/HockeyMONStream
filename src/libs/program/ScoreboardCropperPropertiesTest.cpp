@@ -201,6 +201,11 @@ int main(int argc, char** argv) {
     Check(
         switched_off.ok() && !switched_off->unselected && switched_off->stitcher.empty(),
         "Switched-off corners were given to the stitcher to leave untoned");
+    // The run still reads the panorama once corners are chosen, by the footer or again after a rotation during
+    // Play has retired them: it has to know that, to give its stitcher the corners a selection saves.
+    Check(
+        switched_off->panoramic_readings,
+        "A launch that reads the board with its corners switched off does not say that its reader reads the panorama");
     auto payload = hm::program::DecodeReadingProperty(entries.at("scoreboard-readings"));
     Check(
         payload.ok() && payload->display == hm::scoreboard::DisplayMode::kBoth && payload->profile == profile &&

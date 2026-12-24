@@ -16,6 +16,9 @@
 #include <QtTest/QTest>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QDialog>
+#include <QtWidgets/QLayout>
+#include <QtWidgets/QScrollArea>
+#include <QtWidgets/QScrollBar>
 #include <QtWidgets/QToolTip>
 
 #include <iostream>
@@ -181,6 +184,16 @@ T* Find(HStreamWindow& window, const char* name) {
   Check(result != nullptr, name);
   return result;
 }
+// The row a widget is laid out in: the layout that holds it, under this one.
+QLayout* RowOf(QLayout* layout, QWidget* widget) {
+  if (!layout || layout->indexOf(widget) >= 0)
+    return layout;
+  for (int i = 0; i < layout->count(); ++i)
+    if (auto* nested = layout->itemAt(i)->layout())
+      if (auto* row = RowOf(nested, widget))
+        return row;
+  return nullptr;
+}
 } // namespace
 int main(int argc, char** argv) {
   try {
@@ -222,6 +235,15 @@ int main(int argc, char** argv) {
     QDir().mkpath(root.filePath("games/pair"));
     record("games/pair/left.mp4", "60000/1001");
     record("games/pair/right.mp4", "30000/1001");
+    // A pair filmed at 50 and 30 frames a second, which Program does not play together, and three cameras, which
+    // name no Program.
+    QDir().mkpath(root.filePath("games/unpaired"));
+    record("games/unpaired/left.mp4", "50");
+    record("games/unpaired/right.mp4", "30");
+    for (const char* recording : {"games/three/cam1/a.mp4", "games/three/cam2/b.mp4", "games/three/cam3/c.mp4"}) {
+      QDir().mkpath(QFileInfo(root.filePath(recording)).path());
+      record(recording, "30");
+    }
     // A single recording that is replaced during the test.
     QDir().mkpath(root.filePath("games/changing/_hockeymon"));
     Write(root.filePath("games/changing/_hockeymon/config.yaml"), "game: {videos: {single: clip.mp4}}\n");
@@ -253,7 +275,19 @@ int main(int argc, char** argv) {
             [&](const QLabel* label) { return label->buddy() == rate && label->text() == "Readings per second:"; }),
         "The readings a second have no label");
     Check(rate->toolTip().contains("frame rate") && rate->toolTip().contains("next playback"), "No hover text");
-    Check(rate->value() == 1 && rate->minimum() == 1 && rate->isEnabled(), "The baseline is one reading a second");
+    {
+      // It follows Manage in the readings row, with its label before it.
+      const auto* row = RowOf(rate->parentWidget()->layout(), rate);
+      const int place = row ? row->indexOf(rate) : -1;
+      const auto* label = place > 0 ? qobject_cast<QLabel*>(row->itemAt(place - 1)->widget()) : nullptr;
+      Check(
+          label && label->buddy() == rate && row->indexOf(manage) >= 0 && row->indexOf(manage) < place &&
+              row->indexOf(layout) >= 0 && row->indexOf(layout) < row->indexOf(manage),
+          "The readings a second do not follow Manage in the readings row");
+    }
+    Check(
+        rate->value() == 1 && rate->minimum() == 1 && rate->singleStep() == 1 && rate->isEnabled(),
+        "The baseline is one reading a second, and a step is one");
     Check(
         QTest::qWaitFor([&] { return rate->maximum() == 25; }),
         "The most readings a second did not follow the recording's frame rate");
@@ -263,6 +297,11 @@ int main(int argc, char** argv) {
     Check(rate->maximum() == 25, "A read the selection had overtaken bounded the readings a second");
     HStreamWindowTestAccess::recordingRate(window, true, 60000, 1001);
     Check(rate->maximum() == 60, "59.94 frames a second do not give 60 readings a second");
+    // Any part of a frame rounds up, and no frame rate takes the control past the reader's bound.
+    HStreamWindowTestAccess::recordingRate(window, true, 121, 10);
+    Check(rate->maximum() == 13, "12.1 frames a second do not give 13 readings a second");
+    HStreamWindowTestAccess::recordingRate(window, true, 2000, 1);
+    Check(rate->maximum() == 1000, "A frame rate took the readings a second past the reader's bound");
     HStreamWindowTestAccess::recordingRate(window, true, 25, 1);
     {
       // The scoreboard and saved still workers hold this snapshot while checking calibration.
@@ -356,15 +395,25 @@ int main(int argc, char** argv) {
     record("games/changing/clip.mp4", "50");
     raise();
     Check(rate->maximum() == 50, "A recording that changed kept the frame rate read before");
+    // What the worker read of a game has reached the window once the scoreboard's frame is checked.
+    const auto select_and_check = [&](const char* name) {
+      game->setCurrentIndex(game->findText(name));
+      Check(
+          QTest::qWaitFor([&] {
+            return !HStreamWindowTestAccess::layoutProbeRunning(window) && !manage->toolTip().contains("Checking");
+          }),
+          "The scoreboard's frame was never checked");
+      QApplication::processEvents();
+    };
+    // Two rates Program does not play together give no frame rate, and neither do three cameras: no one of the
+    // recordings bounds the readings a second.
+    for (const char* name : {"unpaired", "three"}) {
+      select_and_check(name);
+      Check(rate->maximum() == 1000, "Recordings Program does not play together bounded the readings a second");
+    }
     // Roles that name no recording give no frame rate, and the scoreboard's frame is still checked for what
     // it needs.
-    game->setCurrentIndex(game->findText("unreadable"));
-    Check(
-        QTest::qWaitFor([&] {
-          return !HStreamWindowTestAccess::layoutProbeRunning(window) && !manage->toolTip().contains("Checking");
-        }),
-        "The scoreboard's frame was never checked");
-    QApplication::processEvents();
+    select_and_check("unreadable");
     Check(
         rate->maximum() == 1000 && !manage->toolTip().isEmpty() &&
             !manage->toolTip().contains("Check the game configuration"),
@@ -412,7 +461,7 @@ int main(int argc, char** argv) {
     // One notch of a wheel over the readings a second, either way, changes nothing: the row has no pane to
     // scroll, so the gesture is consumed. The value could step both ways.
     rate->setValue(5);
-    for (const int notch : {120, -120}) {
+    const auto turn_wheel = [&](int notch) {
       QWheelEvent turn(
           QPointF(1, 1),
           rate->mapToGlobal(QPoint(1, 1)),
@@ -424,7 +473,29 @@ int main(int argc, char** argv) {
           false);
       turn.ignore();
       QApplication::sendEvent(rate, &turn);
-      Check(rate->value() == 5 && turn.isAccepted(), "A wheel changed the readings a second or was not consumed");
+      return rate->value() == 5 && turn.isAccepted();
+    };
+    for (const int notch : {120, -120})
+      Check(turn_wheel(notch), "A wheel changed the readings a second or was not consumed");
+    {
+      // With a pane above it that can move, the same notch scrolls that pane, down and back up, and still
+      // changes nothing. The window is that pane's content here.
+      const bool filled = window.autoFillBackground();
+      QScrollArea pane;
+      pane.setWidget(&window);
+      pane.resize(640, 360);
+      pane.show();
+      QApplication::processEvents();
+      auto* bar = pane.verticalScrollBar();
+      bool scrolled = bar->value() == bar->minimum() && bar->maximum() > bar->minimum();
+      for (const int notch : {-120, 120}) {
+        const int before = bar->value();
+        scrolled = scrolled && turn_wheel(notch) && (notch < 0 ? bar->value() > before : bar->value() < before);
+      }
+      // The window is the test's own: the pane gives it back before it goes.
+      pane.takeWidget();
+      window.setAutoFillBackground(filled);
+      Check(scrolled, "A wheel over the readings a second changed them or did not scroll the pane above it");
     }
     rate->setValue(1);
     QWheelEvent wheel(
@@ -524,6 +595,24 @@ int main(int argc, char** argv) {
       Check(rate->value() == 240 && rate->maximum() == 240, "The frame rate lowered a saved value above it");
       rate->setValue(10);
       Check(HStreamWindowTestAccess::save(window) && rate->maximum() == 25, "The range kept a value no longer saved");
+      // A saved number the reader would refuse does not load: the window says which numbers it takes, and shows
+      // the baseline's. The reader's bound itself loads, and widens the range as any saved value does.
+      const QString refusal =
+          "could not load saved camera controls: Scoreboard readings per second must be a whole number from 1 to 1000";
+      two = YAML::LoadFile(two_path.toStdString());
+      const auto load = [&](const char* saved) {
+        two["rink"]["scoreboard"]["readings"]["per_second"] = saved;
+        Write(two_path, QByteArray::fromStdString(YAML::Dump(two)));
+        const auto refusals = window.logText().count(refusal);
+        HStreamWindowTestAccess::reload(window);
+        return window.logText().count(refusal) - refusals;
+      };
+      for (const char* refused : {"0", "1001", "2.5", "ten", "+5"})
+        Check(load(refused) == 1 && rate->value() == 1, "A saved number the reader would refuse was loaded");
+      Check(
+          load("1000") == 0 && rate->value() == 1000 && rate->maximum() == 1000 && !save->isEnabled(),
+          "The most readings a second the reader takes did not load");
+      Check(load("10") == 0 && rate->value() == 10 && rate->maximum() == 25, "Lost the saved readings a second");
     }
     Check(
         layout->currentData() == "@rink" && path->text().isEmpty() && display->currentData() == "real",

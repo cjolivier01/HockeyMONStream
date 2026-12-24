@@ -9,6 +9,7 @@
 #include "hstream/src/libs/program/ProgramArchiveConfig.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "hstream/src/libs/program/VaOffscreenDisplay.h"
+#include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 
 #include <fcntl.h>
 #include <gstnvdsmeta.h>
@@ -534,6 +535,88 @@ void HiddenPreview(bool whole_panorama) {
   }
 }
 
+// What the run printed, for a case that waits for a record.
+std::mutex said_mutex;
+std::string said;
+void Say(const gchar* text) {
+  std::lock_guard<std::mutex> lock(said_mutex);
+  said += text;
+}
+bool Said(const char* text) {
+  std::lock_guard<std::mutex> lock(said_mutex);
+  return said.find(text) != std::string::npos;
+}
+
+// The Rink layer's mask is one stitched output's. A rotation during the run
+// puts a frame of another output next to that one's before the run has read
+// the next mask, and the preview tints no such frame. A drawer says once that
+// it has its mask on the device, at the first picture it tints: that record is
+// how a tint is seen here.
+void RinkLayerOutput() {
+  const auto display = Take(VaOffscreenDisplay::Create(Take(hm::gpu::VaOutputPool::RenderNodeForDevice(0))));
+  auto config = Config();
+  config.kind = VaProgramSinkKind::kPreview;
+  config.gl_context = display->context();
+  const std::pair<int, int> panorama{768, 384};
+  Graph graph;
+  std::mutex mutex;
+  size_t taken = 0;
+  const auto completed = [&](uint64_t, GstClockTime, GstClockTime) {
+    std::lock_guard<std::mutex> lock(mutex);
+    ++taken;
+  };
+  auto bridge = Take(
+      VaProgramBridge::CreateStitchedPreview(
+          graph.branch, config, hm::gpu::RgbResizeFilter::kArea, panorama, completed));
+  graph.Play(panorama.first, panorama.second);
+  auto mask = std::make_shared<hm::gpu_preview::RinkMaskImage>();
+  mask->width = mask->canvas_width = panorama.first;
+  mask->height = mask->canvas_height = panorama.second;
+  mask->alpha.assign(static_cast<size_t>(panorama.first) * panorama.second, 255);
+  Ok(bridge->SetPreviewLayers(false, false, mask, "RINK-LAYER", "turned", "by-this"));
+  Ok(bridge->SetPreviewVisible(true, 0));
+  {
+    std::lock_guard<std::mutex> lock(said_mutex);
+    said.clear();
+  }
+  const auto previous = g_set_print_handler(Say);
+  size_t pushed = 0;
+  // Pictures of one output until the window has drawn `drawn` more of them.
+  const auto show = [&](const char* generation, const char* authorization, uint64_t drawn) {
+    const auto before = Take(bridge->PreviewDrawn()).pictures;
+    for (int tries = 0; tries < 200 && Take(bridge->PreviewDrawn()).pictures < before + drawn; ++tries) {
+      auto* buffer = Frame(pushed * 40 * GST_MSECOND, &kRgb709, panorama.first, panorama.second);
+      auto* frame = static_cast<NvDsFrameMeta*>(gst_buffer_get_nvds_batch_meta(buffer)->frame_meta_list->data);
+      frame->base_meta.batch_meta = gst_buffer_get_nvds_batch_meta(buffer);
+      Check(
+          hm::stitching::add_stitched_output_generation_meta(frame, generation, authorization, {}, "maps"),
+          "name the picture's output");
+      graph.Push(buffer);
+      ++pushed;
+      for (int i = 0; i < 500; ++i) {
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          if (taken == pushed)
+            break;
+        }
+        std::this_thread::sleep_for(10ms);
+      }
+      std::this_thread::sleep_for(20ms);
+    }
+    Check(Take(bridge->PreviewDrawn()).pictures >= before + drawn, "the preview drew no picture of an output");
+  };
+  // Another output, and the mask's own under another authorization: drawn, and not tinted.
+  show("flat", "", 3);
+  show("turned", "by-another", 3);
+  Check(!Said("RINK-LAYER status=loaded"), "a picture of another output was tinted with the mask");
+  // The mask's own output.
+  show("turned", "by-this", 3);
+  Check(Said("RINK-LAYER status=loaded"), "a picture of the mask's output was not tinted");
+  g_set_print_handler(previous);
+  graph.Event(gst_event_new_eos());
+  Ok(bridge->Wait());
+}
+
 // A preview keeps what its selection had drawn past the end of its stream.
 // The run asks after the end, when the last pictures have been drawn: a
 // selection that was waiting for one of them is answered then.
@@ -690,6 +773,7 @@ int main(int argc, char** argv) {
       ConfiguredMobile(effective);
       HiddenPreview(true);
       HiddenPreview(false);
+      RinkLayerOutput();
       PreviewEnd();
       CapturedPicture();
       return 0;

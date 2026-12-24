@@ -1124,7 +1124,7 @@ class HStreamWindow : public QMainWindow {
   QComboBox* scoreboard_display_combo_{nullptr};
   QComboBox* scoreboard_layout_combo_{nullptr};
   QSpinBox* scoreboard_reading_rate_spin_{nullptr};
-  int saved_scoreboard_reading_rate_{1};
+  int saved_scoreboard_reading_rate_{};
   // The frame rate Program plays the selected game's recordings at, as a header read on the layout check's
   // worker gave it. Empty until that read ends, and for a game whose recordings give none.
   std::optional<std::pair<int, int>> scoreboard_recording_rate_;
