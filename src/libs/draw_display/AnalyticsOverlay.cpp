@@ -540,6 +540,43 @@ RenderResult Compositor::RenderMapped(
         return cuda_failure(error);
       ++counters_.event_creations;
     }
+    if (glyphs && !state.atlas_ready) {
+      if (state.font_failed) {
+        result.status = RenderStatus::kFontUnavailable;
+        return result;
+      }
+      if (!state.atlas_host) {
+        error = cudaHostAlloc(reinterpret_cast<void**>(&state.atlas_host), detail::kAtlasBytes, cudaHostAllocDefault);
+        if (error != cudaSuccess)
+          return cuda_failure(error);
+        ++counters_.host_allocations;
+        counters_.pinned_host_bytes += detail::kAtlasBytes;
+      }
+      if (!state.atlas_built) {
+        if (!detail::BuildAtlas(state.atlas_host, font_path_)) {
+          state.font_failed = true;
+          result.status = RenderStatus::kFontUnavailable;
+          return result;
+        }
+        state.atlas_built = true;
+      }
+      if (!state.atlas_device) {
+        error = cudaMallocAsync(reinterpret_cast<void**>(&state.atlas_device), detail::kAtlasBytes, stream);
+        if (error != cudaSuccess)
+          return cuda_failure(error);
+        ++counters_.device_allocations;
+        counters_.device_bytes += detail::kAtlasBytes;
+      }
+      error =
+          cudaMemcpyAsync(state.atlas_device, state.atlas_host, detail::kAtlasBytes, cudaMemcpyHostToDevice, stream);
+      if (error != cudaSuccess)
+        return cuda_failure(error);
+      ++counters_.h2d_calls;
+      counters_.h2d_bytes += detail::kAtlasBytes;
+      counters_.glyph_upload_bytes += detail::kAtlasBytes;
+      result.glyph_upload_bytes = detail::kAtlasBytes;
+      state.atlas_ready = true;
+    }
     size_t image_upload_bytes = 0;
     const bool images_changed =
         slot->images.size() != commands.images().size() ||
@@ -577,43 +614,6 @@ RenderResult Compositor::RenderMapped(
       counters_.h2d_bytes += offset;
     } else if (images_changed) {
       slot->images.clear();
-    }
-    if (glyphs && !state.atlas_ready) {
-      if (state.font_failed) {
-        result.status = RenderStatus::kFontUnavailable;
-        return result;
-      }
-      if (!state.atlas_host) {
-        error = cudaHostAlloc(reinterpret_cast<void**>(&state.atlas_host), detail::kAtlasBytes, cudaHostAllocDefault);
-        if (error != cudaSuccess)
-          return cuda_failure(error);
-        ++counters_.host_allocations;
-        counters_.pinned_host_bytes += detail::kAtlasBytes;
-      }
-      if (!state.atlas_built) {
-        if (!detail::BuildAtlas(state.atlas_host, font_path_)) {
-          state.font_failed = true;
-          result.status = RenderStatus::kFontUnavailable;
-          return result;
-        }
-        state.atlas_built = true;
-      }
-      if (!state.atlas_device) {
-        error = cudaMallocAsync(reinterpret_cast<void**>(&state.atlas_device), detail::kAtlasBytes, stream);
-        if (error != cudaSuccess)
-          return cuda_failure(error);
-        ++counters_.device_allocations;
-        counters_.device_bytes += detail::kAtlasBytes;
-      }
-      error =
-          cudaMemcpyAsync(state.atlas_device, state.atlas_host, detail::kAtlasBytes, cudaMemcpyHostToDevice, stream);
-      if (error != cudaSuccess)
-        return cuda_failure(error);
-      ++counters_.h2d_calls;
-      counters_.h2d_bytes += detail::kAtlasBytes;
-      counters_.glyph_upload_bytes += detail::kAtlasBytes;
-      result.glyph_upload_bytes = detail::kAtlasBytes;
-      state.atlas_ready = true;
     }
     std::memcpy(slot->host, commands.data(), commands.size() * sizeof(Command));
     auto* tiles = reinterpret_cast<Tile*>(slot->host + tile_offset);
