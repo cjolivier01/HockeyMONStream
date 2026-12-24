@@ -80,19 +80,20 @@ the home side and 0 to 6 for the away side in Fremont. San Jose's away score
 stayed 0 for the whole game. Neither game reached a score of 10 and neither
 lit a second penalty row, so no tens digit of a score and no second row has
 been seen lit. The second rows are placed by the dark windows under the
-first. A tens box has the size of the ones box. Fremont's stands 54 to the
-left of the ones: the score's dark window there is about 90 wide and leaves a
-tens digit room no further than about 50 to the left. San Jose's window is
-about 110 wide with the ones digit at its right edge, so its tens digit could
-stand beside the ones, about 50 to the left, mirrored in the window at 62, or
-at the window's left edge at 67. Its box stands 58 to the left, where lit
-digits pasted into the game's boards read from 48 to 67 away. A tens digit
-that its box does not read leaves the ones digit alone as the score, or no
-score. The San Jose layout was measured on one sheet there. `sharks-12-1-r4`
-was filmed on another San Jose sheet, whose two boards look the same in the
-camera's picture. With this layout Program read its clock, scores and period,
-and its home penalty row once the corners fitted the displays; the away row,
-at the far end of that picture, mostly did not read.
+first. A tens box has the size of the ones box. A score's dark window has
+its ones digit at the right edge. From its left edge to the far side of that
+digit it is about 90 wide in Fremont, which leaves a tens digit room no
+further than about 50 to the left of the ones, and Fremont's box stands 54 to
+the left. In San Jose it is about 110 wide, so a tens digit could stand
+beside the ones, about 50 to the left, mirrored in the window at about 62, or
+at the window's left edge at 67. San Jose's box stands 58 to the left, where
+lit digits pasted into the game's boards read from 48 to 67 away. A tens
+digit that its box does not read leaves the ones digit alone as the score, or
+no score. The San Jose layout was measured on one sheet there.
+`sharks-12-1-r4` was filmed on another San Jose sheet, whose two boards look
+the same in the camera's picture. With this layout Program read its clock,
+scores and period, and its home penalty row once the corners fitted the
+displays; the away row, at the far end of that picture, mostly did not read.
 [Sharks Ice](#sharks-ice) has both checks. The other sheets have not been
 filmed.
 No rink has a default layout until a library assigns one: in the layout
@@ -756,23 +757,23 @@ value, the period on 536 of 537 and the home penalty row on 50 of 52, with no
 wrong value and no dark display read as lit. On the 239 frames that this run
 and the whole-game run both read, the two published the same values.
 
-No tens digit of a score was lit in either game, so San Jose's tens boxes
-were placed by digits that were made. Lit digits were pasted into 24 boards
-of `sharks-14-p1` for each score, 44 to 72 to the left of the ones digit, and
-the boards read by the kernel with the tens box 54 to 62 to the left: three
+No tens digit of a score was lit in either game, so San Jose's tens boxes were
+placed by digits that were made. Lit digits were pasted into 24 boards of
+`sharks-14-p1` for each score, 44 to 72 to the left of the ones digit, and the
+boards read by the kernel with the tens box 54 to 62 to the left: three
 examples of each numeral, the home score's own digits for 0 to 5, 6 to 9 put
-together from those, and the clock's digits enlarged to the score's size.
-With the box 58 to the left, every paste of 0 to 7 was right from 48 to 67,
-which covers the three places a tens digit could stand, 50, 62 and 67, and
+together from those, and the clock's digits enlarged to the score's size. With
+the box 58 to the left, every paste of 0 to 7 was right from 48 to 67, which
+covers the three places a tens digit could stand, taken as 50, 62 and 67, and
 every enlarged clock digit was right at the three. An 8 or a 9 made from the
 score's digits was right at 50, unread on two pastes in three at 62 and not
 right at 67, where a third of the 8s read as 3. No box from 54 to 62 read
-every numeral of every kind at all three places. With the box at 54 a 0 to a
-7 read from 46 to 63. Every sixth frame of the game, read again with the
-boxes at 58, gave the 52,083 rows of the scan above field for field, and both
-tens cells were blank on every board. In Fremont the box at 54 read a pasted
-0 to 7 from 45 to 63, and the window leaves a tens digit room no further than
-about 50 to the left.
+every numeral of every kind at all three places. With the box at 54 a 0 to a 7
+read from 46 to 63. Every sixth frame of the game, read again with the boxes
+at 58, gave the 52,083 rows of the scan above field for field, and both tens
+cells were blank on every board. In Fremont the box at 54 read a pasted 0 to 7
+from 45 to 63, and the window leaves a tens digit room no further than about
+50 to the left.
 
 `sharks-12-1-r4` is a game on another sheet of Sharks Ice San Jose, filmed by
 other cameras, 8K at 30 frames a second in 8 bits, in which the board is 510
