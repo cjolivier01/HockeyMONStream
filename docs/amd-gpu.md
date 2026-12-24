@@ -2806,9 +2806,10 @@ Only the shared graph has that cropper, so only it selects. The standard ROCm
 CLI plays a Program launch on it when the run records telemetry, when its
 stitched output is rotated after stitching and when
 `HSTREAM_AMD_PROGRAM_RUNNER` asks for it, as before, and now also when the
-launch draws a scoreboard nobody has chosen corners for: the overlay on, the scoreboard camera off and
-`rink.scoreboard.perspective_polygon` null in the highest-ranked layer that
-sets it, native names included (`program/ProgramScoreboardConfig`,
+launch draws or reads a scoreboard nobody has chosen corners for: the overlay
+on or, with the overlay hidden, a reading layout in use; the scoreboard camera
+off; and `rink.scoreboard.perspective_polygon` null in the highest-ranked
+layer that sets it, native names included (`program/ProgramScoreboardConfig`,
 `ProgramScoreboardUnselected`). A null in a later layer over corners saved in
 an earlier one is routed too.
 That launch stopped at startup before, on either runner. It is admitted as the
@@ -2841,7 +2842,10 @@ What a launch gives the cropper depends on the state of the corners
   configuration, and where that has none either it asks at its first picture.
   With `HM_NO_SCOREBOARD=1`, which the desktop sets when its scoreboard dialog
   is switched off, it saves the four zeros instead and asks nobody; with
-  `HSTREAM_PROGRAM_BATCH=1` it neither asks nor saves.
+  `HSTREAM_PROGRAM_BATCH=1` it neither asks nor saves. A run that reads the
+  board through a layout stops under either variable instead, with
+  `Scoreboard readings require saved scoreboard corners` (by the cropper's
+  code; not run).
 - The four zeros go as they are and the overlay stays on, so that corners
   chosen later in the run are drawn. Only `show-scoreboard` off turns the
   overlay off.

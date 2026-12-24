@@ -334,9 +334,10 @@ saves pictures of the dialog, the window and the screen in
 `HSTREAM_UI_E2E_ARTIFACT_DIR`, and requires that the restart is acknowledged
 and the calibration dialog closed before the scoreboard dialog opens, that no
 pair is completed while the operator looks at it, and that the answer is saved
-and the run then plays on. Clean Stitching does nothing while the window's own
-readers hold the game's admission, so the check clicks it again until the
-cleanup has run. Against a build that does not ask, the check fails and saves
+and the run then plays on. Clean Stitching waits one admission poll for a
+reader of the game's admission, the window's own among them, and does nothing
+behind one that stays longer, so the check clicks it again until the cleanup
+has run. Against a build that does not ask, the check fails and saves
 pictures of what the operator is left with.
 
 The **Play at normal speed** checkbox beside **Render video** is an opt-in,

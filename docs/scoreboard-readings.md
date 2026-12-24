@@ -56,9 +56,11 @@ By default, Program shows the real inset and uses the selected rink’s layout. 
 also be an absolute path to a custom JSON file on the processing host. The
 web workspace can select installed layouts. Use the saved scoreboard corners
 for the chosen source. The selector finds the board's outline, and the layout
-identifies the digit and separator positions within it. In interactive NVIDIA
-playback a missing selection opens the selector. A detached run or AMD Program
-launch needs saved corners before it can read the board.
+identifies the digit and separator positions within it. In interactive
+playback a missing selection opens the selector, on AMD as on NVIDIA: an AMD
+Program launch that draws or reads a board without saved corners plays on the
+streaming runner, whose cropper has the selector. A detached run needs saved
+corners before it can read the board.
 
 The default interval is one second. A 100 ms interval can follow tenths in
 the last minute. The interval sets how often a reading is published. The
@@ -95,18 +97,19 @@ forces it on or off whatever the sources are.
 
 When a layout is in use, a high-bit stitch therefore leaves the pixels inside
 the scoreboard's corners, and two pixels around them, as the cameras gave
-them: the corners the run starts with, and on NVIDIA the corners selected or
-moved while it runs. The real inset, the layout editor's frame, the
-Stitched preview and the stitched archive show the board that way too, and so
-does Program wherever the board itself is in the picture. A Stitched-only run
-does the same, though it reads no board. A board read from the independent
-scoreboard camera is unaffected.
+them: the corners the run starts with and the corners selected while it runs,
+and on NVIDIA the corners a command moves. The real inset, the layout editor's
+frame, the Stitched preview and the stitched archive show the board that way
+too, and so does Program wherever the board itself is in the picture. A
+Stitched-only run does the same, though it reads no board. A board read from
+the independent scoreboard camera is unaffected.
 
-The stitcher takes the corners at launch. On NVIDIA the application also gives
-it the corners of every selection saved during the run, a game's first one
-included, and the corners a `scoreboard-perspective-polygon` command gives the
-cropper. A stitcher that a seek rebuilds is given them again. A high-bit
-stitch still tones the board in these cases:
+The stitcher takes the corners at launch. The run also gives it the corners of
+every selection saved while it runs, a game's first one included. On NVIDIA it
+gives it the corners a `scoreboard-perspective-polygon` command gives the
+cropper as well; the AMD runners refuse that command. A stitcher that a seek
+rebuilds is given them again. A high-bit stitch still tones the board in these
+cases:
 
 - The frames already stitched when a selection is saved keep their tone. In a
   game's first run, where the selector opens on the first frame, the board
