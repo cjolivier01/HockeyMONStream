@@ -84,12 +84,14 @@ first. A tens box has the size of the ones box. A score's dark window has
 its ones digit at the right edge. From its left edge to the far side of that
 digit it is about 90 wide in Fremont, which leaves a tens digit room no
 further than about 50 to the left of the ones, and Fremont's box stands 54 to
-the left. In San Jose it is about 110 wide, so a tens digit could stand
-beside the ones, about 50 to the left, mirrored in the window at about 62, or
-at the window's left edge at 67. San Jose's box stands 58 to the left, where
-lit digits pasted into the game's boards read from 48 to 67 away. A tens
-digit that its box does not read leaves the ones digit alone as the score, or
-no score. The San Jose layout was measured on one sheet there.
+the left. In San Jose the home score's window is about 110 wide and the away
+score's about 105, so a tens digit could stand beside the ones, about 50 to
+the left, or further out, as far as the window's left edge, which is 64 to 70
+from the home score's ones digit by the edges taken. San Jose's box stands 58
+to the left, where a 0 to a 7 pasted into the game's boards read from 50 to
+67 away. A tens digit that its box does not read leaves the ones digit alone
+as the score, or no score. The San Jose layout was measured on one sheet
+there.
 `sharks-12-1-r4` was filmed on another San Jose sheet, whose two boards look
 the same in the camera's picture. With this layout Program read its clock,
 scores and period, and its home penalty row once the corners fitted the
@@ -708,8 +710,8 @@ agree, and at one read each 100 ms a value gets one read where Program takes
 six in the last minute, so one failed read stops it for several readings.
 Fremont's two unread readings in tenths are the same thing, two in a row after
 one read without a value. Of the 78 unread readings of San Jose's home penalty
-row, 61 gave no value, in 23 runs of at most 1.9 s. Its digits are about 18 by
-38 camera pixels. Size alone does not explain it: Fremont's home penalty
+row, 61 gave no value, in 23 runs of at most 1.9 s. Its digits are about 17 by
+39 camera pixels. Size alone does not explain it: Fremont's home penalty
 digits are about 15 by 37 and read on 539 of 540. The other twelve unread
 readings of the two games are single readings as a display lit.
 
@@ -763,21 +765,37 @@ placed by digits that were made. Lit digits were pasted into 24 boards of
 boards read by the kernel with the tens box 54 to 62 to the left: three
 examples of each numeral, the home score's own digits for 0 to 5, 6 to 9 put
 together from those, and the clock's digits enlarged to the score's size. With
-the box 58 to the left, every paste of 0 to 7 was right from 48 to 67, which
-covers the three places a tens digit could stand, taken as 50, 62 and 67, and
-every enlarged clock digit was right at the three. An 8 or a 9 made from the
-score's digits was right at 50, unread on two pastes in three at 62 and not
-right at 67, where a third of the 8s read as 3. No box from 54 to 62 read
-every numeral of every kind at all three places. With the box at 54 a 0 to a 7
-read from 46 to 63. Every sixth frame of the game, read again with the boxes
-at 58, gave the 52,083 rows of the scan above field for field, and both tens
-cells were blank on every board. In Fremont the box at 54 read a pasted 0 to 7
-from 45 to 63, and the window leaves a tens digit room no further than about
-50 to the left.
+the box 58 to the left, every paste of a 0 to a 7 from the score's digits, its
+own or put together, was right from 48 to 67, and every one enlarged from the
+clock from 50 to 69: at 48 and 49 the clock's 1 read as the ones digit alone
+on all but 5 of its 288 pastes. So a 0 to a 7 of any of the three kinds was
+right from 50 to 67. The test took the places a tens digit could stand as 50,
+62 and 67, and every enlarged clock digit was right at the three. An 8 or a 9
+made from the score's digits was right at 50, unread on two pastes in three at
+62 and not right at 67, where a third of the 8s read as 3. No box from 54 to
+62 read every numeral of every kind at all three places.
+
+Those three places are the home window's, and the two further ones are known
+only within a few pixels. Beside the ones, a tens digit stands about 50 to the
+left. One that keeps the distance from the window's left edge that the ones
+digit keeps from its right edge stands 62 to 65 to the left, and one whose lit
+columns begin at the left edge 64 to 70, by the edges taken for the window and
+for the lit digit. The box at 58 read a 0 to a 7 of the score's digits up to
+67. At 68 one example in three of its 0, of its 1 and of the made 7 read as
+the ones digit alone, and at 69 seven pastes in ten were not right, so a tens
+digit that begins at the window's edge can stand beyond what the box reads.
+The away window's left edge is 61 to 64 from its ones digit.
+
+With the box at 54 a 0 to a 7 of the score's digits read from 46 to 63 and
+one of any kind from 49. Every sixth frame of the game, read again with the
+boxes at 58, gave the 52,083 rows of the scan above field for field, and both
+tens cells were blank on every board. In Fremont the box at 54 read a pasted
+0 to 7 of the score's digits from 45 to 63 and one of any kind from 47, and
+the window leaves a tens digit room no further than about 50 to the left.
 
 `sharks-12-1-r4` is a game on another sheet of Sharks Ice San Jose, filmed by
-other cameras, 8K at 30 frames a second in 8 bits, in which the board is 510
-pixels wide against 790 in `sharks-14-p1`. Its calibration fails with the
+other cameras, 8K at 30 frames a second in 8 bits, its board 510 camera pixels
+wide against 550 in `sharks-14-p1`. Its calibration fails with the
 default settings, as its saved state records. A private copy calibrated with
 the input lens held fixed (`stitching.input_lens.optimization=fixed`), and
 Program read it from 480 to 720 s, a stretch in which both first penalty rows
@@ -790,12 +808,16 @@ carried into the panorama, the clock, both scores and the period had a value
 on all 2,400 readings: 0, 1 and period 1 throughout, as the camera's picture
 at 600 s shows them, and a clock that never went up. The home penalty row
 read on none of the 1,530 readings on which it was lit, and the away row
-right on 320, wrong on 17 and not at all on 1,092. The home row stood 21
+right on 319, wrong on 17 and not at all on 1,092. The home row stood 21
 pixels from where the clock's lamps put it, and a row looks for its colon
 within 8. That was the corners. With the corners fitted so that the clock,
 the home score and both rows fall where the layout has them, the home end's
 two 13 panorama pixels further in and the bottom right one 6 lower, Program
-read the home row right on all 1,536 readings on which it was lit. The
+read the home row right on all 1,530 readings on which it was lit. These
+counts are of the readings on which a row was lit throughout, 1,530 of the
+home row and 1,428 of the away row. While a row lit or went dark, the second
+run read the home row on 6 of 8 readings and the first run the away row on
+one of 4, all right. The
 outline does not give those corners in that picture. The first marks at the
 home end were on a dark support that hangs beside the cabinet, 8 camera
 pixels outside its edge at the top, and corners marked again by eye on the
@@ -805,8 +827,9 @@ panorama and seen at an angle, so a few pixels at one corner move the home
 end by more than a row's search.
 
 The away row mostly did not read with either set of corners, and that is
-the picture. It is the far end of that board, its digits about 17 camera
-pixels wide, and their lit strokes run together. With the fitted corners its
+the picture. It is the far end of that board, its digits about 16 camera
+pixels wide, and their lit strokes run together. Fremont's home penalty
+digits are no wider and read. With the fitted corners its
 lamps were found and its boxes stood on its digits, and it read on 127 of
 the 1,428 readings on which it was lit, 94 right and 33 wrong, with the 8 or
 9 of its last digit read as 2 or 3. A check without Program over the whole
