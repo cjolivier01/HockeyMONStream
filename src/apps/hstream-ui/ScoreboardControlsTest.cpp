@@ -951,11 +951,22 @@ int main(int argc, char** argv) {
     horizontal->setChecked(true);
     vertical->setChecked(true);
     rate->setValue(30);
+    // A job exported with the graphic shown carries its display, its layout and its two teams whatever was saved,
+    // because it can run on a host with other account defaults. Those are no change of this game's.
+    const auto changed_board = [&](const QStringList& arguments) {
+      QStringList changed;
+      for (const QString& argument : launched_board(arguments))
+        if (!argument.startsWith("--options=rink.scoreboard.display=") &&
+            !argument.startsWith("--options=rink.scoreboard.readings.layout=") &&
+            !argument.startsWith("--options=rink.scoreboard.teams."))
+          changed << argument;
+      return changed;
+    };
     Check(
         save->isEnabled() &&
             launched_board(HStreamWindowTestAccess::args(window)) ==
                 QStringList{"--options=rink.scoreboard.position=upper-left"} &&
-            launched_board(HStreamWindowTestAccess::jobArgs(window)) ==
+            changed_board(HStreamWindowTestAccess::jobArgs(window)) ==
                 QStringList{"--options=rink.scoreboard.position=upper-left"},
         "The position Reset Controls shows is not a change to save, or is not the only one left");
     // A position picked now is saved at once, as any pick is, and nothing is left to save or to launch with.
