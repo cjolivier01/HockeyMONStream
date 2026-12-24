@@ -1147,6 +1147,7 @@ class HStreamWindow : public QMainWindow {
   QString scoreboard_playback_frame_reason_;
   quint64 scoreboard_manage_pause_{0};
   QJsonObject scoreboard_catalog_;
+  bool scoreboard_game_catalog_{false};
   QString scoreboard_catalog_error_;
   // The text of each layout's own row in the Arena layout list, by what selects it: a bundled layout's identifier
   // or managed:<id>.

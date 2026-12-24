@@ -14,6 +14,7 @@
 #include <QtCore/QLockFile>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QTimer>
+#include <QtCore/QUrl>
 #include <QtGui/QCursor>
 #include <QtGui/QEnterEvent>
 #include <QtGui/QHelpEvent>
@@ -244,6 +245,17 @@ void PickTeams(QPushButton* teams, const QString& home, const QString& away) {
   });
 }
 
+YAML::Node StockHostJobConfig(const YAML::Node& game, const YAML::Node& baseline) {
+  std::vector<std::string> options;
+  for (const auto& argument : game["hstream_ui"]["job"]["arguments"].as<std::vector<std::string>>())
+    if (argument.rfind("--options=", 0) == 0)
+      options.push_back(argument.substr(10));
+  const YAML::Node empty(YAML::NodeType::Map);
+  const auto host = hm::config::ResolveProgramConfiguration(baseline, empty, game, empty, options);
+  Check(host.ok(), "Could not resolve the exported options on a stock execution host");
+  return host->values;
+}
+
 void CheckInheritedGraphicJob(HStreamWindow& window, const QString& path) {
   Check(HStreamWindowTestAccess::save(window), "Could not save the inherited graphic job recipe");
   const auto game = YAML::LoadFile(path.toStdString());
@@ -251,18 +263,13 @@ void CheckInheritedGraphicJob(HStreamWindow& window, const QString& path) {
   Check(
       !board["display"] && (!board["readings"] || !board["readings"]["layout"]) && !board["teams"],
       "Saving the job pinned an inherited graphic setting in the game preset");
-  std::vector<std::string> options;
-  for (const auto& argument : game["hstream_ui"]["job"]["arguments"].as<std::vector<std::string>>())
-    if (argument.rfind("--options=", 0) == 0)
-      options.push_back(argument.substr(10));
   const auto baseline = hm::baseline_config::load();
   Check(baseline.ok(), "Cannot load the stock execution-host baseline");
-  const YAML::Node empty(YAML::NodeType::Map);
-  const auto host = hm::config::ResolveProgramConfiguration(baseline->values, empty, game, empty, options);
+  const auto host = StockHostJobConfig(game, baseline->values);
   Check(
-      host.ok() && host->values["rink"]["scoreboard"]["readings"]["layout"].Scalar() == "eagles",
+      host["rink"]["scoreboard"]["readings"]["layout"].Scalar() == "eagles",
       "The exported graphic did not select Eagles by its portable installed name");
-  const auto graphic = hm::scoreboard::ResolveReadingSettings(host->values);
+  const auto graphic = hm::scoreboard::ResolveReadingSettings(host);
   const auto eagles = Read(QString::fromStdString((baseline->root / "scoreboard-layouts/eagles.json").string()));
   Check(
       graphic.ok() && graphic->display == hm::scoreboard::DisplayMode::kGenerated &&
@@ -270,6 +277,65 @@ void CheckInheritedGraphicJob(HStreamWindow& window, const QString& path) {
           graphic->teams->home.rgb == 0xF0F7FF && graphic->teams->away.name == "AWAY" &&
           graphic->teams->away.rgb == 0xF0F7FF,
       "Stock compute-host Defaults changed the exported graphic or its inherited labels");
+}
+
+void TestLayoutExport(HStreamWindow& window, const QTemporaryDir& root) {
+  auto* games = Find<QComboBox>(window, "gameSelector");
+  const auto file = root.filePath("games/layout-export/_hockeymon/config.yaml");
+  const auto defaults = root.filePath(".config/hstream-ui/defaults.yaml");
+  const auto catalog = root.filePath(".config/hstream-ui/scoreboard-layouts.json");
+  Write(catalog, R"({"version":1,"layouts":{},"rinks":{"sharks-ice":"eagles"}})");
+  Write(defaults, "rink: {scoreboard: {display: generated, readings: {layout: local-arena}}}\n");
+  const auto baseline = hm::baseline_config::load();
+  Check(baseline.ok(), "Cannot load baseline for exported layout");
+  const auto vallco = Read(QString::fromStdString((baseline->root / "scoreboard-layouts/vallco.json").string()));
+  const YAML::Node game_catalog(R"({"version":1,"layouts":{},"rinks":{"sharks-ice":"vallco"}})");
+  auto config = YAML::Load("stitching: {rink_config: sharks-ice}\nrink: {scoreboard: {readings: {layout: '@rink'}}}\n");
+  for (const auto& entry : {game_catalog, YAML::Node(YAML::NodeType::Null), YAML::Node("not JSON")}) {
+    config["rink"]["scoreboard"]["readings"]["catalog"] = YAML::Clone(entry);
+    Write(file, QByteArray::fromStdString(YAML::Dump(config)));
+    if (games->currentText() == "layout-export")
+      HStreamWindowTestAccess::reload(window);
+    else
+      games->setCurrentIndex(games->findText("layout-export"));
+    Check(HStreamWindowTestAccess::save(window), "Could not export the game's own catalog reference");
+    const auto saved = YAML::LoadFile(file.toStdString());
+    const auto job = StockHostJobConfig(saved, baseline->values);
+    Check(
+        job["rink"]["scoreboard"]["readings"]["layout"].Scalar() == "@rink",
+        "Export substituted the account's Eagles assignment for an explicit game catalog");
+    const auto graphic = hm::scoreboard::ResolveReadingSettings(job);
+    if (entry.IsScalar() && entry.Scalar() == game_catalog.Scalar())
+      Check(graphic.ok() && graphic->profile == vallco.toStdString(), "Export did not read Vallco from the game");
+    else
+      Check(!graphic.ok(), "A null or malformed game catalog fell back to the account's rink assignment");
+  }
+  Find<QPushButton>(window, "resetCameraButton")->click();
+  auto* editor = Find<QLineEdit>(window, "scoreboardLayoutPath");
+  const auto displayed = editor->text();
+  Check(
+      displayed.endsWith("/scoreboard-layouts/local-arena.json") && HStreamWindowTestAccess::save(window),
+      "Reset did not stage the unlisted installed layout from Defaults");
+  const auto saved_layout = [&] {
+    return YAML::LoadFile(file.toStdString())["rink"]["scoreboard"]["readings"]["layout"].Scalar();
+  };
+  const QString option = "--options=rink.scoreboard.readings.layout=";
+  HStreamWindowTestAccess::reload(window);
+  Check(
+      saved_layout() == "local-arena" && editor->text() == displayed &&
+          HStreamWindowTestAccess::jobArgs(window).contains(option + "local-arena"),
+      "Reset, Save and reload turned a portable installed identifier into an export-host path");
+  editor->setText(displayed + ".other");
+  editor->setText(displayed);
+  Check(
+      HStreamWindowTestAccess::save(window) && saved_layout() == displayed.toStdString(),
+      "An explicitly entered custom path was replaced by an installed identifier");
+  HStreamWindowTestAccess::reload(window);
+  Check(
+      HStreamWindowTestAccess::jobArgs(window).contains(
+          option + QString::fromLatin1(QUrl::fromLocalFile(displayed).toEncoded())),
+      "Reload changed the explicit file reference into an installed identifier");
+  Check(QFile::remove(defaults) && QFile::remove(catalog), "Cannot remove layout export fixtures");
 }
 
 void TestTeams(HStreamWindow& window, const QTemporaryDir& root) {
@@ -588,6 +654,7 @@ int main(int argc, char** argv) {
     QDir().mkpath(root.filePath("games/locked/_hockeymon"));
     const auto locked_path = root.filePath("games/locked/_hockeymon/config.yaml");
     Write(locked_path, "rink: {scoreboard: {readings: {per_second: 30}}}\n");
+    QDir().mkpath(root.filePath("games/layout-export/_hockeymon"));
     QDir().mkpath(root.filePath("games/inherited-teams/_hockeymon"));
     Write(root.filePath("games/inherited-teams/_hockeymon/config.yaml"), "rink: {scoreboard: {flip_vertical: true}}\n");
     QDir().mkpath(root.filePath("games/teams/_hockeymon"));
@@ -608,6 +675,7 @@ int main(int argc, char** argv) {
     window.resize(1440, 900);
     window.show();
     TestTeams(window, root);
+    TestLayoutExport(window, root);
     game->setCurrentIndex(game->findText("two"));
     Check(QTest::qWaitFor([&] { return manage->isEnabled(); }), "Saved scoreboard frame did not enable Manage");
     // One reading a second is the baseline's. The most is the frame rate of the selected recording, 25 here,

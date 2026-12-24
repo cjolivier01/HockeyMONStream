@@ -33,12 +33,15 @@ removes that side's override. The shipped labels are `HOME` and `AWAY`. The
 reading records continue to identify fields by side (`home_score`, `away_score`).
 
 A desktop **Save job script** for either graphic display freezes the display,
-both team labels and colors, and the selected layout reference. A rink default
-is resolved at export: if the rink uses Eagles, the script asks for `eagles`
-from the execution host's installation, not the exporter's file or the
-execution account's rink assignment. A personal `managed:<id>` still needs
-that layout in the job's user-config snapshot or, for a standalone script,
-in the execution account's layout catalog. A custom JSON file must remain
+both team labels and colors, and the selected layout reference. For an account
+rink assignment to Eagles, the script asks for `eagles` from the execution
+host's installation, not the exporter's file. If the game sets
+`rink.scoreboard.readings.catalog`, the script instead keeps `@rink` so the
+runner uses the game's assignment. A null or invalid game catalog does not
+fall back to the account. A personal `managed:<id>` still needs
+that layout in the effective catalog: the game's, the job's user-config
+snapshot, or the execution account's for a standalone script with no game
+catalog. A custom JSON file must remain
 readable at the same absolute path on the execution host. The script does
 not copy layout files or catalogs.
 
