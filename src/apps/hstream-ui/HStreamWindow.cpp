@@ -18048,9 +18048,10 @@ void HStreamWindow::updateScoreboardRinkLayout() {
     return;
   const auto rink = rink_configuration_combo_ ? rink_configuration_combo_->currentData().toString() : QString();
   const auto reference = scoreboard_catalog_["rinks"].toObject()[rink].toString();
-  const auto label = reference.startsWith("managed:")
-      ? scoreboard_catalog_["layouts"].toObject()[reference.mid(8)].toObject()["name"].toString(reference)
-      : reference;
+  // The rink's layout by the text its own row has in the list, as the browser names it. A reference no layout in
+  // the list has stays as it is.
+  const auto row = scoreboard_layout_labels_.find(reference);
+  const auto label = row != scoreboard_layout_labels_.end() ? row->second : reference;
   const auto index = scoreboard_layout_combo_->findData("@rink");
   if (index >= 0)
     scoreboard_layout_combo_->setItemText(
@@ -18071,9 +18072,14 @@ void HStreamWindow::refreshScoreboardLayoutCatalog(const QString& selected) {
   scoreboard_layout_combo_->clear();
   scoreboard_layout_combo_->addItem("Rink default", "@rink");
   scoreboard_layout_combo_->addItem("Readings off", "");
+  scoreboard_layout_labels_.clear();
+  const auto add_layout = [this](const QString& label, const QString& selector) {
+    scoreboard_layout_combo_->addItem(label, selector);
+    scoreboard_layout_labels_[selector] = label;
+  };
   const auto installed = installedScoreboardLayouts(QDir(baseline_config_root_).filePath("scoreboard-layouts"));
   for (auto it = installed.cbegin(); it != installed.cend(); ++it)
-    scoreboard_layout_combo_->addItem(installedScoreboardLayoutLabel(it.key(), it.value()), it.key());
+    add_layout(installedScoreboardLayoutLabel(it.key(), it.value()), it.key());
   const auto installedCount = scoreboard_layout_combo_->count();
   const auto owned = scoreboard_catalog_["layouts"].toObject();
   for (auto it = owned.begin(); it != owned.end(); ++it) {
@@ -18081,7 +18087,7 @@ void HStreamWindow::refreshScoreboardLayoutCatalog(const QString& selected) {
     const int match = scoreboard_layout_combo_->findText(label, Qt::MatchFixedString);
     if (match >= 0 && match < installedCount)
       label += " (personal)";
-    scoreboard_layout_combo_->addItem(label, "managed:" + it.key());
+    add_layout(label, "managed:" + it.key());
   }
   if (selected.startsWith("managed:") && scoreboard_layout_combo_->findData(selected) < 0)
     scoreboard_layout_combo_->addItem(selected.mid(8) + " (unavailable)", selected);

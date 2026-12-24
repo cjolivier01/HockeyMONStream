@@ -365,6 +365,26 @@ int main(int argc, char** argv) {
     auto* rink = Find<QComboBox>(window, "stitchRinkConfigurationCombo");
     rink->setCurrentIndex(rink->findData("sharks-ice"));
     Check(layout->currentText().contains("eagles", Qt::CaseInsensitive), "Rink default did not follow the draft rink");
+    // The rink's row names its layout by the text that layout's own row has in the list, as the browser does: a
+    // personal layout's name, with "(personal)" where a bundled layout has that name too, and a bundled layout's
+    // label, Eagles for eagles.json. A reference no layout in the list has is shown as it is. The last
+    // assignment is the one the catalog began with.
+    const auto rinkRow = [&](const QByteArray& reference) {
+      QFile file(catalogPath);
+      Check(file.open(QIODevice::ReadOnly), "Cannot read the layout catalog");
+      const auto catalog = file.readAll();
+      file.close();
+      const auto layouts = catalog.left(catalog.indexOf(R"("rinks":)"));
+      Write(catalogPath, layouts + R"("rinks":{"sharks-ice":")" + reference + "\"}}");
+      HStreamWindowTestAccess::reload(window);
+      rink->setCurrentIndex(rink->findData("sharks-ice"));
+      return layout->currentText();
+    };
+    Check(rinkRow("old-arena") == "Rink default · old-arena", "A rink default that is not installed lost its name");
+    Check(
+        rinkRow("managed:vallco") == "Rink default · Vallco (personal)",
+        "A personal rink default is not named as its own row is");
+    Check(rinkRow("eagles") == "Rink default · Eagles", "A bundled rink default is not named as its own row is");
     layout->setCurrentIndex(layout->findData(""));
     Check(HStreamWindowTestAccess::save(window), "Could not save explicit readings off");
     HStreamWindowTestAccess::reload(window);

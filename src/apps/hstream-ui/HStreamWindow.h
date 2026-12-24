@@ -1135,6 +1135,9 @@ class HStreamWindow : public QMainWindow {
   quint64 scoreboard_manage_pause_{0};
   QJsonObject scoreboard_catalog_;
   QString scoreboard_catalog_error_;
+  // The text of each layout's own row in the Arena layout list, by what selects it: a bundled layout's identifier
+  // or managed:<id>.
+  std::map<QString, QString> scoreboard_layout_labels_;
   QString saved_scoreboard_display_, saved_scoreboard_layout_;
   struct ScoreboardFlipControl {
     const char* key;
