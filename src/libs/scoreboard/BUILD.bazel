@@ -386,6 +386,7 @@ cc_library(
     srcs = ["SourceSegmentClock.cpp"],
     hdrs = ["SourceSegmentClock.h"],
     include_prefix = INCLUDE_PREFIX,
+    tags = ["nvidia-only"],
     target_compatible_with = NVIDIA_ONLY,
     visibility = ["//visibility:public"],
     deps = ["//src/libs/dsbase:deepstream", "@gstreamer"],
