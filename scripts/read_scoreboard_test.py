@@ -1061,9 +1061,9 @@ class ScoreboardTest(unittest.TestCase):
             self.assertEqual(tenths["blank_digits"], clock[3:], name)
             scores = [fields[side + "_score"]["number"]["digits"] for side in ("home", "away")]
             # No score reached 10 in either game, so neither tens digit was seen lit. Each is a box of the ones
-            # digit's size to its left: 54 away in Fremont, where the score's window leaves room for nothing else,
+            # digit's size to its left: 47 away in Fremont, whose window leaves a digit room from 44 to 49 away,
             # and 58 away in San Jose, whose wider window could hold a digit from 50 to 67 away.
-            tens_pitch = {"sharks-ice": 58, "sharks-ice-fremont": 54}[name]
+            tens_pitch = {"sharks-ice": 58, "sharks-ice-fremont": 47}[name]
             for tens, ones in scores:
                 self.assertEqual(tens[1:], ones[1:], name)
                 self.assertEqual(ones[0] - tens[0], tens_pitch, name)
@@ -1132,16 +1132,16 @@ class ScoreboardTest(unittest.TestCase):
             read = read_fields(board, layout)
             self.assertEqual(read["game_clock"], {"display": "30.6", "milliseconds": 30600}, name)
             self.assertEqual((read["home_score"], read["away_score"], read["period"]), (10, 10, None), name)
-            if name != "sharks-ice":
-                continue
             # San Jose's tens digit may stand beside the ones (50 away) or at the window's left edge (67); 62 is
-            # between the two. A digit drawn at any of the three reads in the one box.
+            # between the two. A 1 to a 7 drawn at any of the three reads in the one box. Fremont's narrower window
+            # has it against the ones (44 away) or at its left edge (49), and every numeral reads at both.
+            places, numbers = ((50, 62, 67), range(1, 8)) if name == "sharks-ice" else ((44, 49), range(1, 10))
             for side, (tens, ones) in zip(("home", "away"), scores):
-                for pitch in (50, 62, 67):
-                    for number in range(1, 8):
+                for pitch in places:
+                    for number in numbers:
                         board = np.zeros_like(board)
-                        paint(board, ones, 4)
                         paint(board, [ones[0] - pitch] + ones[1:], number)
+                        paint(board, ones, 4)
                         self.assertEqual(read_fields(board, layout)[side + "_score"], 10 * number + 4, (pitch, number))
 
     def test_eagles_shifted_shots_and_final_minute(self):

@@ -91,7 +91,7 @@ layout, so one layout cannot read both boards.
 
 Each display has one digit size and one pitch in both: four clock digits 80
 high at a pitch of 48, 41 wide in San Jose and 39 in Fremont; two score digits
-of 45 by 88 per side, 58 apart in San Jose and 54 in Fremont; three penalty
+of 45 by 88 per side, 58 apart in San Jose and 47 in Fremont; three penalty
 digits per row, 28 by 62 in San Jose and 26 by 64 in Fremont, with the second
 row 114 and 113 below the first.
 The colon lamps of the San Jose clock are 6 wide and its decimal lamp 9, where
@@ -111,9 +111,11 @@ lit a second penalty row, so no tens digit of a score and no second row has
 been seen lit. The second rows are placed by the dark windows under the
 first. A tens box has the size of the ones box. A score's dark window has
 its ones digit at the right edge. From its left edge to the far side of that
-digit it is about 90 wide in Fremont, which leaves a tens digit room no
-further than about 50 to the left of the ones, and Fremont's box stands 54 to
-the left. In San Jose the home score's window is about 110 wide and the away
+digit it is about 90 wide in Fremont, and a lit digit there is 43 wide. That
+leaves a tens digit room from 44 to the left of the ones, against the ones
+digit, to 49, at the window's left edge. Fremont's box stands 47 to the left,
+where every numeral pasted into the game's boards read from 44 to 50 away.
+In San Jose the home score's window is about 110 wide and the away
 score's about 105, so a tens digit could stand beside the ones, about 50 to
 the left, or further out, as far as the window's left edge, which is 64 to 70
 from the home score's ones digit by the edges taken. San Jose's box stands 58
@@ -646,9 +648,12 @@ recognizer.
    the board does not show. The digits of one display have one size and one
    pitch. Measure a display on frames that light every position, give its
    digits the same width and height, and place a position that never lit, such
-   as the tens of a score, by that pitch. Boxes fitted one at a time to the
-   frames at hand drift away from the display and stop reading when the board
-   moves a few pixels.
+   as the tens of a score, by that pitch. Keep such a box inside the display's
+   dark window, and check it with a lit digit pasted there: a dim 1 reads as
+   the glow of the digit to its right, and so as blank, when the column 1.2 box
+   widths from the box's left edge falls on that digit's stroke. Boxes fitted
+   one at a time to the frames at hand drift away from the display and stop
+   reading when the board moves a few pixels.
 4. A clock format (`m:ss`, `mm:ss`, `s.t` or `ss.t`) lists its `digits`
    and the small `dots` rectangles that must be lit. The first digit of a
    two-digit minutes or seconds group may be blank. For a switching display,
@@ -919,14 +924,17 @@ period and 7 of each score. The 263 unread readings of San Jose's home
 penalty row are in 58 runs of at most 2.4 s, 142 of them during one penalty.
 The other unread readings of both games are in runs of at most 0.8 s.
 
-San Jose's run read the file as it was before its tens boxes moved, 54 to the
-left of the ones. The two files differ in those two boxes alone. At the
+Both runs read the files as they were before their tens boxes moved, 54 to
+the left of the ones in each. A file as it is now differs from the one its
+run read in those two boxes alone. At the
 default of one reading a second, with the file as it is now, Program read
 600 s of the San Jose recording from 3,280 s: on its 600 readings both scores
 were right every time, the clock on the 571 for which the reference has a
 value, the period on 536 of 537 and the home penalty row on 50 of 52, with no
 wrong value and no dark display read as lit. On the 239 frames that this run
 and the whole-game run both read, the two published the same values.
+Fremont's file as it is now has not been through Program: every sixth frame
+of the game was read again with it, as below.
 
 No tens digit of a score was lit in either game, so San Jose's tens boxes were
 placed by digits that were made. Lit digits were pasted into 24 boards of
@@ -963,9 +971,31 @@ The away window's left edge is 60 to 64 from its ones digit.
 With the box at 54 a 0 to a 7 of the score's digits read from 46 to 63 and
 one of any kind from 49. Every sixth frame of the game, read again with the
 boxes at 58, gave the 52,083 rows of the scan above field for field, and both
-tens cells were blank on every board. In Fremont the box at 54 read a pasted
-0 to 7 of the score's digits from 45 to 63 and one of any kind from 47, and
-the window leaves a tens digit room no further than about 50 to the left.
+tens cells were blank on every board.
+
+Fremont's windows are narrower, and its tens boxes were placed the same way.
+On the median board a tens digit whose lit columns begin at the window's left
+edge stands 49 to the left of the ones digit on the home side and 47.5 on the
+away side, and a lit digit is 43 wide, so a tens digit stands 44 to 49 to the
+left. The boxes first stood 54 to the left, where they began 4 to 5 pixels
+outside the window. Lit digits were pasted into 24 boards of `blackhawks-p3`
+for each score, 40 to 56 to the left of the ones digit, and the boards read
+by the kernel with the tens box 44 to 54 to the left: three examples of each
+numeral, the away score's own digits for 0 to 6, 6 to 9 put together from
+those, and the clock's digits enlarged to the score's size. With the box 47
+to the left, every paste of every numeral of the three kinds was right from
+44 to 50. At 51 an 8 or a 9 made from the score's digits was unread on two
+pastes in three. The box at 54 read every paste from 47 and the score's own
+digits from 45: at 44 and 45 every enlarged clock 1 read as the ones digit
+alone. A box 48 to 52 to the left reads that 1 worse than the box at 47. The
+kernel takes a 1 for the glow of the digit beside it when the column 1.2 box
+widths from the box's left edge is brighter than the box's own right half,
+and from 48 to 52 that column lies on the ones digit's left stroke. With the
+box at 48 the enlarged clock 1 read as the ones digit alone on 7 to 46 of its
+144 pastes from 44 to 49, and the score's own 1 read at every place. Every
+sixth frame of the game, read again with the boxes at 47, gave the 54,369
+rows of the scan above field for field, and both tens cells were blank on
+every board.
 
 `sharks-12-1-r4` is a game on another sheet of Sharks Ice San Jose, filmed by
 other cameras, 8K at 30 frames a second in 8 bits, its board about 500 camera
