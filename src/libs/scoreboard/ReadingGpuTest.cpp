@@ -37,8 +37,8 @@ Quad Corners(const cv::Mat& image) {
 class Fixture {
  public:
   // Ten readings a second are due at the frames the reader reads anyway, 100 ms apart from its first.
-  explicit Fixture(const std::string& layout, uint64_t per_second = 10) {
-    auto parsed = Reader::Create(layout, per_second);
+  explicit Fixture(const std::string& layout, uint64_t per_second = 10, bool log_readings = false) {
+    auto parsed = Reader::Create(layout, per_second, log_readings);
     Check(parsed.ok(), parsed.status().ToString());
     reader = std::move(*parsed);
     Gpu(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
@@ -1091,6 +1091,42 @@ void DeadSegments() {
         "A reading record is not a plain value: " + record);
   }
 }
+// Logging does not change the observations consumed by the generated graphic.
+void Logging() {
+  const auto quad = Corners(TickBoard("12:35", 3));
+  std::vector<std::string> quiet;
+  uint64_t quiet_reads = 0;
+  for (const bool enabled : {false, true}) {
+    Fixture test(kTicks, 10, enabled);
+    Captured output;
+    std::vector<std::string> published;
+    for (int frame = 0; frame < 150; ++frame) {
+      test.Set(TickBoard("12:3" + std::to_string(5 - frame / 60), frame < 90 ? 3 : 4));
+      test.Observe(quad, FrameTime(frame));
+      const auto* latest = test.reader->latest();
+      Check(latest != nullptr, "Logging choice lost the published reading");
+      if (latest->time_ns == FrameTime(frame))
+        published.push_back(latest->JsonLine());
+    }
+    test.reader->Reset();
+    Check(test.reader->latest() == nullptr, "Reset retained a reading");
+    test.Observe(quad, 0);
+    Check(test.reader->latest() != nullptr, "Reset stopped publication");
+    published.push_back(test.reader->latest()->JsonLine());
+    Check(published.size() == 26, "Logging choice changed the publication schedule");
+    if (enabled) {
+      Check(
+          published == quiet && test.reader->reads() == quiet_reads,
+          "Logging changed recognition, publication, or sampling");
+      Check(output.Readings() == published, "Debug logging did not emit each published reading");
+    } else {
+      Check(output.Readings().empty(), "Quiet reader emitted scoreboard records");
+      quiet = published;
+      quiet_reads = test.reader->reads();
+    }
+  }
+}
+
 // The reader reads more often than it publishes, and publishes what its reads agree on.
 void Recording() {
   const auto quad = Corners(TickBoard("12:35", 3));
@@ -1117,7 +1153,7 @@ void Recording() {
   // by frame 99.
   std::map<int, std::map<int, std::string>> records;
   for (const int per_second : {10, 4, 1, 30, 60}) {
-    Fixture test(kTicks, per_second);
+    Fixture test(kTicks, per_second, true);
     Captured output;
     std::vector<std::string> published;
     for (int frame = 0; frame < 150; ++frame) {
@@ -1372,11 +1408,12 @@ int main(int argc, char** argv) {
       RedLight();
       Segments();
       DeadSegments();
+      Logging();
       Recording();
       return 0;
     }
     Check(argc >= 3, "Expected layout JSON, board image and optional geometry JSON");
-    Fixture test(Contents(argv[1]));
+    Fixture test(Contents(argv[1]), 10, true);
     auto image = cv::imread(argv[2]);
     Check(!image.empty(), "Cannot load private board fixture");
     auto quad = Corners(image);
