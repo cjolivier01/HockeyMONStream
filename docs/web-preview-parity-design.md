@@ -34,7 +34,7 @@ experiment-authoring, defaults, or alternate-backend ports.
 | Main-window restart | `HStreamWindow::restartStage()` stops the current process, waits for cleanup/finalization, verifies the same game/run generation, then starts again. It is a supervisor operation, not a CLI stdin restart command. |
 | Frame stepping | The main Qt window has seek/jump controls. Exact frame stepping belongs to `CameraExperimentPreview`, which seeks a recorded frame index and confirms generation-matched presentation. It is not implemented by rounding an arbitrary seek to a nominal frame duration. |
 | Web runtime bridge | HockeyMONWeb's `tools/webapp/django_app/stream/interactive.py` validates owner/session-bound inspector, tone and preview-route commands and forwards finish/pause/resume. Route activation and decoded presentation have separate confirmations. The operator-only `HSTREAM_SELECTABLE_PREVIEW=1` launch requires a compatible native capability; seek remains unavailable. |
-| AMD | Native AMD Program preview exists, but source/Stitched channels and WebRTC output remain gaps. The web must report the selected backend's actual capabilities. See [amd-gpu.md](amd-gpu.md). |
+| AMD | Native AMD Program preview exists. The shared graph also shows the source and Stitched channels, which the default runner does not; WebRTC output remains a gap. The web must report the selected backend's actual capabilities. See [amd-gpu.md](amd-gpu.md). |
 
 Two tempting short changes are insufficient. Allowing `@set-preview-active`
 through the web bridge does not create routes in a headless WebRTC run. Adding

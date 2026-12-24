@@ -121,10 +121,13 @@ draws into no window. It plays at normal speed with sound. With PipeWire's
 dummy output as ALSA's `default`, a device that keeps time, it passes on the
 RX 9060 XT and on the Radeon 780M. With ALSA's null device, which keeps none,
 it finished on neither in the runs made when the AMD runners first answered
-the command ([what it did there](amd-gpu.md#amd-stitching-calibration-graph));
-two other changes are about that (Related PR:
+the command ([what it did there](amd-gpu.md#amd-stitching-calibration-graph)).
+Two other changes ended that (Related PR:
 https://github.com/cjolivier01/HockeyMONStream/pull/690, Related PR:
-https://github.com/cjolivier01/HockeyMONStream/pull/693). It clicks
+https://github.com/cjolivier01/HockeyMONStream/pull/693), and with them and
+the audio that covers each picture (Related PR:
+https://github.com/cjolivier01/HockeyMONStream/pull/695) the check passed on
+that device on both GPUs, 4 of 4 runs on each. It clicks
 Play once the game's admission is free: loading a game on a shared filesystem
 holds it for seconds, and a click during that opens the ownership dialog.
 Both cases reject `HSTREAM_UI_E2E_PREPARE_GAME`; the archive wrapper's synthetic
