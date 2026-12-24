@@ -104,6 +104,10 @@ seconds for a quarter of a second. A clock in tenths counts on, or stands, for
 half a second. The field is then cleared. A seek or selection change clears
 the previous observation.
 A displayed zero stays zero. An unavailable value appears as a dash.
+A Stop ends the reading. It ends an open selection through the cropper
+(`cancel-pending-work`), and the cropper reads no board after that: the frames
+the run still completes publish no reading. With a reading due at every pair,
+the last five pairs of a stopped run on an RX 9060 XT had none.
 
 The native reader keeps the rectified arena board and its seven-segment
 classifier on the GPU. Three bytes per calibrated digit or separator (what it
@@ -152,12 +156,16 @@ cases:
   goes, until **Select scoreboard** chooses corners on the turned output. The
   frames of the output the run leaves are read to the last, untoned.
 - Corners chosen on a turned output are read from the picture the selector
-  held, and the run gives them to the stitcher. That output's frames still
-  carry their own, none, so the board the reader samples there stays toned.
-  It is untoned from the next epoch the stitcher is given that carries those
-  corners or none: on NVIDIA when a seek rebuilds the pipeline, on either
-  backend when the desktop sends the turned output's own angle again, and at
-  the next Play at that rotation. A seek on AMD keeps the stitcher. A Play at
+  held, which was stitched before they were chosen. The run gives them to its
+  stitcher twice: as corners, and with the turned output's epoch again, as
+  that epoch's own, because a frame's own corners come first. The epoch keeps
+  its rotation and its authorization, so no mask is made. The stitcher leaves
+  the corners untoned from its next frame, and the cropper takes them once
+  more at the first frame that names them, which resets the reader. On the RX
+  9060 XT that was the first, second or third pair behind the selector's
+  picture. The NVIDIA application gives its running stitcher the same epoch
+  and records it for a stitcher that a seek rebuilds (by the code and
+  `pipeline_scoreboard_corners_test`; not run on an NVIDIA card). A Play at
   another rotation drops the turned output's mask and corners and asks again.
 - A turn back to the rotation the corners were saved for brings them with it
   only while the turned output's mask is not yet published: the frames that
@@ -715,13 +723,18 @@ stitched before the selection.
 The same run was turned by one degree while it played. The 40 readings
 before the turn were right. The turned output had no corners: its first 20
 pairs were played without a reading. With the corners chosen again there,
-the readings came back at the next pair, from a toned board (4.22% of its
-values at 250 or more, where the untoned board has 2.36%): of 41 readings
-none was wrong, and the clock was not read on 21, a penalty clock on 5 and a
-score on 2. Once the turned output's own angle was sent again the board was
-untoned (2.32%) and every field was right on the 50 readings that followed. A
-launch at the turned rotation read its 60 readings right, from an untoned
-board.
+the selector's own picture gave a reading at once, and the cropper took the
+corners from the stitcher's epoch two pairs later. Every field was right on
+that reading and on the 40 that followed, from an untoned board (2.27% of its
+values at 250 or more; 2.36% before the turn, and 4.22% on a toned board), and
+on the 50 after the turned output's own angle was sent again (2.32%). A launch
+at the turned rotation read its 60 readings right, from an untoned board.
+
+Around 53:32 of that game the clock stands at 4:28, which a toned board
+reads as 4:23 for seconds at a time. A run turned and selected there gave one
+reading from the selector's own picture, without the clock, and then 70
+readings over seven seconds that were right in every field, and 31 more after
+the same angle was sent again.
 
 ### Dublin Iceland and GSE footage
 
