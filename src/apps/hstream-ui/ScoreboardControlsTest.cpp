@@ -390,10 +390,18 @@ int main(int argc, char** argv) {
         ownSharks > factoryFremont && layout->itemText(ownSharks) == "sharks-ice" && namedSharks > factoryFremont &&
             layout->itemText(namedSharks) == "Sharks Ice (personal)",
         "A factory layout hid or renamed the personal layout saved under its identifier");
-    for (const auto& [choice, label] :
-         {std::pair<QString, QString>{"managed:sharks-ice", "sharks-ice"}, {"sharks-ice", "Sharks Ice"}}) {
+    // Whichever of the two entries this game had saved, it has the one it saves next: the five saves take the
+    // personal and the factory entry through every ordered pair, the same entry twice included.
+    const std::pair<QString, QString> ownEntry{"managed:sharks-ice", "sharks-ice"},
+        factoryEntry{"sharks-ice", "Sharks Ice"};
+    const auto twoConfig = root.filePath("games/two/_hockeymon/config.yaml").toStdString();
+    for (const auto& [choice, label] : {ownEntry, factoryEntry, factoryEntry, ownEntry, ownEntry}) {
       layout->setCurrentIndex(layout->findData(choice));
-      Check(HStreamWindowTestAccess::save(window), "Could not save a Sharks Ice layout selection");
+      Check(
+          HStreamWindowTestAccess::save(window) &&
+              YAML::LoadFile(twoConfig)["rink"]["scoreboard"]["readings"]["layout"].as<std::string>() ==
+                  choice.toStdString(),
+          "Saving one Sharks Ice layout entry stored another");
       HStreamWindowTestAccess::reload(window);
       Check(
           layout->currentData() == choice && layout->currentText() == label,
