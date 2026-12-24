@@ -2736,9 +2736,10 @@ when it plays. A seek gives the play tracker a recording's camera only where
 the recording is of the output the run is on then.
 
 The saved-mask reader of `hmfieldmask` had two rules no run could reach while
-the epoch was refused. They are `master`'s, in `DsFieldMaskProcessSavedFrame`,
-a file both backends compile, which the element called then; its reader is
-`ProcessPlayedFrame` now (below). It asked that a frame's authorization be the
+the epoch was refused. They were in `DsFieldMaskProcessSavedFrame`, in a file
+both backends compile: the element called that function then, and it loaded
+the mask itself. The element's reader is `ProcessPlayedFrame` now, and that
+function loads nothing (below). It asked that a frame's authorization be the
 pending one, which the mask's publication has just retired, and it compared the
 fingerprint of the mask a restart selected at every load. A frame that carries
 an authorization now takes the mask saved for its generation, as NVIDIA's
@@ -2771,34 +2772,49 @@ writes its next authorization only once the command before it is answered
 the run's first frame, so a control turned away and back as the run starts
 cannot name that frame's own output before the frame has its mask.
 
-None of this is in NVIDIA's plugin. The rule for which saved mask a frame
+None of that rule is in NVIDIA's plugin. The rule for which saved mask a frame
 takes is `gst-fieldmask/PlayedMaskReader.cpp`, and the read of the settings is
 `gst-fieldmask/PlayedMaskLoad.cpp`: a library of their own, `:played_mask`,
 which the AMD mask element and the reader's test link. The reader fills the
 shared context with the frame's mask under the frame's own names and then
-calls the shared `DsFieldMaskProcessSavedFrame`, which loads only for names
-its context does not hold: it checks the frame's size, prunes and attaches.
-That function's own load, the one playback had before an output could be
-turned during a run, is still in `dsfieldmask_lib.cpp`, and nothing reaches
-it: no product and no test runs it any more, since the rows that ran it at
-`master` call the new reader. Called without the fill it is what it was: it
-loads again at each changed authorization and refuses a frame without one
-beside any pending authorization. It stays because
-`libnvdsgst_dsfieldmask.so` compiles that file and links
-its library whole, and both ways of putting this change's code there changed
-functions NVIDIA runs without a line of theirs being touched. In the reader's
-file, the settings' parser changed how the compiler laid out the file's other
-functions. In a source of its own inside the same library, the parser's header
-functions were the first copies the plugin's link met, and the linker gave
-them to every caller in the plugin: sixteen functions, thirteen of them
-reached from NVIDIA's own reader. Now that file differs from `master`'s in one
-thing, the context's layout, which is in a header (`dsfieldmask_ctx.h`)
-included in its place, with fourteen empty lines behind the include so that
-every later line keeps `master`'s number, which the file's three `assert`s
-compile in. The plugin is `master`'s file byte for byte in the optimised
-build, which is the one packaged, on x86 and in the Jetson configuration, and
-on x86 in a build with assertions compiled in. The unreached load and the
-empty lines go with the next change that may alter the plugin.
+calls the shared `DsFieldMaskProcessSavedFrame`, which loads nothing. It
+refuses a context that does not hold a mask for the frame's output,
+calibration and authorization (`FAILED_PRECONDITION: Saved rink pruning
+requires a context that holds the frame's saved mask`), without reading the
+game; then it checks the frame's size, prunes and attaches. The reader's test
+holds the refusal, with the artifacts' lock held around it.
+
+The reader is a library of its own because `libnvdsgst_dsfieldmask.so`
+compiles `dsfieldmask_lib.cpp` and links its library whole, and both ways of
+putting the reader's code there changed functions NVIDIA runs without a line
+of theirs being touched. In the reader's file, the settings' parser changed
+how the compiler laid out the file's other functions. In a source of its own
+inside the same library, the parser's header functions were the first copies
+the plugin's link met, and the linker gave them to every caller in the plugin:
+sixteen functions, thirteen of them reached from NVIDIA's own reader. So the
+change that brought the reader left that file as `master`'s but for the
+context's layout, which went into a header (`dsfieldmask_ctx.h`) included in
+its place. It kept the load playback had before an output could be turned
+during a run, in `DsFieldMaskProcessSavedFrame`, where nothing reached it and
+no test ran it, and fourteen empty lines behind the include that held the
+file's three `assert`s to `master`'s line numbers: the plugin was `master`'s
+file byte for byte.
+
+The load and the empty lines went with the first change after it that alters
+NVIDIA's plugins on purpose, the one that stopped the stitcher announcing a
+rotation's mask as a calibration
+([the desktop's end-to-end checks](hstream-ui-e2e-testing.md)). Measured on
+the linked plugin, by symbol, against the commit before: in the optimised
+build, which is the one packaged, `DsFieldMaskProcessSavedFrame` and its cold
+part are the functions with another body, on x86 and in the Jetson
+configuration, and the plugin's procedure linkage table has one entry fewer,
+the load's. In a build with assertions compiled in, the two functions that
+hold the file's three `assert`s, `prune_detection_boxes` and
+`DsFieldMaskProcessFrame`, hand `__assert_fail` lines 61, 62 and 242 where
+they handed 76, 77 and 257, and differ in nothing else. No NVIDIA product
+calls `DsFieldMaskProcessSavedFrame`. The rule for what comes next is
+unchanged: AMD-only code stays out of that library, and a change to it is
+measured on the linked plugin, not on its objects alone.
 
 A launch reconciles an authorization its desktop left behind, as the NVIDIA
 launcher does (`reconcile_inactive_live_stitched_output_authorization`): the
