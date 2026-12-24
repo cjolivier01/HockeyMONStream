@@ -12,9 +12,10 @@ namespace hm::ui {
 struct ScoreboardTeam {
   QString name;
   QString color;
+  QString icon;
 
   bool operator==(const ScoreboardTeam& other) const {
-    return name == other.name && color == other.color;
+    return name == other.name && color == other.color && icon == other.icon;
   }
 };
 
