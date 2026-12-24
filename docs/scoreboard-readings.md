@@ -509,13 +509,15 @@ At a due frame each field gets the value its reads confirm.
   for nothing once the lamps have put the board more than 3 pixels from them.
   The board is taken to be where the lamps last put it, however long ago,
   until they are found again or the reader starts over.
-- A read with alternatives counts for the one of them it repeats, in that
-  same sense: the value the field's reads confirmed in the last 460 ms, or,
-  on a clock in minutes and seconds, the second after that value. When none
-  repeats, or more than one, the read counts for nothing. Such a read keeps a
-  value and moves a clock on by a second, and starts nothing: not as the
-  first read either, so a still gives no value for such a field. No
-  alternative is published.
+- On a clock in minutes and seconds, a read with alternatives counts for the
+  one of them it repeats, in that same sense: the value the clock's reads
+  confirmed in the last 460 ms, or the second after that value. A text with
+  more digits than the confirmed value repeats nothing: its first digit was
+  unlit and has lit. When none repeats, or more than one, the read counts for
+  nothing. Such a read keeps a clock's value and moves it on by a second, and
+  starts nothing: not as the first read either, so a still gives no value for
+  such a field. For a number and for a clock in tenths a read with
+  alternatives counts for nothing. No alternative is published.
 
 ### What stays unknown
 
@@ -535,10 +537,11 @@ A field is `null` at a due frame when its reads confirm no value there:
 - a field whose reads of a moving board do not repeat its value, and every
   field while the lamps are not found on a board that sits away from its
   saved boxes;
-- a field whose reads have alternatives and no confirmed value to choose by:
-  a clock first seen at a value that two numerals share, until the second
-  read of its next value that only one numeral gives, and a number for as
-  long as it shows such a value.
+- a clock whose reads have alternatives and no confirmed value to choose by:
+  one first seen at a value that two numerals share, until the second read of
+  its next value that only one numeral gives;
+- a number, and a clock in tenths, for as long as its reads have
+  alternatives.
 
 Frames more than 260 ms apart confirm no number, and frames more than 460 ms
 apart no clock. A recording at three frames a second gives only its clocks in
@@ -564,13 +567,18 @@ to four tenths below the board. And for the first half second after the clock
 starts again, the reading can follow a tenth of a second late.
 
 A digit with dead segments has limits of its own. A value that two numerals
-share is read only as the continuation of a value read before. When its reads
-stop for more than 460 ms, a clock stays unknown until it shows a value that
-only one numeral gives. Two alternatives one second apart both continue the
-clock, so neither counts: on a seconds digit without its lower left stroke,
-which shows 5 as 6 and 8 as 9, x:x6 is published for a quarter of a second
-as the second after x:x7, and the clock is then unknown until x:x4. A clock
-in tenths takes nothing from a read with alternatives. And a clock that is
+share is read only on a clock in minutes and seconds, as the continuation of
+a value read before. When its reads stop for more than 460 ms, the clock
+stays unknown until it shows a value that only one numeral gives. Two
+alternatives one second apart both continue the clock, so neither counts: on
+a seconds digit without its lower left stroke, which shows 5 as 6 and 8 as 9,
+x:x6 is published for a quarter of a second as the second after x:x7, and the
+clock is then unknown until x:x4. A number and a clock in tenths take nothing
+from a read with alternatives: a number is unknown for as long as it shows a
+value that two numerals share. The same goes for a first digit that was unlit
+and lights as a numeral which shows like 0. On a tens digit without its
+middle bar, 85 after 5 reads as 5 or 85 and is unknown, and so is 85:23 after
+5:23 on a clock. And a clock that is
 set by hand to a value that shows like the second after the one it left is
 published as that second until it changes again: where 7 shows as 1, a clock
 set from 1:18 to 1:11 reads 1:17.

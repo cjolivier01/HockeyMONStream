@@ -380,18 +380,21 @@ void ReadingFilter::Push(
     // Read at the layout's own position: useless when the board is known to be elsewhere.
     moved = position_ && apart(position_->first, position_->second, 0, 0);
   }
-  // What a field read: its value, or of its alternatives the one text the field repeats, when there is one such
-  // text and no other.
+  // What a field read: its value, or, for a clock, of its alternatives the one text the field repeats, when there
+  // is one such text and no other. A first digit that has lit as a numeral that shows like 0 leaves the value its
+  // reads confirmed among the alternatives, and the board shows another value: 85 after 5, 85:23 after 5:23. So a
+  // text with more digits than the confirmed one repeats nothing, and a number, whose text has no leading zero to
+  // tell by, takes nothing from alternatives.
   const auto read = [&](const Field& field) -> const std::string* {
     const auto value = values.find(field.name);
     if (value != values.end() && value->second)
       return &*value->second;
     const auto choices = alternatives.find(field.name);
-    if (choices == alternatives.end())
+    if (choices == alternatives.end() || !field.clock)
       return nullptr;
     const std::string* repeated = nullptr;
     for (const auto& text : choices->second) {
-      if (!field.Repeats(time, &text) || (repeated && *repeated == text))
+      if (!field.Repeats(time, &text) || text.size() > field.confirmed->text.size() || (repeated && *repeated == text))
         continue;
       if (repeated)
         return nullptr;

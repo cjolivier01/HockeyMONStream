@@ -408,16 +408,43 @@ class ReadingFilterTest(unittest.TestCase):
             field.between(560, ("1:51", "1:57"), ns)
             self.assertEqual(field.shown(560, ns), expected, ns)
 
-        # A number has no value after it: its alternatives count for the confirmed number alone, which is
-        # then published for a second more.
-        score = number((0, "7"), (100, "7"))
-        score.between(200, ("1", "7"))
-        self.assertEqual(score.shown(1200), "7")
-        self.assertIsNone(score.shown(1200, 1))
+        # A lone text that does not repeat counts for nothing however often it comes: two plain reads of
+        # 1:51 would confirm each other.
+        field = clock((0, "1:58"), (100, "1:58"))
+        field.between(200, ("1:51",))
+        field.between(300, ("1:51",))
+        self.assertEqual(field.shown(300), "1:58")
+        self.assertIsNone(field.shown(361))
+
+        # A number takes nothing from alternatives, the number its reads confirmed neither. After player 5,
+        # the 85 of a tens digit without its middle bar reads 5 or 85: the 5 runs out a second after its
+        # last plain read, however long the 85 stands.
+        player = number((0, "5"), (100, "5"))
+        for ms in range(200, 3100, 100):
+            player.between(ms, ("5", "85"))
+        self.assertEqual(player.shown(1100), "5")
+        self.assertIsNone(player.shown(1100, 1))
+        self.assertIsNone(player.shown(3000))
         other = number((0, "7"), (100, "7"))
         other.between(200, ("6", "8"))
         self.assertEqual(other.shown(1100), "7")
         self.assertIsNone(other.shown(1100, 1))
+
+        # A clock's alternative with more digits than the confirmed text repeats nothing: its first digit
+        # was unlit and has lit as a numeral that shows like 0. 85:23 after 5:23 reads 05:23 or 85:23, and
+        # 05:22 or 85:22 a second later.
+        field = clock((0, "5:23"), (100, "5:23"))
+        for ms in range(200, 1200, 100):
+            field.between(ms, ("05:23", "85:23"))
+        self.assertEqual(field.shown(360), "5:23")
+        self.assertIsNone(field.shown(361))
+        moved_on = clock((0, "5:23"), (100, "5:23"))
+        moved_on.between(200, ("05:22", "85:22"))
+        self.assertIsNone(moved_on.shown(361))
+        # With as many digits or fewer it repeats: 10:00, then 9:59 or 9:53 with the first digit unlit.
+        fewer = clock((0, "10:00"), (100, "10:00"))
+        fewer.between(200, ("9:53", "9:59"))
+        self.assertEqual(fewer.shown(200), "9:59")
 
         # Never in tenths: a clock that stands at 35.1 is not kept by reads left between 35.1 and 35.7, and
         # they end its run of equal reads like reads without a value.

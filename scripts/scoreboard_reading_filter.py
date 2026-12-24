@@ -20,11 +20,13 @@ Every field
   put the board more than MOTION pixels from there.
 - A discarded field counts as read without a value.
 - A digit with dead segments shows some numerals alike, and a read then leaves a field between
-  several texts: its alternatives. Such a read counts for the one alternative it repeats, in the
-  same sense: the value the field's reads confirmed, or for a clock in whole seconds the value one
-  second below it, at most CLOCK_CONFIRM_MAX ago. When none repeats, or more than one, the field
-  counts as read without a value. So a read with alternatives keeps a value and moves a clock on
-  by a second, and starts nothing: not as a first read either.
+  several texts: its alternatives. For a clock in whole seconds such a read counts for the one
+  alternative it repeats, in the same sense: the value the field's reads confirmed, or the value
+  one second below it, at most CLOCK_CONFIRM_MAX ago. A text with more digits than the confirmed
+  value repeats nothing: it has a digit lit that was not. When none repeats, or more than one,
+  the field counts as read without a value. So a read with alternatives keeps a clock's value and
+  moves it on by a second, and starts nothing: not as a first read either. A number and a clock
+  in tenths take nothing from alternatives.
 
 Numbers (score, period, shots, player number)
 - A value is confirmed when an earlier read, CONFIRM_MIN to CONFIRM_MAX before, had it too. It is
@@ -364,8 +366,17 @@ class ReadingFilter:
         for name, field in self.fields.items():
             text = raw.get(name)
             if text is not None and not isinstance(text, str):
-                # Of its alternatives, the one text the field repeats, when there is one and no other.
-                repeated = [choice for choice in dict.fromkeys(text) if field.repeats(t, choice)]
+                # Of its alternatives, the one text a clock repeats, when there is one and no other. A
+                # first digit that has lit as a numeral that shows like 0 leaves the value the reads
+                # confirmed among the alternatives, and the board shows another value: 85 after 5,
+                # 85:23 after 5:23. So a text with more digits than the confirmed one repeats nothing,
+                # and a number, whose text has no leading zero to tell by, takes nothing from
+                # alternatives.
+                repeated = [
+                    choice
+                    for choice in dict.fromkeys(text)
+                    if field.clock and field.repeats(t, choice) and len(choice) <= len(field.confirmed.text)
+                ]
                 text = repeated[0] if len(repeated) == 1 else None
             if moved and not (registered and field.repeats(t, text)):
                 text = None

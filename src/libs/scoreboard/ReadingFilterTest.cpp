@@ -606,19 +606,52 @@ void CheckReadWithAlternativesCountsOnlyForWhatItRepeats() {
     empty.Push(200 * kMs, {{"game_clock", kNone}}, 0, 0, false, {{"game_clock", {"1:51", "1:57"}}});
     Equal(empty.Publish(200 * kMs).at("game_clock"), "1:57", "Alternatives beside an empty value");
   }
-  // A number has no value after it: its alternatives count for the confirmed number alone, which is then
-  // published for a second more.
+  // A lone text that does not repeat counts for nothing however often it comes: two plain reads of 1:51 would
+  // confirm each other.
   {
-    One score(false);
-    score.Reads({{0, "7"}, {100, "7"}});
-    score.Between(200, {"1", "7"});
-    Equal(score.Shown(1200), "7", "A number repeated by alternatives, 1000 ms later");
-    Equal(score.Shown(1200, 1), kNone, "A number repeated by alternatives, after 1000 ms");
+    One field(true);
+    field.Reads({{0, "1:58"}, {100, "1:58"}});
+    field.Between(200, {"1:51"});
+    field.Between(300, {"1:51"});
+    Equal(field.Shown(300), "1:58", "A lone alternative that does not repeat, read twice");
+    Equal(field.Shown(361), kNone, "A lone alternative that does not repeat, 261 ms after the confirmation");
+  }
+  // A number takes nothing from alternatives, the number its reads confirmed neither. After player 5, the 85 of a
+  // tens digit without its middle bar reads 5 or 85: the 5 runs out a second after its last plain read, however
+  // long the 85 stands.
+  {
+    One player(false);
+    player.Reads({{0, "5"}, {100, "5"}});
+    for (int64_t ms = 200; ms <= 3000; ms += 100)
+      player.Between(ms, {"5", "85"});
+    Equal(player.Shown(1100), "5", "A number, 1000 ms after its confirmation");
+    Equal(player.Shown(1100, 1), kNone, "A number that alternatives repeated");
+    Equal(player.Shown(3000), kNone, "A number among its alternatives for three seconds");
     One other(false);
     other.Reads({{0, "7"}, {100, "7"}});
     other.Between(200, {"6", "8"});
     Equal(other.Shown(1100), "7", "A number, 1000 ms after its confirmation");
     Equal(other.Shown(1100, 1), kNone, "A number that alternatives one below and one above it repeated");
+  }
+  // A clock's alternative with more digits than the confirmed text repeats nothing: its first digit was unlit and
+  // has lit as a numeral that shows like 0. 85:23 after 5:23 reads 05:23 or 85:23, and 05:22 or 85:22 a second
+  // later.
+  {
+    One field(true);
+    field.Reads({{0, "5:23"}, {100, "5:23"}});
+    for (int64_t ms = 200; ms <= 1100; ms += 100)
+      field.Between(ms, {"05:23", "85:23"});
+    Equal(field.Shown(360), "5:23", "A clock, 260 ms after its confirmation");
+    Equal(field.Shown(361), kNone, "A clock that alternatives with a digit more repeated");
+    One next(true);
+    next.Reads({{0, "5:23"}, {100, "5:23"}});
+    next.Between(200, {"05:22", "85:22"});
+    Equal(next.Shown(361), kNone, "A clock moved on by alternatives with a digit more");
+    // With as many digits or fewer it repeats: 10:00, then 9:59 or 9:53 with the first digit unlit.
+    One fewer(true);
+    fewer.Reads({{0, "10:00"}, {100, "10:00"}});
+    fewer.Between(200, {"9:53", "9:59"});
+    Equal(fewer.Shown(200), "9:59", "A clock moved on by alternatives with a digit less");
   }
   // Never in tenths: a clock that stands at 35.1 is not kept by reads left between 35.1 and 35.7, and they end
   // its run of equal reads like reads without a value.
