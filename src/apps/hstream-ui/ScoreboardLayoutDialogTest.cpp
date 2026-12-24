@@ -4,6 +4,7 @@
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QTemporaryDir>
@@ -365,6 +366,168 @@ else:
           !profile.contains("clock_registration_radius"),
       "Switching alignment off left an active radius in the saved layout");
 }
+// A layout names the segments of a digit that never light in its JSON, one entry for each digit box. The editor
+// has no control for them and keeps each entry with its box: a box that is moved keeps its entry, a box that is
+// removed takes its entry with it, and a new box has none.
+void checkDeadSegments(const QString& helper, const QString& image) {
+  QTemporaryDir installed;
+  check(installed.isValid(), "Cannot create a layout directory");
+  {
+    QFile file(installed.filePath("dead.json"));
+    const QByteArray bytes =
+        R"({"schema":"hstream-scoreboard-layout-v1","name":"Dead","size":[110,58],"fields":{)"
+        R"("home_penalty_1_clock":{"m:ss":{"digits":[[4,4,20,30],[40,4,20,30],[64,4,20,30]],)"
+        R"("dots":[[30,10,3,3],[30,24,3,3]],"dead_segments":["f","g","a"]}},)"
+        R"("home_score":{"number":{"digits":[[4,38,10,16],[18,38,10,16]],"dead_segments":["","b"]}}}})";
+    check(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size(), "Cannot write the layout");
+  }
+  // The saved layout's format of a field, as the catalog has it.
+  const auto saved = [&](const QString& selection, const char* field, const char* format) {
+    QString error;
+    const auto layouts = scoreboardLayoutCatalog(helper, &error)["catalog"].toObject()["layouts"].toObject();
+    check(error.isEmpty() && layouts.contains(selection.mid(8)), "The layout was not saved: " + error);
+    return layouts[selection.mid(8)].toObject()["fields"].toObject()[field].toObject()[format].toObject();
+  };
+  const auto strings = [](const QJsonValue& value) {
+    QStringList result;
+    for (const auto& entry : value.toArray())
+      result << entry.toString();
+    return result;
+  };
+  const auto boxes = [](const QJsonValue& value) {
+    QList<QList<int>> result;
+    for (const auto& entry : value.toArray()) {
+      result.push_back({});
+      for (const auto& number : entry.toArray())
+        result.back().push_back(number.toInt());
+    }
+    return result;
+  };
+  // Selects a box of the editor by its field, its kind and its number.
+  const auto select = [](ScoreboardLayoutDialog& editor, const char* field, const char* role, int index) {
+    widget<QComboBox>(editor, "layoutField")->setCurrentText(field);
+    auto* roles = widget<QComboBox>(editor, "layoutRole");
+    roles->setCurrentIndex(roles->findData(role));
+    auto* cell = widget<QComboBox>(editor, "layoutCell");
+    check(cell->findData(index) >= 0, QString("The editor has no %1 box %2 of %3").arg(role).arg(index).arg(field));
+    cell->setCurrentIndex(cell->findData(index));
+  };
+  const auto save = [](ScoreboardLayoutDialog& editor) {
+    widget<QPushButton>(editor, "layoutSave")->click();
+    check(editor.result() == QDialog::Accepted, widget<QLabel>(editor, "layoutStatus")->text());
+    return editor.selection();
+  };
+  QString selection;
+  {
+    // A clone keeps every entry, and so does a box that moves: the second digit of the clock, one pixel right.
+    ScoreboardLayoutDialog editor(helper, installed.path(), "dead", {}, {}, {});
+    widget<QPushButton>(editor, "layoutClone")->click();
+    widget<QLineEdit>(editor, "layoutName")->setText("Dead segments");
+    select(editor, "home_penalty_1_clock", "digits", 1);
+    for (auto* spin : editor.findChildren<QSpinBox*>())
+      if (spin->accessibleName() == "X")
+        spin->setValue(41);
+    selection = save(editor);
+    const auto clock = saved(selection, "home_penalty_1_clock", "m:ss");
+    check(
+        boxes(clock["digits"]) == QList<QList<int>>{{4, 4, 20, 30}, {41, 4, 20, 30}, {64, 4, 20, 30}} &&
+            strings(clock["dead_segments"]) == QStringList{"f", "g", "a"},
+        "A clone or a moved box lost its dead segments");
+    check(
+        strings(saved(selection, "home_score", "number")["dead_segments"]) == QStringList{"", "b"},
+        "A field that was not edited lost its dead segments");
+  }
+  {
+    // The first digit is removed and takes its entry with it. A new box, drawn right of the others, has none.
+    ScoreboardLayoutDialog editor(helper, installed.path(), selection, {}, {}, {});
+    editor.addBoardImages({image});
+    editor.show();
+    editor.activateWindow();
+    QTest::qWait(20);
+    select(editor, "home_penalty_1_clock", "digits", 0);
+    widget<QPushButton>(editor, "layoutRemoveCell")->click();
+    auto* canvas = widget<QWidget>(editor, "scoreboardLayoutCanvas");
+    drag(canvas, canvasPoint(canvas, {88, 4}), canvasPoint(canvas, {107, 33}));
+    // A lamp that is removed and drawn again leaves the digits' entries alone.
+    select(editor, "home_penalty_1_clock", "dots", 1);
+    widget<QPushButton>(editor, "layoutRemoveCell")->click();
+    drag(canvas, canvasPoint(canvas, {30, 25}), canvasPoint(canvas, {32, 27}));
+    check(save(editor) == selection, "The layout was saved under another name");
+    const auto clock = saved(selection, "home_penalty_1_clock", "m:ss");
+    check(
+        boxes(clock["digits"]) == QList<QList<int>>{{41, 4, 20, 30}, {64, 4, 20, 30}, {88, 4, 20, 30}},
+        "The digits are not the two that were kept and the new one");
+    check(
+        strings(clock["dead_segments"]) == QStringList{"g", "a", ""},
+        "Dead segments after a box was removed and one drawn: " + strings(clock["dead_segments"]).join(","));
+    check(
+        boxes(clock["dots"]) == QList<QList<int>>{{30, 10, 3, 3}, {30, 25, 3, 3}},
+        "The lamps are not the one that was kept and the new one");
+  }
+  {
+    // The last digit with a dead segment goes: no entry is left that names one, and the list goes with it.
+    ScoreboardLayoutDialog editor(helper, installed.path(), selection, {}, {}, {});
+    select(editor, "home_score", "digits", 1);
+    widget<QPushButton>(editor, "layoutRemoveCell")->click();
+    save(editor);
+    const auto score = saved(selection, "home_score", "number");
+    check(
+        boxes(score["digits"]) == QList<QList<int>>{{4, 38, 10, 16}} && !score.contains("dead_segments"),
+        "A number whose digits are whole still lists dead segments");
+    check(
+        strings(saved(selection, "home_penalty_1_clock", "m:ss")["dead_segments"]) == QStringList{"g", "a", ""},
+        "Editing one field changed the dead segments of another");
+  }
+  {
+    // A format that loses every digit loses the list with them, and the field its only format. The digits go
+    // from the last to the first: the list names a segment until its last entry goes.
+    ScoreboardLayoutDialog editor(helper, installed.path(), selection, {}, {}, {});
+    for (int i = 0; i < 3; ++i) {
+      select(editor, "home_penalty_1_clock", "digits", 2 - i);
+      widget<QPushButton>(editor, "layoutRemoveCell")->click();
+    }
+    for (int i = 0; i < 2; ++i) {
+      select(editor, "home_penalty_1_clock", "dots", 0);
+      widget<QPushButton>(editor, "layoutRemoveCell")->click();
+    }
+    save(editor);
+    QString error;
+    const auto fields = scoreboardLayoutCatalog(helper, &error)["catalog"]
+                            .toObject()["layouts"]
+                            .toObject()[selection.mid(8)]
+                            .toObject()["fields"]
+                            .toObject();
+    check(fields.keys() == QStringList{"home_score"}, "A field without boxes was kept: " + fields.keys().join(","));
+  }
+  {
+    // The list is the digits' alone. A blank digit and a dark separator that are removed leave it as it was.
+    QFile file(installed.filePath("tenths.json"));
+    const QByteArray bytes =
+        R"({"schema":"hstream-scoreboard-layout-v1","name":"Tenths","size":[160,58],"fields":{"game_clock":{"ss.t":{)"
+        R"("digits":[[4,4,20,30],[30,4,20,30],[64,4,20,30]],"dots":[[56,28,3,3]],)"
+        R"("dark_dots":[[56,10,3,3],[56,18,3,3]],"blank_digits":[[90,4,20,30],[116,4,20,30]],)"
+        R"("dead_segments":["a","","g"]}}}})";
+    check(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size(), "Cannot write the tenths layout");
+    file.close();
+    ScoreboardLayoutDialog editor(helper, installed.path(), "tenths", {}, {}, {});
+    widget<QPushButton>(editor, "layoutClone")->click();
+    widget<QLineEdit>(editor, "layoutName")->setText("Tenths kept");
+    select(editor, "game_clock", "blank_digits", 0);
+    widget<QPushButton>(editor, "layoutRemoveCell")->click();
+    select(editor, "game_clock", "dark_dots", 0);
+    widget<QPushButton>(editor, "layoutRemoveCell")->click();
+    const auto tenths = saved(save(editor), "game_clock", "ss.t");
+    check(
+        strings(tenths["dead_segments"]) == QStringList{"a", "", "g"},
+        "Dead segments after a blank digit and a dark separator were removed: " +
+            strings(tenths["dead_segments"]).join(","));
+    check(
+        boxes(tenths["digits"]) == QList<QList<int>>{{4, 4, 20, 30}, {30, 4, 20, 30}, {64, 4, 20, 30}} &&
+            boxes(tenths["blank_digits"]) == QList<QList<int>>{{116, 4, 20, 30}} &&
+            boxes(tenths["dark_dots"]) == QList<QList<int>>{{56, 18, 3, 3}},
+        "The boxes are not the ones that were kept");
+  }
+}
 } // namespace
 // An account saved a copy of City National as "sharks-ice" before a package shipped the Sharks Ice layout under
 // that identifier. The copy stays in the library under its own name and takes edits, and saving it leaves the
@@ -603,6 +766,7 @@ int main(int argc, char** argv) {
         "Clearing the rink default prevented saving the retained draft");
     checkInteractiveEditing(helper, installed, lit);
     checkRegistrationPreview(helper);
+    checkDeadSegments(helper, lit);
     // Simulate an upgrade that adds a factory layout after the personal layout was saved.
     const auto upgraded = root.filePath("upgraded-layouts");
     check(QDir().mkpath(upgraded) &&

@@ -96,10 +96,11 @@ is placed by its display's pitch and has not been seen lit.
 [Vallco](#vallco) has what the layout reads over a game.
 
 Dublin Iceland was calibrated on `tv-14-1-p1`. Its layout covers the scores,
-period, game clock and the away penalty clock of a board of red LEDs, read by
-their red light. The home penalty clock is left out: three of its segments
-are dead. [Dublin Iceland](#dublin-iceland-and-gse-footage) has the layout,
-what it reads over a game and what that clock would need.
+period, game clock and a penalty clock per side of a board of red LEDs, read
+by their red light. Three segments of the home penalty clock never light. The
+layout names them, and the reader reads those digits by the segments that
+work. [Dublin Iceland](#dublin-iceland-and-gse-footage) has the layout and
+what it reads over a game.
 
 Sharks Ice has two layouts, because its two arenas have boards of one family
 that are not laid out alike. **Sharks Ice** is the board at Sharks Ice San
@@ -349,6 +350,14 @@ unknown value. Select red LED illumination on boards with white reflections
 across red digits. A board that omits the decimal point can use an implicit
 decimal when both colon dots are dark and a spare digit is blank.
 
+A layout can name the segments of a digit that never light (step 7 of
+[Set up another board](#set-up-another-board)). The editor has no control for
+them: they are written in the layout's JSON. The desktop editor keeps them
+when such a layout is cloned, edited and saved. Each entry stays with its
+digit box: a box that is moved keeps it, a box that is removed takes it
+along, and a new box has none. The preview shows a dash for a field whose
+digits leave it between two values: one picture cannot tell them apart.
+
 If a clock mapping is incomplete, the editor identifies the field and format
 even when a different field is selected. For example, an away penalty clock
 using `m:ss` needs three **Digit** boxes, then two **Lit separator** boxes,
@@ -538,6 +547,29 @@ makes that field unknown while it lasts. A reflection strong enough to wash a
 leading digit out still reads it as unlit: on the Dublin boards that begins
 at about 240 of 255.
 
+A digit can have segments that never light. A layout names them
+(`dead_segments`, step 7 below), and the reader leaves them out of what it
+reads of that digit: which segment is the strongest, which are lit, which
+numeral they make and how bright the digit is. The digit is read by the
+segments that work. Two
+numerals whose working segments are the same look alike on it: without its
+top bar a 7 is a 1, without its middle bar an 8 is a 0, without its upper
+left stroke a 9 is a 3. Such a digit reads as all the numerals it shows that
+way, and its field has a text for every choice of one of them, less the texts
+its format rules out, such as a clock with 80 seconds. One text left is a
+plain read. Two to eight are the read's alternatives, and
+[what is published](#what-is-published) says which of them counts. More than
+eight are no read. A neighbour's glow lights the two strokes of a 1, and a 1
+that such glow explains is taken for unlit: on a digit with dead segments
+that holds for every numeral that shows like a 1.
+
+Whether a cell is dark is still asked of all its pixels. Light on a segment
+that is named dead changes nothing on a lit digit. On an unlit digit it can
+make the cell unreadable where it would be blank, and with three or more
+segments named dead it can read as a numeral of next to no brightness, because
+their light reaches the place of a working segment: on drawn digits 21 of the
+91 sets a layout may name did, and no set of one or two segments.
+
 With a `clock_registration_radius`, the game clock's separator places the
 whole board (step 5 below). Corners picked a few pixels off still move the
 small penalty digits at the edge of the board out of their boxes. Every other
@@ -592,6 +624,15 @@ At a due frame each field gets the value its reads confirm.
   for nothing once the lamps have put the board more than 3 pixels from them.
   The board is taken to be where the lamps last put it, however long ago,
   until they are found again or the reader starts over.
+- On a clock in minutes and seconds, a read with alternatives counts for the
+  one of them it repeats, in that same sense: the value the clock's reads
+  confirmed in the last 460 ms, or the second after that value. A text with
+  more digits than the confirmed value repeats nothing: its first digit was
+  unlit and has lit. When none repeats, or more than one, the read counts for
+  nothing. Such a read keeps a clock's value and moves it on by a second, and
+  starts nothing: not as the first read either, so a still gives no value for
+  such a field. For a number and for a clock in tenths a read with
+  alternatives counts for nothing. No alternative is published.
 
 ### What stays unknown
 
@@ -610,7 +651,13 @@ A field is `null` at a due frame when its reads confirm no value there:
   260 ms after its last confirmed second until its reads show it standing;
 - a field whose reads of a moving board do not repeat its value, and every
   field while the lamps are not found on a board that sits away from its
-  saved boxes.
+  saved boxes;
+- a clock whose reads have alternatives and no confirmed value to choose by:
+  one first seen at a value that two numerals share, until the second read of
+  its next value that only one numeral gives;
+- a number, and a clock in tenths, whose reads have alternatives, once the
+  value read before them has run out: a second for a number, half a second
+  for a clock in tenths.
 
 Frames more than 260 ms apart confirm no number, and frames more than 460 ms
 apart no clock. A recording at three frames a second gives only its clocks in
@@ -635,12 +682,42 @@ one or two tenths low is taken to have started: the reading falls for 0.22 s,
 to four tenths below the board. And for the first half second after the clock
 starts again, the reading can follow a tenth of a second late.
 
+A digit with dead segments has limits of its own. A value that two numerals
+share is read only on a clock in minutes and seconds, as the continuation of
+a value read before. When its reads stop for more than 460 ms, the clock
+stays unknown until it shows a value that only one numeral gives. Two
+alternatives one second apart both continue the clock, so neither counts: on
+a seconds digit without its lower left stroke, which shows 5 as 6 and 8 as 9,
+x:x6 is published for a quarter of a second as the second after x:x7, and the
+clock is then unknown until x:x4. A number and a clock in tenths take nothing
+from a read with alternatives. A number that comes to show a value two
+numerals share keeps the value read before it for the second any number is
+kept, and is then unknown for as long as it shows that value. The same goes
+for a first digit that was unlit and lights as a numeral which shows like 0.
+On a tens digit without its middle bar, 85 after 5 reads as 5 or 85: the 5
+is published for up to a second more and the number is then unknown. On a
+clock, 85:23 after 5:23 is 5:23 for up to a quarter of a second more and
+then unknown.
+
+A clock that changes to a value which shows like the one it left, or like
+the second after that, is not seen to change. Its reads continue the old
+clock, and that is what is published until the value changes again. The clock
+can be set by hand, or its row can pass to another penalty. Where 7 shows as
+1, a clock set from 1:18 to 1:11 reads 1:17, one set from 1:17 to 1:11 stays
+1:17, and a row that passes from a penalty at 0:27 to one with 0:21 left
+shows 0:27 until 0:20.
+
+These rules take a clock to count down. A clock that counts up moves to such
+a value by itself wherever a digit shows a numeral like the one two below it:
+without its upper right stroke 8 shows like 6 and 9 like 5, and 1:27, 1:28,
+1:29 is published as 1:27, 1:26, 1:25.
+
 The reader reports what the board showed and does not infer goal or penalty
 events. A wrong value that two reads agree on is published.
 
 ## Set up another board
 
-Eagles and City National read home and away scores and shots, period, game clock, and two penalty rows per side. Dublin Iceland reads scores, period, game clock and an away penalty clock.
+Eagles and City National read home and away scores and shots, period, game clock, and two penalty rows per side. Dublin Iceland reads scores, period, game clock and a penalty clock per side.
 Use the printed labels to assign teams. A broadcast graphic with a proportional
 font, a dot-matrix text display or a period indicator lamp needs a different
 recognizer.
@@ -681,6 +758,21 @@ recognizer.
 6. Run `--inspect` **with** the layout. The PNG contains the clean board, an
    annotated copy with the sampled cells, and a field legend. Verify a running
    and stopped clock, both teams, and populated and dark penalty rows.
+7. A digit with a segment that never lights reads nothing for the numerals
+   that need it, and can read as another numeral: a 7 without its top bar is
+   a 1. Name such segments in the digit's format, one string for each digit
+   box in the order of `digits`: `"dead_segments": ["f", "g", "a"]`. The
+   letters are `a` for the top bar, `b` upper right, `c` lower right, `d` the
+   bottom bar, `e` lower left, `f` upper left and `g` the middle bar, each at
+   most once, and an empty string for a digit that is whole. A set that holds
+   every segment of some numeral is refused, because that numeral would look
+   like a dark digit: `b` and `c` together are the whole of a 1. A field with
+   two formats needs the list in each format that has the digit: a format
+   without it reads the digit whole, and takes a 7 without its top bar for a
+   plain 1. Take the dead segments from footage that shows several numerals
+   in the position, and check that the segment stays dark on every numeral
+   that should light it. [What one read gives](#what-one-read-gives) says how
+   such a digit reads.
 
 For each read, the reader rectifies the board, measures the bright strokes and
 dark gaps, and accepts an exact seven-segment pattern with sufficient contrast.
@@ -692,7 +784,9 @@ can produce missed or incorrect readings. The tool reports observations and
 does not infer goal or penalty events.
 
 The native profile parser accepts JSON up to 64 KiB, up to 64 fields and 512
-distinct boxes on a board up to 4096 pixels per side. A box that a row with a
+distinct boxes on a board up to 4096 pixels per side. A digit box counts once
+for each set of dead segments its formats read it with, in the layout tool
+too. A box that a row with a
 colon of its own shares with another field is read once for each. A cell spans at most
 512 pixels per axis, and a separator spans at most 4096 pixels in total.
 
@@ -734,17 +828,21 @@ there. Its individually extracted frames remain usable for reading the board.
 Run `python3 scripts/read_scoreboard_test.py` for generated digit, clock,
 perspective, file-decode and timestamp regressions, and for what a recording
 with changing digits publishes. `python3 scripts/scoreboard_reading_filter_test.py`
-and `//src/libs/scoreboard:reading_filter_test` replay the same 15 recorded
+and `//src/libs/scoreboard:reading_filter_test` replay the same 18 recorded
 sequences of reads in `src/libs/scoreboard/testdata/reading_filter` and hold
 the same case for each rule above. `reading_gpu_test` also runs the kernel by
-itself for the registration flag, boxes at the board's edges and red boards.
+itself for the registration flag, boxes at the board's edges, red boards and
+digits with dead segments, on the boards and with the reads that
+`read_scoreboard_test.py` holds the offline reader to.
 
 The offline reference and the GPU reader resample a digit differently, so a
 position's brightness can differ by one between them, or on a red board now
 and then by two, and now and then a
 digit at a threshold reads in one and not in the other: one field on one board
 in each of two generated suites of 696 and 632 boards, one field on one of
-1,200 real Vallco boards and none on 1,192 real Dublin boards. A separator lamp
+1,200 real Vallco boards and none on 1,192 real Dublin boards. Over all 49,086
+stored Dublin boards, read with the home penalty clock's dead segments, three
+fields on three boards differed. A separator lamp
 whose contrast falls between 27.5 and 28 is lit for the GPU reader and dark
 for the offline one, because the kernel rounds each pixel's contrast to a
 whole number before it compares with 28.
@@ -1075,22 +1173,38 @@ Three choices in the layout come from this board.
   and 209. The layout registers it at 208 and has it at 209 for the last
   minute, which is read where the boxes are.
 
-The home penalty clock is not in the layout. Three of its segments never lit
-in the game: the upper left of the minutes, the middle of the seconds' tens
-and the top of the seconds' ones. 2:00 shows as 2:0U, 0:16 as a 0 without its
-upper left and a 6 without its top, and a 7 in the last position as a 1. The
-reader takes a numeral only from its exact strokes. With boxes on the digits
-it reads twelve values (minutes 1 to 3 with seconds 01, 04, 11 and 14), and it
-takes x:07 for x:01 and x:17 for x:11. Of the 7,180 readings the table below
-counts for this row, boxes on the digits gave 173 right and 85 wrong, and the
-layout shipped before gave 38 right and 24 wrong. The row was lit on 7,175
-readings. The table leaves out 3 of them, for which the reference has no
-value, and counts the 2 after each of the 4 times the row went dark as lit
-and not read: a reading is compared with the reference from 0.2 s before it
-to its own frame. A reader would have to be told which segments are dead to
-read this row. On a repaired board the row is `[479,16,23,39]`,
-`[514,16,23,39]`, `[539,16,23,39]` with the lamps `[506,26,5,5]` and
-`[506,41,5,5]`.
+Three segments of the home penalty clock never lit in the game: the upper
+left of the minutes, the middle of the seconds' tens and the top of the
+seconds' ones. 2:00 shows as 2:0U, 0:16 as a 0 without its upper left and a 6
+without its top, and a 7 in the last position as a 1. On the frames whose
+numeral lights the segment, the minutes' upper left measured lit on none of
+3,063, the tens' middle on none of 3,996, and the ones' top on 2 of 6,296,
+both in one bump of the camera that smears the digit. The row showed 0 to 4
+in its minutes, 0 to 5 in its tens and every numeral in its ones. Every other
+segment that a numeral of the game lights measured lit on all but at most 3
+of its frames, on each display of the board. No numeral lit the middle of the
+away score's digit, the upper left of the period's, a tens digit of either
+score or the away penalty row, so nothing is known of those.
+
+The layout names the three: `"dead_segments": ["f", "g", "a"]` on the row
+`[479,16,23,39]`, `[514,16,23,39]`, `[539,16,23,39]` with the lamps
+`[506,26,5,5]` and `[506,41,5,5]`. Its minutes then show 3 and 9 alike, its
+tens 0 and 8, which no clock has, and its ones 1 and 7. Without the segments
+named, a reader takes a numeral only from its exact strokes: boxes on the
+digits read twelve values (minutes 1 to 3 with seconds 01, 04, 11 and 14) and
+take x:07 for x:01 and x:17 for x:11. Of the 7,180 readings the table below
+counts for this row, that gave 173 right and 85 wrong, and the layout shipped
+before gave 38 right and 24 wrong. The row was lit on 7,175 readings. The
+table leaves out 3 of them, for which the reference has no value, and counts
+the 2 after each of the 4 times the row went dark as lit: a reading is
+compared with the reference from 0.2 s before it to its own frame.
+
+Of the 7,131 stored frames for which the reference has one value of the row,
+a single read gave that value alone on 5,665, that value among two
+alternatives on 1,345 and among four on 118, no value on 3, and never another
+value: 7,128 in all. With the three digit boxes moved against the row's
+lamps, that count stays between 7,123 and 7,128 from 2 pixels up to 3 down
+and one pixel right, and falls to 7,070 one pixel left.
 
 Every sixth frame of the recording, 49,086 boards, was read by the same
 kernel and rules outside Program, one read each 100 ms. The reference is what
@@ -1106,8 +1220,21 @@ agreed with it, and the one that did not, a penalty digit, is the reference's
 | Home score | 49,086 / 0 / 0 | 49,086 / 0 / 0 |
 | Away score | 49,086 / 0 / 0 | 49,086 / 0 / 0 |
 | Period | 42,361 / 0 / 4 | 42,361 / 0 / 4 |
-| Home penalty clock | 38 / 24 / 7,118 | not in the layout |
+| Home penalty clock | 38 / 24 / 7,118 | 7,177 / 0 / 3 |
 | Away penalty clock | not in the layout | never lit, never read |
+
+The home penalty clock lit four times, each time at 2:00, which these digits
+show like no other value. Its three unread readings are the first after it
+lit; the reference has no value for the fourth. Its last value stayed
+published for 0.2 s after each of the four times it went dark, 8 readings
+that the comparison counts as lit and that the layout shipped before did not
+read; beyond those it was never read while dark. 1,465 of its reads had
+alternatives, and each was published as the
+value the board showed. The clock was once set from 2:00 to 4:00 and counted
+down from there. From 3:59 until it left 3:00, where it stood for 29 s, every
+read of the row is 3 or 9 minutes: for 88 s, 879 reads had alternatives, 5
+gave nothing and none gave one value. All 884 readings were published, each
+chosen by the one before it.
 
 The four period readings are the first after the display lights, which one
 read cannot confirm. It lit four times: it was dark before the game and for
@@ -1131,6 +1258,11 @@ readings, and at 5 right on 2,680, with the home score on 1,692 and the
 period on 3,034. Two directions together are worse than each: 5 right and 3
 down gave 10 wrong values in tenths.
 
+The home penalty clock follows its own colon. It was right on 7,177
+readings, wrong on none and not read on 3 at every place named here, and at 4
+pixels left, 5 down and 2 pixels in two directions at once. 5 pixels left
+lost 668 of the 7,177 and gave none wrong.
+
 Program read the whole recording twice on an RTX 4090, with the layout
 shipped before and with this one, a reading every 100 ms: 49,130 readings
 each, each compared with the reference from 0.3 s before it to 0.11 s after.
@@ -1142,29 +1274,42 @@ each, each compared with the reference from 0.3 s before it to 0.11 s after.
 | Home score | 49,130 / 0 / 0 | 49,130 / 0 / 0 |
 | Away score | 49,130 / 0 / 0 | 49,130 / 0 / 0 |
 | Period | 42,399 / 0 / 8 | 42,399 / 0 / 8 |
-| Home penalty clock | 62 / 31 / 7,097 | not in the layout |
+| Home penalty clock | 62 / 31 / 7,097 | 7,184 / 0 / 6 |
 | Away penalty clock | not in the layout | never lit, never read |
 
 The eight period readings are the two around the first lit frame of each of
-the four times it lit. The reference has no value for the clock on 170
-readings, 15 moments at which a clock in tenths stops or starts, so the
-table counts none of them as right or wrong. Program published a value on
-169. Every frame of the board at those moments was read by the same kernel:
-166 of the values were on the board between 0.3 s before the reading and
-0.11 s after it, and three were not. Those are 54.1, 25.4 and 33.1, each for
-one reading after the clock stopped at 54.2, 25.5 and 33.2: the tenth of a
-second for which the count runs on after a stop (see
-[What stays unknown](#what-stays-unknown)). They come from that rule and not
-from the layout, and both passes outside Program published the same three.
-The clock showed tenths on 6,307 readings. From one reading to the next it
-stayed or fell by one or two tenths, except after those three, where it rose
-by one tenth to the standing value.
+the four times it lit. The six of the home penalty clock are of that kind:
+the one or two around its first lit frame, three of the four times it lit,
+and one 0.2 s after it went dark, which the comparison still counts as lit.
+The reference has no value where it lit the other time, 1,842 s into the
+recording. It was published on 7,186 readings in four stretches. Nine of them
+are its last value after the row went dark, two or three each time, which
+the comparison counts as lit; beyond those it was published on none of the
+41,936 readings at which the row was dark. The five other fields were
+published as by the reader and the layout before this row was mapped, on
+every one of the 49,130 readings.
+
+The reference has no value for the game clock on 170 readings, 15 moments at
+which a clock in tenths stops or starts, so the table counts none of them as
+right or wrong. Program published a value on 169. Every frame of the board
+at those moments was read by the same kernel: 166 of the values were on the
+board between 0.3 s before the reading and 0.11 s after it, and three were
+not. Those are 54.1, 25.4 and 33.1, each for one reading after the clock
+stopped at 54.2, 25.5 and 33.2: the tenth of a second for which the count
+runs on after a stop (see [What stays unknown](#what-stays-unknown)). They
+come from that rule and not from the layout, and both passes outside Program
+published the same three. The clock showed tenths on 6,307 readings. From
+one reading to the next it stayed or fell by one or two tenths, except after
+those three, where it rose by one tenth to the standing value.
 
 At the default of one reading a second Program publishes every tenth of
-these readings. Of those 4,913 none was wrong, the clock was right on all
-4,894 the reference has a value for, and the period was not read on one. A
-run at that interval over 260 s, across the end of period 1 and the start of
-period 2, published 260 readings, none wrong and the clock read on every one.
+these readings. Of those 4,913 none was wrong, the game clock was right on
+all 4,894 the reference has a value for, the period was not read on one, and
+the home penalty clock was right on 719 and not read on one. A run at that
+interval over 260 s, across the end of period 1 and the start of period 2,
+published 260 readings, none wrong and the game clock read on every one.
+Another over the 325 s around the second penalty published 325, none wrong,
+with the home penalty clock on all 308 at which its row was lit.
 
 The left end of the board lies where this game's stitch mixes the two
 cameras, whose pictures of it stand 6 pixels apart. The away score is the
