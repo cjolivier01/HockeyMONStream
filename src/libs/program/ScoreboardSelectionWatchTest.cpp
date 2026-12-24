@@ -132,7 +132,7 @@ void Test() {
 
     // A selection that was asked for is pending until it has ended, and is
     // not open before the cropper starts it.
-    watch.Expect();
+    watch.Expect("this output");
     Check(!watch.active() && watch.pending(), "A selection asked for is not pending, or is open before it starts");
     Phase(cropper, true);
     Check(watch.active() && watch.pending(), "The selection asked for did not open");
@@ -140,7 +140,7 @@ void Test() {
     Check(!watch.active() && !watch.pending(), "A selection that ended is still pending");
     // A request made while the selector is open is the selection that is open.
     Phase(cropper, true);
-    watch.Expect();
+    watch.Expect("this output");
     Phase(cropper, false);
     Check(!watch.pending(), "A request during an open selection outlived it");
 
@@ -157,6 +157,27 @@ void Test() {
     watch.ExpectFirstPicture();
     watch.FirstPictureLeft();
     Check(!watch.pending(), "A first picture that left without a selection is still owed one");
+    // A request that reaches such a game before its first picture is answered
+    // at that picture, and the first picture's own page follows it there. The
+    // request's page ends the request alone: a selection stays pending across
+    // both pages.
+    watch.Expect("this output");
+    watch.ExpectFirstPicture();
+    Phase(cropper, true);
+    Phase(cropper, false);
+    Check(!watch.active() && watch.pending(), "The first picture's page was forgotten at the end of a request's");
+    Phase(cropper, true);
+    Phase(cropper, false);
+    Check(!watch.pending(), "A selection is still pending after the request's page and the first picture's");
+    // A first picture that leaves forgets only itself: a selection asked for
+    // meanwhile is still to come.
+    watch.Expect("this output");
+    watch.ExpectFirstPicture();
+    watch.FirstPictureLeft();
+    Check(watch.pending(), "A first picture that left took a request with it");
+    Phase(cropper, true);
+    Phase(cropper, false);
+    Check(!watch.pending(), "The request that outlived the first picture did not end at its own page");
 
     // Saved corners are reported for this run's output, from the cropper.
     Check(Printed().empty(), "A phase printed a record");
@@ -168,10 +189,24 @@ void Test() {
     Selected(other, "this output");
     Check(Printed().empty(), "A selection of another output, or of another element, was reported");
     Check(!watch.active() && !watch.pending(), "A saved selection changed whether the selector is open");
+    // A rotation during the run turns its output, and a selection asked for
+    // after it is of the turned output: its corners are reported for that
+    // one, and corners of the output the run was launched on no longer are.
+    watch.Expect("turned output");
+    Phase(cropper, true);
+    Selected(cropper, "this output");
+    Check(Printed().empty(), "Corners of the output the run has left were reported after a turn");
+    Selected(cropper, "turned output");
+    Check(
+        Printed() ==
+            std::vector<std::string>{"HSTREAM_SCOREBOARD_SELECTION status=committed generation=turned output\n"},
+        "Corners chosen on a turned output were not reported for that output");
+    Phase(cropper, false);
+    Check(!watch.pending(), "The selection on the turned output is still pending");
 
     // Every message is still on the bus for its reader, and each opening was told.
-    Check(Queued(graph) == 13, "The watch took messages off the bus");
-    Check(openings == 4, "An opening of the selector was not told");
+    Check(Queued(graph) == 23, "The watch took messages off the bus");
+    Check(openings == 8, "An opening of the selector was not told");
 
     // A stopping run ends the selection once, and expects none after it.
     Phase(cropper, true);
@@ -180,7 +215,7 @@ void Test() {
     watch.Cancel();
     Check(cancels(cropper) == 1 && cancels(other) == 0, "Cancel did not set the cropper's property exactly once");
     Phase(cropper, false);
-    watch.Expect();
+    watch.Expect("this output");
     watch.ExpectFirstPicture();
     Check(!watch.pending(), "A cancelled cropper is still expected to select");
   }
@@ -188,7 +223,7 @@ void Test() {
     // A cancelled cropper opens no selector for a request it had taken, or at
     // its first picture, and posts no phase for either: neither is owed.
     hm::program::ScoreboardSelectionWatch asked(graph, cropper, "this output");
-    asked.Expect();
+    asked.Expect("this output");
     asked.Cancel();
     Check(!asked.pending(), "A request the run cancelled is still pending");
   }
@@ -206,7 +241,7 @@ void Test() {
     // A graph that selects nothing: no handler, nothing open, nothing to cancel.
     hm::program::ScoreboardSelectionWatch none(graph, nullptr, "this output");
     Phase(cropper, true);
-    none.Expect();
+    none.Expect("this output");
     none.ExpectFirstPicture();
     none.Cancel();
     Check(!none.active() && !none.pending() && cancels(cropper) == 3, "A watch without a cropper followed one");

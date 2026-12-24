@@ -7,6 +7,7 @@
 #include <cmath>
 #include <memory>
 
+#include "PlayedMaskReader.h"
 #include "dsfieldmask_lib.h"
 #include "hstream/src/libs/common/GameStorage.h"
 
@@ -36,7 +37,7 @@ absl::Status Process(HmFieldMask* self, GstBuffer* buffer) {
     return absl::InvalidArgumentError("Rink pruning requires frame geometry matching the negotiated panorama");
   // Saved-mask pruning uses the CPU calibration image and the SDK object list.
   // It needs neither a mapping of the batch descriptor nor access to GPU pixels.
-  return DsFieldMaskProcessSavedFrame(frame, self->context);
+  return hm::fieldmask::ProcessPlayedFrame(frame, self->context);
 }
 
 void hm_field_mask_class_init(HmFieldMaskClass* klass) {

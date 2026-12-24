@@ -137,12 +137,17 @@ class VaProgramBridge {
   // the mini-map, and under the brand mark where the bridge draws it: the
   // panorama's. Program's mark is in the cropper's picture already, and a
   // layer can cover it there. `rink_record` begins the records about the
-  // mask on this preview's device, as VaPreviewRinkMask takes it.
+  // mask on this preview's device, as VaPreviewRinkMask takes it. The mask is
+  // one stitched output's: `rink_generation` and `rink_authorization` are that
+  // output as a frame names it, and only a frame of it is tinted. A live
+  // rotation changes the output between two frames, and the mask after it.
   absl::Status SetPreviewLayers(
       bool players,
       bool play,
       std::shared_ptr<const gpu_preview::RinkMaskImage> rink = nullptr,
-      std::string rink_record = {});
+      std::string rink_record = {},
+      std::string rink_generation = {},
+      std::string rink_authorization = {});
   // A preview only. One diagnostic picture of what its window presents, for
   // the explicit capture command and nothing else: VaProgramSink's
   // CapturePresented on the output's own thread. With it comes what the
