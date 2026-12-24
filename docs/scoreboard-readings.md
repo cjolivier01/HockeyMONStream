@@ -740,12 +740,12 @@ agreed with it, and the one that did not, a penalty digit, is the reference's
 | Home penalty clock | 38 / 24 / 7,118 | not in the layout |
 | Away penalty clock | not in the layout | never lit, never read |
 
-The four period readings are the first after the display lights at the start
-of each period, which one read cannot confirm. The period went dark for about
-a minute after each period, and its last value was published for up to a
-second more on 21 readings. Of the tenths not read, 19 are in the warm-up's
-last minute and 4 at the start of two last minutes, where one read in six
-shows a clean digit; 15 are 1.4 s of a clock standing at 33.2 while the
+The four period readings are the first after the display lights, which one
+read cannot confirm. It lit four times: it was dark before the game and for
+about a minute three times in it, and its last value was then published for up
+to a second more, on 21 readings. Of the tenths not read, 19 are in the
+warm-up's last minute and 4 at the start of two last minutes, where one read
+in six shows a clean digit; 15 are 1.4 s of a clock standing at 33.2 while the
 board sat 3 pixels from its boxes; 18 are 1.7 s of the 0.0 after the game.
 Program reads every frame there. Every frame of the last minutes of periods 1
 and 2 went through the same rules at Program's cadence: 2,420 readings, none
@@ -755,13 +755,33 @@ Moved as a whole by up to 2 pixels left, 5 right or 3 up or down, the layout
 still gave no wrong value over the game. 3 pixels left gave one, 0:55 for
 10:55 in a bump.
 
-Program read the whole recording on an RTX 4090 with the layout shipped
-before, a reading every 100 ms: 49,130 readings, each compared with the
-reference from 0.3 s before it to 0.11 s after. Both scores were right on
-every reading and the period on all but 8 of its 42,407. The game clock was
-not read on 1,976 readings in minutes and seconds and on 153 in tenths, and
-never wrong. The home penalty clock was right on 62 readings, wrong on 31
-and not read on 7,097.
+Program read the whole recording twice on an RTX 4090, with the layout
+shipped before and with this one, a reading every 100 ms: 49,130 readings
+each, each compared with the reference from 0.3 s before it to 0.11 s after.
+
+| Field | Layout shipped before | This layout |
+| --- | ---: | ---: |
+| Game clock, minutes and seconds | 40,833 / 0 / 1,976 | 42,809 / 0 / 0 |
+| Game clock, tenths | 5,998 / 0 / 153 | 6,151 / 0 / 0 |
+| Home score | 49,130 / 0 / 0 | 49,130 / 0 / 0 |
+| Away score | 49,130 / 0 / 0 | 49,130 / 0 / 0 |
+| Period | 42,399 / 0 / 8 | 42,399 / 0 / 8 |
+| Home penalty clock | 62 / 31 / 7,097 | not in the layout |
+| Away penalty clock | not in the layout | never lit, never read |
+
+The eight period readings are the two around the first lit frame of each of
+the four times it lit. The reference has no value for the clock on 170
+readings, 15 moments at which a clock in tenths stops or starts; Program
+published a value on 169 of them. The clock showed tenths on 6,307 readings.
+From one reading to the next it stayed or fell by one or two tenths, except
+three times when it rose by one tenth, each right after the clock stopped
+(see [What stays unknown](#what-stays-unknown)).
+
+At the default of one reading a second Program publishes every tenth of
+these readings. Of those 4,913 none was wrong, the clock was right on all
+4,894 the reference has a value for, and the period was not read on one. A
+run at that interval over 260 s at the end of period 1 published 260
+readings, none wrong and the clock read on every one.
 
 The left end of the board lies where this game's stitch mixes the two
 cameras, whose pictures of it stand 6 pixels apart. The away score is the
