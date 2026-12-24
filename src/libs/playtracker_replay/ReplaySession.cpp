@@ -248,6 +248,24 @@ PersonRoles archived_person_roles(const YAML::Node& archive) {
     require(
         result.referee > 0 && result.goalie > 0 && result.referee != result.goalie,
         "Invalid archived detector person roles");
+  } else if (const auto detector = archive["detector"]; detector && detector.IsMap() && detector["role_labels"]) {
+    // HockeyMON archives the model's labels directly in its game config.
+    // Profiles without a referee or goalie class store null for that role.
+    const auto labels = detector["role_labels"];
+    require(labels.IsMap(), "Invalid archived Python detector role labels");
+    const auto label = [&](const char* name) {
+      const auto value = labels[name];
+      if (!value || value.IsNull())
+        return -1;
+      const int id = value.as<int>();
+      require(id > 0, "Invalid archived Python detector role label");
+      return id;
+    };
+    result.referee = label("referee");
+    result.goalie = label("goalie");
+    require(
+        result.referee < 0 || result.goalie < 0 || result.referee != result.goalie,
+        "Duplicate archived Python detector role labels");
   }
   return result;
 }

@@ -683,6 +683,50 @@ int main(int argc, char** argv) {
             "Multiple foreground refs consume multiple largest slots");
       }
     }
+    // Python archives model class indices under detector.role_labels. Some
+    // profiles have refs but no goalie class, represented by a null label.
+    for (const bool goalie : {true, false}) {
+      auto options = drawing_options;
+      options.manifest_path = fixture<hm::playtracker::PlayTrackerTelemetryDb>(
+          directory / (goalie ? "python-roles" : "python-referee-only"),
+          false,
+          false,
+          3840,
+          2160,
+          10,
+          false,
+          60,
+          true,
+          false,
+          true,
+          2);
+      options.start_seconds = 1;
+      options.duration_seconds = 3;
+      hm::recording::Database db(options.manifest_path, true);
+      hm::recording::Statement archive(
+          db.get(), "INSERT INTO config_events SELECT run_id,999,1,'run-configuration','','','',? FROM runs");
+      archive.Bind(
+          1,
+          goalie ? "detector: {role_labels: {referee: 2, goalie: 1}}"
+                 : "detector: {role_labels: {referee: 2, goalie: null}}");
+      archive.Execute();
+      if (!goalie) {
+        db.Exec("DELETE FROM tracks WHERE class_id=1");
+        db.Exec(
+            "UPDATE frames SET track_count=(SELECT count(*) FROM tracks "
+            "WHERE tracks.run_id=frames.run_id AND tracks.sample_id=frames.sample_id)");
+      }
+      auto session = ReplaySession::Prepare(options);
+      check(session.ok(), session.status().ToString());
+      auto trial = (*session)->RunTrial("Python role map", DsPlayTrackerRuntimeTuning{});
+      check(trial.ok(), trial.status().ToString());
+      DsPlayTrackerRuntimeTuning off;
+      off.ignore_largest_bbox_count = 0;
+      auto no_size = (*session)->RunTrial("Python ref consumes largest slot", off);
+      check(no_size.ok(), no_size.status().ToString());
+      check(same_frames(trial->frames, no_size->frames), "Python archived roles consume largest slots");
+      check(same_frames((*session)->original(), trial->frames, .02), "Python role-map historical parity");
+    }
     // Exact pre-role TLBR must survive both writers. Reconstructing the ref
     // from independently scaled TLWH would change this frame's largest person.
     for (const auto& recording :
