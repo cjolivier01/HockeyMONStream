@@ -372,9 +372,11 @@ class HStreamWindow : public QMainWindow {
   void openScoreboardLayoutEditor(quint64 pauseGeneration = 0, bool resumeOnClose = false);
   void checkScoreboardLayoutAvailability(bool selectionChanged = false);
   void applyScoreboardLayoutAvailability(const absl::Status& status);
+  void applyScoreboardRecordingRate(quint64 revision, const std::optional<std::pair<int, int>>& rate);
   QString scoreboardReadingError() const;
   void loadScoreboardControls(const YAML::Node& config);
   void updateScoreboardControls();
+  void updateScoreboardReadingRateRange();
   void changeScoreboardPosition();
   void requestScoreboardSelection();
   void configureScoreboardCamera();
@@ -1121,6 +1123,11 @@ class HStreamWindow : public QMainWindow {
   double saved_scoreboard_scale_{};
   QComboBox* scoreboard_display_combo_{nullptr};
   QComboBox* scoreboard_layout_combo_{nullptr};
+  QSpinBox* scoreboard_reading_rate_spin_{nullptr};
+  int saved_scoreboard_reading_rate_{1};
+  // The frame rate Program plays the selected game's recordings at, as a header read on the layout check's
+  // worker gave it. Empty until that read ends, and for a game whose recordings give none.
+  std::optional<std::pair<int, int>> scoreboard_recording_rate_;
   QLineEdit* scoreboard_layout_path_{nullptr};
   QPushButton* scoreboard_manage_layouts_{nullptr};
   QFileSystemWatcher* scoreboard_layout_watcher_{nullptr};

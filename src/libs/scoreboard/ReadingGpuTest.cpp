@@ -36,8 +36,9 @@ Quad Corners(const cv::Mat& image) {
 }
 class Fixture {
  public:
-  explicit Fixture(const std::string& layout, uint64_t sample_ms = 100) {
-    auto parsed = Reader::Create(layout, sample_ms);
+  // Ten readings a second are due at the frames the reader reads anyway, 100 ms apart from its first.
+  explicit Fixture(const std::string& layout, uint64_t per_second = 10) {
+    auto parsed = Reader::Create(layout, per_second);
     Check(parsed.ok(), parsed.status().ToString());
     reader = std::move(*parsed);
     Gpu(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
@@ -856,33 +857,45 @@ void Recording() {
   };
   Check(still(60, "game_clock") == "12:39" && still(120, "game_clock") == "12:39", "A changing clock does not read 9");
   Check(still(90, "home_score") == "9", "A changing score does not read 9");
-  for (const int sample_ms : {100, 250, 1000}) {
-    Fixture test(kTicks, sample_ms);
+  // The record each rate publishes, by frame. Sixty a second is the recording's rate: every frame is due.
+  std::map<int, std::map<int, std::string>> records;
+  for (const int per_second : {10, 4, 1, 60}) {
+    Fixture test(kTicks, per_second);
     Captured output;
     std::vector<std::string> published;
     for (int frame = 0; frame < 150; ++frame) {
       test.Set(ticking(frame));
       test.Observe(quad, FrameTime(frame));
       const auto* latest = test.reader->latest();
-      const auto at = " at frame " + std::to_string(frame) + ", sample_ms " + std::to_string(sample_ms);
-      // Away from the game's last minute a frame is read every 100 ms, and whenever an observation is due.
-      const int reads = frame / 6 + 1 + (sample_ms == 250 ? (frame + 15) / 30 : 0);
-      Check(test.reader->reads() == uint64_t(reads), "Wrong number of reads" + at);
-      const bool due = frame % (6 * sample_ms / 100) == 0;
+      const auto at = " at frame " + std::to_string(frame) + ", " + std::to_string(per_second) + " a second";
+      // Away from the game's last minute a frame is read every 100 ms, whatever the rate: a frame is not read
+      // for being due.
+      Check(test.reader->reads() == uint64_t(frame / 6 + 1), "Wrong number of reads" + at);
+      const bool due = frame % (60 / per_second) == 0;
       Check(latest && (latest->time_ns == FrameTime(frame)) == due, "Published at a frame that is not due" + at);
       if (!due)
         continue;
       published.push_back(latest->JsonLine());
-      // The frame of a change reads 9 and publishes the value before it. The next read gives the new clock,
-      // one second down, and the new score once a second read 100 ms later agrees.
+      records[per_second][frame] = published.back();
+      // The frame of a change reads 9 and publishes the value before it, and so do the frames up to the next
+      // read. That read gives the new clock, one second down, and the new score once a second read 100 ms later
+      // agrees.
       const int second = frame / 60;
-      const auto clock = "12:3" + std::to_string(5 - second + (second > 0 && frame % 60 == 0));
+      const auto clock = "12:3" + std::to_string(5 - second + (second > 0 && frame % 60 < 6));
       Check(Published(test, "game_clock") == clock, "Published clock " + Published(test, "game_clock") + at);
       const auto score = Published(test, "home_score");
       Check(score == (frame < 102 ? "3" : "4"), "Published score " + score + at);
     }
     Check(output.Readings() == published, "Not one record for each published observation");
   }
+  // At a frame it shares with the rate that publishes every frame, each rate publishes the same record.
+  Check(records.at(60).size() == 150, "The recording's own rate did not publish at every frame");
+  for (const int per_second : {10, 4, 1})
+    for (const auto& [frame, record] : records.at(per_second))
+      Check(
+          record == records.at(60).at(frame),
+          "At frame " + std::to_string(frame) + " " + std::to_string(per_second) + " a second published " + record +
+              " and 60 a second " + records.at(60).at(frame));
   // While the game clock shows tenths every frame is read, once. A read of a clock above 1:01 ends that.
   {
     Fixture test(kTicks);
@@ -921,7 +934,7 @@ void Recording() {
   }
   // A time that goes back is a seek. The frame it lands on is published as it reads, like the first.
   {
-    Fixture test(kTicks, 1000);
+    Fixture test(kTicks, 1);
     test.Set(TickBoard("12:35", 3));
     test.Observe(quad, FrameTime(60));
     test.Set(TickBoard("11:07", 8));
@@ -947,7 +960,7 @@ void Recording() {
   // An observation has the time of the frame it was due at. The next is due a whole number of intervals
   // after the first frame, however late this one came.
   {
-    Fixture test(kTicks, 1000);
+    Fixture test(kTicks, 1);
     test.Set(TickBoard("12:35", 3));
     for (const auto& [ms, published] :
          {std::pair{500, 500}, std::pair{1550, 1550}, std::pair{2450, 1550}, std::pair{2500, 2500}}) {

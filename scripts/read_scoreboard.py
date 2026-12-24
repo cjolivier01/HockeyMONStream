@@ -3,7 +3,6 @@
 
 import argparse
 import json
-from fractions import Fraction
 from pathlib import Path
 
 from scoreboard_reading_filter import ReadingFilter
@@ -15,6 +14,10 @@ try:
     from scoreboard_registration import clock_registration
 except ImportError as exc:
     raise SystemExit(f"read_scoreboard requires NumPy and OpenCV (python3-numpy and python3-opencv): {exc}") from exc
+
+
+# As Program's reader: rink.scoreboard.readings.per_second.
+MAXIMUM_PER_SECOND = 1000
 
 
 def load_json(path):
@@ -94,11 +97,16 @@ class Board:
         )
 
 
-def frames_to_read(frames, interval_ms, expected_size, wants):
-    """Yield (elapsed nanoseconds, whether a sample is due, frame) for the frames to read:
-    those at which a sample is due, and those between them that wants(time_ns) asks for."""
+def frames_to_read(frames, per_second, expected_size, wants):
+    """Yield (elapsed nanoseconds, whether a reading is due, whether to read, frame) for the frames
+    that are read or published. wants(time_ns) alone says which frames are read, so that what is read
+    does not depend on the rate; a frame at which a reading is due is published, read or not. One is
+    due at the first frame, and then at the first frame at or after each multiple of 1 s / per_second
+    from there, in whole nanoseconds rounded down as in Program's reader: at every frame when the
+    rate is at least the recording's."""
     origin = previous = None
-    due = Fraction(0)
+    interval_ns = 1_000_000_000 // per_second
+    due_ns = 0
     for frame in frames:
         if frame.is_corrupt or (frame.width, frame.height) != expected_size:
             raise ValueError("corrupt video frame or changed input dimensions")
@@ -111,31 +119,32 @@ def frames_to_read(frames, interval_ms, expected_size, wants):
         previous = pts
         if origin is None:
             origin = pts
-        elapsed_ms = (pts - origin) * 1000
-        time_ns = int(elapsed_ms * 1_000_000)
-        sample = elapsed_ms >= due
+        time_ns = int((pts - origin) * 1_000_000_000)
+        sample = time_ns >= due_ns
         if sample:
-            due = (elapsed_ms // interval_ms + 1) * interval_ms
+            due_ns = (time_ns // interval_ns + 1) * interval_ns
         # The filter counts its reads, so a frame that repeats a timestamp is not read again.
-        if sample or (not repeated and wants(time_ns)):
-            yield time_ns, sample, frame
+        read = not repeated and wants(time_ns)
+        if sample or read:
+            yield time_ns, sample, read, frame
 
 
-def samples(path, interval_ms, inspect, wants):
-    """Yield (time_ns, due, image) for each frame to read. A still has no time and is due."""
+def samples(path, per_second, inspect, wants):
+    """Yield (time_ns, due, image) for each frame to read or publish. The image is None for a frame
+    that is published without being read. A still has no time, and is due and read."""
     if not path.is_file():
         raise ValueError(f"input must be a local media file: {path}")
     if path.suffix.lower() in (".png", ".jpg", ".jpeg"):
-        if interval_ms is not None:
-            raise ValueError("--sample-ms applies only to video")
+        if per_second is not None:
+            raise ValueError("--per-second applies only to video")
         image = cv2.imread(str(path), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
         if image is None:
             raise ValueError(f"cannot decode image: {path}")
         yield None, True, image
         return
 
-    if not inspect and interval_ms is None:
-        raise ValueError("video requires a positive --sample-ms")
+    if not inspect and per_second is None:
+        raise ValueError("video requires --per-second")
     try:
         import av
     except ImportError as exc:
@@ -147,8 +156,8 @@ def samples(path, interval_ms, inspect, wants):
         stream = source.streams.video[0]
         size = (stream.codec_context.width, stream.codec_context.height)
         stream.codec_context.options = {"err_detect": "explode"}
-        for time_ns, due, frame in frames_to_read(source.decode(stream), interval_ms or 1, size, wants):
-            yield time_ns, due, frame.to_ndarray(format="bgr24")
+        for time_ns, due, read, frame in frames_to_read(source.decode(stream), per_second or 1, size, wants):
+            yield time_ns, due, frame.to_ndarray(format="bgr24") if read else None
 
 
 def inspect_image(path, board, layout):
@@ -207,8 +216,8 @@ def field_values(texts):
 
 
 def run(args):
-    if args.sample_ms is not None and args.sample_ms <= 0:
-        raise ValueError("--sample-ms must be positive")
+    if args.per_second is not None and not 1 <= args.per_second <= MAXIMUM_PER_SECOND:
+        raise ValueError(f"--per-second must be a whole number from 1 to {MAXIMUM_PER_SECOND}")
     if not args.layout and not args.inspect:
         raise ValueError("readings require --layout")
     layout = Layout.parse(load_json(args.layout)) if args.layout else None
@@ -217,23 +226,26 @@ def run(args):
         raise ValueError("empty geometry")
     board = None
     # One frame can show a value the board never held. A recording is read as often as the
-    # filter asks, and each sample is what the filter gives of those reads.
+    # filter asks, and each reading is what the filter gives of those reads.
     reader = ReadingFilter({name: name.endswith("_clock") for name in layout.fields}) if layout else None
-    frames = samples(args.input, args.sample_ms, args.inspect, reader.wants if reader else lambda time_ns: False)
+    # An inspection without a layout has no filter to ask, and reads its first frame.
+    frames = samples(args.input, args.per_second, args.inspect, reader.wants if reader else lambda time_ns: True)
     try:
         for time_ns, due, frame in frames:
-            if board is None:
-                board = Board((frame.shape[1], frame.shape[0]), geometry, layout)
-            rectified = board.rectify(frame)
-            if args.inspect:
-                inspect_image(args.inspect, rectified, layout)
-                return
-            # Where the game clock's cells are read, and whether its lamps were found there.
-            offset, registered = clock_registration(rectified, layout)
-            fields = read_fields(rectified, layout, offset=offset)
+            if frame is not None:
+                if board is None:
+                    board = Board((frame.shape[1], frame.shape[0]), geometry, layout)
+                rectified = board.rectify(frame)
+                if args.inspect:
+                    inspect_image(args.inspect, rectified, layout)
+                    return
+                # Where the game clock's cells are read, and whether its lamps were found there.
+                offset, registered = clock_registration(rectified, layout)
+                fields = read_fields(rectified, layout, offset=offset)
             # A still is published as it reads.
             if time_ns is not None:
-                reader.push(time_ns, display_texts(fields), offset, registered)
+                if frame is not None:
+                    reader.push(time_ns, display_texts(fields), offset, registered)
                 if not due:
                     continue
                 fields = field_values(reader.publish(time_ns))
@@ -257,7 +269,9 @@ def main():
     region.add_argument("--geometry", type=Path, help="JSON with source size and four board corners")
     region.add_argument("--whole-board", action="store_true", help="the input already contains only the board")
     parser.add_argument("--layout", type=Path, help="seven-segment field layout JSON")
-    parser.add_argument("--sample-ms", type=int, help="required sampling interval for a video timeline")
+    parser.add_argument(
+        "--per-second", type=int, help=f"readings to publish each second of a video, 1 to {MAXIMUM_PER_SECOND}"
+    )
     parser.add_argument("--inspect", type=Path, metavar="NEW.png", help="save the first rectified board and cell guide")
     args = parser.parse_args()
     try:

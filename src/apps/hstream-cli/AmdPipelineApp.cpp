@@ -1938,7 +1938,7 @@ void Run(const hm::program::AmdPipelineOptions& args, std::filesystem::path& own
       Take(hm::scoreboard::ResolveReadingSettings(launch.configuration.values));
   std::unique_ptr<hm::scoreboard::Reader> scoreboard_reader;
   if (!reading_settings.profile.empty())
-    scoreboard_reader = Take(hm::scoreboard::Reader::Create(reading_settings.profile, reading_settings.sample_ms));
+    scoreboard_reader = Take(hm::scoreboard::Reader::Create(reading_settings.profile, reading_settings.per_second));
   std::optional<hm::program::ProgramScoreboardConfig> reading_geometry, layout_geometry;
   auto layout_frame = hm::scoreboard::PausedLayoutFrame::Create();
   bool layout_camera_failed = false;

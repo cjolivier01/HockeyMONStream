@@ -118,7 +118,7 @@ class Cropper : public hm::playcropper::PlayCropperPriv {
   void ReadScore(hm::scoreboard::DisplayMode mode = hm::scoreboard::DisplayMode::kReal) {
     const std::string profile = R"({"schema":"hstream-scoreboard-layout-v1","name":"test","size":[128,64],
         "fields":{"home_score":{"number":{"digits":[[88,8,24,44]]}}}})";
-    const auto value = hm::program::EncodeReadingProperty({mode, profile, 100});
+    const auto value = hm::program::EncodeReadingProperty({mode, profile, 10});
     Check(SetProperty({"scoreboard-readings", value}), "Scoreboard reader rejected its layout");
   }
   const hm::scoreboard::Observation* Latest() const {

@@ -501,7 +501,7 @@ def scoreboard_reading_case(cli, game, start, directory):
     layout.write_text(json.dumps({"schema": "hstream-scoreboard-layout-v1", "name": "fixture",
                                   "size": [639, 320],
                                   "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}))
-    board.update({"readings": {"layout": str(layout), "sample_ms": 1000}, "position": "upper-left",
+    board.update({"readings": {"layout": str(layout), "per_second": 1}, "position": "upper-left",
                   "projected_width": "%10", "projected_height": "%20", "scoreboard_scale": 1,
                   "flip_horizontal": False, "flip_vertical": False})
     for mode in ("real", "generated", "both", "hidden"):

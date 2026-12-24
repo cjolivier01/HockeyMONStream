@@ -192,9 +192,9 @@ def write_video(path, boards):
             output.mux(packet)
 
 
-def read_recording(path, layout, sample_ms):
+def read_recording(path, layout, per_second):
     """The records the reader prints for a file that holds the whole board, and how many frames it read."""
-    args = SimpleNamespace(input=path, layout=layout, geometry=None, sample_ms=sample_ms, inspect=None)
+    args = SimpleNamespace(input=path, layout=layout, geometry=None, per_second=per_second, inspect=None)
     output = io.StringIO()
     counted = mock.patch.object(read_scoreboard, "read_fields", wraps=read_scoreboard.read_fields)
     with counted as read, contextlib.redirect_stdout(output):
@@ -1041,20 +1041,41 @@ class ScoreboardTest(unittest.TestCase):
 
         frames = [frame(pts) for pts in (12, 13, 13, 14, 43, 44)]
         due = [(0, frames[0]), (66733333, frames[3]), (1034366666, frames[4]), (1067733333, frames[5])]
-        read = list(frames_to_read(frames, 50, tuple(SIZE), lambda time_ns: False))
-        self.assertEqual(read, [(time_ns, True, picture) for time_ns, picture in due])
-        # A frame that is asked for between two samples is read once, also when its timestamp repeats.
+        # Twenty readings a second are due 50 ms apart. A frame at which one is due is published, and is
+        # not read for that.
+        read = list(frames_to_read(frames, 20, tuple(SIZE), lambda time_ns: False))
+        self.assertEqual(read, [(time_ns, True, False, picture) for time_ns, picture in due])
+        # The filter is asked about every frame, once: a frame whose timestamp repeats is not read again.
         asked = []
-        read = list(frames_to_read(frames, 50, tuple(SIZE), lambda time_ns: asked.append(time_ns) or True))
+        read = list(frames_to_read(frames, 20, tuple(SIZE), lambda time_ns: asked.append(time_ns) or True))
         self.assertEqual(
-            read, [(0, True, frames[0]), (33366666, False, frames[1]), *[(t, True, f) for t, f in due[1:]]]
+            read,
+            [(0, True, True, frames[0]), (33366666, False, True, frames[1]), *[(t, True, True, f) for t, f in due[1:]]],
         )
-        self.assertEqual(asked, [33366666])
+        self.assertEqual(asked, [0, 33366666, 66733333, 1034366666, 1067733333])
+        # A rate at or above the recording's publishes at every frame, once for a repeated timestamp
+        # too. These frames are 30000/1001 a second: 30 a second is due every 33,333,333 ns, a little
+        # less than a frame.
+        for per_second in (30, 1000):
+            every = list(frames_to_read(frames, per_second, tuple(SIZE), lambda time_ns: False))
+            self.assertEqual(
+                [(time_ns, due) for time_ns, due, _, _ in every],
+                [(time_ns, True) for time_ns in (0, 33366666, 66733333, 1034366666, 1067733333)],
+                per_second,
+            )
+        # One below it does not: 29 a second is due every 34,482,758 ns, and the second frame comes sooner.
+        below = [time_ns for time_ns, _, _, _ in frames_to_read(frames, 29, tuple(SIZE), lambda time_ns: False)]
+        self.assertEqual(below, [0, 66733333, 1034366666, 1067733333])
+        # The step is 1 s / rate in whole nanoseconds, rounded down, as a frame's time is: 60 a second is
+        # due at every frame of a recording at 60, 16,666,666 ns after its first.
+        sixty = [SimpleNamespace(**{**vars(frame(0)), "pts": pts, "time_base": Fraction(1, 60)}) for pts in range(7)]
+        every = list(frames_to_read(sixty, 60, tuple(SIZE), lambda time_ns: False))
+        self.assertEqual([time_ns for time_ns, _, _, _ in every], [pts * 10**9 // 60 for pts in range(7)])
         for change in ({"pts": 0}, {"pts": None}, {"is_corrupt": True}, {"height": 121}):
             invalid = frame(14)
             invalid.__dict__.update(change)
             with self.assertRaises(ValueError):
-                list(frames_to_read([*frames[:2], invalid], 1000, tuple(SIZE), lambda time_ns: False))
+                list(frames_to_read([*frames[:2], invalid], 1, tuple(SIZE), lambda time_ns: False))
 
     def test_cli_perspective_video_and_inspection(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1086,7 +1107,7 @@ class ScoreboardTest(unittest.TestCase):
                     [sys.executable, *args, *map(str, opts)], capture_output=True, text=True, check=check
                 )
 
-            result = invoke("--sample-ms", 500, path)
+            result = invoke("--per-second", 2, path)
             records = [json.loads(line) for line in result.stdout.splitlines()]
             self.assertEqual([r["time_ns"] for r in records], [0, 500000000, 1000000000])
             self.assertEqual([r["fields"]["game_clock"]["display"] for r in records], ["9:45", "9:43", "9:41"])
@@ -1098,7 +1119,20 @@ class ScoreboardTest(unittest.TestCase):
             self.assertEqual(invoke(path, "--inspect", preview).stdout, "")
             self.assertGreater(cv2.imread(str(preview)).shape[0], 2 * 120)
             self.assertNotEqual(invoke(path, "--inspect", preview, check=False).returncode, 0)
-            self.assertNotEqual(invoke(path, check=False).returncode, 0)
+            # Without a layout an inspection saves the rectified board of the first frame alone.
+            clean = root / "clean.png"
+            command = [sys.executable, str(ROOT / "read_scoreboard.py"), "--geometry", str(geometry), str(path)]
+            subprocess.run([*command, "--inspect", str(clean)], capture_output=True, text=True, check=True)
+            self.assertLess(cv2.imread(str(clean)).shape[0], 2 * 120)
+            # A video needs a rate: a whole number from 1 to 1000, as in Program. A still takes none.
+            for rate in (None, 0, 1001, "1.5"):
+                refused = invoke(*(() if rate is None else ("--per-second", rate)), path, check=False)
+                self.assertNotEqual(refused.returncode, 0, rate)
+                self.assertIn("--per-second", refused.stderr, rate)
+            self.assertEqual(len(invoke("--per-second", 1000, path).stdout.splitlines()), 5)
+            refused = invoke("--per-second", 2, still, check=False)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("only to video", refused.stderr)
 
     def test_recording_publishes_what_its_reads_agree_on(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1119,33 +1153,44 @@ class ScoreboardTest(unittest.TestCase):
                 )
             ticking = root / "ticking.mkv"
             write_video(ticking, [ticking_board(frame) for frame in range(150)])
-            for sample_ms, reads in ((100, 25), (250, 30), (1000, 25)):
-                # Away from the game's last minute a frame is read every 100 ms, and whenever a sample is due.
-                records, read = read_recording(ticking, layout, sample_ms)
-                self.assertEqual(read, reads, sample_ms)
-                due = range(0, 150, 6 * sample_ms // 100)
-                self.assertEqual([r["time_ns"] for r in records], [frame * 10**9 // 60 for frame in due], sample_ms)
+            published = {}
+            for per_second in (10, 4, 1, 100):
+                # Away from the game's last minute a frame is read every 100 ms, whatever the rate: a
+                # frame is not read for being due. A rate above the recording's publishes every frame.
+                records, read = read_recording(ticking, layout, per_second)
+                self.assertEqual(read, 25, per_second)
+                due = range(0, 150, max(1, 60 // per_second))
+                # The container keeps a frame's time to the millisecond, and some frames come 16 ms
+                # after the one before: 60 readings a second, due 16,666,666 ns apart, would pass them by.
+                times = [round(frame * 1000 / 60) * 10**6 for frame in due]
+                self.assertEqual([r["time_ns"] for r in records], times, per_second)
+                published[per_second] = {record["time_ns"]: record["fields"] for record in records}
                 for frame, record in zip(due, records):
-                    # The frame of a change reads 9 and publishes the value before it. The next read gives the
-                    # new clock, one second down, and the new score once a second read 100 ms later agrees.
+                    # The frame of a change reads 9 and publishes the value before it, and so do the frames up
+                    # to the next read. That read gives the new clock, one second down, and the new score once
+                    # a second read 100 ms later agrees.
                     second = frame // 60
                     fields = displays(record["fields"])
-                    clock = f"12:3{5 - second + (second > 0 and frame % 60 == 0)}"
-                    self.assertEqual(fields["game_clock"], clock, (sample_ms, frame))
-                    self.assertEqual(fields["away_score"], 3 if frame < 102 else 4, (sample_ms, frame))
+                    clock = f"12:3{5 - second + (second > 0 and frame % 60 < 6)}"
+                    self.assertEqual(fields["game_clock"], clock, (per_second, frame))
+                    self.assertEqual(fields["away_score"], 3 if frame < 102 else 4, (per_second, frame))
                     self.assertEqual((fields["home_score"], fields["period"]), (12, 3))
                 # The first sample is published as it reads, in the layout's order.
                 first = read_fields(ticking_board(0), self.layout)
                 self.assertEqual(records[0], {**records[0], "layout": "test", "time_ns": 0, "fields": first})
                 self.assertEqual(list(records[0]["fields"]), list(first))
                 self.assertEqual(first["game_clock"], {"display": "12:35", "milliseconds": 755000})
+            # Every rate publishes the same reading at a frame they share.
+            for per_second in (10, 4, 1):
+                for time_ns, fields in published[per_second].items():
+                    self.assertEqual(fields, published[100][time_ns], (per_second, time_ns))
             # While the game clock shows tenths every frame is read. A read of a clock above 1:01 ends that.
             tenths = root / "tenths.mkv"
             boards = [
                 board_image("453 ", DOTS[1:]) if 30 <= frame < 92 else board_image("1235") for frame in range(120)
             ]
             write_video(tenths, boards)
-            records, read = read_recording(tenths, layout, 100)
+            records, read = read_recording(tenths, layout, 10)
             self.assertEqual(read, 5 + 63 + 4)
             for frame, record in zip(range(0, 120, 6), records, strict=True):
                 # 12:35 stays for 260 ms after the read at frame 24 confirmed it. The clock stands at 45.3
@@ -1159,7 +1204,7 @@ class ScoreboardTest(unittest.TestCase):
             # confirmed it and a clock for 260 ms. Then the field is unknown.
             dark = root / "dark.mkv"
             write_video(dark, [ticking_board(0)] * 12 + [np.full_like(ticking_board(0), 10)] * 61)
-            records, _ = read_recording(dark, layout, 100)
+            records, _ = read_recording(dark, layout, 10)
             for frame, record in zip(range(0, 73, 6), records, strict=True):
                 fields = displays(record["fields"])
                 self.assertEqual(fields["game_clock"], "12:35" if frame <= 18 else None, frame)
@@ -1184,7 +1229,7 @@ class ScoreboardTest(unittest.TestCase):
                 # The away score and the game clock of each sample of a recording of these boards.
                 path = root / f"{name}.mkv"
                 write_video(path, boards)
-                records, _ = read_recording(path, registered, 100)
+                records, _ = read_recording(path, registered, 10)
                 fields = [displays(record["fields"]) for record in records]
                 return [record["away_score"] for record in fields], [record["game_clock"] for record in fields]
 

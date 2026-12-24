@@ -1115,6 +1115,8 @@ cc_library(
         ":detector_options",
         ":runtime_options",
         ":source_camera_player",
+        ":source_camera_track",
+        "//src/libs/media:stereo_frame_plan",
         "//src/libs/tracking:playtracker_runtime_controls",
         "//src/libs/publication",
         "//src/libs/program:tone_controls",
