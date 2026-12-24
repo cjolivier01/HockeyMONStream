@@ -999,8 +999,9 @@ void Recording() {
     cv::Point shift;
     Scores scores;
   };
-  // A read taken when the board is more than 3 pixels from where the read before found it counts for
-  // nothing: the camera was bumped, and the board smears. The score changes with the move here. Moved 6
+  // A read taken when the board is more than 3 pixels from where the read before found it counts only for what
+  // it repeats: the camera was bumped, and the board smears. Here it repeats nothing and counts for nothing: the
+  // score changes with the move, and the value before it was a first read, which no read had confirmed. Moved 6
   // pixels across or down, its second read is the first that counts and the third confirms it. Moved 2 pixels
   // each way, the second does.
   for (const Move& move :
@@ -1025,8 +1026,8 @@ void Recording() {
     Check(clock == "unknown", "Published a clock that went dark" + at);
   }
   // Lamps found on their own cells say where the board is like any other place. Found 6 pixels away and then on
-  // its cells, the board has moved: its first read there counts for nothing, the second gives the new score and
-  // the third confirms it.
+  // its cells, the board has moved: its first read there repeats nothing either and counts for nothing, the
+  // second gives the new score and the third confirms it.
   {
     const std::string at = " after the board came back to its cells";
     const auto [scores, clock] = scores_after(placed("12:35", 5, {6, 0}), placed("12:35", 7, {0, 0}), at);

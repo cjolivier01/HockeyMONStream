@@ -1189,10 +1189,11 @@ class ScoreboardTest(unittest.TestCase):
                 return [record["away_score"] for record in fields], [record["game_clock"] for record in fields]
 
             # A read taken when the board is more than 3 pixels from where the read before found it counts
-            # for nothing: the camera was bumped, and the board smears. The score changes with the move
-            # here. Moved 6 pixels across or down, its second read is the first that counts and the third
-            # confirms it. Moved 2 pixels each way, the second does. Each read is taken where the board is
-            # found.
+            # only for what it repeats: the camera was bumped, and the board smears. Here it repeats
+            # nothing and counts for nothing: the score changes with the move, and the value before it was
+            # a first read, which no read had confirmed. Moved 6 pixels across or down, its second read is
+            # the first that counts and the third confirms it. Moved 2 pixels each way, the second does.
+            # Each read is taken where the board is found.
             scored = ticking_board(0)
             scored[5:49, 225:249] = 10
             draw(scored, SPEC["fields"]["away_score"]["number"]["digits"][0], SYMBOLS[4])
@@ -1212,8 +1213,8 @@ class ScoreboardTest(unittest.TestCase):
                 boards = [moved(ticking_board(0), shift)] * 6 + [unlit] * 13
                 self.assertEqual(published(f"unlit-{shift[0]}-{shift[1]}", boards), (scores, clocks), shift)
             # Lamps found on their own cells say where the board is like any other place. Found 6 pixels
-            # away and then on its cells, the board has moved: its first read there counts for nothing,
-            # the second gives the new score and the third confirms it.
+            # away and then on its cells, the board has moved: its first read there repeats nothing either
+            # and counts for nothing, the second gives the new score and the third confirms it.
             boards = [moved(ticking_board(0), (6, 0))] * 6 + [scored] * 13
             self.assertEqual(published("returned", boards), ([3, 3, 3, 4], ["12:35"] * 4))
 
